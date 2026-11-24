@@ -426,6 +426,33 @@ fn tool_results(messages: &Value) -> Vec<Value> {
 }
 
 #[test]
+fn a_new_single_html_page_starts_with_its_acceptance_contract() {
+    for (request, files, needs_brief) in [
+        ("Create a single self-contained HTML page for a chess clock.", vec![], false),
+        ("Crea una singola pagina HTML con un calendario.", vec![], false),
+        ("Update a single HTML page for a chess clock.", vec![("clock.html", "<html></html>")], true),
+        ("Build a Python program that reads a single HTML page as input.", vec![], true),
+    ] {
+        let ws = MemWs::with(&files);
+        let cancel = Flag::default();
+        let briefer = Script::new(vec![json!({"raise":"brief_failed"})]);
+        let checker = Script::new(vec![json!({"raise":"developer_deadline"})]);
+        let mut h = host(&ws, &cancel, None, None, None);
+        h.briefer = Some(&briefer);
+        h.contract_generate = Some(&checker);
+        let mut c = contract("javascript");
+        c["request"] = json!(request);
+        let attrs = ClassAttrs { brief_first: true, contract_first: true, acceptance_first: true, ..ClassAttrs::default() };
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let _result = block(job.run_tool_loop(&h)).unwrap();
+        assert_eq!(!briefer.seen.lock().unwrap().is_empty(), needs_brief, "{request}");
+        assert_eq!(checker.seen.lock().unwrap().len(), 1, "{request}");
+    }
+}
+
+#[test]
 fn write_check_finish_reaches_review_and_export() {
     let ws = MemWs::with(&[]);
     let cancel = Flag::default();

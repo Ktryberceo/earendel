@@ -7,6 +7,14 @@ use serde_json::{json, Value};
 
 pub(crate) use earendel_core::developer_intent::static_file_format as format;
 
+/// An expressly requested one-page delivery, excluding programs that consume HTML.
+pub(crate) fn single_html_page(request: &str) -> bool {
+    format(request) == Some("html") && pyre!(concat!(
+        r"\b(?:(?:single|one|standalone|self[- ]contained)[- ]+(?:self[- ]contained\s+)?(?:html\s+(?:page|file)|web\s+page)|",
+        r"(?:singol[oa]|unic[oa])\s+(?:pagina|file)\s+(?:web|html)|",
+        r"(?:pagina|file)\s+html\s+(?:singol[oa]|unic[oa]))\b"), I).is_search(request)
+}
+
 /// Resolve the deliverable once using the user's requested name and the workspace files.
 pub(crate) fn entry(format: &str, paths: &[String], request: &str) -> Option<String> {
     let matches_format = |path: &str| {

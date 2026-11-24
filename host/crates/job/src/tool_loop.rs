@@ -4145,6 +4145,12 @@ impl Job {
         }
     }
 
+    fn fresh_single_html(&self, h: &Host<'_>) -> bool {
+        crate::static_delivery::single_html_page(self.contract_get("request").as_str().unwrap_or_default())
+            && self.st().tl.inputs.is_empty()
+            && h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(Vec::is_empty))
+    }
+
     async fn run_turns(&self, h: &Host<'_>) -> JR<Value> {
         self.prepare_support(h, false)?;
         self.reuse_inputs(h)?;
@@ -4159,8 +4165,12 @@ impl Job {
         self.measure_existing_tests(h).await;
         let run_only = self.run_only();
         if self.a().brief_first && !run_only && self.st().tl.brief.is_null() {
-            if let Some(stopped) = self.make_brief(h).await? {
-                return Ok(stopped);
+            // For a new standalone page the user's request and the independent browser
+            // contract already specify the work. Existing projects and inputs still need a brief.
+            if !self.a().contract_first || !self.fresh_single_html(h) {
+                if let Some(stopped) = self.make_brief(h).await? {
+                    return Ok(stopped);
+                }
             }
         }
         if self.a().contract_first && !run_only && !self.st().tl.contract_asked {
