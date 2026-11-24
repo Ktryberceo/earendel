@@ -287,8 +287,12 @@ impl Workspace {
 
     fn browse(&mut self, name: &str, private: &std::path::Path, page: &str, steps: &[Value]) -> Result<(Value, Option<Vec<u8>>)> {
         let mut files = HashMap::new();
+        let mut remaining = crate::MAX_ARCHIVE_BYTES;
         for row in self.sources()? {
-            files.insert(row.path.clone(), self.bytes(&row.path, false, MAX_FILE_BYTES)?);
+            let source = self.bytes(&row.path, false, MAX_FILE_BYTES)?;
+            let delivered = crate::offline_html::package(&row.path, source, remaining)?;
+            remaining -= delivered.len();
+            files.insert(row.path, delivered);
         }
         let lower = page.to_ascii_lowercase();
         if !(lower.ends_with(".html") || lower.ends_with(".htm")) || resolve(&format!("/{page}"), &files.keys().cloned().collect::<Vec<_>>()).is_none() {

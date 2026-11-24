@@ -1108,6 +1108,9 @@ impl Job {
             format!("<request>\n{}\n</request>", py::fstr(&request)),
             format!("<runtime>{}</runtime>\n<role>{}</role>", py::fstr(py::idx(&contract, "runtime")?), py::fstr(py::idx(&contract, "role")?)),
         ];
+        if contract["static_format"] == "html" {
+            parts.push(earendel_sandbox::offline_html::AUTHOR_NOTE.to_owned());
+        }
         let brief = self.st().tl.brief.clone();
         if py::truthy(&brief) {
             let rendered = crate::developer_brief::render_for_model(&brief).map_err(JobError::from)?;
@@ -4275,7 +4278,7 @@ impl Job {
             let recovery = next_html.take();
             if let Some(path) = &recovery {
                 view = json!([
-                    {"role":"system","content":"Return the complete standalone HTML document as source text. Start with <!DOCTYPE html> and end with </html>. Implement the user's request and acceptance criteria within the output budget."},
+                    {"role":"system","content":format!("Return the complete standalone HTML document as source text. Start with <!DOCTYPE html> and end with </html>. Implement the user's request and acceptance criteria within the output budget. {}", earendel_sandbox::offline_html::AUTHOR_NOTE)},
                     {"role":"user","content":json!({"request":self.contract_get("request"),"filename":path,"acceptance":crate::developer_checker::contract_text(&self.st().tl.acceptance_contract)}).to_string()}
                 ]);
             }

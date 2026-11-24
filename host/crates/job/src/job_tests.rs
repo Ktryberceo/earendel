@@ -3130,6 +3130,7 @@ fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
     assert_eq!(actor.tools.lock().unwrap()[0], json!([]));
     assert_eq!(actor.options.lock().unwrap()[0]["think"], json!(false));
     assert_eq!(actor.options.lock().unwrap()[0].get("thinking_budget_tokens"), Some(&json!(0)));
+    assert!(actor.seen.lock().unwrap()[0].to_string().contains("earendel:three/r128/three.min.js"));
     assert!(actor.options.lock().unwrap()[1].get("thinking_budget_tokens").is_none());
     assert_eq!(ws.read_file(&json!("clock.html")).unwrap(), json!(page));
     assert!(tool_names(&actor.tools.lock().unwrap()[1]).contains(&"check_web".to_owned()));

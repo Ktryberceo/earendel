@@ -505,6 +505,7 @@ impl Workspace {
             return Err(WorkspaceError::ArchiveLimit.into());
         }
         let mut archive = ZipWriter::default();
+        let mut remaining = max_archive;
         for row in &rows {
             let payload =
                 self.root
@@ -512,6 +513,8 @@ impl Workspace {
             if digest(&payload) != row.sha256 {
                 return Err(WorkspaceError::ArtifactChanged.into());
             }
+            let payload = crate::offline_html::package(&row.path, payload, remaining).map_err(|_| WorkspaceError::ArchiveLimit)?;
+            remaining -= payload.len();
             archive.add(
                 &row.path,
                 &payload,

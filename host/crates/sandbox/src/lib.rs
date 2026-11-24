@@ -32,6 +32,7 @@ pub mod fsops;
 pub mod host;
 pub mod leases;
 pub mod observe;
+pub mod offline_html;
 pub mod paths;
 pub mod policy;
 pub mod ports;

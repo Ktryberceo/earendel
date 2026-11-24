@@ -193,3 +193,26 @@ fn the_server_serves_only_listed_sources() {
         assert_eq!(resolve(refused, &files), None, "{refused}");
     }
 }
+
+#[test]
+fn pinned_three_scripts_run_offline_and_export_in_the_page_without_enlarging_its_source() {
+    let temp = Temp::new();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let html = r#"<!doctype html><body><script integrity="sha256-knS7zsjZYWhibHMrXTHHdaqM+36qBZm+wMF1kIosHOI=" src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script><script integrity="sha256-ArtK3nEPPmBzKeN6IfCYvDrHDrbjPa+KZeefTbeF57I=" src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script><script>document.body.textContent = THREE.REVISION + " " + typeof THREE.OrbitControls</script></body>"#;
+    ws.write_file("demo.html", html).unwrap();
+    let report = ws.check_web("demo.html", &json!([]), None).unwrap();
+    assert_eq!(report["ok"], json!(true), "{report}");
+    assert!(page_text(&report).contains("128 function"), "{report}");
+    assert_eq!(ws.read_file("demo.html").unwrap(), html);
+
+    let zip = temp.0.join(".earendel/test-export.zip");
+    std::fs::write(&zip, ws.export_zip().unwrap()).unwrap();
+    let out = std::process::Command::new("/usr/bin/unzip").arg("-p").arg(zip).arg("demo.html").output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout, crate::offline_html::package("demo.html", html.as_bytes().to_vec(), crate::MAX_ARCHIVE_BYTES).unwrap());
+    let page = std::str::from_utf8(&out.stdout).unwrap();
+    assert!(!page.contains("https://cdnjs.cloudflare.com"));
+    assert!(!page.contains("https://unpkg.com"));
+    assert!(page.contains("Permission is hereby granted"));
+    assert!(page.len() > 600_000);
+}
