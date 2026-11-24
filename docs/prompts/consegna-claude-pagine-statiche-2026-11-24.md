@@ -16,6 +16,15 @@ L’SSD contiene un’unica cartella di campagna: `/Volumes/M2 990 PRO/Earendel-
 - Il registro mostra 67,1 s per leggere 7.567 token e 63,1 s per leggerne 10.469, in due chiamate diverse con zero token riutilizzati riportati. Il payload del server abilitava cache_prompt. Questo dato non stabilisce la causa del mancato riutilizzo.
 - La ricerca già pubblicata con i benchmark separati e il materiale per X è in `pubblicazione/research-EN/LEGGIMI.md` sull’SSD. Le tre schede per X sono nell’ordine `Post-this-on-X.png`, `Post-this-on-X-tasks.png`, `Post-this-on-X-decoder.png`.
 
-## Criteri per dichiarare riuscita la consegna
+## Prova finale richiesta da Giuseppe: trottola 3D
+
+La prova scelta per il confronto è la trottola. Il primo gatto resta una misura diagnostica storica. Le due prove non hanno difficoltà equivalente.
+
+- Campagna: `trottola-3d/` sotto la stessa radice SSD. Il file `request.txt` è identico per entrambi (SHA-256 `c330a7b5f56fa006f3ecc8bc9ae40f6c20b5c8aa4d2b42fb2597ff01acbbd98e`). Inkling 2 Mini Q8_0 e Qwen3.6 35B-A3B Q8_0 + MTP a 32K, uno per volta. Runner e traduttore sono del commit `581854b6`.
+- Il giro diagnostico del gatto a `1ee87019` dopo 307,93 s non aveva prodotto alcun file. Nel turno diretto, 16.386 byte di ragionamento e zero byte di sorgente. A `581854b6` il limite di ragionamento per la generazione diretta è passato al sampler di llama.cpp. La regressione copre attore, richiesta sul socket e traduzione del motore. Il primo stream diretto della trottola ha emesso sorgente fin dai primi frammenti.
+- Il pilota con il verbo inglese “Build” è stato archiviato in `trottola-3d/pilot-build-run-only`. Il parser lo interpretava come ordine di compilare un progetto preesistente e impediva ogni scrittura. Il confronto usa “Create” per entrambi. Il commit successivo `11b5c6ba` corregge il parser generale. Nove test del modulo verdi; il binario misurato non include questa ultima modifica.
+- Per verificare la trottola, aprire la pagina originale offline. Osservare la striscia asimmetrica, cliccare due volte per confrontare rotazione e arresto, trascinare per cambiare prospettiva. Ricevute, sorgenti e acquisizioni sono sotto `trottola-3d/`.
+
+## Criteri di verifica del precedente tentativo con il gattino
 
 Misurare separatamente tempo al primo HTML, alla fine del lavoro e alla verifica. Aprire il file offline. Verificare il clic sul gomitolo, la reazione e il salto del gatto, l’orbita con trascinamento e il replay. Registrare il video dalle pagine originali e riportare limiti o errori di ciascun modello. Un piano o un file che si apre ma non risponde alle azioni non prova il completamento. Prima di qualificare la chat nativa serve inoltre un invio e un download nell’app candidata.
