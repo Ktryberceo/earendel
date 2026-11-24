@@ -109,13 +109,49 @@ impl Job {
             .map_err(JobError::from)
     }
 
+    /// Only complete observations on the exact delivered page qualify for a single-call review.
+    fn observed_web_checks(&self, h: &Host<'_>, source: &Map<String, Value>) -> JR<Option<Value>> {
+        if self.contract_get("static_format") != "html" || source.len() != 1 {
+            return Ok(None);
+        }
+        let path = source.keys().next().expect("one source").to_ascii_lowercase();
+        if !(path.ends_with(".html") || path.ends_with(".htm")) {
+            return Ok(None);
+        }
+        let state = self.source_state(h)?;
+        let st = self.st();
+        let verdict = &st.tl.checker_verdict;
+        let contract = &st.tl.acceptance_contract;
+        if contract["kind"] != "web" || verdict["state"] != "observed_pass" || verdict["source_state"] != state {
+            return Ok(None);
+        }
+        let (Some(observed), Some(checks)) = (verdict["observed"].as_array(), contract["checks"].as_array()) else { return Ok(None) };
+        if checks.is_empty() || observed.len() != checks.len() || verdict["ran"] != checks.len() || verdict["checks"] != checks.len() {
+            return Ok(None);
+        }
+        let mut rows = Vec::with_capacity(checks.len());
+        for (index, (row, check)) in observed.iter().zip(checks).enumerate() {
+            if row["origin"] != "check" || row["index"] != index || row["ran"] != true || row["timed_out"] != false
+                || row["observed"].as_str().is_none_or(|s| s.trim().is_empty()) {
+                return Ok(None);
+            }
+            rows.push(json!({"given":check["given"], "expected":check["sees"], "observed":row["observed"]}));
+        }
+        Ok(Some(Value::Array(rows)))
+    }
+
     pub fn current_review_v2(&self, h: &Host<'_>) -> JR<Value> {
         if self.st().review_report.is_null() {
             return Ok(Value::Null);
         }
         let fingerprint = self.review_v2_fingerprint(h)?;
+        let expected = self.st().review_report["web_evidence_sha256"].as_str().map(str::to_owned);
+        let evidence_changed = if let Some(expected) = expected {
+            self.observed_web_checks(h, &self.source_snapshot(h)?)?
+                .is_none_or(|rows| py::sha256_hex(rows.to_string().as_bytes()) != expected)
+        } else { false };
         let mut st = self.st();
-        if !py::eq(py::idx(&st.review_report, "review_fingerprint")?, &s(&fingerprint)) {
+        if evidence_changed || !py::eq(py::idx(&st.review_report, "review_fingerprint")?, &s(&fingerprint)) {
             st.review_report = Value::Null;
             st.report_gen += 1;
             st.review_status = "not_started".into();
@@ -161,6 +197,8 @@ impl Job {
         let request = py::idx(&contract, "request")?;
         let budget = ReviewBudget::for_source(&source, request);
         let generate = V2Generate { job: self, h, model, remaining_tokens: Cell::new(budget.tokens) };
+        let web_evidence = self.observed_web_checks(h, &source)?;
+        let evidence_hash = web_evidence.as_ref().map(|rows| py::sha256_hex(rows.to_string().as_bytes()));
         let snapshot = Value::Object(source);
         let (support, checks, brief) = {
             let st = self.st();
@@ -174,6 +212,7 @@ impl Job {
             timeout: json!(budget.seconds),
             brief,
             no_thinking,
+            web_evidence,
             ..Default::default()
         };
         let result = v2::run_review_v2(
@@ -207,7 +246,7 @@ impl Job {
         let finish = py::idx(&result, "finish")?.clone();
         let summary = py::idx(&result, "summary")?.clone();
         let fingerprint = py::idx(&result, "fingerprint")?.clone();
-        let report = py::dict(vec![
+        let mut report = py::dict(vec![
             ("state", s("model_review_completed")),
             ("finish", finish.clone()),
             ("summary", summary.clone()),
@@ -220,6 +259,9 @@ impl Job {
             ("request_sha256", s(&py::sha_text(py::idx(&contract, "request")?)?)),
             ("summary_sha256", s(&py::sha_text(&summary)?)),
         ]);
+        if let Some(hash) = evidence_hash.filter(|_| result["metrics"].get("web_review").is_some()) {
+            report["web_evidence_sha256"] = json!(hash);
+        }
         let mut st = self.st();
         for runaway in v2::runaway_steps(get(&result, "metrics")) {
             if !st.review_no_thinking.contains(&runaway) {

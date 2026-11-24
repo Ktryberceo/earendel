@@ -444,6 +444,50 @@ fn write_check_finish_reaches_review_and_export() {
 }
 
 #[test]
+fn observed_single_page_uses_one_grounded_final_review() {
+    struct Reviewer(Script);
+    impl Callable for Reviewer {
+        fn identity(&self) -> u64 { self.0.identity() }
+        fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+            assert_eq!(args[5], "web_review");
+            assert_eq!(args[4], false);
+            let prompt = args[0][1]["content"].as_str().unwrap();
+            for evidence in ["Build a single HTML page", "<button>Open</button>", "Result appears", "Result ready", "browser_observations"] {
+                assert!(prompt.contains(evidence), "missing {evidence}");
+            }
+            self.0.call(args, kwargs, scope)
+        }
+        fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> { self.0.call_sync(args, kwargs) }
+    }
+    let page = "<button>Open</button><p>Result ready</p>";
+    let request = "Build a single HTML page that opens the result.";
+    for (quote, status, pass) in [("Result ready", "met", true), ("never observed", "met", false), ("Result ready", "material_problem", false)] {
+        let ws = MemWs::with(&[("result.html", page)]);
+        let cancel = Flag::default();
+        let reviewer = Reviewer(Script::new(vec![json!({"status":status,"summary":"Checked the requested page and result.",
+            "source_quote":"<button>Open</button>","observed_quote":quote})]));
+        let mut h = host(&ws,&cancel,None,None,None);
+        h.review_v2_generate = Some(&reviewer);
+        let mut c = contract("python");
+        c["request"] = json!(request);
+        let job = Job::new(Kind { tool_loop:true, review_v2:true }, ClassAttrs::default(), cfg(), c, s("fixture"), Value::Null);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(8);
+        let state = job.source_state(&h).unwrap();
+        job.st().tl.acceptance_contract = json!({"kind":"web","checks":[{"given":{"steps":[{"action":"click","target":"Open"}]},"sees":"Result appears"}]});
+        job.st().tl.checker_verdict = json!({"state":"observed_pass","source_state":state,"checks":1,"ran":1,
+            "observed":[{"origin":"check","index":0,"ran":true,"timed_out":false,"observed":"Result ready"}]});
+        assert_eq!(block(job.review_v2(&h,json!(1))).unwrap(), pass);
+        assert_eq!(reviewer.0.seen.lock().unwrap().len(), 1);
+        if pass {
+            assert_eq!(job.current_review_v2(&h).unwrap()["finish"], true);
+            job.st().tl.checker_verdict["observed"][0]["timed_out"] = json!(true);
+            assert!(job.current_review_v2(&h).unwrap().is_null());
+        }
+    }
+}
+
+#[test]
 fn final_review_exhaustion_keeps_the_source_without_retrying_finish_or_marking_it_verified() {
     for reason in ["review_time_budget_exhausted", "review_token_budget_exhausted"] {
         let ws = MemWs::with(&[]);
