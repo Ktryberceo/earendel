@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 pub struct RoleFile {
     pub gguf: PathBuf,
     pub mmproj: Option<PathBuf>,
+    /// `"mtp": true`: decode with the file's own MTP layer, when it declares one ([`Checked::mtp_layers`]).
+    pub mtp: bool,
 }
 
 /// What the engine learns from a GGUF before using it.
@@ -31,6 +33,8 @@ pub struct Checked {
     /// shrinks the compute buffers that grow with ubatch × context (Inkling 2 Mini at 256K: 27.3 GB
     /// at 512, 6.8 at 128).
     pub ubatch: Option<u32>,
+    /// The MTP layers the file declares (`<arch>.nextn_predict_layers`), 0 when none.
+    pub mtp_layers: u32,
 }
 
 /// GB of compute buffers beside the weights and the cache (llama-server, Metal), from the
@@ -55,7 +59,8 @@ pub fn check(file: &RoleFile, kv_cache: &str, slots: u32, max_ctx: u32) -> Resul
     let _ = slots;
     let gb_per_slot = kv as f64 / 1e9;
     let gb = bytes as f64 / 1e9 + gb_per_slot + BUFFERS_GB;
-    Ok(Checked { architecture, ctx, bytes, gb, gb_per_slot, ubatch: None })
+    let mtp_layers = meta.get(&format!("{architecture}.nextn_predict_layers")).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+    Ok(Checked { architecture, ctx, bytes, gb, gb_per_slot, ubatch: None, mtp_layers })
 }
 
 /// Whether `need_gb` fits a level beside what it keeps loaded on a Mac of `memory_bytes`.
@@ -112,6 +117,7 @@ pub fn check_measured(file: &RoleFile, kv_cache: &str, max_ctx: u32, room_gb: Op
     let architecture = meta.get("general.architecture").and_then(Value::as_str).ok_or("il file GGUF non dice la sua architettura")?.to_string();
     let trained = meta.get(&format!("{architecture}.context_length")).and_then(Value::as_u64).unwrap_or(u64::from(max_ctx));
     let top = u32::try_from(trained.min(u64::from(max_ctx))).unwrap_or(max_ctx);
+    let mtp_layers = meta.get(&format!("{architecture}.nextn_predict_layers")).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
     let mut contexts: Vec<u32> = vec![top];
     contexts.extend(CONTEXTS.iter().copied().filter(|&c| c < top));
     let mut bytes = std::fs::metadata(&file.gguf).map_err(|e| e.to_string())?.len();
@@ -125,12 +131,12 @@ pub fn check_measured(file: &RoleFile, kv_cache: &str, max_ctx: u32, room_gb: Op
         let tried: Vec<(u32, u32)> = UBATCHES.iter().map(|&u| (ctx, u)).collect();
         let measured = measure(file, kv_cache, &tried)?;
         if let Some(m) = UBATCHES.iter().find_map(|&u| measured.iter().find(|m| m.ubatch == u && room_gb.is_none_or(|r| m.gb <= r))) {
-            return Ok(Checked { architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch) });
+            return Ok(Checked { architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch), mtp_layers });
         }
         smallest = measured.iter().min_by(|a, b| a.gb.total_cmp(&b.gb)).copied().or(smallest);
     }
     let m = smallest.ok_or("llama-server non ha misurato il file")?;
-    Ok(Checked { architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch) })
+    Ok(Checked { architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch), mtp_layers })
 }
 
 /// [`Measure`] by llama-server itself: a router on a free loopback port with one preset section per
@@ -230,16 +236,17 @@ pub fn read(settings: &Value) -> Vec<(Role, RoleFile)> {
             let v = roles.get(r.as_str())?;
             let gguf = v["gguf"].as_str().filter(|p| p.ends_with(".gguf") && Path::new(p).is_absolute())?;
             let mmproj = v["mmproj"].as_str().filter(|p| p.ends_with(".gguf") && Path::new(p).is_absolute()).map(PathBuf::from);
-            Some((r, RoleFile { gguf: PathBuf::from(gguf), mmproj }))
+            Some((r, RoleFile { gguf: PathBuf::from(gguf), mmproj, mtp: v["mtp"] == json!(true) }))
         })
         .collect()
 }
 
-/// Gives `e` its own file: no MTP head (Arc's own model has it, another may not), its context and
-/// its memory from the file; a projector only when one is given.
+/// Gives `e` its own file: no MTP head unless the choice asks for it and the file declares one (Arc's
+/// own model has it, another may not), its context and its memory from the file; a projector only when
+/// one is given.
 pub fn apply(e: &mut Entry, file: &RoleFile, checked: &Checked) {
     e.file = Some(file.clone());
-    e.mtp = false;
+    e.mtp = file.mtp && checked.mtp_layers > 0;
     e.needs_projector = file.mmproj.is_some();
     e.ctx = checked.ctx;
     e.memory_gb = Some((checked.gb, checked.gb_per_slot));
@@ -253,7 +260,11 @@ pub fn save(path: &Path, role: Role, file: Option<&RoleFile>) -> std::io::Result
     let mut roles: Map<String, Value> = value["roles"].as_object().cloned().unwrap_or_default();
     match file {
         Some(f) => {
-            roles.insert(role.as_str().into(), json!({"gguf": f.gguf, "mmproj": f.mmproj}));
+            let mut choice = json!({"gguf": f.gguf, "mmproj": f.mmproj});
+            if f.mtp {
+                choice["mtp"] = json!(true);
+            }
+            roles.insert(role.as_str().into(), choice);
         }
         None => {
             roles.remove(role.as_str());

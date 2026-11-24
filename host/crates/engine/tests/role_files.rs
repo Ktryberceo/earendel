@@ -50,7 +50,7 @@ fn model(path: &Path, ctx: u64) {
 #[test]
 fn a_gguf_is_checked_measured_and_given_to_its_level() {
     let dir = scratch("check");
-    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None };
+    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None, mtp: false };
     model(&file.gguf, 131_072);
     let checked = role_files::check(&file, "q8_0", 1, 262_144).unwrap();
     assert_eq!((checked.architecture.as_str(), checked.ctx), ("llama", 131_072), "its own context, at most Earendel's");
@@ -72,9 +72,9 @@ fn a_gguf_is_checked_measured_and_given_to_its_level() {
 fn what_is_not_gguf_or_too_big_is_refused() {
     let dir = scratch("refuse");
     std::fs::write(dir.join("x.gguf"), b"not a model").unwrap();
-    let not = RoleFile { gguf: dir.join("x.gguf"), mmproj: None };
+    let not = RoleFile { gguf: dir.join("x.gguf"), mmproj: None, mtp: false };
     assert!(role_files::check(&not, "q8_0", 1, 262_144).unwrap_err().contains("GGUF"));
-    let real = RoleFile { gguf: dir.join("m.gguf"), mmproj: Some(dir.join("p.gguf")) };
+    let real = RoleFile { gguf: dir.join("m.gguf"), mmproj: Some(dir.join("p.gguf")), mtp: false };
     model(&real.gguf, 262_144);
     gguf(real.mmproj.as_ref().unwrap(), &[("general.architecture", json!("llama"))], 0);
     assert!(role_files::check(&real, "q8_0", 1, 262_144).unwrap_err().contains("proiettore"), "a projector must be one");
@@ -89,7 +89,7 @@ fn the_choice_is_saved_beside_the_engines_other_settings_and_read_back() {
     let dir = scratch("save");
     let settings = dir.join("model-engine.json");
     std::fs::write(&settings, r#"{"engine": "embedded", "kv_cache": "q8_0"}"#).unwrap();
-    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None };
+    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None, mtp: false };
     role_files::save(&settings, Role::Medium, Some(&file)).unwrap();
     let saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
     assert_eq!((saved["engine"].clone(), saved["roles"]["medium"]["gguf"].clone()), (json!("embedded"), json!(file.gguf)));
@@ -117,7 +117,7 @@ fn the_choice_is_saved_beside_the_engines_other_settings_and_read_back() {
 #[test]
 fn a_measured_file_keeps_the_full_context_with_a_smaller_ubatch() {
     let dir = scratch("measured");
-    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None };
+    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None, mtp: false };
     gguf(&file.gguf, &[("general.architecture", json!("inkling2_loop")), ("inkling2_loop.context_length", json!(1_048_576))], 4096);
     let asked = std::sync::Mutex::new(Vec::new());
     // The measures of 2026-11-23: weights 17.12 GB, cache 4.7 GB at 256K, compute 27.3 GB at 256K and ubatch 512.
@@ -152,7 +152,7 @@ fn a_measured_file_keeps_the_full_context_with_a_smaller_ubatch() {
     let none = role_files::check_measured(&file, "q8_0", 262_144, Some(10.0), Some(&measure)).unwrap();
     assert!(none.ctx == 32_768 && none.ubatch == Some(128) && none.gb > 10.0, "{none:?}");
     // A model trained for less is measured at its own context first.
-    let small = RoleFile { gguf: dir.join("s.gguf"), mmproj: None };
+    let small = RoleFile { gguf: dir.join("s.gguf"), mmproj: None, mtp: false };
     model(&small.gguf, 40_960);
     asked.lock().unwrap().clear();
     assert_eq!(role_files::check_measured(&small, "q8_0", 262_144, Some(room), Some(&measure)).unwrap().ctx, 40_960);
@@ -169,7 +169,7 @@ fn a_measured_file_keeps_the_full_context_with_a_smaller_ubatch() {
 fn live_measure() {
     let Ok(spec) = std::env::var("EARENDEL_LIVE_MEASURE") else { return };
     let parts: Vec<&str> = spec.split('|').collect();
-    let file = RoleFile { gguf: PathBuf::from(parts[1]), mmproj: parts.get(2).map(PathBuf::from) };
+    let file = RoleFile { gguf: PathBuf::from(parts[1]), mmproj: parts.get(2).map(PathBuf::from), mtp: false };
     let tried: Vec<(u32, u32)> = role_files::CONTEXTS.iter().flat_map(|&c| role_files::UBATCHES.iter().map(move |&u| (c, u))).collect();
     let measured = role_files::measure_with_server(Path::new(parts[0]), &file, "q8_0", &tried).unwrap();
     for m in &measured {
@@ -178,4 +178,37 @@ fn live_measure() {
     let measure = |f: &RoleFile, kv: &str, c: &[(u32, u32)]| role_files::measure_with_server(Path::new(parts[0]), f, kv, c);
     let checked = role_files::check_measured(&file, "q8_0", 262_144, Some(role_files::room_gb(Role::Heavy, 64 << 30)), Some(&measure)).unwrap();
     println!("chosen for Heavy on 64 GiB: {checked:?}");
+}
+
+/// lavori-veloci (2026-11-24): «Usa per» always turned MTP off, so Qwen3.6 35B Q8_0 with its own MTP
+/// layer ran without it. A role file asks for MTP with `"mtp": true`, and gets it only when the GGUF
+/// declares its MTP layers (`<arch>.nextn_predict_layers`); Arc's own models are unchanged.
+#[test]
+fn a_role_file_keeps_mtp_only_when_asked_and_the_file_has_it() {
+    let dir = scratch("mtp");
+    let with_head = dir.join("mtp.gguf");
+    gguf(&with_head, &[("general.architecture", json!("qwen35moe")), ("qwen35moe.context_length", json!(262_144)), ("qwen35moe.block_count", json!(41)),
+                       ("qwen35moe.attention.head_count_kv", json!(2)), ("qwen35moe.attention.key_length", json!(256)), ("qwen35moe.nextn_predict_layers", json!(1))], 4096);
+    let plain = dir.join("plain.gguf");
+    model(&plain, 262_144);
+    let read = role_files::read(&json!({"roles": {"heavy": {"gguf": with_head, "mtp": true}, "medium": {"gguf": plain, "mtp": true}}}));
+    let file = |role: Role| read.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    assert!(file(Role::Heavy).mtp && file(Role::Medium).mtp);
+    let mut catalog = Catalog::pinned();
+    for (role, expected) in [(Role::Heavy, true), (Role::Medium, false)] {
+        let f = file(role);
+        let checked = role_files::check(&f, "q8_0", 1, 262_144).unwrap();
+        let entry = catalog.entries.iter_mut().find(|e| e.role == role).unwrap();
+        role_files::apply(entry, &f, &checked);
+        assert_eq!(entry.mtp, expected, "{role:?}");
+    }
+    let mut asked_not = file(Role::Heavy);
+    asked_not.mtp = false;
+    let entry = catalog.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap();
+    role_files::apply(entry, &asked_not, &role_files::check(&asked_not, "q8_0", 1, 262_144).unwrap());
+    assert!(!entry.mtp, "not asked: off, as before");
+    let settings = dir.join("model-engine.json");
+    role_files::save(&settings, Role::Heavy, Some(&file(Role::Heavy))).unwrap();
+    assert_eq!(earendel_engine::settings::Settings::read(&settings).roles[0].1.mtp, true, "saved and read back");
+    let _ = std::fs::remove_dir_all(&dir);
 }
