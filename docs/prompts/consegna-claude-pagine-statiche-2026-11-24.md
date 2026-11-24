@@ -25,6 +25,20 @@ La prova scelta per il confronto è la trottola. Il primo gatto resta una misura
 - Il pilota con il verbo inglese “Build” è stato archiviato in `trottola-3d/pilot-build-run-only`. Il parser lo interpretava come ordine di compilare un progetto preesistente e impediva ogni scrittura. Il confronto usa “Create” per entrambi. Il commit successivo `11b5c6ba` corregge il parser generale. Nove test del modulo verdi; il binario misurato non include questa ultima modifica.
 - Per verificare la trottola, aprire la pagina originale offline. Osservare la striscia asimmetrica, cliccare due volte per confrontare rotazione e arresto, trascinare per cambiare prospettiva. Ricevute, sorgenti e acquisizioni sono sotto `trottola-3d/`.
 
+### Consegna effettiva
+
+| Modello | Primo HTML | Originale offline entro 720 s | Esito del confezionamento assistito |
+|---|---:|---|---|
+| Inkling 2 Mini Q8_0 | 262,53 s | Dipendenza CDN, THREE assente; nessuno ZIP | Rotazione, arresto e orbita verificati |
+| Qwen3.6 35B-A3B Q8_0 + MTP | 32,22 s | Ha rimosso le CDN. L’ultima pagina fallisce nel primo frame, mat4RotateZ non definita; nessuno ZIP | Prima versione con rotazione, arresto e orbita verificati |
+
+Il tempo è dall’invio al job Rust, dopo il caricamento del GGUF. Una prova per configurazione. Il tetto operativo di 720 s è stato introdotto durante la prima esecuzione e applicato a entrambe. Sul giro Qwen, due richieste multimodali sono fallite nel driver di prova; il suo esito finale non è interamente attribuibile al modello. Evidenza completa in `trottola-3d/RAPPORTO.md`.
+
+- Il filmato affiancato, due clip individuali e il testo inglese per X si trovano sotto `trottola-3d/video/assisted/`. Sono registrazioni reali del primo HTML di ciascun modello. L’unico intervento sulle pagine mostrate è incorporare le esatte librerie che referenziavano. I file originali e le ricevute restano separati. Tutti i video sono H.264, 24 fps, 12 s.
+- Due problemi da riprodurre nel prodotto: una pagina dichiarata autonoma che importa script da CDN; un controllo WebKit senza azioni che può passare prima di un errore nel ciclo di animazione. La verifica indipendente deve esercitare il clic sull’oggetto, l’arresto e il trascinamento.
+- Non esiste un tempo di consegna autonoma verificata per la trottola. I dati del gattino e quelli della trottola non consentono di attribuire una percentuale di accelerazione alla sola modifica dell’host.
+- GPU rilasciata e assenza di llama-server verificata al termine. `ai/lavori-veloci` resta separato da main; installazione e pubblicazione di questa versione non effettuate.
+
 ## Criteri di verifica del precedente tentativo con il gattino
 
 Misurare separatamente tempo al primo HTML, alla fine del lavoro e alla verifica. Aprire il file offline. Verificare il clic sul gomitolo, la reazione e il salto del gatto, l’orbita con trascinamento e il replay. Registrare il video dalle pagine originali e riportare limiti o errori di ciascun modello. Un piano o un file che si apre ma non risponde alle azioni non prova il completamento. Prima di qualificare la chat nativa serve inoltre un invio e un download nell’app candidata.
