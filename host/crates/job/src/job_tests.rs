@@ -301,6 +301,7 @@ impl Cancel for Flag {
 struct Script {
     replies: Mutex<VecDeque<Value>>,
     seen: Mutex<Vec<Value>>,
+    thinking: Mutex<Vec<Value>>,
     /// The tools offered with each call.
     tools: Mutex<Vec<Value>>,
     delay: Option<f64>,
@@ -309,7 +310,7 @@ struct Script {
 
 impl Script {
     fn new(replies: Vec<Value>) -> Script {
-        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), tools: Mutex::default(), delay: None, dropped: Arc::default() }
+        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), tools: Mutex::default(), thinking: Mutex::default(), delay: None, dropped: Arc::default() }
     }
 }
 
@@ -325,10 +326,11 @@ impl Callable for Script {
     fn identity(&self) -> u64 {
         self as *const Script as u64
     }
-    fn call<'a>(&'a self, args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             let _guard = SetOnDrop(self.dropped.clone());
             self.seen.lock().unwrap().push(args.get(1).cloned().unwrap_or(Value::Null));
+            self.thinking.lock().unwrap().push(kwargs.get("think").cloned().unwrap_or(Value::Null));
             self.tools.lock().unwrap().push(args.get(2).cloned().unwrap_or(Value::Null));
             if let Some(seconds) = self.delay {
                 tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
@@ -3077,4 +3079,58 @@ fn static_job_names_a_writable_delivery_path_before_generating_the_file() {
     let opening = job.opening(&h).unwrap();
     let delivery = opening[1]["content"].as_str().unwrap().split("<delivery>").nth(1).unwrap().split("</delivery>").next().unwrap();
     assert!(delivery.contains("write_file") && delivery.contains("guide.html") && delivery.contains("build/in/"), "{delivery}");
+}
+
+#[test]
+fn html_recovery_delivers_the_missing_named_document_after_thinking_budget() {
+    let request = "Create a single self-contained HTML page named clock.html for a chess clock.";
+    let page = "<!DOCTYPE html><html><title>Clock</title><body>Clock</body></html>";
+    for (reply, present) in [
+        (json!({"content":page,"tool_calls":[],"done_reason":"stop"}), true),
+        (json!({"content":page,"done_reason":"stop"}), true),
+        (json!({"content":page,"tool_calls":null,"done_reason":"stop"}), true),
+        (json!({"content":page,"tool_calls":[call("list_files",json!({}))],"done_reason":"stop"}), false),
+        (json!({"content":page,"tool_calls":{},"done_reason":"stop"}), false),
+        (json!({"content":page,"tool_calls":[],"done_reason":"length"}), false),
+        (json!({"content":"<html>partial","tool_calls":[],"done_reason":"stop"}), false),
+    ] {
+        let ws = MemWs::with(&[]);
+        let cancel = Flag::default();
+        *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"page_errors"}));
+        let actor = Script::new(vec![turn(vec![]), json!({"raise":"thinking_budget"}), reply, turn(vec![])]);
+        let h = host(&ws, &cancel, Some(&actor), None, None);
+        let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"node"})));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(4);
+        block(job.run_tool_loop(&h)).unwrap();
+        assert!(!tool_names(&actor.tools.lock().unwrap()[1]).is_empty());
+        assert_eq!(actor.tools.lock().unwrap()[2], json!([]));
+        assert_eq!(actor.thinking.lock().unwrap()[2], json!(false));
+        assert_eq!(crate::developer_checker::source_paths(&ws).contains(&"clock.html".to_owned()), present);
+        if present {
+            assert_eq!(ws.read_file(&json!("clock.html")).unwrap(), json!(page));
+        }
+        assert!(tool_names(&actor.tools.lock().unwrap()[3]).contains(&"check_web".to_owned()));
+    }
+}
+
+#[test]
+fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
+    let request = "Create a single self-contained HTML page named clock.html for a chess clock.";
+    let page = "<!DOCTYPE html><html><title>Clock</title><body>Clock</body></html>";
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let actor = Script::new(vec![json!({"content":page,"tool_calls":[],"done_reason":"stop"}), turn(vec![])]);
+    *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"page_errors"}));
+    let h = host(&ws, &cancel, Some(&actor), None, None);
+    let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"node"})));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(actor.tools.lock().unwrap()[0], json!([]));
+    assert_eq!(actor.thinking.lock().unwrap()[0], json!(false));
+    assert_eq!(ws.read_file(&json!("clock.html")).unwrap(), json!(page));
+    assert!(tool_names(&actor.tools.lock().unwrap()[1]).contains(&"check_web".to_owned()));
+    assert!(ws.log.lock().unwrap().iter().any(|entry| entry == "web:clock.html"));
+    assert!(actor.seen.lock().unwrap()[1].to_string().contains("mandatory_checks"));
 }

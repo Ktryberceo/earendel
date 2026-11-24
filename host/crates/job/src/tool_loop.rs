@@ -185,11 +185,80 @@ fn arguments_key(arguments: &Value) -> JR<String> {
     py::dumps(arguments, &pycompat::json::Dumps::new().ascii(false).sorted(true))
 }
 
+/// Recover only a new standalone page. Existing project files and attachments require
+/// the actor's normal tools and conversation to preserve the user's source material.
+fn missing_html_delivery(job: &Job, h: &Host<'_>) -> Option<String> {
+    let request = job.contract_get("request");
+    let request = request.as_str()?;
+    if !job.fresh_single_html(h) {
+        return None;
+    }
+    crate::static_delivery::entry("html", &[], request)
+}
+
+/// A stopped text response can become one guarded write. Partial streams, tool calls,
+/// prose and a document without its final closing tag never become workspace files.
+fn completed_html(reply: &Value) -> Option<&str> {
+    if reply["done_reason"] != "stop" {
+        return None;
+    }
+    let calls = &reply["tool_calls"];
+    if !calls.is_null() && !calls.as_array()?.is_empty() {
+        return None;
+    }
+    let mut page = reply["content"].as_str()?.trim();
+    if page.starts_with("```") {
+        let (fence, body) = page.split_once('\n')?;
+        if !(fence.trim_end().eq_ignore_ascii_case("```html") || fence.trim_end() == "```") {
+            return None;
+        }
+        page = body.trim_end().strip_suffix("```")?.trim();
+    }
+    let tag = page.split_once('>')?.0;
+    let document = tag.eq_ignore_ascii_case("<!doctype html") ||
+        tag.split_ascii_whitespace().next()?.eq_ignore_ascii_case("<html");
+    (document && page.get(page.len().saturating_sub(7)..)?.eq_ignore_ascii_case("</html>")).then_some(page)
+}
+
 /// The actor's generator: `self.chat(model, messages, TOOLS, timeout=..., think=..., ...)`.
 struct ActorGenerator<'a> {
     job: &'a Job,
     h: &'a Host<'a>,
     thinks: Value,
+    direct_html: bool,
+}
+
+impl ActorGenerator<'_> {
+    fn tools(&self) -> Value {
+        if self.direct_html {
+            return json!([]);
+        }
+        let attrs = self.job.a();
+        let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+        if attrs.delegate {
+            if let Value::Array(list) = &mut tools {
+                list.push(crate::developer_subagent::tool().clone());
+            }
+        }
+        let connector_read = !self.job.st().tl.connector_calls.is_empty();
+        if self.h.web.is_some() && !connector_read {
+            if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
+                list.extend(web.iter().cloned());
+            }
+        }
+        if self.job.web_job(self.h) {
+            if let Some(list) = tools.as_array_mut() {
+                list.push(dt::web_tool());
+            }
+        }
+        crate::connector_tool::extend(&mut tools, self.h.connectors);
+        if crate::person_questions::installed().is_some() {
+            if let Some(list) = tools.as_array_mut() {
+                list.push(crate::person_questions::tool().clone());
+            }
+        }
+        tools
+    }
 }
 
 impl Generator for ActorGenerator<'_> {
@@ -200,31 +269,7 @@ impl Generator for ActorGenerator<'_> {
                 (st.tl.cfg.clone(), st.tl.act_now)
             };
             // ACTOR_THINK and not self._act_now and thinks
-            let think = if !cfg.actor_think || act_now { json!(false) } else { self.thinks.clone() };
-            let attrs = self.job.a();
-            let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
-            if attrs.delegate {
-                if let Value::Array(list) = &mut tools {
-                    list.push(crate::developer_subagent::tool().clone());
-                }
-            }
-            let connector_read = !self.job.st().tl.connector_calls.is_empty();
-            if self.h.web.is_some() && !connector_read {
-                if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
-                    list.extend(web.iter().cloned());
-                }
-            }
-            if self.job.web_job(self.h) {
-                if let Some(list) = tools.as_array_mut() {
-                    list.push(dt::web_tool());
-                }
-            }
-            crate::connector_tool::extend(&mut tools, self.h.connectors);
-            if crate::person_questions::installed().is_some() {
-                if let Some(list) = tools.as_array_mut() {
-                    list.push(crate::person_questions::tool().clone());
-                }
-            }
+            let think = if !cfg.actor_think || act_now || self.direct_html { json!(false) } else { self.thinks.clone() };
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             kwargs.insert("think".into(), think);
@@ -233,7 +278,7 @@ impl Generator for ActorGenerator<'_> {
             kwargs.insert("model_sampling".into(), json!(true));
             kwargs.insert("think_budget".into(), json!(cfg.actor_think_budget_bytes));
             match self.h.chat {
-                Some(chat) => chat.call(vec![model, messages, tools], kwargs, scope).await,
+                Some(chat) => chat.call(vec![model, messages, self.tools()], kwargs, scope).await,
                 None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
             }
         })
@@ -4207,7 +4252,8 @@ impl Job {
             Some(f) => f.call(vec![model.clone()], Map::new(), Scope::default()).await?,
             None => json!(h.transport.thinking_supported(&model).await?),
         };
-        let generator = ActorGenerator { job: self, h, thinks };
+        let mut next_html = if run_only || !self.st().tl.host_parts.is_empty() { None } else { missing_html_delivery(self, h) };
+        let mut tried_html = false;
         let mut no_tool_streak = 0;
         let max_turns = self.st().tl.max_turns;
         for turn in 1..=max_turns {
@@ -4223,6 +4269,14 @@ impl Job {
                 self.host_note(&format!("{left} turns are left. If the program already does what the request asks on its examples, call finish now; otherwise fix only the most important remaining problem, then call finish."));
                 view = self.view()?;
             }
+            let recovery = next_html.take();
+            if let Some(path) = &recovery {
+                view = json!([
+                    {"role":"system","content":"Return the complete standalone HTML document as source text. Start with <!DOCTYPE html> and end with </html>. Implement the user's request and acceptance criteria within the output budget."},
+                    {"role":"user","content":json!({"request":self.contract_get("request"),"filename":path,"acceptance":crate::developer_checker::contract_text(&self.st().tl.acceptance_contract)}).to_string()}
+                ]);
+            }
+            let generator = ActorGenerator { job: self, h, thinks: thinks.clone(), direct_html: recovery.is_some() };
             self.st().live_active = h.live_sink.is_some();
             let generating = monotonic();
             let host_parts = std::mem::take(&mut self.st().tl.host_parts);
@@ -4234,7 +4288,7 @@ impl Job {
             };
             self.spent("actor", generating);
             self.st().live_active = false;
-            let (reply, metrics) = match outcome {
+            let (mut reply, metrics) = match outcome {
                 Ok(pair) => pair,
                 Err(error) if error.is("TimeoutError") => {
                     if error.message() != "local_model_timeout" {
@@ -4259,6 +4313,10 @@ impl Job {
                         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s("thinking_budget")),
                                                     ("elapsed_s", elapsed)]));
                         self.tl(|t| t.act_now = true);
+                        if !run_only && !tried_html {
+                            next_html = missing_html_delivery(self, h);
+                            tried_html = next_html.is_some();
+                        }
                         self.host_note("Your previous turn reasoned past its budget and was stopped before any tool call. Act now: make the single most useful tool call for the next step.");
                         continue;
                     }
@@ -4283,6 +4341,17 @@ impl Job {
                 }
                 Err(error) => return Err(error),
             };
+            let direct_html = recovery.is_some();
+            if let Some(path) = recovery {
+                let page = completed_html(&reply).filter(|_| missing_html_delivery(self, h).as_ref() == Some(&path));
+                let calls = page.map(|content| json!([
+                    {"function":{"name":"write_file","arguments":{"path":path,"content":content}}},
+                    {"function":{"name":"finish","arguments":{"summary":path}}}
+                ]));
+                self.history_push(json!({"step":turn,"phase":"html_direct","trigger":if turn == 1 {"initial"} else {"thinking_budget"},"document_complete":calls.is_some(),"path":path}));
+                reply["tool_calls"] = calls.unwrap_or_else(|| json!([]));
+                reply["content"] = json!("");
+            }
             self.tl(|t| t.act_now = false);
             let (eval_count, eval_duration) = (get(&metrics, "eval_count").clone(), get(&metrics, "eval_duration").clone());
             if py::truthy(&eval_count) && py::truthy(&eval_duration) {
@@ -4368,10 +4437,11 @@ impl Job {
             let cfg = self.tcfg();
             // Two or more build parts in one turn work at the same time (developer_builder.rs).
             let mut ready = self.build_parts_together(h, &calls, cfg.max_calls_per_turn, turn).await;
+            let mut direct_write_failed = false;
             for (index, call) in calls.iter().enumerate() {
                 let function = get(call, "function").clone();
                 let name = get(&function, "name").as_str().unwrap_or("").to_string();
-                let result = if final_.is_some() || index >= cfg.max_calls_per_turn {
+                let result = if final_.is_some() || direct_write_failed || index >= cfg.max_calls_per_turn {
                     not_executed(&cfg)
                 } else {
                     if !py::is_dict(&function) {
@@ -4398,6 +4468,9 @@ impl Job {
                         }
                     }
                 };
+                if direct_html && name == "write_file" && !py::truthy(get(&result, "ok")) {
+                    direct_write_failed = true;
+                }
                 let mut row = dict(vec![("step", json!(turn)), ("phase", s("tool")), ("tool", s(&name)), ("ok", get(&result, "ok").clone())]);
                 for key in ["reason", "path", "stage", "changed"] {
                     if py::has(&result, key) {
