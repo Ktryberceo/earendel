@@ -709,7 +709,7 @@ fn observed_single_page_reuses_only_the_same_positive_browser_contract() {
 }
 
 #[test]
-fn final_review_exhaustion_keeps_the_source_without_retrying_finish_or_marking_it_verified() {
+fn final_review_exhaustion_delivers_the_source_without_retrying_finish_or_marking_it_verified() {
     for reason in ["review_time_budget_exhausted", "review_token_budget_exhausted"] {
         let ws = MemWs::with(&[]);
         let cancel = Flag::default();
@@ -725,14 +725,15 @@ fn final_review_exhaustion_keeps_the_source_without_retrying_finish_or_marking_i
         block(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(8);
         let result = block(job.run_tool_loop(&h)).unwrap();
-        assert_eq!(result["reason"], reason, "{result}");
-        assert_eq!(result["ok"], false);
-        assert_eq!(result["review_status"], "incomplete");
+        // The end-of-job rule (2026-11-24): delivered at once, never verified, with the reason.
+        assert_eq!(result["ok"], true, "{result}");
+        assert!(!crate::developer_checker::labelled_verified(&result), "{result}");
+        assert!(result["review_concerns"].as_str().is_some_and(|c| c.contains("revisione")), "{result}");
+        assert!(result["history"].as_array().unwrap().iter().any(|r| r["phase"] == "review_unavailable" && r["reason"] == reason), "{result}");
         assert_eq!(result["finish_attempts"], 1);
         assert!(result["model_review"].is_null());
         assert_eq!(reviewer.seen.lock().unwrap().len(), 1);
         assert_eq!(ws.files.lock().unwrap()["main.rs"], source);
-        assert_eq!(*ws.exports.lock().unwrap(), 0);
     }
 }
 
@@ -3270,7 +3271,8 @@ impl Callable for Fixed {
 fn finish_stage(job: &Job, h: &Host<'_>, turn: i64) -> Value {
     match block(job.finish(h, &s("Fatto."), turn)) {
         Ok((Some(tool), None)) => tool["stage"].clone(),
-        Ok((_, Some(_))) => json!("delivered"),
+        Ok((_, Some(done))) if done["ok"] == json!(true) => json!("delivered"),
+        Ok((_, Some(done))) => json!(format!("stopped: {}", py::str_or_empty(&done["reason"]))),
         Ok((None, None)) => json!("none"),
         Err(error) => json!(format!("error: {}", error.message())),
     }
@@ -3307,4 +3309,41 @@ fn mandatory_checks_send_work_back_only_for_an_observed_failure_once() {
     assert_eq!(finish_stage(&job, &h, 1), json!("mandatory_checks"), "an observed failure goes back once");
     assert_ne!(finish_stage(&job, &h, 2), json!("mandatory_checks"), "never twice with the same detail");
     assert_eq!(job.acceptance_verdict(&h).unwrap()["reason"], json!("check_failed"), "and what goes out is not verified");
+}
+
+struct Exhausted;
+
+impl Callable for Exhausted {
+    fn identity(&self) -> u64 {
+        7_000_001
+    }
+    fn call<'a>(&'a self, _args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async { Err(crate::jobs_host::JobError::value("review_token_budget_exhausted")) })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Err(crate::jobs_host::JobError::value("review_token_budget_exhausted"))
+    }
+}
+
+/// Live, both runs of the spinning top: the review ran out of its budget and the job ended
+/// «sorgenti incompleti», failed. A review that did not finish is not a defect of the work: it is
+/// delivered, «non verificato», with the reason.
+#[test]
+fn a_review_that_ran_out_of_budget_delivers_the_work_unverified() {
+    let ws = MemWs::with(&[("index.html", "<button>Open</button><p>Result ready</p>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true, "text": "Result ready", "console": [], "steps": [], "frames": 60}));
+    let cancel = Flag::default();
+    let mut h = host(&ws, &cancel, None, None, None);
+    let reviewer = Exhausted;
+    h.review_v2_generate = Some(&reviewer);
+    let mut c = contract("python");
+    c["request"] = json!("Build a single HTML page that opens the result.");
+    let job = Job::new(Kind { tool_loop: true, review_v2: true }, ClassAttrs::default(), cfg(), c, s("fixture"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before_the_page".into());
+    assert_eq!(finish_stage(&job, &h, 1), json!("delivered"));
+    assert!(!crate::developer_checker::labelled_verified(&json!({"ok": true, "acceptance": job.acceptance_verdict(&h).unwrap(),
+        "review_concerns": job.st().tl.review_concerns.clone()})));
+    assert!(py::str_or_empty(&job.st().tl.review_concerns).contains("revisione"), "{}", job.st().tl.review_concerns);
 }

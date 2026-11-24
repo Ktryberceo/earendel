@@ -795,3 +795,20 @@ fn each_model_turn_is_journaled_with_its_reused_prompt_tokens() {
     assert_eq!((rows[1]["prompt_tokens"].clone(), rows[1]["cached_tokens"].clone(), rows[1]["output_tokens"].clone()), (json!(87), json!(7480), json!(1322)));
     assert!(read.invalid.is_none() && !read.torn);
 }
+
+/// tempi-lavori (2026-11-24): 18 jobs, 32 min of finishes refused with `reason: null` in the journal,
+/// 23 in a row in the turbine job; the refusal's stage was dropped. Every refused result keeps its
+/// stage and its reason.
+#[test]
+fn a_refused_finish_keeps_its_stage_and_reason_in_the_journal() {
+    let t = Temp::new("refusals");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    let call = opened.intent(3, "finish", &json!({"summary": "done"}));
+    opened.result(&call, &json!({"ok": false, "verified": false, "stage": "checker", "reason": "target_not_found"}), None, None);
+    let call = opened.intent(4, "finish", &json!({"summary": "done"}));
+    opened.result(&call, &json!({"ok": false, "verified": false, "stage": "mandatory_checks", "checks": []}), None, None);
+    let read = journal::read(opened.path()).unwrap();
+    let rows: Vec<&Value> = read.records.iter().filter(|r| r["kind"] == "result").collect();
+    assert_eq!((rows[0]["stage"].clone(), rows[0]["reason"].clone()), (json!("checker"), json!("target_not_found")), "{:?}", rows[0]);
+    assert_eq!((rows[1]["stage"].clone(), rows[1]["reason"].clone()), (json!("mandatory_checks"), json!("mandatory_checks")), "{:?}", rows[1]);
+}

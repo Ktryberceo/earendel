@@ -3323,7 +3323,11 @@ impl Job {
             self.tl(|t| t.declined_failure = Some(format!("mandatory_checks: {detail}")));
         }
         if let Some(problem) = self.existing_tests_problem(h, turn).await? {
-            return Ok((Some(problem), None));
+            let detail = text::head(&problem.to_string(), 400).to_string();
+            if self.rework_allowed(turn, "existing_tests", &detail, true) {
+                return Ok((Some(problem), None));
+            }
+            self.tl(|t| t.declined_failure = Some(format!("existing_tests: {detail}")));
         }
         // Qwen sometimes writes a comment in Chinese (rc1 trial row 37: "# Se il nuovo nome è uguale
         // al vecchio,跳过"): the person's language is the request's.
@@ -3437,7 +3441,10 @@ impl Job {
             let failures = self.acceptance(h, turn).await;
             self.spent("acceptance", accepting);
             let failures = failures?;
-            if !failures.is_empty() {
+            let detail = text::head(&Value::Array(failures.clone()).to_string(), 400).to_string();
+            if !failures.is_empty() && !self.rework_allowed(turn, "acceptance", &detail, true) {
+                self.tl(|t| t.declined_failure = Some(format!("acceptance: {detail}")));
+            } else if !failures.is_empty() {
                 return Ok((Some(dict(vec![
                     ("ok", json!(false)),
                     ("verified", json!(false)),
@@ -3486,9 +3493,15 @@ impl Job {
         let passed = match reviewed {
             Ok(passed) => passed,
             Err(error) if matches!(error.message(), "review_time_budget_exhausted" | "review_token_budget_exhausted") => {
-                // Return the terminal, incomplete-source result. Another finish would restart
-                // the same review budget; no static verdict was obtained on this source.
-                return Ok((None, Some(self.stop_result(error.message()))));
+                // The end-of-job rule: a review that did not finish in its budget is not a defect of
+                // the work. It is delivered, not verified, with the reason (live spinning top, both
+                // models: the job ended «sorgenti incompleti» and the download did not open).
+                let concerns = "La revisione automatica non si \u{e8} completata nel suo tempo: il lavoro \u{e8} consegnato cos\u{ec} com\u{2019}\u{e8}, senza revisione.";
+                self.tl(|t| t.review_concerns = s(concerns));
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("review_unavailable")), ("reason", s(error.message()))]));
+                let state = self.source_state(h)?;
+                self.tl(|t| t.review_unavailable = Some(state));
+                return self.deliver(h, turn).await;
             }
             Err(error) if error.is("ValueError") && dt::REVIEW_BREAKDOWNS.contains(&error.message()) => {
                 // The review model broke down (Ollama: "token repeat limit reached"), not the program,
@@ -3535,7 +3548,10 @@ impl Job {
                 t.review_blocks
             });
             let concern = py::idx(&self.st().review_report, "summary")?.clone();
-            if blocks > self.tcfg().review_blocks_per_job {
+            // A static reading is not an observation: only a defect the host reproduced (the web
+            // review's browser counterexample) may send the work back, through the end-of-job rule.
+            let observed = self.st().review_report["web_review_outcome"] == "material_problem";
+            if blocks > self.tcfg().review_blocks_per_job || !self.rework_allowed(turn, "static_review", &py::str_or_empty(&concern), observed) {
                 // The static review reads code without running it. Twice its concerns went back to
                 // the actor; now the program, which built, passed its checks and ran on the
                 // person's file, is delivered with the concerns written in the message (repair
@@ -3555,7 +3571,7 @@ impl Job {
                 ("verified", json!(false)),
                 ("stage", s("static_review")),
                 ("concern", concern),
-                ("note", s("A separate model read the source statically; this is not an executed test. Compare the concern with the actual code and the request. Fix real defects with source changes. If it is mistaken, call finish again and explain why.")),
+                ("note", s(&format!("The host reproduced this in the browser. Compare the concern with the actual code and the request. {REWORK_NOTE}"))),
             ])), None));
         }
         self.deliver(h, turn).await

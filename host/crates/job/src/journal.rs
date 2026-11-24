@@ -365,13 +365,23 @@ impl Journal {
                 summary.insert("written".into(), written.clone());
             }
         }
-        let row = obj(vec![
+        // A refusal always says where and why (tempi-lavori 2026-11-24: 18 jobs, 32 min of finishes
+        // refused with no reason recorded): its stage, and the stage as reason when it gave none.
+        let stage = py::get(result, "stage").clone();
+        let reason = match py::get(result, "reason") {
+            Value::Null if !ok && stage.is_string() => stage.clone(),
+            other => other.clone(),
+        };
+        let mut row = obj(vec![
             ("call_id", json!(call.call_id)),
             ("ok", json!(ok)),
-            ("reason", py::get(result, "reason").clone()),
+            ("reason", reason),
             ("summary", Value::Object(summary)),
             ("effect_state", json!(effect_state)),
         ]);
+        if stage.is_string() {
+            row.insert("stage".into(), stage);
+        }
         self.append_locked(&mut w, "result", row, call.effect != "none");
         w.current = None;
         drop(w);
