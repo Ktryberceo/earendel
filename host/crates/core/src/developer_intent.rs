@@ -430,11 +430,35 @@ fn default_runtime(request: &str, role: &Value, route: &Value) -> Option<&'stati
     Some(if truthy(get(route, "graphical")) { "rust" } else { "python" })
 }
 
+/// A service name can be input data for a filter. Keep the ordinary backend
+/// interpretation unless the request explicitly describes both streams and a field.
+fn backend_requested(intent: &str) -> bool {
+    if pyre!(r"\b(?:backend|back[ -]end|api|server)\b", I).is_search(intent) {
+        return true;
+    }
+    if !pyre!(r"\b(?:servizio|service)\b", I).is_search(intent) {
+        return false;
+    }
+    let input = pyre!(r"\b(?:stdin|standard input|input standard)\b", I);
+    let output = pyre!(r"\b(?:stdout|standard output|output standard)\b", I);
+    if !input.is_search(intent) || !output.is_search(intent) {
+        return true;
+    }
+    let service_target = pyre!(concat!(
+        r"\b(?:un|il|a|the)\s+(?:(?:python|node(?:\.js)?|rust|web|background|network)\s+)?(?:servizio|service)\b(?!\s+(?:field|column|key)\b)|",
+        r"\b(?:https?|endpoint|daemon|demone|listen(?:s|ing)?|in ascolto)\b"), I);
+    let field = pyre!(concat!(
+        r"\b(?:campo|chiave|colonna|field|key|column)\s+(?:(?:named|called|chiamat[oa])\s+)?(?:service|servizio)\b|",
+        r"\b(?:service|servizio)\s+(?:field|column|key)\b|",
+        r"\b(?:con|with|fields?|camp[oi])\s+(?:service|servizio)\s*[(,:]"), I);
+    service_target.is_search(intent) || !field.is_search(intent)
+}
+
 /// `_contract`: the developer contract a request selects by keywords.
 pub fn contract(request: &str) -> Value {
     let intent = selection_str(request);
     let front = pyre!(r"\b(?:frontend|front[ -]end|sito|website|interfaccia)\b", I).is_search(&intent);
-    let back = pyre!(r"\b(?:backend|back[ -]end|api|server|servizio|service)\b", I).is_search(&intent);
+    let back = backend_requested(&intent);
     let role = if front && !back {
         "frontend"
     } else if back && !front {
@@ -902,6 +926,23 @@ mod tests {
         let mut routes = Routes::new();
         routes.remember(text, route);
         developer_request(&json!({"user_message": text}), true, &routes).unwrap()
+    }
+
+    #[test]
+    fn stream_filters_with_service_fields_keep_the_command_line_role() {
+        let requests = [
+            ("Build a Python CLI that reads tickets from stdin and writes their ids to stdout. Each ticket has a field called service.", "development"),
+            ("Write a CLI that reads stdin and copies the service field to stdout.", "development"),
+            ("Crea un programma Python. Legge da stdin record con service (stringa) e peso. Scrive su stdout una riga per ciascun servizio.", "development"),
+            ("Build a Python HTTP server. Its import tool reads the service field from stdin and writes ids to stdout.", "backend"),
+            ("Build a Python service. Its helper reads a field called service from stdin and writes labels to stdout.", "backend"),
+            ("Build a Python tool to inspect the service.", "backend"),
+        ];
+        for (request, role) in requests {
+            let selected = routed(request, develop(json!("python"), false));
+            assert_eq!(selected["role"], role, "{request}");
+            assert_eq!(selected["runtime"], "python");
+        }
     }
 
     /// Live final27s, 2026-11-03: «Nel progetto trova in quali file e in quali righe si calcola la media dei
