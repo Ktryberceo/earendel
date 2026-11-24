@@ -174,6 +174,16 @@ replaced by the pilot's measured minutes. The full run uses the Heavy
 model the coordinator recommends (candidates: Inkling 2 Mini Q8, Qwen3.6 35B Q8 + MTP, Gemma 4 26B
 Q8; no default was chosen on 2026-11-24). Each run's summary is recorded in `bench/results.jsonl`.
 
+**Pilot as approved by the coordinator (2026-11-24):** five exercises, drawn with seeds
+`20261124-<language>` (2 Python, 2 JavaScript, 1 Rust): `python/scale-generator`,
+`python/variable-length-quantity`, `javascript/phone-number`, `javascript/complex-numbers`,
+`rust/word-count`. It runs on build 10 of `ai/lavori-veloci`, with the runner compiled from that
+build's commit, via `bench/leaderboards/run_pilot.sh <dist> <commit>`. The script runs the
+preconditions, builds the runner and aider's grader image, then takes the GPU lock, backs up
+`model-engine.json`, opens the app, runs the pilot, then quits the app, restores the settings and
+releases the lock. Sources: polyglot-benchmark 7e0611e7, aider 5dc9490b
+(`output/leaderboards/sources.txt`).
+
 Commands (after the pilot is approved and 00:40 has passed):
 
 ```bash
