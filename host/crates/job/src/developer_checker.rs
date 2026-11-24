@@ -227,6 +227,16 @@ pub fn resolve_command(command: &Value, sources: &[String]) -> Value {
             }
         })
         .collect();
+    // The command stops at the program: the script, `{program}`, or `--` (cargo run --, npm start --).
+    // Arguments come only from the checks (collaudo-app, build 18: «cargo run -- test_string» with the
+    // check's «ciao» ran «test_string ciao» and a correct count was judged wrong).
+    let end = resolved.iter().position(|part| {
+        part.as_str().is_some_and(|p| p == "--" || p == "{program}" || SCRIPTS.iter().any(|x| p.to_lowercase().ends_with(x)))
+    });
+    let resolved = match end {
+        Some(i) => resolved[..=i].to_vec(),
+        None => resolved,
+    };
     Value::Array(resolved)
 }
 
@@ -2540,13 +2550,20 @@ mod tests {
     #[test]
     fn a_command_written_before_the_code_runs_the_program_delivered() {
         let sources = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        assert_eq!(resolve_command(&json!(["python3", "<file>.py", "17"]), &sources(&["main.py"])), json!(["python3", "main.py", "17"]));
-        assert_eq!(resolve_command(&json!(["node", "script.js", "Hello", "world"]), &sources(&["main.js", "package.json"])), json!(["node", "main.js", "Hello", "world"]));
+        assert_eq!(resolve_command(&json!(["python3", "<file>.py", "17"]), &sources(&["main.py"])), json!(["python3", "main.py"]));
+        assert_eq!(resolve_command(&json!(["node", "script.js", "Hello", "world"]), &sources(&["main.js", "package.json"])), json!(["node", "main.js"]));
         assert_eq!(resolve_command(&json!(["python3", "<file>.py"]), &sources(&["primi.py"])), json!(["python3", "primi.py"]));
         // Kept: the named script exists, or nothing delivered matches.
         assert_eq!(resolve_command(&json!(["python3", "conta.py"]), &sources(&["conta.py", "main.py"])), json!(["python3", "conta.py"]));
         assert_eq!(resolve_command(&json!(["python3", "x.py"]), &sources(&["a.py", "b.py"])), json!(["python3", "x.py"]));
-        assert_eq!(resolve_command(&json!(["{program}", "17"]), &sources(&["src/main.rs"])), json!(["{program}", "17"]));
+        assert_eq!(resolve_command(&json!(["{program}", "17"]), &sources(&["src/main.rs"])), json!(["{program}"]));
+        // collaudo-app, build 18: «cargo run -- test_string» with args «ciao» ran «test_string ciao». The
+        // command stops at the program; the arguments come only from the checks.
+        assert_eq!(resolve_command(&json!(["cargo", "run", "--", "test_string"]), &sources(&["src/main.rs", "Cargo.toml"])), json!(["cargo", "run", "--"]));
+        assert_eq!(resolve_command(&json!(["python3", "main.py", "esempio.csv"]), &sources(&["main.py"])), json!(["python3", "main.py"]));
+        assert_eq!(resolve_command(&json!(["npm", "start", "--", "x"]), &sources(&["main.js"])), json!(["npm", "start", "--"]));
+        // Nothing to cut when the program is not recognisable.
+        assert_eq!(resolve_command(&json!(["./conta"]), &sources(&["conta.c"])), json!(["./conta"]));
     }
 
     #[test]
