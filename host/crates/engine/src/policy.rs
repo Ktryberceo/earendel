@@ -20,7 +20,7 @@ use earendel_i18n::{tr, trf};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use crate::catalog::{heavy_slots_available, Role, AVAILABLE_MARGIN_GB};
+use crate::catalog::{heavy_slots_sized, Role, AVAILABLE_MARGIN_GB};
 use crate::plan::{Plan, Wait};
 
 /// A kept model this large (Heavy) never leaves for a smaller one unless the person asks.
@@ -219,7 +219,12 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
 /// figure) beside `pending_gb` and the margin, and one while swap grows. final27v: Heavy loaded with two
 /// slots a minute after swap grew 0.9 GB, and ran a job for 11 minutes under held pressure.
 pub fn heavy_slots(cap: u32, available_gb: f64, pending_gb: f64, swap_growth_gb: Option<f64>) -> u32 {
-    heavy_slots_available(if swap_growth_gb.is_some() { 1 } else { cap }, available_gb, pending_gb)
+    heavy_slots_for(|n| crate::catalog::memory_gb(Role::Heavy, n), cap, available_gb, pending_gb, swap_growth_gb)
+}
+
+/// [`heavy_slots`] for a Heavy of `gb_at(slots)` GB (its own file's size, [`crate::catalog::entry_memory_gb`]).
+pub fn heavy_slots_for(gb_at: impl Fn(u32) -> f64, cap: u32, available_gb: f64, pending_gb: f64, swap_growth_gb: Option<f64>) -> u32 {
+    heavy_slots_sized(gb_at, if swap_growth_gb.is_some() { 1 } else { cap }, available_gb, pending_gb)
 }
 
 /// Why a model does not answer itself: the numbers of its [`Fit`].

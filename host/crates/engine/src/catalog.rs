@@ -74,8 +74,15 @@ pub const AVAILABLE_MARGIN_GB: f64 = 5.0;
 /// less what kept models still to load need (`pending_gb`) and [`AVAILABLE_MARGIN_GB`]. At least
 /// one, always with the full context: with one, helpers wait in turn instead of swapping.
 pub fn heavy_slots_available(cap: u32, available_gb: f64, pending_gb: f64) -> u32 {
+    heavy_slots_sized(|n| memory_gb(Role::Heavy, n), cap, available_gb, pending_gb)
+}
+
+/// [`heavy_slots_available`] for a Heavy of `gb_at(slots)` GB: a file «Usa per» has its own size
+/// ([`entry_memory_gb`]). 2026-11-24: Inkling 2 Mini Q8_0 got two slots by Arc's Heavy's 29.0 GB,
+/// then took 43.5 GB at two, past the 41.2 GB budget, and its preload waited for good.
+pub fn heavy_slots_sized(gb_at: impl Fn(u32) -> f64, cap: u32, available_gb: f64, pending_gb: f64) -> u32 {
     let room = available_gb - pending_gb - AVAILABLE_MARGIN_GB;
-    (1..=cap.max(1)).rev().find(|n| memory_gb(Role::Heavy, *n) <= room).unwrap_or(1)
+    (1..=cap.max(1)).rev().find(|n| gb_at(*n) <= room).unwrap_or(1)
 }
 
 impl Role {

@@ -941,6 +941,62 @@ fn heavy_slots_never_pass_the_fixed_budget() {
     assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "28.96 + Light 11.09 > 39");
 }
 
+/// Night of 23-24 Nov 2026, memory_mode «one», Inkling 2 Mini Q8_0 «Usa per» Heavy (38.8 GB at one
+/// slot, ~4.7 per more slot): at the start engine.log said «qwen3.6-35b-coding preload deferred: Arc
+/// Heavy is waiting for the Mac to free memory (it needs 48.5 GB including the margin, macOS has 46.2
+/// free)». Heavy's slots were chosen with Arc's own Heavy's size (2 slots fit), then judged with the
+/// file's (43.5 GB at 2 slots, past the 41.2 GB budget): a wait that no reading could ever end. The
+/// slots are chosen with the file's own size, so the preload loads at once with one slot.
+#[test]
+fn a_heavy_file_loads_at_the_start_with_the_slots_its_own_size_allows() {
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+                e.memory_gb = Some((38.82, 4.7));
+            }
+        }
+        c.one_model = true;
+        c.memory_budget_gb = Some(41.23);
+        // A reading with room (the Mac had 46+ GB free beside nothing loaded).
+        c.available_memory = Some(Arc::new(|| Some(60.0)));
+        c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+    });
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((status, v["done_reason"].as_str()), (200, Some("load")), "{v}");
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "43.5 GB at two slots is past 41.23");
+}
+
+/// The same start with the Mac really short of memory (30 GB free for 38.8 + 5): the preload answers at
+/// once («deferred», it loads by itself), and the setup's short question is refused at once with the
+/// reason and what happens next, which the window shows; nothing waits silently.
+#[test]
+fn a_heavy_file_short_of_memory_answers_at_once_with_the_reason() {
+    let w = world_with(vec![], |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+                e.memory_gb = Some((38.82, 4.7));
+            }
+        }
+        c.one_model = true;
+        c.memory_budget_gb = Some(41.23);
+        c.available_memory = Some(Arc::new(|| Some(30.0)));
+    });
+    let started = std::time::Instant::now();
+    let (_, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["done_reason"], "deferred", "{v}");
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "prompt": "Capitale della Francia?", "stream": false, "keep_alive": -1})));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("43,8") && text.contains("si carica da solo"), "one slot's 38.8 + 5 GB, and what happens next: {text}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+}
+
 /// The documents model is unloaded after an idle time, whatever keep_alive the chat sent; a follow-up
 /// question within ten minutes finds it loaded (final22: two minutes reloaded it cold).
 #[test]

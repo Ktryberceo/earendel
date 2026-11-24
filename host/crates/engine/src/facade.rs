@@ -608,7 +608,7 @@ fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)], settled:
             .sum()
     };
     let cap = if inner.pressure_capped.load(Ordering::SeqCst) { 1 } else { e.slots.max(1) };
-    Some((crate::policy::heavy_slots(cap, available, pending, growth), read_now, available, pending))
+    Some((crate::policy::heavy_slots_for(|n| crate::catalog::entry_memory_gb(e, n), cap, available, pending, growth), read_now, available, pending))
 }
 
 fn in_memory(status: &str) -> bool {
