@@ -12,6 +12,27 @@ use crate::developer_review_v2::{self as v2, Fut, Generate, Generated, PyFail, V
 use crate::jobs_host::{Callable, JobError, Scope, JR};
 use crate::jobs_py::{self as py, get, s};
 use serde_json::{json, Map, Value};
+use std::cell::Cell;
+
+/// Bound the whole review of the delivered source. The 5 KiB reference job on the
+/// M2 Max spent 239 s reviewing; at the measured 16–18 tok/s of the slower model,
+/// 1,600 output tokens take about 100 s. Larger requests and projects get additional
+/// room. The shared allowance covers extraction, tracing, checks, judge and retries.
+struct ReviewBudget {
+    tokens: i64,
+    seconds: u64,
+}
+
+impl ReviewBudget {
+    fn for_source(source: &Map<String, Value>, request: &Value) -> Self {
+        let bytes = request.as_str().map_or(0, str::len)
+            + source.values().filter_map(Value::as_str).map(str::len).sum::<usize>();
+        let kib = bytes.div_ceil(1024);
+        let tokens = (1024 + kib * 80 + source.len() * 96).clamp(1600, 12_000);
+        let seconds = 20 + tokens.div_ceil(16);
+        Self { tokens: tokens as i64, seconds: seconds as u64 }
+    }
+}
 
 /// The model behind the v2 steps: an injected `review_v2_generate`, or `ollama_generate`.
 enum ModelGenerate<'a> {
@@ -27,11 +48,14 @@ struct StepCall<'a> {
     validator: &'a dyn Validator,
     thinking: Value,
     step: String,
+    step_timeout: Value,
+    remaining_tokens: &'a Cell<i64>,
 }
 
 impl Generator for StepCall<'_> {
     fn generate<'a>(&'a self, _model: Value, messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
+            let timeout = crate::developer_job::py_min(timeout, self.step_timeout.clone());
             match self.model {
                 ModelGenerate::Injected(f) => {
                     // The Python caller's own schema objects and validator stand in for Rust's.
@@ -43,7 +67,8 @@ impl Generator for StepCall<'_> {
                 ModelGenerate::Ollama(model) => {
                     let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_default };
                     let think_limit = json!(v2::THINK_CALL_LIMIT_S);
-                    let generate = v2::ollama_generate(model.clone(), think_limit, json!(11434), &chat);
+                    let mut generate = v2::ollama_generate(model.clone(), think_limit, json!(11434), &chat);
+                    generate.remaining_tokens = Some(self.remaining_tokens);
                     let (value, metrics) = generate
                         .generate(messages, self.schema, self.validator, timeout, self.thinking.clone(), &self.step)
                         .await
@@ -59,12 +84,16 @@ struct V2Generate<'a> {
     job: &'a Job,
     h: &'a Host<'a>,
     model: ModelGenerate<'a>,
+    remaining_tokens: Cell<i64>,
 }
 
 impl Generate for V2Generate<'_> {
-    fn generate<'a>(&'a self, messages: Value, schema: &'a Value, validator: &'a dyn Validator, _timeout: Value, thinking: Value, step: &'a str) -> Fut<'a, Generated> {
+    fn generate<'a>(&'a self, messages: Value, schema: &'a Value, validator: &'a dyn Validator, timeout: Value, thinking: Value, step: &'a str) -> Fut<'a, Generated> {
         Box::pin(async move {
-            let call = StepCall { model: &self.model, h: self.h, schema, validator, thinking, step: step.to_string() };
+            let call = StepCall {
+                model: &self.model, h: self.h, schema, validator, thinking, step: step.to_string(),
+                step_timeout: timeout, remaining_tokens: &self.remaining_tokens,
+            };
             let result = self.job.generation(self.h, &call, messages).await.map_err(JobError::into_fail)?;
             py::unpack2(result).map_err(JobError::into_fail)
         })
@@ -123,20 +152,30 @@ impl Job {
             Some(f) => ModelGenerate::Injected(f),
             None => ModelGenerate::Ollama(reviewer_model.clone()),
         };
-        let generate = V2Generate { job: self, h, model };
         self.st().review_status = "pending".into();
         self.progress_event(h, Some("review"), true, vec![]);
         self.phase(h, "Progetto: controllo i requisiti uno per uno.").await?;
         let fingerprint_before = self.review_v2_fingerprint(h)?;
         let contract = self.contract();
-        let snapshot = Value::Object(self.source_snapshot(h)?);
+        let source = self.source_snapshot(h)?;
+        let request = py::idx(&contract, "request")?;
+        let budget = ReviewBudget::for_source(&source, request);
+        let generate = V2Generate { job: self, h, model, remaining_tokens: Cell::new(budget.tokens) };
+        let snapshot = Value::Object(source);
         let (support, checks, brief) = {
             let st = self.st();
             let checks: Vec<Value> = st.feedback.iter().filter(|row| py::has(row, "profile")).cloned().collect();
             (st.support.clone(), checks, if self.kind.tool_loop { st.tl.brief.clone() } else { Value::Null })
         };
         let no_thinking = self.st().review_no_thinking.clone();
-        let options = v2::ReviewOptions { thinking: self.a().review_v2_thinking.clone(), brief, no_thinking, ..Default::default() };
+        let options = v2::ReviewOptions {
+            // For a small deliverable use the same schemas and evidence without a separate reasoning pass.
+            thinking: if budget.tokens <= 2048 { json!(false) } else { self.a().review_v2_thinking.clone() },
+            timeout: json!(budget.seconds),
+            brief,
+            no_thinking,
+            ..Default::default()
+        };
         let result = v2::run_review_v2(
             &generate,
             py::idx(&contract, "request")?,
@@ -147,8 +186,21 @@ impl Job {
             &Value::Array(checks),
             &options,
         )
-        .await
-        .map_err(JobError::from)?;
+        .await;
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                if matches!(error.message(), "review_time_budget_exhausted" | "review_token_budget_exhausted") {
+                    let mut st = self.st();
+                    st.review_status = "incomplete".into();
+                    st.history.push(json!({
+                        "phase": "review_incomplete", "step": step, "reason": error.message(),
+                        "wall_limit_s": budget.seconds, "output_token_limit": budget.tokens,
+                    }));
+                }
+                return Err(JobError::from(error));
+            }
+        };
         if self.review_v2_fingerprint(h)? != fingerprint_before {
             return Err(JobError::value("review_source_changed"));
         }
@@ -183,6 +235,8 @@ impl Job {
         let mut row = Map::new();
         row.insert("step".into(), step);
         row.insert("phase".into(), s("review"));
+        row.insert("wall_limit_s".into(), json!(budget.seconds));
+        row.insert("output_token_limit".into(), json!(budget.tokens));
         row.insert("scope".into(), s("model_static_review_v2"));
         for (k, v) in report.as_object().expect("dict") {
             row.insert(k.clone(), v.clone());
@@ -198,4 +252,21 @@ impl Job {
 /// `PyFail` of the review module back to the job's error (attributes restored).
 pub fn fail(error: PyFail) -> JobError {
     JobError::from(error)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn final_review_budget_grows_with_the_work_to_review() {
+        let small = json!({"notes.html": "x".repeat(3072)});
+        let large = json!({"service.rs": "y".repeat(24 * 1024), "client.rs": "z".repeat(12 * 1024)});
+        let request = json!("Implement the requested behavior");
+        let small = ReviewBudget::for_source(small.as_object().unwrap(), &request);
+        let large = ReviewBudget::for_source(large.as_object().unwrap(), &request);
+        assert_eq!((small.tokens, small.seconds), (1600, 120));
+        assert!(large.seconds > small.seconds && large.tokens > small.tokens);
+    }
 }

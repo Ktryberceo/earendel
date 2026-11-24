@@ -3389,6 +3389,11 @@ impl Job {
         }
         let passed = match reviewed {
             Ok(passed) => passed,
+            Err(error) if matches!(error.message(), "review_time_budget_exhausted" | "review_token_budget_exhausted") => {
+                // Return the terminal, incomplete-source result. Another finish would restart
+                // the same review budget; no static verdict was obtained on this source.
+                return Ok((None, Some(self.stop_result(error.message()))));
+            }
             Err(error) if error.is("ValueError") && dt::REVIEW_BREAKDOWNS.contains(&error.message()) => {
                 // The review model broke down (Ollama: "token repeat limit reached"), not the program,
                 // which built and passed its checks and acceptance: it is delivered with that fact

@@ -442,6 +442,34 @@ fn write_check_finish_reaches_review_and_export() {
     assert_eq!(tool_results(&seen[1])[0]["changed"], json!(true));
 }
 
+#[test]
+fn final_review_exhaustion_keeps_the_source_without_retrying_finish_or_marking_it_verified() {
+    for reason in ["review_time_budget_exhausted", "review_token_budget_exhausted"] {
+        let ws = MemWs::with(&[]);
+        let cancel = Flag::default();
+        let source = "fn main() {}\n#[cfg(test)] mod tests { #[test] fn example() {} }";
+        let actor = Script::new(vec![
+            turn(vec![call("write_file", json!({"path": "main.rs", "content": source}))]),
+            turn(vec![call("finish", json!({"summary": "Completed counter."}))]),
+        ]);
+        let reviewer = Script::new(vec![json!({"raise": reason})]);
+        let mut h = host(&ws, &cancel, Some(&actor), None, None);
+        h.review_v2_generate = Some(&reviewer);
+        let job = Job::new(Kind { tool_loop: true, review_v2: true }, ClassAttrs::default(), cfg(), contract("rust"), s("fixture"), Value::Null);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(8);
+        let result = block(job.run_tool_loop(&h)).unwrap();
+        assert_eq!(result["reason"], reason, "{result}");
+        assert_eq!(result["ok"], false);
+        assert_eq!(result["review_status"], "incomplete");
+        assert_eq!(result["finish_attempts"], 1);
+        assert!(result["model_review"].is_null());
+        assert_eq!(reviewer.seen.lock().unwrap().len(), 1);
+        assert_eq!(ws.files.lock().unwrap()["main.rs"], source);
+        assert_eq!(*ws.exports.lock().unwrap(), 0);
+    }
+}
+
 /// Live job 2026-11-03 (47 min): six actor turns reasoned past the thinking budget, ≈ 140 s each, and the
 /// history showed none of that time. The lost turn now carries how long it ran.
 #[test]

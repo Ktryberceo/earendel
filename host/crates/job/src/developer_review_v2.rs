@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
+use std::cell::Cell;
 use std::pin::Pin;
 use std::sync::OnceLock;
 use std::time::Instant;
@@ -899,6 +900,17 @@ fn row(pairs: Vec<(&str, Value)>) -> Value {
 /// per-requirement difference searches are short focused questions without thinking.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_review_v2(generate: &dyn Generate, request: &Value, runtime: &Value, role: &Value, source: &Value, host_support: &Value, checks: &Value, options: &ReviewOptions) -> Result<Value, PyFail> {
+    let seconds = pyv::num(&options.timeout).unwrap_or(GENERATION_LIMIT_S as f64);
+    let duration = std::time::Duration::try_from_secs_f64(seconds)
+        .map_err(|_| PyFail::raise("ValueError", "invalid_review_timeout"))?;
+    let steps = review_steps(generate, request, runtime, role, source, host_support, checks, options);
+    tokio::time::timeout(duration, steps)
+        .await
+        .map_err(|_| PyFail::raise("ValueError", "review_time_budget_exhausted"))?
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn review_steps(generate: &dyn Generate, request: &Value, runtime: &Value, role: &Value, source: &Value, host_support: &Value, checks: &Value, options: &ReviewOptions) -> Result<Value, PyFail> {
     let ReviewOptions { check_thinking, timeout, brief, .. } = options;
     let context = render_context(request, runtime, role, source, host_support, checks, brief)?;
     let mut metrics = Map::new();
@@ -1187,10 +1199,12 @@ pub struct OllamaGenerate<'c> {
     pub think_limit: Value,
     pub port: Value,
     pub chat: &'c dyn Chat,
+    /// Shared by all native calls of one final review, including recovery attempts.
+    pub(crate) remaining_tokens: Option<&'c Cell<i64>>,
 }
 
 pub fn ollama_generate(model: Value, think_limit: Value, port: Value, chat: &dyn Chat) -> OllamaGenerate<'_> {
-    OllamaGenerate { model, think_limit, port, chat }
+    OllamaGenerate { model, think_limit, port, chat, remaining_tokens: None }
 }
 
 fn with_key(metrics: &Value, key: &str, value: Value) -> Result<Value, PyFail> {
@@ -1204,6 +1218,18 @@ fn with_key(metrics: &Value, key: &str, value: Value) -> Result<Value, PyFail> {
 
 impl OllamaGenerate<'_> {
     async fn once(&self, messages: Value, schema: &Value, validator: &dyn Validator, timeout: Value, think: bool, tokens: i64) -> Generated {
+        let tokens = if let Some(remaining) = self.remaining_tokens {
+            if remaining.get() == 0 {
+                return Err(PyFail::raise("ValueError", "review_token_budget_exhausted"));
+            }
+            let granted = tokens.min(remaining.get());
+            // Reserve before opening the stream. A disconnect without final counts spends
+            // the reservation, so an engine retry cannot silently exceed the review budget.
+            remaining.set(remaining.get() - granted);
+            granted
+        } else {
+            tokens
+        };
         let call = ChatCall {
             timeout,
             timeout_keyword: true,
@@ -1225,7 +1251,15 @@ impl OllamaGenerate<'_> {
             }
             Err(error) => return Err(error),
         };
+        if let Some(remaining) = self.remaining_tokens {
+            if let Some(used) = metrics.get("eval_count").and_then(Value::as_i64).filter(|n| (0..=tokens).contains(n)) {
+                remaining.set(remaining.get() + tokens - used);
+            }
+        }
         if pyv::eq(pyv::get_or_null(&reply, "done_reason")?, &json!("length")) {
+            if self.remaining_tokens.is_some_and(|remaining| remaining.get() == 0) {
+                return Err(PyFail::raise("ValueError", "review_token_budget_exhausted"));
+            }
             return Err(PyFail::output_limit("review_output_limit"));
         }
         let value = match pyobj::loads(pyv::idx(&reply, "content")?, &pyobj::Loads::default()) {
@@ -1453,6 +1487,28 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
 mod tests {
     use super::*;
 
+    #[test]
+    fn final_review_cancels_a_stalled_generator_at_its_total_deadline() {
+        struct Stalled;
+        impl Generate for Stalled {
+            fn generate<'a>(&'a self, _: Value, _: &'a Value, _: &'a dyn Validator, _: Value, _: Value, _: &'a str) -> Fut<'a, Generated> {
+                Box::pin(std::future::pending())
+            }
+        }
+        crate::bridge::block_on(async {
+            let options = ReviewOptions { timeout: json!(0.03), ..ReviewOptions::default() };
+            let request = json!("A command-line calculator");
+            let runtime = json!("node");
+            let role = json!("developer");
+            let source = json!({"calculator.js": "console.log(6 * 7)"});
+            let checks = json!([]);
+            let review = run_review_v2(&Stalled, &request, &runtime, &role, &source, &Value::Null, &checks, &options);
+            let result = tokio::time::timeout(std::time::Duration::from_millis(250), review).await;
+            let error = result.expect("review exceeded its own deadline").unwrap_err();
+            assert_eq!(error.message(), "review_time_budget_exhausted");
+        });
+    }
+
     fn src() -> Value {
         json!({"main.rs": "fn add(a: i32, b: i32) -> i32 { a + b }\nfn main() { println!(\"{}\", add(2, 3)); }\n#[cfg(test)] mod t { use super::*; #[test] fn adds() { assert_eq!(add(2, 3), 5); } }\n"})
     }
@@ -1597,6 +1653,48 @@ mod tests {
         assert_eq!(calls[1].think_budget, None);
         assert_eq!(metrics["thinking_fallback"], json!("review_thinking_budget"));
         assert!(metrics["thinking_lost_ms"].as_f64().is_some(), "{metrics}");
+    }
+
+    #[test]
+    fn final_review_shares_output_room_between_steps_and_stops_without_a_verdict() {
+        let verdicts = json!({"verdicts": []});
+        let chat = calls(vec![Ok(verdicts.clone())]);
+        let remaining = Cell::new(25);
+        let mut generate = ollama_generate(json!("local"), json!(300), json!(11434), &chat);
+        generate.remaining_tokens = Some(&remaining);
+        let validator = validator_for(judge_schema());
+        let first = crate::bridge::block_on(generate.generate(json!([]), judge_schema(), &validator, json!(60), json!(false), "judge"));
+        assert_eq!(first.unwrap().0, verdicts);
+        // This transport has no eval_count. There is no evidence to refund its reservation.
+        let next = crate::bridge::block_on(generate.generate(json!([]), judge_schema(), &validator, json!(60), json!(false), "judge"));
+        assert_eq!(next.unwrap_err().message(), "review_token_budget_exhausted");
+        assert_eq!(chat.calls.borrow().len(), 1);
+        assert_eq!(chat.calls.borrow()[0].num_predict, json!(25));
+    }
+
+    #[test]
+    fn final_review_only_refunds_measured_unused_tokens_and_never_passes_a_truncated_verdict() {
+        struct Metered;
+        impl Chat for Metered {
+            fn chat<'a>(&'a self, _: &'a Value, _: Value, _: Value, call: ChatCall) -> Fut<'a, Generated> {
+                Box::pin(async move {
+                    let limit = call.num_predict.as_i64().unwrap();
+                    let reason = if limit >= 15 { "stop" } else { "length" };
+                    Ok((json!({"content": "{\"verdicts\":[]}", "done_reason": reason}), json!({"eval_count": limit.min(15)})))
+                })
+            }
+        }
+        let remaining = Cell::new(25);
+        let mut generate = ollama_generate(json!("local"), json!(300), json!(11434), &Metered);
+        generate.remaining_tokens = Some(&remaining);
+        let validator = validator_for(judge_schema());
+        let call = || crate::bridge::block_on(generate.generate(json!([]), judge_schema(), &validator, json!(60), json!(false), "judge"));
+        assert!(call().is_ok());
+        assert_eq!(remaining.get(), 10);
+        let error = call().unwrap_err();
+        assert_eq!(error.message(), "review_token_budget_exhausted");
+        assert!(!error.is("OutputLimit")); // Individual inconclusive searches may catch OutputLimit.
+        assert_eq!(remaining.get(), 0);
     }
 
     /// The budget sits above every thinking that finished (largest measured 19 492 bytes, judge,
