@@ -3,6 +3,11 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-24 — Primo HTML di un progetto vuoto
+- Inkling 2 Mini Q8_0 a 32K ha scritto una pagina di 24.484 byte dopo 1.767,1 s sul candidato 6251e771. La pagina risponde a clic, trascinamento e replay. Prova interrotta prima dello ZIP.
+- Sul ramo `ai/lavori-veloci`, 90322ae5 evita il brief preliminare per una singola pagina nuova senza input. 1ee87019 chiede direttamente il documento, lo scrive con i controlli ordinari e avvia la verifica del browser.
+- Le due regressioni sono state riprodotte prima della correzione. 85/85 test del modulo di lavoro superati. Rapporto e percorsi nel [passaggio di consegne](prompts/consegna-claude-pagine-statiche-2026-11-24.md).
+
 ## 2026-11-24 — Consegna delle pagine statiche e revisione nel lavoro nativo
 - Ramo separato `ai/lavori-veloci`. Il controllo apre il file richiesto e il verificatore esercita i suoi controlli nello stesso WebKit dell’app.
 - Baseline con Qwen3.6 35B coding Q4: 377,1 s di lavoro, 239,5 s di revisione e zero verifiche comportamentali eseguite.

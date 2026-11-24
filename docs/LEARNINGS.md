@@ -3093,3 +3093,7 @@ restored from git at once. Assert a slice is non-empty (or `count == 1`) before 
 ## 2026-11-24 — Measure delivery through the final review
 
 For Inkling 2 Mini Q8, the first single-page run reached `finish` in 36 min 27 s. Review was still running 47 minutes after the request. Record the time to first file, to `finish`, and to a terminal review separately. The observed 47 minutes is a lower bound on delivery time. Source: `output/inkling-2-mini/turbina-volo.md`, worktree suspicious-almeida-074e67, attempt 1.
+
+## 2026-11-24 — First HTML write and completed chat delivery are separate measurements
+
+On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A later write_file turn used 815.25 s and generated 15,283 tokens, but wrote a working 24,484-byte standalone page. Tool arguments were buffered until the complete call. An empty directory during generation could not distinguish a pending write from a stalled job. Record first HTML, completed checks and downloadable delivery separately. The baseline was stopped before export. See [evidence and candidate](prompts/consegna-claude-pagine-statiche-2026-11-24.md).

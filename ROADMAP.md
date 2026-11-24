@@ -117,6 +117,8 @@ are in `output/lavori-veloci/DIARIO.md` and `output/lavori-veloci/live-candidato
 
 The 3D replay on Qwen3.6 35B coding Q4 wrote HTML in 206.6 s. After 23 attempts to finish, the job was stopped at 24 min 40 s. The offline artifact responded to its controls, but its rotor was visually unrecognizable. Commit `4b21910c` corrects the desktop-runtime contract for an explicit static page. Next native verification covers visual fidelity and ZIP delivery. Three CLI runs on Qwen3.5 9B Q4 produced correct local programs and zero downloadable ZIPs. See the feature diary for the remaining review issue.
 
+The first-write and browser-check changes are in 90322ae5 and 1ee87019. The [handoff](docs/prompts/consegna-claude-pagine-statiche-2026-11-24.md) records the previous 29 min 27 s first write and offline interaction checks.
+
 **Original timing target:**
 - A single HTML page asked in chat with Inkling 2 Mini Q8 took 36 min to reach `finish`, with review still running at 47 min (start 23:30 on 2026-11-23,
   progetto-4f59f4c0eefc): the model writes a generator `main.js` instead of the HTML, one write_file was refused

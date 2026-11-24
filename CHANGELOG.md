@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Local development jobs
+- New standalone HTML jobs can write the complete page on the first generation and pass it to the browser checks. Existing projects and jobs with attachments keep their normal tools.
 - Single-page requests deliver the HTML directly and the native job opens the delivered file in WebKit. Explicit static data requests are checked on their own output file.
 - Static jobs receive the writable artifact path before generation, and the chat gives opening instructions for the file in the delivered archive. A project reply lost from the saved chat can be restored on its original branch.
 - Final review shares a time limit and an output-token budget across its steps. When the budget runs out, the project keeps its sources and reports an incomplete review.
