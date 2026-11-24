@@ -565,6 +565,25 @@ fn passed() -> Value {
 }
 
 #[test]
+fn a_published_page_points_to_the_actual_browser_file() {
+    let checked = json!({"step":7,"phase":"check","origin":"finish","profile":"check_web","ok":true,"path":"pages/turni estivi.HTM"});
+    let files = json!(["pages/turni estivi.HTM", "build/web-check/screenshot.png"]);
+    for folder in [false,true] {
+        let directions = super::checked_file_directions(std::slice::from_ref(&checked), &files, folder).expect("opening instructions for the published HTML");
+        assert!(directions.contains("pages/turni estivi.HTM") && directions.contains("browser"));
+        assert!(!directions.contains("main.py") && !directions.contains("Terminale"));
+    }
+    assert!(super::checked_file_directions(std::slice::from_ref(&checked), &json!(["other.html"]), true).is_none());
+    let cli = json!({"step":8,"phase":"check","origin":"finish","profile":"python_check","ok":true,"path":"main.py"});
+    let recipe = json!({"step":8,"phase":"check","origin":"finish","profile":"project_recipe","ok":true,"path":"build"});
+    for last in [cli,recipe] {
+        assert!(super::checked_file_directions(&[checked.clone(),last], &files, true).is_none());
+    }
+    let data = json!({"step":7,"phase":"check","origin":"finish","profile":"check_static_file","ok":true,"path":"catalogo.csv"});
+    assert!(super::checked_file_directions(&[data], &json!(["catalogo.csv"]), true).unwrap().contains("catalogo.csv"));
+}
+
+#[test]
 fn test_a_command_line_tool_is_run_where_it_is_with_a_real_run_quoted() {
     let cli = json!({"runtime": "rust", "needs_launch": false});
     let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR), &passed()).unwrap();

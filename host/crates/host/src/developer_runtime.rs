@@ -796,6 +796,35 @@ pub fn with_target_notes(text: &str, notes: &[String]) -> String {
     }
 }
 
+/// Directions for the artifact checked at finish and included in the published archive.
+fn checked_file_directions(rows: &[Value], files: &Value, project_folder: bool) -> Option<String> {
+    // Only the mandatory finish check chooses the deliverable. An actor may also inspect
+    // an HTML file in a CLI project, and imported projects finish with their own recipe.
+    let check = rows.iter().rev().find(|row| row["phase"] == "check" && row["origin"] == "finish")?;
+    let name = check["path"].as_str()?;
+    if check["ok"] != true || !files.as_array()?.iter().any(|file| file == name) {
+        return None;
+    }
+    let path = std::path::Path::new(name);
+    if name.chars().any(char::is_control) || !path.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        return None;
+    }
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let ticks = "`".repeat(1 + name.split(|c| c != '`').map(str::len).max().unwrap_or(0));
+    let name = format!("{ticks} {name} {ticks}");
+    let open = match (check["profile"].as_str()?, ext.as_str()) {
+        ("check_web", "html" | "htm") => trf!("Apri il file {} nel browser.", name),
+        ("check_static_file", "csv") => trf!("Apri il file {} con un foglio di calcolo.", name),
+        ("check_static_file", "json" | "txt" | "md" | "markdown") => trf!("Apri il file {} con un editor di testo.", name),
+        _ => return None,
+    };
+    Some(if project_folder {
+        format!("{open}{}", tr("\n\nSe vuoi una copia, usa Scarica."))
+    } else {
+        trf!("Usa Scarica ed estrai il progetto. {}", open)
+    })
+}
+
 /// How the brief tells the person to run each runtime's program (`brief_environment_*.txt`).
 pub fn entry_command(runtime: &str) -> Option<&'static str> {
     match runtime {

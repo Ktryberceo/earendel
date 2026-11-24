@@ -453,11 +453,17 @@ impl<'e> Rt<'e> {
         let concerns = self.get(&result_ref, "review_concerns")?;
         let project_dir = self.project_folder(workspace)?;
         let acceptance = self.get(&result_ref, "acceptance")?;
+        let files = self.get(&result_ref, "delivered_files")?;
         let run_only = py::dget(&contract, "run_only")? == json!(true);
         let mut text = if run_only {
             super::run_only_text(&acceptance, &self.get(&result_ref, "finish_summary")?)
         } else {
-            let text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?;
+            let text = if let Some(directions) = super::checked_file_directions(&rows, &files, project_dir.is_some()) {
+                let headline = super::delivery_headline(&s(verification), &concerns, &acceptance)?;
+                format!("{headline} {directions}")
+            } else {
+                self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?
+            };
             super::with_summary_checked(&text, &self.get(&result_ref, "finish_summary")?, &acceptance)
         };
         let request = py::str_of(&py::dget(&contract, "request")?);
@@ -502,7 +508,7 @@ impl<'e> Rt<'e> {
                 ("launch_observed", json!(false)),
                 ("desktop_saved", json!(!desktop.is_null())),
                 // What was delivered, for the Artefatti page: never the model's scratch in build/.
-                ("delivered", json!({"files": self.get(&result_ref, "delivered_files")?, "output": self.get(&result_ref, "declared_output")?})),
+                ("delivered", json!({"files": files, "output": self.get(&result_ref, "declared_output")?})),
             ]
             .into_iter()
             .chain(super::acceptance_receipt(&json!({"ok": true, "review_concerns": concerns, "acceptance": acceptance})))
