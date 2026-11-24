@@ -493,6 +493,21 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                     return Err(WorkspaceError::NodeTestRequiresIsolationNone.into());
                 }
                 if !path.is_empty() {
+                    // A folder of the project runs the JavaScript test files inside it (collaudo-app,
+                    // build 8: «tests» was read as a file and refused).
+                    let folder = format!("{}/", path.trim_end_matches('/'));
+                    let inside: Vec<String> = self
+                        .sources()?
+                        .into_iter()
+                        .filter(|row| row.path.starts_with(&folder) && [".js", ".cjs", ".mjs"].iter().any(|s| row.path.ends_with(s)))
+                        .map(|row| self.path_of(&row.path))
+                        .collect();
+                    if !inside.is_empty() {
+                        parts(path.trim_end_matches('/'), false)?;
+                        let mut command = vec![node, "--test".into(), "--test-isolation=none".into()];
+                        command.extend(inside);
+                        return Ok((vec![command], vec![]));
+                    }
                     return Ok((
                         vec![vec![
                             node,

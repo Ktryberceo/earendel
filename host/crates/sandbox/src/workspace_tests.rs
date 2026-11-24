@@ -1478,3 +1478,25 @@ fn test_diagnose_stops_at_its_time_limit() {
     let report = workspace.run("diagnose", "main.py", None, 0.01).unwrap();
     assert!(!report.ok && report.timed_out, "{report:?}");
 }
+
+/// collaudo-app, build 8: `run_check node_test` with path «tests» was refused as unsafe_path (a folder
+/// read as a file), and the job's own tests could not run. A folder of the project runs the
+/// JavaScript test files inside it.
+#[test]
+fn node_test_on_a_folder_runs_its_test_files() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    workspace.node_isolation_supported = true;
+    workspace.tools.node = Some("/fixture/node".into());
+    workspace.write_file("main.js", "// app\n").unwrap();
+    workspace.write_file("tests/somma.test.js", "// test\n").unwrap();
+    workspace.write_file("tests/route.js", "// test\n").unwrap();
+    workspace.write_file("tests/data.json", "{}\n").unwrap();
+    match workspace.check_identity("node_test", "tests") {
+        crate::runs::Identity::Node(_, files) => {
+            let names: Vec<&str> = files.iter().map(|f| f.rsplit('/').next().unwrap()).collect();
+            assert_eq!(names, ["route.js", "somma.test.js"], "{files:?}");
+        }
+        other => panic!("{other:?}"),
+    }
+}
