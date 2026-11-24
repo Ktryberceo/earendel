@@ -705,6 +705,12 @@ fn loading(inner: &Inner) {
 }
 
 /// The memory plan for the catalog as it is now; `None` without a fixed budget.
+/// The models' budget every memory decision uses: the engine's (with `memory_reserve_gb`), else the
+/// default for this Mac's memory; `None` when neither is known.
+fn models_budget(inner: &Inner) -> Option<f64> {
+    inner.cfg.memory_budget_gb.or_else(|| inner.cfg.memory_bytes.map(crate::catalog::models_budget_gb))
+}
+
 fn plan(inner: &Inner) -> Option<crate::plan::Plan> {
     inner.cfg.memory_budget_gb.map(|budget| crate::plan::Plan::with_mode(budget, &catalog_now(inner).entries, inner.cfg.one_model))
 }
@@ -2415,10 +2421,11 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
         .into_iter().next().map(|(_, f)| f).ok_or(tr("serve il percorso completo di un file .gguf"))?;
     let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or(tr("questo livello non c'è"))?;
     let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
-    let room = inner.cfg.memory_bytes.map(|m| crate::role_files::room_gb_for(role, m, inner.cfg.one_model));
+    let budget = models_budget(inner);
+    let room = budget.map(|b| crate::role_files::room_gb_in(role, b, inner.cfg.one_model));
     let checked = crate::role_files::check_measured(&file, &kv, e.ctx, room, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure))?;
-    if let Some(memory) = inner.cfg.memory_bytes {
-        if !crate::role_files::fits_for(role, checked.gb, memory, inner.cfg.one_model) {
+    if let Some(budget) = budget {
+        if !crate::role_files::fits_in(role, checked.gb, budget, inner.cfg.one_model) {
             return Err(trf!("serve {:.1} GB di memoria: è più di quanto questo Mac lascia ai modelli", checked.gb));
         }
     }
@@ -2945,7 +2952,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
-            match crate::model_search::inspect_for(&body, crate::settings::DEFAULT_KV_CACHE, inner.cfg.memory_bytes, inner.cfg.one_model, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure)) {
+            match crate::model_search::inspect_for(&body, crate::settings::DEFAULT_KV_CACHE, models_budget(inner), inner.cfg.one_model, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure)) {
                 Ok(v) => Response::json(200, &v),
                 Err(e) => Response::error(400, &e),
             }

@@ -13,6 +13,8 @@ cambiato, risultato misurato, prossimo passo.
   motore di final29 con 22 GB letti carica, con 40-41 GB letti rimanda («48,5 … 46,2»: più memoria libera, peggio)
   e ripristina un'ancora di Qwen in Inkling con HTTP 400; il motore del ramo carica (1 slot) e non prova il file.
   Evidenze: `output/motore-difetti/` nel worktree laughing-bhabha-ec4ae4.
+- Poi: «Usa per», l'ispezione di un file e il controllo all'avvio usavano il budget predefinito (41,2 GB), non
+  quello di `memory_reserve_gb` (45 GB su questo Mac): un Heavy da 42,1 GB era rifiutato. Ora tutti lo stesso.
 - Prossimo: integrazione nella build e check.sh completo dal coordinatore.
 
 ## 2026-11-24 — Notte e mattina con Codex: classifica Heavy e consegna veloce delle pagine HTML

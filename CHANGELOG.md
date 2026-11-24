@@ -8,6 +8,8 @@
 - When Heavy is not ready at the start, the preparation screen says why and that it loads by itself.
 - A saved chat cache is restored only into the model that saved it: no more «Unable to restore slot» after
   Heavy's file changed.
+- «Usa per» and the inspection of a file measure the room with this Mac's models' budget (`memory_reserve_gb`),
+  as the plan and Impostazioni already did: a 42.1 GB Heavy file fits a 45 GB budget.
 
 ### final29 · 0.3.1-rc1
 - The macOS candidate brings the chat approval cards, provider settings and model picker together with the final28r fixes, the updated llama.cpp engine and model memory modes in one build.

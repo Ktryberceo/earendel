@@ -1707,6 +1707,55 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
 }
 
 /// A tiny llama GGUF (4096 tokens of context, a small attention), enough for «Usa per».
+/// 2026-11-24: Giuseppe set this Mac's models' budget to 45 GB (`memory_reserve_gb` 23.719 on 64 GiB). The
+/// plan and /earendel/machine honoured it, but «Usa per» and the inspection of a file measured the room with
+/// the default reserve (41.2 GB): a 42.1 GB Heavy file was refused although the budget holds it. Every
+/// path uses the configured budget: the file is taken, and loads with one slot.
+#[test]
+fn a_configured_budget_lets_use_for_take_a_heavy_file_that_fits_it() {
+    let dir = std::env::temp_dir().join(format!("use-for-budget-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("big.gguf");
+    tiny_gguf(&file);
+    let settings = dir.join("model-engine.json");
+    let budget = earendel_engine::plan::budget_gb(64 << 30, Some(23.719));
+    assert!((budget - 45.0).abs() < 0.01, "{budget}");
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let (s2, d2) = (settings.clone(), dir.clone());
+    let w = world_with(vec![], move |cfg| {
+        for e in &mut cfg.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        cfg.settings_file = Some(s2.clone());
+        cfg.memory_bytes = Some(64 << 30);
+        cfg.memory_budget_gb = Some(budget);
+        cfg.one_model = true;
+        cfg.available_memory = Some(Arc::new(|| Some(60.0)));
+        cfg.measure = Some(Arc::new(|_: &earendel_engine::role_files::RoleFile, _: &str, tried: &[(u32, u32)]| {
+            Ok(tried.iter().map(|&(ctx, ubatch)| earendel_engine::role_files::Measured { ctx, ubatch, gb: 42.1, context_gb: 4.7 }).collect())
+        }));
+        cfg.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+        cfg.cloud = Some(Arc::new(earendel_engine::cloud::Cloud::new(&d2, Box::new(earendel_engine::cloud::keys::MemoryKeys::default()), "admin-0123456789abcdef".into())));
+    });
+    let admin = [("X-Earendel-Admin", "admin-0123456789abcdef")];
+    let (status, reply) = request_with(w.port, "POST", "/earendel/models/inspect", Some(json!({"gguf": file})), &admin);
+    let v: Value = serde_json::from_slice(&reply).unwrap_or(Value::Null);
+    assert_eq!((status, v["fits"]["heavy"].clone()), (200, json!(true)), "{}", String::from_utf8_lossy(&reply));
+    let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "gguf": file})), &admin);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
+    let machine: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/machine", None).1).unwrap();
+    assert!((machine["budget_gb"].as_f64().unwrap() - 45.0).abs() < 0.01, "{machine}");
+    let (_, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["done_reason"], "load", "{v}");
+    assert_eq!(set.lock().unwrap().last().cloned(), Some(("qwen3.6-35b-coding".to_string(), 1)), "42.1 + 4.7 at two slots is past 45");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn tiny_gguf(path: &std::path::Path) {
     let mut b = b"GGUF".to_vec();
     b.extend(3u32.to_le_bytes());

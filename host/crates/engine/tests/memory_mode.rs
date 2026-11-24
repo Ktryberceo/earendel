@@ -99,3 +99,18 @@ fn with_one_model_light_s_requests_go_to_the_loaded_level_and_light_never_comes_
     // Two keeps today's behaviour: Light is not yielding before anything happened.
     assert!(!Policy::with_mode(Duration::from_secs(300), false).light_yields());
 }
+
+/// 2026-11-24: this Mac's `memory_reserve_gb` 23.719 gives a 45 GB budget. A 42.1 GB Heavy file plans with
+/// one slot in «one» and fits «Usa per» within that budget, not within the default 41.2.
+#[test]
+fn a_configured_reserve_plans_a_heavy_file_the_default_would_refuse() {
+    let budget = budget_gb(gib(64), Some(23.719));
+    assert!((budget - 45.0).abs() < 0.01, "{budget}");
+    let mut c = Catalog::pinned();
+    c.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap().memory_gb = Some((42.1, 4.7));
+    let plan = Plan::with_mode(budget, &c.entries, true);
+    let heavy = plan.resident.iter().find(|r| r.role == Role::Heavy).expect("Heavy resident");
+    assert_eq!((heavy.slots, (heavy.gb * 10.0).round() / 10.0), (1, 42.1));
+    assert!(role_files::fits_in(Role::Heavy, 42.1, budget, true));
+    assert!(!role_files::fits_in(Role::Heavy, 42.1, budget_gb(gib(64), None), true), "the default 41.2 refuses it");
+}
