@@ -20,7 +20,11 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   reliable way to turn reasoning off without changing the prompt's start; per-turn reuse is now journaled
   (`model` records, `cached_tokens` null when not reported). In the same live run the cache was reused between
   turns (up to 31,278 tokens) except after a `view_image` call, which swaps the vision model in under
-  `memory_mode` «one».
+  `memory_mode` «one». Proposal (not yet probed on Qwen, GPU busy): choose the way to turn reasoning off per
+  model family in the catalog. Inkling 2 keeps the template's `reasoning_effort: "none"` (the only reliable
+  one measured); Qwen 3.5–3.8, whose `enable_thinking: false` rewrites the first system message, would use the
+  sampler budget instead, but only after the same probe (budgets 0, 1, 8, 64; with and without a JSON schema)
+  passes on that family; otherwise the job avoids switching reasoning inside one conversation.
 
 - **2026-11-24 — Record the dependencies supplied by the host when comparing offline 3D work.** In the [Thinking Machines demo at 0:23](https://thinkingmachines.ai/_astro/planebench-demo3.FdsHOEHH.mp4#t=23), the agent copies an existing Three.js installation into the project. The [published simulator](https://thinkingmachines.ai/art/inkling-2-mini/flight-simulator/) imports that local ES module. Our first spinning tops used pinned classic scripts from CDNs. Record first authored HTML, exported HTML, and browser verification separately. A missing library and an undefined application function require different fixes.
 
@@ -501,6 +505,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   fall back to an answer from the files.
 
 ## Harness and agent loop
+
+- **2026-11-24 — The host must never send work back for its own guess.** The live spinning top (Qwen3.8 27B Q8_0
+  job, journal `20261124T180850681Z-a6c09041`) was done at 10.5 min and delivered at 57: the acceptance
+  contract, written before the page existed, clicked a control it had invented («topo», in Italian against
+  its instruction), and the host refused three good finishes for it; each refusal brought a whole-file
+  rewrite at 5 tokens/s. tempi-lavori found the same pattern in 102 journals (identical refusals 87 min,
+  non-applicable checks 34 min, rewrites 82 min, refusals with no recorded reason 32 min). Rule now (one gate,
+  `rework_allowed`): rework only for a defect the host observed and the model can act on, once, never with a
+  detail already given, within the time to the first finish, answered with an edit; anything else is
+  delivered «non verificato» with the reason. Second lesson: with the display off or the screen locked, WebKit
+  runs no animation frame and clamps hidden timers to a few a second; the helper now drives the page's
+  frames with its own tick. Fixes 7e1bf513, ad4ad9f9, 726edd5e, c10726a2.
 
 - **2026-11-24 — The host's browser never ran an animation frame, so every animated page passed.** `web_check`
   opened WebKit in a window never on a screen and never dequeued AppKit events: `requestAnimationFrame` ran
