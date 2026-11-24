@@ -373,8 +373,10 @@ impl Workspace {
                 ));
             }
             let prefix = format!("{}/", self.root_text);
-            let files = commands[0][3..]
+            // The files after the runner's own flags (`--test`, `--test-isolation=none`, `--test-force-exit`).
+            let files = commands[0][1..]
                 .iter()
+                .filter(|value| !value.starts_with("--"))
                 .map(|value| {
                     value
                         .strip_prefix(&prefix)
