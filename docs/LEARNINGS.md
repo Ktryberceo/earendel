@@ -5,16 +5,22 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
-- **2026-11-24 — A thinking switch in the template variables throws the whole prompt cache away.** Inkling 2
-  Mini's template writes «Thinking effort level» as a system message before the first user message; Qwen3.8 27B's
-  drops its «Reasoning effort is set to xhigh» line from the first system message when `enable_thinking` is
-  false. The developer job turns reasoning off for one «act now» turn after a turn overran its budget, then on
-  again: every switch re-read the whole prompt (bare runner, Inkling Q8: 7,567 and 10,469 tokens, `cache_n` 0,
-  63–67 s each), although message prefixes were identical. Read the template (GGUF `tokenizer.chat_template`)
-  before blaming the cache; keep template variables constant within a conversation and stop reasoning in the
-  sampler (`thinking_budget_tokens` 0 gave 0 bytes of reasoning on both families). Reuse is now journaled per
-  turn (`model` records, `cached_tokens` null when not reported). Fix 531e4ae4; evidence
-  `/Volumes/M2 990 PRO/Earendel-bench-2026-11-24/gattino-3d/inkling/{calls,tokens.jsonl}`.
+- **2026-11-24 — A thinking switch in the template variables throws the prompt cache away, and the sampler
+  budget is no safe replacement.** Inkling 2 Mini's template writes «Thinking effort level» as a system message
+  before the first user message; Qwen3.8 27B's drops its «Reasoning effort is set to xhigh» line from the first
+  system message when `enable_thinking` is false. The developer job turns reasoning off for one «act now» turn
+  after a turn overran its budget, then on again: each switch re-read the whole prompt (bare runner, Inkling Q8:
+  7,567 and 10,469 tokens, `cache_n` 0, 63–67 s each) although message prefixes were identical. Read the template
+  (GGUF `tokenizer.chat_template`) before blaming the cache. First fix attempt (531e4ae4, reverted): same template
+  variables and `thinking_budget_tokens` 0 in the sampler. Live it broke every no-reasoning call of Inkling 2 Mini
+  Q8_0 on llama.cpp b12649: budgets 0, 8 and 16 ran to the output cap with no answer, 1 and 64 worked
+  (`output/lavori-veloci-live/think-probe-inkling.txt`), so the acceptance contract came back empty and the review
+  exhausted its budget. The «0 bytes of reasoning» seen in the bare runner came from requests that also carried
+  `reasoning_effort: "none"`. Probe a mechanism on each model family before relying on it. Still open: no
+  reliable way to turn reasoning off without changing the prompt's start; per-turn reuse is now journaled
+  (`model` records, `cached_tokens` null when not reported). In the same live run the cache was reused between
+  turns (up to 31,278 tokens) except after a `view_image` call, which swaps the vision model in under
+  `memory_mode` «one».
 
 - **2026-11-24 — Record the dependencies supplied by the host when comparing offline 3D work.** In the [Thinking Machines demo at 0:23](https://thinkingmachines.ai/_astro/planebench-demo3.FdsHOEHH.mp4#t=23), the agent copies an existing Three.js installation into the project. The [published simulator](https://thinkingmachines.ai/art/inkling-2-mini/flight-simulator/) imports that local ES module. Our first spinning tops used pinned classic scripts from CDNs. Record first authored HTML, exported HTML, and browser verification separately. A missing library and an undefined application function require different fixes.
 

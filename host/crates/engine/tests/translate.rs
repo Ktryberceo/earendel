@@ -63,10 +63,7 @@ fn think_false_and_json_format_and_unlimited_predict() {
     let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "think": false, "format": "json",
                       "stream": false, "options": {"num_predict": -1, "stop": ["</x>"], "seed": 7}});
     let out = chat_request(&body, &Map::new(), "m").unwrap();
-    // No reasoning is the sampler's (budget 0); the template variables stay those of a reasoning
-    // turn, so the prompt's start does not change (a_turn_without_reasoning_keeps_the_prompt_start…).
-    assert_eq!(out["thinking_budget_tokens"], json!(0));
-    assert_eq!(out["chat_template_kwargs"]["enable_thinking"], true);
+    assert_eq!(out["chat_template_kwargs"]["enable_thinking"], false);
     assert_eq!(out["response_format"], json!({"type": "json_object"}));
     assert_eq!(out["stream"], false);
     assert!(out.get("stream_options").is_none());
@@ -77,15 +74,12 @@ fn think_false_and_json_format_and_unlimited_predict() {
 }
 
 /// Inkling 2's template ignores `enable_thinking` and reads the effort from `reasoning_effort`
-/// (default 0.9): `think: false` still reasoned when only `enable_thinking` changed. It is now
-/// stopped in the sampler (budget 0), which ends reasoning whatever the template reads, without
-/// writing a different effort line into the prompt.
+/// (default 0.9, "none" is off): without it, `think: false` still reasoned.
 #[test]
 fn think_reaches_templates_that_read_reasoning_effort() {
     let msg = json!([{"role": "user", "content": "hi"}]);
     let off = chat_request(&json!({"model": "m", "messages": msg, "think": false}), &Map::new(), "m").unwrap();
-    assert_eq!(off["thinking_budget_tokens"], json!(0));
-    assert!(off["chat_template_kwargs"].get("reasoning_effort").is_none(), "the template's own effort line, unchanged");
+    assert_eq!(off["chat_template_kwargs"]["reasoning_effort"], "none");
     let low = chat_request(&json!({"model": "m", "messages": msg, "think": "low"}), &Map::new(), "m").unwrap();
     assert_eq!(low["chat_template_kwargs"]["reasoning_effort"], "low");
     assert_eq!(low["chat_template_kwargs"]["enable_thinking"], true);
@@ -120,8 +114,7 @@ fn a_second_turn_keeps_the_first_turns_reasoning_and_prefix() {
         assert_eq!(out["chat_template_kwargs"]["preserve_thinking"], true, "earlier reasoning stays in the prompt");
         assert_eq!(out["cache_prompt"], true);
     }
-    assert_eq!(two["thinking_budget_tokens"], json!(0), "thinking still follows the request, in the sampler");
-    assert_eq!(one["chat_template_kwargs"], two["chat_template_kwargs"], "and the template renders the same start");
+    assert_eq!(two["chat_template_kwargs"]["enable_thinking"], false, "thinking still follows the request");
     let (m1, m2) = (one["messages"].as_array().unwrap(), two["messages"].as_array().unwrap());
     assert_eq!(&m2[..m1.len()], &m1[..], "the first turn's messages are a prefix of the second's");
     assert_eq!(m2[2]["reasoning_content"], second[2]["thinking"]);
@@ -247,36 +240,13 @@ fn a_thinking_budget_in_the_options_reaches_llama_server() {
 #[test]
 fn a_direct_turn_can_disable_thinking_in_the_local_sampler() {
     let mut body = json!({"messages":[{"role":"user","content":"hello"}],"think":false,"options":{"num_predict":1024}});
-    // `think: false` alone is already closed in the sampler (defect 5, below).
-    assert_eq!(chat_request(&body, &Map::new(), "local").unwrap()["thinking_budget_tokens"], json!(0));
+    assert!(chat_request(&body, &Map::new(), "local").unwrap().get("thinking_budget_tokens").is_none());
     body["thinking_budget_tokens"] = json!(0);
     let direct = chat_request(&body, &Map::new(), "local").unwrap();
     assert_eq!(direct["thinking_budget_tokens"], json!(0));
     assert_eq!(direct["max_tokens"], json!(1024));
     body["options"]["thinking_budget_tokens"] = json!(50);
     assert_eq!(chat_request(&body, &Map::new(), "local").unwrap()["thinking_budget_tokens"], json!(50));
-}
-
-/// Defect 5 (lavori-veloci, 2026-11-24): a developer job that turns reasoning off for one turn
-/// («act now» after a turn ran past its budget) and back on read the whole prompt again each time
-/// (67 s for 7,567 tokens, 63 s for 10,469, zero reused). Inkling 2's template writes «Thinking
-/// effort level» before the first user message and Qwen3.8's drops its reasoning line from the
-/// first system message when `enable_thinking` is false: the template variables changed the start
-/// of the prompt. A turn without reasoning keeps the same variables and stops reasoning in the
-/// sampler instead, so every prompt of a conversation is a prefix of the next.
-#[test]
-fn a_turn_without_reasoning_keeps_the_prompt_start_and_stops_reasoning_in_the_sampler() {
-    let msg = json!([{"role": "system", "content": "Arc."}, {"role": "user", "content": "hi"}]);
-    let on = chat_request(&json!({"model": "m", "messages": msg, "think": true}), &Map::new(), "m").unwrap();
-    let off = chat_request(&json!({"model": "m", "messages": msg, "think": false}), &Map::new(), "m").unwrap();
-    assert_eq!(on["chat_template_kwargs"], off["chat_template_kwargs"], "the template sees the same variables");
-    assert_eq!(off["thinking_budget_tokens"], json!(0), "no reasoning: the sampler closes it at once");
-    assert_ne!(on["thinking_budget_tokens"], json!(0));
-    // A caller's own budget wins, with or without reasoning (a_direct_turn_can_disable_thinking…).
-    let capped = json!({"model": "m", "messages": msg, "think": false, "options": {"thinking_budget_tokens": 300}});
-    assert_eq!(chat_request(&capped, &Map::new(), "m").unwrap()["thinking_budget_tokens"], json!(300));
-    let own = json!({"model": "m", "messages": msg, "think": true, "options": {"thinking_budget_tokens": 300}});
-    assert_eq!(chat_request(&own, &Map::new(), "m").unwrap()["thinking_budget_tokens"], json!(300));
 }
 
 /// The reused prompt tokens reach the caller (llama-server's `timings.cache_n`), so a job's journal

@@ -160,16 +160,20 @@ fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Val
     // worked out, and the prompt would stop matching the cached one at the first answer.
     let mut kwargs = Map::new();
     kwargs.insert("preserve_thinking".into(), json!(true));
-    // Reasoning on or off renders the same template variables: Inkling 2 writes its effort level
-    // before the first user message and Qwen3.8 drops its reasoning line from the first system
-    // message when `enable_thinking` is false, so switching them for one turn made the next prompt
-    // share nothing with the cached one (lavori-veloci 2026-11-24: 7,567 and 10,469 tokens read
-    // again, zero reused). A turn without reasoning is stopped in the sampler instead
-    // (`thinking_budget_tokens` 0, below), which ended reasoning at once on both families.
-    // A named effort level (Inkling 2: `reasoning_effort`) stays a template variable.
+    // Templates that read the effort instead (Inkling 2: `reasoning_effort`, default 0.9, "none"
+    // off) get it as a template variable too; Qwen's ignore it.
+    // Known cost (lavori-veloci 2026-11-24): Inkling 2 writes the effort before the first user
+    // message and Qwen3.8 drops its reasoning line from the first system message when
+    // `enable_thinking` is false, so switching reasoning within a conversation re-reads the prompt.
+    // Stopping reasoning in the sampler instead was measured unreliable on llama.cpp b12649 for
+    // Inkling 2 Mini Q8_0 (budgets 0, 8 and 16 ran to the output cap with no answer; 1 and 64 did
+    // not): the template switch stays, the only one that turns reasoning off for every family.
     match &body["think"] {
-        Value::Bool(_) => {
-            kwargs.insert("enable_thinking".into(), json!(true));
+        Value::Bool(b) => {
+            kwargs.insert("enable_thinking".into(), json!(b));
+            if !b {
+                kwargs.insert("reasoning_effort".into(), json!("none"));
+            }
         }
         Value::String(level) => {
             kwargs.insert("enable_thinking".into(), json!(true));
@@ -264,10 +268,6 @@ pub fn chat_request(body: &Value, defaults: &Map<String, Value>, router_model: &
         if body["options"].get("thinking_budget_tokens").is_none() {
             out.insert("thinking_budget_tokens".into(), json!(tokens));
         }
-    }
-    // No reasoning: closed at once by the sampler, unless the caller set its own budget.
-    if body["think"] == json!(false) && !out.contains_key("thinking_budget_tokens") {
-        out.insert("thinking_budget_tokens".into(), json!(0));
     }
     let mut pending = vec![];
     let converted = messages.iter().enumerate().map(|(i, m)| message(m, i, &mut pending)).collect::<Result<Vec<_>, _>>()?;

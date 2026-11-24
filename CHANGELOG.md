@@ -7,7 +7,7 @@
 ### Local development jobs
 - The host's browser check now runs the page's animation frames (it ran none before, so a page whose loop threw passed), can hold keys, drag on a control or on the page's drawing and wait, and records the page before and after each step. A step can name a value it watches and how it must change; the host compares the numbers itself. A page nobody used is never «Verificato».
 - A page meant to work offline that takes scripts, modules or stylesheets from the internet is refused, with the address named and a way out; a request that asks for an online library is not.
-- A turn without reasoning keeps the prompt's start unchanged (Inkling 2 and Qwen3.8 templates wrote the setting near the top), so the prompt cache is reused between turns; each model turn is journaled with its reused tokens.
+- Each model turn of a developer job is journaled with the prompt tokens it read and those reused from the cache.
 - An HTML page that the chat's router sent to «create a file» goes to the project job, which can open it in the browser.
 - New standalone HTML jobs can write the complete page on the first generation and pass it to the browser checks. Existing projects and jobs with attachments keep their normal tools.
 - Single-page requests deliver the HTML directly and the native job opens the delivered file in WebKit. Explicit static data requests are checked on their own output file.
