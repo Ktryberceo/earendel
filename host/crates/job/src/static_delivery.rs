@@ -5,41 +5,7 @@ use crate::jobs_py::s;
 use pycompat::{pyre, re::I};
 use serde_json::{json, Value};
 
-pub(crate) fn format(request: &str) -> Option<&'static str> {
-    let text = earendel_core::developer_intent::normalize_developer_intent(&s(request));
-    // A file in the inputs or outputs of a requested CLI is not the program itself.
-    let executable = pyre!(concat!(
-        r"\b(?:script|program(?:ma)?|utility|cli|tool|convertitore|converter|generatore|generator|parser|backend|server)\s+",
-        r"(?:in|che|that|which|per|to|for|python|rust|node|genera\w*|reads?|writes?)\b|",
-        r"\b(?:python|node(?:\.js)?|rust)\s+(?:script|program|tool|cli|server)\b|",
-        r"\b(?:with|using|and|con|e)\s+(?:(?:a|an|un|uno|il|una)\s+)?",
-        r"(?:python|node(?:\.js)?|rust|backend|server|react|vue|svelte)\b"), I);
-    if executable.is_search(&text) {
-        return None;
-    }
-    // The type of the requested artifact is independent of the verb or its conjugation.
-    let artifact = pyre!(concat!(
-        r"\b(?:pagina\s+(?:web|html|statica)|(?:static|web|html)\s+page|webpage|single[- ]page\s+html|",
-        r"file\s+(?:statico\s+)?(?:html|json|csv|txt|md|markdown)|(?:html|json|csv|txt|markdown)\s+file)\b"), I);
-    for target in artifact.finditer(&text) {
-        let before = &text[..target.start()];
-        let after = &text[target.end()..];
-        if pyre!(r"\b(?:from|read|load|parse|import|dal|da|leggi|carica|importa)\s+(?:(?:a|an|the|un|uno|il|single|singolo)\s+)*$", I).is_search(before)
-            || pyre!(r"^\s+(?:as\s+(?:an?\s+)?input|come\s+(?:dati?\s+di\s+)?input|in\s+ingresso)\b", I).is_search(after)
-        {
-            continue;
-        }
-        let label = target.as_str().to_ascii_lowercase();
-        if label.contains("page") || label.contains("pagina") || label.contains("html") {
-            return Some("html");
-        }
-        if label.contains("markdown") || label.contains("md") {
-            return Some("md");
-        }
-        return ["json", "csv", "txt"].into_iter().find(|format| label.contains(format));
-    }
-    None
-}
+pub(crate) use earendel_core::developer_intent::static_file_format as format;
 
 /// Resolve the deliverable once using the user's requested name and the workspace files.
 pub(crate) fn entry(format: &str, paths: &[String], request: &str) -> Option<String> {

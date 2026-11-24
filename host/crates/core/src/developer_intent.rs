@@ -454,6 +454,43 @@ fn backend_requested(intent: &str) -> bool {
     service_target.is_search(intent) || !field.is_search(intent)
 }
 
+/// The explicit deliverable used for workspace selection, behavioural checks and delivery.
+pub fn static_file_format(request: &str) -> Option<&'static str> {
+    let text = normalize_developer_intent(&py::s(request));
+    // A file in the inputs or outputs of a requested CLI is not the program itself.
+    let executable = pyre!(concat!(
+        r"\b(?:script|program(?:ma)?|utility|cli|tool|convertitore|converter|generatore|generator|parser|backend|server)\s+",
+        r"(?:in|che|that|which|per|to|for|python|rust|node|genera\w*|reads?|writes?)\b|",
+        r"\b(?:python|node(?:\.js)?|rust)\s+(?:script|program|tool|cli|server)\b|",
+        r"\b(?:with|using|and|con|e)\s+(?:(?:a|an|un|uno|il|una)\s+)?",
+        r"(?:python|node(?:\.js)?|rust|backend|server|react|vue|svelte)\b"), I);
+    if executable.is_search(&text) {
+        return None;
+    }
+    // The type of the requested artifact is independent of the verb or its conjugation.
+    let artifact = pyre!(concat!(
+        r"\b(?:pagina\s+(?:web|html|statica)|(?:static|web|html)\s+page|webpage|single[- ]page\s+html|",
+        r"file\s+(?:statico\s+)?(?:html|json|csv|txt|md|markdown)|(?:html|json|csv|txt|markdown)\s+file)\b"), I);
+    for target in artifact.finditer(&text) {
+        let before = &text[..target.start()];
+        let after = &text[target.end()..];
+        if pyre!(r"\b(?:from|read|load|parse|import|dal|da|leggi|carica|importa)\s+(?:(?:a|an|the|un|uno|il|single|singolo)\s+)*$", I).is_search(before)
+            || pyre!(r"^\s+(?:as\s+(?:an?\s+)?input|come\s+(?:dati?\s+di\s+)?input|in\s+ingresso)\b", I).is_search(after)
+        {
+            continue;
+        }
+        let label = target.as_str().to_ascii_lowercase();
+        if label.contains("page") || label.contains("pagina") || label.contains("html") {
+            return Some("html");
+        }
+        if label.contains("markdown") || label.contains("md") {
+            return Some("md");
+        }
+        return ["json", "csv", "txt"].into_iter().find(|format| label.contains(format));
+    }
+    None
+}
+
 /// `_contract`: the developer contract a request selects by keywords.
 pub fn contract(request: &str) -> Value {
     let intent = selection_str(request);
@@ -467,13 +504,15 @@ pub fn contract(request: &str) -> Value {
         "development"
     };
     let runtimes = named_runtimes(&intent);
+    let format = static_file_format(request);
+    let web_page = format == Some("html");
     let runtime: Option<&str> = if runtimes.len() == 1 {
         Some(runtimes[0])
     } else if !runtimes.is_empty() {
         None
     } else if role == "frontend" {
         Some("node")
-    } else if role == "backend" {
+    } else if role == "backend" || web_page {
         Some("python")
     } else {
         None
@@ -490,8 +529,11 @@ pub fn contract(request: &str) -> Value {
     result.insert("role".into(), py::s(role));
     result.insert("runtime".into(), runtime.map(py::s).unwrap_or(Value::Null));
     result.insert("project_slug".into(), Value::Null);
-    result.insert("needs_build".into(), Value::Bool(needs_build));
-    result.insert("needs_launch".into(), Value::Bool(launch().is_search(&intent) || graphical));
+    if let Some(format) = format {
+        result.insert("static_format".into(), py::s(format));
+    }
+    result.insert("needs_build".into(), Value::Bool(!web_page && needs_build));
+    result.insert("needs_launch".into(), Value::Bool(!web_page && (launch().is_search(&intent) || graphical)));
     result.insert("export_desktop".into(), Value::Bool(desktop().is_search(&intent)));
     let request_value = py::s(request);
     result.insert("needs_migration".into(), Value::Bool(migration_requested(&request_value)));
@@ -678,7 +720,14 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
         _ => unreachable!(),
     };
     let runtime = get(route, "runtime").as_str().filter(|r| ["rust", "python", "node"].contains(r));
-    let runtime = runtime.or_else(|| default_runtime(request, &result["role"], route));
+    // The router may mark interactive browser content as a native Rust window.
+    // Its containing workspace can use the ordinary lightweight runtime.
+    let web_page = result.get("static_format").and_then(Value::as_str) == Some("html");
+    let runtime = if web_page {
+        runtime.filter(|r| *r != "rust").or(Some("python"))
+    } else {
+        runtime.or_else(|| default_runtime(request, &result["role"], route))
+    };
     if let Some(runtime) = runtime {
         result.insert("runtime".into(), py::s(runtime));
         result.insert("prerequisites".into(), prerequisites(Some(runtime)));
@@ -690,7 +739,7 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
             result.shift_remove("help");
         }
     }
-    let graphical = truthy(get(route, "graphical")) && result["runtime"].as_str() == Some("rust");
+    let graphical = !web_page && truthy(get(route, "graphical")) && result["runtime"].as_str() == Some("rust");
     // The model's reading decides whether there is a window to watch, not keywords: "me li mostri
     // a gruppi" made a command-line duplicate finder a window app (0.2.8, 2026-10-23).
     result.insert("needs_launch".into(), Value::Bool(graphical));
@@ -926,6 +975,29 @@ mod tests {
         let mut routes = Routes::new();
         routes.remember(text, route);
         developer_request(&json!({"user_message": text}), true, &routes).unwrap()
+    }
+
+    #[test]
+    fn a_requested_html_page_is_checked_in_the_browser_even_on_a_graphical_rust_route() {
+        let text = "Create an interactive star chart. Deliver it as a single HTML page.";
+        for runtime in [json!("rust"), Value::Null] {
+            let page = routed(text, develop(runtime, true));
+            assert_eq!(page["needs_launch"], false, "a browser page cannot satisfy the native-window observation");
+            assert_eq!(page["needs_build"], false);
+            assert_eq!(page["static_format"], "html");
+            assert_ne!(page["runtime"], "rust");
+            assert!(!page["skill_error"].as_bool().unwrap_or(false));
+        }
+
+        for text in [
+            "Create a native Rust window for lab measurements.",
+            "Build a Rust program that reads a single HTML page as input and shows a graph in its native window.",
+        ] {
+            let app = routed(text, develop(json!("rust"), true));
+            assert_eq!(app["runtime"], "rust");
+            assert_eq!(app["needs_launch"], true);
+            assert_eq!(app["static_format"], Value::Null);
+        }
     }
 
     #[test]
