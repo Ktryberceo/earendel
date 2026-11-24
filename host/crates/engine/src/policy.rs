@@ -483,6 +483,12 @@ impl Policy {
                 if let Ok(unload) = self.place(v, &h, now, false) {
                     return Decision::Use { id: h.id, unload, note: None };
                 }
+                // One model in memory: Light never loads, not even while Heavy waits for memory (collaudo-app
+                // build 8: the classifier loaded Light at the start). Its request is Heavy's, with Heavy's
+                // numbers when it is refused.
+                if self.one_model {
+                    return self.admit(v, &h.id, false, false, now);
+                }
                 self.waiting.remove(&h.id);
             }
         }
