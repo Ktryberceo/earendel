@@ -873,3 +873,28 @@ fn the_checker_runs_the_program_beside_the_projects_data_files() {
         assert_eq!(verdict["state"], json!("observed_pass"), "{output}: {verdict}");
     }
 }
+
+/// collaudo-app, build 12: the model's node:test file started its server and never closed it; every test
+/// passed and `node --test` then hung until the 120 s timeout, four times (now --test-force-exit). The model read «timed out»
+/// as a failing server and rewrote working code for 25 minutes. Node's runner ends once the tests end.
+#[test]
+fn node_tests_that_leave_a_server_open_still_finish() {
+    if earendel_sandbox::workspace::which("node").is_none() {
+        eprintln!("SKIPPED: node unavailable");
+        return;
+    }
+    let temp = Temp::new("node-open-server");
+    let root = temp.0.join("project");
+    write(&root, "main.js", "module.exports = (a, b) => a + b;\n");
+    write(&root, "somma.test.js", "const test = require('node:test');\nconst assert = require('node:assert');\nconst http = require('http');\nconst somma = require('./main.js');\nhttp.createServer((q, r) => r.end('ok')).listen(Number((process.env.EARENDEL_TEST_PORTS || '0').split(',')[0]), '127.0.0.1');\ntest('somma', () => assert.strictEqual(somma(3, 4), 7));\n");
+    let cancel = earendel_sandbox::exec::Event::new();
+    let ws = RustWs::open(&root, &config(), None, cancel.clone()).unwrap();
+    let started = std::time::Instant::now();
+    let result = crate::bridge::block_on(ws.run(s("node_test"), s("somma.test.js"), Value::Null, json!(60))).unwrap();
+    if result["reason"] == "node_test_requires_isolation_none" {
+        eprintln!("SKIPPED: node test isolation unsupported");
+        return;
+    }
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert!(started.elapsed().as_secs() < 30, "finished when the tests did: {:?}", started.elapsed());
+}

@@ -504,7 +504,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                         .collect();
                     if !inside.is_empty() {
                         parts(path.trim_end_matches('/'), false)?;
-                        let mut command = vec![node, "--test".into(), "--test-isolation=none".into()];
+                        let mut command = vec![node, "--test".into(), "--test-isolation=none".into(), "--test-force-exit".into()];
                         command.extend(inside);
                         return Ok((vec![command], vec![]));
                     }
@@ -512,7 +512,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                         vec![vec![
                             node,
                             "--test".into(),
-                            "--test-isolation=none".into(),
+                            "--test-isolation=none".into(), "--test-force-exit".into(),
                             self.input(path, path)?,
                         ]],
                         vec![],
@@ -531,7 +531,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                 if tests.is_empty() {
                     return Err(WorkspaceError::MissingTests.into());
                 }
-                let mut command = vec![node, "--test".into(), "--test-isolation=none".into()];
+                let mut command = vec![node, "--test".into(), "--test-isolation=none".into(), "--test-force-exit".into()];
                 command.extend(tests);
                 Ok((vec![command], vec![]))
             }
