@@ -1057,7 +1057,8 @@
         var name = row.querySelector(".line-clamp-1");
         (name && name.parentNode ? name.parentNode : row).appendChild(hint);
       }
-      hint.textContent = "⌘" + (n + 1);
+      var shortcut = "⌘" + (n + 1);
+      if (hint.textContent !== shortcut) hint.textContent = shortcut;
     });
   }
 
