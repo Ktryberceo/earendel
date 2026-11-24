@@ -475,6 +475,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-24 — Exercise the browser through the native job wrapper.** On final29 a single HTML page
+  took Qwen3.6 35B coding Q4 377.1 s to deliver. The first file appeared at 83.5 s and review used 239.5 s.
+  The runtime-specific brief requested a Python executable. WebKit was available in the app bundle, but
+  its workspace journal advertised the browser tool and inherited a default implementation that returned
+  `web_check_unavailable`. The host recorded zero of two behavioral checks and still published a verified
+  event. An independent browser exercised the delivered page successfully on three known input/output
+  pairs. Reproduce with `output/integrazione-29-logs/baseline-sviluppo` in the integration worktree.
+  On the feature branch a regression exercises the journal with a real local page and WebKit.
+  Three native iterations exposed both an exhausted multi-call review and a chat whose JSON history
+  was missing the assistant row even though Open WebUI's normalized table contained it. On 8d05e182,
+  both downloaded ZIPs matched the project manifests and the seven independent interactions passed.
+  The repeated parking task took 145.7 s (review 5.4 s). The missing-row recovery was exercised separately
+  with a real SQLite store, including reopening the chat and downloading the ZIP. See
+  `output/lavori-veloci/live-candidato/CONFRONTO.md` in the feature worktree.
+
 - **2026-11-23 — H-047's «the job did not get the choice» was a journal that drops the answer.** final28r,
   journals `20261104T143458791Z-0a659969` and `20261105T000101211Z-00a51310`: the `result` record of the
   `ask_person` call was `{"summary": {"ok": true}}` because `Journal::result` kept only ok, reason,

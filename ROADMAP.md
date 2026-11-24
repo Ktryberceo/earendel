@@ -108,7 +108,14 @@ aggregate and a lookup in an attached document (2.02–13.18 seconds from send t
 (I-001…I-008), final28-difetti (H-046, H-076, A-106, H-060, H-082/G-143, Concisa), unseen development
 requests and `memory_mode` one/auto. Five chat turns do not update the historical inventory of 600/817.
 
-**High-priority defects (`todo`):**
+**Static delivery and review (`in_progress`, separate branch `ai/lavori-veloci`).**
+The native path now opens the requested HTML and checks its interactions through WebKit. On Qwen3.6 35B coding Q4,
+two single-page jobs produced working HTML. The first candidate exhausted its review allowance twice. After a
+single evidence-based review was introduced, the new request reached the chat in 166.9 s. Replaying the baseline
+found a second issue in publication when the stored chat had lost its assistant reply. On 8d05e182 both pages were downloaded from the native chat and passed all seven offline interactions. Parking replay took 145.7 s versus 377.1 s on final29. Evidence and next runs
+are in `output/lavori-veloci/DIARIO.md` and `output/lavori-veloci/live-candidato/` in the feature worktree.
+
+**Original timing target:**
 - A single HTML page asked in chat with Inkling 2 Mini Q8 took 36 min to reach `finish`, with review still running at 47 min (start 23:30 on 2026-11-23,
   progetto-4f59f4c0eefc): the model writes a generator `main.js` instead of the HTML, one write_file was refused
   with restricted_file, long reasoning before every step. Target: under 10 min. Timing breakdown:

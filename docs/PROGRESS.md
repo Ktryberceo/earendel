@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-24 — Consegna delle pagine statiche e revisione nel lavoro nativo
+- Ramo separato `ai/lavori-veloci`. Il controllo apre il file richiesto e il verificatore esercita i suoi controlli nello stesso WebKit dell’app.
+- Baseline con Qwen3.6 35B coding Q4: 377,1 s di lavoro, 239,5 s di revisione e zero verifiche comportamentali eseguite.
+- Due pagine create dal primo candidato superano 7/7 interazioni nel browser indipendente, ma il limite della revisione interrompe entrambe le consegne.
+- Dopo la revisione a chiamata singola, la richiesta inedita arriva in chat con riserva in 166,9 s. Nel replay il file corretto resta fuori dalla chat per una riga assistant mancante nella cronologia.
+- Sul candidato 8d05e182 Scarica funziona per entrambi i progetti. I file salvati dalla chat superano 7/7 prove offline; sosta 145,7 s e banco 123,3 s. La chat conserva una riserva. Corretta in seguito la frase per aprire la pagina.
+
 ## 2026-11-24 — Integrazione final29 e cinque richieste nella chat nativa
 - Build 0.3.1-rc1 firmata e notarizzata da Apple, ticket convalidato, Gatekeeper accepted. Check.sh completo verde a 282f6df0, tutti i 1.732 test dell’host passati al primo giro.
 - Qwen3.6 35B coding Q4: cinque richieste nuove dall’app, cinque risposte corrette in 2,02–13,18 s, inclusi un CSV e un verbale allegati.

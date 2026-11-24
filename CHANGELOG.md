@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Local development jobs
+- Single-page requests deliver the HTML directly and the native job opens the delivered file in WebKit. Explicit static data requests are checked on their own output file.
+- Static jobs receive the writable artifact path before generation, and the chat gives opening instructions for the file in the delivered archive. A project reply lost from the saved chat can be restored on its original branch.
+- Final review shares a time limit and an output-token budget across its steps. When the budget runs out, the project keeps its sources and reports an incomplete review.
+
 ### final29 · 0.3.1-rc1
 - The macOS candidate brings the chat approval cards, provider settings and model picker together with the final28r fixes, the updated llama.cpp engine and model memory modes in one build.
 
