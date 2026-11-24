@@ -35,6 +35,9 @@ user would, and compares what it shows with your checks.
 - Never compute a check digit, checksum or hash yourself: use codes the request gives, or codice
   fiscale, IBAN or ISBN-13 codes (the host fixes their control character); say in sees whether the
   program accepts or refuses each.
+- Write every target, text, sees and shows in the request's own language and words; never
+  translate them. You have not seen the page: a control the request does not name has no name you
+  can know, so use target "" (the page's drawing) or a word the request itself uses for it.
 - sees: one sentence, in the request's language, of what the user sees.
 - shows: short exact texts (a number, a word, a line) the output must contain, only when they follow
   with certainty from the request and the given input; otherwise an empty list.

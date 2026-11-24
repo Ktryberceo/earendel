@@ -3964,7 +3964,9 @@ impl Job {
                 // Check digits are the host's arithmetic, never the model's (live test 2026-10-30, b2).
                 let (valid, digits) = if valid.is_null() { (valid, Vec::new()) } else { crate::check_digits::fixed_contract(&valid) };
                 self.tl(|t| t.acceptance_contract = valid.clone());
-                self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(!valid.is_null())),
+                // Which model wrote it (the engine substituted models on 2026-11-24).
+                let writer = if py::truthy(&self.a().review_v2_model) { self.a().review_v2_model.clone() } else { self.st().model.clone() };
+                self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(!valid.is_null())), ("model", writer),
                                             ("contract", valid), ("shows_not_stated", json!(not_stated)),
                                             ("check_digits_fixed", json!(digits.len())), ("metrics", metrics)]));
             }
