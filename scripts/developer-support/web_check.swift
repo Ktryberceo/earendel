@@ -149,7 +149,11 @@ const key = (el, name) => {
 const shown = () => norm(document.body ? document.body.innerText : '').slice(0, 600);
 const run = async (step) => {
   const action = step.action, target = step.target || '', text = step.text || '';
-  if (action === 'click' && !norm(target)) {
+  // A page with no control at all: a click on a name it does not have can only be on its drawing
+  // (a thing drawn in a canvas has no accessible name). With controls, a missing name stays an error.
+  const onDrawing = action === 'click' && (!norm(target)
+    || (controls().length === 0 && surface() !== document.body && !find(CLICKABLE, target).el));
+  if (onDrawing) {
     // A click on the page's own drawing (a canvas scene, an SVG): at its centre.
     const el = surface();
     const [x, y] = centre(el);
@@ -157,7 +161,7 @@ const run = async (step) => {
     for (const type of ['pointerdown', 'mousedown']) pointAt(top, type, x, y, 1);
     for (const type of ['pointerup', 'mouseup', 'click']) pointAt(top, type, x, y, 0);
     await settle();
-    return {ok: true, role: top.tagName.toLowerCase()};
+    return {ok: true, role: top.tagName.toLowerCase(), on: 'drawing'};
   }
   if (action === 'drag') {
     // A drag of dx,dy pixels from the centre of the named control or of the page's drawing,

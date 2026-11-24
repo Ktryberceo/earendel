@@ -314,3 +314,23 @@ fn a_page_that_needs_a_library_from_a_cdn_fails_offline() {
         assert_eq!(result["internet"].as_array().unwrap().len(), 1, "{result}");
     }
 }
+
+// Live, Qwen3.8 27B Q8_0 (lavori-veloci 2026-11-24): the contract clicked «topo», a thing drawn in a
+// canvas scene, which no accessibility name can reach; the page was refused and rewritten. On a page
+// with no control at all, a click on a name it does not have is a click on its drawing. A page with
+// controls still fails on a missing name.
+#[test]
+fn a_named_click_on_a_page_without_controls_lands_on_its_drawing() {
+    let temp = Temp::new();
+    let page = "<!doctype html><title>Scena</title><p id=o>ferma</p><canvas id=c width=500 height=300></canvas>\
+        <script>let on=false;c.addEventListener('click',()=>{on=!on;o.textContent=on?'gira':'ferma'})</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([step("click", "trottola", "")]), None).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert_eq!(result["steps"][0]["page_text"], json!("gira"), "{result}");
+    assert_eq!(result["steps"][0]["on"], json!("drawing"), "{result}");
+    std::fs::write(temp.0.join("index.html"), page.replace("<canvas", "<button>Avvia</button><canvas")).unwrap();
+    let result = ws.check_web("", &json!([step("click", "trottola", "")]), None).unwrap();
+    assert_eq!(result["reason"], json!("step_failed"), "{result}");
+}
