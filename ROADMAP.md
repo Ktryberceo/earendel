@@ -105,7 +105,13 @@ up to 1a3f6387. In it:
 - node tests end when they end, even with a server left open;
 - the engine fixes: free memory, no Heavy reload, Light off in «one», cache per template variant, MTP opt-in.
 
-Real-app results: `output/collaudo-app/`. Open: `check.sh` on the final commit at 00:40 (not run while the
+Real-app results: `output/collaudo-app/`. **First open item:** the end-of-job rule governs refusals at
+`finish` only; in m2 (journal `progetto-2f36b6f3fa08/.../20261124T215853293Z-c08942cd.jsonl`) the model never
+called `finish` and lost 25 min to six timeouts of its **own** `run_check node_test` (seq 62, 80, 85, 147, 156,
+182), rewriting correct code. `--test-force-exit` (8ab71aae) removes the Node cause; still to do, generically: a
+check that times out again with the same command and the same output tells the model so («same as before: the
+tests passed and the process stayed open — a server or timer is left running»), and Python tests get the same
+treatment. Other open items: `check.sh` on the final commit at 00:40 (not run while the
 tester measures); merge into main is the coordinator's and Giuseppe's call.
 
 **Codex, night and morning of 2026-11-24** (handoff [docs/prompts/handoff-codex-2026-11-24.md](docs/prompts/handoff-codex-2026-11-24.md),
