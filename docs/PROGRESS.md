@@ -12,7 +12,8 @@ cambiato, risultato misurato, prossimo passo.
   Stima a priori del 20–38 %, non misurata.
 - Nuovo adattatore `bench/leaderboards/aider_polyglot.py` con prova a secco (8 test, nessuna GPU). La prova ha
   trovato un errore: un test fallito senza output contava come superato (lo fa anche l'harness di aider).
-- Prossimo: dopo le 00:40, con il lucchetto GPU, prova di 10 esercizi (≈ 3 h); la PR ad aider aspetta il sì di Giuseppe.
+- Prossimo: dopo le 00:40, con il lucchetto GPU, prova con Qwen3.6 35B Q8 + MTP entro 3 ore (4–6 esercizi); nessuna
+  classifica unisce oggi PR come la nostra (aider ferma dal 2025): riga pubblicata da noi, PR solo col sì di Giuseppe.
 
 ## 2026-11-24 — Notte e mattina con Codex: classifica Heavy e consegna veloce delle pagine HTML
 - final29 notarizzata e su main (3398f6c2). Consegna di Codex in `docs/prompts/handoff-codex-2026-11-24.md`.
