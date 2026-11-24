@@ -16,6 +16,9 @@
 
 - Explicit HTML pages skip the native desktop observation step. CLI jobs that request JSON output accept equivalent object key orders. The chat model picker now finishes updating its keyboard shortcuts after a selection.
 ### Model engine: two fixes from the first live «one»
+- A short chat question about what a line of code prints or returns reasons at the deepest level: code is
+  known by its shape too (a call, brackets beside an assignment), and predicting output counts as steps.
+  Before, such a question got 128 tokens of reasoning and Qwen3.6 35B got the output wrong.
 - Heavy's slots fit in what macOS can give back without swap (free, file-backed and purgeable pages), not
   only in its looser «available» figure: inactive app memory and another project's wired VM no longer buy
   slots that end in swap.
