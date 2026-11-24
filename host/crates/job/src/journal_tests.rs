@@ -769,3 +769,24 @@ fn each_changing_call_sends_the_diff_between_its_blobs() {
     assert_eq!((diffs[1]["files"][0]["path"].clone(), diffs[1]["files"][0]["op"].clone(), diffs[1]["files"][0]["plus"].clone()), (json!("nuovo.py"), json!("added"), json!(1)));
     assert_eq!(diffs[2]["files"][0]["diff"], json!("--- a/main.py\n+++ b/main.py\n@@ -1,4 +1,3 @@\n a = 1\n b = 20\n-c = 3\n print(a + b)\n"));
 }
+
+/// Defect 5 (lavori-veloci, 2026-11-24): the reuse of the prompt cache between a job's model calls
+/// was visible only in llama-server's log. Each model turn is journaled with the prompt tokens it
+/// read, those reused from the cache, and its output; an engine that does not report the reuse
+/// leaves it null, never 0.
+#[test]
+fn each_model_turn_is_journaled_with_its_reused_prompt_tokens() {
+    let t = Temp::new("model-calls");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    opened.model_call(1, "actor", &json!({"prompt_eval_count": 7567, "prompt_eval_duration": 67_058_000_000_i64, "eval_count": 35, "eval_duration": 1_697_000_000}));
+    opened.model_call(2, "actor", &json!({"prompt_eval_count": 87, "prompt_cached_count": 7480, "prompt_eval_duration": 900_000_000, "eval_count": 1322, "eval_duration": 60_000_000_000_i64}));
+    let read = journal::read(opened.path()).unwrap();
+    let rows: Vec<&Value> = read.records.iter().filter(|r| r["kind"] == "model").collect();
+    assert_eq!(rows.len(), 2, "{:?}", read.records);
+    assert_eq!((rows[0]["turn"].clone(), rows[0]["role"].clone()), (json!(1), json!("actor")));
+    assert_eq!(rows[0]["prompt_tokens"], json!(7567));
+    assert_eq!(rows[0]["cached_tokens"], Value::Null, "not reported is not zero");
+    assert_eq!(rows[0]["prompt_s"], json!(67.06));
+    assert_eq!((rows[1]["prompt_tokens"].clone(), rows[1]["cached_tokens"].clone(), rows[1]["output_tokens"].clone()), (json!(87), json!(7480), json!(1322)));
+    assert!(read.invalid.is_none() && !read.torn);
+}

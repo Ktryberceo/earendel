@@ -407,6 +407,23 @@ impl Journal {
             .collect()
     }
 
+    /// One model turn of the job (`role`: actor, review…): the prompt tokens it read, those the
+    /// engine reused from its cache (null when it did not say), its output tokens and seconds.
+    pub fn model_call(&self, turn: i64, role: &str, metrics: &Value) {
+        let count = |key: &str| metrics.get(key).and_then(Value::as_i64).map_or(Value::Null, |n| json!(n));
+        let seconds = |key: &str| metrics.get(key).and_then(Value::as_f64).map_or(Value::Null, |ns| json!((ns / 1e7).round() / 100.0));
+        let row = obj(vec![
+            ("turn", json!(turn)),
+            ("role", json!(role)),
+            ("prompt_tokens", count("prompt_eval_count")),
+            ("cached_tokens", count("prompt_cached_count")),
+            ("output_tokens", count("eval_count")),
+            ("prompt_s", seconds("prompt_eval_duration")),
+            ("output_s", seconds("eval_duration")),
+        ]);
+        self.append("model", row, false);
+    }
+
     /// A check, acceptance or review step of the job (a history row of a check phase).
     pub fn check(&self, call_id: Option<&str>, row: &Value) {
         let phase = py::get(row, "phase").as_str().unwrap_or("");

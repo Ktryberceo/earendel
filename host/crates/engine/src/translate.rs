@@ -160,14 +160,16 @@ fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Val
     // worked out, and the prompt would stop matching the cached one at the first answer.
     let mut kwargs = Map::new();
     kwargs.insert("preserve_thinking".into(), json!(true));
-    // Templates that read the effort instead (Inkling 2: `reasoning_effort`, default 0.9, "none"
-    // off) get it as a template variable too; Qwen's ignore it.
+    // Reasoning on or off renders the same template variables: Inkling 2 writes its effort level
+    // before the first user message and Qwen3.8 drops its reasoning line from the first system
+    // message when `enable_thinking` is false, so switching them for one turn made the next prompt
+    // share nothing with the cached one (lavori-veloci 2026-11-24: 7,567 and 10,469 tokens read
+    // again, zero reused). A turn without reasoning is stopped in the sampler instead
+    // (`thinking_budget_tokens` 0, below), which ended reasoning at once on both families.
+    // A named effort level (Inkling 2: `reasoning_effort`) stays a template variable.
     match &body["think"] {
-        Value::Bool(b) => {
-            kwargs.insert("enable_thinking".into(), json!(b));
-            if !b {
-                kwargs.insert("reasoning_effort".into(), json!("none"));
-            }
+        Value::Bool(_) => {
+            kwargs.insert("enable_thinking".into(), json!(true));
         }
         Value::String(level) => {
             kwargs.insert("enable_thinking".into(), json!(true));
@@ -263,6 +265,10 @@ pub fn chat_request(body: &Value, defaults: &Map<String, Value>, router_model: &
             out.insert("thinking_budget_tokens".into(), json!(tokens));
         }
     }
+    // No reasoning: closed at once by the sampler, unless the caller set its own budget.
+    if body["think"] == json!(false) && !out.contains_key("thinking_budget_tokens") {
+        out.insert("thinking_budget_tokens".into(), json!(0));
+    }
     let mut pending = vec![];
     let converted = messages.iter().enumerate().map(|(i, m)| message(m, i, &mut pending)).collect::<Result<Vec<_>, _>>()?;
     out.insert("messages".into(), Value::Array(converted));
@@ -332,6 +338,8 @@ pub struct Stream {
     calls: Vec<Call>,
     finish: Option<String>,
     prompt_n: Option<i64>,
+    /// Prompt tokens llama-server reused from the slot's cache (`timings.cache_n`).
+    cached_n: Option<i64>,
     predicted_n: Option<i64>,
     prompt_ms: Option<f64>,
     predicted_ms: Option<f64>,
@@ -349,6 +357,7 @@ impl Stream {
             calls: vec![],
             finish: None,
             prompt_n: None,
+            cached_n: None,
             predicted_n: None,
             prompt_ms: None,
             predicted_ms: None,
@@ -388,6 +397,7 @@ impl Stream {
         let t = &v["timings"];
         if t.is_object() {
             self.prompt_n = t["prompt_n"].as_i64().or(self.prompt_n);
+            self.cached_n = t["cache_n"].as_i64().or(self.cached_n);
             self.predicted_n = t["predicted_n"].as_i64().or(self.predicted_n);
             self.prompt_ms = t["prompt_ms"].as_f64().or(self.prompt_ms);
             self.predicted_ms = t["predicted_ms"].as_f64().or(self.predicted_ms);
@@ -482,6 +492,9 @@ impl Stream {
         f["total_duration"] = json!(self.started.elapsed().as_nanos() as i64);
         f["load_duration"] = json!(0);
         f["prompt_eval_count"] = json!(self.prompt_n.unwrap_or(0));
+        if let Some(cached) = self.cached_n {
+            f["prompt_cached_count"] = json!(cached);
+        }
         f["prompt_eval_duration"] = json!(ns(self.prompt_ms));
         f["eval_count"] = json!(self.predicted_n.unwrap_or(0));
         f["eval_duration"] = json!(ns(self.predicted_ms));

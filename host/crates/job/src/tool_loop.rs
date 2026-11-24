@@ -4359,6 +4359,9 @@ impl Job {
                 reply["content"] = json!("");
             }
             self.tl(|t| t.act_now = false);
+            if let Some(journal) = self.journal() {
+                journal.model_call(turn, "actor", &metrics);
+            }
             let (eval_count, eval_duration) = (get(&metrics, "eval_count").clone(), get(&metrics, "eval_duration").clone());
             if py::truthy(&eval_count) && py::truthy(&eval_duration) {
                 let speed = py::num(&eval_count).unwrap_or(0.0) / (py::num(&eval_duration).unwrap_or(0.0) / 1e9);

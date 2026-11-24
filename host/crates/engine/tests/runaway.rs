@@ -189,7 +189,7 @@ fn every_request_is_bounded_and_explicit_bounds_are_kept() {
     assert_eq!(sent["max_tokens"], json!(600));
     assert!(sent.get("thinking_budget_tokens").is_none());
     let sent = translate::chat_request(&chat(json!({}), json!(false)), &defaults, "id").unwrap();
-    assert!(sent.get("thinking_budget_tokens").is_none(), "no thinking, no budget");
+    assert_eq!(sent["thinking_budget_tokens"], json!(0), "no thinking: closed at once in the sampler (translate.rs, defect 5)");
     let sent = translate::chat_request(&chat(json!({"thinking_budget_tokens": 300}), Value::Null), &defaults, "id").unwrap();
     assert_eq!(sent["thinking_budget_tokens"], json!(300), "the chat filter's own budget wins");
     assert!(translate::default_cap(&chat(json!({}), Value::Null), &defaults));
