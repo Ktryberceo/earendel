@@ -1154,3 +1154,32 @@ fn a_run_only_job_answers_without_an_archive() {
     }
     assert!(super::run_only_failure_text("local_model_failed").contains("modello"));
 }
+
+
+#[test]
+fn project_publication_reports_only_observed_acceptance_as_verified() {
+    let observed = json!({"state":"observed_pass","checks":2,"ran":2});
+    for (acceptance, concerns, expected) in [
+        (json!({"state":"reserved","checks":2,"ran":0}), Value::Null, ("reserved", "completed")),
+        (Value::Null, Value::Null, ("reserved", "completed")),
+        (observed.clone(), json!("Incorrect total"), ("reserved", "completed")),
+        (observed, Value::Null, ("verified", "verified")),
+    ] {
+        let result = json!({"ok":true,"acceptance":acceptance,"review_concerns":concerns});
+        assert_eq!(super::owned::publication_outcomes(&result), expected, "{result}");
+    }
+}
+
+#[test]
+fn project_publication_replay_preserves_the_saved_verdict() {
+    for receipt in [
+        json!({"state":"verified_build","labelled_verified":false,"acceptance":{"state":"reserved","checks":2,"ran":0}}),
+        json!({"state":"verified_build"}),
+    ] {
+        assert!(super::owned::replay_headline(&receipt).contains(tr("Con riserve")), "{receipt}");
+    }
+    assert_eq!(super::owned::replay_headline(&json!({"state":"verified_analysis"})),
+               tr("Analisi statica già verificata. Usa Scarica per salvare il rapporto."));
+    assert_eq!(super::owned::replay_headline(&json!({"state":"verified_build","labelled_verified":true})),
+               tr("Progetto già verificato. Usa Scarica per salvarlo."));
+}

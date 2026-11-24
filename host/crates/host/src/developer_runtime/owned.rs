@@ -24,6 +24,24 @@ fn brief_error(fail: earendel_job::developer_review_v2::PyFail) -> RtErr {
     }
 }
 
+pub(super) fn publication_outcomes(result: &Value) -> (&'static str, &'static str) {
+    if earendel_job::developer_checker::labelled_verified(result) {
+        ("verified", "verified")
+    } else {
+        ("reserved", "completed")
+    }
+}
+
+pub(super) fn replay_headline(receipt: &Value) -> String {
+    if receipt["state"] == "verified_analysis" {
+        tr("Analisi statica già verificata. Usa Scarica per salvare il rapporto.").to_string()
+    } else if receipt["labelled_verified"] == true {
+        tr("Progetto già verificato. Usa Scarica per salvarlo.").to_string()
+    } else {
+        trf!("{}\n\nSe vuoi una copia, usa Scarica.", tr("Con riserve"))
+    }
+}
+
 /// How `run_owned`'s try block ended without an exception.
 enum Ended {
     Done,
@@ -493,11 +511,11 @@ impl<'e> Rt<'e> {
         self.private_write(record, &receipt)?;
         self.publication_remaining(turn)?;
         // The same test as the delivery's headline, for the native app's notification.
-        let verified = earendel_job::developer_checker::labelled_verified(&json!({"ok": true, "review_concerns": concerns, "acceptance": acceptance}));
+        let (delivery, tool_outcome) = publication_outcomes(&json!({"ok": true, "review_concerns": concerns, "acceptance": acceptance}));
         self.update(turn, vec![("outcome", s("risposta")), ("phase", s("risposta")), ("notice", s("")), ("settled", json!(true)),
-                               ("delivery", s(if verified { "verified" } else { "reserved" }))])?;
+                               ("delivery", s(delivery))])?;
         if let Some(trace) = self.trace(turn)? {
-            self.sync_kw(&trace, Some("emit"), vec![s("artifact")], kw(vec![("tool", s("project_runner")), ("tool_outcome", s("verified"))]))?;
+            self.sync_kw(&trace, Some("emit"), vec![s("artifact")], kw(vec![("tool", s("project_runner")), ("tool_outcome", s(tool_outcome))]))?;
         }
         Ok(Ended::Done)
     }
@@ -1159,11 +1177,7 @@ impl<'e> Rt<'e> {
                     return Ok(false);
                 };
                 if py::eq(&status, &json!(200)) && py::eq(&json!(pycompat::text::sha256_hex(&bytes)), &py::ditem(&previous, "sha256")?) {
-                    let mut text = if p("state")? == json!("verified_analysis") {
-                        tr("Analisi statica già verificata. Usa Scarica per salvare il rapporto.").to_string()
-                    } else {
-                        tr("Progetto già verificato. Usa Scarica per salvarlo.").to_string()
-                    };
+                    let mut text = replay_headline(&previous);
                     if py::truthy(&p("sqlite_migration")?) {
                         text.push_str(tr(
                             " Questa richiesta ha già eseguito la migrazione della copia SQLite; \
