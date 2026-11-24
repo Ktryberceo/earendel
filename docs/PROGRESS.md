@@ -3,12 +3,12 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
-## 2026-11-24 (sera) — lavori-veloci: falsa accettazione, pagine offline, regola di fine lavoro
-- Il browser dell'host non eseguiva nessun frame di animazione: ogni pagina 3D passava. Ora i frame girano anche a schermo bloccato; tasti tenuti, trascinamento e verso di un valore sono confrontati; una pagina non usata non è verificata.
-- Pagine offline: librerie da internet rifiutate con l'indirizzo; il file scaricato dalla chat include Three.js.
-- Regola di fine lavoro: si rifà solo per un difetto osservato, una volta, con una modifica; altrimenti «non verificato» con il motivo. Test dai diari della trottola (57 min, tre finish buoni rifiutati per un «topo» inventato dal contratto).
-- Difetto 5 (cache) aperto: causa trovata nei template; la correzione col budget 0 rompeva Inkling ed è stata ripristinata.
-- Corse live 1–2 non valide come misura. Prossimo: tabellone a quattro compiti con Qwen3.6 35B Q8 + MTP sulla build 8.
+## 2026-11-24 (sera) — lavori-veloci: regola di fine lavoro e collaudo nell'app (Claude)
+- Il browser dell'host non eseguiva frame di animazione: ogni pagina 3D passava. Ora i frame girano anche a schermo bloccato; tasti tenuti, trascinamento e verso dei valori sono confrontati.
+- Regola di fine lavoro: si rifà solo per un difetto osservato, una volta, con una modifica; altrimenti «non verificato» con il motivo. Trottola: 10,5 min di lavoro diventati 57 per un «topo» inventato dal contratto.
+- Dal collaudo (build 6–14): comando segnaposto `<file>.py`, file dati preso per output, revisione senza citazioni, server HTTP mai avviato. Tutti corretti con test, anche nel sandbox vero.
+- Uniti i fix del motore: memoria davvero libera, niente ricarica di Heavy a ogni lavoro, Light mai caricato in «one», ragionamento sul codice.
+- Build finale 15 (30ddb773). Difetto 5 (cache) affrontato dal motore con una cache per variante del template. Prossimo: check.sh alle 00:40, poi decisione su main.
 
 ## 2026-11-24 — Trottole esportate offline e replica delle eclissi
 - Il binario del ramo `ai/lavori-veloci` ha esportato le prime pagine di Inkling 2 Mini Q8_0 e Qwen3.6 35B-A3B Q8_0 mantenendo identico il JavaScript delle scene.

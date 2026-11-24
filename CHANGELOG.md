@@ -5,6 +5,14 @@
 - Local development branch: verified-job web previews and HTML exports can include the pinned Three.js r128 classic build and its matching OrbitControls. The authored page stays editable at its original size.
 
 ### Local development jobs
+- End of every job (one rule for checks, acceptance, tests and review): the work goes back to the model only for a defect the host observed and the model can fix, once, never with a detail already given, within the time it took to reach its first finish, and answered with an edit, not a rewrite. Anything else is delivered at once as «non verificato» with the reason, including a review that runs out of time. Every refusal is recorded in the job journal with its stage and reason.
+- Work whose checks all passed when the host ran them at finish is delivered verified without a model review. A mismatch only the model judge saw no longer sends work back.
+- The acceptance check runs the program actually delivered when its command names a guessed script (`<file>.py`, `script.js`), and never takes a data file the job delivered for the program's output.
+- A delivered HTTP server is checked by starting it on a local port (`PORT`), sending the requests a person would send, and stopping it.
+- The browser check runs a page's animation frames with the display off or the screen locked.
+- The data helper reports a missing table file («file non trovato») instead of reading its name as data.
+- Contract checks name controls in the request's own words and language; the contract records which model wrote it.
+- A level's own model file («Usa per») can keep its MTP layer with `"mtp": true` when the file has one.
 - The host's browser check now runs the page's animation frames (it ran none before, so a page whose loop threw passed), can hold keys, drag on a control or on the page's drawing and wait, and records the page before and after each step. A step can name a value it watches and how it must change; the host compares the numbers itself. A page nobody used is never «Verificato».
 - A page meant to work offline that takes scripts, modules or stylesheets from the internet is refused, with the address named and a way out; a request that asks for an online library is not.
 - Each model turn of a developer job is journaled with the prompt tokens it read and those reused from the cache.

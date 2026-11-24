@@ -93,17 +93,19 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
-**`ai/lavori-veloci`, session `lavori-veloci` (Claude, 2026-11-24, `in_progress`)** — state for resuming:
-main merged (49644175). Browser check: frames run (e88607dd), also with the display off or the screen locked
-(c10726a2); hold/drag/wait, per-step text, watched-value direction (b2661bf9, 81662575); a page nobody used is not
-verified. Offline: internet scripts refused (9deea803), downloads packaged (a4d31a32). End-of-job rule (coordinator's
-brief): rework only for an observed defect, once, never twice the same detail, within the time to first finish,
-answered with an edit; else delivered «non verificato» with the reason; refusals journaled with stage
-(7e1bf513, ad4ad9f9, 726edd5e). HTML page chosen as a chat file goes to the project job (bb47572d). MTP opt-in
-for a level's own file (0ce3ea6b). Defect 5 **open** (cause known, sampler fix reverted 969b7d33, per-family
-proposal in LEARNINGS). Build `output/dist-lavori-veloci-8`. Next: four-task scoreboard (HTML, Python, Node,
-Rust; requests in `output/lavori-veloci-live/tabellone/`) with Qwen3.6 35B Q8 + MTP from the SSD in
-`memory_mode` «one», when the GPU is free; then `check.sh` with nothing else running.
+**`ai/lavori-veloci` (integration branch, 2026-11-24 night, `in_progress`)** — final build
+`output/dist-lavori-veloci-15` (30ddb773, worktree `lavori-veloci-notte`): lavori-veloci + `ai/motore-difetti-memoria-slot`
+up to 1a3f6387. In it:
+- the browser check runs animation frames, also with the screen locked;
+- the end-of-job rule, and refusals journaled;
+- review skipped when every observed check passed;
+- acceptance runs the delivered program;
+- HTTP servers are started and called;
+- data files are never taken for output;
+- the engine fixes: free memory, no Heavy reload, Light off in «one», cache per template variant, MTP opt-in.
+
+Real-app results: `output/collaudo-app/`. Open: `check.sh` on the final commit at 00:40 (not run while the
+tester measures); merge into main is the coordinator's and Giuseppe's call.
 
 **Codex, night and morning of 2026-11-24** (handoff [docs/prompts/handoff-codex-2026-11-24.md](docs/prompts/handoff-codex-2026-11-24.md),
 next-session prompt [docs/prompts/next-session-2026-11-24b.md](docs/prompts/next-session-2026-11-24b.md), evidence on

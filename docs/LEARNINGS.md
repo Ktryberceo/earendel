@@ -5,6 +5,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-24 — «Available» memory is not memory free without swap; and a job must not reload Heavy.**
+  (motore-difetti, merged on `ai/lavori-veloci`.) Heavy's slots were sized on macOS's «available» figure, which
+  counts inactive app memory that is freed only by swapping: build 8 loaded Heavy with 2–3 slots that did not fit,
+  and swap reached 19.9 of 20 GB. Slots now fit in free, file-backed and purgeable pages minus loaded weights
+  (3e0516aa). In «one», every job opening unloaded and reloaded Heavy «with the room Light left», a full 40 GB
+  read per job; it no longer does, and Light never loads in «one» (6aad5373). A short chat question about what a
+  line of code prints got 128 tokens of reasoning and a wrong answer; code recognised by its shape now reasons at
+  the high level (1a3f6387).
+
 - **2026-11-24 — A thinking switch in the template variables throws the prompt cache away, and the sampler
   budget is no safe replacement.** Inkling 2 Mini's template writes «Thinking effort level» as a system message
   before the first user message; Qwen3.8 27B's drops its «Reasoning effort is set to xhigh» line from the first
@@ -548,6 +557,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   fall back to an answer from the files.
 
 ## Harness and agent loop
+
+- **2026-11-24 — Real-app testing of the end-of-job rule found host defects, not model ones.** collaudo-app on
+  builds 6–14, Qwen3.6 35B Q4 and Q8 + MTP: correct programs went out unverified or failed because of the
+  host. Examples:
+  - acceptance ran the instruction's own placeholder (`python3 <file>.py`) and guessed names (`node script.js` for a `main.js`);
+  - the checker took a delivered `spese.csv` for the program's output, ran in its run folder and deleted it before the run;
+  - the data helper read a missing file's name as a one-column CSV;
+  - a one-character answer («—») could not be quoted against the per-step trace;
+  - a review that cited nothing turned a 3/3 browser pass into «con riserve»;
+  - the model judge disliked a correct tie and the model stripped its output to please it;
+  - an HTTP server was checked as a page (`no_page`).
+
+  Lesson: when a delivery is «non verificato», read the checker's contract and inputs in the journal before
+  blaming the model (they are journaled now); test each host check through the real sandbox, not only with
+  fakes. Fixes 55421664, 5d75ef3c, 900562d0, 94bb574d, 14ef57c5, 8d3b8e60.
 
 - **2026-11-24 — The host must never send work back for its own guess.** The live spinning top (Qwen3.8 27B Q8_0
   job, journal `20261124T180850681Z-a6c09041`) was done at 10.5 min and delivered at 57: the acceptance
