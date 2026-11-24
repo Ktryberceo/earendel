@@ -236,3 +236,15 @@ fn a_thinking_budget_in_the_options_reaches_llama_server() {
     let bounded = chat_request(&json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "think": true, "options": {"num_predict": 900}}), &Map::new(), "m").unwrap();
     assert!(bounded.get("thinking_budget_tokens").is_none(), "no budget imposed on a caller's own bound");
 }
+
+#[test]
+fn a_direct_turn_can_disable_thinking_in_the_local_sampler() {
+    let mut body = json!({"messages":[{"role":"user","content":"hello"}],"think":false,"options":{"num_predict":1024}});
+    assert!(chat_request(&body, &Map::new(), "local").unwrap().get("thinking_budget_tokens").is_none());
+    body["thinking_budget_tokens"] = json!(0);
+    let direct = chat_request(&body, &Map::new(), "local").unwrap();
+    assert_eq!(direct["thinking_budget_tokens"], json!(0));
+    assert_eq!(direct["max_tokens"], json!(1024));
+    body["options"]["thinking_budget_tokens"] = json!(50);
+    assert_eq!(chat_request(&body, &Map::new(), "local").unwrap()["thinking_budget_tokens"], json!(50));
+}

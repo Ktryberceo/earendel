@@ -1028,7 +1028,8 @@ impl Callable for ChatFn<'_> {
             };
             let observers = *self.observers.lock().unwrap_or_else(|e| e.into_inner());
             let mut sink = StreamSink { observers, stream: scope.stream, live: scope.live };
-            match crate::ollama::chat_turn(&turn, &mut sink, std::future::pending::<()>()).await {
+            let budget = kwargs.get("thinking_budget_tokens").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
+            match crate::ollama::chat_turn_with_budget(&turn, &mut sink, std::future::pending::<()>(), budget).await {
                 Ok((reply, metrics)) => Ok(py::tuple(vec![reply, Value::Object(metrics)])),
                 Err(crate::ollama::Raised(raised)) => Err(raised_error(&raised)),
             }

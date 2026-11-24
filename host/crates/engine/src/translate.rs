@@ -256,6 +256,13 @@ pub fn chat_request(body: &Value, defaults: &Map<String, Value>, router_model: &
     let messages = body["messages"].as_array().ok_or("messages must be a list")?;
     let mut out = Map::new();
     common(&mut out, body, defaults, router_model)?;
+    // Optional per-chat budget from the developer job. Existing explicit sampling
+    // options take precedence over this portable envelope field.
+    if let Some(tokens) = body["thinking_budget_tokens"].as_u64() {
+        if body["options"].get("thinking_budget_tokens").is_none() {
+            out.insert("thinking_budget_tokens".into(), json!(tokens));
+        }
+    }
     let mut pending = vec![];
     let converted = messages.iter().enumerate().map(|(i, m)| message(m, i, &mut pending)).collect::<Result<Vec<_>, _>>()?;
     out.insert("messages".into(), Value::Array(converted));

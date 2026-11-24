@@ -272,6 +272,9 @@ impl Generator for ActorGenerator<'_> {
             let think = if !cfg.actor_think || act_now || self.direct_html { json!(false) } else { self.thinks.clone() };
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
+            if self.direct_html {
+                kwargs.insert("thinking_budget_tokens".into(), json!(0));
+            }
             kwargs.insert("think".into(), think);
             kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens));
             kwargs.insert("num_ctx".into(), json!(cfg.num_ctx_for(model.as_str().unwrap_or(""))));

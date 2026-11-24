@@ -301,7 +301,7 @@ impl Cancel for Flag {
 struct Script {
     replies: Mutex<VecDeque<Value>>,
     seen: Mutex<Vec<Value>>,
-    thinking: Mutex<Vec<Value>>,
+    options: Mutex<Vec<Map<String, Value>>>,
     /// The tools offered with each call.
     tools: Mutex<Vec<Value>>,
     delay: Option<f64>,
@@ -310,7 +310,7 @@ struct Script {
 
 impl Script {
     fn new(replies: Vec<Value>) -> Script {
-        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), tools: Mutex::default(), thinking: Mutex::default(), delay: None, dropped: Arc::default() }
+        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), tools: Mutex::default(), options: Mutex::default(), delay: None, dropped: Arc::default() }
     }
 }
 
@@ -330,7 +330,7 @@ impl Callable for Script {
         Box::pin(async move {
             let _guard = SetOnDrop(self.dropped.clone());
             self.seen.lock().unwrap().push(args.get(1).cloned().unwrap_or(Value::Null));
-            self.thinking.lock().unwrap().push(kwargs.get("think").cloned().unwrap_or(Value::Null));
+            self.options.lock().unwrap().push(kwargs);
             self.tools.lock().unwrap().push(args.get(2).cloned().unwrap_or(Value::Null));
             if let Some(seconds) = self.delay {
                 tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
@@ -3105,7 +3105,7 @@ fn html_recovery_delivers_the_missing_named_document_after_thinking_budget() {
         block(job.run_tool_loop(&h)).unwrap();
         assert!(!tool_names(&actor.tools.lock().unwrap()[1]).is_empty());
         assert_eq!(actor.tools.lock().unwrap()[2], json!([]));
-        assert_eq!(actor.thinking.lock().unwrap()[2], json!(false));
+        assert_eq!(actor.options.lock().unwrap()[2]["think"], json!(false));
         assert_eq!(crate::developer_checker::source_paths(&ws).contains(&"clock.html".to_owned()), present);
         if present {
             assert_eq!(ws.read_file(&json!("clock.html")).unwrap(), json!(page));
@@ -3128,7 +3128,9 @@ fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
     job.init_tool_loop(2);
     block(job.run_tool_loop(&h)).unwrap();
     assert_eq!(actor.tools.lock().unwrap()[0], json!([]));
-    assert_eq!(actor.thinking.lock().unwrap()[0], json!(false));
+    assert_eq!(actor.options.lock().unwrap()[0]["think"], json!(false));
+    assert_eq!(actor.options.lock().unwrap()[0].get("thinking_budget_tokens"), Some(&json!(0)));
+    assert!(actor.options.lock().unwrap()[1].get("thinking_budget_tokens").is_none());
     assert_eq!(ws.read_file(&json!("clock.html")).unwrap(), json!(page));
     assert!(tool_names(&actor.tools.lock().unwrap()[1]).contains(&"check_web".to_owned()));
     assert!(ws.log.lock().unwrap().iter().any(|entry| entry == "web:clock.html"));
