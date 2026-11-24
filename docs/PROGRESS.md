@@ -8,7 +8,7 @@ cambiato, risultato misurato, prossimo passo.
 - Regola di fine lavoro: si rifà solo per un difetto osservato, una volta, con una modifica; altrimenti «non verificato» con il motivo. Trottola: 10,5 min di lavoro diventati 57 per un «topo» inventato dal contratto.
 - Dal collaudo (build 6–14): comando segnaposto `<file>.py`, file dati preso per output, revisione senza citazioni, server HTTP mai avviato. Tutti corretti con test, anche nel sandbox vero.
 - Uniti i fix del motore: memoria davvero libera, niente ricarica di Heavy a ogni lavoro, Light mai caricato in «one», ragionamento sul codice.
-- Build finale 15 (30ddb773). Difetto 5 (cache) affrontato dal motore con una cache per variante del template. Prossimo: check.sh alle 00:40, poi decisione su main.
+- Build finale 17 (a6653621; test node che non restano appesi a un server aperto). Difetto 5 (cache) affrontato dal motore con una cache per variante del template. Prossimo: check.sh alle 00:40, poi decisione su main.
 
 ## 2026-11-24 — Trottole esportate offline e replica delle eclissi
 - Il binario del ramo `ai/lavori-veloci` ha esportato le prime pagine di Inkling 2 Mini Q8_0 e Qwen3.6 35B-A3B Q8_0 mantenendo identico il JavaScript delle scene.

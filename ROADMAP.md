@@ -94,7 +94,7 @@ may be re-based once, with the reason written here, after their first baseline r
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 **`ai/lavori-veloci` (integration branch, 2026-11-24 night, `in_progress`)** — final build
-`output/dist-lavori-veloci-15` (30ddb773, worktree `lavori-veloci-notte`): lavori-veloci + `ai/motore-difetti-memoria-slot`
+`output/dist-lavori-veloci-17` (a6653621, worktree `lavori-veloci-notte`; 16 was interrupted): lavori-veloci + `ai/motore-difetti-memoria-slot`
 up to 1a3f6387. In it:
 - the browser check runs animation frames, also with the screen locked;
 - the end-of-job rule, and refusals journaled;
@@ -102,6 +102,7 @@ up to 1a3f6387. In it:
 - acceptance runs the delivered program;
 - HTTP servers are started and called;
 - data files are never taken for output;
+- node tests end when they end, even with a server left open;
 - the engine fixes: free memory, no Heavy reload, Light off in «one», cache per template variant, MTP opt-in.
 
 Real-app results: `output/collaudo-app/`. Open: `check.sh` on the final commit at 00:40 (not run while the

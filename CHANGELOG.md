@@ -10,6 +10,7 @@
 - The acceptance check runs the program actually delivered when its command names a guessed script (`<file>.py`, `script.js`), and never takes a data file the job delivered for the program's output.
 - A delivered HTTP server is checked by starting it on a local port (`PORT`), sending the requests a person would send, and stopping it.
 - The browser check runs a page's animation frames with the display off or the screen locked.
+- Node test runs end when the tests end, even if a test leaves a server open (they hung until the timeout).
 - The data helper reports a missing table file («file non trovato») instead of reading its name as data.
 - Contract checks name controls in the request's own words and language; the contract records which model wrote it.
 - A level's own model file («Usa per») can keep its MTP layer with `"mtp": true` when the file has one.
