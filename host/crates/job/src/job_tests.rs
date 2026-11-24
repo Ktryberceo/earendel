@@ -192,7 +192,8 @@ impl Workspace for MemWs {
     fn observe_app<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move { self.observed.lock().unwrap().clone().map_or_else(|| not_here("observe_app"), Ok) })
     }
-    fn check_web<'a>(&'a self, _p: Value, _s: Value, _c: Value) -> Fut<'a, JR<Value>> {
+    fn check_web<'a>(&'a self, p: Value, _s: Value, _c: Value) -> Fut<'a, JR<Value>> {
+        self.log.lock().unwrap().push(format!("web:{}", py::str_of(&p)));
         Box::pin(async move { self.web.lock().unwrap().clone().map_or_else(|| not_here("check_web"), Ok) })
     }
     fn remove_output(&self, _path: &str) -> JR<()> {
@@ -2737,4 +2738,67 @@ fn a_write_the_sandbox_refused_says_where_commands_write_and_how_to_copy_a_binar
         assert!(note.contains("write only in build/"), "{note}");
         assert!(note.contains("cp ") && note.contains("build/") && note.to_lowercase().contains("binary"), "{note}");
     }
+}
+
+#[test]
+fn static_delivery_checks_the_requested_artifact_in_its_own_format() {
+    let cancel = Flag::default();
+    for (runtime, request, filename, content, profile) in [
+        ("node", "Build one standalone HTML page with a button.", "panel.htm", "<button>Start</button>", "check_web"),
+        ("python", "Crea una singola pagina HTML offline.", "orari.html", "<main>Orari</main>", "check_web"),
+        ("python", "Consegna un singolo file JSON con le categorie richieste.", "categorie.json", "{\"colori\":[]}", "check_static_file"),
+    ] {
+        let ws = MemWs::with(&[(filename, content)]);
+        *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"page_errors"}));
+        let h = host(&ws, &cancel, None, None, None);
+        let routed = earendel_core::developer_intent::routed_contract(request, &json!({"runtime":runtime}));
+        let job = tool_job(routed);
+        assert!(!job.script_only());
+        let brief = crate::developer_brief::brief_messages(&json!(request), &json!(runtime), &Value::Null).unwrap();
+        let prompt = brief[1]["content"].as_str().unwrap();
+        assert!(prompt.contains("project source tree") && !prompt.contains("The user runs it as"), "{prompt}");
+        let checks = job.mandatory_checks(&h).unwrap();
+        assert_eq!(checks, [json!({"profile":profile,"path":filename})], "{request}");
+        let result = block(job.check(&h, &checks[0], 60.0)).unwrap();
+        assert_eq!(result["ok"], profile != "check_web", "{result}");
+        if profile == "check_web" {
+            ws.log.lock().unwrap().clear();
+            block(job.check_web(&h, &json!([]), &json!(""))).unwrap();
+            assert_eq!(ws.log.lock().unwrap().last().unwrap(), &format!("web:{filename}"));
+        }
+        if profile == "check_static_file" {
+            ws.write_file(&json!(filename), &json!("{broken")).unwrap();
+            assert_eq!(block(job.check(&h, &checks[0], 60.0)).unwrap()["ok"], false);
+        }
+    }
+}
+
+#[test]
+fn a_program_that_generates_a_static_file_keeps_program_checks() {
+    let cancel = Flag::default();
+    let ws = MemWs::with(&[("main.py","print('report')")]);
+    let h = host(&ws, &cancel, None, None, None);
+    for request in [
+        "Write a Python program that generates a single HTML page from a log.",
+        "Build a forecast from a JSON file and print a table on stdout.",
+        "Use a CSV file as input and write a Python script that sums its rows.",
+        "Create a CLI to save an HTML file.",
+        "Create a single HTML page and a Python server for synchronizing the results.",
+    ] {
+        let c = earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"python"}));
+        assert_eq!(tool_job(c).mandatory_checks(&h).unwrap()[0]["profile"], "python_check", "{request}");
+    }
+}
+
+#[test]
+fn a_named_static_page_wins_over_index_and_an_ambiguous_single_delivery_is_refused() {
+    let ws = MemWs::with(&[("index.html", "<p>placeholder</p>"), ("report.html","<p>Report</p>")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let make = |request| tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"node"})));
+    let named = make("Deliver a single HTML file named report.html.");
+    assert_eq!(named.mandatory_checks(&h).unwrap()[0]["path"], "report.html");
+    let unnamed = make("Deliver a single HTML file.");
+    let check = unnamed.mandatory_checks(&h).unwrap().remove(0);
+    assert_eq!(block(unnamed.check(&h, &check, 60.0)).unwrap()["reason"], "ambiguous_static_file");
 }

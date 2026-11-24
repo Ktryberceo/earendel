@@ -977,7 +977,11 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
             return Ok(row_with(&base, vec![("ran", json!(true)), ("observed", s(&t)), ("text", s(&t))]));
         }
         if get(contract, "kind").as_str() == Some("web") {
-            let result = workspace.check_web(s(""), get(given, "steps").clone(), cancel.clone()).await?;
+            let request = contract["delivery_request"].as_str().unwrap_or("");
+            let Some(path) = crate::static_delivery::entry("html", &source_paths(workspace), request) else {
+                return Ok(row_with(&base, vec![("why", s("ambiguous_static_file"))]));
+            };
+            let result = workspace.check_web(s(&path), get(given, "steps").clone(), cancel.clone()).await?;
             let reason = py::str_or_empty(get(&result, "reason"));
             if !["", "step_failed", "page_errors", "load_failed", "timeout"].contains(&reason.as_str()) && !reason.starts_with("http_") {
                 return Ok(row_with(&base, vec![("why", s(&reason))]));

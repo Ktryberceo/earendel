@@ -60,6 +60,14 @@ pub const ENVIRONMENT: [(&str, &str); 3] = [
     ("node", include_str!("../texts/brief_environment_node.txt")),
 ];
 
+fn environment_for(request: &Value, runtime: &Value) -> &'static str {
+    match request.as_str().and_then(crate::static_delivery::format) {
+        Some("html") => "Deliver the HTML itself in the project source tree. The person opens the page directly in a browser. The host opens it with check_web.",
+        Some(_) => "Deliver the requested data or text file directly in the project source tree. The host reads the delivered file.",
+        None => ENVIRONMENT.iter().find(|(name, _)| Some(*name) == runtime.as_str()).map_or("", |(_, text)| *text),
+    }
+}
+
 const ITALIAN: [&str; 23] = [
     "che", "il", "la", "di", "per", "con", "una", "un", "mi", "non", "voglio", "deve", "gli", "dei", "delle", "nella",
     "sono", "fammi", "scrivi", "serve", "cartella", "quando", "anche",
@@ -117,10 +125,7 @@ pub fn brief_messages(request: &Value, runtime: &Value, files: &Value) -> Result
 /// `written`: the value of `EARENDEL_BRIEF_LANGUAGE`.
 pub fn brief_messages_with(request: &Value, runtime: &Value, files: &Value, written: Option<&str>) -> Result<Value, PyFail> {
     // Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
-    let mut environment = match runtime.as_str() {
-        Some(name) => ENVIRONMENT.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string()).unwrap_or_default(),
-        None => String::new(),
-    };
+    let mut environment = environment_for(request, runtime).to_string();
     let language = request_language(request);
     // The brief guides the work in English, whatever the person's language: on Italian requests it passed
     // 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
@@ -424,10 +429,7 @@ pub fn numbered_items(brief: &Value) -> Result<Map<String, Value>, PyFail> {
 
 pub fn check_messages(request: &Value, brief: &Value, runtime: &Value) -> Result<Value, PyFail> {
     let rows: Vec<String> = numbered_items(brief)?.iter().map(|(key, t)| format!("{key}. {}", pyv::fstr(t))).collect();
-    let environment = match runtime.as_str() {
-        Some(name) => ENVIRONMENT.iter().find(|(k, _)| *k == name).map(|(_, v)| *v).unwrap_or(""),
-        None => "",
-    };
+    let environment = environment_for(request, runtime);
     let mut user = format!("<request>\n{}\n</request>\n", pyv::fstr(request));
     if !environment.is_empty() {
         user += &format!("<environment>{environment}</environment>\n");

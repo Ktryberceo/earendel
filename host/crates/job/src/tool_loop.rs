@@ -1168,7 +1168,10 @@ impl Job {
                 ));
             }
         }
-        if self.script_only() {
+        if let Some(format) = contract["static_format"].as_str() {
+            let verification = if format == "html" { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
+            parts.push(format!("<delivery>Write the requested {format} artifact directly in the project source tree. {verification} Call finish when the file is ready.</delivery>"));
+        } else if self.script_only() {
             parts.push("<verification>This is a command-line program: do not write unit tests. Verify it by running it with run_command the way the person will, on every example the request gives and on realistic input (the person's files when attached), and compare what it prints with what the request asks. The host runs it on real input again at finish.</verification>".to_string());
             parts.push("Start now: inspect what you need, implement the request, run it on real input, and call finish when it is complete.".to_string());
         } else {
@@ -2427,7 +2430,8 @@ impl Job {
     /// A web job: the request is a frontend, or the acceptance contract expects a page.
     pub fn web_job(&self, h: &Host<'_>) -> bool {
         h.workspace.has("check_web")
-            && (self.contract_get("role").as_str() == Some("frontend")
+            && (self.contract_get("static_format").as_str() == Some("html")
+                || self.contract_get("role").as_str() == Some("frontend")
                 || get(&self.st().tl.acceptance_contract, "kind").as_str() == Some("web"))
     }
 
@@ -2442,7 +2446,15 @@ impl Job {
             Some(t) => serde_json::from_str::<Value>(t).unwrap_or(Value::Null),
             None => steps.clone(),
         };
-        let path = s(&py::str_of(path));
+        let path = if path.as_str() == Some("") {
+            let request = self.contract_get("request");
+            let Some(path) = crate::static_delivery::entry("html", &crate::developer_checker::source_paths(h.workspace), request.as_str().unwrap_or("")) else {
+                return Ok(json!({"ok":false,"reason":"ambiguous_static_file"}));
+            };
+            s(&path)
+        } else {
+            s(&py::str_of(path))
+        };
         let started = monotonic();
         let result = h.workspace.check_web(path, steps, h.cancel.as_value()).await?;
         self.spent("web", started);
@@ -3542,6 +3554,7 @@ impl Job {
         let c = &st.contract;
         let role = if py::has(c, "role") { get(c, "role").clone() } else { s("development") };
         get(c, "runtime").as_str().is_some_and(|r| r == "python" || r == "node")
+            && c["static_format"].is_null()
             && role.as_str() == Some("development")
             && !py::truthy(get(c, "needs_launch"))
             && st.migration_binding.is_null()
@@ -3841,7 +3854,10 @@ impl Job {
             .iter()
             .map(|item| (py::str_of(get(item, "name")), py::bytes_of(get(item, "data")).unwrap_or_default()))
             .collect();
-        let contract = self.st().tl.acceptance_contract.clone();
+        let mut contract = self.st().tl.acceptance_contract.clone();
+        if contract["kind"] == "web" {
+            contract["delivery_request"] = self.contract_get("request");
+        }
         let state = self.source_state(h)?;
         let judge = CheckerJudge { job: self, h };
         let vision = CheckerVision { h };
