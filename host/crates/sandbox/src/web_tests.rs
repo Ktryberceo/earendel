@@ -174,7 +174,7 @@ fn refuses_what_it_cannot_run() {
     let Some(mut ws) = open(&temp.0) else { return };
     assert_eq!(ws.check_web("", &json!([]), None).unwrap()["reason"], json!("no_page"));
     std::fs::write(temp.0.join("index.html"), "<p>x</p>").unwrap();
-    for steps in [json!("click"), json!([{"action": "drag", "target": "x", "text": ""}]), json!([{"action": "click"}]),
+    for steps in [json!("click"), json!([{"action": "swipe", "target": "x", "text": ""}]), json!([{"action": "click"}]),
                   Value::Array(vec![step("click", "a", ""); 11])] {
         assert_eq!(ws.check_web("", &steps, None).unwrap()["reason"], json!("invalid_steps"), "{steps}");
     }
@@ -240,4 +240,52 @@ fn an_error_in_a_later_animation_frame_fails_the_page() {
     let result = ws.check_web("", &json!([]), None).unwrap();
     assert_eq!(result["reason"], json!("page_errors"), "{result}");
     assert!(result["console"].to_string().contains("undefinedRotate"), "{result}");
+}
+
+fn timed(action: &str, target: &str, text: &str, seconds: f64) -> Value {
+    json!({"action": action, "target": target, "text": text, "seconds": seconds})
+}
+
+fn number_in(text: &str, label: &str) -> f64 {
+    let rest = &text[text.find(label).unwrap_or_else(|| panic!("{label} in {text}")) + label.len()..];
+    rest.trim().split_whitespace().next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn a_held_key_acts_on_every_frame_and_each_step_reports_its_page_text() {
+    let temp = Temp::new();
+    // One handler reads e.key, the other e.keyCode, as pages written either way do.
+    let page = "<!doctype html><title>Quota</title><p id=o></p><script>const down={};let alt=100,speed=50;\
+        addEventListener('keydown',e=>{down[e.key]=true;if(e.keyCode===87)speed+=1});addEventListener('keyup',e=>{down[e.key]=false});\
+        function f(){if(down.ArrowUp)alt+=1;o.textContent='Quota '+alt+' Motore '+speed;requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let steps = json!([timed("hold", "", "ArrowUp", 1.0), step("press", "", "w"), timed("wait", "", "", 0.5)]);
+    let result = ws.check_web("", &steps, None).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    let rows = result["steps"].as_array().unwrap();
+    let before = number_in(result["text_before"].as_str().unwrap(), "Quota");
+    let held = number_in(rows[0]["page_text"].as_str().unwrap(), "Quota");
+    assert!(held - before >= 20.0, "held 1 s: {before} -> {held}: {result}");
+    assert_eq!(number_in(rows[1]["page_text"].as_str().unwrap(), "Motore"), 51.0, "{result}");
+    // Released: the value stays where the hold left it.
+    assert_eq!(number_in(rows[2]["page_text"].as_str().unwrap(), "Quota"), number_in(rows[1]["page_text"].as_str().unwrap(), "Quota"), "{result}");
+    assert!(result["frames"].as_u64().unwrap_or(0) >= 30, "{result}");
+}
+
+#[test]
+fn a_drag_on_the_canvas_reaches_pointer_and_mouse_handlers() {
+    let temp = Temp::new();
+    let page = "<!doctype html><title>Vista</title><p id=o>angolo 0 zoom 0</p><canvas id=c width=600 height=400></canvas><script>\
+        let a=0,m=0,x=null,mx=null;c.addEventListener('pointerdown',e=>{if(e.pointerType)x=e.clientX});\
+        document.addEventListener('pointermove',e=>{if(x!==null){a+=e.clientX-x;x=e.clientX}});document.addEventListener('pointerup',()=>x=null);\
+        c.addEventListener('mousedown',e=>mx=e.clientX);addEventListener('mousemove',e=>{if(mx!==null&&e.buttons===1){m+=e.clientX-mx;mx=e.clientX}});addEventListener('mouseup',()=>mx=null);\
+        setInterval(()=>o.textContent='angolo '+a+' zoom '+m,50)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([step("drag", "", "200,0")]), None).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    let text = result["steps"][0]["page_text"].as_str().unwrap().to_owned();
+    assert!((number_in(&text, "angolo") - 200.0).abs() < 20.0, "{result}");
+    assert!((number_in(&text, "zoom") - 200.0).abs() < 20.0, "{result}");
 }

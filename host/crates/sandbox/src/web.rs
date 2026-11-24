@@ -29,11 +29,14 @@ use crate::{WorkspaceError, MAX_FILE_BYTES};
 /// Where the screenshot of the last check is written (build/ is the host's output area).
 pub const WEB_CHECK_DIR: &str = "build/web-check";
 pub const MAX_STEPS: usize = 10;
-pub const ACTIONS: [&str; 3] = ["click", "type", "press"];
+pub const ACTIONS: [&str; 6] = ["click", "type", "press", "hold", "drag", "wait"];
+/// A held key or a wait lasts at most this long (seconds); one second when not given.
+pub const MAX_STEP_SECONDS: f64 = 5.0;
 pub const MAX_TARGET_CHARS: usize = 120;
 pub const MAX_STEP_TEXT_CHARS: usize = 400;
 pub const MAX_PAGE_TEXT_CHARS: usize = 4000;
-/// The page's time: load plus the steps, each settling within 2 s in the helper.
+/// The page's time: load plus the steps, each settling within 2 s in the helper, plus the
+/// seconds of held keys and waits.
 const BASE_SECONDS: u64 = 20;
 const STEP_SECONDS: u64 = 4;
 
@@ -233,12 +236,36 @@ fn valid_steps(steps: &Value) -> Option<Vec<Value>> {
                 None | Some(Value::Null) => "",
                 Some(value) => value.as_str().filter(|t| t.chars().count() <= MAX_STEP_TEXT_CHARS)?,
             };
-            if action != "press" && target.trim().is_empty() {
+            // A click or drag without a name acts on the page's own drawing (its canvas or SVG).
+            if action == "type" && target.trim().is_empty() {
                 return None;
             }
-            Some(json!({"action": action, "target": target, "text": text}))
+            let mut row = json!({"action": action, "target": target, "text": text});
+            if action == "hold" || action == "wait" {
+                let seconds = match step.get("seconds") {
+                    None | Some(Value::Null) => 1.0,
+                    Some(value) => value.as_f64().filter(|s| *s > 0.0 && *s <= MAX_STEP_SECONDS)?,
+                };
+                row["seconds"] = json!(seconds);
+            }
+            Some(row)
         })
         .collect()
+}
+
+/// The check's outcome from the helper's answer: a page fault (`page_errors`) only when the page
+/// was seen running; a page that rendered no frame was not seen at all (`no_frames`: the screen
+/// slept or WebKit stopped drawing), which is never a pass.
+fn outcome(helper: &Map<String, Value>, page_faults: bool) -> (bool, Value) {
+    let ok = helper.get("ok") == Some(&json!(true));
+    let reason = helper.get("reason").cloned().unwrap_or(Value::Null);
+    if ok && helper.get("frames").and_then(Value::as_u64).unwrap_or(0) == 0 {
+        return (false, json!("no_frames"));
+    }
+    if ok && page_faults {
+        return (false, json!("page_errors"));
+    }
+    (ok, reason)
 }
 
 fn head(text: &str, limit: usize) -> String {
@@ -301,7 +328,8 @@ impl Workspace {
         let tool = self.web_check_tool()?;
         self.root.mkdir(&format!(".earendel-tmp/{name}"))?;
         let server = Server::start(files)?;
-        let seconds = BASE_SECONDS + STEP_SECONDS * steps.len() as u64;
+        let held: f64 = steps.iter().filter_map(|s| s["seconds"].as_f64()).sum();
+        let seconds = BASE_SECONDS + STEP_SECONDS * steps.len() as u64 + held.ceil() as u64;
         let shot_path = private.join("screenshot.png");
         let request = json!({"url": format!("http://127.0.0.1:{}/{page}", server.port), "steps": steps,
                              "screenshot": shot_path.to_string_lossy(), "width": 1024, "height": 768, "timeout": seconds});
@@ -324,16 +352,11 @@ impl Workspace {
         let console = helper.remove("console").unwrap_or_else(|| json!([]));
         let errors = console.as_array().is_some_and(|c| c.iter().any(|e| e["kind"] != "alert"));
         let mut answer = Map::new();
-        let mut ok = helper.get("ok") == Some(&json!(true));
-        let mut reason = helper.get("reason").cloned().unwrap_or(Value::Null);
-        if ok && (errors || !log.missing.is_empty()) {
-            ok = false;
-            reason = json!("page_errors");
-        }
+        let (ok, reason) = outcome(&helper, errors || !log.missing.is_empty());
         answer.insert("ok".into(), json!(ok));
         answer.insert("reason".into(), reason);
         answer.insert("page".into(), json!(page));
-        for key in ["status", "title", "steps", "controls", "blocked"] {
+        for key in ["status", "title", "steps", "controls", "blocked", "text_before", "frames"] {
             answer.insert(key.into(), helper.remove(key).unwrap_or(Value::Null));
         }
         answer.insert("text".into(), json!(text));
@@ -348,6 +371,16 @@ impl Workspace {
 #[cfg(test)]
 mod server_tests {
     use super::*;
+
+    #[test]
+    fn a_page_that_rendered_no_frame_was_not_seen() {
+        let answer = |v: Value| v.as_object().unwrap().clone();
+        assert_eq!(outcome(&answer(json!({"ok": true, "frames": 0})), false), (false, json!("no_frames")));
+        assert_eq!(outcome(&answer(json!({"ok": true})), true), (false, json!("no_frames")));
+        assert_eq!(outcome(&answer(json!({"ok": true, "frames": 40})), true), (false, json!("page_errors")));
+        assert_eq!(outcome(&answer(json!({"ok": true, "frames": 40})), false), (true, Value::Null));
+        assert_eq!(outcome(&answer(json!({"ok": false, "reason": "step_failed", "frames": 0})), false), (false, json!("step_failed")));
+    }
 
     fn get(port: u16, target: &str, host: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
