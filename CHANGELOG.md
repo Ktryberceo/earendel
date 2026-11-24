@@ -16,6 +16,10 @@
 
 - Explicit HTML pages skip the native desktop observation step. CLI jobs that request JSON output accept equivalent object key orders. The chat model picker now finishes updating its keyboard shortcuts after a selection.
 ### Model engine: two fixes from the first live «one»
+- Heavy's slots fit in what macOS can give back without swap (free, file-backed and purgeable pages), not
+  only in its looser «available» figure: inactive app memory and another project's wired VM no longer buy
+  slots that end in swap.
+- In «one» a job opening no longer unloads and reloads Heavy for room no Light left.
 - In «one» Light never loads, not even for the classifier while Heavy waits for memory at the start: the
   request goes to Heavy, or is refused with Heavy's numbers.
 - Prompt cache when a job turns reasoning off and on again: with models whose template writes that switch
