@@ -111,7 +111,10 @@ called `finish` and lost 25 min to six timeouts of its **own** `run_check node_t
 182), rewriting correct code. `--test-force-exit` (8ab71aae) removes the Node cause; still to do, generically: a
 check that times out again with the same command and the same output tells the model so («same as before: the
 tests passed and the process stayed open — a server or timer is left running»), and Python tests get the same
-treatment. Then, from collaudo-app on build 15 (not fixed tonight):
+treatment. **Fixed on the branch after build 18, not yet in a build:** the contract's command carried an example
+argument (`cargo run -- test_string`), so «ciao» ran as «test_string ciao» and a correct program was judged
+`not_matched` (`progetto-72655ad3a496`, journal `…231335729Z-313bf285`); the command now stops at the program
+(de11b151). Then, from collaudo-app on build 15 (not fixed tonight):
 - **Ambiguous targets.** The browser helper found «1» ambiguous with «10»–«16» although a control is named exactly «1» (memory game, `progetto-8d480420bcbc`). Since a34ada70 this no longer causes rework; resolving to the exact name, or the first in document order, would let the check run.
 - **How the host runs a multi-file project.** The checker ran it with «ModuleNotFoundError: No module named 'task_manager'» and asked for rework (`progetto-c95b330d55dd`, journal `…225527484Z-662def73`). The project should run from its own root with that root on PYTHONPATH (likewise Node module resolution). An import failure caused by how the host runs it must count as the host's fault.
 - **The request's literal terms go unchecked.** The request asked for «elenca» and the model wrote «elenco»; it asked for pytest and got unittest. The review never completed within its budget tonight. Options: a short review limited to the request's literal terms, or a required-terms check generated from the request. Measure how often the review completes.
