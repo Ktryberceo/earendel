@@ -193,3 +193,48 @@ git clone https://github.com/Aider-AI/aider output/leaderboards/aider
 - For SWE-bench later: an sb-cli API key (an account), a public artifacts repository, a technical
   report.
 - For Terminal-Bench later: a Harbor Hub account and public uploads.
+
+## 8. What it takes to lift the cap (analysis only; no product code changed)
+
+Read in the code on 2026-11-24. "Why it exists" is stated only where the code or its history says
+so. Otherwise it is marked as an inference.
+
+### 8.1 Go, C++ and Java (the 112 exercises graded on stubs, 50.2 % cap)
+
+The software is already on this Mac: Go 1.27.3 (`/opt/homebrew/bin/go`), OpenJDK 11.0.32, CMake
+4.4.5 and Apple clang 21 (`clang++`). What blocks these languages is Earendel's job, not missing
+software:
+
+| Gap | Where | Why it exists | Safe raise and cost |
+|---|---|---|---|
+| The job's runtimes are only `rust`, `python`, `node` | `job_runner.rs` `REQUIRED_TOOLS`; the contract's `runtime` (`developer_intent`) | Earendel's languages so far | Add `go`, `cpp`, `java` runtimes, each with its own build and test profile. Medium: contract, tool descriptions, acceptance and review per runtime, plus Arc Bench tasks per language (rule: no change without bench) |
+| `run_command` starts only python3, python, node, rustc, ffmpeg, ffprobe | `sandbox/src/workspace.rs` `COMMAND_TOOLS` | An allowlist: the model starts only known programs, by name, inside `sandbox-exec` | Add `go`, `javac`/`java`, `clang++`, `cmake`/`make` as named tools. Each needs a sandbox profile that allows only its own child processes and cache dirs. Go spawns compile, link and vet, and writes `GOCACHE`; set `GOFLAGS=-mod=mod`, `GOPROXY=off`, `GOTOOLCHAIN=local`. Medium per tool, with sandbox tests |
+| Build and test profiles exist only for rust, python, node, swift | `PROFILES`, `CHILD_PROFILES`, `runs.rs`. C and C++ have `diagnose` (`clang -fsyntax-only`) only | `cargo_build`/`cargo_test` are disabled on purpose: `"untrusted_build_script_lifecycle"` (`workspace.rs` prerequisites). A build script is model code that runs at build time | C++: a `cpp_test` profile that compiles the sources plus the exercise's vendored `catch.hpp` with clang++. No CMake is needed inside the job, since only the grader runs CMake. Small to medium, because the trusted-compiler path (`compiler_children: trusted_rustc_clang_only`) already exists. Go: `go test` runs model code by design, so give it the same isolation as `python_test`. Java: `javac` plus the JUnit console launcher, with no Gradle (Gradle and its plugins are build-time code and need the network) |
+| Java tests need JUnit 5.10.0 and AssertJ 3.25.1 jars (the exercises' `build.gradle` fetches them from Maven Central) | — | — | A pinned offline copy with SHA-256 checksums in Earendel's support folder. **Licence:** JUnit is EPL-2.0, which is not on the founder's list (MIT, Apache, BSD, GPL-compatible). It is used as a tool, not linked into Earendel, but bundling it needs the founder's yes. AssertJ is Apache-2.0 |
+| JavaScript is attempted, but the job cannot run the exercises' jest suite | `node_test` runs Node only; no `node_modules` installs offline | No network, no package installs (M1.4: `install_package` is a stub until a local mirror exists) | A local npm mirror with the pinned set aider's image uses (jest 29.7, babel-jest 29.6.4, @babel/core 7.25.2…), all MIT. It would raise JS fidelity, not the cap. Medium (M2's local mirror) |
+
+Pins to match the grader (aider's `benchmark/Dockerfile`): Go **1.21.5**, OpenJDK **21**, Node
+**20**, Python 3.11, Rust stable, CMake from Ubuntu 22.04. Licences: Go BSD-3-Clause; OpenJDK
+GPL-2.0 with Classpath Exception (Temurin builds); LLVM/clang Apache-2.0 with LLVM exception; CMake
+BSD-3-Clause; Catch2 BSL-1.0 (vendored in each C++ exercise). Each would be downloaded from its
+official source at the pinned version, with checksums recorded (AGENTS.md §5).
+
+Expected effect: 112 more exercises attempted. At the prior pass rate of §4 that adds about 20–35
+points, but only after each language has its own bench tasks proving the job works in it.
+
+### 8.2 The workspace limits (what keeps SWE-bench and Terminal-Bench out)
+
+| Limit | Where | Why it exists | Safe raise and cost |
+|---|---|---|---|
+| **128 source files**, `MAX_FILES` | `sandbox/src/workspace.rs:37`; enforced in `files.rs` `walk_sources` (any listing), `write_file` (a new file), rollback | No rationale in the code or its history (`developer_workspace.py` of 53cfacb7 set 128/128 KB/1 MB together). **Inference:** every write re-reads and hashes the whole tree (`sources()` walks all files; about 20 callers in `files.rs`, `runs.rs`, `artifacts.rs`, preview, `rea_*`), and the plan engine's context frame carries the whole source map (`core/developer_context.rs`: `max_files`, `max_source_bytes`). So 128 files and 1 MB keep each step cheap and a whole project inside one model context (≈ 250K tokens) | Split the tree into *editable sources* (bounded as today) and a *read-only reference tree* (the repository), indexed once with hashes and updated incrementally, never sent whole to a model. The tool loop already reads files by tool, so only the plan engine needs the bound. Large: sandbox crate, context, review and acceptance (which assume the whole project is small), preview, plus tests. Risk: review cost grows with the tree, so it must review the diff, not the tree |
+| **1 MB of source** in total, `MAX_SOURCE_BYTES` | `workspace.rs:39`, same places | Same as above | Same split. A SWE-bench repository (Django) is tens of MB of text |
+| **128 KB per file**, `MAX_FILE_BYTES` | `sandbox/src/lib.rs:57`, reads and writes | Inference: the bound on one tool result in the model's context | Keep it for files the job writes. For reference files, read in ranges (the tool loop already reads by lines) |
+| **Fail-closed tree**: any hidden name (`.git`, `.github`), secret-looking name or binary file makes the whole listing fail | `sandbox/src/paths.rs` `parts`/`restricted_piece`, `files.rs` `walk_sources` (`BinarySource`, `RestrictedFile`) | Security, stated in the code: no secrets, no hidden or internal paths, no links leaving the workspace | Keep refusing secrets. Skip hidden and binary files from the reference tree and list them as unreadable instead of failing. `.git` stays outside the job; the host makes the diff. Small, but security-sensitive: needs a security review |
+| **ACP copies 2000 files, then stops without telling anyone** | `host/src/external/acp.rs` `snapshot`, `MAX_FILES = 2000` | Bound on the staging copy | A defect, independent of benchmarks: it should refuse loudly, or say what it left out. Small |
+| **No Linux container**: tools run under macOS `sandbox-exec`, no network, writes only inside the workspace | `sandbox` crate, `policy.rs`; the Docker backend was removed with the Python host (AGENTS.md) | Offline-first and the founder's sandbox rules | Terminal-Bench grades the task container's final state, as root, often with apt and pip. It would need an Earendel tool backend that runs commands inside a given container (Harbor's `environment.exec`) while the job stays on the Mac. Large; it is product direction (Docker was dropped), so it is the founder's decision |
+| `run_command` has no git, pip or package managers | `COMMAND_TOOLS` | Allowlist plus no network | SWE-bench needs none of these in the job: the host can apply the base commit and make the diff, and grading runs in SWE-bench's own containers. Running the repository's tests in the job would need its Python dependencies offline (a per-repository wheel mirror). Large |
+
+Order that would open the most at the least risk: (1) fix the ACP silent truncation; (2) the
+C++ profile (the trusted compiler path exists); (3) Go and Java runtimes with bench tasks; (4) the
+read-only reference tree, which is what SWE-bench needs; (5) a container backend, only if the
+founder wants Terminal-Bench.

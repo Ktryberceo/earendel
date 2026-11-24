@@ -144,6 +144,7 @@ class AiderPolyglotDryRun(unittest.TestCase):
         self.assertEqual(json.loads((evidence / 'transcript.json').read_text())[1]['content'], 'done')
         self.assertNotIn('payload', json.loads((evidence / 'result.json').read_text()))
         self.assertIn('AssertionError', (evidence / 'tests.txt').read_text())
+        self.assertTrue((evidence / 'journal' / 'job-1.jsonl').exists())
 
     def test_stats_row_matches_the_leaderboard_fields(self):
         row = ap.summarize(self.out)

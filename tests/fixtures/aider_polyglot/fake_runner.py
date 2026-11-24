@@ -19,6 +19,8 @@ print(json.dumps({'event': 'started'}), flush=True)
 print(json.dumps({'event': 'notify', 'text': 'brief scritto'}), flush=True)
 fixed = 'See the testing errors' in spec['request']
 (project / 'greet.py').write_text("def greet(name):\n    return 'Hello, ' + name + ('!' if %s else '')\n" % fixed)
+(project / '.earendel' / 'journal').mkdir(parents=True, exist_ok=True)
+(project / '.earendel' / 'journal' / 'job-1.jsonl').write_text('{"event": "turn"}\n')
 (project / 'test_mine.py').write_text('def test_mine():\n    assert True\n')
 result = {'ok': True, 'reason': None, 'payload': {'\x00py': 'bytes', 'hex': '00ff'}}
 transcript = [{'role': 'user', 'content': spec['request']}, {'role': 'assistant', 'content': 'done'}]

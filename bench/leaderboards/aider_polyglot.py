@@ -31,7 +31,7 @@ counts all 225 exercises as aider's does (`earendel.attempted: false`).
 Output, per exercise, in aider's layout (<out>/<lang>/exercises/practice/<name>/):
   .aider.results.json   aider's schema (fields summarize_results reads) + an `earendel` object
   .earendel/try-N/      spec.json, runner.jsonl (every runner line), transcript.json, result.json,
-                        tests.txt (graded output)
+                        journal/ (the job's per-turn journal), tests.txt (graded output)
 `stats` prints the leaderboard row in polyglot_leaderboard.yml's field order, then Earendel's extras:
 the rate among exercises Earendel accepted and its false accepts (accepted, tests failed).
 """
@@ -323,6 +323,9 @@ def run_exercise(exercise, testdir, args, prompts):
                 (evidence / 'harness-error.json').write_text(json.dumps(job, indent=1))
                 raise HarnessAbort(f'{testdir.parts[-4]}/{testdir.name} try {attempt}: {job["event"]}: {job["reason"]}')
             duration += job['minutes'] * 60
+            journal = work / '.earendel' / 'journal'   # the job's own per-turn journal (journal.rs)
+            if journal.is_dir():
+                shutil.copytree(journal, evidence / 'journal', dirs_exist_ok=True)
             for key in tokens:
                 tokens[key] += int(((job.get('usage') or {}).get(f'{key}_tokens')) or 0)
             copied = collect(work, testdir, exercise)
