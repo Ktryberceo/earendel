@@ -9,12 +9,19 @@ from pathlib import Path
 
 MIDDLEWARE = 'open_webui/utils/middleware.py'
 AUDIO = 'open_webui/routers/audio.py'
+CHATS = 'open_webui/routers/chats.py'
 
 # Final22 live test. A title Open WebUI could not read from the model's answer fell back to the
 # whole first message: a routine's chat was titled with a full `ls` listing. The fallback keeps the
 # message's first line, at most 80 characters, and the event sends the title it saved.
 FIRST_LINE = "(lambda t: (t.strip().splitlines() or [''])[0][:80])"
+PROJECT_REPLY_PATCH = (
+    CHATS, 'class MessageForm(BaseModel):\n    content: str\n',
+    'from earendel_project_reply import register as register_project_reply\n'
+    'register_project_reply(router)\n\n\nclass MessageForm(BaseModel):\n    content: str\n',
+)
 PATCHES = [
+    PROJECT_REPLY_PATCH,
     (MIDDLEWARE,
      "                            if not title:\n"
      "                                title = messages[0].get('content', user_message)\n",

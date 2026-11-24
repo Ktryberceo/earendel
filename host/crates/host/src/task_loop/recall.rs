@@ -60,6 +60,20 @@ fn cancelled(guard: Option<&TurnRef>) -> bool {
     guard.is_some_and(|t| t.truthy("cancelled"))
 }
 
+/// Admission saved the identity of the exact user/reply pair before the job started.
+fn missing_project_reply(turn: Option<&TurnRef>, chat_id: &str, message_id: &str) -> Option<Value> {
+    let turn = turn?;
+    let receipt = turn.get("developer_receipt");
+    if turn.truthy("cancelled") || turn.get("chat_id") != chat_id || turn.get("message_id") != message_id
+        || receipt["assistant_message_id"] != message_id {
+        return None;
+    }
+    let parent = receipt["user_message_id"].as_str().filter(|id| !id.is_empty() && *id != message_id)?;
+    let sha = receipt["user_message_sha256"].as_str()?;
+    Some(json!({"user_message_id":parent,"user_parent_id":receipt["user_parent_id"],"user_message_sha256":sha,
+                "placeholder":tr("Preparo il progetto locale.")}))
+}
+
 /// Write the outcome into the saved reply. A wrong or partial text does not stay.
 pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, headers: &Headers, text: &str, opts: Declare<'_>) -> Res<bool> {
     if chat_id.is_empty() || message_id.is_empty() || text.is_empty() {
@@ -85,10 +99,18 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
     let messages = dget(&history, "messages")?;
     let messages = if truthy(&messages) { messages } else { json!({}) };
     let message = dget(&messages, message_id)?;
+    let mut repair = None;
     if !is_dict(&message) {
-        return Ok(false);
+        if !message.is_null() || !opts.file_event || opts.files.is_none() {
+            return Ok(false);
+        }
+        let Some(binding) = missing_project_reply(opts.guard, chat_id, message_id) else { return Ok(false) };
+        let parent = binding["user_message_id"].as_str().unwrap();
+        let model = chat["models"].get(0).cloned().unwrap_or(Value::Null);
+        chat["history"]["messages"][message_id] = json!({"id":message_id,"parentId":parent,
+            "childrenIds":[],"role":"assistant","model":model});
+        repair = Some(binding);
     }
-    // `message` is the dict inside `chat`: edit it in place.
     let target = &mut chat["history"]["messages"][message_id];
     target["content"] = json!(text);
     target["done"] = json!(true);
@@ -123,14 +145,22 @@ pub async fn declare_message(host: &Host, chat_id: &str, message_id: &str, heade
         target["files"] = Value::Array(files.clone());
     }
     target["output"] = Value::Array(output.clone());
-    let body = dumps_utf8(&json!({"chat": parsed["chat"]}))?;
+    // A missing project reply must be filled transactionally, against the current database
+    // branch. Sending the earlier GET back here could overwrite concurrent turns.
+    let restoring = repair.is_some();
+    let (save_path, body) = if let Some(mut binding) = repair {
+        binding["reply"] = target.clone();
+        (format!("{path}/messages/{}/restore-project-reply", web::quote(message_id)), dumps_utf8(&binding)?)
+    } else {
+        (path, dumps_utf8(&json!({"chat": parsed["chat"]}))?)
+    };
     if cancelled(opts.guard) {
         return Ok(false);
     }
     let mut json_headers = headers.clone();
     json_headers.insert("content-type".into(), json!("application/json"));
-    let ex = host.exchange("POST", &path, &json_headers, Some(&body), CHAT_TIMEOUT).await?;
-    if ex.status != 200 {
+    let ex = host.exchange("POST", &save_path, &json_headers, Some(&body), CHAT_TIMEOUT).await?;
+    if ex.status != 200 || (restoring && strip_ascii(&ex.payload) != b"true") {
         return Ok(false);
     }
     if opts.file_event {
