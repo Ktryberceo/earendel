@@ -537,3 +537,31 @@ fn light_is_primed_at_once_when_loading_it_unloads_no_chat_model() {
     assert!(router_may_prime(documents_timed.as_bytes()), "the documents model is no chat model");
     assert!(!router_may_prime(b"not json"));
 }
+
+/// lavori-veloci, 2026-11-24: an interactive page asked for as «one self-contained HTML file» went
+/// to create_file (a chat attachment, no browser check) and ended «no_receipt» after 97 s. An HTML
+/// page is delivered by the project job, which writes it and uses it in the browser.
+#[test]
+fn an_html_page_chosen_as_a_file_goes_to_the_project_job() {
+    for (request, format) in [
+        ("Crea un file HTML con una calcolatrice delle mance da usare sul telefono.", "html"),
+        ("Make me a single web page where I can play a memory card game.", ""),
+        ("Preparami una pagina web singola con un quiz a scelta multipla.", "htm"),
+    ] {
+        let mut action = empty_action("file");
+        action.insert("file_format".into(), json!(format));
+        rescue_page_to_project(&mut action, request);
+        assert_eq!(action["route"], json!("develop"), "{request}");
+        assert_eq!(action["graphical"], json!(true), "{request}");
+        assert_eq!(action["rescued"], json!("html_page"), "{request}");
+    }
+    for (request, format) in [("Fammi un file CSV con le spese del mese.", "csv"), ("Write a PDF report of these notes.", "pdf")] {
+        let mut action = empty_action("file");
+        action.insert("file_format".into(), json!(format));
+        rescue_page_to_project(&mut action, request);
+        assert_eq!(action["route"], json!("file"), "{request}");
+    }
+    let mut chat = empty_action("chat");
+    rescue_page_to_project(&mut chat, "Cos'è un file HTML?");
+    assert_eq!(chat["route"], json!("chat"));
+}

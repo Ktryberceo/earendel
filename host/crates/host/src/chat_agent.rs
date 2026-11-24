@@ -992,6 +992,27 @@ pub fn rescue_answer_format(action: &mut Map<String, Value>, current: &str) {
     action.insert("rescued".into(), json!("answer_format"));
 }
 
+/// lavori-veloci (2026-11-24): «Create one self-contained HTML file showing an interactive …» went to
+/// create_file, the chat's attachment path, where nothing opens the page; it ended without a file. A
+/// file chosen for an HTML page goes to the project job, which delivers a single page directly and
+/// uses it in the browser before saying it works. Other formats keep the file path.
+pub fn rescue_page_to_project(action: &mut Map<String, Value>, current: &str) {
+    if action.get("route") != Some(&json!("file")) {
+        return;
+    }
+    let format = action.get("file_format").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+    let page = matches!(format.as_str(), "html" | "htm") || (format.is_empty() && di::static_file_format(current) == Some("html"));
+    if !page {
+        return;
+    }
+    action.insert("route".into(), json!("develop"));
+    action.insert("runtime".into(), Value::Null);
+    action.insert("graphical".into(), json!(true));
+    action.insert("desktop".into(), json!(false));
+    action.insert("task".into(), json!(text::head(current, 300)));
+    action.insert("rescued".into(), json!("html_page"));
+}
+
 /// Which model takes the first action for each chat model. Heavy (a coding model) started
 /// projects or files for vague, read-only and writing requests (93-96 %), with or without
 /// thinking; Light thinking first chose right on all 157 measured requests. Heavy still
@@ -1139,6 +1160,7 @@ pub fn route_request(
     rescue_refused_command(&mut route, body, &current, routes);
     rescue_project_command(&mut route, body, &current, routes);
     rescue_answer_format(&mut route, &current);
+    rescue_page_to_project(&mut route, &current);
     tables_in_chat(&mut route, body, history)?;
     read_small_text_in_chat(&mut route, body);
     route.insert("source".into(), json!(source));
