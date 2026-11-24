@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Model engine: two fixes from the first live «one»
+- A file chosen with «Usa per» decodes with MTP when its GGUF has the head (`nextn_predict_layers`), as
+  Qwen3.6 35B-A3B MTP Q8_0 does; before, every level file ran without it.
 - Prompt cache when a job turns reasoning off and on again: with models whose template writes that switch
   before the messages (Inkling 2 Mini, Qwen3.8 27B), the turn with reasoning is restored from disk, not read
   again from the start.
