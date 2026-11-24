@@ -1187,7 +1187,15 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
             // A control the contract named, written before the page existed, that the page does not
             // have: the check could not be done, which is not the page's defect (live spinning top).
             // A control the request itself names stays the page's defect.
-            let asked = |target: &str| !target.trim().is_empty() && request.to_lowercase().contains(&target.trim().to_lowercase());
+            // As a whole word or phrase of the request, never inside another word or number.
+            let asked = |target: &str| {
+                let (target, request) = (target.trim().to_lowercase(), request.to_lowercase());
+                !target.is_empty() && request.match_indices(&target).any(|(i, m)| {
+                    let before = request[..i].chars().next_back();
+                    let after = request[i + m.len()..].chars().next();
+                    !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+                })
+            };
             let missing_target = reason == "step_failed" && py::list(get(&result, "steps")).iter()
                 .any(|step| !py::truthy(get(step, "ok")) && matches!(get(step, "error").as_str(), Some("not_found" | "ambiguous"))
                     && !asked(&py::str_or_empty(get(step, "target"))));
@@ -2581,6 +2589,14 @@ mod tests {
         // One the contract guessed (written before the page) is not: the check could not be done.
         let verdict = run_web(missing_button, &counter_contract());
         assert_eq!(verdict["reason"], json!("target_not_found"), "{verdict}");
+        // A request names a control only as a whole word (collaudo-app, build 15: «1» matched «16 carte»).
+        fn ambiguous_card(_: &Value) -> Value {
+            json!({"ok": false, "reason": "step_failed", "text": "Mosse: 0", "console": [],
+                   "steps": [{"step": 1, "action": "click", "target": "1", "ok": false, "error": "ambiguous", "detail": "1 | 10 | 11"}]})
+        }
+        let mut cards = counter_contract();
+        cards["delivery_request"] = json!("Fammi il gioco della memoria con 16 carte in una pagina HTML.");
+        assert_eq!(run_web(ambiguous_card, &cards)["reason"], json!("target_not_found"), "«1» is not named by «16 carte»");
         assert!(!blocking("target_not_found"));
     }
 
