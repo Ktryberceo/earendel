@@ -13,6 +13,7 @@
 - Node test runs end when the tests end, even if a test leaves a server open (they hung until the timeout).
 - The data helper reports a missing table file («file non trovato») instead of reading its name as data.
 - Contract checks name controls in the request's own words and language; the contract records which model wrote it.
+- A control the request names counts only as a whole word: a check clicking «1» is not the page's defect because the request says «16 carte».
 - A level's own model file («Usa per») can keep its MTP layer with `"mtp": true` when the file has one.
 - The host's browser check now runs the page's animation frames (it ran none before, so a page whose loop threw passed), can hold keys, drag on a control or on the page's drawing and wait, and records the page before and after each step. A step can name a value it watches and how it must change; the host compares the numbers itself. A page nobody used is never «Verificato».
 - A page meant to work offline that takes scripts, modules or stylesheets from the internet is refused, with the address named and a way out; a request that asks for an online library is not.

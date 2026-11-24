@@ -94,7 +94,7 @@ may be re-based once, with the reason written here, after their first baseline r
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 **`ai/lavori-veloci` (integration branch, 2026-11-24 night, `in_progress`)** — final build
-`output/dist-lavori-veloci-17` (a6653621, worktree `lavori-veloci-notte`; 16 was interrupted): lavori-veloci + `ai/motore-difetti-memoria-slot`
+`output/dist-lavori-veloci-18` (a34ada70, worktree `lavori-veloci-notte`; 16 was interrupted): lavori-veloci + `ai/motore-difetti-memoria-slot`
 up to 1a3f6387. In it:
 - the browser check runs animation frames, also with the screen locked;
 - the end-of-job rule, and refusals journaled;
