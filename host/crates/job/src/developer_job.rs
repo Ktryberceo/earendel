@@ -1085,7 +1085,14 @@ impl Job {
             Some("check_web") => {
                 let result = h.workspace.check_web(check["path"].clone(), json!([]), h.cancel.as_value()).await?;
                 let request = self.contract_get("request");
-                return Ok(crate::static_delivery::internet_as_requested(request.as_str().unwrap_or(""), result));
+                let mut result = crate::static_delivery::internet_as_requested(request.as_str().unwrap_or(""), result);
+                // The browser saw no frame (the display slept): not the page's fault, so the model is
+                // not sent to fix it; the acceptance check reports it not run, never verified.
+                if result["reason"] == "no_frames" {
+                    result["ok"] = json!(true);
+                    result["unobserved"] = json!(true);
+                }
+                return Ok(result);
             }
             Some("check_static_file") => return crate::static_delivery::check_text(h.workspace, check["path"].as_str().unwrap_or("")),
             _ => {}

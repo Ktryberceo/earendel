@@ -13,6 +13,7 @@
 // (text_before) and the frames rendered (frames). The window is transparent, ignores the mouse and
 // keeps one pixel on screen; the app never activates: no Dock icon, no focus.
 import AppKit
+import IOKit.pwr_mgt
 import Network
 import WebKit
 
@@ -453,6 +454,10 @@ let deadline = started.addingTimeInterval(timeout)
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
+// The display stays on while the page is checked (released when the helper exits).
+var displayAwake: IOPMAssertionID = 0
+IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                            "Earendel checks a page" as CFString, &displayAwake)
 app.finishLaunching()
 
 // Every load is blocked except the page's own origin (and inline data/blob URLs): no network.
@@ -534,6 +539,20 @@ _ = call(check, counter, [:], until: deadline)
 // The page runs for a second as a person would watch it (timers, local data, animation frames):
 // an error in a later frame of its loop is seen.
 _ = wait(until: min(deadline, Date().addingTimeInterval(OBSERVE_AFTER_LOAD))) { false }
+// No frame at all: the display slept (a request sent and left alone, live 2026-11-24). The display
+// is woken once, as a key press would, and the page watched again; a check never passes unseen.
+func framesSoFar() -> Int {
+    if case .success(let value)? = call(check, "return window.__earendelFrames ? window.__earendelFrames.n : 0;", [:], until: Date().addingTimeInterval(3)) {
+        return (value as? Int) ?? 0
+    }
+    return 0
+}
+if framesSoFar() == 0 {
+    var activity: IOPMAssertionID = 0
+    IOPMAssertionDeclareUserActivity("Earendel checks a page" as CFString, kIOPMUserActiveLocal, &activity)
+    _ = wait(until: min(deadline, Date().addingTimeInterval(OBSERVE_AFTER_LOAD + 1.5))) { false }
+    result["woke_display"] = true
+}
 func pageText() -> String {
     if case .success(let value)? = call(check, stepScript + "\nreturn shown();", [:], until: min(deadline, Date().addingTimeInterval(3))) { return (value as? String) ?? "" }
     return ""

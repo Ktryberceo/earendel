@@ -354,3 +354,17 @@ fn incomplete_sources_carry_the_pinned_scripts_too() {
     assert!(page.contains("data:text/javascript;base64,") && page.contains("Permission is hereby granted"));
     assert_eq!(exported.sources[0].2, crate::workspace::digest(html.as_bytes()), "the report lists the authored source");
 }
+
+/// Replays a delivered page through the host's browser check, for evidence (not a gate):
+/// `EARENDEL_REPLAY_PAGE=<file.html> EARENDEL_REPLAY_STEPS='<json steps>' cargo test -p earendel-sandbox
+/// --lib replay_a_page -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn replay_a_page() {
+    let (Ok(page), Ok(steps)) = (std::env::var("EARENDEL_REPLAY_PAGE"), std::env::var("EARENDEL_REPLAY_STEPS")) else { return };
+    let temp = Temp::new();
+    std::fs::copy(&page, temp.0.join("index.html")).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let steps: Value = serde_json::from_str(&steps).unwrap();
+    println!("REPLAY {}", ws.check_web("", &steps, None).unwrap());
+}

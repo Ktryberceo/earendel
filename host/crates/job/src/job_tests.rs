@@ -3138,3 +3138,24 @@ fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
     assert!(ws.log.lock().unwrap().iter().any(|entry| entry == "web:clock.html"));
     assert!(actor.seen.lock().unwrap()[1].to_string().contains("mandatory_checks"));
 }
+
+/// Live, Qwen3.8 27B Q8_0 (lavori-veloci 2026-11-24): with the display asleep the host's browser saw
+/// no frame (`no_frames`). That is not the page's fault: the load check at finish does not send the
+/// model to fix it, and the acceptance check stays «not run», so the delivery is not verified.
+#[test]
+fn a_page_the_browser_could_not_see_is_neither_blamed_nor_verified() {
+    let ws = MemWs::with(&[("index.html", "<p>pagina</p>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "no_frames", "console": [], "steps": [], "text": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let request = "Crea una singola pagina HTML con un orologio.";
+    let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime": "python"})));
+    let checks = job.mandatory_checks(&h).unwrap();
+    let load = block(job.check(&h, &checks[0], 60.0)).unwrap();
+    assert_eq!(load["ok"], json!(true), "{load}");
+    assert_eq!(load["unobserved"], json!(true), "{load}");
+    let contract = json!({"kind": "web", "command": [], "output": "", "delivery_request": request, "checks": [
+        {"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [{"action": "click", "target": "", "text": ""}]}, "sees": "l'ora", "shows": []}]});
+    let verdict = block(crate::developer_checker::check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
+    assert_eq!((verdict["state"].clone(), verdict["reason"].clone()), (json!("reserved"), json!("not_executed")), "{verdict}");
+}
