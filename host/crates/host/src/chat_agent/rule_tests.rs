@@ -1047,3 +1047,25 @@ fn tags_frequency_questions_and_show_me_on_attachments_route_by_rule() {
         assert_eq!(routed(&mut live_attached(text, name), false, &mut Routes::new()).1, 1, "{text}: still the classifier");
     }
 }
+
+/// collaudo-app 2026-11-24: a short question with a line of code in it and «what does it print»
+/// had no word of the code list, so it got «minimo» (128 tokens of reasoning) and Qwen3.6 35B
+/// answered the output wrong, where the same model with its own reasoning (about 1,700 tokens in
+/// Ollama) answered right. Code is known by its shape too (a call, a bracket, a language's name),
+/// and predicting what a program prints or returns is a task of several steps: code plus that is
+/// the deepest level. Generic requests, none of the tester's.
+#[test]
+fn a_short_question_on_what_a_line_of_code_prints_reasons_fully() {
+    for text in [
+        "Che cosa stampa questo JavaScript? console.log([1, 2, 3].map(n => n * 2).filter(n => n > 2))",
+        "What does this print in Python: print(sorted({'b': 2, 'a': 1}.items()))",
+        "Cosa restituisce len(set('banana')) e perché?",
+        "What is the output of `for i in range(3): print(i * i)`?",
+    ] {
+        assert_eq!(adaptive_thinking_level(text), "alto", "{text}");
+    }
+    // A code line without a question on its result still reasons more than a plain question.
+    assert_eq!(adaptive_thinking_level("Spiegami str.join(lista)"), "medio");
+    // Prose with a parenthesis is not code.
+    assert_eq!(adaptive_thinking_level("Qual è la capitale (amministrativa) del Sudafrica?"), "minimo");
+}

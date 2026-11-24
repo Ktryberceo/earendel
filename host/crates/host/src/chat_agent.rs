@@ -1693,6 +1693,22 @@ const CODE_WORDS: [&str; 24] = [
     "compila", "compile", "compiler", "regex", "sql", "query", "algoritmo", "algorithm", "complessità", "complexity", "debug",
     "segfault",
 ];
+/// Asking what a program prints or returns: it has to be run in the head, step by step
+/// (collaudo-app 2026-11-24: at «minimo» Qwen3.6 35B got a one-line program's output wrong).
+const TRACE_ASKS: [&str; 14] = [
+    "cosa stampa", "che stampa", "cosa restituisce", "che restituisce", "cosa ritorna", "cosa produce", "che output", "output",
+    "what does this print", "what does it print", "what does this return", "what does it return", "what will", "what gets printed",
+];
+
+/// Code by its shape (a language's name alone is not: «confronta Rust e Go» is a choice, not code): a call (`name(`), or brackets beside an assignment or a dot (`xs[0]`, `{k: v}`,
+/// `a.b`), in a token without spaces. Prose's parentheses follow a space.
+fn has_code_shape(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let call = chars.windows(2).any(|w| (w[0].is_alphanumeric() || w[0] == '_') && w[1] == '(') && text.contains(')');
+    let brackets = (text.contains('[') && text.contains(']')) || (text.contains('{') && text.contains('}'));
+    call || (brackets && (text.contains('=') || text.contains(':') || text.contains('.')))
+}
+
 /// Words of mathematics.
 const MATH_WORDS: [&str; 16] = [
     "calcola", "calculate", "derivata", "derivative", "integrale", "integral", "equazione", "equation", "dimostra", "prove",
@@ -1739,9 +1755,14 @@ fn level_for(text: &str) -> &'static str {
     if has_phrase(&words, &BRIEF_ASKS) || brief_by_count(&words) {
         return "minimo";
     }
-    let code = has_phrase(&words, &CODE_WORDS) || trimmed.contains("```") || trimmed.contains("=>") || trimmed.contains("();");
     let maths = has_phrase(&words, &MATH_WORDS) || has_formula(trimmed);
-    let steps = has_phrase(&words, &STEP_WORDS) || trimmed.matches('?').count() >= 3;
+    // A formula's `sin(x)` is not a call: the shape counts as code only outside maths.
+    let code = has_phrase(&words, &CODE_WORDS)
+        || (has_code_shape(trimmed) && !maths)
+        || trimmed.contains("```")
+        || trimmed.contains("=>")
+        || trimmed.contains("();");
+    let steps = has_phrase(&words, &STEP_WORDS) || has_phrase(&words, &TRACE_ASKS) || trimmed.matches('?').count() >= 3;
     let kinds = [code, maths, steps].iter().filter(|k| **k).count();
     let length = text::len(trimmed);
     match kinds {
