@@ -52,6 +52,18 @@ pub fn contract_schema() -> &'static Value {
     static CELL: OnceLock<Value> = OnceLock::new();
     embedded(&CELL, include_str!("../texts/checker_contract_schema.json"))
 }
+/// A static HTML deliverable can only be observed through the browser.
+pub fn web_contract_schema() -> &'static Value {
+    static CELL: OnceLock<Value> = OnceLock::new();
+    CELL.get_or_init(|| {
+        let mut schema = contract_schema().clone();
+        schema["properties"]["kind"]["enum"] = json!(["web"]);
+        schema["properties"]["command"]["maxItems"] = json!(0);
+        schema["properties"]["checks"]["minItems"] = json!(1);
+        schema
+    })
+}
+
 pub fn judge_schema() -> &'static Value {
     static CELL: OnceLock<Value> = OnceLock::new();
     embedded(&CELL, include_str!("../texts/checker_judge_schema.json"))
@@ -113,6 +125,19 @@ pub fn contract_messages_on(request: &str, runtime: &str, files: &[(String, Stri
         let content = format!("{}\n{today}", py::str_of(&messages[1]["content"]));
         messages[1]["content"] = s(&content);
     }
+    messages
+}
+
+/// Name the delivered page (when known) and keep the build runtime out of the acceptance target.
+pub fn for_web_delivery(mut messages: Value, page: Option<&str>) -> Value {
+    let instruction = py::str_of(&messages[0]["content"]);
+    messages[0]["content"] = s(&format!("{instruction}\nFor an HTML delivery target, use kind web and command []. Check the visible page and the interactions requested by the user in the browser. The runtime is only the workspace used to build it."));
+    let mut content = format!("{}\n<delivery_target>html</delivery_target>", py::str_of(&messages[1]["content"]));
+    if let Some(page) = page {
+        let page = page.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        content.push_str(&format!("\n<delivered_page>{page}</delivered_page>"));
+    }
+    messages[1]["content"] = s(&content);
     messages
 }
 

@@ -3773,9 +3773,17 @@ impl Job {
             .collect();
         let request = py::str_of(py::idx(&contract, "request")?);
         let messages = checker::contract_messages_on(&request, &py::str_of(py::idx(&contract, "runtime")?), &files, h.today.as_deref());
-        let messages = checker::with_planned(messages, planned);
+        let web = contract["static_format"] == "html";
+        let planned = if web { &[][..] } else { planned };
+        let (messages, schema, name) = if web {
+            let paths = checker::source_paths(h.workspace);
+            let page = crate::static_delivery::entry("html", &paths, &request).filter(|p| paths.contains(p));
+            (checker::for_web_delivery(messages, page.as_deref()), checker::web_contract_schema(), "WEB_CONTRACT_SCHEMA")
+        } else {
+            (checker::with_planned(messages, planned), checker::contract_schema(), "CONTRACT_SCHEMA")
+        };
         let generator = CheckerGenerator {
-            job: self, h, messages: messages.clone(), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
+            job: self, h, messages: messages.clone(), schema, name,
             limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate, step: "contract",
         };
         let started = monotonic();
@@ -3810,7 +3818,14 @@ impl Job {
         match outcome {
             Ok((value, metrics)) => {
                 // Only texts the request states are compared literally (live test final5, request 10).
-                let (valid, not_stated) = checker::stated_shows(&checker::validate_contract(&value), &request);
+                let validated = checker::validate_contract(&value);
+                let wrong_web_target = web && (validated["kind"] != "web" || value["command"] != json!([]));
+                if wrong_web_target {
+                    self.tl(|t| t.acceptance_contract = Value::Null);
+                    self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(false)), ("reason", s("invalid_web_contract")), ("metrics", metrics)]));
+                    return Ok(());
+                }
+                let (valid, not_stated) = checker::stated_shows(&validated, &request);
                 // Check digits are the host's arithmetic, never the model's (live test 2026-10-30, b2).
                 let (valid, digits) = if valid.is_null() { (valid, Vec::new()) } else { crate::check_digits::fixed_contract(&valid) };
                 self.tl(|t| t.acceptance_contract = valid.clone());

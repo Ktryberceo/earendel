@@ -363,6 +363,52 @@ fn a_contract_that_failed_before_the_code_is_asked_again_and_run_at_finish() {
     assert_eq!(*contracts.steps.lock().unwrap(), vec!["contract".to_string(), "contract".to_string()]);
 }
 
+#[test]
+fn a_static_html_contract_targets_the_page_even_in_a_python_workspace() {
+    let root = std::env::temp_dir().join(crate::journal::new_job_id());
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open(&root.0, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let cancel = Flag::default();
+    let model = Model { arc: Mutex::new(vec![]), parts: Mutex::new(vec![]) };
+    let cli = json!({"kind":"cli","command":["python3","main.py"],"output":"","checks":[
+        {"given":{},"sees":"compare il titolo","shows":[]}]});
+    let none = json!({"kind":"none","command":[],"output":"","checks":[]});
+    let contracts = Contracts { answers: Mutex::new(vec![Ok(cli), Ok(none)]), seen: Mutex::new(vec![]), steps: Mutex::new(vec![]) };
+    let mut h = host(&ws, &cancel, &model);
+    h.contract_generate = Some(&contracts);
+    let request = json!({"request":"Crea una singola pagina HTML con un titolo.","runtime":"python","role":"development","needs_launch":false,"limit_s":3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, JobsConfig::default(), request, s("fixture-model"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    assert_eq!(job.contract_get("static_format"), "html");
+    crate::bridge::block_on(job.make_contract(&h)).unwrap();
+    assert!(job.st().tl.acceptance_contract.is_null(), "a CLI contract cannot observe an HTML page");
+    std::fs::write(root.0.join("titolo.html"), "<title>Titolo</title>").unwrap();
+    for turn in [1, 2] {
+        crate::bridge::block_on(job.run_checker(&h, turn)).unwrap();
+    }
+    let seen = contracts.seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(seen.iter().all(|messages| messages.contains("<delivery_target>html</delivery_target>")));
+    assert!(seen[1].contains("titolo.html"));
+    let verdict = job.st().tl.checker_verdict.clone();
+    assert_eq!(verdict["reason"], "no_contract");
+    assert!(crate::developer_checker::never_ran(&verdict));
+
+    let valid = json!({"kind":"web","command":[],"output":"","checks":[
+        {"given":{"args":[],"stdin":"","keys":"","files":[],"steps":[{"action":"click","target":"Mostra","text":""}]},"sees":"compare il titolo","shows":[]}]});
+    contracts.answers.lock().unwrap().push(Ok(valid.clone()));
+    let request = json!({"request":"Crea una pagina HTML in cui un clic su Mostra fa comparire il titolo.","runtime":"python","role":"development","needs_launch":false,"limit_s":3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, JobsConfig::default(), request, s("fixture-model"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    drop(seen);
+    crate::bridge::block_on(job.make_contract(&h)).unwrap();
+    assert_eq!(job.st().tl.acceptance_contract, valid);
+}
+
 /// A background command on the real sandbox through the job's workspace: its output arrives while
 /// it runs, the workspace's lock stays free for files and one command beside it, a check waits its
 /// turn, stop ends it.
