@@ -638,7 +638,8 @@ fn observed_single_page_uses_one_grounded_final_review() {
         *ws.web.lock().unwrap() = Some(json!({"ok":true,"text":probe_text,"console":[],"steps":[]}));
         let cancel = Flag::default();
         let probe = if status == "material_problem" {
-            json!([{"action":"click","target":"Open","text":""},{"action":"click","target":"Open","text":""}])
+            json!([{"action":"click","target":"Open","text":"","seconds":0,"watch":"","change":"none"},
+                   {"action":"click","target":"Open","text":"","seconds":0,"watch":"","change":"none"}])
         } else { json!([]) };
         let reviewer = Reviewer(Script::new(vec![json!({"status":status,"summary":"Checked the requested page and result.",
             "source_quote":"<button>Open</button>","observed_quote":quote,"requirement_quote":requirement,

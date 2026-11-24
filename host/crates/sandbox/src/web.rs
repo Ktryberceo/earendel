@@ -242,10 +242,12 @@ fn valid_steps(steps: &Value) -> Option<Vec<Value>> {
             }
             let mut row = json!({"action": action, "target": target, "text": text});
             if action == "hold" || action == "wait" {
+                // 0 is the contract schema's value for «not given»: one second.
                 let seconds = match step.get("seconds") {
                     None | Some(Value::Null) => 1.0,
-                    Some(value) => value.as_f64().filter(|s| *s > 0.0 && *s <= MAX_STEP_SECONDS)?,
+                    Some(value) => value.as_f64().filter(|s| *s >= 0.0 && *s <= MAX_STEP_SECONDS)?,
                 };
+                let seconds = if seconds == 0.0 { 1.0 } else { seconds };
                 row["seconds"] = json!(seconds);
             }
             Some(row)
@@ -371,6 +373,17 @@ impl Workspace {
 #[cfg(test)]
 mod server_tests {
     use super::*;
+
+    #[test]
+    fn timed_steps_take_their_seconds_and_zero_means_one() {
+        let steps = valid_steps(&json!([{"action": "hold", "target": "", "text": "ArrowUp", "seconds": 0},
+                                         {"action": "wait", "target": "", "text": "", "seconds": 2.5},
+                                         {"action": "drag", "target": "", "text": "10,0", "seconds": 0}])).unwrap();
+        assert_eq!((steps[0]["seconds"].clone(), steps[1]["seconds"].clone()), (json!(1.0), json!(2.5)));
+        assert!(steps[2].get("seconds").is_none());
+        assert!(valid_steps(&json!([{"action": "hold", "target": "", "text": "ArrowUp", "seconds": 6}])).is_none());
+        assert!(valid_steps(&json!([{"action": "type", "target": "", "text": "x"}])).is_none());
+    }
 
     #[test]
     fn a_page_that_rendered_no_frame_was_not_seen() {

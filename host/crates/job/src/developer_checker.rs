@@ -25,7 +25,13 @@ pub const KINDS: [&str; 6] = ["cli", "file", "image", "window", "web", "none"];
 pub const MAX_CHECKS: usize = 4;
 /// Steps of one web check (the host's browser takes at most 10) and their actions.
 pub const MAX_STEPS: usize = 10;
-pub const STEP_ACTIONS: [&str; 3] = ["click", "type", "press"];
+pub const STEP_ACTIONS: [&str; 6] = ["click", "type", "press", "hold", "drag", "wait"];
+/// The actions that use the page; a check made only of waits watches it.
+pub const INTERACTIONS: [&str; 5] = ["click", "type", "press", "hold", "drag"];
+/// How a step's named value must move between the page before it and after it.
+pub const CHANGES: [&str; 5] = ["none", "increases", "decreases", "changes", "unchanged"];
+/// A held key or a wait lasts at most this long (seconds); the host's browser takes the same.
+pub const MAX_STEP_SECONDS: f64 = 5.0;
 pub const MAX_SHOWS: usize = 6;
 pub const CONTRACT_LIMIT_S: i64 = 600;
 pub const JUDGE_LIMIT_S: i64 = 300;
@@ -74,11 +80,12 @@ pub fn vision_schema() -> &'static Value {
 }
 
 /// The delivery's reasons, written by the host (Italian, like every chat text), in priority order.
-pub const REASONS: [(&str, &str); 14] = [
+pub const REASONS: [(&str, &str); 15] = [
     ("no_contract", "non ho potuto preparare le prove per usarlo come lo useresti tu, quindi nessuno l’ha visto funzionare"),
     ("not_runnable", "non c’è niente da eseguire che io possa provare come lo useresti"),
     ("missing_command", "il comando con cui lo useresti non c’è nel progetto"),
     ("not_executed", "non sono riuscito a eseguire il programma come lo useresti"),
+    ("not_exercised", "la pagina è stata aperta e guardata, ma nessuno l’ha usata: nessun clic, tasto o trascinamento"),
     ("stale", "il codice è cambiato dopo l’ultima prova, quindi la versione consegnata non è stata provata"),
     ("program_failed", "il programma si è fermato o non ha risposto in una delle prove"),
     ("no_output", "in una delle prove il programma non ha mostrato niente"),
@@ -362,10 +369,28 @@ fn web_steps(value: &Value) -> Option<Vec<Value>> {
             let action = get(step, "action").as_str().filter(|a| STEP_ACTIONS.contains(a))?;
             let target = text::strip(get(step, "target").as_str()?).to_string();
             let typed = get(step, "text").as_str().unwrap_or("").to_string();
-            if (action != "press" && target.is_empty()) || text::len(&target) > 120 || text::len(&typed) > 400 {
+            // A click or drag without a name acts on the page's own drawing (its canvas or SVG).
+            if (action == "type" && target.is_empty()) || text::len(&target) > 120 || text::len(&typed) > 400 {
                 return None;
             }
-            Some(json!({"action": action, "target": target, "text": typed}))
+            let mut out = json!({"action": action, "target": target, "text": typed});
+            if action == "hold" || action == "wait" {
+                // 0 (the schema's value for other actions) or none: one second; never past the
+                // host browser's limit.
+                let seconds = match get(step, "seconds") {
+                    Value::Null => 1.0,
+                    value => value.as_f64().filter(|s| s.is_finite() && *s >= 0.0)?,
+                };
+                let seconds = if seconds == 0.0 { 1.0 } else { seconds.min(MAX_STEP_SECONDS) };
+                out["seconds"] = json!(seconds);
+            }
+            let watch = text::strip(get(step, "watch").as_str().unwrap_or("")).to_string();
+            let change = get(step, "change").as_str().filter(|c| CHANGES.contains(c)).unwrap_or("none");
+            if change != "none" && !watch.is_empty() && text::len(&watch) <= 40 {
+                out["watch"] = s(&watch);
+                out["change"] = s(change);
+            }
+            Some(out)
         })
         .collect()
 }
@@ -373,9 +398,15 @@ fn web_steps(value: &Value) -> Option<Vec<Value>> {
 /// "clic su «Aggiungi»", "scrivo «Mario» in «Nome»", "premo Enter".
 fn step_text(step: &Value) -> String {
     let (target, typed) = (py::str_of(get(step, "target")), py::str_of(get(step, "text")));
+    let seconds = get(step, "seconds").as_f64().unwrap_or(1.0);
     match get(step, "action").as_str() {
+        Some("click") if target.is_empty() => tr("clic sulla scena").to_string(),
         Some("click") => trf!("clic su «{}»", target),
         Some("type") => trf!("scrivo «{}» in «{}»", text::head(&typed, 40), target),
+        Some("hold") => trf!("tengo premuto {} per {} s", if typed.is_empty() { "ArrowUp" } else { &typed }, seconds),
+        Some("drag") if target.is_empty() => trf!("trascino sulla scena di {} pixel", if typed.is_empty() { "200,0" } else { &typed }),
+        Some("drag") => trf!("trascino «{}» di {} pixel", target, if typed.is_empty() { "200,0" } else { &typed }),
+        Some("wait") => trf!("aspetto {} s", seconds),
         _ => trf!("premo {}", if typed.is_empty() { "Enter" } else { &typed }),
     }
 }
@@ -668,6 +699,11 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
         return reserved(out, "not_executed", detail);
     }
     let mut problems = sanity(contract, observations);
+    if get(contract, "kind").as_str() == Some("web") {
+        for row in &rows {
+            problems.extend(wrong_changes(&checks[index_of(row)], row));
+        }
+    }
     for row in &rows {
         let check = &checks[index_of(row)];
         if py::truthy(get(row, "timed_out")) || text::strip(&observed_of(row)).is_empty() {
@@ -696,6 +732,13 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
         let mut out = reserved(out, &reason, detail);
         py::set(&mut out, "problems", Value::Array(listed));
         return out;
+    }
+    // A page only opened and watched was not used as the person would (founder's rule, 2026-11-24:
+    // a browser check that performed no interaction is not a verification).
+    if get(contract, "kind").as_str() == Some("web") && !checks.iter().any(|c| {
+        py::list(get(get(c, "given"), "steps")).iter().any(|step| get(step, "action").as_str().is_some_and(|a| INTERACTIONS.contains(&a)))
+    }) {
+        return reserved(out, "not_exercised", String::new());
     }
     py::set(&mut out, "state", s("observed_pass"));
     py::set(&mut out, "reason", Value::Null);
@@ -1016,7 +1059,9 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
                 return Ok(row_with(&base, vec![("why", s(&reason))]));
             }
             let t = normalize(&py::str_or_empty(get(&result, "text")));
-            let mut row = row_with(&base, vec![("ran", json!(true)), ("observed", s(&t)), ("text", s(&t))]);
+            let trace = web_trace(given, &result, &t);
+            let mut row = row_with(&base, vec![("ran", json!(true)), ("observed", s(&t)), ("text", s(&trace)),
+                                               ("web_steps", get(&result, "steps").clone()), ("text_before", get(&result, "text_before").clone())]);
             if !reason.is_empty() {
                 py::set(&mut row, "page_problem", s(&page_problem(&reason, &result)));
             }
@@ -1256,6 +1301,77 @@ async fn probe_twice(workspace: &dyn Workspace, contract: &Value, given: &Value,
         let _ = workspace.remove_output(&format!("{CHECK_DIR}/{name}"));
     }
     Ok(row)
+}
+
+/// What a person saw on a web page, step by step: the page before any step, then after each
+/// step what it showed, ending with the final page (what `shows` and the judge read).
+fn web_trace(given: &Value, result: &Value, last: &str) -> String {
+    let planned = py::list(get(given, "steps"));
+    let done = py::list(get(result, "steps"));
+    if done.is_empty() {
+        return last.to_string();
+    }
+    let mut lines = vec![trf!("all’apertura: {}", text::head(&normalize(&py::str_or_empty(get(result, "text_before"))), 300))];
+    for (i, row) in done.iter().enumerate() {
+        let step = planned.get(i).cloned().unwrap_or_else(|| (*row).clone());
+        lines.push(trf!("dopo «{}»: {}", step_text(&step), text::head(&normalize(&py::str_or_empty(get(row, "page_text"))), 300)));
+    }
+    lines.push(last.to_string());
+    lines.join("\n")
+}
+
+/// The first number written after `label` in `text` (case ignored, within 40 characters; a
+/// decimal comma or point), or None when the page does not show it.
+fn number_after(text: &str, label: &str) -> Option<f64> {
+    let lower = text.to_lowercase();
+    let at = lower.find(&label.to_lowercase())? + label.to_lowercase().len();
+    let rest: String = lower[at..].chars().take(40).collect();
+    let start = rest.find(|c: char| c.is_ascii_digit())?;
+    let negative = rest[..start].ends_with('-') || rest[..start].ends_with('−');
+    let digits: String = rest[start..].chars().take_while(|c| c.is_ascii_digit() || *c == ',' || *c == '.').collect();
+    let digits = digits.trim_end_matches(['.', ',']);
+    // «1.250,5» and «1,250.5»: the last separator is the decimal one when two kinds appear.
+    let normal = match (digits.rfind(','), digits.rfind('.')) {
+        (Some(c), Some(d)) if c > d => digits.replace('.', "").replace(',', "."),
+        (Some(_), Some(_)) => digits.replace(',', ""),
+        (Some(_), None) => digits.replace(',', "."),
+        _ => digits.to_string(),
+    };
+    normal.parse::<f64>().ok().map(|v| if negative { -v } else { v })
+}
+
+/// The steps of one web check whose named value moved against what the check expects, compared
+/// on the page before the step and after it. A value the page does not show is left to the judge.
+fn wrong_changes(check: &Value, row: &Value) -> Vec<(String, String)> {
+    let planned = py::list(get(get(check, "given"), "steps"));
+    let done = py::list(get(row, "web_steps"));
+    let mut found = Vec::new();
+    for (i, step) in planned.iter().enumerate() {
+        let (watch, change) = (py::str_or_empty(get(step, "watch")), py::str_or_empty(get(step, "change")));
+        if watch.is_empty() || change.is_empty() || change == "none" || i >= done.len() || !py::truthy(get(&done[i], "ok")) {
+            continue;
+        }
+        let before = if i == 0 { py::str_or_empty(get(row, "text_before")) } else { py::str_or_empty(get(&done[i - 1], "page_text")) };
+        let after = py::str_or_empty(get(&done[i], "page_text"));
+        let (Some(a), Some(b)) = (number_after(&before, &watch), number_after(&after, &watch)) else { continue };
+        let fits = match change.as_str() {
+            "increases" => b > a,
+            "decreases" => b < a,
+            "changes" => b != a,
+            _ => b == a,
+        };
+        if !fits {
+            let wanted = match change.as_str() {
+                "increases" => tr("salire"),
+                "decreases" => tr("scendere"),
+                "changes" => tr("cambiare"),
+                _ => tr("restare uguale"),
+            };
+            found.push(("not_matched".to_string(),
+                        trf!("prova {}: dopo «{}» «{}» passa da {} a {}, doveva {}", index_of(row) + 1, step_text(step), watch, a, b, wanted)));
+        }
+    }
+    found
 }
 
 /// What went wrong on a page, in the delivery's words (the host's browser reports it in codes).
@@ -2154,7 +2270,7 @@ mod tests {
         assert_eq!(contract["kind"], json!("web"));
         assert_eq!(contract["checks"][1]["given"]["steps"].as_array().unwrap().len(), 2);
         let bad = validate_contract(&json!({"kind": "web", "command": [], "output": "", "checks": [
-            {"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [{"action": "drag", "target": "x", "text": ""}]}, "sees": "x", "shows": []}]}));
+            {"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [{"action": "swipe", "target": "x", "text": ""}]}, "sees": "x", "shows": []}]}));
         assert!(bad.is_null(), "{bad}");
         // Other kinds are unchanged: no steps key (the differential holds them equal to Python).
         assert!(sum_contract()["checks"][0]["given"].get("steps").is_none());
@@ -2182,6 +2298,54 @@ mod tests {
         let verdict = run_web(missing_button, &counter_contract());
         assert_eq!(verdict["reason"], json!("program_failed"), "{verdict}");
         assert!(verdict["detail"].as_str().unwrap().contains("Aggiungi"), "{verdict}");
+    }
+
+    // Live flight simulator, 2026-11-23 (Qwen3.6 35B coding Q4): «su» lowered the altitude and the
+    // job was accepted. A step that names a value and its change is compared by the host.
+    fn flight_contract() -> Value {
+        let hold = |key: &str, change: &str| json!({"action": "hold", "target": "", "text": key, "seconds": 2, "watch": "Quota", "change": change});
+        validate_contract(&json!({"kind": "web", "command": [], "output": "", "checks": [
+            {"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [hold("ArrowUp", "increases")]}, "sees": "la quota sale", "shows": ["Quota"]},
+            {"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [hold("ArrowDown", "decreases")]}, "sees": "la quota scende", "shows": ["Quota"]}]}))
+    }
+    fn flight(steps: &Value, up: f64) -> Value {
+        let key = steps[0]["text"].as_str().unwrap_or("");
+        let after = if key == "ArrowUp" { 150.0 + up } else { 150.0 - up };
+        json!({"ok": true, "reason": null, "text": format!("Velocità 200 km/h Quota {after} m"), "text_before": "Velocità 200 km/h Quota 150 m",
+               "console": [], "frames": 120, "steps": [{"step": 1, "action": "hold", "ok": true, "page_text": format!("Velocità 200 km/h Quota {after} m")}]})
+    }
+    fn right_way(steps: &Value) -> Value { flight(steps, 12.0) }
+    fn wrong_way(steps: &Value) -> Value { flight(steps, -13.0) }
+
+    #[test]
+    fn a_control_that_moves_its_value_the_wrong_way_does_not_pass() {
+        let contract = flight_contract();
+        assert_eq!(contract["checks"][0]["given"]["steps"][0]["change"], json!("increases"), "{contract}");
+        let verdict = run_web(wrong_way, &contract);
+        assert_eq!(verdict["state"], json!("reserved"), "{verdict}");
+        assert_eq!(verdict["reason"], json!("not_matched"), "{verdict}");
+        assert!(verdict["detail"].as_str().unwrap().contains("150"), "{verdict}");
+        assert!(blocking("not_matched"));
+        let verdict = run_web(right_way, &contract);
+        assert_eq!(verdict["state"], json!("observed_pass"), "{verdict}");
+        assert!(contract_text(&contract).contains("tengo premuto ArrowUp per 2 s"), "{}", contract_text(&contract));
+    }
+
+    fn watched(_: &Value) -> Value {
+        json!({"ok": true, "reason": null, "text": "Una poesia", "text_before": "Una poesia", "console": [], "frames": 60,
+               "steps": [{"step": 1, "action": "wait", "ok": true, "page_text": "Una poesia"}]})
+    }
+
+    #[test]
+    fn a_page_only_opened_and_watched_is_not_verified() {
+        let wait = json!({"action": "wait", "target": "", "text": "", "seconds": 1});
+        let contract = validate_contract(&json!({"kind": "web", "command": [], "output": "", "checks": [
+            {"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [wait]}, "sees": "la poesia", "shows": ["poesia"]}]}));
+        let verdict = run_web(watched, &contract);
+        assert_eq!(verdict["state"], json!("reserved"), "{verdict}");
+        assert_eq!(verdict["reason"], json!("not_exercised"), "{verdict}");
+        assert!(!blocking("not_exercised"));
+        assert!(reservation(&verdict).contains("nessuno"), "{}", reservation(&verdict));
     }
 
     #[test]

@@ -18,8 +18,15 @@ user would, and compares what it shows with your checks.
 - checks: 2 to 4, each "given this input, the user sees this". given: the arguments, the standard
   input, small text files the check creates (name and content, named in the arguments), and for a
   window the keys as KEY@SECONDS separated by commas. For web, steps: what the user does on the
-  page, in order: click (target: the visible name of a button or link), type (target: the field's
-  label, text: what is typed), press (text: Enter); otherwise []. Give the checks inputs whose
+  page, in order: click (target: the visible name of a button or link, or "" to click the page's
+  drawing, such as a canvas scene), type (target: the field's label, text: what is typed), press
+  (text: one key, such as Enter, Space, ArrowUp or a letter), hold (text: the key, seconds: how long
+  it is held down, for controls that act while a key is down), drag (target: a control, or "" for
+  the drawing; text: "dx,dy" in pixels) and wait (seconds: let the page run); seconds is 0 for the
+  other actions. When a step must move a number the page shows, watch is the word written next to
+  that number and change how it moves from before the step to after it: increases, decreases,
+  changes or unchanged; otherwise watch "" and change none. Each web check uses the page the way
+  the request says (at least one step that is not wait); otherwise steps []. Give the checks inputs whose
   correct results differ, so a program that ignores its input cannot pass them all. When the user attached a file,
   one check uses its name as given. For a program that works on the files of a folder, name them
   folder/file (for example foto/mare.jpg) and give the folder as the argument.
