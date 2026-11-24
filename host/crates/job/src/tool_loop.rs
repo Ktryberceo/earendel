@@ -3068,7 +3068,8 @@ impl Job {
         self.phase(h, "Progetto: provo il programma come lo userebbe la persona.").await?;
         let workspace = crate::jobs_bridge::AccWorkspace(h.workspace);
         let factory = crate::jobs_bridge::AccFactory(h.workspace);
-        let report = acc::check(&workspace, &spec, &h.cancel.as_value(), &factory).await.map_err(JobError::from)?;
+        let request = self.contract_get("request");
+        let report = acc::check_for_request(&workspace, &spec, &h.cancel.as_value(), &factory, request.as_str().unwrap_or("")).await.map_err(JobError::from)?;
         let snapshot = Value::Object(self.source_snapshot(h)?);
         let fingerprint = acc::source_fingerprint(&snapshot).map_err(JobError::from)?;
         let mut failures: Vec<Value> = py::list(&report["examples"]).to_vec();

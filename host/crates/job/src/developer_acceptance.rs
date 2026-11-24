@@ -31,6 +31,7 @@ use std::sync::OnceLock;
 use earendel_core::developer_context::pyobj;
 use earendel_core::py::truthy;
 use earendel_core::rpc::PyObject;
+use pycompat::re::I;
 use pycompat::text;
 use serde_json::{json, Map, Value};
 
@@ -380,8 +381,68 @@ fn stdout_of(result: &Value) -> Result<Value, PyFail> {
     Ok(pyv::get(result, "stdout")?.cloned().unwrap_or_else(|| json!("")))
 }
 
-fn differs(result: &Value, expected: &Value) -> Result<bool, PyFail> {
-    Ok(normalize(&stdout_of(result)?) != normalize(pyv::idx(expected, "stdout")?)
+/// Use document comparison only for an explicit JSON output stream. Ambiguous
+/// output and requests that specify the representation keep their text checks.
+fn json_stdout_requested(request: &str) -> bool {
+    let intent = earendel_core::developer_intent::normalize_developer_intent(&json!(request));
+    let stream = pycompat::pyre!(concat!(
+        r"\b(?:print\w*|writ\w*|emit\w*|output|scriv\w*|stamp\w*|emett\w*)\s+(?:(?:one|a|an|the|single|only|result|as|un|il|solo|unico|risultato|come|documento|oggetto|array)\s+){0,8}json(?:\s+(?:document|object|array|value))?\s+(?:su|sullo|to|on)\s+(?:stdout|standard output)\b|",
+        r"\b(?:stdout|standard output)\s+(?:must (?:be|contain)|deve (?:essere|contenere))\s+(?:(?:one|a|an|single|only|un|solo|unico|documento|oggetto)\s+){0,4}json\b"), I);
+    let representation = pycompat::pyre!(concat!(
+        r"\b(?:literal\w*|letteral\w*|exact\w*|esatt\w*|verbatim|bytes?|indent\w*|spaces?|spazi\w*|tabs?|tabul\w*|",
+        r"whitespace|newlines?|a capo|una (?:sola )?riga|single[- ]line|one line|line breaks?|multi[- ]line|compact\w*|compatt\w*|pretty|canonical\w*|canonic\w*|",
+        r"formatting|formattazion\w*|escaping|escape|separators?|separator[ei]|serialization|serializzazion\w*|",
+        r"field order|ordine dei campi)\b|",
+        r"\b(?:keys?|chiavi|properties|proprietà|campi)\b[^.!?;]{0,40}\b(?:order\w*|ordin\w*|sort\w*|first|last|prima|dopo)\b|",
+        r"\b(?:order\w*|ordin\w*|sort\w*|first|last|prima|dopo)\b[^.!?;]{0,40}\b(?:keys?|chiavi|properties|proprietà|campi)\b"), I);
+    let negated = pycompat::pyre!(r"\b(?:not|never|non|mai)\s+(?:print\w*|writ\w*|emit\w*|output|scriv\w*|stamp\w*|emett\w*)\b", I);
+    stream.is_search(&intent) && !representation.is_search(&intent) && !negated.is_search(&intent)
+}
+
+// An exact decimal coefficient and scale compare JSON numbers without rounding
+// large integers or constructing enormous powers of ten for exponent notation.
+fn decimal_parts(n: &serde_json::Number) -> Option<(bool, String, i128)> {
+    let raw = n.as_str();
+    let (mantissa, exponent) = match raw.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i128>().ok()?),
+        None => (raw, 0),
+    };
+    let signed = mantissa.starts_with('-');
+    let magnitude = mantissa.trim_start_matches('-');
+    let (integer, fraction) = magnitude.split_once('.').unwrap_or((magnitude, ""));
+    let digits = format!("{integer}{fraction}");
+    let significant = digits.trim_start_matches('0');
+    if significant.is_empty() { return Some((false, String::new(), 0)); }
+    let coefficient = significant.trim_end_matches('0');
+    let scale = exponent.checked_sub(fraction.len() as i128)?.checked_add((significant.len() - coefficient.len()) as i128)?;
+    Some((signed, coefficient.to_string(), scale))
+}
+
+fn same_json(left: &Value, right: &Value) -> bool {
+    if left == right { return true; }
+    match (left, right) {
+        (Value::Number(a), Value::Number(b)) => decimal_parts(a).zip(decimal_parts(b)).is_some_and(|(x, y)| x == y),
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(x, y)| same_json(x, y)),
+        (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|other| same_json(v, other))),
+        _ => false,
+    }
+}
+
+fn same_stdout(actual: &Value, expected: &Value, json_document: bool) -> bool {
+    if !json_document { return normalize(actual) == normalize(expected); }
+    // serde_json retains arbitrary-precision number literals. Independently reject
+    // duplicate members, which a normal JSON map would silently overwrite.
+    let parse = |value: &Value| {
+        let precise = serde_json::from_str::<Value>(value.as_str()?).ok()?;
+        let strict = pyobj::loads(value, &pyobj::Loads { strict_error: Some("ambiguous_json_output") }).ok()?;
+        Some((precise, strict))
+    };
+    parse(actual).zip(parse(expected)).is_some_and(|((left, strict_left), (right, strict_right))|
+        same_json(&left, &right) && same_json(&strict_left, &strict_right))
+}
+
+fn differs(result: &Value, expected: &Value, json_document: bool) -> Result<bool, PyFail> {
+    Ok(!same_stdout(&stdout_of(result)?, pyv::idx(expected, "stdout")?, json_document)
         || !pyv::eq(pyv::get_or_null(result, "exit_code")?, pyv::idx(expected, "exit_code")?))
 }
 
@@ -390,6 +451,11 @@ fn differs(result: &Value, expected: &Value) -> Result<bool, PyFail> {
 /// Returns {'examples': [failures], 'disagreements': [...], 'oracle': 'used'|'unvalidated'|'rejected'|'absent',
 /// 'ran': n}, plus 'unvalidated': [...] when no stated example validated the oracle, and 'oracle_reason' when it was rejected. Each failure states the command, what the program printed and what was expected.
 pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value, factory: &dyn WorkspaceFactory) -> Result<Value, PyFail> {
+    check_for_request(workspace, spec, cancel_event, factory, "").await
+}
+
+pub(crate) async fn check_for_request(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value, factory: &dyn WorkspaceFactory, request: &str) -> Result<Value, PyFail> {
+    let json_document = json_stdout_requested(request);
     let mut examples_failed: Vec<Value> = Vec::new();
     let mut ran = 0usize;
     // report.setdefault('unvalidated', []): examples the host could not run, then (with no stated
@@ -424,7 +490,7 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
             unvalidated.get_or_insert_with(Vec::new).push(json!(line));
             continue;
         }
-        if differs(&result, example)? {
+        if differs(&result, example, json_document)? {
             examples_failed.push(json!(format!(
                 "the request's example {} printed {} with exit code {}; the request says {} with exit code {}",
                 shown(args, stdin)?,
@@ -458,7 +524,7 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
     for (example, answer) in examples.iter().zip(given.iter()) {
         let error = pyv::get_or_null(answer, "error")?;
         if truthy(error)
-            || normalize(pyv::idx(answer, "stdout")?) != normalize(pyv::idx(example, "stdout")?)
+            || !same_stdout(pyv::idx(answer, "stdout")?, pyv::idx(example, "stdout")?, json_document)
             || !pyv::eq(pyv::idx(answer, "exit_code")?, pyv::idx(example, "exit_code")?)
         {
             // Recorded so a rejection can be judged later (S2 analysis: 9 rejections, no reason kept).
@@ -501,9 +567,7 @@ pub async fn check(workspace: &dyn Workspace, spec: &Value, cancel_event: &Value
             continue; // the host could not run it: says nothing about the program (runs 1 and 1b)
         }
         ran += 1;
-        if normalize(&stdout_of(&result)?) != normalize(pyv::idx(&case, "stdout")?)
-            || !pyv::eq(pyv::get_or_null(&result, "exit_code")?, pyv::idx(&case, "exit_code")?)
-        {
+        if differs(&result, &case, json_document)? {
             found.push(json!(format!(
                 "{} printed {} with exit code {}; an independent reading of the request expects {} with exit code {}",
                 shown(args, stdin)?,
@@ -1022,6 +1086,47 @@ mod d10_tests {
         });
         let program = Fake { folder: std::env::temp_dir(), answers: Value::Null, programs: RefCell::new(0), program_result };
         crate::bridge::block_on(check(&program, &spec, &Value::Null, &Factory(answers))).unwrap()
+    }
+
+    #[test]
+    fn explicit_json_stdout_compares_documents_in_all_three_acceptance_steps() {
+        let original = r#"{"tray":[3,2],"open":true}"#;
+        let reordered = r#"{"open": true, "tray": [3,2]}"#;
+        let accepted = "Print one JSON document to stdout.";
+        assert!(json_stdout_requested("Scrivi un documento JSON su stdout."));
+        assert!(json_stdout_requested("Print one JSON document to stdout with keys tray and open."));
+        assert!(!json_stdout_requested("Stdout must be plain text not JSON."));
+        assert!(!same_stdout(&json!("{\"a\":9007199254740993}"), &json!("{\"a\":9007199254740992}"), true));
+        assert!(!same_stdout(&json!("invalid"), &json!("invalid"), true));
+        assert!(same_stdout(&json!("[100,-0.0]"), &json!("[1e2,0]"), true));
+        assert!(!same_stdout(&json!("1.00000000000000001"), &json!("1.00000000000000002"), true));
+        for (request, actual, code, equivalent) in [
+            (accepted, reordered, 0, true),
+            (accepted, r#"{"open":true,"tray":[2,3]}"#, 0, false),
+            (accepted, r#"{"open":1,"tray":[3,2]}"#, 0, false),
+            (accepted, r#"{"open":true,"tray":[3,"2"]}"#, 0, false),
+            (accepted, r#"{"open":false,"open":true,"tray":[3,2]}"#, 0, false),
+            (accepted, r#"{"open":true,"tray":[3,2]} extra"#, 0, false),
+            (accepted, reordered, 2, false),
+            ("Read JSON from stdin and write plain text to stdout.", reordered, 0, false),
+            ("Do not print JSON to stdout. Print plain text.", reordered, 0, false),
+            ("Print one JSON document to stdout with the keys in the given order.", reordered, 0, false),
+            ("Print one JSON document to stdout with exactly two spaces of indentation.", reordered, 0, false),
+        ] {
+            let spec = json!({"command":["{program}"],"examples":[{"args":[],"stdin":"","stdout":original,"exit_code":0}],"oracle":"pass"});
+            let program = Fake { folder: std::env::temp_dir(), answers: Value::Null, programs: RefCell::new(0),
+                program_result: json!({"exit_code":code,"stdout":actual}) };
+            let oracle = Factory(json!({"examples":[{"stdout":reordered,"exit_code":0}],
+                "cases":[{"args":[],"stdin":"","stdout":original,"exit_code":0}]}));
+            let report = crate::bridge::block_on(check_for_request(&program,&spec,&Value::Null,&oracle,request)).unwrap();
+            assert_eq!(report["examples"].as_array().unwrap().is_empty(),equivalent,"{request} {actual}: {report}");
+            if request == accepted {
+                assert_eq!(report["oracle"],"used","{report}");
+                assert_eq!(report["disagreements"].as_array().unwrap().is_empty(),equivalent,"{report}");
+            } else {
+                assert_eq!(report["oracle"],"rejected","{report}");
+            }
+        }
     }
 
     /// L4: an oracle that answers none of the stated examples is rejected, so its (wrong) cases
