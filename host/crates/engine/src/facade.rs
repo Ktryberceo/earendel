@@ -244,6 +244,9 @@ struct Inner {
     /// Heavy, busy when held pressure called for one slot: it unloads the moment its running requests
     /// end, and new ones wait for that ([`step_down_when_idle`]).
     step_down: Mutex<Option<(String, Instant)>>,
+    /// «one»: a level that stood in for another chat level with more than one slot; the reaper sends
+    /// it away once idle, and it comes back with one slot ([`stand_in_leaves`]).
+    stand_in: Mutex<Option<String>>,
     /// Since when the pressure has been below "warn".
     calm_since: Mutex<Option<Instant>>,
     /// When a model last started or finished loading.
@@ -309,6 +312,7 @@ impl Facade {
             pressure_since: Mutex::new(None),
             pressure_capped: AtomicBool::new(false),
             step_down: Mutex::new(None),
+            stand_in: Mutex::new(None),
             calm_since: Mutex::new(None),
             last_load: Mutex::new(None),
             jobs: Mutex::new(Vec::new()),
@@ -337,6 +341,7 @@ impl Facade {
                     settled_reading(&reaper_inner, &models);
                 }
                 relieve_pressure(&reaper_inner);
+                stand_in_leaves(&reaper_inner);
                 apply_pending(&reaper_inner);
                 rewarm(&reaper_inner);
                 if let Some(v) = &reaper_inner.cfg.voice {
@@ -900,6 +905,26 @@ fn relieve_pressure(inner: &Inner) {
             }
         }
     }
+}
+
+/// «one»: the level that stood in for another ([`Inner::stand_in`]) is not the level in use, so once its
+/// requests end it leaves and comes back with one slot; it never keeps its slots beside the level it
+/// keeps out (the trottola, 2026-11-24: Qwen3.6 35B with 3 slots, 32.6 GB, for a job on Qwen3.8 27B).
+fn stand_in_leaves(inner: &Inner) {
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(id) = inner.stand_in.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+    if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|k| k.inflight > 0) {
+        return;
+    }
+    *inner.stand_in.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let Some(models) = models_at_a_glance(inner) else { return };
+    if !loaded_now(inner, &models, &id) {
+        return;
+    }
+    eprintln!("[earendel-engine] {id} unloaded: it stood in for another level and is not the level in use; it comes back with one slot");
+    inner.pressure_capped.store(true, Ordering::SeqCst);
+    unload(inner, &id);
+    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
 }
 
 /// Heavy waiting to step down ([`relieve_pressure`]) and idle now: unloaded, back with one slot.
@@ -1655,7 +1680,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     if mode == Mode::Chat && answer_now(&mut body) {
         eprintln!("[earendel-engine] {} tool rounds in this turn: answering without tools", MAX_TOOL_ROUNDS);
     }
-    let name = body["model"].as_str().unwrap_or("").to_string();
+    let mut name = body["model"].as_str().unwrap_or("").to_string();
     let mut note: Option<String> = None;
     let r = match model(inner, &name) {
         Ok(r) => r,
@@ -1668,6 +1693,8 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Some(e) => match stand_in(inner, &e) {
                 Some(r) => {
                     note = Some(trf!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()));
+                    // The answer names the model that gives it (the trottola, 2026-11-24).
+                    name = r.entry.name.clone();
                     r
                 }
                 None => return Response::error(503, &trf!("{} {} e nessun altro modello di chat è ancora pronto.", e.role.label(), waiting_text(inner, &e))),
@@ -1720,11 +1747,21 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     match &why {
                         Some(n) => {
                             eprintln!("[earendel-engine] {id}: {}; {by} answers", n.log_line(p.budget_gb));
+                            if inner.cfg.one_model && n.asked.chat() && s.entry.role.chat() && slots_of(inner, &s.entry) > 1 {
+                                eprintln!("[earendel-engine] {by} stands in for {id} with {} slots: once its requests end it leaves, and comes back with one", slots_of(inner, &s.entry));
+                                *inner.stand_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(by.clone());
+                            }
                             if body["format"].is_null() {
                                 note = Some(format!("{}{}", note.unwrap_or_default(), n.text(p.budget_gb, s.entry.role)));
                             }
                         }
                         None => eprintln!("[earendel-engine] {id} yields its room: {by} answers"),
+                    }
+                    // A stand-in's answer names the model that gives it, so a job's journal records who
+                    // answered (the trottola, 2026-11-24: Qwen3.6 35B answered as Qwen3.8 27B). Light's
+                    // requests while it yields (no note) keep the name asked: that is the design.
+                    if why.is_some() {
+                        name = s.entry.name.clone();
                     }
                     id = by;
                     r = s;

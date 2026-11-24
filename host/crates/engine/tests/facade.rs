@@ -687,7 +687,8 @@ fn a_chat_for_heavy_while_it_downloads_is_answered_by_light_with_a_note() {
         Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "ciao"}], "keep_alive": -1})));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let frames = lines(&body);
-    assert_eq!(frames[0]["model"], "qwen3.6:35b-coding");
+    // The answer names the model that gives it (the trottola, 2026-11-24): Light here.
+    assert_eq!(frames[0]["model"], "qwen3.5:9b");
     let first = frames[0]["message"]["content"].as_str().unwrap();
     assert!(first.contains("Arc Heavy si sta ancora scaricando (45 %") && first.contains("rispondo con Arc Light"), "{first}");
     let text: String = frames.iter().filter_map(|f| f["message"]["content"].as_str()).collect();
@@ -2384,4 +2385,77 @@ fn swap_grown_earlier_does_not_hold_heavy_and_it_loads_with_one_slot() {
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     assert!(!String::from_utf8_lossy(&body).contains("swap"), "Heavy answers itself: {}", String::from_utf8_lossy(&body));
     assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "still one slot: swap grows");
+}
+
+/// [`world_plan_with`] in «one» with the trottola's sizes (2026-11-24): budget 45 GB, Heavy 25.4 GB
+/// at one slot and 3.6 a slot more, up to 3 (32.6 GB), Medium a 38.0 GB file.
+fn world_one(strict: Arc<Mutex<f64>>, macos: Arc<Mutex<f64>>) -> World {
+    world_plan_with(strict, move |c| {
+        c.one_model = true;
+        c.memory_budget_gb = Some(45.0);
+        c.macos_available = Some(Arc::new(move || Some(*macos.lock().unwrap())));
+        for e in &mut c.catalog.entries {
+            match e.role {
+                Role::Heavy => {
+                    e.slots = 3;
+                    e.memory_gb = Some((25.4, 3.6));
+                }
+                Role::Medium => e.memory_gb = Some((38.0, 0.0)),
+                _ => {}
+            }
+        }
+    })
+}
+
+/// The trottola: the job named Qwen3.8 27B, Qwen3.6 35B answered turns 1-8, and the journal recorded
+/// the 27B, because every answer carried the name asked. A stand-in's answer names the model that
+/// answered, with the note and without it (a JSON answer has none), streamed or not.
+#[test]
+fn an_answer_from_a_stand_in_names_the_model_that_answered() {
+    let strict = Arc::new(Mutex::new(50.0));
+    let macos = Arc::new(Mutex::new(50.0));
+    let w = world_one(strict.clone(), macos.clone());
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    // Beside the loaded Heavy macOS has 10.3 GB: 10.3 + 32.6 = 42.9 once it leaves, short of 38 + 5.
+    *strict.lock().unwrap() = 2.0;
+    *macos.lock().unwrap() = 10.3;
+    let ask = |extra: Value| {
+        let mut b = json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
+        b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(b));
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        body
+    };
+    let v: Value = serde_json::from_slice(&ask(json!({}))).unwrap();
+    assert!(v["message"]["content"].as_str().unwrap().contains("rispondo con Arc Heavy"), "{v}");
+    assert_eq!(v["model"], "qwen3.6:35b-coding", "{v}");
+    let v: Value = serde_json::from_slice(&ask(json!({"format": "json"}))).unwrap();
+    assert_eq!(v["model"], "qwen3.6:35b-coding", "{v}");
+    let streamed = ask(json!({"stream": true}));
+    let frames: Vec<Value> = String::from_utf8_lossy(&streamed).lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    assert!(!frames.is_empty() && frames.iter().all(|f| f["model"] == "qwen3.6:35b-coding"), "{frames:?}");
+}
+
+/// In «one» a level standing in for another is not the level in use: once its requests end it leaves
+/// and comes back with one slot, so it never keeps 3 slots (32.6 GB) beside a level it keeps out.
+#[test]
+fn with_one_model_a_stand_in_level_does_not_keep_its_slots() {
+    let strict = Arc::new(Mutex::new(50.0));
+    let macos = Arc::new(Mutex::new(50.0));
+    let w = world_one(strict.clone(), macos.clone());
+    let unloads = || w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], json!(3), "{}", slots_reply(w.port));
+    *strict.lock().unwrap() = 2.0;
+    *macos.lock().unwrap() = 10.3;
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert_eq!(status, 200);
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(unloads(), 1, "Heavy leaves once idle");
+    // macOS gets Heavy's 32.6 GB back.
+    *strict.lock().unwrap() = 34.6;
+    *macos.lock().unwrap() = 42.9;
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert_eq!(status, 200);
+    assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], json!(1), "{}", slots_reply(w.port));
 }

@@ -114,3 +114,50 @@ fn a_configured_reserve_plans_a_heavy_file_the_default_would_refuse() {
     assert!(role_files::fits_in(Role::Heavy, 42.1, budget, true));
     assert!(!role_files::fits_in(Role::Heavy, 42.1, budget_gb(gib(64), None), true), "the default 41.2 refuses it");
 }
+
+/// 2026-11-24, lavori-veloci «trottola» (output/lavori-veloci-live/qwen38-trottola-engine.log): in
+/// «one» a level kept loaded answered for the level asked. Here the other way: Medium (the person's
+/// file, kept, 38.0 GB) is loaded and idle and a request names Heavy, the resident. In «one» only one
+/// level is in memory, so the asked one replaces the idle one; before, Medium answered as Heavy.
+#[test]
+fn with_one_model_the_asked_level_replaces_an_idle_kept_level() {
+    let mut medium = model("medium", Role::Medium, 38.0, true, false);
+    medium.kept = true;
+    let v = View {
+        budget_gb: Some(45.0),
+        models: vec![model("heavy", Role::Heavy, 25.4, false, true), medium],
+        reading: Reading { strict_gb: Some(2.0), macos_gb: Some(10.0), swap_growth_gb: None },
+        light_held: true,
+    };
+    let mut p = Policy::with_mode(Duration::from_secs(60), true);
+    let d = p.admit(&v, "heavy", false, false, Instant::now());
+    assert_eq!(d, Decision::Use { id: "heavy".into(), unload: vec!["medium".into()], note: None });
+    // «two» keeps today's rule: a big kept model leaves only for a larger one or the person's choice.
+    let d = Policy::with_mode(Duration::from_secs(60), false).admit(&v, "heavy", false, false, Instant::now());
+    assert!(matches!(d, Decision::Use { ref id, .. } if id == "medium"), "{d:?}");
+}
+
+/// The trottola's own case: Heavy resident with 3 slots (32.6 GB), loaded and idle, and the job names
+/// Medium (38.0 GB). With room once Heavy leaves, Heavy leaves and Medium loads, also when the caller
+/// did not mark the request as the person's choice.
+#[test]
+fn with_one_model_an_idle_resident_level_leaves_for_the_asked_one() {
+    let v = View {
+        budget_gb: Some(45.0),
+        models: vec![model("heavy", Role::Heavy, 32.6, true, true), model("medium", Role::Medium, 38.0, false, false)],
+        reading: Reading { strict_gb: Some(2.0), macos_gb: Some(11.0), swap_growth_gb: None },
+        light_held: true,
+    };
+    let mut p = Policy::with_mode(Duration::from_secs(60), true);
+    for explicit in [true, false] {
+        let d = p.admit(&v, "medium", explicit, false, Instant::now());
+        assert_eq!(d, Decision::Use { id: "medium".into(), unload: vec!["heavy".into()], note: None }, "explicit {explicit}");
+        assert_eq!(p.room_for(&v, "medium", explicit), vec!["heavy".to_string()], "explicit {explicit}");
+    }
+    // The trottola's numbers: macOS read 10.3 beside Heavy, so 10.3 + 32.6 = 42.9 GB once it leaves,
+    // short of 38.0 + the 5 GB margin. The asked level does not fit even alone: the resident was not
+    // what kept it out, the reading was. Heavy answers, and the note says so.
+    let short = View { reading: Reading { strict_gb: Some(2.0), macos_gb: Some(10.3), swap_growth_gb: None }, ..v.clone() };
+    let d = p.admit(&short, "medium", true, false, Instant::now());
+    assert!(matches!(&d, Decision::Use { id, unload, note: Some(n) } if id == "heavy" && unload.is_empty() && (n.left_gb - 37.9).abs() < 1e-6), "{d:?}");
+}

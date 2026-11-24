@@ -360,7 +360,13 @@ impl Policy {
     /// Light for Heavy while it yields.
     fn leaves_for<'a>(&self, want: &'a Model, explicit: bool) -> impl Fn(&Model) -> bool + 'a {
         let yields = self.light_yields();
+        let one = self.one_model;
         move |m: &Model| {
+            // One model in memory: the level asked replaces an idle level, resident or kept (2026-11-24,
+            // the trottola: Qwen3.6 35B answered turns 1-8 of a job that named Qwen3.8 27B).
+            if one && want.role.chat() && m.role.chat() {
+                return true;
+            }
             if m.resident {
                 (explicit && m.role != Role::Light) || (yields && want.role == Role::Heavy && m.role == Role::Light)
             } else {
