@@ -40,6 +40,9 @@ pub const NOT_APPLICABLE: [&str; 6] = ["file_missing", "missing_file", "missing_
 /// The end of every refusal the rule allows: one edit, then delivery as it is.
 pub const REWORK_NOTE: &str = "Change only what failed, with apply_edit on the existing file: do not rewrite it. This is the only time the work comes back: after the next finish it is delivered as it is.";
 
+/// During a rework, an existing file this long is changed with apply_edit, not rewritten.
+pub const EDIT_REQUIRED_LINES: usize = 40;
+
 /// Reworks the end-of-job rule allows per job, and the shortest window for one (seconds).
 pub const REWORKS_PER_JOB: i64 = 1;
 pub const REWORK_MIN_WINDOW_S: f64 = 60.0;
@@ -103,6 +106,10 @@ pub struct ToolState {
     pub refused: BTreeSet<String>,
     /// A failure the rule delivered without rework (stage: detail): what goes out is not verified.
     pub declined_failure: Option<String>,
+    /// A rework is open (a finish was sent back, the next finish closes it): it is answered with
+    /// edits; the files whose whole rewrite was already refused once.
+    pub rework_open: bool,
+    pub edit_refused: BTreeSet<String>,
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
@@ -1704,6 +1711,9 @@ impl Job {
 
     /// Returns (result, final_job_result_or_None).
     pub async fn call_tool(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
+        if let Some(refusal) = self.rewrite_during_rework(h, name, arguments, turn) {
+            return Ok((Some(refusal), None));
+        }
         if dt::is_web_tool(name) {
             return Ok((Some(self.web_tool(h, name, arguments).await?), None));
         }
@@ -3268,6 +3278,7 @@ impl Job {
         self.tl(|t| {
             t.finish_attempts += 1;
             t.first_finish_at.get_or_insert_with(monotonic);
+            t.rework_open = false;
         });
         if self.run_only() {
             return self.run_only_report(h, turn).await;
@@ -4064,11 +4075,38 @@ impl Job {
                 self.tl(|t| {
                     t.reworks += 1;
                     t.refused.insert(key);
+                    t.rework_open = true;
                 });
                 self.history_push(row("rework_requested"));
                 true
             }
         }
+    }
+
+    /// While a rework is open, a whole rewrite of an existing file of [`EDIT_REQUIRED_LINES`] lines or
+    /// more is refused once with a pointer to apply_edit (tempi-lavori: 22 jobs, 82 min rewriting a
+    /// valid file to change a few lines). A second try on the same file goes through.
+    fn rewrite_during_rework(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> Option<Value> {
+        if name != "write_file" || !self.st().tl.rework_open {
+            return None;
+        }
+        let path = py::str_or_empty(get(arguments, "path"));
+        if self.st().tl.edit_refused.contains(&path) {
+            return None;
+        }
+        let current = h.workspace.read_file(&s(&path)).ok().map(|v| py::str_or_empty(&v))?;
+        if current.lines().count() < EDIT_REQUIRED_LINES {
+            return None;
+        }
+        self.tl(|t| {
+            t.edit_refused.insert(path.clone());
+        });
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("edit_required")), ("path", s(&path))]));
+        Some(dict(vec![
+            ("ok", json!(false)),
+            ("reason", s("edit_required")),
+            ("detail", s(&format!("{path} already exists ({} lines) and the work came back for a specific problem: change only those lines with apply_edit (old and new text), do not rewrite the file. If the whole file must change, call write_file again.", current.lines().count()))),
+        ]))
     }
 
     /// The checker's verdict for exactly the delivered source; a verdict on older code is stale.

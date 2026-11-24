@@ -3347,3 +3347,32 @@ fn a_review_that_ran_out_of_budget_delivers_the_work_unverified() {
         "review_concerns": job.st().tl.review_concerns.clone()})));
     assert!(py::str_or_empty(&job.st().tl.review_concerns).contains("revisione"), "{}", job.st().tl.review_concerns);
 }
+
+/// tempi-lavori: 22 jobs, 82 min rewriting a whole valid file to change a few lines (the live
+/// spinning top: 4,521 tokens in 863 s after a refusal). While a rework is open, rewriting an existing
+/// file of 40 lines or more is refused once with a pointer to apply_edit; new and small files, and a
+/// second try, go through.
+#[test]
+fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
+    let long: String = (1..=60).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[("app.js", long.as_str()), ("small.js", "let a = 1;\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    let rewritten = long.replace("const line7 = 7;", "const line7 = 70;");
+    // Before any refusal a rewrite is the model's choice.
+    assert_eq!(call("write_file", json!({"path": "app.js", "content": rewritten.clone()}), 1)["ok"], json!(true));
+    job.st().tl.rework_open = true;
+    let refused = call("write_file", json!({"path": "app.js", "content": long.clone()}), 2);
+    assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
+    assert!(refused["detail"].as_str().unwrap().contains("apply_edit"), "{refused}");
+    assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 3)["ok"], json!(true));
+    assert_eq!(call("write_file", json!({"path": "new.js", "content": long.clone()}), 4)["ok"], json!(true));
+    assert_eq!(call("write_file", json!({"path": "app.js", "content": long}), 5)["ok"], json!(true), "the second try goes through");
+}
