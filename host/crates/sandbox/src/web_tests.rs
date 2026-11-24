@@ -334,3 +334,23 @@ fn a_named_click_on_a_page_without_controls_lands_on_its_drawing() {
     let result = ws.check_web("", &json!([step("click", "trottola", "")]), None).unwrap();
     assert_eq!(result["reason"], json!("step_failed"), "{result}");
 }
+
+// Live, Qwen3.8 27B Q8_0 (lavori-veloci 2026-11-24): a job that ended without verification offered
+// «sorgenti-incompleti.zip»; its page still named earendel:three/… and, opened from disk, THREE was
+// undefined. Incomplete sources are packaged as the verified export is; the report keeps the
+// authored bytes' hashes.
+#[test]
+fn incomplete_sources_carry_the_pinned_scripts_too() {
+    let temp = Temp::new();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let html = r#"<!doctype html><script src="earendel:three/r128/three.min.js"></script><script>document.title = THREE.REVISION</script>"#;
+    ws.write_file("index.html", html).unwrap();
+    let exported = ws.export_source_zip("review_failed").unwrap();
+    let zip = temp.0.join(".earendel/test-sources.zip");
+    std::fs::write(&zip, &exported.payload).unwrap();
+    let out = std::process::Command::new("/usr/bin/unzip").arg("-p").arg(&zip).arg("sources/index.html").output().unwrap();
+    let page = String::from_utf8(out.stdout).unwrap();
+    assert!(!page.contains("earendel:three"), "the pinned script is inside the page");
+    assert!(page.contains("data:text/javascript;base64,") && page.contains("Permission is hereby granted"));
+    assert_eq!(exported.sources[0].2, crate::workspace::digest(html.as_bytes()), "the report lists the authored source");
+}
