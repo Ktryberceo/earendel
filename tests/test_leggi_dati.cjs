@@ -80,4 +80,9 @@ for (const text of ['33:42', '1:07:05', '03/01/2026', '2026-01-03']) {
   assert.equal(parseNumber(text), null, text);
 }
 assert.equal(normalise('Temp. Max (°C)'), 'temp max c');
+// a missing file is named, never read as data (collaudo-app 2026-11-24: header ['spese.csv'])
+for (const name of ['spese.csv', 'dati/spese.tsv', 'export']) {
+  assert.throws(() => loadTable(name), /ENOENT|non trovato|not found/i, name);
+}
+assert.deepEqual(loadTable('a;b\n1;2\n')[0], ['a', 'b']);
 console.log('ok');

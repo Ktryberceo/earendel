@@ -854,3 +854,22 @@ fn a_delivered_node_server_is_checked_through_the_sandbox() {
     let verdict = crate::bridge::block_on(crate::developer_checker::check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
     assert_eq!(verdict["state"], json!("observed_pass"), "{verdict}");
 }
+
+/// collaudo-app, build 12: a check ran «python3 main.py spese.csv» in build/checker-run, where the
+/// delivered spese.csv was missing; the program reported a column «spese.csv». The project's data
+/// files go with the program wherever the checker runs it.
+#[test]
+fn the_checker_runs_the_program_beside_the_projects_data_files() {
+    let temp = Temp::new("checker-data");
+    let root = temp.0.join("project");
+    write(&root, "main.py", "import os, sys\nprint('trovato' if os.path.isfile(sys.argv[1]) else 'manca ' + sys.argv[1] + ' in ' + os.getcwd() + ' ' + str(sorted(os.listdir('.'))))\nopen('riepilogo.txt', 'w').write('ok')\n");
+    write(&root, "spese.csv", "data,categoria,importo\n2026-11-01,casa,100\n");
+    let cancel = earendel_sandbox::exec::Event::new();
+    let ws = RustWs::open(&root, &config(), None, cancel).unwrap();
+    for output in ["", "riepilogo.txt"] {
+        let contract = crate::developer_checker::validate_contract(&json!({"kind": "cli", "command": ["python3", "main.py"], "output": output,
+            "checks": [{"given": {"args": ["spese.csv"], "stdin": "", "files": [], "keys": ""}, "sees": "trovato", "shows": ["trovato"]}]}));
+        let verdict = crate::bridge::block_on(crate::developer_checker::check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
+        assert_eq!(verdict["state"], json!("observed_pass"), "{output}: {verdict}");
+    }
+}

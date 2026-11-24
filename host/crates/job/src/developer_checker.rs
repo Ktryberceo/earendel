@@ -1129,7 +1129,7 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
     // 10: run from the project folder, where only build/ is writable, it could not write riepilogo.csv).
     // The file the command names (`-o`/`--output`) counts like the contract's: live test final13,
     // the expected heading was in the HTML written with -o, nothing on stdout.
-    let output = output_of(contract, given);
+    let output = output_of_in(contract, given, &source_paths(workspace));
     let copied = if runs_in_folder(contract, &output) { copy_sources(workspace) } else { None };
     let here = if copied.is_some() { RUN_DIR } else { CHECK_DIR };
     let result = async {
@@ -1340,6 +1340,13 @@ pub const RUN_DIR: &str = "build/checker-run";
 /// The file the program writes: the contract's `output`, else the one the check's arguments name
 /// after `-o`, `--output` or `--output=`, else the last argument naming a file the check does not give.
 fn output_of(contract: &Value, given: &Value) -> String {
+    output_of_in(contract, given, &[])
+}
+
+/// [`output_of`], where a file the project already has (`sources`) is an input, never the output
+/// (collaudo-app, build 12: «main.py spese.csv» took the delivered spese.csv for the output, ran in
+/// build/checker-run and removed the copied data before the run).
+fn output_of_in(contract: &Value, given: &Value, sources: &[String]) -> String {
     let named = py::str_or_empty(get(contract, "output"));
     if !named.is_empty() {
         return named;
@@ -1358,6 +1365,7 @@ fn output_of(contract: &Value, given: &Value) -> String {
     // different data looked like the same result (input_ignored).
     let mut inputs: Vec<String> = py::list(get(given, "files")).iter().map(|f| py::str_of(get(f, "name"))).collect();
     inputs.extend(get(given, "attachment").as_str().map(str::to_string));
+    inputs.extend(sources.iter().cloned());
     args.iter()
         .rev()
         .find(|a| {
