@@ -84,11 +84,12 @@ pub fn vision_schema() -> &'static Value {
 }
 
 /// The delivery's reasons, written by the host (Italian, like every chat text), in priority order.
-pub const REASONS: [(&str, &str); 17] = [
+pub const REASONS: [(&str, &str); 18] = [
     ("no_contract", "non ho potuto preparare le prove per usarlo come lo useresti tu, quindi nessuno l’ha visto funzionare"),
     ("not_runnable", "non c’è niente da eseguire che io possa provare come lo useresti"),
     ("missing_command", "il comando con cui lo useresti non c’è nel progetto"),
     ("not_executed", "non sono riuscito a eseguire il programma come lo useresti"),
+    ("no_expected_values", "le prove sono andate a buon fine ma nessuna aveva un valore atteso da confrontare, quindi nessuno ha verificato che i risultati siano giusti"),
     ("check_failed", "una prova dell’host non è passata e il lavoro è stato consegnato così com’è, senza rifarlo"),
     ("target_not_found", "un controllo che la prova doveva usare non c’è nella pagina: la prova, scritta prima della pagina, non si è potuta fare"),
     ("not_exercised", "la pagina è stata aperta e guardata, ma nessuno l’ha usata: nessun clic, tasto o trascinamento"),
@@ -855,6 +856,16 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
             py::set(&mut out, "judged", json!(true));
         }
         return out;
+    }
+    // A pass is a comparison: at least one check names an expected value (texts in `shows`, a watched
+    // value's change). One that rests only on the judge's reading of `sees` compared nothing it could
+    // know (m1 CSV, 2026-11-24: wrong totals would have gone out «verificato»).
+    let compares = checks.iter().any(|c| {
+        !py::list(get(c, "shows")).is_empty()
+            || py::list(get(get(c, "given"), "steps")).iter().any(|step| get(step, "change").as_str().is_some_and(|ch| ch != "none"))
+    });
+    if !compares {
+        return reserved(out, "no_expected_values", String::new());
     }
     // A page only opened and watched was not used as the person would (founder's rule, 2026-11-24:
     // a browser check that performed no interaction is not a verification).
@@ -2931,6 +2942,44 @@ mod tests {
         // A character the page never shows alone still is not a quote.
         let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": true, "quote": "x"}]}), &[row]);
         assert_eq!(judged["0"]["unquoted"], json!(true));
+    }
+
+    /// Negative controls (coordinator, 2026-11-25; m1 CSV, journal …223432485Z-66e965d2): a check with no
+    /// expected value (`shows` empty, no watched value) passed on the judge's reading of a vague `sees`
+    /// alone, and the job went out «verificato» without anyone comparing the totals. A program printing
+    /// wrong totals, or a simulator whose controls are inverted, would have passed too. Such a pass is
+    /// «non verificato: nessun valore atteso».
+    #[test]
+    fn a_pass_with_no_expected_value_is_not_verified() {
+        // A CSV program with wrong totals that the judge found «matching» its sentence.
+        let contract = json!({"kind": "cli", "command": ["python3", "main.py"], "checks": [
+            {"given": {"args": ["spese.csv"], "stdin": "", "files": []}, "sees": "Il totale per categoria, dal più alto al più basso", "shows": []}]});
+        let rows = [json!({"origin": "check", "index": 0, "ran": true, "timed_out": false, "exit_code": 0,
+                           "observed": "Cibo 999.00\nCasa 1.00", "text": "Cibo 999.00\nCasa 1.00"})];
+        let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": true, "quote": "Cibo 999.00"}]}), &rows);
+        let result = verdict(&contract, &rows, &judged, &s("x"));
+        assert_eq!((result["state"].clone(), result["reason"].clone()), (json!("reserved"), json!("no_expected_values")), "{result}");
+        assert!(!blocking("no_expected_values"));
+        // A flight simulator whose «up» lowers the altitude, checked with no watched value: the judge read
+        // «the altitude changes» and said yes.
+        fn inverted(_: &Value) -> Value {
+            json!({"ok": true, "reason": null, "text": "Quota 137 m", "text_before": "Quota 150 m", "console": [], "frames": 120,
+                   "steps": [{"step": 1, "action": "hold", "ok": true, "page_text": "Quota 137 m"}]})
+        }
+        let hold = json!({"action": "hold", "target": "", "text": "ArrowUp", "seconds": 2});
+        let unwatched = validate_contract(&json!({"kind": "web", "command": [], "output": "", "checks": [
+            {"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [hold]}, "sees": "la quota cambia", "shows": []}]}));
+        let ws = Fake { program: unrunnable, files: Mutex::new(Map::new()), web: Some(inverted), mutate: None, server: None };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let judged = json!({"checks": [{"index": 0, "matches": true, "quote": "Quota 137 m"}]});
+        struct Yes(Value);
+        impl Judge for Yes {
+            fn judge<'a>(&'a self, _: Value, _: &'static Value) -> Fut<'a, JR<Value>> { let v = self.0.clone(); Box::pin(async move { Ok(v) }) }
+        }
+        let verdict = rt.block_on(check(&ws, &unwatched, &[], Some(&Yes(judged)), None, &Value::Null, &s("state"))).unwrap();
+        assert_ne!(verdict["state"], json!("observed_pass"), "{verdict}");
+        // With a concrete expected value the same programs are caught as before (missing_text, not_matched).
+        assert_eq!(run_web(wrong_way, &flight_contract())["reason"], json!("not_matched"));
     }
 
     /// collaudo-app, build 8: «il gatto nero salta sul muro alto» has two longest words; the program

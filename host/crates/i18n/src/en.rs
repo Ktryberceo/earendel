@@ -265,6 +265,8 @@ pub static EN: &[(&str, &str)] = &[
      "the command you would use it with is not in the project"),
     ("non sono riuscito a eseguire il programma come lo useresti",
      "I could not run the program the way you would use it"),
+    ("le prove sono andate a buon fine ma nessuna aveva un valore atteso da confrontare, quindi nessuno ha verificato che i risultati siano giusti",
+     "the checks ran fine but none had an expected value to compare, so nobody verified that the results are right"),
     ("una prova dell’host non è passata e il lavoro è stato consegnato così com’è, senza rifarlo",
      "a host check did not pass and the work was delivered as it is, without redoing it"),
     ("un controllo che la prova doveva usare non c’è nella pagina: la prova, scritta prima della pagina, non si è potuta fare",
