@@ -140,9 +140,74 @@ pub fn package(path: &str, source: Vec<u8>, limit: usize) -> Result<Vec<u8>, Wor
     Ok(output)
 }
 
+/// The scripts, modules and stylesheets a page takes from another host (http, https or `//`),
+/// after [`package`] has inlined the pinned ones: what an offline page cannot load. Scripts and
+/// styles are read from their elements and from module imports and `@import` in their text.
+pub fn internet_resources(html: &[u8]) -> Vec<String> {
+    fn remote(url: &str) -> bool {
+        let url = url.trim().to_ascii_lowercase();
+        url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//")
+    }
+    let found = std::cell::RefCell::new(Vec::<String>::new());
+    let code = std::cell::RefCell::new(String::new());
+    let push = |url: String| {
+        let mut list = found.borrow_mut();
+        if remote(&url) && !list.contains(&url) && list.len() < 20 {
+            list.push(url.trim().to_owned());
+        }
+    };
+    let settings = Settings::new()
+        .append_element_content_handler(element!("script[src]", |el| {
+            push(el.get_attribute("src").unwrap_or_default());
+            Ok(())
+        }))
+        .append_element_content_handler(element!("link[href]", |el| {
+            let rel = el.get_attribute("rel").unwrap_or_default().to_ascii_lowercase();
+            if ["stylesheet", "modulepreload", "preload", "import"].iter().any(|r| rel.split_ascii_whitespace().any(|w| w == *r)) {
+                push(el.get_attribute("href").unwrap_or_default());
+            }
+            Ok(())
+        }))
+        .append_element_content_handler(lol_html::text!("script, style", |chunk| {
+            code.borrow_mut().push_str(chunk.as_str());
+            if chunk.last_in_text_node() {
+                code.borrow_mut().push('\n');
+            }
+            Ok(())
+        }));
+    let mut rewriter = HtmlRewriter::new(settings, |_: &[u8]| {});
+    if rewriter.write(html).and_then(|()| rewriter.end()).is_err() {
+        return found.into_inner();
+    }
+    // `import x from "…"`, `import "…"`, `import("…")`, `export … from "…"`, `@import url(…)`.
+    let text = code.into_inner();
+    for m in pycompat::pyre!(r#"(?:\bfrom|\bimport\s*\(?|@import(?:\s+url\()?)\s*['"]?((?:https?:)?//[^'"\s)]+)"#).finditer(&text) {
+        if let Some(url) = m.group(1) {
+            push(url.to_owned());
+        }
+    }
+    found.into_inner()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_internet_resources_of_a_page_are_named_after_packaging() {
+        let page = r#"<!doctype html><link rel=stylesheet href="https://cdn.example/a.css"><link rel=icon href="https://x/i.png">
+            <script src="https://cdn.jsdelivr.net/npm/chart.js"></script><script src="local.js"></script>
+            <script type=module>import * as d3 from 'https://cdn.jsdelivr.net/npm/d3@7/+esm'; import("//esm.sh/x"); const s = "https://example.com/not-loaded";</script>
+            <style>@import url(https://fonts.example/f.css); body { color: red }</style>"#;
+        assert_eq!(internet_resources(page.as_bytes()), [
+            "https://cdn.example/a.css", "https://cdn.jsdelivr.net/npm/chart.js", "https://cdn.jsdelivr.net/npm/d3@7/+esm",
+            "//esm.sh/x", "https://fonts.example/f.css"]);
+        // The pinned Three.js is inlined first, so it is no longer an internet resource.
+        let three = format!("<script src='{PIN}'></script>");
+        assert!(internet_resources(&package("a.html", three.clone().into_bytes(), 2_000_000).unwrap()).is_empty());
+        assert_eq!(internet_resources(three.as_bytes()), [PIN]);
+        assert!(internet_resources(b"<p>offline</p><script>let a = 1</script>").is_empty());
+    }
 
     const PIN: &str = "https://unpkg.com/three@0.128.0/build/three.min.js";
 

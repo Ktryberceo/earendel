@@ -26,6 +26,12 @@ use crate::host::{self, HostError};
 use crate::workspace::{Error, Result, Workspace};
 use crate::{WorkspaceError, MAX_FILE_BYTES};
 
+/// The page fault for a script, module or stylesheet taken from another host: it names the address
+/// and a way out that works for any library.
+pub const OFFLINE_NOTE_HEAD: &str = "needs ";
+pub const OFFLINE_NOTE_TAIL: &str = " from the internet, but the page must work offline: write that code into the page itself \
+(Earendel supplies only Three.js r128, as <script src=\"earendel:three/r128/three.min.js\"></script> and earendel:three/r128/OrbitControls.js)";
+
 /// Where the screenshot of the last check is written (build/ is the host's output area).
 pub const WEB_CHECK_DIR: &str = "build/web-check";
 pub const MAX_STEPS: usize = 10;
@@ -327,6 +333,8 @@ impl Workspace {
         if !(lower.ends_with(".html") || lower.ends_with(".htm")) || resolve(&format!("/{page}"), &files.keys().cloned().collect::<Vec<_>>()).is_none() {
             return Ok((base("no_page"), None));
         }
+        // What the page would fetch from the internet: blocked here as for the person offline.
+        let internet = files.get(page).map(|html| crate::offline_html::internet_resources(html)).unwrap_or_default();
         let tool = self.web_check_tool()?;
         self.root.mkdir(&format!(".earendel-tmp/{name}"))?;
         let server = Server::start(files)?;
@@ -351,7 +359,12 @@ impl Workspace {
             return Ok((failed, None));
         };
         let text = head(helper.get("text").and_then(Value::as_str).unwrap_or(""), MAX_PAGE_TEXT_CHARS);
-        let console = helper.remove("console").unwrap_or_else(|| json!([]));
+        let mut console = helper.remove("console").unwrap_or_else(|| json!([]));
+        if let Some(rows) = console.as_array_mut() {
+            for url in &internet {
+                rows.insert(0, json!({"kind": "offline", "text": format!("{OFFLINE_NOTE_HEAD}{url}{OFFLINE_NOTE_TAIL}")}));
+            }
+        }
         let errors = console.as_array().is_some_and(|c| c.iter().any(|e| e["kind"] != "alert"));
         let mut answer = Map::new();
         let (ok, reason) = outcome(&helper, errors || !log.missing.is_empty());
@@ -364,6 +377,7 @@ impl Workspace {
         answer.insert("text".into(), json!(text));
         answer.insert("console".into(), console);
         answer.insert("missing".into(), json!(log.missing));
+        answer.insert("internet".into(), json!(internet));
         answer.insert("served".into(), json!(log.served));
         let shot = std::fs::read(&shot_path).ok().filter(|png| png.starts_with(b"\x89PNG"));
         Ok((Value::Object(answer), shot))

@@ -289,3 +289,28 @@ fn a_drag_on_the_canvas_reaches_pointer_and_mouse_handlers() {
     assert!((number_in(&text, "angolo") - 200.0).abs() < 20.0, "{result}");
     assert!((number_in(&text, "zoom") - 200.0).abs() < 20.0, "{result}");
 }
+
+// Defect 2 (lavori-veloci, 2026-11-24): a page meant to work offline that takes a library from a
+// CDN. Tested with libraries Earendel does not supply (only Three.js r128 is pinned), with every
+// request outside the page blocked as always.
+#[test]
+fn a_page_that_needs_a_library_from_a_cdn_fails_offline() {
+    for page in [
+        // A classic script, used at load (Chart.js).
+        "<!doctype html><title>Grafico</title><canvas id=c></canvas><script src=\"https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js\"></script>\
+         <script>new Chart(c, {type: 'bar', data: {labels: ['a'], datasets: [{data: [1]}]}})</script>",
+        // A module import (d3), and a page that would survive the missing library without an error.
+        "<!doctype html><title>Mappa</title><p id=o>pronto</p><script type=module>import * as d3 from 'https://cdn.jsdelivr.net/npm/d3@7/+esm'; o.textContent = d3.version</script>",
+        "<!doctype html><title>Stile</title><link rel=stylesheet href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css\"><p>pronto</p>",
+        "<!doctype html><title>Muto</title><p>pronto</p><script src=\"https://unpkg.com/lodash@4.17.21/lodash.min.js\" onerror=\"void 0\"></script>",
+    ] {
+        let temp = Temp::new();
+        std::fs::write(temp.0.join("index.html"), page).unwrap();
+        let Some(mut ws) = open(&temp.0) else { return };
+        let result = ws.check_web("", &json!([]), None).unwrap();
+        assert_eq!(result["reason"], json!("page_errors"), "{page}\n{result}");
+        assert!(result["console"].to_string().contains("https://"), "the failed address is named: {result}");
+        assert!(result["console"][0]["text"].as_str().unwrap().contains("write that code into the page itself"), "{result}");
+        assert_eq!(result["internet"].as_array().unwrap().len(), 1, "{result}");
+    }
+}

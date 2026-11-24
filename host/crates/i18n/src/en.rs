@@ -291,6 +291,7 @@ pub static EN: &[(&str, &str)] = &[
     ("scrivo «{}» in «{}»", "type «{}» in «{}»"),
     ("premo {}", "press {}"),
     ("clic sulla scena", "click on the scene"),
+    ("la pagina prende {} da internet, ma deve funzionare senza rete", "the page takes {} from the internet, but it must work offline"),
     ("tengo premuto {} per {} s", "hold {} for {} s"),
     ("trascino sulla scena di {} pixel", "drag on the scene by {} pixels"),
     ("trascino «{}» di {} pixel", "drag «{}» by {} pixels"),

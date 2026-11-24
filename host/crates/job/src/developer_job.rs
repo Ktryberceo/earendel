@@ -1082,7 +1082,11 @@ impl Job {
             return Ok(json!({"ok":false,"reason":"ambiguous_static_file"}));
         }
         match get(check, "profile").as_str() {
-            Some("check_web") => return h.workspace.check_web(check["path"].clone(), json!([]), h.cancel.as_value()).await,
+            Some("check_web") => {
+                let result = h.workspace.check_web(check["path"].clone(), json!([]), h.cancel.as_value()).await?;
+                let request = self.contract_get("request");
+                return Ok(crate::static_delivery::internet_as_requested(request.as_str().unwrap_or(""), result));
+            }
             Some("check_static_file") => return crate::static_delivery::check_text(h.workspace, check["path"].as_str().unwrap_or("")),
             _ => {}
         }

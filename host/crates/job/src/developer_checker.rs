@@ -1054,6 +1054,7 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
                 return Ok(row_with(&base, vec![("why", s("ambiguous_static_file"))]));
             };
             let result = workspace.check_web(s(&path), get(given, "steps").clone(), cancel.clone()).await?;
+            let result = crate::static_delivery::internet_as_requested(request, result);
             let reason = py::str_or_empty(get(&result, "reason"));
             if !["", "step_failed", "page_errors", "load_failed", "timeout"].contains(&reason.as_str()) && !reason.starts_with("http_") {
                 return Ok(row_with(&base, vec![("why", s(&reason))]));
@@ -1389,6 +1390,9 @@ fn page_problem(reason: &str, result: &Value) -> String {
         }
     }
     if reason == "page_errors" {
+        if let Some(url) = py::list(get(result, "internet")).first() {
+            return trf!("la pagina prende {} da internet, ma deve funzionare senza rete", py::str_of(url));
+        }
         if let Some(entry) = py::list(get(result, "console")).iter().find(|e| get(e, "kind").as_str() != Some("alert")) {
             return trf!("la pagina segnala un errore: {}", text::head(&py::str_of(get(entry, "text")), 200));
         }
@@ -2346,6 +2350,28 @@ mod tests {
         assert_eq!(verdict["reason"], json!("not_exercised"), "{verdict}");
         assert!(!blocking("not_exercised"));
         assert!(reservation(&verdict).contains("nessuno"), "{}", reservation(&verdict));
+    }
+
+    // Defect 2: a page meant to work offline must not take its library from the internet, unless
+    // the request itself asks for an online one.
+    fn chart_from_cdn(_: &Value) -> Value {
+        let url = "https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js";
+        json!({"ok": false, "reason": "page_errors", "text": "Grafico\nClic: 1", "text_before": "Grafico", "frames": 60, "missing": [],
+               "internet": [url], "console": [{"kind": "offline", "text": format!("needs {url} from the internet, but the page must work offline")}],
+               "steps": [{"step": 1, "action": "click", "ok": true, "page_text": "Grafico Clic: 1"}]})
+    }
+
+    #[test]
+    fn a_page_that_takes_its_library_from_the_internet_fails_unless_the_request_asks_for_it() {
+        let mut contract = counter_contract();
+        contract["checks"] = json!([contract["checks"][0].clone()]);
+        contract["delivery_request"] = json!("Crea una singola pagina HTML con un grafico a barre e un contatore.");
+        let verdict = run_web(chart_from_cdn, &contract);
+        assert_eq!(verdict["reason"], json!("program_failed"), "{verdict}");
+        assert!(verdict["detail"].as_str().unwrap().contains("da internet"), "{verdict}");
+        contract["delivery_request"] = json!("Crea una singola pagina HTML con un grafico a barre: usa Chart.js dal CDN jsdelivr.");
+        let verdict = run_web(chart_from_cdn, &contract);
+        assert_eq!(verdict["state"], json!("observed_pass"), "{verdict}");
     }
 
     #[test]

@@ -51,3 +51,21 @@ pub(crate) fn check_text(workspace: &dyn Workspace, path: &str) -> JR<Value> {
     }
     Ok(json!({"ok":true,"bytes":text.len()}))
 }
+
+/// The request itself asks for something online: a web address, a CDN, «da internet».
+pub(crate) fn online_requested(request: &str) -> bool {
+    pyre!(r"https?://|\bcdn\b|\b(?:da|via|su|from|over|via\s+the)\s+(?:internet|web|rete)\b|\bonline\b", I).is_search(request)
+}
+
+/// A browser result whose only faults are resources taken from the internet counts as a pass when
+/// the request asks for them; otherwise (the default) an offline page must not need them.
+pub(crate) fn internet_as_requested(request: &str, mut result: Value) -> Value {
+    let faults: Vec<&Value> = result["console"].as_array().map(|c| c.iter().filter(|e| e["kind"] != "alert").collect()).unwrap_or_default();
+    let only_internet = !faults.is_empty() && faults.iter().all(|e| e["kind"] == "offline")
+        && result["missing"].as_array().is_none_or(Vec::is_empty);
+    if result["reason"] == "page_errors" && only_internet && online_requested(request) {
+        result["ok"] = json!(true);
+        result["reason"] = Value::Null;
+    }
+    result
+}
