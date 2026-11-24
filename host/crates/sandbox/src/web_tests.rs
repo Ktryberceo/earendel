@@ -42,7 +42,24 @@ fn open(root: &Path) -> Option<Workspace> {
     }
     let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).unwrap().to_string();
     let config = HostConfig { python, support_dir: Some(repo().join("scripts/developer-support")) };
+    if !frames_render(&config) {
+        eprintln!("SKIPPED: the screen is locked or asleep, WebKit renders no frame (no_frames)");
+        return None;
+    }
     Some(Workspace::new(root, &config).expect("workspace"))
+}
+
+/// Whether the host's browser can see a page run on this Mac now: once per test process, on a
+/// probe page. A locked screen renders no frame (measured 2026-11-24); every page check then
+/// reports `no_frames`, which these tests would read as failures of the code.
+fn frames_render(config: &HostConfig) -> bool {
+    static SEEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SEEN.get_or_init(|| {
+        let temp = Temp::new();
+        std::fs::write(temp.0.join("index.html"), "<!doctype html><p>probe</p>").unwrap();
+        let mut ws = Workspace::new(&temp.0, config).expect("workspace");
+        ws.check_web("", &json!([]), None).map(|r| r["reason"] != json!("no_frames")).unwrap_or(true)
+    })
 }
 
 fn fixture(root: &Path) {
