@@ -3138,9 +3138,13 @@ impl Job {
                 Err(error) => return Err(error),
             }
         }
-        let spec = self.st().tl.acceptance_spec.clone();
+        let mut spec = self.st().tl.acceptance_spec.clone();
         if spec.is_null() {
             return Ok(Vec::new());
+        }
+        // The command was written before the code: it runs the program actually delivered.
+        if spec["command"].is_array() {
+            spec["command"] = crate::developer_checker::resolve_command(&spec["command"], &crate::developer_checker::source_paths(h.workspace));
         }
         self.phase(h, "Progetto: provo il programma come lo userebbe la persona.").await?;
         let workspace = crate::jobs_bridge::AccWorkspace(h.workspace);
@@ -3988,6 +3992,9 @@ impl Job {
             .map(|item| (py::str_of(get(item, "name")), py::bytes_of(get(item, "data")).unwrap_or_default()))
             .collect();
         let mut contract = self.st().tl.acceptance_contract.clone();
+        if contract["command"].is_array() {
+            contract["command"] = checker::resolve_command(&contract["command"], &checker::source_paths(h.workspace));
+        }
         if contract["kind"] == "web" {
             contract["delivery_request"] = self.contract_get("request");
         }

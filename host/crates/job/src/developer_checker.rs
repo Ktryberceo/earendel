@@ -199,6 +199,33 @@ pub fn delivered_programs(sources: &[String]) -> Vec<String> {
     crate::developer_brief::planned_programs(&json!({"parts": parts}))
 }
 
+/// A command whose script the project does not have, written before the code existed (live build 6:
+/// `python3 <file>.py 17`, the instruction's own placeholder, and `node script.js` for a main.js),
+/// runs the program actually delivered: the only one with that suffix, else `main.<suffix>`. A
+/// script the project has, or one with no delivered match, is kept as written.
+pub fn resolve_command(command: &Value, sources: &[String]) -> Value {
+    const SCRIPTS: [&str; 5] = [".py", ".js", ".mjs", ".cjs", ".ts"];
+    let programs = delivered_programs(sources);
+    let resolved: Vec<Value> = py::list(command)
+        .iter()
+        .map(|part| {
+            let Some(text) = part.as_str() else { return (*part).clone() };
+            let Some(suffix) = SCRIPTS.iter().find(|x| text.to_lowercase().ends_with(*x)) else { return (*part).clone() };
+            if sources.iter().any(|s| s == text) {
+                return (*part).clone();
+            }
+            let same: Vec<&String> = programs.iter().filter(|p| p.to_lowercase().ends_with(suffix)).collect();
+            let main = format!("main{suffix}");
+            match same.as_slice() {
+                [only] => s(only),
+                _ if sources.contains(&main) => s(&main),
+                _ => (*part).clone(),
+            }
+        })
+        .collect();
+    Value::Array(resolved)
+}
+
 /// The contract messages asking again, with the planned programs no check ran.
 pub fn with_missing(mut messages: Value, missing: &[String]) -> Value {
     let content = format!(
@@ -2287,6 +2314,18 @@ mod tests {
     fn missing_button(_: &Value) -> Value {
         json!({"ok": false, "reason": "step_failed", "text": "Contatore\nClic: 0", "console": [],
                "steps": [{"step": 1, "action": "click", "target": "Aggiungi", "ok": false, "error": "not_found", "detail": "Azzera"}]})
+    }
+
+    #[test]
+    fn a_command_written_before_the_code_runs_the_program_delivered() {
+        let sources = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(resolve_command(&json!(["python3", "<file>.py", "17"]), &sources(&["main.py"])), json!(["python3", "main.py", "17"]));
+        assert_eq!(resolve_command(&json!(["node", "script.js", "Hello", "world"]), &sources(&["main.js", "package.json"])), json!(["node", "main.js", "Hello", "world"]));
+        assert_eq!(resolve_command(&json!(["python3", "<file>.py"]), &sources(&["primi.py"])), json!(["python3", "primi.py"]));
+        // Kept: the named script exists, or nothing delivered matches.
+        assert_eq!(resolve_command(&json!(["python3", "conta.py"]), &sources(&["conta.py", "main.py"])), json!(["python3", "conta.py"]));
+        assert_eq!(resolve_command(&json!(["python3", "x.py"]), &sources(&["a.py", "b.py"])), json!(["python3", "x.py"]));
+        assert_eq!(resolve_command(&json!(["{program}", "17"]), &sources(&["src/main.rs"])), json!(["{program}", "17"]));
     }
 
     #[test]
