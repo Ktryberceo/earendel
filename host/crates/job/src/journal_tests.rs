@@ -177,6 +177,36 @@ fn every_intent_has_one_result_and_file_hashes_match_the_project() {
 }
 
 #[test]
+fn a_journaled_app_job_and_its_checker_drive_the_bundled_web_browser() {
+    let temp = Temp::new("bundled-web");
+    let support = temp.0.join("Earendel.app/Contents/Resources/developer-support");
+    write(&support, "web_check.swift", include_str!("../../../../scripts/developer-support/web_check.swift"));
+    let root = temp.0.join("project");
+    let page = r#"<!doctype html><title>Ledger</title><button onclick="qty.textContent=Number(qty.textContent)+1">Add</button><p>Count: <span id="qty">0</span></p>"#;
+    write(&root, "index.html", page);
+    write(&root, "details.html", "<!doctype html><title>Details</title><p>Item details</p>");
+    let cancel = earendel_sandbox::exec::Event::new();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: Some(support) };
+    let ws = RustWs::open(&root, &config, None, cancel.clone()).unwrap();
+    let opened = journal::begin(&ws, json!({"model": "fixture", "request": "web", "route": "developer"})).unwrap();
+    let journaled = journal::Journaled::new(&ws, opened);
+    let result = crate::bridge::block_on(journaled.check_web(s("details.html"), json!([]), Value::Null)).unwrap();
+    assert_eq!(result["title"], "Details", "{result}");
+
+    let click = json!({"action":"click","target":"Add","text":""});
+    let contract = crate::developer_checker::validate_contract(&json!({"kind":"web","command":[],"output":"","checks":[
+        {"given":{"steps":[click]},"sees":"one item","shows":["Count: 1"]},
+        {"given":{"steps":[click,click]},"sees":"two items","shows":["Count: 2"]}
+    ]}));
+    let verdict = crate::bridge::block_on(crate::developer_checker::check(&journaled, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
+    assert_eq!(verdict["state"], "observed_pass", "{verdict}");
+
+    cancel.set();
+    let stopped = crate::bridge::block_on(journaled.check_web(s("index.html"), json!([]), json!(true))).unwrap();
+    assert_eq!(stopped["reason"], "cancelled", "{stopped}");
+}
+
+#[test]
 fn commands_record_cwd_exit_code_and_a_stream_with_the_same_exit() {
     let t = Temp::new("commands");
     write(&t.0, "main.py", "import sys\nprint('ciao')\nsys.exit(3)\n");
