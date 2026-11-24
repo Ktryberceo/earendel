@@ -3093,3 +3093,16 @@ restored from git at once. Assert a slice is non-empty (or `count == 1`) before 
 ## 2026-11-24 — Measure delivery through the final review
 
 For Inkling 2 Mini Q8, the first single-page run reached `finish` in 36 min 27 s. Review was still running 47 minutes after the request. Record the time to first file, to `finish`, and to a terminal review separately. The observed 47 minutes is a lower bound on delivery time. Source: `output/inkling-2-mini/turbina-volo.md`, worktree suspicious-almeida-074e67, attempt 1.
+
+## 2026-11-24 — The developer job cannot work on a large existing repository
+
+- `Workspace` admits at most 128 files and 1 MB of source (`host/crates/sandbox/src/workspace.rs`,
+  `MAX_FILES`, `MAX_SOURCE_BYTES`); `run_command` starts only python3/python/node/rustc/ffmpeg/ffprobe.
+  ACP's staging copy stops at 2000 files without saying so (`external/acp.rs` `snapshot`). A SWE-bench
+  repository (thousands of files, needs git and pip) is therefore out of reach, whatever the model.
+  Public coding leaderboards (SWE-bench, Terminal-Bench) assume exactly that kind of work, so this limit,
+  not model quality, decides which board Earendel can enter. Evidence: `docs/leaderboards.md` §2.
+- A test command that fails with empty output is a failure. Aider's benchmark harness reads `''` as a pass
+  (`run_unit_tests` returns the empty text, the caller checks `if errors:`). Our adapter records an exit
+  status instead (`tests/test_leaderboard_aider_polyglot.py`).
+

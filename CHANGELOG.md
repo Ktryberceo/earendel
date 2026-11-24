@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Bench: Aider polyglot through Earendel's own job
+- `bench/leaderboards/aider_polyglot.py` runs aider's polyglot exercises through `earendel-job-runner`
+  (offline, hidden tests, aider's request text and two tries) and writes aider's result files and
+  leaderboard row, plus Earendel's accepted-only rate and false accepts. A dry run with a fake runner
+  is in `scripts/check.sh`. Research and run plan: `docs/leaderboards.md`.
+
 ### final29 · 0.3.1-rc1
 - The macOS candidate brings the chat approval cards, provider settings and model picker together with the final28r fixes, the updated llama.cpp engine and model memory modes in one build.
 
