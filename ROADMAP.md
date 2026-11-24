@@ -107,8 +107,9 @@ up to 1a3f6387. In it:
 
 Real-app results: `output/collaudo-app/`. **`scripts/check.sh` on ab858c53 (2026-11-25 00:24–00:41, no model or
 app running): green.** Python 1,942 + 33 tests; 21 Node suites; Rust SDK; Rust host 1,818 tests, none retried
-(log `output/lavori-veloci-live/check-ab858c53.log` in the main checkout). Build 19 (same code, with de11b151):
-`output/dist-lavori-veloci-19`. **First open item:** the end-of-job rule governs refusals at
+(log `output/lavori-veloci-live/check-ab858c53.log` in the main checkout). Build 19 (same code, with de11b151): `output/dist-lavori-veloci-19`. Build 20
+(7a9e821d, no «verificato» without an expected value): `output/dist-lavori-veloci-20`; its full check.sh waits until
+collaudo-app has finished testing it. **First open item:** the end-of-job rule governs refusals at
 `finish` only; in m2 (journal `progetto-2f36b6f3fa08/.../20261124T215853293Z-c08942cd.jsonl`) the model never
 called `finish` and lost 25 min to six timeouts of its **own** `run_check node_test` (seq 62, 80, 85, 147, 156,
 182), rewriting correct code. `--test-force-exit` (8ab71aae) removes the Node cause; still to do, generically: a
@@ -130,6 +131,13 @@ argument (`cargo run -- test_string`), so «ciao» ran as «test_string ciao» a
   never cause rework. The same job delivered only main.rs, with no Cargo.toml, so the «cargo test» the request
   asked for cannot run (the tests pass with rustc --test). A tool the request names (cargo test, pytest) should
   be required of the delivery.
+
+- **Expected values dropped as not stated.** Since 7a9e821d (build 20) a delivery is verified only if a check
+  compares a concrete expected value. The contract model's `shows` are dropped when the request does not state
+  them (`shows_not_stated`: three in m1 CSV, `progetto-10ce4e3e55b4`), so many correct jobs will end «non
+  verificato: nessun valore atteso». This is the next generic job: once the program or page exists, check those
+  values against the request (compute them on the example data, or accept them when the request's own words
+  imply them).
 
 Other open items: `check.sh` on the final commit at 00:40 (not run while the
 tester measures); merge into main is the coordinator's and Giuseppe's call.
