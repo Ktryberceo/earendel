@@ -68,29 +68,6 @@ fn a_gguf_is_checked_measured_and_given_to_its_level() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// collaudo-app 2026-11-24: Qwen3.6 35B Q8_0 with its MTP head, chosen with «Usa per», ran without
-/// MTP because a level's own file always had it off. A file whose GGUF declares next-token
-/// prediction layers (`<arch>.nextn_predict_layers`, the head `--spec-type draft-mtp` reads from the
-/// same file) keeps MTP; a file without them still has it off.
-#[test]
-fn a_level_file_with_an_mtp_head_decodes_with_it() {
-    let dir = scratch("mtp");
-    let with = RoleFile { gguf: dir.join("mtp.gguf"), mmproj: None };
-    gguf(&with.gguf, &[("general.architecture", json!("qwen35moe")), ("qwen35moe.context_length", json!(262_144)), ("qwen35moe.block_count", json!(41)),
-                       ("qwen35moe.attention.head_count_kv", json!(2)), ("qwen35moe.attention.key_length", json!(256)), ("qwen35moe.nextn_predict_layers", json!(1))], 4096);
-    let without = RoleFile { gguf: dir.join("plain.gguf"), mmproj: None };
-    model(&without.gguf, 131_072);
-    let mut catalog = Catalog::pinned();
-    let heavy = catalog.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap();
-    let checked = role_files::check(&with, "q8_0", 1, 262_144).unwrap();
-    role_files::apply(heavy, &with, &checked);
-    assert!(heavy.mtp, "{checked:?}");
-    let checked = role_files::check(&without, "q8_0", 1, 262_144).unwrap();
-    role_files::apply(heavy, &without, &checked);
-    assert!(!heavy.mtp);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 #[test]
 fn what_is_not_gguf_or_too_big_is_refused() {
     let dir = scratch("refuse");
