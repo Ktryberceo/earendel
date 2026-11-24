@@ -90,6 +90,10 @@ pub struct FacadeConfig {
     /// macOS's own estimate of what is available ([`crate::memory::macos_available_gb`]): an explicit
     /// entry (a preload, a chat that names Medium) counts it too while swap is steady; `None` never looks.
     pub macos_available: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
+    /// GB macOS can give back without swap: free, file-backed and purgeable pages
+    /// ([`crate::memory::reclaimable_gb`]). Heavy's slots fit in it too: inactive app memory and
+    /// another project's wired VM are not free (collaudo-app build 8, 2026-11-24).
+    pub reclaimable_memory: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
     /// Swap (used, total) in GB ([`crate::memory::swap_gb`]) for «Questo Mac»; `None` never looks.
     pub swap: Option<Arc<dyn Fn() -> Option<(f64, f64)> + Send + Sync>>,
     /// Called before a load whose slots change (router id, slots): the preset is rewritten and the
@@ -170,6 +174,7 @@ impl FacadeConfig {
             offers_base: crate::offer_downloads::HUGGING_FACE.to_string(),
             available_memory: None,
             macos_available: None,
+            reclaimable_memory: None,
             swap: None,
             on_slots: None,
             on_placement: None,
@@ -588,6 +593,11 @@ fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)], settled:
     // The same figure as every other decision: the loaded models' weights are not free.
     let read_now = available_now(inner)?;
     let read_now = settled.and_then(|r| r.strict_gb).map_or(read_now, |s| read_now.min(s));
+    // What macOS can give back without swap, beside the loaded models' weights: the slots fit in it too.
+    let read_now = match inner.cfg.reclaimable_memory.as_ref().and_then(|read| read()) {
+        Some(r) => read_now.min(crate::memory::beside_loaded_weights(r, loaded_weights_gb(inner))),
+        None => read_now,
+    };
     let growth = settled.map_or_else(|| swap_growth(inner), |r| r.swap_growth_gb);
     // The fixed budget is a ceiling too: what it leaves beside the models already loaded.
     let loaded_now: f64 = models.iter().filter(|(m, s)| m != id && in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
@@ -1015,6 +1025,12 @@ fn job_open(inner: &Inner) {
     };
     if inner.light_held.load(Ordering::SeqCst) {
         eprintln!("[earendel-engine] job opened ({open} open): Light already kept out");
+        return;
+    }
+    // One model in memory: Light is never beside Heavy, so its leaving frees nothing; reloading Heavy
+    // for «the room Light left» cost a full load per job (collaudo-app build 8, 40 GB Q8 + MTP).
+    if inner.cfg.one_model {
+        eprintln!("[earendel-engine] job opened ({open} open): one model in memory, nothing to make room for");
         return;
     }
     let cat = catalog_now(inner);

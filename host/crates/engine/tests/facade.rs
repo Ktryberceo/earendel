@@ -848,6 +848,29 @@ fn heavy_keeps_two_slots_when_the_mac_has_room() {
     assert!((ps["models"][0]["size"].as_f64().unwrap() / 1e9 - 28.96).abs() < 0.01);
 }
 
+/// collaudo-app build 8 (2026-11-24): macOS's reading counted inactive app memory (it must be
+/// swapped out to be had) and Docker's wired VM was not ours: Heavy loaded with more slots than
+/// fit, and the Mac swapped in 33.7k pages every 8 s while it answered. Slots are sized against what
+/// can be taken back without swap too (free, file-backed and purgeable pages).
+#[test]
+fn heavy_takes_only_the_slots_that_fit_in_what_macos_can_free_without_swap() {
+    let set: Arc<Mutex<Vec<(String, u32)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        // 50 GB «available», 30 GB without swap: two slots (28.96 GB) and the 5 GB margin do not fit.
+        c.available_memory = Some(Arc::new(|| Some(50.0)));
+        c.reclaimable_memory = Some(Arc::new(|| Some(30.0)));
+        c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
+    });
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)]);
+}
+
 #[test]
 fn heavy_goes_back_to_two_slots_at_its_next_load_once_memory_is_free() {
     let free = Arc::new(Mutex::new(10.0));
@@ -2459,4 +2482,24 @@ fn with_one_model_a_stand_in_level_does_not_keep_its_slots() {
     let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
     assert_eq!(status, 200);
     assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], json!(1), "{}", slots_reply(w.port));
+}
+
+/// collaudo-app build 8 (2026-11-24): in «one» every job opened unloaded Heavy (40 GB, Q8 + MTP) «to
+/// load again with the room Light left», although no Light was there to leave room: one full
+/// reload per job. In «one» a job opening leaves Heavy as it is.
+#[test]
+fn with_one_model_a_job_opening_does_not_reload_heavy() {
+    let strict = Arc::new(Mutex::new(34.6));
+    let macos = Arc::new(Mutex::new(42.9));
+    let w = world_one(strict.clone(), macos.clone());
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    // Fewer slots than Heavy may take: before, the job's opening reloaded it for more.
+    assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], json!(2), "{}", slots_reply(w.port));
+    let unloads = || w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    request(w.port, "POST", "/earendel/job/open", None);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(unloads(), 0);
+    request(w.port, "POST", "/earendel/job/close", None);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(unloads(), 0);
 }

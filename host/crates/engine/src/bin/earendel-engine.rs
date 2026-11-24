@@ -280,6 +280,7 @@ fn serve() -> i32 {
     }));
     cfg.available_memory = Some(Arc::new(earendel_engine::memory::available_gb));
     cfg.macos_available = Some(Arc::new(earendel_engine::memory::macos_available_gb));
+    cfg.reclaimable_memory = Some(Arc::new(earendel_engine::memory::reclaimable_gb));
     cfg.pressure = Some(Arc::new(earendel_engine::memory::pressure_level));
     cfg.swap = Some(Arc::new(earendel_engine::memory::swap_gb));
     let (sn, sr) = (slots_now.clone(), refresh.clone());

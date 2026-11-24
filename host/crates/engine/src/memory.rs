@@ -163,6 +163,11 @@ pub fn macos_available_gb() -> Option<f64> {
 }
 
 /// [`available_gb_with`] now; `None` when nothing can be read.
+/// GB this Mac can give back now without swap ([`reclaimable_gb_in`] of `vm_stat`).
+pub fn reclaimable_gb() -> Option<f64> {
+    output("/usr/bin/vm_stat", &[]).as_deref().and_then(reclaimable_gb_in)
+}
+
 pub fn available_gb() -> Option<f64> {
     let memory = memory_bytes().unwrap_or(0);
     available_gb_with(output("/usr/sbin/sysctl", &["-n", "kern.memorystatus_level"]).as_deref(), memory, output("/usr/bin/vm_stat", &[]).as_deref(), swap_gb())
