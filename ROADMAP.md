@@ -116,6 +116,12 @@ treatment. Then, from collaudo-app on build 15 (not fixed tonight):
 - **How the host runs a multi-file project.** The checker ran it with «ModuleNotFoundError: No module named 'task_manager'» and asked for rework (`progetto-c95b330d55dd`, journal `…225527484Z-662def73`). The project should run from its own root with that root on PYTHONPATH (likewise Node module resolution). An import failure caused by how the host runs it must count as the host's fault.
 - **The request's literal terms go unchecked.** The request asked for «elenca» and the model wrote «elenco»; it asked for pytest and got unittest. The review never completed within its budget tonight. Options: a short review limited to the request's literal terms, or a required-terms check generated from the request. Measure how often the review completes.
 - **A check for a file nobody asked for.** The same job got `check_static_file output.json` (missing_static_file) though the request names no output.json: the static-file check must only look for files the request names.
+- **Quotes from the request's prose reach the program.** A complex Rust job (`progetto-307d30aff199`, journal
+  `…230355975Z-2582a3bf`) had the example written as “2*(3+4)”, and acceptance ran `build/app "\"2*(3+4)\""` with the
+  quotes inside the argument. The program rightly refused «carattere non atteso: '"'» and the host asked for rework
+  (23:08:11), then `input_ignored` (23:10:23), probably from the same cause. The quotes that wrap an example in the
+  prose (" " “ ” « » ' ` ‘ ’) must be stripped before passing the argument. An argument the host built wrong must
+  never cause rework.
 
 Other open items: `check.sh` on the final commit at 00:40 (not run while the
 tester measures); merge into main is the coordinator's and Giuseppe's call.
