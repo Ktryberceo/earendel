@@ -4,9 +4,11 @@ Research of 2026-11-24 (pages read that day, listed under each row). Question: o
 leaderboard can Earendel (the product: the developer job, its checks and a local model on the M2
 Max) appear soonest with a credible score?
 
-Short answer: none will accept a community entry from us tomorrow. The one that fits what
-Earendel's job can do today is **Aider polyglot**. The adapter for it is in this branch
-(`bench/leaderboards/aider_polyglot.py`). **Terminal-Bench 2.0** is the board where local-model
+Short answer: no board is merging community entries like ours today. Every open route ends
+in a PR backlog or a closed process. The benchmark that fits what Earendel's job can do today is
+**Aider polyglot**. There we can publish a row ourselves, in the board's exact format and with full
+evidence, and offer it as a PR. That is a self-published, reproducible score, not a place in the
+ranking. The adapter is in this branch (`bench/leaderboards/aider_polyglot.py`). **Terminal-Bench 2.0** is the board where local-model
 harnesses like ours are ranked. To enter it, Earendel would need a Linux-container backend, and
 the board would need to reopen submissions.
 
@@ -18,9 +20,9 @@ the board would need to reopen submissions.
 | **Terminal-Bench 2.1** (2.0 with 26–28 tasks fixed) | Same | 18 rows, frontier only (GLM-5.1 58.6 % is the only open one) | **Maintainers only**: "Community submissions are currently closed" | Same, `-k 5`, Harbor Hub upload |
 | **Terminal-Bench 4.1** (current) | Same, harder; some tasks need GPUs | 54 rows. Open-weight families via Claude Code or mini-SWE-agent: Kimi K3.1 Pro 59.7 %, GLM-5.3-Flash 37.0 %, Inkling Small 2 13.0 %, Inkling 0.0 % | Run by the maintainers (Modal); no community process published | Flat 8 h agent timeout per task; GPU sandboxes; `-k 5` |
 | **SWE-bench Verified** (500) / bash-only view | Fix a real GitHub issue in a Python repository; graded by the repository's hidden tests in Docker | Bash-only (mini-SWE-agent, team-run): Devstral Small 2512 56.4 %, Qwen3-Coder 480B 55.4 %, gpt-oss-120b 26.0 %, Qwen2.5-Coder 32B 9.0 % | **Restricted since 2025-11-18**: an arXiv paper or tech report, plus an author from an academic institution or established research lab. Bash-only rows are run by the SWE-bench team | 500 x86 Docker images, or sb-cli in the cloud (an account, "results within 20 minutes") |
-| **SWE-bench Lite** (300) | Same, a cheaper subset | Qwen3-Coder-30B-A3B (EntroPO + R2E) 49.7 %, SWE-Fixer Qwen2.5 7B+72B 24.7 % | Open on paper (PR to SWE-bench/experiments with logs and reasoning traces). In practice **no Lite PR merged since 2025-09-11**, with 61 PRs open | 300 instances, Docker or sb-cli |
+| **SWE-bench Lite** (300) | Same, a cheaper subset | Qwen3-Coder-30B-A3B (EntroPO + R2E) 49.7 %, SWE-Fixer Qwen2.5 7B+72B 24.7 % | Open on paper (PR to SWE-bench/experiments with logs and reasoning traces). In practice **no Lite PR merged since 2025-09-11**, although Lite PRs keep arriving in 2026 (61 PRs open in the repository, all boards) | 300 instances, Docker or sb-cli |
 | **SWE-bench Multimodal** (480) | JavaScript issues with images | — | "Anybody is still welcome"; sb-cli only | Needs image input, which Earendel's job does not take |
-| **Aider polyglot** (225) | Exercism exercises in C++, Go, Java, JavaScript, Python, Rust; hidden unit tests; 2 tries, the second with the test output | 69 rows, all run with `aider --model …`. Small open models: Qwen3 32B **40.0 %**, QwQ-32B 20.9 %, Qwen2.5-Coder-32B 16.4 %, gemma-3-27b 4.9 %; gpt-oss-120b 41.8 %. Top: gpt-5 (high) 88.0 % | PR editing `aider/website/_data/polyglot_leaderboard.yml`. No review rules stated. **Last row 2025-10-03**, page "last updated November 20, 2025" | 225 exercises; the harness runs in Docker; aider reports `seconds_per_case` |
+| **Aider polyglot** (225) | Exercism exercises in C++, Go, Java, JavaScript, Python, Rust; hidden unit tests; 2 tries, the second with the test output | 69 rows, all run with `aider --model …`. Small open models: Qwen3 32B **40.0 %**, QwQ-32B 20.9 %, Qwen2.5-Coder-32B 16.4 %, gemma-3-27b 4.9 %; gpt-oss-120b 41.8 %. Top: gpt-5 (high) 88.0 % | PR editing `aider/website/_data/polyglot_leaderboard.yml`. No review rules stated. **Last row 2025-10-03**; last outside leaderboard PR merged #4552 (2025). **16 leaderboard PRs open, unmerged**, including other harnesses (Squad = Copilot CLI + Opus 4.8, Kernax + GLM-5.3-Flash) | 225 exercises; the harness runs in Docker; aider reports `seconds_per_case` |
 | **LiveCodeBench** | Competition problems; the model writes one solution | Models only | PR of generations, code generation scenario only | vLLM, n = 10. Measures the model, not a harness |
 | **ProgramBench** (200) | Rebuild a program from its binary and docs | Best: Opus 5.5 18.5 % | "A public submission portal is coming soon" | Very long horizons; no local entry plausible |
 
@@ -45,11 +47,11 @@ Sources:
 [polyglot post](https://aider.chat/2024/12/21/polyglot.html),
 [benchmark README](https://github.com/Aider-AI/aider/blob/main/benchmark/README.md),
 [benchmark.py](https://github.com/Aider-AI/aider/blob/main/benchmark/benchmark.py),
-[polyglot_leaderboard.yml](https://github.com/Aider-AI/aider/blob/main/aider/website/_data/polyglot_leaderboard.yml);
+[polyglot_leaderboard.yml](https://github.com/Aider-AI/aider/blob/main/aider/website/_data/polyglot_leaderboard.yml),
+[aider leaderboard PRs](https://github.com/Aider-AI/aider/pulls?q=is%3Apr+leaderboard+sort%3Acreated-desc);
 [LiveCodeBench](https://github.com/LiveCodeBench/LiveCodeBench);
 [ProgramBench](https://programbench.com/).
-Not verified: per-task timeouts of TB 2.0, whether the TB 2.0 "new process" ever opened, and
-whether aider still merges leaderboard PRs.
+Not verified: per-task timeouts of TB 2.0, and whether the TB 2.0 "new process" ever opened.
 
 ## 2. What Earendel's job can take (read in the code, 2026-11-24)
 
@@ -75,13 +77,15 @@ row already exists: little-coder + Qwen3.6-35B-A3B, 24.6 % on TB 2.0.
 ## 3. The choice
 
 **First: Aider polyglot.** Each exercise is a small folder: stub files, instructions, hidden tests.
-That is the shape of an Earendel project, so the job runs unchanged. The harness is public and
+That is the shape of an Earendel project. Not verified yet: that the job admits a project that
+already holds a stub. The pilot checks this first. The harness is public and
 reproducible. The grading is aider's own (`pytest`, `cargo test`, `npm test`), run outside the job.
 The row format is a public YAML file. Caveats, stated plainly:
 
-- Every row on the board is aider driving a model. An Earendel row would be the first other
-  harness, so it may not be merged, and the board has not had a new row since 2025-10-03. We
-  publish the row and its full evidence ourselves either way, and offer the PR.
+- Every row on the board is aider driving a model. PRs from other harnesses are open and
+  unmerged, and no leaderboard PR has been merged since 2025. So the realistic result is a row we
+  publish ourselves (research page, full evidence) in aider's format, with the PR offered, not a
+  rank on aider.chat.
 - Earendel's job supports Python, JavaScript (Node) and Rust: 34 + 49 + 30 = **113 of 225**. The
   other 112 (C++ 26, Go 39, Java 47) are graded on their untouched stubs and fail. This is the
   product's real score, and it caps the row at **50.2 %**.
@@ -129,6 +133,11 @@ in `scripts/check.sh`, no model, no GPU.
   aider's commands and its 3-minute limit. Test files the job wrote for itself are not graded.
 - **Job**: `earendel-job-runner`, with the spec `tests/rust_port/bench/run_rust.py` uses (tool
   loop, brief, acceptance, shell; no delegate; no web).
+- **Graded**: whatever the job left in the project, accepted or not, as a person would find it.
+  The headline is aider's `pass_rate_2`. Earendel's acceptance is reported beside it, never used to
+  filter.
+- **Errors**: a runner or engine failure stops the run and scores nothing (exit 3). The exercise
+  gets no result file, so continuing in the same dated folder retries it.
 - **Output**: aider's layout and `.aider.results.json` with the fields aider's `summarize_results`
   reads, plus an `earendel` object (accepted, reason, minutes and files per try). Evidence per try:
   `spec.json`, `runner.jsonl`, `transcript.json`, `result.json`, `tests.txt`. `stats` prints the
@@ -145,19 +154,23 @@ one inference job at a time. Graders run in aider's benchmark container (`docker
 Not verified yet: that aider's image builds on arm64 (it starts from a multi-arch Python image), its
 size, and the free disk before the build.
 
-**Time.** Measured job-loop minutes for Qwen3.6 35B on Arc Bench, 2026-10-25 to 27: median about
-28, range 9–60 (`bench/results.jsonl`, `docs/rust-migration/bench/rust-results.jsonl`). Polyglot
-exercises are smaller, so estimate 10–20 minutes per try and about 1.3 tries per exercise.
+**Time.** Measured job-loop minutes for Qwen3.6 35B coding Q4 on Arc Bench, 2026-10-25 to 27:
+median about 28, range 9–60, with the job limit at 60 (`bench/results.jsonl`,
+`docs/rust-migration/bench/rust-results.jsonl`). Polyglot exercises are smaller, but no Earendel
+minute on them has been measured. Plan with the measured median: about 28 minutes per try and 1.3
+tries, so **about 36 minutes per exercise**. Inkling 2 Mini Q8 generated about 4× slower than
+Qwen3.6 35B Q8 at 256K (median 897 s vs 224 s per one-shot task), so it would take longer.
 
 | Run | Exercises | GPU hours on the M2 Max |
 |---|---|---|
-| Pilot | 10, seeded draw among supported (`--sample 10 --seed 20261124`) | **≈ 2.5–3** |
-| Full, one Heavy model | 113 attempted + 112 graded on stubs | ≈ 25–50 |
-| Full, three Heavy candidates | 3 × 113 | ≈ 75–150 |
+| Pilot, Qwen3.6 35B Q8 + MTP (the fastest candidate) | seeded draw (`--sample 10 --seed 20261124`) under `--budget-hours 3 --reserve-minutes 60`: no new exercise after 2 h, so about 4–6 done | **≤ 3** |
+| Full, Qwen3.6 35B Q8 + MTP | 113 attempted + 112 graded on stubs | ≈ 68 (113 × 36 min), range 35–110 |
+| Full, Inkling 2 Mini Q8 | same | several times longer: measure in the pilot first |
 
-The pilot gives a first score and checks the whole path: the runner on an existing stub project,
-the grader container, and real minutes per try. With 10 exercises the 95 % interval is about
-± 30 points. It is a smoke test of the path, not a score to publish. The full run uses the Heavy
+The pilot checks the whole path: the runner on a stub project, the grader container, and real
+minutes per try. It also gives a first, very rough score. With 4–6 exercises the 95 % interval is
+wider than ± 40 points. It is a smoke test, not a number to publish. The full-run estimate is
+replaced by the pilot's measured minutes. The full run uses the Heavy
 model the coordinator recommends (candidates: Inkling 2 Mini Q8, Qwen3.6 35B Q8 + MTP, Gemma 4 26B
 Q8; no default was chosen on 2026-11-24). Each run's summary is recorded in `bench/results.jsonl`.
 
@@ -169,7 +182,8 @@ git clone https://github.com/Aider-AI/aider output/leaderboards/aider
 /opt/homebrew/bin/python3 -B bench/leaderboards/aider_polyglot.py run \
   --exercises-dir output/leaderboards/polyglot-benchmark --aider-dir output/leaderboards/aider \
   --out output/leaderboards/runs/earendel-pilot --model <Heavy tag> \
-  --display-model "Earendel (<model, quant>)" --sample 10 --test-prefix 'docker exec -w {dir} aider-bench'
+  --display-model "Earendel (Qwen3.6 35B-A3B Q8_0 + MTP)" --sample 10 --budget-hours 3 \
+  --test-prefix 'docker exec -w {dir} aider-bench'
 /opt/homebrew/bin/python3 -B bench/leaderboards/aider_polyglot.py stats output/leaderboards/runs/<dated dir>
 ```
 

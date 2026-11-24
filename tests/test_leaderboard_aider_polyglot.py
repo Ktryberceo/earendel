@@ -122,6 +122,7 @@ class AiderPolyglotDryRun(unittest.TestCase):
     def test_second_try_is_aiders_correction_with_the_test_output(self):
         self.assertEqual(len(self.calls), 2, 'unsupported cpp must not reach the job')
         second = self.calls[1]['spec']['request']
+        self.assertTrue(second.startswith('Return a greeting'), 'the correction keeps the exercise')
         self.assertIn('AssertionError', second)
         self.assertIn('SENTINEL-FAILURES fix greet.py', second)
         self.assertEqual(self.py['tests_outcomes'], [False, True])
@@ -163,6 +164,31 @@ class AiderPolyglotDryRun(unittest.TestCase):
         first = ap.exercise_dirs(exercises, sample=5, seed=7)
         self.assertEqual([d.name for d in first], ['greet'])
         self.assertEqual(first, ap.exercise_dirs(exercises, sample=5, seed=7))
+
+    def run_again(self, runner, *extra):
+        exercises = Path(self.tmp.name) / 'polyglot-benchmark'
+        out = Path(self.tmp.name) / 'more' / f'2026-01-01-00-00-00--{len(list((Path(self.tmp.name) / "more").glob("*"))) if (Path(self.tmp.name) / "more").exists() else 0}'
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            code = ap.main(['run', '--exercises-dir', str(exercises), '--aider-dir', str(Path(self.tmp.name) / 'aider'),
+                            '--out', str(out), '--model', 'm', '--display-model', 'd', '--runner', runner,
+                            '--test-commands', json.dumps({'.py': [sys.executable, '-c', 'import sys; sys.exit(1)'],
+                                                           '.cpp': [sys.executable, '-c', 'import sys; sys.exit(1)']}),
+                            '--commit-hash', 'x', '--languages', 'python', *extra])
+        return code, out, printed.getvalue()
+
+    def test_a_harness_error_stops_the_run_and_scores_nothing(self):
+        code, out, printed = self.run_again(f'{sys.executable} -c "print(1)"')
+        self.assertEqual(code, 3)
+        greet = out / 'python/exercises/practice/greet'
+        self.assertFalse((greet / '.aider.results.json').exists())
+        self.assertTrue((greet / '.earendel/try-1/harness-error.json').exists())
+        self.assertIn('harness error', printed)
+
+    def test_the_budget_stops_new_exercises(self):
+        code, out, printed = self.run_again(f'{sys.executable} {FAKE}', '--budget-hours', '1', '--reserve-minutes', '120')
+        self.assertEqual(code, 0)
+        self.assertIn('budget:', printed)
+        self.assertFalse((out / 'python/exercises/practice/greet/.aider.results.json').exists())
 
     def test_a_runner_without_a_result_is_a_harness_error_not_a_pass(self):
         with tempfile.TemporaryDirectory() as tmp:

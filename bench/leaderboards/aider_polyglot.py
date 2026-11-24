@@ -4,7 +4,7 @@
     python3 -B bench/leaderboards/aider_polyglot.py run --exercises-dir <polyglot-benchmark> \
         --aider-dir <aider checkout> --out <run dir> --model <engine tag> --display-model "<name>" \
         [--languages python,javascript,rust] [--keywords k1,k2] [--num-tests N] [--tries 2] \
-        [--sample N --seed S] \
+        [--sample N --seed S] [--budget-hours H --reserve-minutes M] \
         [--runner host/target/release/earendel-job-runner] [--test-prefix "docker exec -w {dir} aider-bench"]
     python3 -B bench/leaderboards/aider_polyglot.py stats <run dir>
 
@@ -13,8 +13,11 @@ What it measures: the product, not the model alone. Each exercise is one request
 execution, checks, review), offline (the runner gets no web tools). The request is exactly aider's
 benchmark request: the exercise's .docs text plus aider's own `instructions_addendum`, read from the
 aider checkout's `benchmark/prompts.py` so the framing never drifts. After a failed first try, the
-second request is aider's: the test output plus `test_failures`, sent as a correction on the same
-project, as a person pasting the errors would.
+second request is the first one followed by aider's correction (the test output plus `test_failures`),
+on the same project: aider's model still has the instructions in its chat, and each job here starts
+fresh. A runner or engine failure stops the run and scores nothing (exit 3); a continued run (same
+dated --out folder) retries that exercise. Graded: whatever the job left in the project, accepted or
+not, as a person would find it; the `earendel` extras separate what Earendel accepted.
 
 What the job sees (rule: hidden checks stay hidden): the exercise folder without .meta/ (it holds
 the reference solution), .docs/ (already in the request), the test files and the example files listed
@@ -70,6 +73,11 @@ ROW_FIELDS = ['dirname', 'test_cases', 'model', 'edit_format', 'commit_hash', 'p
               'command', 'date', 'versions', 'seconds_per_case', 'total_cost']
 EDIT_FORMAT = 'earendel-job'
 PY = '\x00py'
+
+
+class HarnessAbort(Exception):
+    """The runner or engine failed: the run stops, nothing is scored (bench/README.md: `error`, never the
+    model's failure). The exercise gets no .aider.results.json, so a continued run retries it."""
 
 
 # Exercises --------------------------------------------------------------------------------
@@ -162,6 +170,8 @@ def collect(work, testdir, exercise):
         if original.exists() and original.read_bytes() == path.read_bytes():
             continue
         if OWN_TEST.search(rel) and not original.exists():
+            continue
+        if Path(rel).name in NEVER_EDITED and original.exists():   # aider never lets these change
             continue
         (testdir / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, testdir / rel)
@@ -298,7 +308,8 @@ def run_exercise(exercise, testdir, args, prompts):
     for rel in files:   # aider restores the stub before a run
         if (exercise / rel).exists():
             shutil.copy(exercise / rel, testdir / rel)
-    request = instructions(exercise) + addendum.format(file_list=file_list)
+    first_request = instructions(exercise) + addendum.format(file_list=file_list)
+    request = first_request
     work = Path(args.out) / '.work' / testdir.parts[-4] / testdir.name
     stage_workspace(exercise, work)
     outcomes, tries_meta, duration, timeouts, syntax, indentation = [], [], 0.0, 0, 0, 0
@@ -308,6 +319,9 @@ def run_exercise(exercise, testdir, args, prompts):
         if runtime:
             job = run_job(args.runner, job_spec(request, runtime, args.model, work,
                                                 evidence / 'trace.jsonl' if args.trace else None), evidence)
+            if job['event'] != 'result':
+                (evidence / 'harness-error.json').write_text(json.dumps(job, indent=1))
+                raise HarnessAbort(f'{testdir.parts[-4]}/{testdir.name} try {attempt}: {job["event"]}: {job["reason"]}')
             duration += job['minutes'] * 60
             for key in tokens:
                 tokens[key] += int(((job.get('usage') or {}).get(f'{key}_tokens')) or 0)
@@ -332,7 +346,9 @@ def run_exercise(exercise, testdir, args, prompts):
         lines = errors.splitlines()
         syntax += sum(1 for line in lines if line.startswith('SyntaxError'))
         indentation += sum(1 for line in lines if line.startswith('IndentationError'))
-        request = errors + failures.format(file_list=file_list)
+        # aider's model still has the instructions in its chat; each job here is a fresh process, so
+        # the correction carries them too, as a person correcting a delivery would restate the task.
+        request = first_request + '\n\n' + errors + failures.format(file_list=file_list)
     results = {
         'testdir': str(testdir), 'testcase': testdir.name, 'model': args.display_model, 'edit_format': EDIT_FORMAT,
         'tests_outcomes': outcomes, 'cost': 0.0, 'duration': round(duration, 1), 'test_timeouts': timeouts,
@@ -366,9 +382,19 @@ def command_run(args):
         args.test_commands = json.loads(args.test_commands)
     todo = exercise_dirs(original, args.languages, args.keywords, args.num_tests, args.sample, args.seed)
     print(f'{len(todo)} exercises -> {out}', flush=True)
+    started = time.monotonic()
     for exercise in todo:
         testdir = out / exercise.relative_to(original)
-        results = run_exercise(exercise, testdir, args, prompts)
+        elapsed_h = (time.monotonic() - started) / 3600
+        if args.budget_hours and elapsed_h > args.budget_hours - args.reserve_minutes / 60 \
+                and not (testdir / '.aider.results.json').exists():
+            print(f'budget: {elapsed_h:.2f} h used of {args.budget_hours} h; no new exercise started', flush=True)
+            break
+        try:
+            results = run_exercise(exercise, testdir, args, prompts)
+        except HarnessAbort as error:
+            print(f'harness error, run stopped (nothing scored for this exercise): {error}', flush=True)
+            return 3
         print(f'{exercise.relative_to(original)}: {results["tests_outcomes"]}', flush=True)
     print('\n'.join(format_row(summarize(out))))
     return 0
@@ -481,6 +507,8 @@ def main(argv=None):
     run.add_argument('--tries', type=int, default=2)
     run.add_argument('--sample', type=int, default=0, help='seeded draw of N supported exercises (pilot)')
     run.add_argument('--seed', type=int, default=20261124)
+    run.add_argument('--budget-hours', type=float, default=0, help='start no new exercise after budget - reserve')
+    run.add_argument('--reserve-minutes', type=float, default=60, help='room for the last exercise (job limit 60 min)')
     run.add_argument('--no-unit-tests', action='store_true')
     run.add_argument('--test-prefix', help='prefix for the graders, {dir} = exercise folder (aider\'s container)')
     run.add_argument('--test-commands', help='JSON {".py": [...]} overriding aider\'s TEST_COMMANDS (dry runs only)')
