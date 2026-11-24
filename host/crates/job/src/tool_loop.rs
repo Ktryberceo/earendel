@@ -1082,9 +1082,8 @@ impl Job {
                 ));
             }
         }
-        let checks: Vec<String> = self
-            .mandatory_checks(h)?
-            .iter()
+        let mandatory = self.mandatory_checks(h)?;
+        let checks: Vec<String> = mandatory.iter()
             .map(|c| {
                 let path = get(c, "path");
                 format!("{} {}", py::fstr(get(c, "profile")), if py::truthy(path) { py::fstr(path) } else { "(default)".into() })
@@ -1168,9 +1167,13 @@ impl Job {
                 ));
             }
         }
-        if let Some(format) = contract["static_format"].as_str() {
-            let verification = if format == "html" { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
-            parts.push(format!("<delivery>Write the requested {format} artifact directly in the project source tree. {verification} Call finish when the file is ready.</delivery>"));
+        if let Some(check) = mandatory.iter().find(|c| matches!(c["profile"].as_str(), Some("check_web" | "check_static_file"))) {
+            let destination = match check["path"].as_str() {
+                Some(path) => format!("Use write_file with the project-relative path {}.", json!(path)),
+                None => "Use write_file with the project-relative filename requested by the user.".to_owned(),
+            };
+            let verification = if check["profile"] == "check_web" { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
+            parts.push(format!("<delivery>{destination} Keep the filename the user requested. Paths start at the project root. build/in/ holds read-only attachments. {verification} Call finish when the file is ready.</delivery>"));
         } else if self.script_only() {
             parts.push("<verification>This is a command-line program: do not write unit tests. Verify it by running it with run_command the way the person will, on every example the request gives and on realistic input (the person's files when attached), and compare what it prints with what the request asks. The host runs it on real input again at finish.</verification>".to_string());
             parts.push("Start now: inspect what you need, implement the request, run it on real input, and call finish when it is complete.".to_string());

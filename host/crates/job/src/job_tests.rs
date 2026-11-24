@@ -2901,3 +2901,17 @@ fn a_named_static_page_wins_over_index_and_an_ambiguous_single_delivery_is_refus
     let check = unnamed.mandatory_checks(&h).unwrap().remove(0);
     assert_eq!(block(unnamed.check(&h, &check, 60.0)).unwrap()["reason"], "ambiguous_static_file");
 }
+
+#[test]
+fn static_job_names_a_writable_delivery_path_before_generating_the_file() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let request = "Deliver a single HTML file named guide.html.";
+    let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"python"})));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let opening = job.opening(&h).unwrap();
+    let delivery = opening[1]["content"].as_str().unwrap().split("<delivery>").nth(1).unwrap().split("</delivery>").next().unwrap();
+    assert!(delivery.contains("write_file") && delivery.contains("guide.html") && delivery.contains("build/in/"), "{delivery}");
+}
