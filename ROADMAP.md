@@ -93,6 +93,20 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+**Codex, night and morning of 2026-11-24** (handoff [docs/prompts/handoff-codex-2026-11-24.md](docs/prompts/handoff-codex-2026-11-24.md),
+next-session prompt [docs/prompts/next-session-2026-11-24b.md](docs/prompts/next-session-2026-11-24b.md), evidence on
+`/Volumes/M2 990 PRO/Earendel-bench-2026-11-24`): final29 notarized and on `main`. Heavy candidates at 256K (8 one-shot
+Arc Bench tasks): Inkling 2 Mini Q8 7/8 (~13 min/task), Qwen3.6 35B Q8 + MTP 6/8 (3 min 45 s; 41.18 GB, at the 41.2 GB
+limit), Gemma 4 26B Q8 6/8 (4 min 24 s, 31 GB), Flint 40B Q6 5/8. `ai/lavori-veloci` (`in_progress`, not merged):
+single-page HTML delivery without a generator, reasoning cap in the local sampler, browser check, proportional
+review; spinning-top test: first HTML at 32 s (Qwen3.6 35B Q8 + MTP) and 263 s (Inkling 2 Mini Q8), neither a
+verified autonomous delivery yet. Open defects: a «standalone» page importing CDN scripts; a WebKit check without
+actions passing before an animation-loop error; prompt cache reporting zero reused tokens between job calls.
+**Founder decisions of 2026-11-24:** tiers are slots, always name the model; test contexts 256K (Medium/Heavy), 32K
+(Light chat), the router prompt's real size (Light routing); Q8 where available, MTP on where supported; the RAM
+budget and per-tier choice become rules from the machine's measured RAM (16–192 GB), not the fixed 41.2 GB; the
+bonus Franzon exercises join every model comparison; defaults recommended by the coordinator from the numbers.
+
 **final29, 2026-11-24** (`ai/integrazione-29` → `main`; next-session prompt
 [docs/prompts/next-session-2026-11-24.md](docs/prompts/next-session-2026-11-24.md)): one build with the five
 branches of 2026-11-23 — `ai/inkling-2-mini` (llama.cpp b12649, Inkling 2 Mini in the catalog, «Usa per» measured

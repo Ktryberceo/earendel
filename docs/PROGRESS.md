@@ -3,6 +3,18 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-24 — Notte e mattina con Codex: classifica Heavy e consegna veloce delle pagine HTML
+- final29 notarizzata e su main (3398f6c2). Consegna di Codex in `docs/prompts/handoff-codex-2026-11-24.md`.
+- Candidati Heavy a 256K (8 compiti): Inkling 2 Mini Q8 7/8 (~13 min a compito), Qwen3.6 35B Q8 + MTP 6/8
+  (3 min 45 s, al limite di RAM), Gemma 4 26B Q8 6/8 (4 min 24 s), Flint 40B Q6 5/8.
+- Turbina 3D con Inkling 2 Mini Q8 nell'app: funziona offline, ma 47 minuti; metà persi da Earendel (generatore
+  `main.js`, revisione lunga). Ramo `ai/lavori-veloci`: trottola, primo HTML a 32 s (Qwen3.6 35B Q8 + MTP) e 263 s
+  (Inkling Q8), nessuna consegna autonoma verificata ancora.
+- Decisioni di Giuseppe: livelli ≠ modelli; contesti 256K / 32K / prompt dello smistatore; Q8 e MTP dove ci sono;
+  budget di RAM adattivo alla macchina; esercizi bonus Franzon in ogni confronto.
+- Prossimo: verificare e unire `ai/lavori-veloci`, finire Medium e Light, proporre i predefiniti
+  (`docs/prompts/next-session-2026-11-24b.md`).
+
 ## 2026-11-24 — Integrazione final29 e cinque richieste nella chat nativa
 - Build 0.3.1-rc1 firmata e notarizzata da Apple, ticket convalidato, Gatekeeper accepted. Check.sh completo verde a 282f6df0, tutti i 1.732 test dell’host passati al primo giro.
 - Qwen3.6 35B coding Q4: cinque richieste nuove dall’app, cinque risposte corrette in 2,02–13,18 s, inclusi un CSV e un verbale allegati.

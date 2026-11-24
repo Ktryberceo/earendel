@@ -5,6 +5,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-24 — Q4 can make a reasoning model loop; Q8 fixed it, and MTP buys speed but costs the margin.**
+  Inkling 2 Mini at 256K, 8 one-shot Arc Bench tasks, hidden verifiers: IQ4_NL hit the 24,576-token cap without
+  code on 4/8; Q8_0 passed 7/8 with 0 caps on the first attempt (1 cap in 10 runs overall). Qwen3.6 35B Q8 with
+  MTP reached the fastest correct solution of eleven families on the same decoder task (155 s of generation), but
+  MTP raised its 256K footprint from 40.15 to 41.18 GB against a 41.2 GB budget. Lesson: measure quality per
+  quantization, not per model; measure memory with MTP included. Evidence: `output/memoria-modelli/RAPPORTO.md`
+  (branch `ai/memoria-modelli`).
+
 - **2026-11-23 — A new model's memory and speed are llama-server's to measure, not ours to estimate;
   and a quant's name does not say what Metal runs.** Inkling 2 Mini (looped MoE) on llama.cpp b12649:
   Unsloth's «UD-Q4_K_M» keeps all 40 expert tensors (20.4B of 26B parameters) in NVFP4, which the Metal
@@ -474,6 +482,16 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   fall back to an answer from the files.
 
 ## Harness and agent loop
+
+- **2026-11-24 — A single HTML page cost 47 minutes, half of them Earendel's.** Inkling 2 Mini Q8 on final29's
+  test build (progetto-4f59f4c0eefc): 8 min plan, 11.5 min writing a Node generator `main.js` because the job
+  contract demanded a program (node_check), 7.5 min fixes, 5 min looking for a browser (check_web absent in the
+  app), over 10.5 min of review. Qwen3.6 35B had written a fake `main.js` «for the mandatory check» too. Also: the
+  English verb «Build» was parsed as «compile an existing project» and blocked every write (fixed in
+  `ai/lavori-veloci` 11b5c6ba); a WebKit check without actions can pass before an animation-loop error; a page
+  declared standalone may still import CDN scripts. Lesson: deliver the artifact the person asked for, verify it
+  by using it (click, drag, stop), and size review to the job. Evidence: `turbina-volo.md` (branch
+  `ai/inkling-2-mini`), handoff-codex-2026-11-24.md.
 
 - **2026-11-23 — H-047's «the job did not get the choice» was a journal that drops the answer.** final28r,
   journals `20261104T143458791Z-0a659969` and `20261105T000101211Z-00a51310`: the `result` record of the
