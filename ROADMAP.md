@@ -94,14 +94,16 @@ may be re-based once, with the reason written here, after their first baseline r
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 **`ai/lavori-veloci`, session `lavori-veloci` (Claude, 2026-11-24, `in_progress`)** — state for resuming:
-done and committed with tests: main merged (49644175); defect 1 — the host's browser ran 0 animation frames
-(window never on screen), now frames run (e88607dd), hold/drag/wait and per-step page text (b2661bf9), the checker
-compares a watched value's direction and refuses pages nobody used (81662575); defect 2 — internet scripts,
-modules and stylesheets named and refused offline (9deea803); defect 5 — the thinking switch broke the prompt
-start for Inkling 2 and Qwen3.8, now stable, reuse journaled as `model` records (531e4ae4). Qwen3.8 27B Q8_0
-downloaded and verified (offers/ggml-org--Qwen3.8-27B-GGUF, SHA-256 6bc9e722…). Next: release build
-`output/dist-lavori-veloci-1`, then the live table (spinning top + one unseen request × Qwen3.8 27B Q8_0 and
-Inkling 2 Mini Q8_0) under `output/lavori-veloci-live/`, one live «not verified» job, `check.sh`.
+main merged (49644175). Defect 1 done with tests: the host's browser ran 0 animation frames (e88607dd), now
+hold/drag/wait, per-step page text and watched-value direction (b2661bf9, 81662575), click on the drawing for a
+page without controls (3b164769), display kept on and unseen pages never verified (be6a69c9); live, two jobs whose
+check failed ended «non verificato» in the chat. Defect 2 done: internet scripts/modules/styles named and refused
+offline (9deea803); incomplete-sources archive packaged too (a4d31a32). HTML page chosen as a chat file goes to the
+project job (bb47572d). Defect 5 **open**: cause known (template variables switch reasoning near the prompt start);
+the sampler-budget fix broke Inkling and was reverted (969b7d33, probe `output/lavori-veloci-live/think-probe-inkling.txt`);
+per-turn reuse is journaled. Live table `output/lavori-veloci-live/TABELLA.md`: runs 1–2 invalid as measures (bad
+translator). Next: build `output/dist-lavori-veloci-6` (be6a69c9), screen unlocked, then 2 requests × Qwen3.8 27B
+Q8_0 / Inkling 2 Mini Q8_0 (unseen request already written: `richiesta-inedita.txt`), `check.sh` with nothing else running.
 
 **Codex, night and morning of 2026-11-24** (handoff [docs/prompts/handoff-codex-2026-11-24.md](docs/prompts/handoff-codex-2026-11-24.md),
 next-session prompt [docs/prompts/next-session-2026-11-24b.md](docs/prompts/next-session-2026-11-24b.md), evidence on
