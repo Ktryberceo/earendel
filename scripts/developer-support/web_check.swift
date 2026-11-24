@@ -255,6 +255,17 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUID
         config.userContentController.add(self, name: "earendel")
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // A window that is not on a screen counts as hidden: WebKit then runs no animation frame
+        // at all (measured 2026-11-24: 0 frames, also when ordered in outside every screen), so a
+        // page whose loop throws passed. The window is transparent, ignores the mouse and keeps
+        // one pixel on the main screen's corner: frames run (about 50 a second), the person sees
+        // nothing and keeps the focus.
+        window.ignoresMouseEvents = true
+        window.alphaValue = 0
+        window.level = .floating
+        let screen = NSScreen.screens.first?.frame ?? .zero
+        window.setFrameOrigin(NSPoint(x: screen.minX - frame.width + 1, y: screen.minY - frame.height + 1))
+        window.orderFrontRegardless()
     }
 
     func allowed(_ url: URL?) -> Bool {
@@ -309,11 +320,15 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUID
     }
 }
 
-/// Spin the main run loop until `done()` or the deadline.
+/// Spin the main run loop until `done()` or the deadline. AppKit's events are dequeued too:
+/// without them the window's on-screen state never reaches WebKit and no frame runs (measured).
 func wait(until deadline: Date, _ done: () -> Bool) -> Bool {
     while !done() {
         if Date() >= deadline { return false }
-        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        let slice = Date().addingTimeInterval(0.02)
+        if let event = NSApplication.shared.nextEvent(matching: .any, until: slice, inMode: .default, dequeue: true) {
+            NSApplication.shared.sendEvent(event)
+        }
     }
     return true
 }
@@ -350,6 +365,7 @@ let deadline = started.addingTimeInterval(timeout)
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
+app.finishLaunching()
 
 // Every load is blocked except the page's own origin (and inline data/blob URLs): no network.
 let escaped = NSRegularExpression.escapedPattern(for: origin + "/")

@@ -216,3 +216,28 @@ fn pinned_three_scripts_run_offline_and_export_in_the_page_without_enlarging_its
     assert!(page.contains("Permission is hereby granted"));
     assert!(page.len() > 600_000);
 }
+
+// Animation loops (lavori-veloci, 2026-11-24): a page is checked while its frames run, as a
+// person sees it, not only at load. The spinning-top page of Qwen3.6 35B Q8 failed in its loop.
+
+#[test]
+fn the_animation_loop_runs_while_the_page_is_checked() {
+    let temp = Temp::new();
+    let page = "<!doctype html><title>Frames</title><p id=o>0</p><script>let n=0;function f(){n++;o.textContent='frames '+n;requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([]), None).unwrap();
+    let frames: u32 = page_text(&result).trim_start_matches("frames ").trim().parse().unwrap_or(0);
+    assert!(frames >= 20, "the loop ran {frames} frames: {result}");
+}
+
+#[test]
+fn an_error_in_a_later_animation_frame_fails_the_page() {
+    let temp = Temp::new();
+    let page = "<!doctype html><title>Loop</title><p id=o>ok</p><script>let n=0;function f(){n++;if(n===10){undefinedRotate(n)}requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([]), None).unwrap();
+    assert_eq!(result["reason"], json!("page_errors"), "{result}");
+    assert!(result["console"].to_string().contains("undefinedRotate"), "{result}");
+}
