@@ -460,12 +460,25 @@ fn observed_single_page_uses_one_grounded_final_review() {
         fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> { self.0.call_sync(args, kwargs) }
     }
     let page = "<button>Open</button><p>Result ready</p>";
-    let request = "Build a single HTML page that opens the result.";
-    for (quote, status, pass) in [("Result ready", "met", true), ("never observed", "met", false), ("Result ready", "material_problem", false)] {
+    let request = "Build a single HTML page that opens the result. A second click must clear it.";
+    for (status, quote, requirement, probe_text, resolution) in [
+        ("met", "Result ready", "", "", "met"),
+        ("met", "never observed", "", "", "insufficient"),
+        ("insufficient", "Result ready", "", "", "insufficient"),
+        ("material_problem", "Result ready", "display an icon", "Result ready", "insufficient"),
+        ("material_problem", "Result ready", "A second click must clear it", "Cleared", "insufficient"),
+        ("material_problem", "Result ready", "A second click must clear it", "Result ready", "material_problem"),
+    ] {
         let ws = MemWs::with(&[("result.html", page)]);
+        *ws.web.lock().unwrap() = Some(json!({"ok":true,"text":probe_text,"console":[],"steps":[]}));
         let cancel = Flag::default();
+        let probe = if status == "material_problem" {
+            json!([{"action":"click","target":"Open","text":""},{"action":"click","target":"Open","text":""}])
+        } else { json!([]) };
         let reviewer = Reviewer(Script::new(vec![json!({"status":status,"summary":"Checked the requested page and result.",
-            "source_quote":"<button>Open</button>","observed_quote":quote})]));
+            "source_quote":"<button>Open</button>","observed_quote":quote,"requirement_quote":requirement,
+            "reproduction":probe,"wrong_output":if status == "material_problem" { "Result ready" } else { "" },
+            "consequence":if status == "material_problem" { "The previous result is still visible." } else { "" }})]));
         let mut h = host(&ws,&cancel,None,None,None);
         h.review_v2_generate = Some(&reviewer);
         let mut c = contract("python");
@@ -477,14 +490,56 @@ fn observed_single_page_uses_one_grounded_final_review() {
         job.st().tl.acceptance_contract = json!({"kind":"web","checks":[{"given":{"steps":[{"action":"click","target":"Open"}]},"sees":"Result appears"}]});
         job.st().tl.checker_verdict = json!({"state":"observed_pass","source_state":state,"checks":1,"ran":1,
             "observed":[{"origin":"check","index":0,"ran":true,"timed_out":false,"observed":"Result ready"}]});
+        let pass = resolution == "met";
         assert_eq!(block(job.review_v2(&h,json!(1))).unwrap(), pass);
+        assert_eq!(job.current_review_v2(&h).unwrap()["web_review_outcome"], resolution);
+        assert_eq!(block(job.review_v2(&h,json!(2))).unwrap(), pass);
         assert_eq!(reviewer.0.seen.lock().unwrap().len(), 1);
+        let probes = ws.log.lock().unwrap().iter().filter(|line| line.as_str() == "web:result.html").count();
+        let expected_probes = usize::from(status == "material_problem" && request.contains(requirement));
+        assert_eq!(probes, expected_probes);
+        if resolution == "insufficient" {
+            job.st().tl.start_state = Some("before_the_page".into());
+            let (tool, delivered) = block(job.finish(&h, &s("Built the requested page."), 3)).unwrap();
+            let delivered = delivered.expect("deliver the independently checked page with an explicit reservation");
+            assert_eq!(tool.unwrap()["verified"], false);
+            assert!(delivered["review_concerns"].as_str().is_some_and(|s| !s.is_empty()));
+            assert_eq!(delivered["model_review"]["finish"], false);
+            assert_eq!(reviewer.0.seen.lock().unwrap().len(), 1);
+        }
         if pass {
             assert_eq!(job.current_review_v2(&h).unwrap()["finish"], true);
             job.st().tl.checker_verdict["observed"][0]["timed_out"] = json!(true);
             assert!(job.current_review_v2(&h).unwrap().is_null());
         }
     }
+}
+
+#[test]
+fn observed_single_page_reuses_only_the_same_positive_browser_contract() {
+    let ws = MemWs::with(&[("result.html", "<button>Open</button>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok":true,"text":"Result ready","steps":[],"console":[]}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("python");
+    c["request"] = json!("Build a single HTML page showing Result ready.");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.acceptance_contract = json!({"kind":"web","command":[],"output":"","checks":[
+        {"given":{"steps":[{"action":"click","target":"Open","text":""}]},"sees":"Result ready","shows":["Result ready"]}]});
+    for turn in 1..=2 {
+        block(job.run_checker(&h, turn)).unwrap();
+        assert_eq!(job.st().tl.checker_verdict["state"], "observed_pass");
+    }
+    let calls = || ws.log.lock().unwrap().iter().filter(|line| line.as_str() == "web:result.html").count();
+    assert_eq!(calls(), 1);
+    job.st().tl.acceptance_contract["checks"][0]["sees"] = json!("The page shows Result ready");
+    block(job.run_checker(&h, 3)).unwrap();
+    assert_eq!(calls(), 2);
+    ws.files.lock().unwrap().insert("result.html".into(), "<button>Open</button><p>Result ready</p>".into());
+    block(job.run_checker(&h, 4)).unwrap();
+    assert_eq!(calls(), 3);
 }
 
 #[test]

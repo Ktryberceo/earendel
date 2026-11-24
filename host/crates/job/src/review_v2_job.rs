@@ -140,6 +140,48 @@ impl Job {
         Ok(Some(Value::Array(rows)))
     }
 
+    /// A reviewer can predict a fault. Only a reproducible consequence can send a verified page back.
+    async fn probe_web_concern(&self, h: &Host<'_>, page: &str, evidence: &[Value], result: &mut Value, deadline: tokio::time::Instant) -> JR<()> {
+        let finding = &result["judge"];
+        let run = h.workspace.check_web(s(page), finding["reproduction"].clone(), h.cancel.as_value());
+        let response = tokio::time::timeout_at(deadline, run).await;
+        if h.cancel.is_set() {
+            return Err(JobError::cancelled());
+        }
+        let reason = match response {
+            Ok(Ok(probe)) => {
+                let reason = probe["reason"].as_str().unwrap_or("");
+                let predicted = finding["wrong_output"].as_str().unwrap_or("").trim();
+                let already_passed = evidence.iter().any(|row| row["given"]["steps"] == finding["reproduction"]
+                    && row["observed"].as_str().is_some_and(|text| text.lines().any(|line| line.trim() == predicted)));
+                let control_label = py::list(&probe["controls"]).iter().any(|control| control["name"] == predicted);
+                let reproduced = match reason {
+                    "page_errors" | "load_failed" => true,
+                    "step_failed" => {
+                        let required = finding["requirement_quote"].as_str().unwrap_or("").to_lowercase();
+                        py::list(&probe["steps"]).iter().any(|step| step["ok"] == false
+                            && step["target"].as_str().filter(|s| !s.trim().is_empty()).is_some_and(|name| required.contains(&name.to_lowercase())))
+                    }
+                    "" => probe["ok"] == true && !predicted.is_empty() && !already_passed && !control_label
+                        && probe["text"].as_str().is_some_and(|text| text.lines().any(|line| line.trim() == predicted)),
+                    _ => false,
+                };
+                result["browser_counterexample"] = json!({"reproduced":reproduced,"steps":finding["reproduction"],"reason":reason,
+                    "text":crate::jobs_py::str_or_empty(&probe["text"]).chars().take(1000).collect::<String>()});
+                if reproduced { return Ok(()) }
+                if reason.is_empty() { "la pagina non ha riprodotto il risultato errato previsto".to_owned() }
+                else { format!("il browser ha restituito {reason} senza confermare il difetto previsto") }
+            }
+            Ok(Err(error)) if error.is("Cancelled") => return Err(error),
+            Ok(Err(_)) => "il controllo della pagina non era disponibile".to_owned(),
+            Err(_) => "il tempo disponibile per la controprova è terminato".to_owned(),
+        };
+        result["web_review_outcome"] = json!("insufficient");
+        result["summary"] = json!(format!("Resta una riserva sulla revisione: {reason}."));
+        result["reasons"] = json!([{"kind":"web_review","detail":result["summary"]}]);
+        Ok(())
+    }
+
     pub fn current_review_v2(&self, h: &Host<'_>) -> JR<Value> {
         if self.st().review_report.is_null() {
             return Ok(Value::Null);
@@ -162,7 +204,7 @@ impl Job {
 
     pub fn review_no_progress_v2(&self, h: &Host<'_>) -> JR<bool> {
         let report = self.current_review(h)?;
-        if report.is_null() || py::truthy(py::idx(&report, "finish")?) {
+        if report.is_null() || report["web_review_outcome"] == "insufficient" || py::truthy(py::idx(&report, "finish")?) {
             return Ok(false);
         }
         let key = py::str_of(py::idx(&report, "review_fingerprint")?);
@@ -175,7 +217,7 @@ impl Job {
         let current = self.current_review(h)?;
         if !current.is_null() {
             let finish = py::idx(&current, "finish")?.clone();
-            if !py::truthy(&finish) {
+            if !py::truthy(&finish) && current["web_review_outcome"] != "insufficient" {
                 let key = py::str_of(py::idx(&current, "review_fingerprint")?);
                 let mut st = self.st();
                 let refusals = st.review_v2_refused.get_or_insert_with(Default::default);
@@ -215,6 +257,7 @@ impl Job {
             web_evidence,
             ..Default::default()
         };
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(budget.seconds);
         let result = v2::run_review_v2(
             &generate,
             py::idx(&contract, "request")?,
@@ -226,7 +269,7 @@ impl Job {
             &options,
         )
         .await;
-        let result = match result {
+        let mut result = match result {
             Ok(result) => result,
             Err(error) => {
                 if matches!(error.message(), "review_time_budget_exhausted" | "review_token_budget_exhausted") {
@@ -240,6 +283,12 @@ impl Job {
                 return Err(JobError::from(error));
             }
         };
+        if result["web_review_outcome"] == "material_problem" {
+            if self.review_v2_fingerprint(h)? != fingerprint_before { return Err(JobError::value("review_source_changed")); }
+            let page = snapshot.as_object().and_then(|files| files.keys().next()).expect("single-page review");
+            let rows = options.web_evidence.as_ref().and_then(Value::as_array).expect("observed page");
+            self.probe_web_concern(h, page, rows, &mut result, deadline).await?;
+        }
         if self.review_v2_fingerprint(h)? != fingerprint_before {
             return Err(JobError::value("review_source_changed"));
         }
@@ -261,6 +310,8 @@ impl Job {
         ]);
         if let Some(hash) = evidence_hash.filter(|_| result["metrics"].get("web_review").is_some()) {
             report["web_evidence_sha256"] = json!(hash);
+            report["web_review_outcome"] = result["web_review_outcome"].clone();
+            if let Some(probe) = result.get("browser_counterexample") { report["browser_counterexample"] = probe.clone(); }
         }
         let mut st = self.st();
         for runaway in v2::runaway_steps(get(&result, "metrics")) {
