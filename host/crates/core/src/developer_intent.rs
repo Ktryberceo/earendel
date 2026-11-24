@@ -304,6 +304,8 @@ fn asks_changes(intent: &str) -> bool {
         r"\b(?:non|don\W?t|do\s+not)\s+(?:cambi\w*|modific\w*|toccar\w*|change|modify|touch|edit)\b"
     ), I).sub(" ", intent, 0);
     pyre!(concat!(
+        // "Build" can mean author a new artifact or compile the current project.
+        r"\bbuild\s+(?:me\s+)?(?:a|an|one|new|single)\s+(?:(?:new|single|self[- ]contained|standalone|static|interactive)\s+)*(?:html\s+(?:file|page)|web\s?page)\b|",
         r"\b(?:aggiung\w*|add|adding|crea\w*|create|genera\w*|generate|implement\w*|ripar\w*|repair|corregg\w*|corrett\w*|correct|",
         r"fix\w*|riscriv\w*|rewrite|scriv\w*|write|svilupp\w*|develop|modific\w*|modify|edit\w*|cambi\w*|change|aggiorn\w*|update|",
         r"sistem\w*|risolv\w*|resolve|solve|migliora\w*|improve|refactor\w*|rinomin\w*|rename|cancell\w*|elimin\w*|delete|",
@@ -1032,6 +1034,19 @@ mod tests {
                      "Find the function that prints the grade and make it round to one decimal", "trova il bug nel progetto e sistemalo"] {
             assert!(!inspection_requested(text), "{text}");
             assert_eq!(contract(text)["run_only"], json!(false), "{text}");
+        }
+    }
+
+    #[test]
+    fn building_a_new_html_file_is_creation_while_building_an_existing_project_is_run_only() {
+        for request in [
+            "Build a single HTML file for a weekly calendar.",
+            "Build one self-contained HTML file and show me the result.",
+        ] {
+            assert_eq!(contract(request)["run_only"], json!(false), "{request}");
+        }
+        for request in ["Build the existing project", "Run the build for the existing project"] {
+            assert_eq!(contract(request)["run_only"], json!(true), "{request}");
         }
     }
 
