@@ -3376,3 +3376,34 @@ fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
     assert_eq!(call("write_file", json!({"path": "new.js", "content": long.clone()}), 4)["ok"], json!(true));
     assert_eq!(call("write_file", json!({"path": "app.js", "content": long}), 5)["ok"], json!(true), "the second try goes through");
 }
+
+/// collaudo-app, build 6: a Celsius page whose browser check passed 2/2 went out «con riserve»
+/// because the review quoted nothing, and a Node CLI whose checks passed 2/2 failed when the review ran
+/// out of budget. Work the host has observed passing every planned check, on exactly this source, is
+/// delivered verified without a model review.
+#[test]
+fn work_that_passed_every_observed_check_needs_no_model_review() {
+    let ws = MemWs::with(&[("index.html", "<input aria-label=Celsius><p>0 °F</p>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true, "reason": null, "text": "212.00 °F", "text_before": "32.00 °F", "frames": 60,
+        "console": [], "steps": [{"step": 1, "action": "type", "ok": true, "page_text": "212.00 °F"}]}));
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.review_v2_generate = Some(&reviewer);
+    let request = "Crea una singola pagina HTML che converte Celsius in Fahrenheit.";
+    let mut c = contract_for(request);
+    c["request"] = json!(request);
+    let job = Job::new(Kind { tool_loop: true, review_v2: true }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, cfg(), c, s("fixture"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before".into());
+    let typed = |n: &str, out: &str| json!({"given": {"args": [], "stdin": "", "files": [], "keys": "",
+        "steps": [{"action": "type", "target": "Celsius", "text": n}]}, "sees": out, "shows": ["212.00"]});
+    job.st().tl.acceptance_contract = json!({"kind": "web", "command": [], "output": "", "checks": [typed("100", "212 °F"), typed("100", "212 °F")]});
+    job.st().tl.contract_asked = true;
+    let (tool, delivered) = block(job.finish(&h, &s("Fatto."), 1)).unwrap();
+    let delivered = delivered.unwrap_or_else(|| panic!("delivered: {tool:?}"));
+    assert!(crate::developer_checker::labelled_verified(&delivered), "{delivered}");
+    assert!(reviewer.seen.lock().unwrap().is_empty(), "no model review");
+    assert!(job.history().iter().any(|r| r["phase"] == "review_skipped"), "{:?}", job.history());
+}

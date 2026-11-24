@@ -3477,6 +3477,19 @@ impl Job {
                 return Ok((Some(refusal), None));
             }
         }
+        // Work the host observed passing every planned check, on exactly this source, needs no model
+        // review (collaudo-app, build 6: two programs whose checks passed 2/2 went out unverified, one
+        // because the review quoted nothing, one because it ran out of budget).
+        let verdict = self.st().tl.checker_verdict.clone();
+        let declined = self.st().tl.declined_failure.is_some();
+        if self.a().contract_first && !unchanged && !declined && verdict["state"] == "observed_pass"
+            && verdict["source_state"] == json!(self.source_state(h)?) {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("review_skipped")), ("reason", s("observed_pass")),
+                                        ("checks", verdict["checks"].clone()), ("ran", verdict["ran"].clone())]));
+            let state = self.source_state(h)?;
+            self.tl(|t| t.review_unavailable = Some(state));
+            return self.deliver(h, turn).await;
+        }
         let mut reconsideration = Value::Null;
         if self.review_no_progress(h)? {
             reconsideration = self.reconsideration(summary);
