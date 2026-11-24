@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Local development branch: verified-job web previews and HTML exports can include the pinned Three.js r128 classic build and its matching OrbitControls. The authored page stays editable at its original size.
+
 ### Local development jobs
 - New standalone HTML jobs can write the complete page on the first generation and pass it to the browser checks. Existing projects and jobs with attachments keep their normal tools.
 - Single-page requests deliver the HTML directly and the native job opens the delivered file in WebKit. Explicit static data requests are checked on their own output file.

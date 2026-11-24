@@ -93,6 +93,8 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+Local branch `ai/lavori-veloci` packages Three.js r128 for standalone HTML export. Branch qualification and the two original pages are tracked in the [static-page handoff](docs/prompts/consegna-claude-pagine-statiche-2026-11-24.md). Next release check: exercise Save from native Swift chat on a clean Mac profile.
+
 **final29, 2026-11-24** (`ai/integrazione-29` → `main`; next-session prompt
 [docs/prompts/next-session-2026-11-24.md](docs/prompts/next-session-2026-11-24.md)): one build with the five
 branches of 2026-11-23 — `ai/inkling-2-mini` (llama.cpp b12649, Inkling 2 Mini in the catalog, «Usa per» measured

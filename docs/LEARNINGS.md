@@ -5,6 +5,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-24 — Record the dependencies supplied by the host when comparing offline 3D work.** In the [Thinking Machines demo at 0:23](https://thinkingmachines.ai/_astro/planebench-demo3.FdsHOEHH.mp4#t=23), the agent copies an existing Three.js installation into the project. The [published simulator](https://thinkingmachines.ai/art/inkling-2-mini/flight-simulator/) imports that local ES module. Our first spinning tops used pinned classic scripts from CDNs. Record first authored HTML, exported HTML, and browser verification separately. A missing library and an undefined application function require different fixes.
+
 - **2026-11-23 — A new model's memory and speed are llama-server's to measure, not ours to estimate;
   and a quant's name does not say what Metal runs.** Inkling 2 Mini (looped MoE) on llama.cpp b12649:
   Unsloth's «UD-Q4_K_M» keeps all 40 expert tensors (20.4B of 26B parameters) in NVFP4, which the Metal

@@ -42,3 +42,9 @@ Il tempo è dall’invio al job Rust, dopo il caricamento del GGUF. Una prova pe
 ## Criteri di verifica del precedente tentativo con il gattino
 
 Misurare separatamente tempo al primo HTML, alla fine del lavoro e alla verifica. Aprire il file offline. Verificare il clic sul gomitolo, la reazione e il salto del gatto, l’orbita con trascinamento e il replay. Registrare il video dalle pagine originali e riportare limiti o errori di ciascun modello. Un piano o un file che si apre ma non risponde alle azioni non prova il completamento. Prima di qualificare la chat nativa serve inoltre un invio e un download nell’app candidata.
+
+## Esportazione offline e replica delle eclissi
+
+Il binario Rust di sviluppo esporta le pagine con Three.js r128 e, quando richiesto, OrbitControls della stessa versione. Riproduzione senza inferenza: `earendel-job-runner --export-html < originale.html > pagina.html`. I due HTML verificati sono sotto `trottola-3d/export-earendel/{inkling,qwen}/index.html` sulla cartella SSD sopra indicata. Usare la prima scrittura di Qwen (SHA iniziale `145aa4ce`); la riscrittura terminale chiama una funzione assente. La ricevuta `native-export.json` confronta gli hash del sorgente e degli script incorporati. Il rapporto `trottola-3d/export-earendel/RAPPORTO.md` riporta la prova file:// con rete bloccata, clic, arresto e orbita, con video sincronizzato. Resta da collaudare il gesto Salva dalla chat Swift in una build candidata.
+
+Per le eclissi la replica è in `eclissi-3d-confronto/replica-produzione/RAPPORTO.md`. Il formato SVG era prescritto. La differenza osservata riguarda l’allineamento di Luna e corona al culmine. Nel video `video/Earendel-solar-eclipse-replica.mp4` il confronto usa i tempi a caldo della replica; seed e prompt coincidono con la prima prova.

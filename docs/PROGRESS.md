@@ -3,6 +3,11 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-24 — Trottole esportate offline e replica delle eclissi
+- Il binario del ramo `ai/lavori-veloci` ha esportato le prime pagine di Inkling 2 Mini Q8_0 e Qwen3.6 35B-A3B Q8_0 mantenendo identico il JavaScript delle scene.
+- In Chromium offline entrambe si avviano e si fermano al clic e rispondono al trascinamento. Zero richieste esterne e zero errori. La riscrittura terminale di Qwen conserva l’errore `mat4RotateZ`.
+- Replica eclissi a 32K: Inkling 74,97 s / 1.711 token, Qwen con MTP 15,68 s / 1.054. A seed fisso entrambi riproducono il proprio SVG byte per byte. [Ricevute e prossima verifica](prompts/consegna-claude-pagine-statiche-2026-11-24.md).
+
 ## 2026-11-24 — Primo HTML di un progetto vuoto
 - Inkling 2 Mini Q8_0 a 32K ha scritto una pagina di 24.484 byte dopo 1.767,1 s sul candidato 6251e771. La pagina risponde a clic, trascinamento e replay. Prova interrotta prima dello ZIP.
 - Sul ramo `ai/lavori-veloci`, 90322ae5 evita il brief preliminare per una singola pagina nuova senza input. 1ee87019 chiede direttamente il documento, lo scrive con i controlli ordinari e avvia la verifica del browser.
