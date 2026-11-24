@@ -823,8 +823,13 @@ pub fn judged_answers(value: &Value, observations: &[Value]) -> Map<String, Valu
         let squashed = squash(&quote);
         let seen = text_of_row(row);
         let found = if text::len(text::strip(&quote)) == 1 {
-            let output = text::strip(&seen);
-            text::len(output) == 1 && text::casefold(output) == squashed
+            // The whole output, or what the page itself showed at the end or after one step.
+            let mut alone = vec![seen.clone(), py::str_or_empty(get(row, "observed"))];
+            alone.extend(py::list(get(row, "web_steps")).iter().map(|step| py::str_or_empty(get(step, "page_text"))));
+            alone.iter().any(|output| {
+                let output = text::strip(output);
+                text::len(output) == 1 && text::casefold(output) == squashed
+            })
         } else {
             // A longer quote may copy punctuation imperfectly (live job 2026-11-03).
             let words = words_only(&quote);
@@ -2645,6 +2650,24 @@ mod tests {
         // A judge that says it does not match still blocks, with its words.
         let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": false, "quote": ""}]}), &rows);
         assert_eq!(verdict(&contract, &rows, &judged, &s("x"))["reason"], json!("not_matched"));
+    }
+
+    /// collaudo-app, build 10: a Celsius page whose «Azzera» clears the result to «—». The judge quoted
+    /// «—»; a one-character quote counted only when the whole text was that character, and the web
+    /// trace (page before and after each step) never is, so a correct reset came back not_judged and
+    /// the page went out «con riserve». It counts when the page itself, at the end or after a step,
+    /// shows exactly that character.
+    #[test]
+    fn a_one_character_answer_on_a_page_is_judged_against_the_page_itself() {
+        let row = json!({"origin": "check", "index": 0, "ran": true, "timed_out": false, "observed": "—",
+                         "text": "all’apertura: —\ndopo «scrivo «100» in «Celsius»»: 100.00 °C = 212.00 °F\ndopo «clic su «Azzera»»: —\n—",
+                         "web_steps": [{"step": 1, "ok": true, "page_text": "100.00 °C = 212.00 °F"}, {"step": 2, "ok": true, "page_text": "—"}]});
+        let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": true, "quote": "—"}]}), &[row.clone()]);
+        assert_eq!(judged["0"]["matches"], json!(true), "{judged:?}");
+        assert!(judged["0"].get("unquoted").is_none());
+        // A character the page never shows alone still is not a quote.
+        let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": true, "quote": "x"}]}), &[row]);
+        assert_eq!(judged["0"]["unquoted"], json!(true));
     }
 
     /// collaudo-app, build 8: «il gatto nero salta sul muro alto» has two longest words; the program
