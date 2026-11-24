@@ -1168,6 +1168,6 @@ pub fn edit_path_field(field: &str) -> bool {
 }
 
 /// The engine refused with 503: the model is loading or waits for memory, and loads by itself.
-fn waits_for_model(error: &JobError) -> bool {
+pub(crate) fn waits_for_model(error: &JobError) -> bool {
     error.is("ValueError") && error.message() == "local_model_failed" && get(&error.metrics(), "upstream_status") == &json!(503)
 }

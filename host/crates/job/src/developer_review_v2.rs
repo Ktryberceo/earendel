@@ -1217,6 +1217,16 @@ fn with_key(metrics: &Value, key: &str, value: Value) -> Result<Value, PyFail> {
 }
 
 impl OllamaGenerate<'_> {
+    // A per-step OutputLimit may be handled as an inconclusive search. Once the shared
+    // budget is spent, an unusable answer must instead stop the entire review.
+    fn inconclusive(&self, reason: &str) -> PyFail {
+        if self.remaining_tokens.is_some_and(|remaining| remaining.get() == 0) {
+            PyFail::raise("ValueError", "review_token_budget_exhausted")
+        } else {
+            PyFail::output_limit(reason)
+        }
+    }
+
     async fn once(&self, messages: Value, schema: &Value, validator: &dyn Validator, timeout: Value, think: bool, tokens: i64) -> Generated {
         let tokens = if let Some(remaining) = self.remaining_tokens {
             if remaining.get() == 0 {
@@ -1244,12 +1254,22 @@ impl OllamaGenerate<'_> {
             // The stream guard counts raw streamed bytes (~120 per token), so a long
             // thinking run can trip it before num_predict does: same as an output cap.
             Err(error) if error.is("ValueError") && error.message() == "model_output_too_large" => {
-                return Err(PyFail::output_limit("review_output_limit"));
+                return Err(self.inconclusive("review_output_limit"));
             }
             Err(error) if error.is("ValueError") && error.message() == earendel_core::ollama_stream::THINKING_BUDGET => {
-                return Err(PyFail::output_limit("review_thinking_budget"));
+                return Err(self.inconclusive("review_thinking_budget"));
             }
-            Err(error) => return Err(error),
+            Err(error) => {
+                // A model-loading HTTP 503 was refused before the stream opened. Use the
+                // same predicate as the job's wait-and-retry loop. Unknown partial streams
+                // retain their reservation because the generated count is unavailable.
+                if let Some(remaining) = self.remaining_tokens {
+                    if error.message() == "local_model_failed" && crate::developer_job::waits_for_model(&crate::jobs_host::JobError::from(error.clone())) {
+                        remaining.set(remaining.get() + tokens);
+                    }
+                }
+                return Err(error);
+            }
         };
         if let Some(remaining) = self.remaining_tokens {
             if let Some(used) = metrics.get("eval_count").and_then(Value::as_i64).filter(|n| (0..=tokens).contains(n)) {
@@ -1257,19 +1277,16 @@ impl OllamaGenerate<'_> {
             }
         }
         if pyv::eq(pyv::get_or_null(&reply, "done_reason")?, &json!("length")) {
-            if self.remaining_tokens.is_some_and(|remaining| remaining.get() == 0) {
-                return Err(PyFail::raise("ValueError", "review_token_budget_exhausted"));
-            }
-            return Err(PyFail::output_limit("review_output_limit"));
+            return Err(self.inconclusive("review_output_limit"));
         }
         let value = match pyobj::loads(pyv::idx(&reply, "content")?, &pyobj::Loads::default()) {
             Ok(value) => value,
-            Err(error) if PyFail::from(error.clone()).is("ValueError") => return Err(PyFail::output_limit("review_invalid_json")),
+            Err(error) if PyFail::from(error.clone()).is("ValueError") => return Err(self.inconclusive("review_invalid_json")),
             Err(error) => return Err(error.into()),
         };
         match validator.validate(value) {
             Ok(value) => Ok((value, with_key(&metrics, "thinking", json!(think))?)),
-            Err(error) if error.is("ValueError") => Err(PyFail::output_limit("review_invalid_answer")),
+            Err(error) if error.is("ValueError") => Err(self.inconclusive("review_invalid_answer")),
             Err(error) => Err(error),
         }
     }
@@ -1695,6 +1712,58 @@ mod tests {
         assert_eq!(error.message(), "review_token_budget_exhausted");
         assert!(!error.is("OutputLimit")); // Individual inconclusive searches may catch OutputLimit.
         assert_eq!(remaining.get(), 0);
+    }
+
+    struct WireReplies(std::cell::RefCell<std::vec::IntoIter<Generated>>);
+
+    impl Chat for WireReplies {
+        fn chat<'a>(&'a self, _: &'a Value, _: Value, _: Value, _: ChatCall) -> Fut<'a, Generated> {
+            Box::pin(async move { self.0.borrow_mut().next().expect("unexpected model call") })
+        }
+    }
+
+    fn ten_tokens(content: String) -> Generated {
+        Ok((json!({"content": content, "done_reason": "stop"}), json!({"eval_count": 10})))
+    }
+
+    #[test]
+    fn final_budget_regression_the_last_unreadable_search_cannot_approve_the_review() {
+        for last in [
+            ten_tokens("{".into()),
+            ten_tokens("{}".into()),
+            Err(PyFail::raise("ValueError", "model_output_too_large")),
+            Err(PyFail::raise("ValueError", earendel_core::ollama_stream::THINKING_BUDGET)),
+        ] {
+            let extract = json!({"requirements": [{"requirement": "addition", "expected": "add the inputs"}]});
+            let trace = json!({"traces": [{"number": 1, "actual": "adds the inputs", "status": "met", "quote": ""}], "defects": []});
+            let chat = WireReplies(std::cell::RefCell::new(vec![ten_tokens(extract.to_string()), ten_tokens(trace.to_string()), last].into_iter()));
+            let remaining = Cell::new(30);
+            let mut generate = ollama_generate(json!("local"), json!(300), json!(11434), &chat);
+            generate.remaining_tokens = Some(&remaining);
+            let options = ReviewOptions { thinking: json!(false), ..Default::default() };
+            let result = crate::bridge::block_on(run_review_v2(
+                &generate, &json!("Add the inputs"), &json!("rust"), &json!("development"), &src(), &Value::Null, &json!([]), &options,
+            ));
+            let error = result.expect_err("no verdict from an unreadable final search after exhausting the total token budget");
+            assert_eq!(error.message(), "review_token_budget_exhausted");
+            assert!(!error.is("OutputLimit"));
+            assert_eq!(remaining.get(), 0);
+        }
+    }
+
+    #[test]
+    fn final_budget_regression_pre_generation_503_keeps_the_allocation_for_the_retry() {
+        let refusal = crate::jobs_host::JobError::value("local_model_failed").with("metrics", json!({"upstream_status": 503})).into_fail();
+        let chat = WireReplies(std::cell::RefCell::new(vec![Err(refusal), ten_tokens(json!({"verdicts": []}).to_string())].into_iter()));
+        let remaining = Cell::new(30);
+        let mut generate = ollama_generate(json!("local"), json!(300), json!(11434), &chat);
+        generate.remaining_tokens = Some(&remaining);
+        let validator = validator_for(judge_schema());
+        let call = || crate::bridge::block_on(generate.generate(json!([]), judge_schema(), &validator, json!(60), json!(false), "judge"));
+        assert_eq!(call().unwrap_err().message(), "local_model_failed");
+        assert_eq!(remaining.get(), 30);
+        assert_eq!(call().unwrap().0, json!({"verdicts": []}));
+        assert_eq!(remaining.get(), 20);
     }
 
     /// The budget sits above every thinking that finished (largest measured 19 492 bytes, judge,
