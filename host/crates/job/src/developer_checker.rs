@@ -733,11 +733,15 @@ pub fn judged_answers(value: &Value, observations: &[Value]) -> Map<String, Valu
         let quote = py::str_or_empty(get(item, "quote"));
         let squashed = squash(&quote);
         let seen = text_of_row(row);
-        // Its words and numbers in order are the evidence; a slip in copying punctuation is not (live
-        // job 2026-11-03: `"Luigi,` for `"Luigi",` blocked a correct program twice).
-        let words = words_only(&quote);
-        let found = (text::len(&squashed) >= 2 && squash(&seen).contains(&squashed))
-            || (text::len(&words) >= 2 && format!(" {} ", words_only(&seen)).contains(&format!(" {words} ")));
+        let found = if text::len(text::strip(&quote)) == 1 {
+            let output = text::strip(&seen);
+            text::len(output) == 1 && text::casefold(output) == squashed
+        } else {
+            // A longer quote may copy punctuation imperfectly (live job 2026-11-03).
+            let words = words_only(&quote);
+            (text::len(&squashed) >= 2 && squash(&seen).contains(&squashed))
+                || (text::len(&words) >= 2 && format!(" {} ", words_only(&seen)).contains(&format!(" {words} ")))
+        };
         let matches = py::truthy(get(item, "matches"));
         let mut answer = json!({"matches": matches && found, "saw": quote});
         if matches && !found {
@@ -2332,6 +2336,20 @@ mod tests {
         let checks = py::list(get(&validate_contract(&contract), "checks")).to_vec();
         let args: Vec<Value> = checks.iter().map(|c| c["given"]["args"][0].clone()).collect();
         assert_eq!(args, [json!("input_comma.csv"), json!("test_lint.py"), json!("report.py"), json!("--help")]);
+    }
+
+    #[test]
+    fn a_single_character_quote_must_be_the_whole_output() {
+        for (quote, output, expected) in [
+            ("7", "7\n", true), ("x", " X ", true), ("!", "!", true),
+            ("7", "17", false), ("7", "7 items", false), ("ß", "gross", false), ("ß", "SS", false),
+            (" ", "\n", false),
+        ] {
+            let rows = [json!({"origin": "check", "index": 0, "text": output})];
+            let checks = json!({"checks": [{"index": 0, "matches": true, "quote": quote}]});
+            let answer = judged_answers(&checks, &rows);
+            assert_eq!(answer["0"]["matches"], json!(expected), "{quote:?} in {output:?}");
+        }
     }
 
     #[test]
