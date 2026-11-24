@@ -738,6 +738,8 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
         return reserved(out, "target_not_found", py::str_or_empty(get(row, "target_missing")));
     }
     let mut problems = sanity(contract, observations);
+    // Problems only a model judge saw (its opinion, not an observation of the host).
+    let mut judged_only: Vec<String> = Vec::new();
     if get(contract, "kind").as_str() == Some("web") {
         for row in &rows {
             problems.extend(wrong_changes(&checks[index_of(row)], row));
@@ -756,10 +758,11 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
             match judged.get(&index_of(row).to_string()) {
                 None => problems.push(("not_judged".into(), trf!("prova {}", index_of(row) + 1))),
                 Some(answer) if py::truthy(get(answer, "unquoted")) => problems.push(("not_judged".into(), trf!("prova {}", index_of(row) + 1))),
-                Some(answer) if !py::truthy(get(answer, "matches")) => problems.push((
-                    "not_matched".into(),
-                    format!("prova {}: {}", index_of(row) + 1, text::head(&py::str_or_empty(get(answer, "saw")), 200)),
-                )),
+                Some(answer) if !py::truthy(get(answer, "matches")) => {
+                    let detail = format!("prova {}: {}", index_of(row) + 1, text::head(&py::str_or_empty(get(answer, "saw")), 200));
+                    judged_only.push(detail.clone());
+                    problems.push(("not_matched".into(), detail));
+                }
                 Some(_) => {}
             }
         }
@@ -768,8 +771,12 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
         problems.sort_by_key(|(reason, _)| reason_order(reason));
         let (reason, detail) = problems[0].clone();
         let listed: Vec<Value> = problems.iter().take(6).map(|(r, d)| json!([r, d])).collect();
+        let only_judged = problems.iter().filter(|(r, _)| blocking(r)).all(|(_, d)| judged_only.contains(d));
         let mut out = reserved(out, &reason, detail);
         py::set(&mut out, "problems", Value::Array(listed));
+        if only_judged && !judged_only.is_empty() {
+            py::set(&mut out, "judged", json!(true));
+        }
         return out;
     }
     // A page only opened and watched was not used as the person would (founder's rule, 2026-11-24:
@@ -2638,5 +2645,24 @@ mod tests {
         // A judge that says it does not match still blocks, with its words.
         let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": false, "quote": ""}]}), &rows);
         assert_eq!(verdict(&contract, &rows, &judged, &s("x"))["reason"], json!("not_matched"));
+    }
+
+    /// collaudo-app, build 8: «il gatto nero salta sul muro alto» has two longest words; the program
+    /// printed «gatto», the judge wanted the other, and the model then stripped the program's labels to
+    /// please it. A mismatch only a model judged is not an observed defect: the verdict says so
+    /// (`judged`), and the end-of-job rule does not send the work back for it.
+    #[test]
+    fn a_mismatch_only_the_judge_saw_is_marked_judged() {
+        let contract = json!({"kind": "cli", "command": ["node", "main.js"], "checks": [
+            {"given": {"args": ["il gatto nero salta sul muro alto"], "stdin": "", "files": []}, "sees": "7 parole, la più lunga salta", "shows": []}]});
+        let rows = [json!({"origin": "check", "index": 0, "ran": true, "timed_out": false, "exit_code": 0,
+                           "observed": "Numero di parole: 7\nParola più lunga: gatto", "text": "Numero di parole: 7\nParola più lunga: gatto"})];
+        let judged = judged_answers(&json!({"checks": [{"index": 0, "matches": false, "quote": ""}]}), &rows);
+        let result = verdict(&contract, &rows, &judged, &s("x"));
+        assert_eq!((result["reason"].clone(), result["judged"].clone()), (json!("not_matched"), json!(true)), "{result}");
+        // The host's own comparison is no opinion: a value moving the wrong way is not marked judged.
+        let wrong = run_web(wrong_way, &flight_contract());
+        assert_eq!(wrong["reason"], json!("not_matched"));
+        assert!(wrong.get("judged").is_none(), "{wrong}");
     }
 }

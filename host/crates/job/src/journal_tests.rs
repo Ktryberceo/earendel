@@ -812,3 +812,24 @@ fn a_refused_finish_keeps_its_stage_and_reason_in_the_journal() {
     assert_eq!((rows[0]["stage"].clone(), rows[0]["reason"].clone()), (json!("checker"), json!("target_not_found")), "{:?}", rows[0]);
     assert_eq!((rows[1]["stage"].clone(), rows[1]["reason"].clone()), (json!("mandatory_checks"), json!("mandatory_checks")), "{:?}", rows[1]);
 }
+
+/// collaudo-app, build 8: the checker's input files were deleted after its run and the review's verdict
+/// was in no journal record, so nobody could see why a correct CSV program was refused or a verified
+/// page went out «con riserve». The contract (with the files it gives), the rework decisions and the
+/// review's outcome are journaled.
+#[test]
+fn the_contract_the_rework_decisions_and_the_review_outcome_are_journaled() {
+    let t = Temp::new("visible");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    let contract = json!({"kind": "cli", "checks": [{"given": {"files": [{"name": "spese.csv", "text": "data,categoria,importo\n"}]}}]});
+    for row in [json!({"phase": "contract", "ok": true, "contract": contract, "model": "qwen3.6:35b-coding"}),
+                json!({"phase": "rework_declined", "stage": "checker", "why": "not_actionable"}),
+                json!({"phase": "review_skipped", "reason": "observed_pass"}),
+                json!({"phase": "review_insufficient", "step": 3})] {
+        opened.check(None, &row);
+    }
+    let read = journal::read(opened.path()).unwrap();
+    let stages: Vec<String> = read.records.iter().filter(|r| r["kind"] == "check").map(|r| r["stage"].as_str().unwrap_or("").to_string()).collect();
+    assert_eq!(stages, ["contract", "rework_declined", "review_skipped", "review_insufficient"]);
+    assert!(read.records.iter().any(|r| r["evidence"].to_string().contains("data,categoria,importo")));
+}

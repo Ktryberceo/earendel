@@ -3966,9 +3966,14 @@ impl Job {
                 self.tl(|t| t.acceptance_contract = valid.clone());
                 // Which model wrote it (the engine substituted models on 2026-11-24).
                 let writer = if py::truthy(&self.a().review_v2_model) { self.a().review_v2_model.clone() } else { self.st().model.clone() };
-                self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(!valid.is_null())), ("model", writer),
-                                            ("contract", valid), ("shows_not_stated", json!(not_stated)),
-                                            ("check_digits_fixed", json!(digits.len())), ("metrics", metrics)]));
+                let row = dict(vec![("phase", s("contract")), ("ok", json!(!valid.is_null())), ("model", writer),
+                                    ("contract", valid), ("shows_not_stated", json!(not_stated)),
+                                    ("check_digits_fixed", json!(digits.len())), ("metrics", metrics)]);
+                // Asked before any tool call, it would miss the per-call journaling: recorded here.
+                if let Some(journal) = self.journal().filter(|j| j.current_call().is_none()) {
+                    journal.check(None, &row);
+                }
+                self.history_push(row);
             }
             Err(error) if error.is("ValueError") || error.is("OSError") => {
                 if error.message() == "developer_deadline" {
@@ -4053,7 +4058,9 @@ impl Job {
         let reason = get(&verdict, "reason").as_str().unwrap_or("").to_string();
         if get(&verdict, "state").as_str() != Some("observed_pass") && checker::blocking(&reason) {
             let detail = py::str_or_empty(get(&verdict, "detail"));
-            if self.rework_allowed(turn, "checker", &format!("{reason}: {detail}"), checker::actionable(&reason)) {
+            // A mismatch only the model judge saw is its opinion, not an observed defect.
+            let actionable = checker::actionable(&reason) && verdict["judged"] != json!(true);
+            if self.rework_allowed(turn, "checker", &format!("{reason}: {detail}"), actionable) {
                 self.tl(|t| t.checker_blocks += 1);
                 return Ok(Some(checker::feedback(&verdict)));
             }

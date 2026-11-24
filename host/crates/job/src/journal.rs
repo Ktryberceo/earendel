@@ -41,9 +41,11 @@ const DIFF_LIMIT: usize = 64 * 1024;
 /// Source files are at most 128 KB (`MAX_FILE_BYTES`); read a little more to notice a larger one.
 const READ_LIMIT: usize = 1024 * 1024;
 /// History rows of the job that are checks with evidence (`check` records).
-const CHECK_PHASES: [&str; 10] = [
+const CHECK_PHASES: [&str; 17] = [
     "check", "real_input", "acceptance", "acceptance_overridden", "checker", "observe", "input_variants", "review_unavailable",
     "review_overridden", "working_directory",
+    // What decided the end of the job (collaudo-app, 2026-11-24: none of it was in the journal).
+    "contract", "rework_requested", "rework_declined", "review_skipped", "review_insufficient", "review_progress", "edit_required",
 ];
 
 /// path → sha256 of a project's source files.
