@@ -21,7 +21,11 @@ use crate::developer_review_v2::Fut;
 use crate::jobs_host::{JobError, Workspace, JR};
 use crate::jobs_py::{self as py, dict, get, s};
 
-pub const KINDS: [&str; 6] = ["cli", "file", "image", "window", "web", "none"];
+pub const KINDS: [&str; 7] = ["cli", "file", "image", "window", "web", "http", "none"];
+/// Requests of one http check, the methods it may send, and how long a server has to answer.
+pub const MAX_REQUESTS: usize = 6;
+pub const HTTP_METHODS: [&str; 5] = ["GET", "POST", "PUT", "DELETE", "PATCH"];
+pub const SERVER_START_S: u64 = 15;
 pub const MAX_CHECKS: usize = 4;
 /// Steps of one web check (the host's browser takes at most 10) and their actions.
 pub const MAX_STEPS: usize = 10;
@@ -357,6 +361,12 @@ pub fn validate_contract(value: &Value) -> Value {
         } else {
             None
         };
+        let requests = if kind == "http" {
+            let Some(requests) = http_requests(get(&given, "requests")) else { continue };
+            Some(requests)
+        } else {
+            None
+        };
         let shows: Vec<Value> = py::list(get(check, "shows"))
             .iter()
             .filter_map(|t| t.as_str().map(text::strip).filter(|t| !t.is_empty()).map(s))
@@ -365,6 +375,9 @@ pub fn validate_contract(value: &Value) -> Value {
         let mut given = json!({"args": args, "stdin": stdin, "files": files, "keys": keys});
         if let Some(steps) = steps {
             given["steps"] = Value::Array(steps);
+        }
+        if let Some(requests) = requests {
+            given["requests"] = Value::Array(requests);
         }
         checks.push(json!({"given": given, "sees": text::strip(sees), "shows": shows}));
     }
@@ -431,6 +444,55 @@ fn web_steps(value: &Value) -> Option<Vec<Value>> {
         .collect()
 }
 
+/// The requests of an http check (method, a path from `/`, a body), or None when one cannot be sent.
+fn http_requests(value: &Value) -> Option<Vec<Value>> {
+    let list = py::list(value);
+    if list.is_empty() || list.len() > MAX_REQUESTS {
+        return None;
+    }
+    list.iter()
+        .map(|r| {
+            let method = get(r, "method").as_str().map(str::to_uppercase).filter(|m| HTTP_METHODS.contains(&m.as_str()))?;
+            let path = get(r, "path").as_str().filter(|p| p.starts_with('/') && p.len() <= 300 && !p.chars().any(|c| c.is_whitespace() || c.is_control()))?;
+            let body = get(r, "body").as_str().unwrap_or("");
+            (body.len() <= 4000).then(|| json!({"method": method, "path": path, "body": body}))
+        })
+        .collect()
+}
+
+/// One HTTP/1.1 request to 127.0.0.1:`port`: (status, body), or why it failed. Bodies sent chunked
+/// are joined.
+fn http_call(port: u16, method: &str, path: &str, body: &str) -> Result<(u16, String), String> {
+    use std::io::{Read, Write};
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+    let request = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nAccept: */*\r\n{}Content-Length: {}\r\n\r\n{body}",
+                          if body.is_empty() { "" } else { "Content-Type: application/json\r\n" }, body.len());
+    stream.write_all(request.as_bytes()).map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    let _ = stream.take(1 << 20).read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let (head, rest) = text.split_once("\r\n\r\n").ok_or("no HTTP answer")?;
+    let status = head.split_whitespace().nth(1).and_then(|s| s.parse().ok()).ok_or("no HTTP status")?;
+    let body = if head.to_lowercase().contains("transfer-encoding: chunked") {
+        let mut out = String::new();
+        let mut left = rest;
+        while let Some((size, after)) = left.split_once("\r\n") {
+            let n = usize::from_str_radix(size.trim(), 16).unwrap_or(0);
+            if n == 0 || after.len() < n {
+                break;
+            }
+            out.push_str(&after[..n]);
+            left = after[n..].trim_start_matches("\r\n");
+        }
+        out
+    } else {
+        rest.to_string()
+    };
+    Ok((status, body))
+}
+
 /// "clic su «Aggiungi»", "scrivo «Mario» in «Nome»", "premo Enter".
 fn step_text(step: &Value) -> String {
     let (target, typed) = (py::str_of(get(step, "target")), py::str_of(get(step, "text")));
@@ -482,6 +544,11 @@ pub fn contract_text(contract: &Value) -> String {
         let steps: Vec<String> = py::list(get(given, "steps")).iter().map(step_text).collect();
         if !steps.is_empty() {
             parts.push(steps.join(", "));
+        }
+        let requests: Vec<String> = py::list(get(given, "requests")).iter()
+            .map(|r| format!("{} {}", py::str_of(get(r, "method")), py::str_of(get(r, "path")))).collect();
+        if !requests.is_empty() {
+            parts.push(requests.join(", "));
         }
         let lead = if parts.is_empty() { format!("{}. ", index + 1) } else { trf!("{}. con {}: ", index + 1, parts.join(", ")) };
         lines.push(lead + get(check, "sees").as_str().unwrap_or(""));
@@ -1099,6 +1166,9 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
             let t = normalize(&frames_text(get(&result, "frames")));
             return Ok(row_with(&base, vec![("ran", json!(true)), ("observed", s(&t)), ("text", s(&t))]));
         }
+        if get(contract, "kind").as_str() == Some("http") {
+            return Ok(run_server(workspace, contract, given, &args, &base));
+        }
         if get(contract, "kind").as_str() == Some("web") {
             let request = contract["delivery_request"].as_str().unwrap_or("");
             let Some(path) = crate::static_delivery::entry("html", &source_paths(workspace), request) else {
@@ -1185,6 +1255,71 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
         None => clean_check_dir(workspace, &written, cancel).await,
     }
     result
+}
+
+/// An http check (collaudo-app, build 8: a Node server was checked as a page and never started):
+/// the delivered server starts in the sandbox with `PORT` set to a loopback port leased for it and
+/// `HOST` 127.0.0.1, gets [`SERVER_START_S`] to answer, receives the check's requests, and is always
+/// stopped. What it answered (status and body per request) is the check's output.
+fn run_server(workspace: &dyn Workspace, contract: &Value, given: &Value, args: &[String], base: &Value) -> Value {
+    let Ok(argv) = argv_for(contract, args) else { return row_with(base, vec![("why", s("no_command"))]) };
+    let quoted: Vec<String> = argv.iter().map(|a| shell_quote(&py::str_of(a))).collect();
+    let line = format!("PORT=\"${{EARENDEL_TEST_PORTS%%,*}}\" HOST=127.0.0.1 exec {}", quoted.join(" "));
+    let run = match workspace.start_shell(&line, (SERVER_START_S + 60) as f64, None) {
+        Ok(Some(run)) => run,
+        _ => return row_with(base, vec![("why", s("server_unavailable"))]),
+    };
+    // Stopped, and waited for (bounded): the next check starts its own server on a free port.
+    let stop = |row: Value| {
+        run.stop();
+        let asked = std::time::Instant::now();
+        while run.finished().is_none() && asked.elapsed().as_secs() < 5 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        row
+    };
+    let Some(port) = run.ports().first().copied() else { return stop(row_with(base, vec![("why", s("no_port"))])) };
+    let started = std::time::Instant::now();
+    loop {
+        if std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(300)).is_ok() {
+            break;
+        }
+        if let Some(ended) = run.finished() {
+            let said = [py::str_or_empty(get(&ended, "stderr")), py::str_or_empty(get(&ended, "stdout"))].join("\n");
+            let said = normalize(&said);
+            return stop(row_with(base, vec![("ran", json!(true)), ("exit_code", get(&ended, "exit_code").clone()), ("observed", s(&said)), ("text", s(&said)),
+                                             ("page_problem", s(&trf!("il server si è fermato prima di rispondere: {}", text::head(&said, 200))))]));
+        }
+        if started.elapsed().as_secs() >= SERVER_START_S {
+            let (printed, _, _) = run.output_since(0);
+            return stop(row_with(base, vec![("ran", json!(true)), ("observed", s("")), ("text", s(&normalize(&printed))),
+                                             ("page_problem", s(&trf!("il server non ha risposto sulla porta {} entro {} s (legge PORT?)", port, SERVER_START_S)))]));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    let mut lines = Vec::new();
+    for r in py::list(get(given, "requests")) {
+        let (method, path, body) = (py::str_of(get(r, "method")), py::str_of(get(r, "path")), py::str_or_empty(get(r, "body")));
+        // A connection the server closed without answering is tried once more (it may still be starting).
+        let answer = http_call(port, &method, &path, &body).or_else(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            http_call(port, &method, &path, &body)
+        });
+        lines.push(match answer {
+            Ok((status, answer)) => format!("{method} {path} → {status} {}", text::head(answer.trim(), 1500)),
+            Err(why) => trf!("{} {} → nessuna risposta ({})", method, path, why),
+        });
+    }
+    let observed = normalize(&lines.join("\n"));
+    stop(row_with(base, vec![("ran", json!(true)), ("exit_code", json!(0)), ("observed", s(&observed)), ("text", s(&observed))]))
+}
+
+fn shell_quote(text: &str) -> String {
+    if !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || "/._-=:,+@%".contains(c)) {
+        text.to_string()
+    } else {
+        format!("'{}'", text.replace('\'', "'\\''"))
+    }
 }
 
 /// Arguments that name a file the check wrote, or its folder, point into [`CHECK_DIR`].
@@ -1718,7 +1853,7 @@ mod tests {
     //! The same behaviours as tests/test_acceptance_checker.py: an artifact that ignores its input or
     //! was never executed is never labelled verified; one that meets the contract is.
     use super::*;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn a_guessed_script_name_runs_the_delivered_entry_point() {
@@ -1746,6 +1881,58 @@ mod tests {
         web: Option<fn(&Value) -> Value>,
         /// What a run does to the files (a renamer), before the program's output is read.
         mutate: Option<fn(&[String], &mut Map<String, Value>)>,
+        /// A real loopback server standing for the program start_shell starts.
+        server: Option<Arc<ServerRun>>,
+    }
+
+    struct ServerRun {
+        lines: Mutex<Vec<String>>,
+        stopped: std::sync::atomic::AtomicBool,
+        port: u16,
+    }
+
+    impl crate::jobs_host::Background for ServerRun {
+        fn output_since(&self, from: usize) -> (String, usize, usize) {
+            (String::new(), from, 0)
+        }
+        fn finished(&self) -> Option<Value> {
+            None
+        }
+        fn stop(&self) {
+            self.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn ports(&self) -> Vec<u16> {
+            vec![self.port]
+        }
+    }
+
+    /// A tiny HTTP server with one endpoint: GET /somma?a=X&b=Y answers {"risultato":X+Y}, 400 when
+    /// a value is not a number, 404 elsewhere.
+    fn somma_server() -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut stream = stream;
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let target = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let (status, body) = match target.split_once('?') {
+                    Some(("/somma", query)) => {
+                        let get = |k: &str| query.split('&').find_map(|p| p.strip_prefix(&format!("{k}="))).and_then(|v| v.parse::<f64>().ok());
+                        match (get("a"), get("b")) {
+                            (Some(a), Some(b)) => ("200 OK", format!("{{\"risultato\":{}}}", a + b)),
+                            _ => ("400 Bad Request", "{\"errore\":\"a e b devono essere numeri\"}".to_string()),
+                        }
+                    }
+                    _ => ("404 Not Found", "{}".to_string()),
+                };
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            }
+        });
+        port
     }
 
     fn nope<T>(name: &str) -> JR<T> {
@@ -1753,6 +1940,12 @@ mod tests {
     }
 
     impl Workspace for Fake {
+        fn start_shell(&self, line: &str, _: f64, _: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+            Ok(self.server.clone().map(|run| {
+                run.lines.lock().unwrap().push(line.to_string());
+                run as Arc<dyn crate::jobs_host::Background>
+            }))
+        }
         fn has(&self, _: &str) -> bool { true }
         fn root(&self) -> JR<Option<String>> { Ok(Some("/fake".into())) }
         fn list_files(&self) -> JR<Value> { nope("list_files") }
@@ -2166,7 +2359,7 @@ mod tests {
     }
 
     fn run(program: Program, contract: &Value) -> Value {
-        let ws = Fake { program, files: Mutex::new(Map::new()), web: None, mutate: None };
+        let ws = Fake { program, files: Mutex::new(Map::new()), web: None, mutate: None, server: None };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(check(&ws, contract, &[], None, None, &Value::Null, &s("state"))).unwrap()
     }
@@ -2182,7 +2375,7 @@ mod tests {
     }
 
     fn run_mutating(program: Program, mutate: fn(&[String], &mut Map<String, Value>), contract: &Value) -> Value {
-        let ws = Fake { program, files: Mutex::new(Map::new()), web: None, mutate: Some(mutate) };
+        let ws = Fake { program, files: Mutex::new(Map::new()), web: None, mutate: Some(mutate), server: None };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let verdict = rt.block_on(check(&ws, contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
         assert!(ws.files.lock().unwrap().keys().all(|k| !k.starts_with(CHECK_DIR)), "the check folder is left clean");
@@ -2305,7 +2498,7 @@ mod tests {
     }
 
     fn run_web(page: fn(&Value) -> Value, contract: &Value) -> Value {
-        let ws = Fake { program: unrunnable, files: Mutex::new(Map::new()), web: Some(page), mutate: None };
+        let ws = Fake { program: unrunnable, files: Mutex::new(Map::new()), web: Some(page), mutate: None, server: None };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(check(&ws, contract, &[], None, None, &Value::Null, &s("state"))).unwrap()
     }
@@ -2453,9 +2646,38 @@ mod tests {
         assert_eq!(verdict["state"], json!("observed_pass"), "{verdict}");
     }
 
+    // collaudo-app, build 8: a Node server (GET /somma) was checked as a page (no_page) and went out
+    // «non verificato». A server is started, called over loopback as the person would, and stopped.
+    fn somma_contract() -> Value {
+        let call = |path: &str| json!({"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [],
+                                                  "requests": [{"method": "GET", "path": path, "body": ""}]}, "sees": "", "shows": []});
+        let mut ok = call("/somma?a=3&b=4");
+        ok["sees"] = json!("200 con {\"risultato\":7}");
+        ok["shows"] = json!(["\"risultato\":7", "200"]);
+        let mut bad = call("/somma?a=x&b=4");
+        bad["sees"] = json!("400 con un errore");
+        bad["shows"] = json!(["400"]);
+        validate_contract(&json!({"kind": "http", "command": ["node", "main.js"], "output": "", "checks": [ok, bad]}))
+    }
+
+    #[test]
+    fn a_server_is_started_called_over_loopback_and_stopped() {
+        let contract = somma_contract();
+        assert_eq!(contract["kind"], json!("http"), "{contract}");
+        let run = Arc::new(ServerRun { lines: Mutex::new(Vec::new()), stopped: Default::default(), port: somma_server() });
+        let ws = Fake { program: unrunnable, files: Mutex::new(Map::new()), web: None, mutate: None, server: Some(run.clone()) };
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let verdict = rt.block_on(check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
+        assert_eq!(verdict["state"], json!("observed_pass"), "{verdict}");
+        let lines = run.lines.lock().unwrap().clone();
+        assert!(lines.iter().all(|l| l.contains("PORT=") && l.contains("node") && l.contains("main.js")), "{lines:?}");
+        assert!(run.stopped.load(std::sync::atomic::Ordering::SeqCst), "always stopped");
+        assert!(contract_text(&contract).contains("GET /somma?a=3&b=4"), "{}", contract_text(&contract));
+    }
+
     #[test]
     fn without_the_browser_a_web_page_is_not_executed() {
-        let ws = Fake { program: unrunnable, files: Mutex::new(Map::new()), web: None, mutate: None };
+        let ws = Fake { program: unrunnable, files: Mutex::new(Map::new()), web: None, mutate: None, server: None };
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         let verdict = rt.block_on(check(&ws, &counter_contract(), &[], None, None, &Value::Null, &s("state"))).unwrap();
         assert_eq!(verdict["reason"], json!("not_executed"), "{verdict}");

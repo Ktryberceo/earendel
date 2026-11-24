@@ -833,3 +833,24 @@ fn the_contract_the_rework_decisions_and_the_review_outcome_are_journaled() {
     assert_eq!(stages, ["contract", "rework_declined", "review_skipped", "review_insufficient"]);
     assert!(read.records.iter().any(|r| r["evidence"].to_string().contains("data,categoria,importo")));
 }
+
+/// The http checker through the real sandbox (collaudo-app, build 8: a Node server checked as a page):
+/// a delivered server that reads PORT is started on a leased loopback port, called, and stopped.
+#[test]
+fn a_delivered_node_server_is_checked_through_the_sandbox() {
+    if earendel_sandbox::workspace::which("node").is_none() {
+        eprintln!("SKIPPED: node unavailable");
+        return;
+    }
+    let temp = Temp::new("http-server");
+    let root = temp.0.join("project");
+    write(&root, "main.js", "const http = require('http');\nhttp.createServer((req, res) => {\n  const u = new URL(req.url, 'http://x');\n  if (u.pathname !== '/somma') { res.writeHead(404); return res.end('{}'); }\n  const a = Number(u.searchParams.get('a')), b = Number(u.searchParams.get('b'));\n  if (Number.isNaN(a) || Number.isNaN(b)) { res.writeHead(400, {'Content-Type': 'application/json'}); return res.end(JSON.stringify({errore: 'numeri'})); }\n  res.writeHead(200, {'Content-Type': 'application/json'}); res.end(JSON.stringify({risultato: a + b}));\n}).listen(Number(process.env.PORT) || 3000, process.env.HOST || '127.0.0.1');\n");
+    let cancel = earendel_sandbox::exec::Event::new();
+    let ws = RustWs::open(&root, &config(), None, cancel).unwrap();
+    let call = |path: &str, shows: &str| json!({"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [],
+        "requests": [{"method": "GET", "path": path, "body": ""}]}, "sees": shows, "shows": [shows]});
+    let contract = crate::developer_checker::validate_contract(&json!({"kind": "http", "command": ["node", "main.js"], "output": "",
+        "checks": [call("/somma?a=3&b=4", "{\"risultato\":7}"), call("/somma?a=x&b=4", "400")]}));
+    let verdict = crate::bridge::block_on(crate::developer_checker::check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
+    assert_eq!(verdict["state"], json!("observed_pass"), "{verdict}");
+}

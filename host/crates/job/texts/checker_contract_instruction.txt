@@ -6,7 +6,8 @@ user would, and compares what it shows with your checks.
 
 <task>
 - kind: cli (prints in the terminal), file (writes a text or data file), image (writes an image),
-  window (a Mac window app), web (a page the user opens in a browser), none (nothing the user can
+  window (a Mac window app), web (a page the user opens in a browser), http (a server the user
+  starts and then calls over HTTP; it listens on the port in the PORT environment variable), none (nothing the user can
   run: the request asks for no program, only files to copy, rename, arrange or write by hand, or an
   answer; command [], output "", checks []). Use a program kind only when the request asks for
   something the user runs; never invent a program the request does not ask for.
@@ -25,7 +26,9 @@ user would, and compares what it shows with your checks.
   the drawing; text: "dx,dy" in pixels) and wait (seconds: let the page run); seconds is 0 for the
   other actions. When a step must move a number the page shows, watch is the word written next to
   that number and change how it moves from before the step to after it: increases, decreases,
-  changes or unchanged; otherwise watch "" and change none. Each web check uses the page the way
+  changes or unchanged; otherwise watch "" and change none. For http, requests: what the user sends
+  once the server runs (method, path with its query, body), and sees and shows the answer (status
+  code and body); otherwise requests []. Each web check uses the page the way
   the request says (at least one step that is not wait); otherwise steps []. Give the checks inputs whose
   correct results differ, so a program that ignores its input cannot pass them all. When the user attached a file,
   one check uses its name as given. For a program that works on the files of a folder, name them
