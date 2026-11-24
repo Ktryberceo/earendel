@@ -5,6 +5,20 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-24 — In «one» the reading, not the resident, kept the asked level out; and a stand-in answered under the
+  asked name.** The trottola (`output/lavori-veloci-live/qwen38-trottola-engine.log`, lines 7-34): budget 45 GB,
+  Qwen3.6 35B resident with 3 slots (32.6 GB), the job named Qwen3.8 27B Q8 (38.0 GB). «Arc Medium does not fit …
+  beside the models that stay loaded (needs 38.0, 37.9 of the 45.0 left)» reads like the resident blocked it, but
+  37.9 = macOS's 10.3 + Heavy's 32.6 − the 5 GB margin: Heavy was already counted as leaving, and the 27B was 0.1
+  GB short (37.2 at one slot: 17.2 + 25.4 − 5). When the `left` number is below the budget, check which term of
+  `fit` bound before blaming the plan. What was wrong in the engine: every answer carried the name asked, so the
+  job's journal recorded `model: qwen3.8:27b` for Qwen3.6's turns 1-8; a kept level never left for a smaller
+  level asked in «one» (Medium would answer as Heavy); the stand-in kept its 3 slots. Now a stand-in's answer names
+  itself, in «one» an idle level leaves for the level asked, and a stand-in with more slots leaves once idle and
+  comes back with one. Not fixed here: the job reads `model` from its own request (`host/crates/job`, another
+  session's), and in «one» a job that names two levels reloads 38 + 25 GB at every switch (lines 54-80).
+  Tests: `with_one_model_the_asked_level_replaces_an_idle_kept_level`, `with_one_model_an_idle_resident_level_leaves_for_the_asked_one`,
+  `an_answer_from_a_stand_in_names_the_model_that_answered`, `with_one_model_a_stand_in_level_does_not_keep_its_slots`.
 - **2026-11-24 — A «Usa per» file must be sized by its own numbers everywhere; a slot file belongs to the
   model that wrote it.** Two defects of the first live «one» (Inkling 2 Mini Q8_0 as Heavy). (1) engine.log at
   both starts: «preload deferred: … it needs 48.5 GB including the margin, macOS has 46.2 free». Heavy's slot

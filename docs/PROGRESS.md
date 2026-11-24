@@ -3,6 +3,17 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-24 — motore-difetti 2: in «one» Qwen3.6 rispondeva al posto del 27B chiesto (Claude)
+- Ramo `ai/motore-difetti-memoria-slot`. Trottola con Qwen3.8 27B Q8: Qwen3.6 35B (residente, 3 slot, 32,6 GB) ha
+  risposto ai turni 1-8. Causa letta nel log: non il residente (contava già come uscente) ma la lettura di macOS,
+  10,3 + 32,6 − 5 = 37,9 GB contro i 38,0 del 27B. Ogni risposta però portava il nome chiesto: il giornale del
+  lavoro registrava il 27B.
+- Ora: la risposta di un sostituto porta il nome del modello che risponde; in «one» il livello chiesto sostituisce
+  quello inattivo (anche se tenuto); un sostituto con più slot esce appena libero e torna con uno.
+- Quattro test che fallivano prima, ora verdi; tutti i test del motore verdi. Prova dal vivo: vedi ROADMAP/report.
+- Prossimo: il job deve leggere `model` dalla risposta (sessione lavori-veloci); decidere cosa fare in «one» quando
+  il livello chiesto non entra nemmeno da solo.
+
 ## 2026-11-24 — motore-difetti: attesa infinita di Heavy in «one» e «Unable to restore slot» (Claude)
 - Ramo `ai/motore-difetti-memoria-slot`. Difetto 3: gli slot di Heavy erano scelti con le misure del Heavy di Arc
   (2 slot), poi il file Inkling Q8 a 2 slot (43,5 GB) superava il budget di 41,2: attesa senza fine. Ora le misure
