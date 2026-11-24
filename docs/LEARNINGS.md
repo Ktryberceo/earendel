@@ -5,6 +5,17 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-24 — A thinking switch in the template variables throws the whole prompt cache away.** Inkling 2
+  Mini's template writes «Thinking effort level» as a system message before the first user message; Qwen3.8 27B's
+  drops its «Reasoning effort is set to xhigh» line from the first system message when `enable_thinking` is
+  false. The developer job turns reasoning off for one «act now» turn after a turn overran its budget, then on
+  again: every switch re-read the whole prompt (bare runner, Inkling Q8: 7,567 and 10,469 tokens, `cache_n` 0,
+  63–67 s each), although message prefixes were identical. Read the template (GGUF `tokenizer.chat_template`)
+  before blaming the cache; keep template variables constant within a conversation and stop reasoning in the
+  sampler (`thinking_budget_tokens` 0 gave 0 bytes of reasoning on both families). Reuse is now journaled per
+  turn (`model` records, `cached_tokens` null when not reported). Fix 531e4ae4; evidence
+  `/Volumes/M2 990 PRO/Earendel-bench-2026-11-24/gattino-3d/inkling/{calls,tokens.jsonl}`.
+
 - **2026-11-24 — Record the dependencies supplied by the host when comparing offline 3D work.** In the [Thinking Machines demo at 0:23](https://thinkingmachines.ai/_astro/planebench-demo3.FdsHOEHH.mp4#t=23), the agent copies an existing Three.js installation into the project. The [published simulator](https://thinkingmachines.ai/art/inkling-2-mini/flight-simulator/) imports that local ES module. Our first spinning tops used pinned classic scripts from CDNs. Record first authored HTML, exported HTML, and browser verification separately. A missing library and an undefined application function require different fixes.
 
 - **2026-11-24 — Q4 can make a reasoning model loop; Q8 fixed it, and MTP buys speed but costs the margin.**
@@ -484,6 +495,17 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   fall back to an answer from the files.
 
 ## Harness and agent loop
+
+- **2026-11-24 — The host's browser never ran an animation frame, so every animated page passed.** `web_check`
+  opened WebKit in a window never on a screen and never dequeued AppKit events: `requestAnimationFrame` ran
+  0 times (measured), so the spinning top whose loop threw `mat4RotateZ` on its first frame, and any 3D scene,
+  looked fine. Off-screen windows count as occluded too; a transparent, click-through window keeping one pixel on
+  the main screen's corner, with AppKit events pumped, runs ~50 frames a second and the person sees nothing.
+  Second lesson, from the flight simulator (`turbina-volo.md`): a checker that reads only the final page text
+  cannot see a control that moves its value the wrong way; the page text before and after every step is
+  compared now, and a page nobody used (no click, key or drag) is never «verified». Scripts injected from the
+  host's content world dispatch events whose extra properties the page cannot see (`keyCode` 0): set them in
+  the event's init. Fixes e88607dd, b2661bf9, 81662575.
 
 - **2026-11-24 — Exercise the browser through the native job wrapper.** On final29 a single HTML page
   took Qwen3.6 35B coding Q4 377.1 s to deliver. The first file appeared at 83.5 s and review used 239.5 s.
