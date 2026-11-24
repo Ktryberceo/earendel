@@ -274,6 +274,8 @@ struct Saved {
     bytes: u64,
     /// The slot count of the load that saved it; `None` from an engine before 2026-11-02.
     slots: Option<usize>,
+    /// The load that saved it ([`SlotCache::set_load`]); `None` from an engine before 2026-11-24.
+    load: Option<String>,
 }
 
 #[derive(Default)]
@@ -289,6 +291,8 @@ struct State {
     /// Bytes this process has written to the folder.
     written: u64,
     held: HashMap<String, HashMap<usize, Held>>,
+    /// The model each router id loads now ([`SlotCache::set_load`]).
+    loads: HashMap<String, String>,
 }
 
 /// A chat's file is written again only with at least this many new tokens, or a tenth more: fewer
@@ -359,7 +363,10 @@ impl SlotCache {
                 // Beside the file, its start: hashes only, for the longest-start lookup after a restart.
                 // and the slot count: llama-server keeps one KV stream per slot and refuses a file of
                 // another count («n_stream mismatch»).
-                let start = json!({"model": router_id, "marks": marks, "topic": topic, "tokens": saved, "slots": st.slots.get(router_id).copied().unwrap_or(1)});
+                let mut start = json!({"model": router_id, "marks": marks, "topic": topic, "tokens": saved, "slots": st.slots.get(router_id).copied().unwrap_or(1)});
+                if let Some(load) = st.loads.get(router_id) {
+                    start["load"] = json!(load);
+                }
                 let _ = std::fs::write(self.dir.join(marks_name(&name)), start.to_string());
             }
             st.written as f64 / 1e9
@@ -402,6 +409,12 @@ impl SlotCache {
     /// The model was loaded with `n` slots (`parallel = n`).
     pub fn set_slots(&self, router_id: &str, n: usize) {
         self.state().slots.insert(router_id.into(), n.max(1));
+    }
+
+    /// The model `router_id` loads now: its file, context and KV cache type ([`load_of`]). Recorded
+    /// beside each file it saves; a file of another load is never restored into this one.
+    pub fn set_load(&self, router_id: &str, load: &str) {
+        self.state().loads.insert(router_id.into(), load.into());
     }
 
     pub fn slots(&self, router_id: &str) -> usize {
@@ -619,15 +632,21 @@ impl SlotCache {
                 let bytes = std::fs::metadata(self.dir.join(&name)).ok()?.len();
                 let marks = v["marks"].as_array()?.iter().filter_map(|m| m.as_str().map(str::to_string)).collect();
                 let held = Held { marks, topic: v["topic"].as_str().unwrap_or("").into(), tokens: v["tokens"].as_i64().unwrap_or(0), warm: false };
-                Some(Saved { name, held, bytes, slots: v["slots"].as_u64().map(|n| n as usize) })
+                Some(Saved { name, held, bytes, slots: v["slots"].as_u64().map(|n| n as usize), load: v["load"].as_str().map(str::to_string) })
             })
             .collect()
     }
 
     /// `file` can be restored into the current load of `router_id`: saved with its slot count, or
-    /// with no count known (tried once, see [`restore`](Self::restore)).
+    /// with no count known (tried once, see [`restore`](Self::restore)), and, once the load is known
+    /// ([`set_load`](Self::set_load)), by that same load. 2026-11-24: the router id stays when «Usa per»
+    /// changes Heavy's file, and files of the old one were refused («Unable to restore slot»).
     fn fits(&self, router_id: &str, file: &Saved) -> bool {
-        file.slots.is_none_or(|n| n == self.slots(router_id))
+        let same_load = match self.state().loads.get(router_id) {
+            Some(now) => file.load.as_deref() == Some(now.as_str()),
+            None => true,
+        };
+        same_load && file.slots.is_none_or(|n| n == self.slots(router_id))
     }
 
     /// Restores `name` into `slot`; a file llama-server refuses to load («Unable to restore slot»)
@@ -720,6 +739,13 @@ impl SlotCache {
             }
         }
     }
+}
+
+/// What makes a saved slot of `e` restorable: the model file (its GGUF «Usa per», else Arc's manifest),
+/// the context and the KV cache type. The slot count is kept apart (`slots` in the marks).
+pub fn load_of(e: &crate::catalog::Entry) -> String {
+    let file = e.file.as_ref().map_or_else(|| format!("manifest {}", e.manifest_digest), |f| format!("file {}", f.gguf.display()));
+    format!("{file} ctx {} kv {}", e.ctx, e.kv_cache.as_deref().unwrap_or("f16"))
 }
 
 /// The marks file beside a saved slot (`x.bin` → `x.marks`).

@@ -450,6 +450,45 @@ fn a_file_is_restored_only_with_the_slot_count_it_was_saved_with_and_dropped_whe
     assert_eq!(calls.lock().unwrap().iter().filter(|c| c.contains("heavy-old")).count(), 1);
 }
 
+/// Night of 23-24 Nov 2026: Heavy's router id (`qwen3.6-35b-coding`) stayed the same while its file
+/// changed (Qwen3.6 Q4 → Inkling 2 Mini IQ4_NL at 64K → Inkling 2 Mini Q8_0 at 256K), and engine.log
+/// ended with «restore qwen3.6-35b-coding-4780f927….bin into slot 0 (1 of 2 messages shared): HTTP 400:
+/// … Unable to restore slot: No available space in KV cache or invalid slot save file». A file is
+/// restored only into a load of the same model file, context and KV type; a file of another load, or
+/// of an engine that did not record it, is never sent to llama-server, and stays for its own load.
+#[test]
+fn a_file_is_restored_only_into_the_load_of_the_model_that_saved_it() {
+    let dir = scratch("slot-load");
+    let (port, calls) = fake_slots_failing(dir.clone(), 9_000, vec![]);
+    let cache = SlotCache::new(dir.clone(), 1 << 30, 4096);
+    let doc = "Arc.\n<context>registro</context>";
+    let long = chat(doc, &["Chi amministra?"]);
+    cache.set_load("heavy", "qwen-q4.gguf ctx 262144 kv q8_0");
+    let lease = cache.acquire_request(port, "heavy", &long).unwrap();
+    cache.release_with(port, "heavy", &lease, earendel_engine::slots::Usage { prompt: 9_000, cached: Some(0) });
+    cache.save_all(port, "heavy");
+    let name = SlotCache::file_name("heavy", &prefix_key("heavy", &long).unwrap());
+    // An older engine's file of the same start, with no load recorded.
+    std::fs::write(dir.join("heavy-legacy.bin"), [0u8; 3]).unwrap();
+    let marks = earendel_engine::slots::marks("heavy", &chat(doc, &["altro", "x", "y"]));
+    std::fs::write(dir.join("heavy-legacy.marks"), json!({"model": "heavy", "marks": marks, "topic": "x", "tokens": 9_500, "slots": 1}).to_string()).unwrap();
+    // Another file under the same router id: nothing is restored, nothing is removed.
+    cache.forget("heavy");
+    cache.set_load("heavy", "inkling-q8.gguf ctx 262144 kv q8_0");
+    for q in [long.clone(), chat(doc, &["Quanto costa il tetto?"])] {
+        let l = cache.acquire_request(port, "heavy", &q).unwrap();
+        assert!(l.note.as_deref().is_none_or(|n| !n.contains("restore")), "{:?}", l.note);
+        cache.abandon("heavy", &l);
+    }
+    assert!(!calls.lock().unwrap().iter().any(|c| c.starts_with("restore")), "{:?}", calls.lock().unwrap());
+    assert!(dir.join(&name).is_file(), "kept for its own model");
+    // Its own model again: restored.
+    cache.forget("heavy");
+    cache.set_load("heavy", "qwen-q4.gguf ctx 262144 kv q8_0");
+    let back = cache.acquire_request(port, "heavy", &long).unwrap();
+    assert!(back.note.as_deref().is_some_and(|n| n.starts_with(&format!("restore {name} into slot 0: {{"))), "{:?}", back.note);
+}
+
 /// final27 (2026-11-02): twenty Heavy anchors (5.6 GB) filled the 6 GiB budget, so a 28,920-token
 /// chat on an attached document saved at 21:54 was removed by the next saves, and its follow-up
 /// read all 29,035 tokens again (45 s). Anchors keep at most half of the budget, and beyond that

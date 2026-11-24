@@ -287,6 +287,7 @@ impl Facade {
         if let Some(cache) = &cfg.slots {
             for e in &cfg.catalog.entries {
                 cache.set_slots(&e.router_id(), e.slots.max(1) as usize);
+                cache.set_load(&e.router_id(), &slots::load_of(e));
             }
         }
         let inner = Arc::new(Inner {
@@ -2463,6 +2464,7 @@ fn swap_level(inner: &Inner, e: &Entry) -> bool {
     }
     if let Some(c) = &inner.cfg.slots {
         c.forget(&id);
+        c.set_load(&id, &slots::load_of(e));
         let prefix = format!("{id}-");
         for f in std::fs::read_dir(c.dir()).into_iter().flatten().flatten() {
             if f.file_name().to_string_lossy().starts_with(&prefix) {
