@@ -121,7 +121,9 @@ treatment. Then, from collaudo-app on build 15 (not fixed tonight):
   quotes inside the argument. The program rightly refused «carattere non atteso: '"'» and the host asked for rework
   (23:08:11), then `input_ignored` (23:10:23), probably from the same cause. The quotes that wrap an example in the
   prose (" " “ ” « » ' ` ‘ ’) must be stripped before passing the argument. An argument the host built wrong must
-  never cause rework.
+  never cause rework. The same job delivered only main.rs, with no Cargo.toml, so the «cargo test» the request
+  asked for cannot run (the tests pass with rustc --test). A tool the request names (cargo test, pytest) should
+  be required of the delivery.
 
 Other open items: `check.sh` on the final commit at 00:40 (not run while the
 tester measures); merge into main is the coordinator's and Giuseppe's call.
