@@ -595,7 +595,8 @@ fn a_chats_slot_is_saved_only_when_another_chat_takes_it_an_unload_or_an_idle_wh
         let before = w.seen.lock().unwrap().len();
         let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "messages": messages, "think": true})));
         assert_eq!(status, 200);
-        w.seen.lock().unwrap()[before..].iter().map(|(_, p, b)| (p.clone(), b["filename"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>()
+        // The template probe (`/apply-template`, once per load) reads nothing into a slot.
+        w.seen.lock().unwrap()[before..].iter().filter(|(_, p, _)| p != "/apply-template").map(|(_, p, b)| (p.clone(), b["filename"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>()
     };
     let file_of = |doc: &str, first: &str| {
         let request = json!({"messages": [{"role": "system", "content": format!("Arc.\n<context>{doc}</context>")}, {"role": "user", "content": first}]});

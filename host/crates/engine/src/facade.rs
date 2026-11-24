@@ -1853,7 +1853,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             if let Some(what) = &lease.note {
                 eprintln!("[earendel-engine] {what}");
             }
-            let warm_other = lease.held.as_ref().filter(|h| h.warm).is_some_and(|h| h.marks.first() != slots::Shape::of(&id, &request).marks.first());
+            let warm_other = lease.held.as_ref().filter(|h| h.warm).is_some_and(|h| h.marks.first() != lease.shape.marks.first());
             if warm_other {
                 eprintln!("[earendel-engine] {id}: the slot held a prewarm with other tools; this request's tools: {}", crate::prewarm::tool_names(&request));
             }

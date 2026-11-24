@@ -5,6 +5,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-24 — A template that renders the reasoning switch early needs its own slot cache per switch.** Defect 5:
+  with Inkling 2 Mini and Qwen3.8 27B a job turn without reasoning, and the turn after it with reasoning again,
+  each read the whole prompt again (7,567 and 10,469 tokens). Stopping reasoning in the sampler, which keeps
+  the template variables the same, does not work on every model: `thinking_budget_tokens` 0, 8 and 16 never
+  answered on Inkling (`output/lavori-veloci-live/think-probe-inkling.txt`). The engine now asks llama-server
+  (`/apply-template`, once per load) whether a probe chat with reasoning on and off differs before its last
+  question. If it does, the template variables become part of the chat's key and its first mark: the turn
+  without reasoning is another chat, the one with reasoning is saved before it and restored when reasoning
+  comes back, so only the new tail is read. A late switch (Qwen3.6) or a failed probe changes nothing. The first
+  turn without reasoning still reads everything; avoiding that needs a way to stop reasoning without changing
+  the variables that works on every model.
+
 - **2026-11-24 — In «one» the reading, not the resident, kept the asked level out; and a stand-in answered under the
   asked name.** The trottola (`output/lavori-veloci-live/qwen38-trottola-engine.log`, lines 7-34): budget 45 GB,
   Qwen3.6 35B resident with 3 slots (32.6 GB), the job named Qwen3.8 27B Q8 (38.0 GB). «Arc Medium does not fit …

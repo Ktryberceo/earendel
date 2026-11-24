@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Model engine: two fixes from the first live «one»
+- Prompt cache when a job turns reasoning off and on again: with models whose template writes that switch
+  before the messages (Inkling 2 Mini, Qwen3.8 27B), the turn with reasoning is restored from disk, not read
+  again from the start.
 - A level using another file («Usa per») gets the slots its own size allows: Inkling 2 Mini Q8_0 as Heavy no
   longer waits for good at the start («needs 48.5 GB including the margin, macOS has 46.2 free»).
 - When Heavy is not ready at the start, the preparation screen says why and that it loads by itself.

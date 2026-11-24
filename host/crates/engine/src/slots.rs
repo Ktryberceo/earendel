@@ -40,6 +40,13 @@ use std::time::Duration;
 /// The start every turn of a chat repeats: the tools, the system message and the first user
 /// message of an OpenAI request. `None` without a user message.
 pub fn prefix_key(router_id: &str, request: &Value) -> Option<String> {
+    prefix_key_with(router_id, request, false)
+}
+
+/// [`prefix_key`], with the request's template variables (`chat_template_kwargs`) part of the
+/// start when `variables` is true: for a model whose template renders them before the messages
+/// ([`variables_change_start`]), reasoning on and off are two prompts that share nothing.
+pub fn prefix_key_with(router_id: &str, request: &Value, variables: bool) -> Option<String> {
     let messages = request["messages"].as_array()?;
     let first_user = messages.iter().find(|m| m["role"] == "user")?;
     let system = messages.iter().take_while(|m| m["role"] == "system").collect::<Vec<_>>();
@@ -47,6 +54,9 @@ pub fn prefix_key(router_id: &str, request: &Value) -> Option<String> {
     for part in [json!(router_id), request["tools"].clone(), json!(system), first_user["content"].clone()] {
         h.update(part.to_string().as_bytes());
         h.update([0]);
+    }
+    if variables {
+        h.update(request["chat_template_kwargs"].to_string().as_bytes());
     }
     Some(hex(h))
 }
@@ -59,10 +69,19 @@ fn hex(h: Sha256) -> String {
 /// the first `i` messages. Two requests share their first `k` messages exactly when their first
 /// `k + 1` marks are equal. Hashes only: no text of the chat is kept or logged.
 pub fn marks(router_id: &str, request: &Value) -> Vec<String> {
+    marks_with(router_id, request, false)
+}
+
+/// [`marks`], with the template variables in the first mark when `variables` is true (see
+/// [`prefix_key_with`]).
+pub fn marks_with(router_id: &str, request: &Value, variables: bool) -> Vec<String> {
     let mut h = Sha256::new();
     for part in [json!(router_id), request["tools"].clone()] {
         h.update(part.to_string().as_bytes());
         h.update([0]);
+    }
+    if variables {
+        h.update(request["chat_template_kwargs"].to_string().as_bytes());
     }
     let mut out = vec![hex(h.clone())];
     for m in request["messages"].as_array().into_iter().flatten() {
@@ -96,6 +115,11 @@ pub struct Shape {
 
 impl Shape {
     pub fn of(router_id: &str, request: &Value) -> Shape {
+        Shape::of_with(router_id, request, false)
+    }
+
+    /// [`Shape::of`], with the template variables in its start when `variables` is true.
+    pub fn of_with(router_id: &str, request: &Value, variables: bool) -> Shape {
         let messages = request["messages"].as_array().cloned().unwrap_or_default();
         let topic = messages.iter().find(|m| m["role"] == "user").map(|m| {
             let mut h = Sha256::new();
@@ -103,13 +127,61 @@ impl Shape {
             hex(h)
         });
         Shape {
-            marks: marks(router_id, request),
+            marks: marks_with(router_id, request, variables),
             topic: topic.unwrap_or_default(),
             roles: messages.iter().map(|m| m["role"].as_str().unwrap_or("?").to_string()).collect(),
             estimate: (json!(messages).to_string().len() / 3) as i64,
             stable: messages.iter().position(|m| m["role"] == "user").unwrap_or(messages.len()),
         }
     }
+}
+
+/// Two renderings of the same probe chat, reasoning on and off, part before its last user message
+/// (`last_user`, the text of that message): the template variables are rendered early, so switching
+/// them reads the whole prompt again (Inkling 2 Mini writes its effort level before the first user
+/// message, Qwen3.8 27B drops a system line; defect 5, 2026-11-24). `false` when the marker is in
+/// neither, so an unknown template keeps the behaviour of before.
+pub fn variables_change_start(on: &str, off: &str, last_user: &str) -> bool {
+    match (on.rfind(last_user), off.rfind(last_user)) {
+        (Some(a), Some(b)) => on[..a] != off[..b],
+        _ => false,
+    }
+}
+
+/// The probe chat for [`variables_change_start`]: a system, a question, an answer, a question.
+const PROBE_LAST: &str = "earendel-probe-question-2";
+
+fn probe_body(router_id: &str, kwargs: &Value, thinking: bool) -> Value {
+    let mut vars = kwargs.as_object().cloned().unwrap_or_default();
+    vars.insert("enable_thinking".into(), json!(thinking));
+    if thinking {
+        vars.remove("reasoning_effort");
+    } else {
+        vars.insert("reasoning_effort".into(), json!("none"));
+    }
+    json!({
+        "model": router_id,
+        "messages": [
+            {"role": "system", "content": "earendel-probe-system"},
+            {"role": "user", "content": "earendel-probe-question-1"},
+            {"role": "assistant", "content": "earendel-probe-answer"},
+            {"role": "user", "content": PROBE_LAST},
+        ],
+        "chat_template_kwargs": vars,
+    })
+}
+
+/// llama-server's `/apply-template` for `body`: the prompt it would read.
+fn render(router_port: u16, body: &Value) -> Result<String, String> {
+    let r = crate::http::call(router_port, "POST", "/apply-template", Some(body.to_string().as_bytes()), Some(Duration::from_secs(10)))
+        .map_err(|e| format!("llama-server: {e}"))?;
+    let status = r.status;
+    let text = r.read_all().map_err(|e| e.to_string())?;
+    if status != 200 {
+        return Err(format!("HTTP {status}"));
+    }
+    let v: Value = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
+    v["prompt"].as_str().map(str::to_string).ok_or_else(|| "no prompt".to_string())
 }
 
 /// llama-server's environment for `EARENDEL_SLOTS_DEBUG=1`: on a cache miss it logs the tokens
@@ -293,6 +365,9 @@ struct State {
     held: HashMap<String, HashMap<usize, Held>>,
     /// The model each router id loads now ([`SlotCache::set_load`]).
     loads: HashMap<String, String>,
+    /// Whether each model's template renders its variables before the messages
+    /// ([`variables_change_start`]), probed once per load.
+    early_variables: HashMap<String, bool>,
 }
 
 /// A chat's file is written again only with at least this many new tokens, or a tenth more: fewer
@@ -414,7 +489,36 @@ impl SlotCache {
     /// The model `router_id` loads now: its file, context and KV cache type ([`load_of`]). Recorded
     /// beside each file it saves; a file of another load is never restored into this one.
     pub fn set_load(&self, router_id: &str, load: &str) {
-        self.state().loads.insert(router_id.into(), load.into());
+        let mut st = self.state();
+        if st.loads.get(router_id).map(String::as_str) != Some(load) {
+            st.early_variables.remove(router_id);
+        }
+        st.loads.insert(router_id.into(), load.into());
+    }
+
+    /// Whether `request`'s template variables belong to its chat's start: the model's template
+    /// renders them before the messages. Probed with `/apply-template` the first time a request of
+    /// this model carries variables; a failed probe counts as no (the behaviour of before).
+    pub fn variables_in_start(&self, router_port: u16, router_id: &str, request: &Value) -> bool {
+        if !request["chat_template_kwargs"].is_object() {
+            return false;
+        }
+        if let Some(known) = self.state().early_variables.get(router_id) {
+            return *known;
+        }
+        let kwargs = &request["chat_template_kwargs"];
+        let early = match (render(router_port, &probe_body(router_id, kwargs, true)), render(router_port, &probe_body(router_id, kwargs, false))) {
+            (Ok(on), Ok(off)) => variables_change_start(&on, &off, PROBE_LAST),
+            (Err(e), _) | (_, Err(e)) => {
+                eprintln!("[earendel-engine] {router_id}: the template could not be probed ({e}); reasoning on and off share one chat cache");
+                false
+            }
+        };
+        if early {
+            eprintln!("[earendel-engine] {router_id}: its template renders the reasoning switch before the messages; a turn without reasoning keeps its own slot cache");
+        }
+        self.state().early_variables.insert(router_id.into(), early);
+        early
     }
 
     pub fn slots(&self, router_id: &str) -> usize {
@@ -430,8 +534,10 @@ impl SlotCache {
     /// [`acquire`](Self::acquire) for an OpenAI request: its chat's key and its shape. `None`
     /// without a user message.
     pub fn acquire_request(&self, router_port: u16, router_id: &str, request: &Value) -> Option<Lease> {
-        let key = prefix_key(router_id, request)?;
-        Some(self.take(router_port, router_id, &key, Shape::of(router_id, request)))
+        request["messages"].as_array()?.iter().find(|m| m["role"] == "user")?;
+        let variables = self.variables_in_start(router_port, router_id, request);
+        let key = prefix_key_with(router_id, request, variables)?;
+        Some(self.take(router_port, router_id, &key, Shape::of_with(router_id, request, variables)))
     }
 
     fn take(&self, router_port: u16, router_id: &str, key: &str, shape: Shape) -> Lease {
@@ -521,7 +627,8 @@ impl SlotCache {
     /// Before a prewarm (`crate::prewarm`): a slot for `request`'s start only, the messages before
     /// its first question, kept as that start's anchor. `None` without a user message.
     pub fn acquire_start(&self, router_port: u16, router_id: &str, request: &Value) -> Option<Lease> {
-        let mut shape = Shape::of(router_id, request);
+        let variables = self.variables_in_start(router_port, router_id, request);
+        let mut shape = Shape::of_with(router_id, request, variables);
         if shape.stable >= shape.roles.len() {
             return None;
         }
