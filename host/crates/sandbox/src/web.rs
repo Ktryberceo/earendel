@@ -341,8 +341,12 @@ impl Workspace {
         let held: f64 = steps.iter().filter_map(|s| s["seconds"].as_f64()).sum();
         let seconds = BASE_SECONDS + STEP_SECONDS * steps.len() as u64 + held.ceil() as u64;
         let shot_path = private.join("screenshot.png");
-        let request = json!({"url": format!("http://127.0.0.1:{}/{page}", server.port), "steps": steps,
+        let mut request = json!({"url": format!("http://127.0.0.1:{}/{page}", server.port), "steps": steps,
                              "screenshot": shot_path.to_string_lossy(), "width": 1024, "height": 768, "timeout": seconds});
+        // Tests only: the window is not shown, as with the display off or the screen locked.
+        if std::env::var("EARENDEL_WEB_CHECK_HIDDEN").as_deref() == Ok("1") {
+            request["hidden"] = json!(true);
+        }
         let request_path = private.join("request.json");
         std::fs::write(&request_path, request.to_string())?;
         let ran = host::run(&[&tool.to_string_lossy(), &request_path.to_string_lossy()], None, Duration::from_secs(seconds + 15));
@@ -371,7 +375,7 @@ impl Workspace {
         answer.insert("ok".into(), json!(ok));
         answer.insert("reason".into(), reason);
         answer.insert("page".into(), json!(page));
-        for key in ["status", "title", "steps", "controls", "blocked", "text_before", "frames"] {
+        for key in ["status", "title", "steps", "controls", "blocked", "text_before", "frames", "frames_source"] {
             answer.insert(key.into(), helper.remove(key).unwrap_or(Value::Null));
         }
         answer.insert("text".into(), json!(text));

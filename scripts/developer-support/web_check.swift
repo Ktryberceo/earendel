@@ -31,6 +31,23 @@ let MAX_CONSOLE = 20
 // before any page script runs; the hooks live in the page world so they see what the page logs.
 let consoleHook = """
 (() => {
+  // Frames with the display off or the screen locked (WebKit then runs none, measured): every
+  // animation-frame callback also gets a timer, and whichever comes first runs it once. With the
+  // display on, native frames win as before; hidden, the page's code still runs frame by frame.
+  const nativeRAF = window.requestAnimationFrame.bind(window), nativeCAF = window.cancelAnimationFrame.bind(window);
+  const pending = new Map(); let seq = 0;
+  window.requestAnimationFrame = (callback) => {
+    const id = ++seq; let done = false;
+    const run = (time, timer) => { if (done) return; done = true; const p = pending.get(id); pending.delete(id);
+      if (p) { if (timer) nativeCAF(p[0]); else clearTimeout(p[1]); }
+      callback(time); };
+    pending.set(id, [nativeRAF((t) => run(t, false)), setTimeout(() => run(performance.now(), true), 40), run]);
+    return id;
+  };
+  // Hidden pages get slow timers: the helper also sends a tick every ~25 ms, which runs the waiting
+  // callbacks as one frame.
+  window.addEventListener('earendel-tick', () => { const now = performance.now(); for (const p of Array.from(pending.values())) p[2](now, true); });
+  window.cancelAnimationFrame = (id) => { const p = pending.get(id); if (p) { nativeCAF(p[0]); clearTimeout(p[1]); pending.delete(id); } };
   const post = (kind, text) => { try { window.webkit.messageHandlers.earendel.postMessage({kind, text: String(text).slice(0, 500)}); } catch (_) {} };
   const show = (v) => { try { return typeof v === 'string' ? v : (v instanceof Error ? (v.name + ': ' + v.message) : JSON.stringify(v)); } catch (_) { return String(v); } };
   const original = console.error.bind(console);
@@ -354,7 +371,8 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUID
         window.level = .floating
         let screen = NSScreen.screens.first?.frame ?? .zero
         window.setFrameOrigin(NSPoint(x: screen.minX - frame.width + 1, y: screen.minY - frame.height + 1))
-        window.orderFrontRegardless()
+        // `hidden` (tests): as with the display off or the screen locked, the window is not shown.
+        if (request["hidden"] as? Bool) != true { window.orderFrontRegardless() }
     }
 
     func allowed(_ url: URL?) -> Bool {
@@ -409,11 +427,21 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUID
     }
 }
 
+/// The page the helper sends frame ticks to while it waits (set once the page is loading).
+var ticking: WKWebView? = nil
+var lastTick = Date.distantPast
+
 /// Spin the main run loop until `done()` or the deadline. AppKit's events are dequeued too:
 /// without them the window's on-screen state never reaches WebKit and no frame runs (measured).
+/// Every ~25 ms a frame tick goes to the page, which drives its animation frames when the display
+/// is off or the screen locked (WebKit then runs none and slows hidden timers to a few a second).
 func wait(until deadline: Date, _ done: () -> Bool) -> Bool {
     while !done() {
         if Date() >= deadline { return false }
+        if let page = ticking, Date().timeIntervalSince(lastTick) >= 0.025 {
+            lastTick = Date()
+            page.evaluateJavaScript("if (window.__earendelFrames) window.__earendelFrames.t++; window.dispatchEvent(new Event('earendel-tick')); 0", in: nil, in: .defaultClient) { _ in }
+        }
         let slice = Date().addingTimeInterval(0.02)
         if let event = NSApplication.shared.nextEvent(matching: .any, until: slice, inMode: .default, dequeue: true) {
             NSApplication.shared.sendEvent(event)
@@ -454,6 +482,11 @@ let deadline = started.addingTimeInterval(timeout)
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
+// No App Nap or timer coalescing while the page is checked: hidden (display off, screen locked) its
+// frames run on timers, which macOS would otherwise slow to a few a second (measured).
+let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
+                                                     reason: "Earendel checks a page")
+_ = activity
 // The display stays on while the page is checked (released when the helper exits).
 var displayAwake: IOPMAssertionID = 0
 IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
@@ -489,8 +522,12 @@ func finish(_ reason: String?, _ stepRows: [[String: Any]]) -> Never {
     result["reason"] = reason ?? NSNull()
     result["ok"] = reason == nil
     result["status"] = check.status ?? NSNull()
-    if case .success(let value)? = call(check, "return window.__earendelFrames ? window.__earendelFrames.n : 0;", [:], until: Date().addingTimeInterval(3)) {
-        result["frames"] = value
+    // Native frames, else the ticks the page ran on timers (display off, screen locked): the
+    // page's code ran either way; frames_source says which.
+    if case .success(let value)? = call(check, "const f = window.__earendelFrames || {}; return [f.n || 0, f.t || 0];", [:], until: Date().addingTimeInterval(3)),
+       let pair = value as? [Int], pair.count == 2 {
+        result["frames"] = pair[0] > 0 ? pair[0] : pair[1]
+        result["frames_source"] = pair[0] > 0 ? "display" : "timers"
     }
     result["console"] = check.console
     result["blocked"] = check.blocked + sink.targets.map { "proxy: " + $0 }
@@ -534,25 +571,12 @@ if !check.loaded { result["error"] = check.loadError ?? ""; finish("load_failed"
 if let code = check.status, code >= 400 { finish("http_\(code)", []) }
 // The host's own frame counter, in its content world: frames the browser rendered, whatever the
 // page does. Zero frames means the check could not see the page run (the screen is asleep).
-let counter = "if (!window.__earendelFrames) { window.__earendelFrames = {n: 0}; const f = () => { window.__earendelFrames.n++; requestAnimationFrame(f); }; requestAnimationFrame(f); } return true;"
+let counter = "if (!window.__earendelFrames) { window.__earendelFrames = {n: 0, t: 0}; const f = () => { window.__earendelFrames.n++; requestAnimationFrame(f); }; requestAnimationFrame(f); } return true;"
 _ = call(check, counter, [:], until: deadline)
+ticking = check.webView
 // The page runs for a second as a person would watch it (timers, local data, animation frames):
 // an error in a later frame of its loop is seen.
 _ = wait(until: min(deadline, Date().addingTimeInterval(OBSERVE_AFTER_LOAD))) { false }
-// No frame at all: the display slept (a request sent and left alone, live 2026-11-24). The display
-// is woken once, as a key press would, and the page watched again; a check never passes unseen.
-func framesSoFar() -> Int {
-    if case .success(let value)? = call(check, "return window.__earendelFrames ? window.__earendelFrames.n : 0;", [:], until: Date().addingTimeInterval(3)) {
-        return (value as? Int) ?? 0
-    }
-    return 0
-}
-if framesSoFar() == 0 {
-    var activity: IOPMAssertionID = 0
-    IOPMAssertionDeclareUserActivity("Earendel checks a page" as CFString, kIOPMUserActiveLocal, &activity)
-    _ = wait(until: min(deadline, Date().addingTimeInterval(OBSERVE_AFTER_LOAD + 1.5))) { false }
-    result["woke_display"] = true
-}
 func pageText() -> String {
     if case .success(let value)? = call(check, stepScript + "\nreturn shown();", [:], until: min(deadline, Date().addingTimeInterval(3))) { return (value as? String) ?? "" }
     return ""

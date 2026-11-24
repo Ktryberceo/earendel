@@ -385,3 +385,39 @@ fn replay_a_page() {
     let steps: Value = serde_json::from_str(&steps).unwrap();
     println!("REPLAY {}", ws.check_web("", &steps, None).unwrap());
 }
+
+// The person sends a request and walks away; the display sleeps and the Mac locks (live, 2026-11-24:
+// no frame, every page «not verified»). With the window not shown, as then, the page still runs its
+// animation frames on timers: a loop error is caught and a held key still acts. One process runs
+// these with the environment switch, so they are serialized by a lock.
+static HIDDEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn hidden<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("EARENDEL_WEB_CHECK_HIDDEN", "1");
+    let out = f();
+    std::env::remove_var("EARENDEL_WEB_CHECK_HIDDEN");
+    out
+}
+
+#[test]
+fn with_the_window_hidden_the_page_still_runs_its_frames_and_errors_are_caught() {
+    let temp = Temp::new();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let page = "<!doctype html><title>Loop</title><p id=o>0</p><script>let n=0;function f(){n++;o.textContent='frames '+n;if(n===12){undefinedRotate(n)}requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let result = hidden(|| ws.check_web("", &json!([timed("wait", "", "", 1.0)]), None).unwrap());
+    assert_eq!(result["frames_source"], json!("timers"), "{result}");
+    assert_eq!(result["reason"], json!("page_errors"), "{result}");
+    assert!(result["console"].to_string().contains("undefinedRotate"), "{result}");
+
+    let page = "<!doctype html><title>Quota</title><p id=o></p><script>const down={};let alt=100;\
+        addEventListener('keydown',e=>{down[e.key]=true});addEventListener('keyup',e=>{down[e.key]=false});\
+        function f(){if(down.ArrowUp)alt+=1;o.textContent='Quota '+alt;requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let result = hidden(|| ws.check_web("", &json!([timed("hold", "", "ArrowUp", 1.0)]), None).unwrap());
+    assert_eq!(result["ok"], json!(true), "{result}");
+    let before = number_in(result["text_before"].as_str().unwrap(), "Quota");
+    let held = number_in(result["steps"][0]["page_text"].as_str().unwrap(), "Quota");
+    assert!(held - before >= 5.0, "held 1 s hidden: {before} -> {held}: {result}");
+}
