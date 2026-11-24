@@ -161,3 +161,26 @@ fn with_one_model_an_idle_resident_level_leaves_for_the_asked_one() {
     let d = p.admit(&short, "medium", true, false, Instant::now());
     assert!(matches!(&d, Decision::Use { id, unload, note: Some(n) } if id == "heavy" && unload.is_empty() && (n.left_gb - 37.9).abs() < 1e-6), "{d:?}");
 }
+
+/// collaudo-app build 8 (2026-11-24): in «one» Light loaded for the classifier at the start
+/// («qwen3.5-9b loads for a request (11.1 GB …)») while Heavy waited for memory: Light is outside the
+/// plan, so its request took the path of a model the person chose and loaded beside nothing. In
+/// «one» Light never loads: its request is Heavy's, which waits or is refused with Heavy's numbers.
+#[test]
+fn with_one_model_light_never_loads_even_when_heavy_does_not_fit_yet() {
+    let now = Instant::now();
+    let mut v = view(false, false);
+    // Heavy (38.8 GB) does not fit in what macOS has free now; Light (11.1) would.
+    v.reading = Reading { strict_gb: Some(20.0), macos_gb: Some(20.0), swap_growth_gb: None };
+    let mut one = Policy::with_mode(Duration::from_secs(600), true);
+    for explicit in [true, false] {
+        match one.admit(&v, "light", explicit, false, now) {
+            Decision::Use { id, .. } => assert_ne!(id, "light", "explicit {explicit}: Light loaded in «one»"),
+            Decision::Refuse(n) => assert_eq!(n.asked, Role::Heavy, "the refusal is Heavy's: {n:?}"),
+            Decision::Defer(_) => {}
+        }
+    }
+    // «two» is unchanged: Light loads for its request.
+    let mut two = Policy::with_mode(Duration::from_secs(600), false);
+    assert!(matches!(two.admit(&v, "light", true, false, now), Decision::Use { ref id, .. } if id == "light"));
+}

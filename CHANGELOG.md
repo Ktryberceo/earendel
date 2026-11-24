@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Model engine: two fixes from the first live «one»
+- In «one» Light never loads, not even for the classifier while Heavy waits for memory at the start: the
+  request goes to Heavy, or is refused with Heavy's numbers.
 - Prompt cache when a job turns reasoning off and on again: with models whose template writes that switch
   before the messages (Inkling 2 Mini, Qwen3.8 27B), the turn with reasoning is restored from disk, not read
   again from the start.
