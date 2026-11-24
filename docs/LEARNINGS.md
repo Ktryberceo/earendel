@@ -5,6 +5,23 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-24 — A «Usa per» file must be sized by its own numbers everywhere; a slot file belongs to the
+  model that wrote it.** Two defects of the first live «one» (Inkling 2 Mini Q8_0 as Heavy). (1) engine.log at
+  both starts: «preload deferred: … it needs 48.5 GB including the margin, macOS has 46.2 free». Heavy's slot
+  count is chosen before each load from Arc's own Heavy sizes (`memory_gb(Role::Heavy, n)`: 2 slots = 29.0 GB fit
+  in 41.2), then the policy judged the file at that count (38.8 + 4.7 = 43.5 GB > 41.2): a wait no reading could
+  end; Heavy only loaded through the role swap after Light, and in «one» Light loaded at all. 46.2 is the budget
+  plus the 5 GB margin, the same at every start: a figure that never changes in a «waiting for memory» line is a
+  rule, not the Mac. (2) Every «Unable to restore slot» (engine.log lines 5379, 5380, 5483, 5485, 5608) restored a
+  file saved by the other architecture under the same router id (`qwen3.6-35b-coding`: Qwen3.6 ↔ Inkling across
+  restarts); Inkling IQ4_NL anchors restored fine into Inkling Q8_0. llama-server says only «No available space in
+  KV cache or invalid slot save file», and its own log of that night had already rotated (six files kept). The
+  marks now record the load (file or manifest, ctx, KV type) and other loads are skipped — stricter than needed
+  (same-architecture reuse is given up). Live A/B on test ports (`output/motore-difetti/`): final29's engine loaded
+  Inkling with 22 GB read but deferred with 40-41 GB read (more room → two slots → never fits), then restored a
+  Qwen anchor into Inkling with HTTP 400; this branch's engine loaded with one slot and tried no file. Tests: `a_heavy_file_loads_at_the_start_with_the_slots_its_own_size_allows`,
+  `a_file_is_restored_only_into_the_load_of_the_model_that_saved_it`. Branch `ai/motore-difetti-memoria-slot`.
+
 - **2026-11-24 — Q4 can make a reasoning model loop; Q8 fixed it, and MTP buys speed but costs the margin.**
   Inkling 2 Mini at 256K, 8 one-shot Arc Bench tasks, hidden verifiers: IQ4_NL hit the 24,576-token cap without
   code on 4/8; Q8_0 passed 7/8 with 0 caps on the first attempt (1 cap in 10 runs overall). Qwen3.6 35B Q8 with

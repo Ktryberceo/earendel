@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Model engine: two fixes from the first live «one»
+- A level using another file («Usa per») gets the slots its own size allows: Inkling 2 Mini Q8_0 as Heavy no
+  longer waits for good at the start («needs 48.5 GB including the margin, macOS has 46.2 free»).
+- When Heavy is not ready at the start, the preparation screen says why and that it loads by itself.
+- A saved chat cache is restored only into the model that saved it: no more «Unable to restore slot» after
+  Heavy's file changed.
+
 ### final29 · 0.3.1-rc1
 - The macOS candidate brings the chat approval cards, provider settings and model picker together with the final28r fixes, the updated llama.cpp engine and model memory modes in one build.
 

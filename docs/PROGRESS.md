@@ -3,6 +3,18 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-24 — motore-difetti: attesa infinita di Heavy in «one» e «Unable to restore slot» (Claude)
+- Ramo `ai/motore-difetti-memoria-slot`. Difetto 3: gli slot di Heavy erano scelti con le misure del Heavy di Arc
+  (2 slot), poi il file Inkling Q8 a 2 slot (43,5 GB) superava il budget di 41,2: attesa senza fine. Ora le misure
+  sono quelle del file; se la memoria manca davvero, la preparazione dice il motivo.
+- Difetto 4: i file di slot di Qwen3.6 venivano ripristinati in Inkling (stesso nome del router). Ora le marks
+  registrano file, contesto e cache KV; un file di un altro modello non viene più provato.
+- Test che fallivano prima e passano ora (engine + setup). Dal vivo, «one» + Inkling Q8 su porte di prova: il
+  motore di final29 con 22 GB letti carica, con 40-41 GB letti rimanda («48,5 … 46,2»: più memoria libera, peggio)
+  e ripristina un'ancora di Qwen in Inkling con HTTP 400; il motore del ramo carica (1 slot) e non prova il file.
+  Evidenze: `output/motore-difetti/` nel worktree laughing-bhabha-ec4ae4.
+- Prossimo: integrazione nella build e check.sh completo dal coordinatore.
+
 ## 2026-11-24 — Notte e mattina con Codex: classifica Heavy e consegna veloce delle pagine HTML
 - final29 notarizzata e su main (3398f6c2). Consegna di Codex in `docs/prompts/handoff-codex-2026-11-24.md`.
 - Candidati Heavy a 256K (8 compiti): Inkling 2 Mini Q8 7/8 (~13 min a compito), Qwen3.6 35B Q8 + MTP 6/8
