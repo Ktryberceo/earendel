@@ -97,19 +97,21 @@ Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 [docs/prompts/next-session-2026-11-24.md](docs/prompts/next-session-2026-11-24.md)): one build with the five
 branches of 2026-11-23 — `ai/inkling-2-mini` (llama.cpp b12649, Inkling 2 Mini in the catalog, «Usa per» measured
 by llama-server, ubatch per level), `ai/memoria-modelli` (`memory_mode`, same commit 36891ffc), `ai/final28-difetti`,
-`ai/chat-schede`, `ai/t3code-fornitori` (`in_progress`, stopped 2026-11-24 ~00:20, see
-`output/STATO-integrazione-29.md` in worktree `laughing-bhabha-ec4ae4`). `scripts/check.sh` on the merged tree:
-everything green except two earendel-i18n tests, fixed in 4e934d75 (i18n and cloud_gate tests green); a full rerun,
-the final29 build (`output/dist-031-final29`), notarization, Gatekeeper and moving `main` forward are still to do.
-Not installed in /Applications, nothing pushed.
-**Not yet tried live on final29:** chat cards (H-047, H-094, F-070, G-093, G-096…G-098), Fornitori/Modelli/selector
-(I-001…I-008), the final28-difetti rows (H-046, H-076, A-106, H-060, H-082/G-143, Concisa in chat, 5+2 new routing
-requests), `memory_mode` one/auto in the app (first word, routing, long document).
+`ai/chat-schede`, `ai/t3code-fornitori` (integrated). The full `scripts/check.sh` on 282f6df0 passed. Python ran 1,938 tests (10 skipped) plus 33,
+21 Node suites and the Rust SDK passed, and all 1,732 Rust host tests passed without a retry.
+The signed candidate is in `output/dist-031-final29` in worktree laughing-bhabha-ec4ae4.
+Apple accepted submission `e8fe3158-17ae-4ccb-a3b1-29901c20c076`; stapling and Gatekeeper passed. See `output/integrazione-29-logs/`.
+Five new native chat requests with Qwen3.6 35B coding Q4 produced the expected answers, including a CSV
+aggregate and a lookup in an attached document (2.02–13.18 seconds from send to completion). Evidence in
+`output/integrazione-29-logs/chat-smoke` and `live-final29` under the same log directory.
+**Next live checks:** chat cards (H-047, H-094, F-070, G-093, G-096…G-098), Fornitori/Modelli/selector
+(I-001…I-008), final28-difetti (H-046, H-076, A-106, H-060, H-082/G-143, Concisa), unseen development
+requests and `memory_mode` one/auto. Five chat turns do not update the historical inventory of 600/817.
 
 **High-priority defects (`todo`):**
-- A single HTML page asked in chat takes ~36 min with Inkling 2 Mini Q8 (23:30→00:06 on 2026-11-23,
+- A single HTML page asked in chat with Inkling 2 Mini Q8 took 36 min to reach `finish`, with review still running at 47 min (start 23:30 on 2026-11-23,
   progetto-4f59f4c0eefc): the model writes a generator `main.js` instead of the HTML, one write_file was refused
-  with restricted_file, long reasoning before every step. Target: under 10 min. Analysis in progress:
+  with restricted_file, long reasoning before every step. Target: under 10 min. Timing breakdown:
   `output/inkling-2-mini/turbina-volo.md` in worktree suspicious-almeida-074e67.
 
 **Model decisions of 2026-11-23 (founder):** every level at 256K; the lightest compression that fits, Q8 where it

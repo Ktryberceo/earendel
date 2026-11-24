@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### final29 · 0.3.1-rc1
+- The macOS candidate brings the chat approval cards, provider settings and model picker together with the final28r fixes, the updated llama.cpp engine and model memory modes in one build.
+
 ### Model engine: one model in memory (`memory_mode`)
 - `model-engine.json` takes `memory_mode`: `two` (today's default, Light beside the working level), `one` (only
   the working level, with the whole memory budget, so it fits at 256K in Q8) or `auto`. With one model the

@@ -8,18 +8,16 @@ the files named below, not in chat.
 <context>
 Earendel is a local, offline-first macOS workshop (native Swift app, Open WebUI chat, Rust host
 `earendel-host`, embedded llama.cpp engine). On 2026-11-24 five branches of 2026-11-23 were merged into one
-build, final29 (0.3.1-rc1, branch `ai/integrazione-29`; if `main` does not yet carry it, first finish the
-hand-over in `output/STATO-integrazione-29.md` of worktree laughing-bhabha-ec4ae4: full check.sh, build,
-notarize, Gatekeeper, then move `main` forward): llama.cpp b12649 with Inkling 2 Mini in the catalog and
+build, final29 (0.3.1-rc1). The full check passed, Apple notarized it and Gatekeeper accepted the stapled app. It includes llama.cpp b12649 with Inkling 2 Mini in the catalog and
 `memory_mode` (two/one/auto, default two); the final28r fixes; Arc's questions and approvals as cards inside
 the chat (no NSAlert); Fornitori/Modelli/selector in the t3code style. See ROADMAP › Now › final29 for what is verified. Before final29 the live inventory stood at
-PASS 600/817 (73.4 %, final28s). None of the new parts has been tried live on final29 yet. Everything is
+PASS 600/817 (73.4 %, final28s). Five unseen chat requests passed on final29 with Qwen3.6 35B coding Q4. The individual new interface and inventory rows still need live checks. Everything is
 local: the repository has no remote. Start from `main` on a fresh `ai/<task>` branch.
 </context>
 
 <read_first>
 1. AGENTS.md (§1 start-of-session steps apply).
-2. ROADMAP.md › Now: the final29 paragraph, «High-priority defects» and «Model decisions of 2026-11-23».
+2. ROADMAP.md › Now: the final29 paragraph, «High-priority defects» and «Model decisions of 2026-11-23». Read the overnight report `output/notte-2026-11-24.md` in the main worktree first, including the status of branch `ai/lavori-veloci`, before implementing any changes.
 3. docs/LEARNINGS.md, the entries of 2026-11-05 (live inventory), 2026-11-23 and 2026-11-24 (Q4 reasoning in
    circles; stop screen checks only while the prompt is sent).
 4. Live results: `output/live/inventory/<part>.md` and `final28s-note.md`; rows of part I in
@@ -30,7 +28,7 @@ local: the repository has no remote. Start from `main` on a fresh `ai/<task>` br
 
 <tasks>
 Do them in this order. Each one ends with its live row passing on a new build, not with unit tests alone.
-1. High-priority defect: a single HTML page asked in chat takes ~36 min with Inkling 2 Mini Q8 (generator
+1. High-priority defect: a single HTML page asked in chat took 36 min to reach `finish` with Inkling 2 Mini Q8, and review was still running at 47 min (generator
    `main.js` instead of the HTML, a write_file refused with restricted_file, long reasoning before every step).
    Read `turbina-volo.md` and the job's evidence first; target under 10 min, with generic fixes only (never a
    task's content in prompts or tools).

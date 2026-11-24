@@ -3,6 +3,12 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-24 — Integrazione final29 e cinque richieste nella chat nativa
+- Build 0.3.1-rc1 firmata e notarizzata da Apple, ticket convalidato, Gatekeeper accepted. Check.sh completo verde a 282f6df0, tutti i 1.732 test dell’host passati al primo giro.
+- Qwen3.6 35B coding Q4: cinque richieste nuove dall’app, cinque risposte corrette in 2,02–13,18 s, inclusi un CSV e un verbale allegati.
+- Evidenze nel worktree laughing-bhabha-ec4ae4: `output/integrazione-29-logs/`. Inventario storico 600/817 su final28r/s.
+- Prossime misure: classifica Heavy a 256K e lavori di sviluppo completi nella chat.
+
 ## 2026-11-23 — final28-difetti: correzioni dei FAIL di final28r (Claude, sessione laterale)
 - Ramo `ai/final28-difetti`; build final28s (cf4cd591). Ogni correzione con un test che prima falliva.
 - Corretti: Concisa (al massimo 40 parole), Ferma di un aiutante col suo obiettivo (B-006: lo stop funzionava,

@@ -3071,3 +3071,7 @@ restored from git at once. Assert a slice is non-empty (or `count == 1`) before 
   itself; waiting for the answer, reading the logs and the database need neither. Founder rule
   (relayed by the coordinator, 2026-11-24): pause a screen check only while the prompt is being sent, not for the whole run. Evidence:
   `output/inkling-2-mini/RAPPORTO.md` lines 39-42 (worktree suspicious-almeida-074e67).
+
+## 2026-11-24 — Measure delivery through the final review
+
+For Inkling 2 Mini Q8, the first single-page run reached `finish` in 36 min 27 s. Review was still running 47 minutes after the request. Record the time to first file, to `finish`, and to a terminal review separately. The observed 47 minutes is a lower bound on delivery time. Source: `output/inkling-2-mini/turbina-volo.md`, worktree suspicious-almeida-074e67, attempt 1.
