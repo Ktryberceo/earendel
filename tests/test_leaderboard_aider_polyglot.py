@@ -59,6 +59,7 @@ def polyglot(base):
                                                              'example': ['.meta/example.py']}}))
     write(py / '.meta' / 'example.py', "def greet(name):\n    return 'REFERENCE-SOLUTION'\n")
     write(py / 'greet.py', 'def greet(name):\n    pass\n')
+    write(py / '.npmrc', 'audit=false\n')
     write(py / 'greet_test.py', """\
         import unittest
         from greet import greet

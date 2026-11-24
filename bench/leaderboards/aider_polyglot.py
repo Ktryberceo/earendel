@@ -135,7 +135,9 @@ def load_prompts(aider_dir):
 
 
 def stage_workspace(exercise, work):
-    """The job's project: the exercise without .meta/, .docs/, test or example files."""
+    """The job's project: the exercise without .meta/, .docs/, test or example files, and without any
+    hidden file (.eslintrc, .npmrc): Earendel's workspace refuses a tree with hidden names
+    (sandbox paths.rs `restricted_piece`), and those files only configure aider's graders."""
     _, tests, examples = config_of(exercise)
     hidden = set(tests) | set(examples)
     if work.exists():
@@ -143,9 +145,7 @@ def stage_workspace(exercise, work):
     work.mkdir(parents=True)
     for path in sorted(exercise.rglob('*')):
         rel = path.relative_to(exercise).as_posix()
-        if path.is_dir() or rel.split('/')[0] in ('.meta', '.docs') or rel in hidden:
-            continue
-        if rel.startswith('.aider') or rel.startswith('.earendel'):
+        if path.is_dir() or rel in hidden or any(part.startswith('.') for part in rel.split('/')):
             continue
         (work / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, work / rel)
