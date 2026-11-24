@@ -3159,3 +3159,152 @@ fn a_page_the_browser_could_not_see_is_neither_blamed_nor_verified() {
     let verdict = block(crate::developer_checker::check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
     assert_eq!((verdict["state"].clone(), verdict["reason"].clone()), (json!("reserved"), json!("not_executed")), "{verdict}");
 }
+
+// The end-of-job rule (lavori-veloci, 2026-11-24). Rework only for a defect the host observed in the
+// delivered artifact and the model can act on, once, within a window as long as the time to the first
+// finish; anything else is delivered at once, «non verificato» with its reason. Built from the live
+// spinning-top job (journal 20261124T180850681Z-a6c09041: three good finishes refused because the
+// contract, written before the page existed, clicked «topo») and from tempi-lavori's ranking
+// (identical refusals repeated, checks that do not apply to the delivery).
+
+fn rule_job(ws: &MemWs, request: &str, contract: Value) -> Job {
+    let cancel = Flag::default();
+    let h = host(ws, &cancel, None, None, None);
+    let mut c = contract_for(request);
+    c["request"] = json!(request);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.acceptance_contract = contract;
+    job
+}
+
+fn contract_for(request: &str) -> Value {
+    earendel_core::developer_intent::routed_contract(request, &json!({"runtime": "python"}))
+}
+
+fn web_check(steps: Value, sees: &str) -> Value {
+    json!({"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": steps}, "sees": sees, "shows": []})
+}
+
+#[test]
+fn a_target_the_contract_guessed_before_the_page_existed_is_not_the_pages_defect() {
+    let ws = MemWs::with(&[("index.html", "<canvas></canvas><button>Start Spin</button>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "step_failed", "text": "Start Spin", "text_before": "Start Spin",
+        "frames": 60, "console": [], "steps": [{"step": 1, "action": "click", "target": "topo", "ok": false, "error": "not_found", "detail": "Start Spin"}]}));
+    let request = "Create one self-contained HTML file showing an interactive 3D top. Clicking it starts or stops the spin.";
+    let click = json!([{"action": "click", "target": "topo", "text": ""}]);
+    let job = rule_job(&ws, request, json!({"kind": "web", "command": [], "output": "", "checks": [web_check(click.clone(), "gira"), web_check(click, "si ferma")]}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    assert!(block(job.run_checker(&h, 1)).unwrap().is_none(), "the host's own guess sends no rework");
+    let verdict = job.st().tl.checker_verdict.clone();
+    assert_eq!((verdict["state"].clone(), verdict["reason"].clone()), (json!("reserved"), json!("target_not_found")), "{verdict}");
+    assert!(!crate::developer_checker::labelled_verified(&json!({"ok": true, "acceptance": verdict})));
+}
+
+#[test]
+fn an_identical_refusal_is_never_given_twice_and_rework_happens_once() {
+    let ws = MemWs::with(&[("index.html", "<button>Aggiungi</button>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "page_errors", "text": "Clic: 0", "text_before": "Clic: 0", "frames": 60, "missing": [],
+        "console": [{"kind": "exception", "text": "ReferenceError: add is not defined"}], "steps": [{"step": 1, "action": "click", "ok": true, "page_text": "Clic: 0"}]}));
+    let click = json!([{"action": "click", "target": "Aggiungi", "text": ""}]);
+    let job = rule_job(&ws, "Crea una singola pagina HTML con un contatore.", json!({"kind": "web", "command": [], "output": "", "checks": [web_check(click, "Clic: 1")]}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let first = block(job.run_checker(&h, 1)).unwrap();
+    assert!(first.is_some(), "an observed page error goes back once");
+    let note = first.unwrap().to_string();
+    assert!(note.contains("apply_edit"), "the rework is an edit, not a rewrite: {note}");
+    assert!(block(job.run_checker(&h, 2)).unwrap().is_none(), "the same detail never blocks again");
+    assert!(job.history().iter().any(|r| r["phase"] == "rework_declined" && r["why"] == "already_refused"), "{:?}", job.history());
+}
+
+#[test]
+fn a_check_that_does_not_apply_to_the_delivery_never_blocks() {
+    // tempi-lavori: «python3 main.py» for a request that wanted a .md file.
+    let ws = MemWs::with(&[("note.md", "# Note\n")]);
+    let check = json!({"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": []}, "sees": "the notes", "shows": []});
+    let job = rule_job(&ws, "Scrivi un file note.md con tre consigli.", json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [check]}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    assert!(block(job.run_checker(&h, 1)).unwrap().is_none());
+    assert_eq!(job.st().tl.checker_verdict["reason"], json!("missing_command"));
+}
+
+#[test]
+fn rework_past_the_time_to_the_first_finish_is_declined() {
+    let ws = MemWs::with(&[("index.html", "<button>Aggiungi</button>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "page_errors", "text": "x", "text_before": "x", "frames": 60, "missing": [],
+        "console": [{"kind": "exception", "text": "TypeError: boom"}], "steps": [{"step": 1, "action": "click", "ok": true, "page_text": "x"}]}));
+    let click = json!([{"action": "click", "target": "Aggiungi", "text": ""}]);
+    let job = rule_job(&ws, "Crea una singola pagina HTML con un contatore.", json!({"kind": "web", "command": [], "output": "", "checks": [web_check(click, "Clic: 1")]}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    // The first finish came 60 s after the start; it is now 200 s after it.
+    let now = crate::jobs_host::monotonic();
+    job.st().started = now - 260.0;
+    job.st().tl.first_finish_at = Some(now - 200.0);
+    assert!(block(job.run_checker(&h, 5)).unwrap().is_none());
+    assert!(job.history().iter().any(|r| r["phase"] == "rework_declined" && r["why"] == "past_window"), "{:?}", job.history());
+}
+
+/// A hook that answers the same value, called either way.
+struct Fixed {
+    value: Value,
+}
+
+impl Callable for Fixed {
+    fn identity(&self) -> u64 {
+        self as *const Fixed as u64
+    }
+    fn call<'a>(&'a self, _args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        let value = self.value.clone();
+        Box::pin(async move { Ok(value) })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(self.value.clone())
+    }
+}
+
+fn finish_stage(job: &Job, h: &Host<'_>, turn: i64) -> Value {
+    match block(job.finish(h, &s("Fatto."), turn)) {
+        Ok((Some(tool), None)) => tool["stage"].clone(),
+        Ok((_, Some(_))) => json!("delivered"),
+        Ok((None, None)) => json!("none"),
+        Err(error) => json!(format!("error: {}", error.message())),
+    }
+}
+
+/// tempi-lavori: a turbine job refused 23 times in a row by a node_check on a main.js the page did
+/// not need. A mandatory check that does not apply to the delivery (its file is missing) never
+/// sends the work back; an observed failure goes back once, never with the same detail twice.
+#[test]
+fn mandatory_checks_send_work_back_only_for_an_observed_failure_once() {
+    let ws = MemWs::with(&[("index.html", "<p>ok</p>"), ("app.js", "let x = 1;\n")]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "node_check", "path": "main.js"}]) };
+    let missing = Fixed { value: json!({"ok": false, "reason": "file_missing"}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &missing);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before".into());
+    assert_ne!(finish_stage(&job, &h, 1), json!("mandatory_checks"), "a check of a file the delivery lacks never blocks");
+    assert!(job.history().iter().any(|r| r["phase"] == "rework_declined" && r["stage"] == "mandatory_checks"), "{:?}", job.history());
+
+    let ws = MemWs::with(&[("main.js", "let x = ;\n")]);
+    let failing = Fixed { value: json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "SyntaxError: Unexpected token ';'"}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &failing);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before".into());
+    assert_eq!(finish_stage(&job, &h, 1), json!("mandatory_checks"), "an observed failure goes back once");
+    assert_ne!(finish_stage(&job, &h, 2), json!("mandatory_checks"), "never twice with the same detail");
+    assert_eq!(job.acceptance_verdict(&h).unwrap()["reason"], json!("check_failed"), "and what goes out is not verified");
+}

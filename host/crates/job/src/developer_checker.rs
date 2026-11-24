@@ -80,11 +80,13 @@ pub fn vision_schema() -> &'static Value {
 }
 
 /// The delivery's reasons, written by the host (Italian, like every chat text), in priority order.
-pub const REASONS: [(&str, &str); 15] = [
+pub const REASONS: [(&str, &str); 17] = [
     ("no_contract", "non ho potuto preparare le prove per usarlo come lo useresti tu, quindi nessuno l’ha visto funzionare"),
     ("not_runnable", "non c’è niente da eseguire che io possa provare come lo useresti"),
     ("missing_command", "il comando con cui lo useresti non c’è nel progetto"),
     ("not_executed", "non sono riuscito a eseguire il programma come lo useresti"),
+    ("check_failed", "una prova dell’host non è passata e il lavoro è stato consegnato così com’è, senza rifarlo"),
+    ("target_not_found", "un controllo che la prova doveva usare non c’è nella pagina: la prova, scritta prima della pagina, non si è potuta fare"),
     ("not_exercised", "la pagina è stata aperta e guardata, ma nessuno l’ha usata: nessun clic, tasto o trascinamento"),
     ("stale", "il codice è cambiato dopo l’ultima prova, quindi la versione consegnata non è stata provata"),
     ("program_failed", "il programma si è fermato o non ha risposto in una delle prove"),
@@ -108,6 +110,13 @@ fn reason_order(code: &str) -> usize {
 }
 pub fn blocking(code: &str) -> bool {
     BLOCKING.contains(&code)
+}
+
+/// A blocking verdict the model can act on: a defect observed in what it delivered. A command the
+/// delivery does not have is the contract's, not the work's (tempi-lavori: «python3 main.py» for a
+/// request that asked for a .md file), so it is delivered «non verificato» instead.
+pub fn actionable(code: &str) -> bool {
+    blocking(code) && code != "missing_command"
 }
 
 /// `contract_messages(request, runtime, files)`; files: (name, first lines) of the attachments.
@@ -698,6 +707,9 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
         let detail = rows.iter().find(|r| !ran(r)).map(|r| py::str_or_empty(get(r, "why"))).unwrap_or_default();
         return reserved(out, "not_executed", detail);
     }
+    if let Some(row) = rows.iter().find(|r| py::truthy(get(r, "target_missing"))) {
+        return reserved(out, "target_not_found", py::str_or_empty(get(row, "target_missing")));
+    }
     let mut problems = sanity(contract, observations);
     if get(contract, "kind").as_str() == Some("web") {
         for row in &rows {
@@ -1063,7 +1075,16 @@ async fn run_one(workspace: &dyn Workspace, contract: &Value, given: &Value, att
             let trace = web_trace(given, &result, &t);
             let mut row = row_with(&base, vec![("ran", json!(true)), ("observed", s(&t)), ("text", s(&trace)),
                                                ("web_steps", get(&result, "steps").clone()), ("text_before", get(&result, "text_before").clone())]);
-            if !reason.is_empty() {
+            // A control the contract named, written before the page existed, that the page does not
+            // have: the check could not be done, which is not the page's defect (live spinning top).
+            // A control the request itself names stays the page's defect.
+            let asked = |target: &str| !target.trim().is_empty() && request.to_lowercase().contains(&target.trim().to_lowercase());
+            let missing_target = reason == "step_failed" && py::list(get(&result, "steps")).iter()
+                .any(|step| !py::truthy(get(step, "ok")) && matches!(get(step, "error").as_str(), Some("not_found" | "ambiguous"))
+                    && !asked(&py::str_or_empty(get(step, "target"))));
+            if missing_target {
+                py::set(&mut row, "target_missing", s(&page_problem(&reason, &result)));
+            } else if !reason.is_empty() {
                 py::set(&mut row, "page_problem", s(&page_problem(&reason, &result)));
             }
             return Ok(row);
@@ -1619,7 +1640,7 @@ pub fn feedback(result: &Value) -> Value {
         ("note", s(if get(result, "reason").as_str() == Some("missing_command") {
             "An independent checker runs the program the way the user will, with the commands the user was shown (listed in problems). The program file they name is not in the project, so nothing could be run. Make those commands work as written: write that file, or an entry point with that name that runs the tools you wrote."
         } else {
-            "An independent checker ran the program the way the user will, on inputs it chose from the request, and compared what it saw with what the user expects. Fix the program so its output follows its input; do not special-case these inputs."
+            "An independent checker ran the program the way the user will, on inputs it chose from the request, and compared what it saw with what the user expects. Fix the program so its output follows its input; do not special-case these inputs. Change only what the problems name, with apply_edit on the existing file: do not rewrite the file. This is the only time the work comes back: after this finish it is delivered as it is."
         })),
     ])
 }
@@ -2299,9 +2320,16 @@ mod tests {
         let verdict = run_web(throwing, &counter_contract());
         assert_eq!(verdict["reason"], json!("program_failed"), "{verdict}");
         assert!(verdict["detail"].as_str().unwrap().contains("ReferenceError"), "{verdict}");
-        let verdict = run_web(missing_button, &counter_contract());
+        // A control the request names and the page lacks is the page's defect.
+        let mut named = counter_contract();
+        named["delivery_request"] = json!("Una pagina con un pulsante «Aggiungi» che conta i clic.");
+        let verdict = run_web(missing_button, &named);
         assert_eq!(verdict["reason"], json!("program_failed"), "{verdict}");
         assert!(verdict["detail"].as_str().unwrap().contains("Aggiungi"), "{verdict}");
+        // One the contract guessed (written before the page) is not: the check could not be done.
+        let verdict = run_web(missing_button, &counter_contract());
+        assert_eq!(verdict["reason"], json!("target_not_found"), "{verdict}");
+        assert!(!blocking("target_not_found"));
     }
 
     // Live flight simulator, 2026-11-23 (Qwen3.6 35B coding Q4): «su» lowered the altitude and the

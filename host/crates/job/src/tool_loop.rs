@@ -35,6 +35,15 @@ impl std::fmt::Debug for BackgroundRun {
 }
 
 /// The tool loop's own attributes (ToolLoopJob.__init__ and those set later by the job).
+/// Check failures that say the check does not apply to the delivery: they never send work back.
+pub const NOT_APPLICABLE: [&str; 6] = ["file_missing", "missing_file", "missing_script", "no_page", "missing_static_file", "ambiguous_static_file"];
+/// The end of every refusal the rule allows: one edit, then delivery as it is.
+pub const REWORK_NOTE: &str = "Change only what failed, with apply_edit on the existing file: do not rewrite it. This is the only time the work comes back: after the next finish it is delivered as it is.";
+
+/// Reworks the end-of-job rule allows per job, and the shortest window for one (seconds).
+pub const REWORKS_PER_JOB: i64 = 1;
+pub const REWORK_MIN_WINDOW_S: f64 = 60.0;
+
 #[derive(Debug, Clone, Default)]
 pub struct ToolState {
     /// Questions asked with ask_person in this job.
@@ -87,6 +96,13 @@ pub struct ToolState {
     /// The checker's last verdict (with the source state it ran on), Null before it ran.
     pub checker_verdict: Value,
     pub checker_blocks: i64,
+    /// The end-of-job rule (lavori-veloci 2026-11-24): when the first finish came (monotonic), how
+    /// many reworks were asked, and every refusal already given (stage and detail).
+    pub first_finish_at: Option<f64>,
+    pub reworks: i64,
+    pub refused: BTreeSet<String>,
+    /// A failure the rule delivered without rework (stage: detail): what goes out is not verified.
+    pub declined_failure: Option<String>,
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
@@ -3249,7 +3265,10 @@ impl Job {
         if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
             return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("source_creation_required"))])), None));
         }
-        self.tl(|t| t.finish_attempts += 1);
+        self.tl(|t| {
+            t.finish_attempts += 1;
+            t.first_finish_at.get_or_insert_with(monotonic);
+        });
         if self.run_only() {
             return self.run_only_report(h, turn).await;
         }
@@ -3287,11 +3306,21 @@ impl Job {
             ));
         }
         if !feedback.iter().all(|row| py::truthy(get(row, "ok"))) {
-            let mut checks = Vec::new();
-            for row in &feedback {
-                checks.push(self.check_feedback(h, row, row)?);
+            let failed: Vec<&Value> = feedback.iter().filter(|row| !py::truthy(get(row, "ok"))).collect();
+            let detail = failed.iter().map(|row| format!("{} {}: {}", py::str_or_empty(get(row, "profile")), py::str_or_empty(get(row, "path")),
+                text::head(&[py::str_or_empty(get(row, "reason")), py::str_or_empty(get(row, "stderr")), py::str_or_empty(get(row, "stdout"))]
+                    .iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" "), 200))).collect::<Vec<_>>().join("; ");
+            // A check of something the delivery does not have (its file is missing) does not apply.
+            let actionable = failed.iter().any(|row| !NOT_APPLICABLE.contains(&py::str_or_empty(get(row, "reason")).as_str()));
+            if self.rework_allowed(turn, "mandatory_checks", &detail, actionable) {
+                let mut checks = Vec::new();
+                for row in &feedback {
+                    checks.push(self.check_feedback(h, row, row)?);
+                }
+                return Ok((Some(dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("mandatory_checks")), ("checks", Value::Array(checks)),
+                                          ("note", s(REWORK_NOTE))])), None));
             }
-            return Ok((Some(dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("mandatory_checks")), ("checks", Value::Array(checks))])), None));
+            self.tl(|t| t.declined_failure = Some(format!("mandatory_checks: {detail}")));
         }
         if let Some(problem) = self.existing_tests_problem(h, turn).await? {
             return Ok((Some(problem), None));
@@ -3973,13 +4002,57 @@ impl Job {
             ("observed", get(&verdict, "observed").clone()),
         ]));
         let reason = get(&verdict, "reason").as_str().unwrap_or("").to_string();
-        if get(&verdict, "state").as_str() != Some("observed_pass") && checker::blocking(&reason)
-            && self.st().tl.checker_blocks < checker::CHECKER_BLOCKS_PER_JOB
-        {
-            self.tl(|t| t.checker_blocks += 1);
-            return Ok(Some(checker::feedback(&verdict)));
+        if get(&verdict, "state").as_str() != Some("observed_pass") && checker::blocking(&reason) {
+            let detail = py::str_or_empty(get(&verdict, "detail"));
+            if self.rework_allowed(turn, "checker", &format!("{reason}: {detail}"), checker::actionable(&reason)) {
+                self.tl(|t| t.checker_blocks += 1);
+                return Ok(Some(checker::feedback(&verdict)));
+            }
         }
         Ok(None)
+    }
+
+    /// The end-of-job rule (lavori-veloci 2026-11-24): a finish goes back to the model only for a
+    /// defect the host observed in the delivered artifact and the model can act on (`actionable`),
+    /// once per job, never for a refusal already given, and only within a window as long as the job
+    /// took to reach its first finish. Anything else is delivered at once, labelled «non
+    /// verificato» with its reason (the live spinning top: three good finishes refused for a target
+    /// the contract had guessed, 57 min instead of 10.5). Every decision is in the history.
+    pub fn rework_allowed(&self, turn: i64, stage: &str, detail: &str, actionable: bool) -> bool {
+        let key = format!("{stage}|{detail}");
+        let now = monotonic();
+        let (started, first, reworks, seen) = {
+            let st = self.st();
+            (st.started, st.tl.first_finish_at.unwrap_or(now), st.tl.reworks, st.tl.refused.contains(&key))
+        };
+        let window = (first - started).max(REWORK_MIN_WINDOW_S);
+        let why = if !actionable {
+            Some("not_actionable")
+        } else if seen {
+            Some("already_refused")
+        } else if reworks >= REWORKS_PER_JOB {
+            Some("rework_done")
+        } else if now - first > window {
+            Some("past_window")
+        } else {
+            None
+        };
+        let row = |phase: &str| dict(vec![("step", json!(turn)), ("phase", s(phase)), ("stage", s(stage)),
+                                          ("detail", s(text::head(detail, 300))), ("why", why.map_or(Value::Null, |w| s(w)))]);
+        match why {
+            Some(_) => {
+                self.history_push(row("rework_declined"));
+                false
+            }
+            None => {
+                self.tl(|t| {
+                    t.reworks += 1;
+                    t.refused.insert(key);
+                });
+                self.history_push(row("rework_requested"));
+                true
+            }
+        }
     }
 
     /// The checker's verdict for exactly the delivered source; a verdict on older code is stale.
@@ -3995,6 +4068,14 @@ impl Job {
             }
             v
         };
+        // A failure the rule delivered without rework: never verified, with its reason.
+        if let Some(failure) = self.st().tl.declined_failure.clone() {
+            let mut out = if verdict.is_null() { json!({"checks": py::list(get(&contract, "checks")).len(), "ran": 0}) } else { without_observed(&verdict) };
+            py::set(&mut out, "state", s("reserved"));
+            py::set(&mut out, "reason", s("check_failed"));
+            py::set(&mut out, "detail", s(text::head(&failure, 300)));
+            return Ok(out);
+        }
         if verdict.is_null() {
             return Ok(dict(vec![
                 ("state", s("reserved")),
