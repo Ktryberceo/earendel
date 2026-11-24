@@ -3442,7 +3442,7 @@ impl Job {
             }
             Err(error) => return Err(error),
         };
-        if !passed && self.st().review_report["web_review_outcome"] == "insufficient" {
+        if !passed && Self::insufficient_review(&self.st().review_report) {
             let concern = self.st().review_report["summary"].clone();
             self.tl(|t| t.review_concerns = concern);
             self.history_push(json!({"phase":"review_insufficient","step":turn}));
@@ -3546,7 +3546,7 @@ impl Job {
         if py::truthy(&st.tl.finish_summary) {
             py::set(&mut final_, "finish_summary", st.tl.finish_summary.clone());
         }
-        let verified = st.review_report["web_review_outcome"] != "insufficient";
+        let verified = !Self::insufficient_review(&st.review_report);
         Ok((Some(dict(vec![("ok", json!(true)), ("verified", json!(verified))])), Some(final_)))
     }
 
@@ -3895,6 +3895,14 @@ impl Job {
         let judge = CheckerJudge { job: self, h };
         let vision = CheckerVision { h };
         let mut verdict = checker::check(h.workspace, &contract, &attachments, Some(&judge), Some(&vision), &h.cancel.as_value(), &s(&state)).await?;
+        if contract["kind"] == "cli" {
+            verdict["cli_contract_sha256"] = json!(py::sha256_hex(contract.to_string().as_bytes()));
+            if let Some(row) = self.st().history.iter().rev().find(|r| r["phase"] == "acceptance" && r["step"] == turn) {
+                let mut acceptance = row.clone();
+                acceptance.as_object_mut().unwrap().remove("step");
+                verdict["host_acceptance"] = acceptance;
+            }
+        }
         if let Some(hash) = web_contract_hash { verdict["web_contract_sha256"] = json!(hash); }
         if h.cancel.is_set() {
             return Err(JobError::cancelled());

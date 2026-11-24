@@ -22,6 +22,7 @@ struct MemWs {
     files: Mutex<BTreeMap<String, String>>,
     runs: Mutex<Vec<(String, String)>>,
     exports: Mutex<usize>,
+    zip_exports: bool,
     results: Mutex<HashMap<String, Value>>,
     prerequisites: Mutex<Value>,
     /// The copied data's receipt, for the migration tests (None: no data store).
@@ -213,6 +214,13 @@ impl Workspace for MemWs {
     }
     fn export_zip(&self) -> JR<Value> {
         *self.exports.lock().unwrap() += 1;
+        if self.zip_exports {
+            let mut zip = earendel_sandbox::artifacts::ZipWriter::default();
+            for (name, text) in self.files.lock().unwrap().iter() {
+                zip.add(name, text.as_bytes(), 0o644).unwrap();
+            }
+            return Ok(py::bytes_value(&zip.finish()));
+        }
         Ok(py::bytes_value(py::dumps_default(&json!(*self.files.lock().unwrap())).unwrap().as_bytes()))
     }
     fn read_recipe(&self) -> JR<Option<Value>> {
@@ -441,6 +449,134 @@ fn write_check_finish_reaches_review_and_export() {
     assert_eq!((result["turns"].clone(), result["finish_attempts"].clone()), (json!(3), json!(1)));
     let seen = chat.seen.lock().unwrap();
     assert_eq!(tool_results(&seen[1])[0]["changed"], json!(true));
+}
+
+#[test]
+fn compact_cli_review_preserves_observed_results_and_reservations() {
+    struct EvidenceReviewer(Script);
+    impl Callable for EvidenceReviewer {
+        fn identity(&self) -> u64 {
+            self.0.identity()
+        }
+        fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+            assert_eq!(args[5], "cli_review");
+            assert_eq!(args[4], false);
+            let prompt = args[0][1]["content"].as_str().unwrap();
+            let evidence = prompt
+                .split_once("<cli_observations>")
+                .unwrap()
+                .1
+                .split_once("</cli_observations>")
+                .unwrap()
+                .0;
+            let cases: Value = serde_json::from_str(evidence).unwrap();
+            assert_eq!(cases["primary"].as_array().unwrap().len(), 1);
+            assert_eq!(cases["primary"][0]["given"]["stdin"], "brick");
+            assert_eq!(cases["primary"][0]["observed"], "BRICK");
+            assert_eq!(cases["supplemental"][0]["origin"], "perturbation");
+            assert_eq!(cases["command"], json!(["python3", "main.py"]));
+            self.0.call(args, kwargs, scope)
+        }
+        fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+            self.0.call_sync(args, kwargs)
+        }
+    }
+
+    let source = "import sys\nprint(sys.stdin.read().strip().upper())\n";
+    let c = json!({"request":"Build a Python CLI that uppercases a word from stdin.","runtime":"python","role":"development","needs_launch":false,"limit_s":3600});
+    for (checker, budget_error, expected) in [
+        ("observed_pass", false, true),
+        ("reserved", false, false),
+        ("observed_pass", true, false),
+    ] {
+        let ws = MemWs {
+            zip_exports: true,
+            ..MemWs::with(&[("main.py", source)])
+        };
+        let cancel = Flag::default();
+        let answer = if budget_error {
+            json!({"raise":"review_token_budget_exhausted"})
+        } else {
+            json!({"status":"met","summary":"Prints an uppercase word.","source_quote":"sys.stdin.read().strip().upper()",
+                "observed_quote":"BRICK","requirement_quote":"","consequence":""})
+        };
+        let reviewer = EvidenceReviewer(Script::new(vec![answer]));
+        let mut h = host(&ws, &cancel, None, None, None);
+        h.review_v2_generate = Some(&reviewer);
+        let job = Job::new(
+            Kind {
+                tool_loop: true,
+                review_v2: true,
+            },
+            ClassAttrs::default(),
+            cfg(),
+            c.clone(),
+            s("fixture"),
+            Value::Null,
+        );
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(8);
+        let state = job.source_state(&h).unwrap();
+        job.st().tl.start_state = Some("before-writing".into());
+        job.st().tl.acceptance_contract = json!({"kind":"cli","command":["python3","main.py"],"checks":[
+            {"given":{"stdin":"brick"},"sees":"An uppercase word","shows":[]}]});
+        job.st().tl.checker_verdict = json!({"state":checker,"reason":if checker=="reserved" {json!("not_judged")} else {Value::Null},
+            "source_state":state,"checks":1,"ran":2,"observed":[
+                {"origin":"check","index":0,"ran":true,"timed_out":false,"exit_code":0,"observed":"BRICK"},
+                {"origin":"perturbation","index":0,"how":"case","ran":true,"timed_out":false,"exit_code":0,"observed":"BRICK"}]});
+        let hash = py::sha256_hex(job.st().tl.acceptance_contract.to_string().as_bytes());
+        job.st().tl.checker_verdict["cli_contract_sha256"] = json!(hash);
+        let (tool, result) = block(job.finish(&h, &s("Converted the word."), 1)).unwrap();
+        let delivered = result.expect("the program with real execution evidence remains downloadable");
+        assert_eq!(delivered["ok"], true, "{delivered}");
+        assert_eq!(delivered["delivered_files"], json!(["main.py"]));
+        let bytes = py::bytes_of(&delivered["payload"]).unwrap();
+        assert_eq!(delivered["sha256"], py::sha256_hex(&bytes));
+        assert_eq!(tool.unwrap()["verified"], expected);
+        assert_eq!(delivered["model_review"]["finish"], expected);
+        assert_eq!(delivered["review_concerns"].is_string(), !expected);
+        assert_eq!(*ws.exports.lock().unwrap(), 1);
+        let seen = reviewer.0.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0]["properties"].get("observed_quote").is_some());
+        if budget_error {
+            assert_eq!(delivered["model_review"]["state"], "model_review_incomplete");
+        }
+        if expected {
+            let original = job.st().tl.checker_verdict.clone();
+            let wrong_command = job.st().tl.acceptance_contract.clone();
+            for mode in ["stale", "absent_primary", "other_contract", "extra_source", "failed", "waived"] {
+                job.st().tl.checker_verdict = original.clone();
+                job.st().tl.acceptance_contract = wrong_command.clone();
+                ws.files.lock().unwrap().remove("second.py");
+                match mode {
+                    "stale" => job.st().tl.checker_verdict["source_state"] = json!("stale"),
+                    "absent_primary" => job.st().tl.checker_verdict["observed"][0]["origin"] = json!("perturbation"),
+                    "other_contract" => job.st().tl.acceptance_contract["checks"][0]["sees"] = json!("Something different"),
+                    "extra_source" => {
+                        ws.files.lock().unwrap().insert("second.py".into(), "print('x')".into());
+                    }
+                    "failed" => job.st().tl.checker_verdict["observed"][0]["exit_code"] = json!(1),
+                    "waived" => job.st().tl.checker_verdict["host_acceptance"] = json!({"ok":true,"waived":true}),
+                    _ => unreachable!(),
+                }
+                job.st().review_report = delivered["model_review"].clone();
+                assert!(job.current_review_v2(&h).unwrap().is_null(), "{mode}");
+                let fallback = Script::new(vec![json!({"raise":"review_token_budget_exhausted"})]);
+                let mut normal = host(&ws, &cancel, None, None, None);
+                normal.review_v2_generate = Some(&fallback);
+                assert_eq!(
+                    block(job.review_v2(&normal, json!(2))).unwrap_err().message(),
+                    "review_token_budget_exhausted",
+                    "{mode}"
+                );
+                assert!(
+                    fallback.seen.lock().unwrap()[0]["properties"].get("requirements").is_some(),
+                    "{mode}"
+                );
+            }
+        }
+    }
 }
 
 #[test]

@@ -140,6 +140,58 @@ impl Job {
         Ok(Some(Value::Array(rows)))
     }
 
+    fn observed_cli_checks(&self, h: &Host<'_>, source: &Map<String, Value>) -> JR<Option<Value>> {
+        if source.len() != 1 || !self.script_only() || ReviewBudget::for_source(source, &self.contract_get("request")).tokens > 1600
+            || h.workspace.read_recipe()?.is_some() {
+            return Ok(None);
+        }
+        let path = source.keys().next().expect("one source");
+        let state = self.source_state(h)?;
+        let st = self.st();
+        let contract = &st.tl.acceptance_contract;
+        let verdict = &st.tl.checker_verdict;
+        let unjudged = verdict["state"] == "reserved" && verdict["reason"] == "not_judged"
+            && verdict["problems"].as_array().is_none_or(|list| list.iter().all(|p| p[0] == "not_judged"));
+        if contract["kind"] != "cli" || (verdict["state"] != "observed_pass" && !unjudged) || verdict["source_state"] != state
+            || verdict["cli_contract_sha256"] != py::sha256_hex(contract.to_string().as_bytes()) {
+            return Ok(None);
+        }
+        let (Some(rows), Some(checks)) = (verdict["observed"].as_array(), contract["checks"].as_array()) else { return Ok(None) };
+        let acceptance = &verdict["host_acceptance"];
+        if !acceptance.is_null() && (acceptance["ok"] != true || acceptance["waived"] == true || py::truthy(&acceptance["example_failures"])
+            || py::truthy(&acceptance["disagreements"]) || py::truthy(&acceptance["unvalidated_disagreements"])) {
+            return Ok(None);
+        }
+        if checks.is_empty() || verdict["checks"] != checks.len() || verdict["ran"] != rows.iter().filter(|r| r["ran"] == true).count() {
+            return Ok(None);
+        }
+        let mut primary = Vec::new();
+        let mut supplemental = Vec::new();
+        for row in rows {
+            if row["origin"] != "check" {
+                supplemental.push(row);
+                continue;
+            }
+            let index = primary.len();
+            let Some(check) = checks.get(index) else { return Ok(None) };
+            if row["index"] != index || row["ran"] != true || row["timed_out"] != false || row["exit_code"] != 0
+                || py::truthy(&row["missing"]) || row["observed"].as_str().is_none_or(|text| text.trim().is_empty())
+                || crate::developer_checker::script_of(contract, &check["given"]).as_ref() != Some(path) {
+                return Ok(None);
+            }
+            primary.push(json!({"index":index,"given":check["given"],"expected":check["sees"],"shows":check["shows"],
+                "exit_code":row["exit_code"],"observed":row["observed"]}));
+        }
+        if primary.len() != checks.len() { return Ok(None); }
+        Ok(Some(json!({"state":verdict["state"],"reason":verdict["reason"],"problems":verdict["problems"],
+            "command":contract["command"],"output":contract["output"],"primary":primary,"supplemental":supplemental,
+            "host_acceptance":verdict["host_acceptance"]})))
+    }
+
+    pub(crate) fn insufficient_review(report: &Value) -> bool {
+        report["web_review_outcome"] == "insufficient" || report["cli_review_outcome"] == "insufficient"
+    }
+
     /// A reviewer can predict a fault. Only a reproducible consequence can send a verified page back.
     async fn probe_web_concern(&self, h: &Host<'_>, page: &str, evidence: &[Value], result: &mut Value, deadline: tokio::time::Instant) -> JR<()> {
         let finding = &result["judge"];
@@ -187,9 +239,12 @@ impl Job {
             return Ok(Value::Null);
         }
         let fingerprint = self.review_v2_fingerprint(h)?;
-        let expected = self.st().review_report["web_evidence_sha256"].as_str().map(str::to_owned);
+        let cli = self.st().review_report.get("cli_evidence_sha256").is_some();
+        let key = if cli { "cli_evidence_sha256" } else { "web_evidence_sha256" };
+        let expected = self.st().review_report[key].as_str().map(str::to_owned);
         let evidence_changed = if let Some(expected) = expected {
-            self.observed_web_checks(h, &self.source_snapshot(h)?)?
+            let source = self.source_snapshot(h)?;
+            (if cli { self.observed_cli_checks(h, &source)? } else { self.observed_web_checks(h, &source)? })
                 .is_none_or(|rows| py::sha256_hex(rows.to_string().as_bytes()) != expected)
         } else { false };
         let mut st = self.st();
@@ -204,7 +259,7 @@ impl Job {
 
     pub fn review_no_progress_v2(&self, h: &Host<'_>) -> JR<bool> {
         let report = self.current_review(h)?;
-        if report.is_null() || report["web_review_outcome"] == "insufficient" || py::truthy(py::idx(&report, "finish")?) {
+        if report.is_null() || Self::insufficient_review(&report) || py::truthy(py::idx(&report, "finish")?) {
             return Ok(false);
         }
         let key = py::str_of(py::idx(&report, "review_fingerprint")?);
@@ -217,7 +272,7 @@ impl Job {
         let current = self.current_review(h)?;
         if !current.is_null() {
             let finish = py::idx(&current, "finish")?.clone();
-            if !py::truthy(&finish) && current["web_review_outcome"] != "insufficient" {
+            if !py::truthy(&finish) && !Self::insufficient_review(&current) {
                 let key = py::str_of(py::idx(&current, "review_fingerprint")?);
                 let mut st = self.st();
                 let refusals = st.review_v2_refused.get_or_insert_with(Default::default);
@@ -240,6 +295,7 @@ impl Job {
         let budget = ReviewBudget::for_source(&source, request);
         let generate = V2Generate { job: self, h, model, remaining_tokens: Cell::new(budget.tokens) };
         let web_evidence = self.observed_web_checks(h, &source)?;
+        let cli_evidence = self.observed_cli_checks(h, &source)?;
         let evidence_hash = web_evidence.as_ref().map(|rows| py::sha256_hex(rows.to_string().as_bytes()));
         let snapshot = Value::Object(source);
         let (support, checks, brief) = {
@@ -255,6 +311,7 @@ impl Job {
             brief,
             no_thinking,
             web_evidence,
+            cli_evidence,
             ..Default::default()
         };
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(budget.seconds);
@@ -271,6 +328,16 @@ impl Job {
         .await;
         let mut result = match result {
             Ok(result) => result,
+            Err(error) if options.cli_evidence.is_some() && matches!(error.message(),
+                "review_time_budget_exhausted" | "review_token_budget_exhausted" | "review_output_limit" |
+                "review_thinking_budget" | "review_invalid_json" | "review_invalid_answer") => {
+                let summary = match error.message() {
+                    "review_invalid_json" | "review_invalid_answer" => "Il programma è stato eseguito. La revisione finale non ha restituito un giudizio utilizzabile.",
+                    _ => "Il programma è stato eseguito. La revisione finale ha raggiunto il limite prima di giudicare tutti i requisiti.",
+                };
+                json!({"finish":false,"summary":summary,"incomplete_reason":error.message(),"cli_review_outcome":"insufficient",
+                    "fingerprint":fingerprint_before,"reasons":[{"kind":"cli_review","detail":summary}]})
+            }
             Err(error) => {
                 if matches!(error.message(), "review_time_budget_exhausted" | "review_token_budget_exhausted") {
                     let mut st = self.st();
@@ -313,6 +380,14 @@ impl Job {
             report["web_review_outcome"] = result["web_review_outcome"].clone();
             if let Some(probe) = result.get("browser_counterexample") { report["browser_counterexample"] = probe.clone(); }
         }
+        if let Some(rows) = options.cli_evidence.as_ref().filter(|_| result.get("cli_review_outcome").is_some()) {
+            report["cli_evidence_sha256"] = json!(py::sha256_hex(rows.to_string().as_bytes()));
+            report["cli_review_outcome"] = result["cli_review_outcome"].clone();
+            if let Some(reason) = result.get("incomplete_reason") {
+                report["state"] = json!("model_review_incomplete");
+                report["incomplete_reason"] = reason.clone();
+            }
+        }
         let mut st = self.st();
         for runaway in v2::runaway_steps(get(&result, "metrics")) {
             if !st.review_no_thinking.contains(&runaway) {
@@ -321,7 +396,7 @@ impl Job {
         }
         st.review_report = report.clone();
         st.report_gen += 1;
-        st.review_status = if py::truthy(&finish) { "completed".into() } else { "concern".into() };
+        st.review_status = if py::truthy(&finish) { "completed".into() } else if result.get("incomplete_reason").is_some() { "incomplete".into() } else { "concern".into() };
         if !py::truthy(&finish) {
             st.review_v2_refused.get_or_insert_with(Default::default).insert(py::str_of(&fingerprint), 1);
         }
