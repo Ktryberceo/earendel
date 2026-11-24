@@ -384,7 +384,7 @@ pub trait Prepare {
             // The engine's own reason, when it gave one (2026-11-24: «non è pronto» alone told the
             // person neither why nor that Heavy loads by itself once memory frees).
             let detail = match (present(HEAVY), heavy_error.as_deref().map(str::trim).filter(|r| !r.is_empty())) {
-                (true, Some(reason)) => format!("{} Intanto rispondo con Arc Light.", reason.trim_end_matches('.').to_string() + "."),
+                (true, Some(reason)) => format!("Arc Heavy non è pronto in questo avvio: {}. Intanto rispondo con Arc Light.", reason.trim_end_matches('.')),
                 (true, None) => "Arc Heavy non è pronto in questo avvio: rispondo con Arc Light.".to_string(),
                 (false, _) => "Gli altri modelli si scaricano in background: Arc Heavy risponderà appena pronto, intanto rispondo con Arc Light.".to_string(),
             };
