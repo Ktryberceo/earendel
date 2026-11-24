@@ -1,0 +1,19 @@
+model,quant,mtp_setting,outcome,generation_s,load_s,total_s,reference_timing,source
+Flint 40B,UD-Q6_K_XL,OFF,pass,356.3,4.028,361.31,False,fonti/baseline-32k-flint-ud-q6-k-xl.json
+Gemma 4 12B,Q8_0,OFF,pass,749.5,2.026,752.694,True,fonti/baseline-32k-gemma12-q8-0.json
+Gemma 4 26B-A4B,Q8_0,OFF,pass,272.6,4.04,277.566,True,fonti/baseline-32k-gemma26-q8-0.json
+Gemma 4 31B,Q8_0,OFF,pass,593.3,4.036,598.209,True,fonti/baseline-32k-gemma31-q8-0.json
+Qwen3.6 35B-A3B,Q8_0,ON,pass,155.3,24.175,180.229,False,fonti/baseline-32k-heavyq8.json
+Inkling 2 Mini,Q8_0,OFF,pass,377.9,3.031,381.542,True,fonti/baseline-32k-inkling-q8-0.json
+Qwen3.5 9B,Q8_0,OFF,fail,75.0,2.024,77.571,False,fonti/baseline-32k-lightq8.json
+Ministral 3 8B Instruct,Q8_0,OFF,fail,54.0,2.035,57.27,True,fonti/baseline-32k-ministral8-q8-0.json
+Muse Glimmer 30B,Q8_0,,timeout,900.458,,,,fonti/baseline-32k-muse30-q8-0.json
+Qwen3.5 4B,Q8_0,OFF,fail,392.7,1.024,394.392,False,fonti/baseline-32k-qwen35-4-q8-0.json
+Qwen3.8 27B,Q8_0,,timeout,900.034,,,,fonti/baseline-32k-qwen38-27-q8-0.json
+Gemma 4 12B,Q8_0,ON,pass,381.8,7.052,389.55,True,fonti/ab-mtp-32k-gemma12-q8-0.json
+Gemma 4 26B-A4B,Q8_0,ON,pass,199.6,4.032,204.293,True,fonti/ab-mtp-32k-gemma26-q8-0.json
+Gemma 4 31B,Q8_0,ON,fail,405.2,14.071,420.104,False,fonti/ab-mtp-32k-gemma31-q8-0.json
+Qwen3.6 35B-A3B,Q8_0,OFF,pass,302.2,35.13,338.208,False,fonti/ab-mtp-32k-heavyq8.json
+Qwen3.5 9B,Q8_0,ON,fail,52.1,3.028,55.763,False,fonti/ab-mtp-32k-lightq8.json
+Qwen3.5 4B,Q8_0,ON,fail,293.7,2.023,296.325,False,fonti/ab-mtp-32k-qwen35-4-q8-0.json
+Qwen3.8 27B,Q8_0,ON,timeout,900.261,,,,fonti/ab-mtp-32k-qwen38-27-q8-0.json

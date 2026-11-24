@@ -1,0 +1,49 @@
+model,label,task,verdict,finish,wall_s,predicted_n,tok_s,ctx,ubatch,load1
+Flint 40B UD-Q6_K_XL,flintq6-t1,hw-can-dbc-decode-node,fail,length,593.1,24576,41.547185330265876,262144,512,7.3837890625
+Flint 40B UD-Q6_K_XL,flintq6-t1,hw-sensor-frames-python,pass,stop,277.1,13351,48.36024535706325,262144,512,7.1142578125
+Flint 40B UD-Q6_K_XL,flintq6-t1,ml-decision-tree-python,fail,stop,200.9,9407,47.04189713099391,262144,512,9.5302734375
+Flint 40B UD-Q6_K_XL,flintq6-t1,ml-kmeans-python,pass,stop,193.7,8340,43.33239379793565,262144,512,7.5458984375
+Flint 40B UD-Q6_K_XL,flintq6-t1,sw-ini-to-json-python,fail,stop,408.8,17511,42.94683481815127,262144,512,9.462890625
+Flint 40B UD-Q6_K_XL,flintq6-t1,sw-kv-http-node,pass,stop,207.8,9671,46.76398608421772,262144,512,8.7060546875
+Flint 40B UD-Q6_K_XL,flintq6-t1,sw-timesheet-hours-python,pass,stop,163.9,7218,44.2603275329245,262144,512,13.82470703125
+Flint 40B UD-Q6_K_XL,flintq6-t1,sys-job-dag-python,pass,stop,243.6,10541,43.41637274832712,262144,512,9.97509765625
+Gemma 4 26B-A4B Q8_0,gemma26q8-t1,hw-can-dbc-decode-node,fail,stop,483.5,16006,33.23260438544798,262144,512,8.05126953125
+Gemma 4 26B-A4B Q8_0,gemma26q8-t1,hw-sensor-frames-python,pass,stop,222.3,9106,41.249982942758294,262144,512,4.77197265625
+Gemma 4 26B-A4B Q8_0,gemma26q8-t1,ml-decision-tree-python,fail,stop,276.4,9923,36.0327070065399,262144,512,4.98486328125
+Gemma 4 26B-A4B Q8_0,gemma26q8-t1,ml-kmeans-python,pass,stop,258.2,8875,34.49890156920279,262144,512,4.45068359375
+Gemma 4 26B-A4B Q8_0,gemma26q8-t1,sw-ini-to-json-python,pass,stop,381.5,13414,35.26108726764726,262144,512,6.65478515625
+Gemma 4 26B-A4B Q8_0,gemma26q8-t1,sw-kv-http-node,pass,stop,310.0,10977,35.512793297744544,262144,512,5.92236328125
+Gemma 4 26B-A4B Q8_0,gemma26q8-t1,sw-timesheet-hours-python,pass,stop,269.7,9823,36.53478805917252,262144,512,6.13525390625
+Gemma 4 26B-A4B Q8_0,gemma26q8-t1,sys-job-dag-python,pass,stop,258.7,9386,36.377116422377696,262144,512,6.14697265625
+Qwen3.6 35B-A3B coding Q4_K_M + MTP,heavy256-t1,hw-can-dbc-decode-node,fail,stop,337.1,14997,44.758388972230186,262144,512,5.09033203125
+Qwen3.6 35B-A3B coding Q4_K_M + MTP,heavy256-t1,hw-sensor-frames-python,fail,stop,271.8,13434,49.66551552701593,262144,512,8.87451171875
+Qwen3.6 35B-A3B coding Q4_K_M + MTP,heavy256-t1,ml-decision-tree-python,fail,stop,239.0,13874,58.35709724521017,262144,512,5.05810546875
+Qwen3.6 35B-A3B coding Q4_K_M + MTP,heavy256-t1,ml-kmeans-python,pass,stop,281.8,12665,45.14512228235828,262144,512,5.14697265625
+Qwen3.6 35B-A3B coding Q4_K_M + MTP,heavy256-t1,sw-ini-to-json-python,pass,stop,377.2,15444,41.09947359380112,262144,512,5.197265625
+Qwen3.6 35B-A3B coding Q4_K_M + MTP,heavy256-t1,sw-kv-http-node,fail,stop,324.4,13212,40.86457475595364,262144,512,4.57861328125
+Qwen3.6 35B-A3B coding Q4_K_M + MTP,heavy256-t1,sw-timesheet-hours-python,pass,stop,239.2,11209,47.04543897659212,262144,512,9.79248046875
+Qwen3.6 35B-A3B coding Q4_K_M + MTP,heavy256-t1,sys-job-dag-python,fail,stop,315.0,14080,44.819835102545305,262144,512,4.96533203125
+Qwen3.6 35B-A3B Q8_0 + MTP,heavyq8-t1,hw-can-dbc-decode-node,pass,stop,293.7,14560,49.84462302233267,262144,512,4.4853515625
+Qwen3.6 35B-A3B Q8_0 + MTP,heavyq8-t1,hw-sensor-frames-python,pass,stop,186.5,11038,59.55032817183908,262144,512,3.62060546875
+Qwen3.6 35B-A3B Q8_0 + MTP,heavyq8-t1,ml-decision-tree-python,pass,stop,200.8,10286,51.453606661695694,262144,512,4.0341796875
+Qwen3.6 35B-A3B Q8_0 + MTP,heavyq8-t1,ml-kmeans-python,pass,stop,249.5,10564,42.520398107341116,262144,512,3.39013671875
+Qwen3.6 35B-A3B Q8_0 + MTP,heavyq8-t1,sw-ini-to-json-python,pass,stop,293.8,14743,50.34905467481103,262144,512,3.8544921875
+Qwen3.6 35B-A3B Q8_0 + MTP,heavyq8-t1,sw-kv-http-node,fail,stop,247.6,12345,50.03846443465064,262144,512,4.58837890625
+Qwen3.6 35B-A3B Q8_0 + MTP,heavyq8-t1,sw-timesheet-hours-python,pass,stop,192.9,10011,52.15979947126013,262144,512,4.75048828125
+Qwen3.6 35B-A3B Q8_0 + MTP,heavyq8-t1,sys-job-dag-python,fail,stop,200.7,10416,52.11111326204616,262144,512,4.7734375
+Inkling 2 Mini IQ4_NL,inkling256-t1,hw-can-dbc-decode-node,fail,length,1214.9,24576,20.36999964574022,262144,128,3.109375
+Inkling 2 Mini IQ4_NL,inkling256-t1,hw-sensor-frames-python,pass,stop,229.8,4507,20.207822883248944,262144,128,6.09619140625
+Inkling 2 Mini IQ4_NL,inkling256-t1,ml-decision-tree-python,fail,length,1061.4,24576,23.232638081993265,262144,128,9.9326171875
+Inkling 2 Mini IQ4_NL,inkling256-t1,ml-kmeans-python,fail,length,1276.0,24576,19.32927030891627,262144,128,5.84130859375
+Inkling 2 Mini IQ4_NL,inkling256-t1,sw-ini-to-json-python,fail,length,1119.7,24576,22.07516819609615,262144,128,7.70361328125
+Inkling 2 Mini IQ4_NL,inkling256-t1,sw-kv-http-node,pass,stop,848.4,19958,23.636750363562346,262144,128,3.91259765625
+Inkling 2 Mini IQ4_NL,inkling256-t1,sw-timesheet-hours-python,pass,stop,489.5,11431,23.4952132490819,262144,128,5.671875
+Inkling 2 Mini IQ4_NL,inkling256-t1,sys-job-dag-python,pass,stop,983.9,21970,22.415718528317157,262144,128,3.37109375
+Inkling 2 Mini Q8_0,inkq8-t1,hw-can-dbc-decode-node,pass,stop,608.1,13032,21.67512916537316,262144,128,4.4609375
+Inkling 2 Mini Q8_0,inkq8-t1,hw-sensor-frames-python,pass,stop,208.1,4635,22.7432556713319,262144,128,4.46923828125
+Inkling 2 Mini Q8_0,inkq8-t1,ml-decision-tree-python,pass,stop,1071.0,22952,21.50903300757593,262144,128,2.70849609375
+Inkling 2 Mini Q8_0,inkq8-t1,ml-kmeans-python,pass,stop,1254.5,23772,19.000227985950474,262144,128,5.6328125
+Inkling 2 Mini Q8_0,inkq8-t1,sw-ini-to-json-python,pass,stop,869.3,18840,21.788246904029943,262144,128,1.89013671875
+Inkling 2 Mini Q8_0,inkq8-t1,sw-kv-http-node,fail,stop,924.7,19728,21.422055603097082,262144,128,2.99658203125
+Inkling 2 Mini Q8_0,inkq8-t1,sw-timesheet-hours-python,pass,stop,498.5,8710,17.679711065652594,262144,128,6.03173828125
+Inkling 2 Mini Q8_0,inkq8-t1,sys-job-dag-python,pass,stop,947.6,16308,17.275291251775453,262144,128,13.2080078125

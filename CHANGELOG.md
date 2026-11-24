@@ -2304,6 +2304,8 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 
 ## [Unreleased]
 
+- Docs: Codex's handoff of 2026-11-24, the Heavy candidates' ranking at 256K, the founder's decisions on tiers,
+  contexts, Q8/MTP and RAM-adaptive model choice, and a new next-session prompt (`docs/prompts/next-session-2026-11-24b.md`).
 - Memoria: a short profile of who the person is and how they work, read by every chat (system message,
   after the date) and every job (`<person>`). Only the person's words go in: "salva in memoria che …"
   or the Memoria page; "ricorda che …" and model suggestions wait for confirmation. Capped at 1,500
