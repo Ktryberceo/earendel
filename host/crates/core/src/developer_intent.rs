@@ -414,6 +414,24 @@ fn named_runtimes(intent: &str) -> Vec<&'static str> {
     .collect()
 }
 
+/// A visual or interactive request that names no language, no technology and no native window.
+fn visual_without_technology(request: &str, route: &Value) -> bool {
+    let intent = selection_str(request);
+    if !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
+        return false;
+    }
+    let native = pyre!(concat!(
+        r"\b(?:finestra|window|nativ[ao]|native|desktop|scrivania|macos|mac\s*os|app\s+(?:per|for)\s+(?:il\s+)?mac|menu\s*bar|",
+        r"barra\s+dei\s+menu|terminale|terminal|riga\s+di\s+comando|command\s*line|cli|html|pagina|page|sito|website|web)\b"), I);
+    if native.is_search(&intent) {
+        return false;
+    }
+    let visual = pyre!(concat!(
+        r"\b(?:gioc\w*|videogioc\w*|games?|animazion\w*|animat\w*|visualizzazion\w*|visuali[sz]\w*|simulazion\w*|simulator\w*|",
+        r"simulat\w*|grafic[oi]\s+interattiv\w*|interattiv\w*|interactive|disegn\w*|draw\w*|quiz)\b"), I);
+    visual.is_search(&intent) || truthy(get(route, "graphical"))
+}
+
 /// `_default_runtime`: the runtime of a project whose language nobody named, or None when someone
 /// named one.
 ///
@@ -722,6 +740,15 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
         _ => unreachable!(),
     };
     let runtime = get(route, "runtime").as_str().filter(|r| ["rust", "python", "node"].contains(r));
+    // With no language or technology named, the delivery is what the person can open at once and the
+    // host can try with the job's tools, with no external dependencies: for something visual or
+    // interactive, one offline HTML page (canvas, Web Audio); otherwise a script (coordinator,
+    // 2026-11-25: a game with no language became a native Rust window that never compiled in 15 min).
+    if runtime.is_none() && !result.contains_key("static_format") && visual_without_technology(request, route) {
+        result.insert("static_format".into(), py::s("html"));
+        result.insert("needs_build".into(), json!(false));
+        result.insert("needs_launch".into(), json!(false));
+    }
     // The router may mark interactive browser content as a native Rust window.
     // Its containing workspace can use the ordinary lightweight runtime.
     let web_page = result.get("static_format").and_then(Value::as_str) == Some("html");
@@ -977,6 +1004,24 @@ mod tests {
         let mut routes = Routes::new();
         routes.remember(text, route);
         developer_request(&json!({"user_message": text}), true, &routes).unwrap()
+    }
+
+    /// No language or technology named: something visual or interactive is one offline HTML page the
+    /// person opens at once; data work is a script; a named language or a native window is kept.
+    /// Requests written for this test only.
+    #[test]
+    fn with_no_technology_named_the_delivery_is_what_opens_at_once() {
+        for text in ["Fammi un gioco di ping pong con i tasti freccia", "Preparami un'animazione del sistema solare con i pianeti che girano",
+                     "Voglio una simulazione di un pendolo con lo smorzamento regolabile"] {
+            let c = routed(text, develop(Value::Null, false));
+            assert_eq!((c["static_format"].clone(), c["needs_launch"].clone()), (json!("html"), json!(false)), "{text}: {c}");
+            assert_ne!(c["runtime"], "rust", "{text}");
+        }
+        for (text, graphical) in [("Scrivimi uno script che somma le colonne di un CSV", false), ("Fammi un gioco di ping pong in Rust", true),
+                                  ("Fammi un'app con una finestra nativa per il Mac che mostra un orologio", true)] {
+            let c = routed(text, develop(Value::Null, graphical));
+            assert_eq!(c["static_format"], Value::Null, "{text}: {c}");
+        }
     }
 
     #[test]

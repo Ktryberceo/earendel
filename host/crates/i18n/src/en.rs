@@ -120,6 +120,8 @@ pub static EN: &[(&str, &str)] = &[
     ("pagina {}, aperta nel browser", "page {}, opened in the browser"),
     ("file {}", "file {}"),
     ("sì", "yes"),
+    ("compila: sì", "compiles: yes"),
+    ("- non compila: «{}»", "- does not compile: “{}”"),
     (" Rileggendo il codice ho notato: {}.", " Rereading the code I noticed: {}."),
     ("Il lavoro precedente si era fermato prima della consegna.", "The previous work stopped before delivery."),
     ("\n\nIl progetto è conservato così com’è: usa Scarica per salvarlo, oppure scrivimi qui cosa cambiare e continuo dallo stesso progetto.",

@@ -285,6 +285,12 @@ pub fn facts_lines(facts: &[Value]) -> Vec<String> {
             None if ok => tr("sì").to_string(),
             None => tr("no").to_string(),
         };
+        // A build that failed is said as the person reads it: «non compila» and the compiler's words
+        // (coordinator, 2026-11-25: a job stopped at its cap delivered a main.rs with 5 rustc errors).
+        if get(fact, "by").as_str() == Some("host") && profile.ends_with("_build") {
+            lines.push(if ok { format!("- {}", tr("compila: sì")) } else { trf!("- non compila: «{}»", text::head(&excerpt, 200)) });
+            continue;
+        }
         let mut line = format!("- {label}: {outcome}");
         if !excerpt.is_empty() && (!ok || get(fact, "by").as_str() == Some("model")) {
             line.push_str(&trf!(" — «{}»", text::head(&excerpt, 160)));
@@ -326,6 +332,8 @@ mod tests {
             {"what": "python3 main.py 3", "by": "model", "ok": true, "exit_code": 0, "excerpt": "Ciao 3"}], "notes": ["main.py riconosce le parole con sole lettere ASCII"]});
         assert_eq!(headline("", &Value::Null, &facts).unwrap(), "Fatto.");
         let text = facts_text(&facts);
+        let built = facts_lines(&[json!({"what": "rust_build main.rs", "by": "host", "ok": false, "exit_code": 1, "excerpt": "error[E0425]: cannot find value `game`"})]);
+        assert_eq!(built, vec!["- non compila: «error[E0425]: cannot find value 'game'»".to_string()]);
         for line in ["- controllo della sintassi: uscita 0", "- test del progetto: uscita 1 — «AssertionError: 2 != 3»", "- `python3 main.py 3`: uscita 0 — «Ciao 3»",
                      "Da guardare quando lo provi:\n- main.py riconosce"] {
             assert!(text.contains(line), "{line}\n{text}");

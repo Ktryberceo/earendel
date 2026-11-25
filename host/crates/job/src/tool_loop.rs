@@ -138,6 +138,9 @@ pub struct ToolState {
     /// The project's files when this job started: on an iteration («non funziona, cambia X») they are
     /// changed with apply_edit, not rewritten (founder decision 2026-11-25: the person iterates in the chat).
     pub start_files: BTreeSet<String>,
+    /// Files Arc itself wrote in this job: a later whole rewrite of a long one is refused once
+    /// (coordinator, 2026-11-25: a 12,066-token main.rs rewritten whole in the next turn, 5.5 min).
+    pub written_files: BTreeSet<String>,
     /// The vision model could not answer once in this job (in «one» it cannot load beside the worker):
     /// later view_image calls are refused at once instead of waiting again (collaudo-app, build 20: 50 s).
     pub vision_down: bool,
@@ -1674,7 +1677,14 @@ impl Job {
         if let Some(refusal) = self.rewrite_during_rework(h, name, arguments, turn) {
             return Ok((Some(refusal), None));
         }
-        self.call_tool_for_helper(h, name, arguments, turn).await
+        let out = self.call_tool_for_helper(h, name, arguments, turn).await?;
+        if name == "write_file" && out.0.as_ref().is_some_and(|r| py::truthy(get(r, "ok"))) {
+            let path = py::str_or_empty(get(arguments, "path"));
+            self.tl(|t| {
+                t.written_files.insert(path);
+            });
+        }
+        Ok(out)
     }
 
     /// [`Self::call_tool`] for a helper (a builder part, a subagent): a part rewrites the files it was
@@ -3650,7 +3660,8 @@ impl Job {
     fn rewrite_during_rework(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> Option<Value> {
         let path = py::str_or_empty(get(arguments, "path"));
         let iteration = self.st().tl.start_files.contains(&path);
-        if name != "write_file" || !(self.st().tl.rework_open || iteration) {
+        let rewritten = self.st().tl.written_files.contains(&path);
+        if name != "write_file" || !(self.st().tl.rework_open || iteration || rewritten) {
             return None;
         }
         if self.st().tl.edit_refused.contains(&path) {
@@ -3670,7 +3681,9 @@ impl Job {
         Some(dict(vec![
             ("ok", json!(false)),
             ("reason", s("edit_required")),
-            ("detail", s(&if self.st().tl.rework_open {
+            ("detail", s(&if rewritten && !iteration && !self.st().tl.rework_open {
+                format!("You already wrote {path} in this job ({} lines): change only the lines that must change with apply_edit (old and new text); a whole rewrite of a long file costs minutes. If the whole file must change, call write_file again.", current.lines().count())
+            } else if self.st().tl.rework_open {
                 format!("{path} already exists ({} lines) and the work came back for a specific problem: change only those lines with apply_edit (old and new text), do not rewrite the file. If the whole file must change, call write_file again.", current.lines().count())
             } else {
                 format!("{path} already exists ({} lines) and the person asked for a change to it: change only the lines involved with apply_edit (old and new text), do not rewrite the file. If the whole file must change, call write_file again.", current.lines().count())

@@ -3128,6 +3128,23 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     let arguments = job.tool_arguments("write_file", &json!({"path": "scale_generator.py", "content": "class ScaleGenerator:\n    pass\n"})).unwrap();
     let refused = block(job.call_tool(&h, "write_file", &arguments, 1)).unwrap().0.unwrap();
     assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
+
+    // A long file Arc wrote earlier in this same job is not rewritten whole either; a short one may be.
+    let ws = MemWs::with(&[]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("write_file", json!({"path": "game.js", "content": long.clone()}), 1)["ok"], json!(true));
+    let again = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 90;")}), 2);
+    assert_eq!(again["reason"], json!("edit_required"), "{again}");
+    assert!(again["detail"].as_str().unwrap().contains("already wrote game.js in this job"), "{again}");
+    assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 1;\n"}), 3)["ok"], json!(true));
+    assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 4)["ok"], json!(true), "a short file may be rewritten");
 }
 
 /// collaudo-app, build 20: after a passing check_web the model called it six more times typing other
