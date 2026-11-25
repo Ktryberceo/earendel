@@ -3543,6 +3543,11 @@ fn a_shell_script_job_is_checked_and_tested_as_shell() {
     assert!(crate::developer_tools::TOOL_PROFILES.contains(&"shell_check") && crate::developer_tools::TOOL_PROFILES.contains(&"shell_test"));
     let brief = crate::developer_brief::brief_messages(&json!(request), &json!("shell"), &Value::Null).unwrap();
     assert!(brief[1]["content"].as_str().unwrap().contains("bash main.sh"), "{brief}");
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let opening = job.opening(&h).unwrap();
+    let user = opening[1]["content"].as_str().unwrap();
+    assert!(user.contains("<runtime>shell</runtime>") && user.contains("shell_check (default), shell_test (default)") && user.contains("<shell>") && user.contains("tests/*.sh"), "{user}");
     let example = crate::developer_tools::example("run_command", &json!({"command": "bash conta.sh mela dati.txt"}), &json!({"ok": true, "exit_code": 0, "stdout": "2\n"}));
     assert_eq!(example, Some(json!({"command": "bash conta.sh mela dati.txt", "output": "2"})));
 }

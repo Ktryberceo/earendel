@@ -1329,6 +1329,10 @@ impl Job {
         }
         parts.push(format!("<files>\n{}\n</files>", py::dumps_utf8(&Value::Array(files))?));
         parts.push(format!("<mandatory_checks>{}</mandatory_checks>", checks.join(", ")));
+        if self.contract_get("runtime").as_str() == Some("shell") {
+            // What shell_check and shell_test run (collaudo-unica, 2026-11-25): the model has no other source.
+            parts.push(crate::developer_agents::SHELL_RULES.replace('\n', " ").replace("Runtime: ", "<shell>").to_string() + "</shell>");
+        }
         if py::truthy(&language) {
             let l = py::fstr(&language);
             parts.push(format!("<language>The person writes in {l}. Everything the program shows them (labels, messages, errors, usage text, window titles) is in {l}, unless the request fixes an exact output text. Your finish summary is in {l} too.</language>"));

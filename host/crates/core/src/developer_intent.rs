@@ -410,7 +410,9 @@ fn named_runtimes(intent: &str) -> Vec<&'static str> {
         ("python", pyre!(r"\bpython(?:3)?\b", I).is_search(intent)),
         ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b", I).is_search(intent)),
         // A bash, zsh or sh script (collaudo-unica, 2026-11-25: it became Python).
-        ("shell", pyre!(r"\b(?:bash|zsh|sh)\b|\bshell\s+script|\bscript\s+(?:di\s+|della\s+|in\s+)?shell\b", I).is_search(intent)),
+        // The script asked for, not a mention: «uno script bash», «a zsh script», «in bash» (a `.sh` file
+        // read by a Python program or «runs bash commands» is not one).
+        ("shell", pyre!(r"\bscripts?\s+(?:di\s+|della\s+|in\s+)?(?:shell|bash|zsh|sh)\b|\b(?:shell|bash|zsh|sh)\s+scripts?\b|\b(?:in|con|using|with)\s+(?:bash|zsh)\b", I).is_search(intent)),
     ]
     .into_iter()
     .filter_map(|(runtime, found)| found.then_some(runtime))
@@ -1051,6 +1053,15 @@ mod tests {
         assert_eq!(c["runtime"], "python", "{c}");
         assert_eq!(named_runtimes("uno script bash che chiama un programma python"), vec!["python", "shell"]);
         assert_eq!(contract("uno script bash")["runtime"], "shell");
+        // A mention of bash or of a .sh file is not a shell project.
+        for (text, guess) in [
+            ("Write a Python program that runs bash commands from a list and logs their output", Value::Null),
+            ("Crea un programma che legge il file deploy.sh e ne elenca i comandi", Value::Null),
+            ("Correggi il programma Python: quando lo lancio da bash stampa due volte", json!("python")),
+        ] {
+            assert_ne!(routed(text, develop(guess, false))["runtime"], "shell", "{text}");
+        }
+        assert_eq!(contract("Write a Python CLI that runs a bash command")["runtime"], "python");
     }
 
     #[test]
