@@ -95,3 +95,8 @@ ENOTCACHED; an APFS clone of the cache (`cp -cR`, 2.4 s, no extra disk) works.
 6. Set `EARENDEL_OFFLINE_PACKAGES=<op>` in the job's environment: the skill refers to it, because
    the job's HOME is private and `~` does not point at the real folder.
 7. `install_package` (stub `package_mirror_unavailable`) can now install from these folders.
+
+State in build 23 (2026-11-25, reported by `ai/lavori-veloci`): point 1, 2 and 6 are in (Rust crates work in
+jobs). Python is not: in the job sandbox (`Workspace::run_shell`) `python3 -m venv build/venv` fails at
+`ensurepip`, even without the PIP_* variables, so the wheelhouse cannot be installed there yet. npm is not
+wired either. Until both are, the skill tells the model Python and Node have the standard library only.
