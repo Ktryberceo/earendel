@@ -1637,6 +1637,11 @@ fn pandas_installs_offline_into_a_venv_and_imports() {
         assert!(ran.ok && ran.stdout.starts_with("42\n") && ran.stdout.contains("build/venv"), "{python}: {ran:?}");
         let command = workspace.run_command(&crate::runs::Argv::Strings(vec!["python3".into(), "main.py".into()]), None, 60.0, "", Some(crate::MAX_ARCHIVE_BYTES as i128), &crate::runs::Input::None).unwrap();
         assert!(command.ok && command.stdout.trim() == "42", "{python}: {command:?}");
+        // collaudo-unica, 2026-11-25: the person runs the delivered command from a plain Terminal
+        // (no venv on PATH): the venv's own interpreter must find pandas outside the sandbox too.
+        let outside = std::process::Command::new(temp.0.join("dati/build/venv/bin/python3")).arg("main.py").current_dir(temp.0.join("dati"))
+            .env_clear().env("PATH", "/usr/bin:/bin").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&outside.stdout).trim(), "42", "{python}: {outside:?}");
         let missing = workspace.install_offline("tensorflow", "pip", None, 60.0).unwrap();
         assert_eq!(missing["reason"], "not_available_offline", "{missing}");
         if crate::offline::python_tag(&crate::sweep::py_realpath(&python)).as_deref() == Some("cp315") {

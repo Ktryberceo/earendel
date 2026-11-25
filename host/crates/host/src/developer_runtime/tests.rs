@@ -1257,3 +1257,51 @@ fn a_stop_says_what_ran_on_the_files_written_so_far() {
     let noted = stop_facts_text(Some(&json!({"written": true, "facts": [], "notes": ["mi hai scritto «rosso» quando avevo già finito"]})));
     assert!(noted.contains("Da guardare quando lo provi:\n- mi hai scritto «rosso»"), "{noted}");
 }
+
+/// collaudo-unica, 2026-11-25: the job ran `python3 main.py` with build/venv first on its PATH; the
+/// same words in a plain Terminal found no pandas (ModuleNotFoundError). The command shown to the
+/// person must run from the project folder with a minimal PATH, and say where the libraries are.
+#[test]
+fn test_the_shown_command_uses_the_project_venv_and_node_modules() {
+    let dir = std::env::temp_dir().join(format!("earendel consegna (prova)-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let made = std::process::Command::new("python3").args(["-m", "venv", "--without-pip", "build/venv"]).current_dir(&dir).status().unwrap();
+    assert!(made.success());
+    let site = std::process::Command::new("build/venv/bin/python3").args(["-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"]).current_dir(&dir).output().unwrap();
+    let site = String::from_utf8(site.stdout).unwrap();
+    std::fs::write(std::path::Path::new(site.trim()).join("fakelib_consegna.py"), "VALUE = 42\n").unwrap();
+    std::fs::write(dir.join("main.py"), "import fakelib_consegna\nprint(fakelib_consegna.VALUE)\n").unwrap();
+    std::fs::create_dir_all(dir.join("build/node_modules/fakemod")).unwrap();
+    std::fs::write(dir.join("build/node_modules/fakemod/index.js"), "module.exports = 7;\n").unwrap();
+    std::fs::write(dir.join("main.js"), "console.log(require('fakemod'));\n").unwrap();
+    let project = super::shell_path(&dir.to_string_lossy(), "/nonexistent-home");
+    let run_block = |text: &str| -> String {
+        let block = text.split("```\n").nth(1).unwrap().split("\n```").next().unwrap().to_string();
+        let out = std::process::Command::new("/bin/sh").args(["-c", &block]).env_clear().env("PATH", "/usr/bin:/bin").env("HOME", "/nonexistent-home").output().unwrap();
+        format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+    };
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py", "output": "42"}), Some(&project), &Value::Null).unwrap();
+    assert!(text.contains("build/venv/bin/python3 main.py") && text.contains("build/venv"), "{text}");
+    assert_eq!(run_block(&text).trim(), "42", "{text}");
+    if std::path::Path::new("/opt/homebrew/bin/node").exists() {
+        let text = super::delivery_text(&json!({"runtime": "node"}), &json!("x"), &Value::Null, None, &json!({"command": "node main.js", "output": "7"}), Some(&project), &Value::Null).unwrap();
+        assert!(text.contains("NODE_PATH=build/node_modules"), "{text}");
+        let block = text.split("```\n").nth(1).unwrap().split("\n```").next().unwrap().replace("NODE_PATH=build/node_modules node", "NODE_PATH=build/node_modules /opt/homebrew/bin/node");
+        let out = std::process::Command::new("/bin/sh").args(["-c", &block]).env_clear().env("PATH", "/usr/bin:/bin").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "7", "{text} {out:?}");
+    }
+    // A project under the home folder is shown as `~/…` with escapes; the folder checked is the real one.
+    let home = dir.parent().unwrap().to_string_lossy().into_owned();
+    let shown = super::shell_path(&dir.to_string_lossy(), &home);
+    assert!(shown.starts_with("~/") && shown.contains("\\ "), "{shown}");
+    assert_eq!(super::local_dir(&shown, &home), dir);
+    assert_eq!(super::person_command("python3 main.py", &super::local_dir(&shown, &home)).0, "build/venv/bin/python3 main.py");
+    // Without a venv the command is the recorded one.
+    let bare = std::env::temp_dir().join(format!("earendel-consegna-bare-{}", std::process::id()));
+    std::fs::create_dir_all(&bare).unwrap();
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py", "output": "1"}), Some(&bare.to_string_lossy()), &Value::Null).unwrap();
+    assert!(text.contains("\npython3 main.py\n") && !text.contains("build/venv"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&bare);
+}

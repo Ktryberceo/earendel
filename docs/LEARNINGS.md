@@ -3484,3 +3484,14 @@ PATH found nvm's node first. `offline::npm_scripts` now tries `lib/`, the keg's 
 above `Cellar`; `npm_installs_express_offline_with_homebrew_node` forces the Homebrew node and runs
 `npm install --offline express` in the real sandbox. A test that skips when a tool is missing must be checked
 with the tool the app actually finds, not the one the developer's shell finds first.
+
+## 2026-11-25 — The command shown to the person ran with the job's PATH, not the person's
+
+run_shell puts `build/venv/bin` and `build/node_modules/.bin` first on PATH and sets `NODE_PATH`, so a job that
+installed pandas or Pillow into `build/venv` recorded `python3 main.py` as a working run. The delivery repeated
+those words verbatim; in a plain Terminal `python3` is the system's and the person got ModuleNotFoundError
+(collaudo-unica on build d3769b0d). The job's environment is not the person's: a command copied from a sandbox
+run must be rewritten for the environment it will be typed in, and tested there. `person_command` now names
+`build/venv/bin/<program>` and `build/node_modules/.bin/<program>` when the project holds them, prefixes `node`
+with `NODE_PATH=build/node_modules`, and adds one line saying where the libraries are; the test runs the shown
+block with `env -i PATH=/usr/bin:/bin`, and the pandas sandbox test runs the venv's interpreter outside the sandbox.

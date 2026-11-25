@@ -861,6 +861,54 @@ pub fn stand_in_notice(model: &str, downloads: &Value, job_started: f64) -> Stri
     }
 }
 
+/// The folder a [`shell_path`] names (`~` expanded, backslash escapes removed).
+pub fn local_dir(dir: &str, home: &str) -> std::path::PathBuf {
+    let expanded = match dir.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => format!("{}{rest}", pycompat::text::rstrip_chars(home, "/")),
+        _ => dir.to_string(),
+    };
+    std::path::PathBuf::from(pycompat::pyre!(r"\\(.)").sub(r"\1", &expanded, 0))
+}
+
+/// The job's command as the person types it in a plain Terminal in the project folder `root`
+/// (collaudo-unica, 2026-11-25): a run in the sandbox has `build/venv/bin` and
+/// `build/node_modules/.bin` first on its PATH and `NODE_PATH` at `build/node_modules`, a Terminal
+/// has none of them, so `python3 main.py` found no pandas. Each program the project holds there is
+/// named by its path, and `node` gets `NODE_PATH`; each change adds one line saying where the
+/// libraries are.
+pub fn person_command(command: &str, root: &std::path::Path) -> (String, Vec<&'static str>) {
+    let (mut venv, mut node) = (false, false);
+    let mut words: Vec<String> = Vec::new();
+    let mut at_start = true;
+    for word in command.split(' ') {
+        let mut shown = word.to_string();
+        if at_start && !word.is_empty() && !word.contains('/') && !word.contains('=') {
+            if word != "activate" && root.join("build/venv/bin").join(word).is_file() {
+                shown = format!("build/venv/bin/{word}");
+                venv = true;
+            } else if root.join("build/node_modules/.bin").join(word).exists() {
+                shown = format!("build/node_modules/.bin/{word}");
+                node = true;
+            } else if word == "node" && root.join("build/node_modules").is_dir() {
+                shown = "NODE_PATH=build/node_modules node".into();
+                node = true;
+            }
+        }
+        if !word.is_empty() {
+            at_start = matches!(word, "&&" | "||" | ";" | "|") || (at_start && word.contains('=') && !word.starts_with('-'));
+        }
+        words.push(shown);
+    }
+    let mut notes = Vec::new();
+    if venv {
+        notes.push(tr("Le librerie Python sono in build/venv, nella cartella del progetto: il comando usa il Python di quella cartella."));
+    }
+    if node {
+        notes.push(tr("I pacchetti Node sono in build/node_modules, nella cartella del progetto: il comando li usa da lì."));
+    }
+    (words.join(" "), notes)
+}
+
 /// `delivery_text(contract, verification, concerns, desktop_name, example, project_dir, acceptance)`: a delivery
 /// written for a person (S4, 2026-10-28): whether it was verified, what it is, and how to use it
 /// where it already is, in Earendel's project folder: the Terminal command, with the output of a run
@@ -922,9 +970,17 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
     let Some(dir) = project_dir else {
         return Ok(trf!("{} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.", text));
     };
+    let (shown, notes) = match &command {
+        Some(c) => person_command(c, &local_dir(dir, &std::env::var("HOME").unwrap_or_default())),
+        None => (String::new(), Vec::new()),
+    };
     let mut lines = vec![format!("cd {dir}")];
-    lines.extend(command.clone());
+    lines.extend(command.as_ref().map(|_| shown));
     text.push_str(&trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")));
+    for note in notes {
+        text.push_str("\n\n");
+        text.push_str(note);
+    }
     if let (Some(command), Some(output)) = (command, output) {
         text.push_str(&trf!("\n\nDurante le prove `{}` ha stampato `{}`.", command, output));
     }
