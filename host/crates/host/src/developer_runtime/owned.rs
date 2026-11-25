@@ -216,6 +216,10 @@ impl<'e> Rt<'e> {
                 let receipt = self.job_receipt(turn, identity, "cancelled", vec![])?;
                 self.record_failure(record, &receipt)?;
                 let text = self.concat_cancelled(lp, &self.migration_notice(turn)?)?;
+                let text = match self.facts_at_stop(&job) {
+                    Some(facts) => s(&format!("{}\n\n{facts}", py::str_of(&text))),
+                    None => text,
+                };
                 self.terminal_message(lp, turn, &text)?;
                 self.update(turn, vec![("outcome", s("annullata")), ("phase", s("annullata")), ("notice", text), ("settled", json!(true))])?;
                 Err(RtErr::Cancelled)
@@ -268,6 +272,27 @@ impl<'e> Rt<'e> {
         })();
         super::queue::leave(&key);
         finally(handled, cleanup)
+    }
+
+    /// The facts of the files written before a Stop, as the chat says them (`stop_facts_text`); `None`
+    /// without a job. The Stop's cancel may still be pending on this task: the call is tried once more.
+    fn facts_at_stop(&self, job: &Value) -> Option<String> {
+        if !py::truthy(job) {
+            return None;
+        }
+        let mut outcome = Err(RtErr::Cancelled);
+        for _ in 0..2 {
+            outcome = self.env.call(job, Some("facts_at_stop"), vec![], Map::new(), super::Mode::Await, Some(super::STOP_FACTS_S));
+            if !matches!(outcome, Err(RtErr::Cancelled)) {
+                break;
+            }
+        }
+        match outcome {
+            Ok(facts) => Some(stop_facts_text(Some(&facts))),
+            Err(RtErr::Expired(_)) => Some(stop_facts_text(None)),
+            // Stopped before the project was open (admission): there is nothing to say about files.
+            Err(_) => None,
+        }
     }
 
     /// Waits until this job is first in line (`queue`): its chat says its place whenever it changes,
@@ -1340,6 +1365,22 @@ impl<'e> Rt<'e> {
 }
 
 /// `owned, turn = loop.begin_turn(...)`.
+/// What a Stop says about the files written so far: what the host ran on them and what came out,
+/// that nothing was written, or that the checks did not end in time. Facts only, no verdict.
+pub fn stop_facts_text(facts: Option<&Value>) -> String {
+    let Some(facts) = facts else {
+        return tr("Sui file scritti finora i controlli non sono finiti in tempo: provali tu, o scrivimi cosa fare e continuo dallo stesso progetto.").to_string();
+    };
+    if facts["written"] == json!(false) {
+        return tr("Prima dello Stop non avevo ancora scritto nessun file.").to_string();
+    }
+    let lines = earendel_job::developer_checker::facts_lines(py::items(&facts["facts"]).as_deref().unwrap_or(&[]));
+    if lines.is_empty() {
+        return tr("Sui file scritti finora non c\u{2019}era niente da compilare o provare. Scrivimi cosa fare e continuo dallo stesso progetto.").to_string();
+    }
+    trf!("Sui file scritti finora ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.", lines.join("\n"))
+}
+
 fn unpack_turn(value: &Value) -> R<(Value, Value)> {
     unpack_pair(value)
 }

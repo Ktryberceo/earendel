@@ -534,6 +534,38 @@ fn a_message_sent_while_the_job_runs_reaches_the_model_at_the_next_turn() {
     assert!(job.history().iter().any(|r| r["phase"] == json!("person_message")), "the history records it");
 }
 
+/// final2 (2026-11-25): a stopped job was neither built nor checked, so the person did not know what
+/// state the files were in. At a Stop the host's own checks run once on what was written (no rework,
+/// no model), and their facts come back; with nothing written, nothing runs.
+#[test]
+fn a_stopped_job_reports_the_facts_of_the_files_written_so_far() {
+    let ws = MemWs::with(&[("main.rs", "fn main() {}\n")]);
+    let stopped = Flag::default();
+    stopped.set();
+    let fresh = Flag::default();
+    let job = tool_job(contract("rust"));
+    block(job.init(&host(&ws, &stopped, None, None, None), Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let facts = block(job.facts_at_stop(&host(&ws, &fresh, None, None, None))).unwrap();
+    let runs: Vec<String> = ws.runs.lock().unwrap().iter().map(|r| r.0.clone()).collect();
+    assert!(runs.contains(&"rust_build".to_string()), "the build ran on what was written: {runs:?}");
+    assert_eq!(facts["state"], json!("facts"));
+    assert_eq!(facts["stopped"], json!(true));
+    assert!(py::list(&facts["facts"]).iter().any(|f| f["what"].as_str().is_some_and(|w| w.starts_with("rust_build"))), "{facts}");
+    let text = crate::developer_checker::facts_lines(py::list(&facts["facts"])).join("\n");
+    assert!(text.contains("compila"), "{text}");
+    for word in ["verificato", "riserve"] {
+        assert!(!text.contains(word), "facts only: {text}");
+    }
+
+    let empty = MemWs::with(&[]);
+    let job = tool_job(contract("rust"));
+    block(job.init(&host(&empty, &fresh, None, None, None), Value::Null)).unwrap();
+    let facts = block(job.facts_at_stop(&host(&empty, &fresh, None, None, None))).unwrap();
+    assert!(empty.runs.lock().unwrap().is_empty() && py::list(&facts["facts"]).is_empty(), "nothing written, nothing run: {facts}");
+    assert_eq!(facts["written"], json!(false));
+}
+
 /// Live job 2026-11-03 (47 min): six actor turns reasoned past the thinking budget, ≈ 140 s each, and the
 /// history showed none of that time. The lost turn now carries how long it ran.
 #[test]

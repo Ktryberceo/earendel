@@ -7,6 +7,9 @@
 - Local development branch: verified-job web previews and HTML exports can include the pinned Three.js r128 classic build and its matching OrbitControls. The authored page stays editable at its original size.
 
 ### Local development jobs
+- While a project job runs: a plain question in another chat is answered as before; a second project job in another chat waits in line and its chat says its position (Stop ends the wait); a message in the job's own chat goes to the running job, which reads it at its next model turn, and the chat says so at once (Open WebUI no longer holds it in its queue).
+- A correction sent right after a Stop waits for the stopped job to end, then starts, instead of being refused.
+- At a Stop the host builds, syntax-checks and tests what was written so far (at most 30 s) and the chat lists what ran and what came out, or says nothing was written.
 - Cosa ho imparato: what the person says after a delivery (or a thumb in the chat) becomes that job's outcome. A correction becomes a lesson, a confirmed delivery a recipe, each with the job's journal lines; similar later jobs (same runtime and type) get at most three of them in their context, and the Memoria page lists them with Elimina.
 - No verdict (founder decision 2026-11-25): the host no longer writes an acceptance contract, runs a checker or a model review, or labels a delivery «verificato» or «con riserve». `finish` runs the build, syntax check, the project's tests and the page check, allows one edit for a real error, and delivers at once. The chat lists what ran (the host's checks and Arc's last run per file, with exit code and an output excerpt), or says that nothing was run. Notifications, Routines and Artefatti say «Consegnato».
 - An iteration on the same project changes the files it already had with apply_edit instead of rewriting them whole.

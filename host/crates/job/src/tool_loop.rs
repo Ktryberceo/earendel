@@ -3523,6 +3523,28 @@ impl Job {
             && st.migration_binding.is_null()
     }
 
+    /// A Stop (final2, 2026-11-25: a stopped job was neither built nor checked). The host's own checks
+    /// run once on what was written so far, with no rework and no model, and their facts are returned
+    /// (`stopped: true`; `written: false` when there is no source). `h` carries a cancel nobody set:
+    /// the job's own is set by the Stop.
+    pub async fn facts_at_stop(&self, h: &Host<'_>) -> JR<Value> {
+        let written = self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty());
+        if !written || self.run_only() {
+            return Ok(json!({"state": "facts", "facts": [], "notes": [], "stopped": true, "written": written}));
+        }
+        self.st().feedback = Vec::new();
+        let mut seen = BTreeSet::new();
+        for check in self.mandatory_checks(h)? {
+            if !seen.insert(self.canonical_check(h, &check)?) {
+                continue;
+            }
+            let row = self.run_one_check(h, &check, 0, "stop").await?;
+            self.st().feedback.push(row);
+        }
+        let notes = self.st().tl.delivery_notes.clone();
+        Ok(json!({"state": "facts", "facts": self.facts(), "notes": notes, "stopped": true, "written": true, "source_state": self.source_state(h)?}))
+    }
+
     /// The turns ran out: the host asks for the final verification once on the current source
     /// (checks, observation, acceptance, review) instead of discarding it. M1.11: two programs
     /// that were correct by hand were thrown away at the limit; SWE-agent submits on its cost
