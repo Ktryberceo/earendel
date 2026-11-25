@@ -101,6 +101,12 @@ Check: node --check <each .js/.mjs file>
 Tests: node --test --test-isolation=none <the test files>
 Both must succeed with at least one test.";
 
+pub const SHELL_RULES: &str = "Runtime: a bash script (macOS bash 3.2), standard Unix tools. Tests are tests/*.sh scripts
+that run it on test data and exit non-zero on a wrong result.
+Check: bash -n <each script>   (zsh -n for a zsh script; shellcheck at error severity when installed)
+Tests: bash <each tests/*.sh>
+Both must succeed with at least one test.";
+
 /// Model traffic only: inference and the read-only metadata agents need to start.
 /// Pull, push, create, copy, delete and blob uploads are refused.
 pub const PROXY_ROUTES: &[(&str, &str)] = &[
@@ -471,6 +477,7 @@ impl ExternalAgentJob {
             Some("rust") => RUST_RULES.replace("{support_note}", &note),
             Some("python") => PYTHON_RULES.to_string(),
             Some("node") => NODE_RULES.to_string(),
+            Some("shell") => SHELL_RULES.to_string(),
             _ => return Err(JobError::raise("KeyError", pyobj::repr(runtime))),
         };
         if !py::has(&contract, "request") {

@@ -1,0 +1,1 @@
+A bash script (macOS ships bash 3.2: no associative arrays, no mapfile; a zsh script only when zsh is asked) using the standard Unix tools (grep, sed, awk, sort, find). Test scripts in tests/*.sh run it on test data and exit non-zero on a wrong result. The user runs it as bash main.sh ARGS.

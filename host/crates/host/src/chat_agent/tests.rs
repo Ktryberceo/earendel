@@ -58,7 +58,8 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     assert_eq!(text::len(SYSTEM), 1283);
     assert_eq!(sha(PROJECT_SYSTEM), "98849d9fb872129ccee38570611af9f0f0cf65264f9a07045e48af844a5a8c54");
     let dumps = |v: &Value| sha(&pycompat::json::dumps(v));
-    assert_eq!(dumps(&start_project_tool()), "65760162c7342f2569d28c122cfafffa02596a17dfd3fa3c9179240b364f1327");
+    // collaudo-unica, 2026-11-25: «shell» added to the runtime enum and its description.
+    assert_eq!(dumps(&start_project_tool()), "1e77440e7b68aa093812d7a55f7bedaeccc6fd2177813c4e7ce76eff47abf90a");
     assert_eq!(dumps(&create_file_tool()), "3d2c681337dc7399e8e8a4b6af300f4ad5f986f10ac17dccd4d136a14b541dc8");
     assert_eq!(dumps(&run_command_tool()), "d049136faa43868211f23d69bfd930fa9691bd9eccf7886ce4970475746d51af");
     assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
@@ -66,7 +67,7 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     let body = payload(&json!([{"role": "user", "content": "ciao è"}]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
     // With ROUTER_THINKING = 384, ROUTER_CLOSE and `earendel_internal` (2026-11-25: the engine never
     // takes the classifier's call for the person's choice of a level in «one»).
-    assert_eq!(dumps(&body), "45cbe345b10bf644571677f2f6b074b4af80dee23fa93f48039f3c06391924f4");
+    assert_eq!(dumps(&body), "e455177c08df1fa66cae0354645710f83c7be3530d119ac4b5ff5772a75465eb");
     assert_eq!(body["options"]["num_predict"], json!(600));
     assert_eq!(body["options"]["earendel_internal"], json!(true));
 }
@@ -112,6 +113,17 @@ fn chat_agent_tool_arguments_become_actions() {
     let started = action_from_call(&string_args).unwrap().unwrap();
     assert_eq!((started["runtime"].clone(), started["graphical"].clone()), (json!("rust"), json!(false)));
     assert_eq!(action_from_call(&json!("x")).unwrap_err().kind, "AttributeError");
+}
+
+/// collaudo-unica, 2026-11-25: the router could not say «shell», so a bash script became Python.
+#[test]
+fn the_router_offers_and_keeps_the_shell_runtime() {
+    let tool = start_project_tool();
+    let runtime = &tool["function"]["parameters"]["properties"]["runtime"];
+    assert!(runtime["enum"].as_array().unwrap().contains(&json!("shell")), "{runtime}");
+    assert!(runtime["description"].as_str().unwrap().contains("bash"), "{runtime}");
+    let shell = json!({"function": {"name": "start_project", "arguments": {"task": "t", "runtime": "shell", "graphical": false}}});
+    assert_eq!(action_from_call(&shell).unwrap().unwrap()["runtime"], "shell");
 }
 
 #[test]

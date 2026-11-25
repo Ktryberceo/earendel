@@ -1052,6 +1052,10 @@ impl Job {
         } else if runtime.as_str() == Some("python") {
             checks.push(json!({"profile": "python_check", "path": ""}));
             checks.push(json!({"profile": "python_test", "path": ""}));
+        } else if runtime.as_str() == Some("shell") {
+            // Syntax of every script, then the test scripts that run it on test data (collaudo-unica).
+            checks.push(json!({"profile": "shell_check", "path": ""}));
+            checks.push(json!({"profile": "shell_test", "path": ""}));
         } else {
             let files = h.workspace.list_files()?;
             let mut paths = Vec::new();

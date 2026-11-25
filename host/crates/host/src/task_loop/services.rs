@@ -429,7 +429,7 @@ pub async fn pending_clarification(host: &Arc<Host>, body: &Value, headers: &Hea
         || get(&receipt, "state").as_str() != Some("needs_clarification")
         || !crate::resident_model::py_eq(get(&receipt, "chat_id"), get(body, "chat_id"))
         || !get(&receipt, "request").is_string()
-        || !matches!(get(&receipt, "runtime").as_str(), Some("rust" | "python" | "node"))
+        || !matches!(get(&receipt, "runtime").as_str(), Some("rust" | "python" | "node" | "shell"))
     {
         return Ok(None);
     }

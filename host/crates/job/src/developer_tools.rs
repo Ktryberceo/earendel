@@ -118,7 +118,7 @@ pub const READ_LIMIT_BYTES: usize = 32 * 1024;
 pub const GENERATION_RETRIES: usize = 1;
 pub const OUTPUT_EXCERPT_BYTES: usize = 3072;
 pub const NO_TOOL_STREAK_LIMIT: i64 = 3;
-pub const TOOL_PROFILES: [&str; 8] = ["node_check", "node_test", "python_check", "python_test", "rust_build", "rust_test", "cargo_build", "cargo_test"];
+pub const TOOL_PROFILES: [&str; 10] = ["node_check", "node_test", "python_check", "python_test", "rust_build", "rust_test", "cargo_build", "cargo_test", "shell_check", "shell_test"];
 pub const FAILURE_FOCUS_BYTES: usize = 6144;
 /// A continued turn (0.2.18 native round): the program's earlier output on the person's file,
 /// and what an edit changed in it. A correction must not lose lines the person did not ask to
@@ -826,7 +826,7 @@ pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
     let command = if py::truthy(get(arguments, "command")) { command } else { String::new() };
     let stdout = if py::truthy(get(result, "stdout")) { py::str_of(get(result, "stdout")) } else { String::new() };
     let output = py::splitlines(&stdout).into_iter().map(text::strip).find(|l| !l.is_empty()).unwrap_or("").to_string();
-    let program = pyre!(r"^(?:\./)?build/app(?:\s|$)|^(?:python3?|node)\s+[\w./-]+\.(?:py|mjs|cjs|js)(?:\s|$)");
+    let program = pyre!(r"^(?:\./)?build/app(?:\s|$)|^(?:python3?|node)\s+[\w./-]+\.(?:py|mjs|cjs|js)(?:\s|$)|^(?:bash|zsh|sh)\s+[\w./-]+\.(?:sh|bash|zsh)(?:\s|$)");
     if output.is_empty() || text::len(&command) > 120 || pyre!(r"[|&;<>()$`*?\[\]{}~#\n]").is_search(&command) || !program.is_match(&command) {
         return None;
     }

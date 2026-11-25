@@ -762,6 +762,9 @@ except (SyntaxError, ValueError) as e:
         cancel: Option<&Event>,
         timeout: f64,
     ) -> Result<Report> {
+        if matches!(profile, "shell_check" | "shell_test") && valid_timeout(timeout) {
+            return self.run_shell_profile(profile, path, cancel, timeout);
+        }
         let base = Report::base(true);
         if !PROFILES.contains(&profile) || !valid_timeout(timeout) {
             return Ok(base.with_reason("invalid_profile_or_timeout"));
@@ -795,6 +798,45 @@ except (SyntaxError, ValueError) as e:
             }),
             Err(error) => Err(error),
         }
+    }
+
+    /// `shell_check` and `shell_test` (collaudo-unica, 2026-11-25), run through run_shell's sandbox
+    /// (its PATH has bash, zsh and the Unix tools a script calls). shell_check: every `.sh`, `.bash`
+    /// and `.zsh` source (or `path`) through `bash -n`, or `zsh -n` for a zsh script, then shellcheck
+    /// at error severity on the bash ones when it is installed; every error is reported, not only the
+    /// first. shell_test: each script of `tests/` (or `path`), which runs the script on test data.
+    fn run_shell_profile(&mut self, profile: &str, path: &str, cancel: Option<&Event>, timeout: f64) -> Result<Report> {
+        const SCRIPTS: [&str; 3] = [".sh", ".bash", ".zsh"];
+        let is_script = |p: &str| SCRIPTS.iter().any(|s| p.ends_with(s));
+        let folder = if profile == "shell_test" { format!("{}/", if path.is_empty() { "tests" } else { path.trim_end_matches('/') }) } else { String::new() };
+        let mut files: Vec<String> = self
+            .sources()?
+            .into_iter()
+            .map(|row| row.path)
+            .filter(|p| is_script(p) && if profile == "shell_test" { p.starts_with(&folder) } else { path.is_empty() || p == path })
+            .collect();
+        files.sort();
+        if files.is_empty() {
+            let reason = if profile == "shell_test" { "missing_tests" } else { "missing_shell_source" };
+            return Ok(Report::base(true).with_reason(reason));
+        }
+        let zsh = |p: &str| p.ends_with(".zsh") || self.root.read(p, false).ok().is_some_and(|t| String::from_utf8_lossy(&t).lines().next().is_some_and(|l| l.starts_with("#!") && l.contains("zsh")));
+        let quote = |p: &str| format!("'{}'", p.replace('\'', "'\\''"));
+        let shellcheck = self.shell_programs().contains_key("shellcheck");
+        let mut line = String::from("rc=0");
+        for file in &files {
+            let shell = if zsh(file) { "zsh" } else { "bash" };
+            if profile == "shell_check" {
+                line.push_str(&format!("; {shell} -n {} || rc=1", quote(file)));
+                if shellcheck && shell == "bash" {
+                    line.push_str(&format!("; shellcheck --severity=error --format=gcc {} || rc=1", quote(file)));
+                }
+            } else {
+                line.push_str(&format!("; echo '== {}'; {shell} {} || rc=1", file.replace('\'', ""), quote(file)));
+            }
+        }
+        line.push_str("; exit $rc");
+        self.run_shell(Some(&line), cancel, timeout, &Input::None)
     }
 
     fn run_steps(

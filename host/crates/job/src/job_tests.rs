@@ -3525,3 +3525,24 @@ fn a_job_without_the_vision_model_is_not_offered_view_image() {
     let refused = tool_results(&seen[1]).last().unwrap().clone();
     assert_eq!(refused["reason"], json!("vision_unavailable"), "{refused}");
 }
+
+/// collaudo-unica, 2026-11-25: a bash script request became a Python script. A shell contract gets
+/// the shell brief and rules, the host checks its syntax and runs its test scripts, and a clean
+/// `bash script.sh ARGS` run is the delivery's example.
+#[test]
+fn a_shell_script_job_is_checked_and_tested_as_shell() {
+    let cancel = Flag::default();
+    let ws = MemWs::with(&[("conta.sh", "#!/bin/bash\ngrep -c \"$1\" \"$2\"\n")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let request = "Scrivimi uno script bash che conta le righe che contengono una parola";
+    let routed = earendel_core::developer_intent::routed_contract(request, &json!({"runtime": "python"}));
+    assert_eq!(routed["runtime"], "shell", "{routed}");
+    let job = tool_job(routed);
+    let checks = job.mandatory_checks(&h).unwrap();
+    assert_eq!(checks, [json!({"profile": "shell_check", "path": ""}), json!({"profile": "shell_test", "path": ""})]);
+    assert!(crate::developer_tools::TOOL_PROFILES.contains(&"shell_check") && crate::developer_tools::TOOL_PROFILES.contains(&"shell_test"));
+    let brief = crate::developer_brief::brief_messages(&json!(request), &json!("shell"), &Value::Null).unwrap();
+    assert!(brief[1]["content"].as_str().unwrap().contains("bash main.sh"), "{brief}");
+    let example = crate::developer_tools::example("run_command", &json!({"command": "bash conta.sh mela dati.txt"}), &json!({"ok": true, "exit_code": 0, "stdout": "2\n"}));
+    assert_eq!(example, Some(json!({"command": "bash conta.sh mela dati.txt", "output": "2"})));
+}

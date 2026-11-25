@@ -390,6 +390,7 @@ fn prerequisites(runtime: Option<&str>) -> Value {
         Some("rust") => json!(["cargo", "rustc"]),
         Some("python") => json!(["python3"]),
         Some("node") => json!(["node"]),
+        Some("shell") => json!(["bash"]),
         _ => json!([]),
     }
 }
@@ -408,6 +409,8 @@ fn named_runtimes(intent: &str) -> Vec<&'static str> {
         ("rust", pyre!(r"\brust\b", I).is_search(intent)),
         ("python", pyre!(r"\bpython(?:3)?\b", I).is_search(intent)),
         ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b", I).is_search(intent)),
+        // A bash, zsh or sh script (collaudo-unica, 2026-11-25: it became Python).
+        ("shell", pyre!(r"\b(?:bash|zsh|sh)\b|\bshell\s+script|\bscript\s+(?:di\s+|della\s+|in\s+)?shell\b", I).is_search(intent)),
     ]
     .into_iter()
     .filter_map(|(runtime, found)| found.then_some(runtime))
@@ -440,7 +443,7 @@ fn visual_without_technology(request: &str, route: &Value) -> bool {
 /// anything else gets Python. Two languages, an unsupported one, or a frontend/backend role
 /// keep their own outcome.
 fn default_runtime(request: &str, role: &Value, route: &Value) -> Option<&'static str> {
-    if py::str_in(get(route, "runtime"), &["rust", "python", "node"]) || role.as_str() != Some("development") {
+    if py::str_in(get(route, "runtime"), &["rust", "python", "node", "shell"]) || role.as_str() != Some("development") {
         return None;
     }
     let intent = selection_str(request);
@@ -739,7 +742,9 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
         Value::Object(o) => o,
         _ => unreachable!(),
     };
-    let runtime = get(route, "runtime").as_str().filter(|r| ["rust", "python", "node"].contains(r));
+    let runtime = get(route, "runtime").as_str().filter(|r| ["rust", "python", "node", "shell"].contains(r));
+    // A shell script named alone is one, whatever language the router guessed.
+    let runtime = if named_runtimes(&selection_str(request)) == ["shell"] { Some("shell") } else { runtime };
     // With no language or technology named, the delivery is what the person can open at once and the
     // host can try with the job's tools, with no external dependencies: for something visual or
     // interactive, one offline HTML page (canvas, Web Audio); otherwise a script (coordinator,
@@ -835,7 +840,7 @@ pub fn continued_project(body: &Value, current: &str, route: &Value, routes: &Ro
         }
     }
     let first = &priors.last()?.1;
-    let runtimes = ["rust", "python", "node"];
+    let runtimes = ["rust", "python", "node", "shell"];
     let first_runtime = get(first, "runtime").as_str().filter(|r| runtimes.contains(r));
     let runtime = match get(route, "runtime").as_str().filter(|r| runtimes.contains(r)) {
         Some(r) => Value::String(r.to_string()),
@@ -1022,6 +1027,30 @@ mod tests {
             let c = routed(text, develop(Value::Null, graphical));
             assert_eq!(c["static_format"], Value::Null, "{text}: {c}");
         }
+    }
+
+    /// collaudo-unica, 2026-11-25: «uno script bash» became a Python script, because the router's
+    /// runtimes had no shell. A request that names bash, zsh, sh or a shell script gets the shell
+    /// runtime, whatever the router guessed; naming Python too keeps the two-language outcome, and a
+    /// Python program that merely calls the shell stays Python. Requests written for this test only.
+    #[test]
+    fn a_request_for_a_shell_script_gets_the_shell_runtime() {
+        for (text, guess) in [
+            ("Scrivimi uno script bash che rinomina le foto di una cartella con la data", json!("python")),
+            ("Write a zsh script that backs up my notes folder into a dated tar.gz", Value::Null),
+            ("Mi serve uno script di shell che conta le righe di ogni file .log", json!("python")),
+            ("Create a shell script that prints the five largest files in the current directory", json!("node")),
+            ("Fammi un piccolo script sh per controllare se una porta è aperta", Value::Null),
+        ] {
+            let c = routed(text, develop(guess, false));
+            assert_eq!(c["runtime"], "shell", "{text}: {c}");
+            assert_eq!(c["static_format"], Value::Null, "{text}");
+            assert!(!c["skill_error"].as_bool().unwrap_or(false), "{text}: {c}");
+        }
+        let c = routed("Scrivi un programma Python che lancia comandi della shell e ne salva l'output", develop(json!("python"), false));
+        assert_eq!(c["runtime"], "python", "{c}");
+        assert_eq!(named_runtimes("uno script bash che chiama un programma python"), vec!["python", "shell"]);
+        assert_eq!(contract("uno script bash")["runtime"], "shell");
     }
 
     #[test]

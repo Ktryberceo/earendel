@@ -12,7 +12,7 @@ use earendel_job::jobs_py as jp;
 use pycompat::json::Dumps;
 use serde_json::{json, Map, Value};
 
-const RUNTIMES: [(&str, &[&str]); 3] = [("rust", &["rustc", "clang"]), ("python", &["python"]), ("node", &["node"])];
+const RUNTIMES: [(&str, &[&str]); 4] = [("rust", &["rustc", "clang"]), ("python", &["python"]), ("node", &["node"]), ("shell", &[])];
 const BUSY: &str = "Una richiesta è già in corso. Arrestala o attendi il risultato.";
 /// The 409 when the job running is another chat's (build 23: a new chat got [`BUSY`] in 0.4 s while
 /// the earlier job, stopped, still ran elsewhere, and nothing said where).
@@ -1416,6 +1416,7 @@ pub fn project_runtimes(root: &str) -> Vec<&'static str> {
             Some("rs") => Some("rust"),
             Some("js" | "mjs" | "cjs" | "ts") => Some("node"),
             Some("py") => Some("python"),
+            Some("sh" | "bash" | "zsh") => Some("shell"),
             _ => None,
         };
         if let Some(runtime) = runtime.filter(|r| !found.contains(r)) {
@@ -1438,6 +1439,7 @@ pub fn continued_contract(contract: &Value, root: &str) -> Value {
             let prerequisites = match runtime {
                 "rust" => json!(["cargo", "rustc"]),
                 "node" => json!(["node"]),
+                "shell" => json!(["bash"]),
                 _ => json!(["python3"]),
             };
             map.insert("runtime".into(), json!(runtime));

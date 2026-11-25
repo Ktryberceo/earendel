@@ -836,6 +836,7 @@ pub fn entry_command(runtime: &str) -> Option<&'static str> {
         "rust" => Some("./build/app"),
         "python" => Some("python3 main.py"),
         "node" => Some("node main.js"),
+        "shell" => Some("bash main.sh"),
         _ => None,
     }
 }
@@ -931,6 +932,7 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         Some("rust") => Some("Rust"),
         Some("python") => Some("Python"),
         Some("node") => Some("Node"),
+        Some("shell") => Some("shell"),
         _ => None,
     };
     let mut text = trf!("{} È {}", delivery_headline(verification, concerns, acceptance)?, kind);
@@ -1111,7 +1113,7 @@ impl<'e> Rt<'e> {
             || g("state") != json!("needs_clarification")
             || !py::eq(&g("chat_id"), &py::dget(body, "chat_id")?)
             || !py::is_str(&g("request"))
-            || !py::contains(&json!(["rust", "python", "node"]), &g("runtime"))?
+            || !py::contains(&json!(["rust", "python", "node", "shell"]), &g("runtime"))?
         {
             return Ok(Value::Null);
         }

@@ -1733,3 +1733,41 @@ fn every_listed_library_works_offline() {
     let vitest = workspace.run_shell(Some("printf 'import { test, expect } from \"vitest\";\\ntest(\"a\", () => expect(1).toBe(1));\\n' > build/a.test.mjs && vitest run --root build 2>&1 | tail -5"), None, 300.0, &crate::runs::Input::None).unwrap();
     assert!(vitest.ok && vitest.stdout.contains("1 passed"), "{vitest:?}");
 }
+
+/// collaudo-unica, 2026-11-25: a request for a bash script had no runtime (it became Python) and
+/// `bash` was not even on run_shell's PATH. `shell_check` checks the syntax of every script (`bash -n`,
+/// `zsh -n` for zsh ones, and shellcheck at error severity when installed); `shell_test` runs the
+/// test scripts in tests/, which run the script on test data, in the real sandbox.
+#[test]
+fn shell_scripts_are_checked_and_run_on_test_data() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("conta"));
+    assert!(workspace.shell_programs().contains_key("bash"), "bash on run_shell's PATH");
+    workspace.write_file("conta.sh", "#!/bin/bash\n# Counts the lines of a file that contain a word.\nset -eu\nword=\"$1\"\nfile=\"$2\"\ngrep -c -- \"$word\" \"$file\" || true\n").unwrap();
+    workspace.write_file("tests/dati.txt", "mela\npera\nmela verde\n").unwrap();
+    workspace.write_file("tests/test_conta.sh", "#!/bin/bash\nset -eu\nout=$(bash conta.sh mela tests/dati.txt)\n[ \"$out\" = 2 ] || { echo \"expected 2, got $out\"; exit 1; }\necho ok\n").unwrap();
+    let ran = workspace.run_shell(Some("bash conta.sh pera tests/dati.txt"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim() == "1", "{ran:?}");
+    let checked = workspace.run("shell_check", "", None, 60.0).unwrap();
+    assert!(checked.ok, "{checked:?}");
+    let tested = workspace.run("shell_test", "", None, 60.0).unwrap();
+    assert!(tested.ok && tested.stdout.contains("ok"), "{tested:?}");
+    // A wrong expectation fails the test run; a syntax error fails the check.
+    workspace.write_file("tests/test_conta.sh", "#!/bin/bash\nout=$(bash conta.sh mela tests/dati.txt)\n[ \"$out\" = 3 ] || { echo \"expected 3, got $out\"; exit 1; }\n").unwrap();
+    let tested = workspace.run("shell_test", "", None, 60.0).unwrap();
+    assert!(!tested.ok && tested.stdout.contains("expected 3, got 2"), "{tested:?}");
+    workspace.write_file("rotto.sh", "#!/bin/bash\nif [ -n \"$1\" ]; then\n  echo x\n").unwrap();
+    let checked = workspace.run("shell_check", "", None, 60.0).unwrap();
+    assert!(!checked.ok && checked.stderr.contains("rotto.sh"), "{checked:?}");
+    // A zsh script is checked by zsh.
+    workspace.delete_file("rotto.sh").unwrap();
+    workspace.write_file("z.zsh", "#!/bin/zsh\ntypeset -A m\nm[a]=1\nprint ${(k)m}\n").unwrap();
+    let checked = workspace.run("shell_check", "", None, 60.0).unwrap();
+    assert!(checked.ok, "{checked:?}");
+    // No script: a plain reason, no run.
+    let empty = Temp::new();
+    let mut none = open(&empty.0.join("vuoto"));
+    none.write_file("a.txt", "x\n").unwrap();
+    assert_eq!(none.run("shell_check", "", None, 30.0).unwrap().reason.as_deref(), Some("missing_shell_source"));
+    assert_eq!(none.run("shell_test", "", None, 30.0).unwrap().reason.as_deref(), Some("missing_tests"));
+}

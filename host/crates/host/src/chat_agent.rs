@@ -102,7 +102,7 @@ pub const PROJECT_HEADER: &str = "x-earendel-project";
 /// THINKING_KEY for the chat filter (context_budget.cap_chat_thinking), which owns the levels.
 pub const THINKING_HEADER: &str = "x-earendel-thinking";
 pub const THINKING_KEY: &str = "earendel_thinking";
-pub const RUNTIMES: [&str; 3] = ["rust", "python", "node"];
+pub const RUNTIMES: [&str; 4] = ["rust", "python", "node", "shell"];
 pub const FILE_FORMATS: [&str; 18] =
     ["pdf", "csv", "txt", "md", "json", "html", "docx", "xlsx", "py", "js", "ts", "css", "xml", "yaml", "yml", "sh", "swift", "rs"];
 
@@ -137,9 +137,9 @@ pub fn start_project_tool() -> Value {
                                "and not for code examples or explanations shown in the chat."),
         "parameters": {"type": "object", "properties": {
             "task": {"type": "string", "description": "The software to build or change, in at most 15 words."},
-            "runtime": {"type": "string", "enum": ["rust", "python", "node", "unknown"],
+            "runtime": {"type": "string", "enum": ["rust", "python", "node", "shell", "unknown"],
                         "description": concat!("Language the user named or clearly implied (node for ",
-                                               "JavaScript/TypeScript); unknown otherwise.")},
+                                               "JavaScript/TypeScript, shell for a bash, zsh or sh script); unknown otherwise.")},
             "graphical": {"type": "boolean", "description": "The software shows a window or visual interface."},
             "save_to_desktop": {"type": "boolean", "description": "The user wants the result on the Desktop."}
         }, "required": ["task", "runtime", "graphical", "save_to_desktop"]}}})
