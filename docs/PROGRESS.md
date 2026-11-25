@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-25 — Prima parola in chat e cicli sui propri test (Claude, claude/velocita-3cba10)
+- Prima parola su Light (build finale, events.jsonl): instradamento 0,2 s (regola) o 1,7 s (classificatore), poi 3,0 s di ragionamento nascosto «minimo» (128 token spesi tutti), non avvio del modello: Light era carico e rileggeva 4–20 token.
+- Ora una domanda breve e semplice, senza allegati né progetto, risponde senza ragionamento (stima, non misurata: ≈ 0,9 s con la regola, ≈ 2,5 s col classificatore). Con allegati resta «minimo». Medium e Inkling: il primo turno senza ragionamento rilegge il prompt (fino a ~45 s una volta), da misurare.
+- Provata e tolta una regola per le domande senza parola interrogativa: mandava in chat «uno snake in Rust, ci pensi tu?»; bench/routing non copre questi casi.
+- Server 915 s: node_test fallito 3 volte con lo stesso output (50 s l'uno, 10 test fermi al proprio timeout di 5 s), il modello correggeva il test. Ora la stessa uscita (numeri volatili esclusi) lo dice con il turno e cosa è scaduto; un repeated_call mostra l'uscita precedente. Recupera ~150 s di 915.
+- Test: job 264 e host 621 verdi. Prossimo: misura dal vivo; 222 s di chiamate rifiutate dopo una generazione intera; listen EPERM fuori da EARENDEL_TEST_PORTS.
+
 ## 2026-11-25 (notte) — Librerie offline per i lavori (Claude, ai/offline-packages)
 - `scripts/offline-packages.sh` prepara in Application Support un mirror di 828 crate, le wheel per Python 3.12 e 3.15 e una cache npm. Tutto è fissato con checksum e le licenze sono controllate (0 problemi; LGPL/MPL/CC-BY rivisti e annotati).
 - Provato senza rete (sandbox-exec), da copie nuove senza lock. Bevy apre la finestra: 348 s a freddo con tutte le feature, 135 s con «2d», 10 s con un target clonato. eframe 103 s, macroquad 7 s, minifb 4 s, pixels 32 s. Tutte le finestre risultano a schermo.
