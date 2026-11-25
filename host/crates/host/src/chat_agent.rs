@@ -1825,8 +1825,9 @@ const STEP_WORDS: [&str; 18] = [
     "strategy", "progetta", "design", "ottimizza", "optimize", "valuta", "evaluate", "architettura",
 ];
 
-/// The chat's thinking level for a message when the person has not chosen one: none for a greeting,
-/// short for a plain or brief question, more for code, maths or several steps (and for a long
+/// The chat's thinking level for a message when the person has not chosen one: none for a greeting
+/// or a short plain or brief question (short for a brief one on code, maths or several steps), more
+/// for code, maths or several steps (and for a long
 /// message), the deepest when the person asks for careful reasoning or two of those kinds meet. A
 /// level only caps thinking: the chat filter never turns thinking on for a request that does not
 /// think (context_budget.cap_chat_thinking). Live final26: «Profondo» by default reasoned 20 s
@@ -1842,6 +1843,27 @@ pub fn adaptive_thinking_level(text: &str) -> &'static str {
     }
 }
 
+/// [`adaptive_thinking_level`] for the chat's body: a short plain question keeps «minimo» when the
+/// chat carries attachments, images or a delivered project, since its answer reads them (a follow-up
+/// on a read document has its own 128-token budget, LEARNINGS 2026-10-30). Only a chat with nothing
+/// but words answers it without reasoning.
+pub fn adaptive_thinking_level_for(body: &Value) -> &'static str {
+    let text = di::current(body);
+    let level = adaptive_thinking_level(&text);
+    let reads = carries_media(body, None) || crate::chat_commands::delivered_note(body).map_or(true, |n| !n.is_empty());
+    if level == "spento" && reads && !greeting(&plain_words(text.trim())) {
+        return "minimo";
+    }
+    level
+}
+
+/// A greeting or a thank-you of at most six words.
+fn greeting(words: &[String]) -> bool {
+    words.len() <= 6
+        && words.iter().all(|w| GREETING_WORDS.contains(&w.as_str()))
+        && words.iter().any(|w| GREETING_WORDS[..11].contains(&w.as_str()))
+}
+
 fn level_for(text: &str) -> &'static str {
     let trimmed = text.trim();
     let words = plain_words(trimmed);
@@ -1851,15 +1873,10 @@ fn level_for(text: &str) -> &'static str {
     if has_phrase(&words, &DEEP_ASKS) {
         return "alto";
     }
-    if words.len() <= 6
-        && words.iter().all(|w| GREETING_WORDS.contains(&w.as_str()))
-        && words.iter().any(|w| GREETING_WORDS[..11].contains(&w.as_str()))
-    {
+    if greeting(&words) {
         return "spento";
     }
-    if has_phrase(&words, &BRIEF_ASKS) || brief_by_count(&words) {
-        return "minimo";
-    }
+    let brief = has_phrase(&words, &BRIEF_ASKS) || brief_by_count(&words);
     let maths = has_phrase(&words, &MATH_WORDS) || has_formula(trimmed);
     // A formula's `sin(x)` is not a call: the shape counts as code only outside maths.
     let code = has_phrase(&words, &CODE_WORDS)
@@ -1869,9 +1886,15 @@ fn level_for(text: &str) -> &'static str {
         || trimmed.contains("();");
     let steps = has_phrase(&words, &STEP_WORDS) || has_phrase(&words, &TRACE_ASKS) || trimmed.matches('?').count() >= 3;
     let kinds = [code, maths, steps].iter().filter(|k| **k).count();
+    if brief {
+        return if kinds == 0 { "spento" } else { "minimo" };
+    }
     let length = text::len(trimmed);
     match kinds {
-        0 if length <= 200 => "minimo",
+        // A short plain question answers without reasoning: «minimo» spent its 128 tokens in full
+        // before every such first word, 3.0 s on Light (collaudo final build, 2026-11-25:
+        // events.jsonl «thinking» 0.86 -> 3.86 s, llama-server 229 tokens for a 100-word answer).
+        0 if length <= 200 => "spento",
         0 if length <= 1500 => "basso",
         0 | 1 => "medio",
         _ => "alto",

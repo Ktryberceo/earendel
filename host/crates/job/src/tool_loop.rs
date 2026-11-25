@@ -99,6 +99,90 @@ pub fn number_changes(before: &str, after: &str) -> Option<String> {
 /// Runs of the model's own kept for the delivery's facts.
 pub const RAN_KEPT: usize = 6;
 
+/// A failed run's output with the numbers that change from run to run blanked (durations, a
+/// file's line and column, ports, addresses) and empty lines dropped, hashed: two runs failing the
+/// same way have the same signature, while «expected 212, got 211» and «got 213» do not. Lines
+/// beside an excerpt's cut are left out, since where a cut falls depends on the output's length.
+/// Empty for an empty output.
+pub fn failure_signature(output: &str) -> String {
+    let duration = pycompat::pyre!(r"(?i)\b\d+(?:\.\d+)?\s?(?:ms|µs|us|ns|s|sec|secs|seconds|secondi)\b");
+    let timing = pycompat::pyre!(r"(?i)\b(duration_ms|duration|elapsed|took|time)([\s:=]+)\d+(?:\.\d+)?");
+    let place = pycompat::pyre!(r"([A-Za-z0-9_.)\]]):\d+(?::\d+)?");
+    let address = pycompat::pyre!(r"\b0x[0-9a-fA-F]+\b");
+    let blank = |l: &str| {
+        let l = duration.sub("#", l, 0);
+        let l = timing.sub("\\1\\2#", &l, 0);
+        let l = place.sub("\\1:#", &l, 0);
+        address.sub("0x#", &l, 0)
+    };
+    let omitted = pycompat::pyre!(r"^\[\.\.\. \d+ bytes omitted");
+    let lines: Vec<String> = output.lines().map(|l| if omitted.is_search(l.trim()) { "[... # bytes omitted".to_string() } else { blank(l.trim()) }).collect();
+    let cut = |i: usize| lines.get(i).is_some_and(|l| l.starts_with("[... # bytes omitted"));
+    let kept: Vec<&str> = (0..lines.len())
+        .filter(|&i| !lines[i].is_empty() && !cut(i) && !(i > 0 && cut(i - 1)) && !cut(i + 1))
+        .map(|i| lines[i].as_str())
+        .collect();
+    if kept.is_empty() {
+        return String::new();
+    }
+    py::sha256_hex(kept.join("\n").as_bytes())
+}
+
+/// What a failed run waited for in vain, when its output shows it: the first line naming a timeout,
+/// and failing tests that each lasted about as long as one another (at least a second each), the
+/// length of a wait written in the test. None when the output shows neither.
+pub fn waited_note(output: &str) -> Option<String> {
+    let timeout = pycompat::pyre!(r"(?i)time[ds]?\s?out|timed out|scadut");
+    let line = output.lines().map(str::trim).find(|l| timeout.is_search(l)).map(|l| text::head(l, 160).to_string());
+    let duration = pycompat::pyre!(r"\((\d+(?:\.\d+)?)\s?(ms|s)\)\s*$");
+    let failing = pycompat::pyre!(r"^(?:✖|not ok\b|FAIL\b|FAILED\b|test .* FAILED)");
+    let mut seen = BTreeSet::new();
+    let mut seconds: Vec<f64> = Vec::new();
+    for l in output.lines().map(str::trim) {
+        if !failing.is_search(l) || !seen.insert(l.to_string()) {
+            continue;
+        }
+        if let Some(m) = duration.search(l) {
+            let value: f64 = m.group(1).and_then(|v| v.parse().ok()).unwrap_or(0.0);
+            seconds.push(if m.group(2) == Some("ms") { value / 1000.0 } else { value });
+        }
+    }
+    let (low, high) = seconds.iter().fold((f64::MAX, 0.0f64), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+    let alike = seconds.len() >= 2 && low >= 1.0 && high <= low * 1.05;
+    let mut parts = Vec::new();
+    if let Some(line) = &line {
+        parts.push(format!("What did not happen in time: «{line}»."));
+    }
+    if alike {
+        parts.push(format!(
+            "{} failing tests each ran about {:.1} s, the length of a wait in the test: something it waits for never comes.",
+            seconds.len(),
+            (low + high) / 2.0
+        ));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    parts.push("Run the program alone with run_command and read what it prints before editing the test again.".into());
+    Some(parts.join(" "))
+}
+
+/// What a call showed, kept short, returned with a later `repeated_call` of the same call.
+fn earlier_of(result: &Value) -> Value {
+    let mut earlier = Map::new();
+    for k in ["ok", "reason", "exit_code", "timed_out"] {
+        if py::has(result, k) {
+            earlier.insert(k.into(), result[k].clone());
+        }
+    }
+    for k in ["stdout", "stderr"] {
+        if py::truthy(get(result, k)) {
+            earlier.insert(k.into(), s(&dt::excerpt(&py::str_or_empty(get(result, k)), 1200)));
+        }
+    }
+    Value::Object(earlier)
+}
+
 /// The key of a command among the model's runs: the first file it names (main.py, index.html), else
 /// the command itself, so a later run of the same program replaces the earlier one.
 pub fn ran_key(command: &str) -> String {
@@ -166,6 +250,11 @@ pub struct ToolState {
     pub calls_seen: HashMap<(String, String), (String, i64, String)>,
     /// source state -> first turn it existed.
     pub states_seen: HashMap<String, i64>,
+    /// (tool, arguments) -> what the last run of that call showed, returned with a `repeated_call`.
+    pub earlier_results: HashMap<(String, String), Value>,
+    /// (tool, arguments) -> the [`failure_signature`] of its last failed run and the first turn
+    /// that failed that way.
+    pub failures_seen: HashMap<(String, String), (String, i64)>,
     pub brief: Value,
     pub acceptance_spec: Value,
     pub acceptance_asked: bool,
@@ -1647,6 +1736,37 @@ impl Job {
         outcome
     }
 
+    /// A run that failed with the same output as an earlier failed run of the same call, apart from
+    /// its numbers, after the files changed: the note names that turn and, when the output shows a
+    /// wait, what did not come ([`waited_note`]). Collaudo 2026-11-25: `node_test` failed three times
+    /// in 150 s with one output while the model edited the test file each time.
+    fn note_same_failure(&self, name: &str, key: &(String, String), result: &Value, turn: i64) -> Option<String> {
+        if name != "run_check" && name != "run_command" {
+            return None;
+        }
+        if py::truthy(get(result, "ok")) {
+            self.tl(|t| t.failures_seen.remove(key));
+            return None;
+        }
+        let output = format!("{}\n{}", py::str_or_empty(get(result, "stdout")), py::str_or_empty(get(result, "stderr")));
+        let signature = failure_signature(&output);
+        if signature.is_empty() {
+            return None;
+        }
+        let earlier = self.tl(|t| {
+            let entry = t.failures_seen.entry(key.clone()).or_insert((signature.clone(), turn));
+            if entry.0 != signature {
+                *entry = (signature.clone(), turn);
+            }
+            entry.1
+        });
+        if earlier >= turn {
+            return None;
+        }
+        let waited = waited_note(&output).map(|w| format!(" {w}")).unwrap_or_default();
+        Some(format!("Same failure as your run in turn {earlier}: the output is identical apart from its numbers, so the changes since then did not reach the cause.{waited}"))
+    }
+
     async fn guarded_call_unjournaled(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64, call_id: Option<&str>) -> JR<(Value, Option<Value>)> {
         if self.run_only() && (crate::journal::effect(name) == "files" || name == "delegate") {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("tool", s(name)), ("ok", json!(false))]));
@@ -1659,14 +1779,20 @@ impl Job {
             if let Some((seen_state, seen_turn, short)) = &seen {
                 if *seen_state == state {
                     self.history_push(dict(vec![("step", json!(turn)), ("phase", s("repeat")), ("tool", s(name)), ("of_turn", json!(seen_turn))]));
-                    return Ok((
-                        dict(vec![
-                            ("ok", json!(false)),
-                            ("reason", s("repeated_call")),
-                            ("detail", s(&format!("Identical to your call in turn {seen_turn}, and no file changed since: it would give the same result ({short}). Change the code or do something different."))),
-                        ]),
-                        None,
-                    ));
+                    // Collaudo 2026-11-25: the refusal carried only {ok, exit_code}; two of its three
+                    // refusals in the server job came after 44-51 s of generation each.
+                    let earlier = self.st().tl.earlier_results.get(&key).cloned();
+                    let shown = earlier.as_ref().is_some_and(|e| py::has(e, "stdout") || py::has(e, "stderr"));
+                    let where_ = if shown { ", its output is in `earlier`" } else { "" };
+                    let mut refusal = dict(vec![
+                        ("ok", json!(false)),
+                        ("reason", s("repeated_call")),
+                        ("detail", s(&format!("Identical to your call in turn {seen_turn}, and no file changed since: it would give the same result ({short}){where_}. Change the code or do something different."))),
+                    ]);
+                    if let (Some(earlier), true) = (earlier, shown) {
+                        py::set(&mut refusal, "earlier", earlier);
+                    }
+                    return Ok((refusal, None));
                 }
             }
         }
@@ -1704,7 +1830,12 @@ impl Job {
             }
         }
         let short = py::dumps_default(&Value::Object(short_map))?;
+        if let Some(note) = self.note_same_failure(name, &key, &result, turn) {
+            result = py::merge(&result, &dict(vec![("same_failure", s(&note))]));
+        }
+        let earlier = earlier_of(&result);
         self.tl(|t| {
+            t.earlier_results.insert(key.clone(), earlier);
             t.calls_seen.insert(key, (after.clone(), turn, short));
         });
         if name == "run_check" {

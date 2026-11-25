@@ -820,7 +820,18 @@ fn an_automatic_thinking_level_is_chosen_from_the_message() {
             async move { serde_json::from_slice::<Value>(&route_entry(&host, &raw, &h, None).await.unwrap()).unwrap() }
         };
         let simple = sent("In tre righe: che differenza pratica c'è tra un mutex e un semaforo?", "auto").await;
-        assert_eq!(simple[crate::chat_agent::THINKING_KEY], json!("minimo"));
+        assert_eq!(simple[crate::chat_agent::THINKING_KEY], json!("spento"));
+        let code = sent("Perché questo codice va in panic? ```let v = vec![1]; v[3];```", "auto").await;
+        assert_eq!(code[crate::chat_agent::THINKING_KEY], json!("medio"));
+        // The same plain question on an attached document reads it first: a short reasoning still.
+        let file = json!({"type": "file", "id": "f1", "name": "verbale.txt", "size": 2_000});
+        let raw = super::view::dumps(&json!({"model": "qwen3.6:35b-coding", "files": [file.clone()],
+                                              "messages": [{"role": "user", "content": "Chi firma il verbale?", "files": [file]}]}));
+        let h = headers(&[("authorization", "Bearer t"), ("x-earendel-thinking", "auto")]);
+        let on_file: Value = serde_json::from_slice(&route_entry(&host, &raw, &h, None).await.unwrap()).unwrap();
+        assert_eq!(on_file[crate::chat_agent::THINKING_KEY], json!("minimo"), "{on_file}");
+        let plain = sent("Chi firma il verbale di un'assemblea di condominio?", "auto").await;
+        assert_eq!(plain[crate::chat_agent::THINKING_KEY], json!("spento"));
         let greeting = sent("Ciao", "auto").await;
         assert_eq!(greeting[crate::chat_agent::THINKING_KEY], json!("spento"));
         let deep = sent("Pensaci bene: conviene il mutuo fisso o variabile?", "auto").await;

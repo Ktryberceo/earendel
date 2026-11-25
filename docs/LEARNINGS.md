@@ -558,6 +558,23 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-25 — A job looped on its own test because each run failed the same way after a different edit.**
+  Collaudo final build, server job «/somma» (915 s, journal `20261125T045930752Z-24a0add6`, 45 turns): the model
+  wrote `tests/test.js`, which waited 5 s per test for a line the server prints on stdout while reading stderr,
+  so all 10 tests ended at their own 5 s wait («Timeout avvio server»). `node_test` ran three times (turns 8, 10,
+  13, 50 s each, exit 1, `timed_out: false`) with output identical apart from its numbers; between runs the
+  model edited the test file, so the repeat guard (same call, same files) never fired. Time: models 706 s,
+  commands 163 s; the three identical runs 150 s; calls refused after a full generation (two
+  `edit_required`, one `edit_source_missing`, two `repeated_call`) cost 222 s of turns, and each `repeated_call`
+  returned only `{ok, exit_code}`. Guard: a failed run_check/run_command whose output, with durations, line and column numbers, ports and
+  addresses blanked (`failure_signature`; a computed value is kept, so 211 → 213 is a change), equals the last failed run of the same call says which turn failed that way, plus
+  what did not come when the output shows a wait (`waited_note`); a `repeated_call` returns the earlier
+  output. It recovers about the 150 s of identical runs, not the long rewriting turns. Also seen: the
+  server's own `listen EPERM` on a port outside `EARENDEL_TEST_PORTS`. Tests:
+  `a_check_that_fails_the_same_way_after_an_edit_says_so_and_what_timed_out`,
+  `two_recorded_runs_that_differ_only_in_their_times_have_one_failure_signature`,
+  `a_repeated_call_shows_the_earlier_output_instead_of_running_again` (recorded outputs in `job/src/fixtures/`).
+
 - **2026-11-25 — The learned-skill path waits for a host verdict; lessons wait for the person.**
   `developer_skill_learning::verified` needs an `acceptance` or `real_input` row with `ok: true` (rows that
   only some jobs write, e.g. a program run on the person's file); not checked whether any job still reaches it
@@ -1321,6 +1338,29 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   reviewer.
 
 ## Product behavior
+
+- **2026-11-25 — On Light the first word waited for 128 tokens of hidden reasoning, not for the model.**
+  Collaudo final build (`RuntimeDiagnostics/events.jsonl`, two Light chats at 05:47): «Quante ore dovrebbe
+  dormire un adulto a notte?» route 0.22 s (rule), forward 0.34 s, reasoning 0.86 → 3.86 s, first word 3.86 s;
+  «Mi dai la ricetta della carbonara…?» route 1.73 s (classifier), reasoning 2.48 → 5.47 s. Light was resident
+  and llama-server read only 4–20 new prompt tokens; it generated 229 and 241 tokens for answers of about 100
+  words: «minimo» (128 tokens, then «Ora rispondo.») spent in full at ~43 tok/s, 3.0 s in both. The «1.2–3.5 s
+  of model start» in the collaudo summary was this reasoning. Of the 26 chat turns in that file, every one that
+  reasoned waited for it before its first word (Heavy 2.1–34 s, Medium 21–85 s). Fix: when the person has not
+  chosen a level, a short plain or brief question (no code, maths or several steps) in a chat without
+  attachments, images or a delivered project does not reason («spento»); with those it keeps «minimo».
+  Estimated, not measured (no run after the change): Light first word ≈ 0.9 s on a rule-routed plain question,
+  ≈ 2.5 s when the classifier routes it. Qwen3.5 and Qwen3.6 switch reasoning at the end of the template, so
+  «spento» keeps their cache. Qwen3.8 27B and Inkling render it early (2026-11-24 entries): their first plain
+  turn on a start reads the chat prompt again (~7K tokens; Medium read 1,066 tokens in 6.6 s, port 60549 in
+  `llama-server.log.3`, so up to ~45 s once), then the per-switch cache serves it; to measure live. Not changed:
+  a one-sentence question without a question word («Mi dai…?») still goes to the classifier. A rule taking any
+  such question that asks for no work passed bench/routing with no case on a wrong path, yet sent «un gioco
+  snake in rust, ci pensi tu?» to the chat (an existing test caught it), and with the make words excluded it
+  still let «uno snake in Rust, ci pensi tu?» through (read from the rule): the bench gate has no
+  make-request phrased as a question without a make word, so it cannot vouch for such a rule. Light's reloads
+  after each job (14 llama-server processes in an hour) are the engine's memory policy, untouched here. Tests:
+  `the_adaptive_thinking_level_follows_the_question`, `an_automatic_thinking_level_is_chosen_from_the_message`.
 
 - **2026-11-25 — A judge of expected results cost more than it caught: facts only, the person decides.**
   On the night of 24–25 Nov (collaudo-app, builds 18–20) 2 of 10 deliveries came out «verificato» while 7 were

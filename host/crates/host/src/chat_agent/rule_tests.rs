@@ -192,20 +192,21 @@ fn the_rules_settle_no_bench_routing_case_on_a_wrong_path() {
     assert!(by["command"][1] <= 3, "{by:?}");
 }
 
-/// The chat's thinking when the person has not chosen a level: none for a greeting, short for a
-/// plain or brief question, more for code, maths or several steps, the deepest when asked for.
+/// The chat's thinking when the person has not chosen a level: none for a greeting or a short plain
+/// or brief question, more for code, maths or several steps, the deepest when asked for. Until
+/// 2026-11-25 a plain question got «minimo» (128 tokens): 3.0 s before every first word on Light.
 #[test]
 fn the_adaptive_thinking_level_follows_the_question() {
     let cases: &[(&str, &str)] = &[
         ("Ciao", "spento"),
         ("Grazie mille!", "spento"),
         ("thanks!", "spento"),
-        ("In tre righe: che differenza pratica c'è tra un mutex e un semaforo?", "minimo"),
-        ("Qual è la capitale del Canada?", "minimo"),
-        ("What is a hash map?", "minimo"),
-        ("In breve: cos'è Kubernetes?", "minimo"),
-        ("Briefly, what's the difference between TCP and UDP?", "minimo"),
-        ("Rispondi in una parola: Roma è in Italia?", "minimo"),
+        ("In tre righe: che differenza pratica c'è tra un mutex e un semaforo?", "spento"),
+        ("Qual è la capitale del Canada?", "spento"),
+        ("What is a hash map?", "spento"),
+        ("In breve: cos'è Kubernetes?", "spento"),
+        ("Briefly, what's the difference between TCP and UDP?", "spento"),
+        ("Rispondi in una parola: Roma è in Italia?", "spento"),
         ("Perché questo codice va in panic? ```let v = vec![1]; v[3];```", "medio"),
         ("Why does my Rust code say \"borrowed value does not live long enough\"?", "medio"),
         ("Calcola la derivata di x^2 * sin(x)", "medio"),
@@ -218,6 +219,9 @@ fn the_adaptive_thinking_level_follows_the_question() {
         ("Spiegami passo passo come funziona l'handshake TCP", "alto"),
         ("Analizza questo algoritmo e calcola la sua complessità", "alto"),
         ("Pensaci bene, ma rispondi in breve: quale linguaggio per un'app desktop?", "alto"),
+        // Brief, but on code or on what a program prints: a short reasoning still.
+        ("In una riga: cosa stampa print(3 // 2)?", "minimo"),
+        ("Briefly, why does this SQL query return duplicates?", "minimo"),
         // A web search never drops to «minimo»: 128 tokens then «Ora rispondo.» end the turn before
         // a tool round (131-280 tokens each on final26) and Heavy answers from memory (final27).
         ("Controlla online l'orario del prossimo treno per Bologna, in una riga.", "basso"),
@@ -1076,5 +1080,5 @@ fn a_short_question_on_what_a_line_of_code_prints_reasons_fully() {
     // A code line without a question on its result still reasons more than a plain question.
     assert_eq!(adaptive_thinking_level("Spiegami str.join(lista)"), "medio");
     // Prose with a parenthesis is not code.
-    assert_eq!(adaptive_thinking_level("Qual è la capitale (amministrativa) del Sudafrica?"), "minimo");
+    assert_eq!(adaptive_thinking_level("Qual è la capitale (amministrativa) del Sudafrica?"), "spento");
 }

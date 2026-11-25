@@ -819,6 +819,77 @@ fn repeated_call_on_unchanged_source_is_not_run() {
     assert_eq!(tool_results(&seen[3]).last().unwrap()["reason"], json!("repeated_call"));
 }
 
+/// Collaudo final build, 2026-11-25 (server job, 915 s): `node_test` failed three times in a row with
+/// the same output apart from the times (10 tests, each ended at its own 5 s wait, «Timeout avvio
+/// server»), 50 s per run, while the model kept editing the test file. Recorded outputs of runs 1 and 3.
+const SERVER_TIMEOUT_RUN_1: &str = include_str!("fixtures/node-test-server-timeout-2.txt");
+const SERVER_TIMEOUT_RUN_3: &str = include_str!("fixtures/node-test-server-timeout-4.txt");
+
+#[test]
+fn two_recorded_runs_that_differ_only_in_their_times_have_one_failure_signature() {
+    let a = crate::tool_loop::failure_signature(SERVER_TIMEOUT_RUN_1);
+    let b = crate::tool_loop::failure_signature(SERVER_TIMEOUT_RUN_3);
+    assert_eq!(a, b);
+    assert_ne!(a, crate::tool_loop::failure_signature("✖ GET /somma → 200 (12.1ms)\n  AssertionError: 7 !== 8\n"));
+    // A value the program computes is not blanked: a model that moves 211 to 213 is changing something.
+    let got = |n: i32| crate::tool_loop::failure_signature(&format!("✖ converts 100 (3.2ms)\n  AssertionError: expected 212, got {n}\n    at test.js:{n}:7\n"));
+    assert_ne!(got(211), got(213));
+    assert_eq!(crate::tool_loop::failure_signature("FAIL in 0.31s at 127.0.0.1:49302"), crate::tool_loop::failure_signature("FAIL in 1.07s at 127.0.0.1:51877"));
+    let waited = crate::tool_loop::waited_note(SERVER_TIMEOUT_RUN_1).unwrap();
+    assert!(waited.contains("Error: Timeout avvio server"), "{waited}");
+    assert!(waited.contains("10 failing tests") && waited.contains("5.0 s"), "{waited}");
+    assert!(crate::tool_loop::waited_note("✖ adds (1.2ms)\n  AssertionError: 1 !== 2\n").is_none());
+}
+
+#[test]
+fn a_check_that_fails_the_same_way_after_an_edit_says_so_and_what_timed_out() {
+    let ws = MemWs::with(&[("main.js", "require('http')\n"), ("tests/test.js", "// v1\n")]);
+    ws.results.lock().unwrap().insert("node_test".into(), json!({"ok": false, "exit_code": 1, "stdout": SERVER_TIMEOUT_RUN_1, "stderr": "", "timed_out": false, "cancelled": false}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("run_check", json!({"profile": "node_test", "path": "tests"}))]),
+        turn(vec![call("apply_edit", json!({"path": "tests/test.js", "old": "// v1", "new": "// v2"}))]),
+        turn(vec![call("run_check", json!({"profile": "node_test", "path": "tests"}))]),
+    ]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let first = tool_results(&seen[1]).last().unwrap().clone();
+    assert!(first.get("same_failure").is_none(), "{first}");
+    let again = tool_results(&seen[3]).last().unwrap().clone();
+    assert_eq!(again["ok"], json!(false), "{again}");
+    let note = again["same_failure"].as_str().unwrap_or_else(|| panic!("{again}"));
+    assert!(note.contains("turn 1"), "{note}");
+    assert!(note.contains("Timeout avvio server") && note.contains("5.0 s"), "{note}");
+}
+
+#[test]
+fn a_repeated_call_shows_the_earlier_output_instead_of_running_again() {
+    let ws = MemWs::with(&[("main.js", "require('http')\n"), ("tests/test.js", "// v1\n")]);
+    ws.results.lock().unwrap().insert("node_test".into(), json!({"ok": false, "exit_code": 1, "stdout": SERVER_TIMEOUT_RUN_1, "stderr": "", "timed_out": false, "cancelled": false}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("run_check", json!({"profile": "node_test", "path": "tests"}))]),
+        turn(vec![call("run_check", json!({"profile": "node_test", "path": "tests"}))]),
+    ]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(ws.runs.lock().unwrap().iter().filter(|(p, _)| p == "node_test").count(), 1, "not run again");
+    let seen = chat.seen.lock().unwrap();
+    let refused = tool_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("repeated_call"), "{refused}");
+    let earlier = py::str_or_empty(&refused["earlier"]["stdout"]);
+    assert!(earlier.contains("Timeout avvio server"), "{refused}");
+}
+
 /// test_developer_review_flow.test_outer_owner_deadline_cancels_reviewer_ignoring_inner_timeout:
 /// the owner's deadline cancels a reviewer that ignores its own timeout (Rust generator: the
 /// tokio deadline drops it).
