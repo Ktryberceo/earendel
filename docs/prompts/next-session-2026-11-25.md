@@ -30,6 +30,10 @@ is on branch `ai/lavori-veloci`, merged into main once the final build was tried
   src/main.rs found (19ad1510, the mirror commit, 540446f9).
 - Merged: motore-difetti up to edaed610 plus f86f0617, 644d23fd, 6a55f57e; miglioramento f5c74391;
   ai/offline-packages 2fd95467.
+- final2 (33a62f20, the commit merged into main): ARC.md keeps the file the person opens and a
+  follow-up stays on it; a second implementation in another language is refused once; a long existing
+  file is never rewritten whole without rewrite_reason; each build serves its UI under its own prefix
+  (aa40ae40); a loaded Heavy is never unloaded by a job only for room (87da19ca).
 </what_is_in>
 
 <what_is_left_out>
