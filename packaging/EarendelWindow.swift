@@ -654,6 +654,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
         let view = WKWebView(frame: root.bounds, configuration: configuration)
         chatCards.webView = view
+        // Ferma on a job's row sends the chat's own Stop from this page (AgentsPanel.swift: runChatStop).
+        let chatStop: (String, @escaping (Int) -> Void) -> Void = { [weak self] chat, done in runChatStop(in: self?.webView, chat: chat, done: done) }
+        agentsPanel.stopChat = chatStop
+        terminal.stopChat = chatStop
+        panelArc.stopChat = chatStop
         // Behind and around the page (overscroll, before the first paint): the page's own colour.
         view.underPageBackgroundColor = EarendelPalette.page
         view.pageZoom = CGFloat(AppearanceSettings(.standard).interfaceScale) / 100
