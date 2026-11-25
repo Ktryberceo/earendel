@@ -5,6 +5,81 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-24 — «Available» memory is not memory free without swap; and a job must not reload Heavy.**
+  (motore-difetti, merged on `ai/lavori-veloci`.) Heavy's slots were sized on macOS's «available» figure, which
+  counts inactive app memory that is freed only by swapping: build 8 loaded Heavy with 2–3 slots that did not fit,
+  and swap reached 19.9 of 20 GB. Slots now fit in free, file-backed and purgeable pages minus loaded weights
+  (3e0516aa). In «one», every job opening unloaded and reloaded Heavy «with the room Light left», a full 40 GB
+  read per job; it no longer does, and Light never loads in «one» (6aad5373). A short chat question about what a
+  line of code prints got 128 tokens of reasoning and a wrong answer; code recognised by its shape now reasons at
+  the high level (1a3f6387).
+
+- **2026-11-24 — A thinking switch in the template variables throws the prompt cache away, and the sampler
+  budget is no safe replacement.** Inkling 2 Mini's template writes «Thinking effort level» as a system message
+  before the first user message; Qwen3.8 27B's drops its «Reasoning effort is set to xhigh» line from the first
+  system message when `enable_thinking` is false. The developer job turns reasoning off for one «act now» turn
+  after a turn overran its budget, then on again: each switch re-read the whole prompt (bare runner, Inkling Q8:
+  7,567 and 10,469 tokens, `cache_n` 0, 63–67 s each) although message prefixes were identical. Read the template
+  (GGUF `tokenizer.chat_template`) before blaming the cache. First fix attempt (531e4ae4, reverted): same template
+  variables and `thinking_budget_tokens` 0 in the sampler. Live it broke every no-reasoning call of Inkling 2 Mini
+  Q8_0 on llama.cpp b12649: budgets 0, 8 and 16 ran to the output cap with no answer, 1 and 64 worked
+  (`output/lavori-veloci-live/think-probe-inkling.txt`), so the acceptance contract came back empty and the review
+  exhausted its budget. The «0 bytes of reasoning» seen in the bare runner came from requests that also carried
+  `reasoning_effort: "none"`. Probe a mechanism on each model family before relying on it. Still open: no
+  reliable way to turn reasoning off without changing the prompt's start; per-turn reuse is now journaled
+  (`model` records, `cached_tokens` null when not reported). In the same live run the cache was reused between
+  turns (up to 31,278 tokens) except after a `view_image` call, which swaps the vision model in under
+  `memory_mode` «one». Proposal (not yet probed on Qwen, GPU busy): choose the way to turn reasoning off per
+  model family in the catalog. Inkling 2 keeps the template's `reasoning_effort: "none"` (the only reliable
+  one measured); Qwen 3.5–3.8, whose `enable_thinking: false` rewrites the first system message, would use the
+  sampler budget instead, but only after the same probe (budgets 0, 1, 8, 64; with and without a JSON schema)
+  passes on that family; otherwise the job avoids switching reasoning inside one conversation.
+
+- **2026-11-24 — Record the dependencies supplied by the host when comparing offline 3D work.** In the [Thinking Machines demo at 0:23](https://thinkingmachines.ai/_astro/planebench-demo3.FdsHOEHH.mp4#t=23), the agent copies an existing Three.js installation into the project. The [published simulator](https://thinkingmachines.ai/art/inkling-2-mini/flight-simulator/) imports that local ES module. Our first spinning tops used pinned classic scripts from CDNs. Record first authored HTML, exported HTML, and browser verification separately. A missing library and an undefined application function require different fixes.
+
+- **2026-11-24 — A template that renders the reasoning switch early needs its own slot cache per switch.** Defect 5:
+  with Inkling 2 Mini and Qwen3.8 27B a job turn without reasoning, and the turn after it with reasoning again,
+  each read the whole prompt again (7,567 and 10,469 tokens). Stopping reasoning in the sampler, which keeps
+  the template variables the same, does not work on every model: `thinking_budget_tokens` 0, 8 and 16 never
+  answered on Inkling (`output/lavori-veloci-live/think-probe-inkling.txt`). The engine now asks llama-server
+  (`/apply-template`, once per load) whether a probe chat with reasoning on and off differs before its last
+  question. If it does, the template variables become part of the chat's key and its first mark: the turn
+  without reasoning is another chat, the one with reasoning is saved before it and restored when reasoning
+  comes back, so only the new tail is read. A late switch (Qwen3.6) or a failed probe changes nothing. The first
+  turn without reasoning still reads everything; avoiding that needs a way to stop reasoning without changing
+  the variables that works on every model.
+
+- **2026-11-24 — In «one» the reading, not the resident, kept the asked level out; and a stand-in answered under the
+  asked name.** The trottola (`output/lavori-veloci-live/qwen38-trottola-engine.log`, lines 7-34): budget 45 GB,
+  Qwen3.6 35B resident with 3 slots (32.6 GB), the job named Qwen3.8 27B Q8 (38.0 GB). «Arc Medium does not fit …
+  beside the models that stay loaded (needs 38.0, 37.9 of the 45.0 left)» reads like the resident blocked it, but
+  37.9 = macOS's 10.3 + Heavy's 32.6 − the 5 GB margin: Heavy was already counted as leaving, and the 27B was 0.1
+  GB short (37.2 at one slot: 17.2 + 25.4 − 5). When the `left` number is below the budget, check which term of
+  `fit` bound before blaming the plan. What was wrong in the engine: every answer carried the name asked, so the
+  job's journal recorded `model: qwen3.8:27b` for Qwen3.6's turns 1-8; a kept level never left for a smaller
+  level asked in «one» (Medium would answer as Heavy); the stand-in kept its 3 slots. Now a stand-in's answer names
+  itself, in «one» an idle level leaves for the level asked, and a stand-in with more slots leaves once idle and
+  comes back with one. Not fixed here: the job reads `model` from its own request (`host/crates/job`, another
+  session's), and in «one» a job that names two levels reloads 38 + 25 GB at every switch (lines 54-80).
+  Tests: `with_one_model_the_asked_level_replaces_an_idle_kept_level`, `with_one_model_an_idle_resident_level_leaves_for_the_asked_one`,
+  `an_answer_from_a_stand_in_names_the_model_that_answered`, `with_one_model_a_stand_in_level_does_not_keep_its_slots`.
+- **2026-11-24 — A «Usa per» file must be sized by its own numbers everywhere; a slot file belongs to the
+  model that wrote it.** Two defects of the first live «one» (Inkling 2 Mini Q8_0 as Heavy). (1) engine.log at
+  both starts: «preload deferred: … it needs 48.5 GB including the margin, macOS has 46.2 free». Heavy's slot
+  count is chosen before each load from Arc's own Heavy sizes (`memory_gb(Role::Heavy, n)`: 2 slots = 29.0 GB fit
+  in 41.2), then the policy judged the file at that count (38.8 + 4.7 = 43.5 GB > 41.2): a wait no reading could
+  end; Heavy only loaded through the role swap after Light, and in «one» Light loaded at all. 46.2 is the budget
+  plus the 5 GB margin, the same at every start: a figure that never changes in a «waiting for memory» line is a
+  rule, not the Mac. (2) Every «Unable to restore slot» (engine.log lines 5379, 5380, 5483, 5485, 5608) restored a
+  file saved by the other architecture under the same router id (`qwen3.6-35b-coding`: Qwen3.6 ↔ Inkling across
+  restarts); Inkling IQ4_NL anchors restored fine into Inkling Q8_0. llama-server says only «No available space in
+  KV cache or invalid slot save file», and its own log of that night had already rotated (six files kept). The
+  marks now record the load (file or manifest, ctx, KV type) and other loads are skipped — stricter than needed
+  (same-architecture reuse is given up). Live A/B on test ports (`output/motore-difetti/`): final29's engine loaded
+  Inkling with 22 GB read but deferred with 40-41 GB read (more room → two slots → never fits), then restored a
+  Qwen anchor into Inkling with HTTP 400; this branch's engine loaded with one slot and tried no file. Tests: `a_heavy_file_loads_at_the_start_with_the_slots_its_own_size_allows`,
+  `a_file_is_restored_only_into_the_load_of_the_model_that_saved_it`. Branch `ai/motore-difetti-memoria-slot`.
+
 - **2026-11-24 — Q4 can make a reasoning model loop; Q8 fixed it, and MTP buys speed but costs the margin.**
   Inkling 2 Mini at 256K, 8 one-shot Arc Bench tasks, hidden verifiers: IQ4_NL hit the 24,576-token cap without
   code on 4/8; Q8_0 passed 7/8 with 0 caps on the first attempt (1 cap in 10 runs overall). Qwen3.6 35B Q8 with
@@ -482,6 +557,78 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   fall back to an answer from the files.
 
 ## Harness and agent loop
+
+- **2026-11-25 — The learned-skill path waits for a host verdict; lessons wait for the person.**
+  `developer_skill_learning::verified` needs an `acceptance` or `real_input` row with `ok: true` (rows that
+  only some jobs write, e.g. a program run on the person's file); not checked whether any job still reaches it
+  after f6920b7a. Lessons and recipes (`lessons.rs`) use the person's reaction instead.
+  Open WebUI's thumbs are stored in `webui.db`'s `feedback` table (`type 'rating'`, `data.rating` ±1,
+  `data.comment`, `meta.chat_id`/`meta.message_id`, seconds), nothing pushes them to the host, so the
+  host reads them when the person next writes or opens the page. A job's context lines (`Host::today`)
+  reach the opening, the builder subagents and the acceptance spec: the `<learned>` block goes there
+  with no change to the job crate. Words alone classify most replies, but only as whole words: as
+  substrings «funzionalità» confirmed a job and «debug» corrected one. A long message with a «non» is
+  more often a new request than a complaint, so the generic negation rule applies to short replies
+  only. Word overlap between two requests of one runtime is mostly its nouns («script», «python»): they
+  are left out before comparing (`lessons.rs`, tests `lessons_tests.rs`). Not tried live yet: the writer
+  call and the embedding (opt-in, `EARENDEL_LESSON_EMBED=1`).
+
+- **2026-11-24 — Real-app testing of the end-of-job rule found host defects, not model ones.** collaudo-app on
+  builds 6–14, Qwen3.6 35B Q4 and Q8 + MTP: correct programs went out unverified or failed because of the
+  host. Examples:
+  - acceptance ran the instruction's own placeholder (`python3 <file>.py`) and guessed names (`node script.js` for a `main.js`);
+  - the checker took a delivered `spese.csv` for the program's output, ran in its run folder and deleted it before the run;
+  - the data helper read a missing file's name as a one-column CSV;
+  - a one-character answer («—») could not be quoted against the per-step trace;
+  - a review that cited nothing turned a 3/3 browser pass into «con riserve»;
+  - the model judge disliked a correct tie and the model stripped its output to please it;
+  - an HTTP server was checked as a page (`no_page`).
+
+  Lesson: when a delivery is «non verificato», read the checker's contract and inputs in the journal before
+  blaming the model (they are journaled now); test each host check through the real sandbox, not only with
+  fakes. Fixes 55421664, 5d75ef3c, 900562d0, 94bb574d, 14ef57c5, 8d3b8e60.
+
+- **2026-11-24 — The host must never send work back for its own guess.** The live spinning top (Qwen3.8 27B Q8_0
+  job, journal `20261124T180850681Z-a6c09041`) was done at 10.5 min and delivered at 57: the acceptance
+  contract, written before the page existed, clicked a control it had invented («topo», in Italian against
+  its instruction), and the host refused three good finishes for it; each refusal brought a whole-file
+  rewrite at 5 tokens/s. tempi-lavori found the same pattern in 102 journals (identical refusals 87 min,
+  non-applicable checks 34 min, rewrites 82 min, refusals with no recorded reason 32 min). Rule now (one gate,
+  `rework_allowed`): rework only for a defect the host observed and the model can act on, once, never with a
+  detail already given, within the time to the first finish, answered with an edit; anything else is
+  delivered «non verificato» with the reason. Second lesson: with the display off or the screen locked, WebKit
+  runs no animation frame and clamps hidden timers to a few a second; the helper now drives the page's
+  frames with its own tick. Fixes 7e1bf513, ad4ad9f9, 726edd5e, c10726a2.
+
+- **2026-11-24 — The host's browser never ran an animation frame, so every animated page passed.** `web_check`
+  opened WebKit in a window never on a screen and never dequeued AppKit events: `requestAnimationFrame` ran
+  0 times (measured), so the spinning top whose loop threw `mat4RotateZ` on its first frame, and any 3D scene,
+  looked fine. Off-screen windows count as occluded too; a transparent, click-through window keeping one pixel on
+  the main screen's corner, with AppKit events pumped, runs ~50 frames a second and the person sees nothing.
+  Second lesson, from the flight simulator (`turbina-volo.md`): a checker that reads only the final page text
+  cannot see a control that moves its value the wrong way; the page text before and after every step is
+  compared now, and a page nobody used (no click, key or drag) is never «verified». Scripts injected from the
+  host's content world dispatch events whose extra properties the page cannot see (`keyCode` 0): set them in
+  the event's init. Fixes e88607dd, b2661bf9, 81662575.
+
+- **2026-11-24 — Exercise the browser through the native job wrapper.** On final29 a single HTML page
+  took Qwen3.6 35B coding Q4 377.1 s to deliver. The first file appeared at 83.5 s and review used 239.5 s.
+  The runtime-specific brief requested a Python executable. WebKit was available in the app bundle, but
+  its workspace journal advertised the browser tool and inherited a default implementation that returned
+  `web_check_unavailable`. The host recorded zero of two behavioral checks and still published a verified
+  event. An independent browser exercised the delivered page successfully on three known input/output
+  pairs. Reproduce with `output/integrazione-29-logs/baseline-sviluppo` in the integration worktree.
+  On the feature branch a regression exercises the journal with a real local page and WebKit.
+  Three native iterations exposed both an exhausted multi-call review and a chat whose JSON history
+  was missing the assistant row even though Open WebUI's normalized table contained it. On 8d05e182,
+  both downloaded ZIPs matched the project manifests and the seven independent interactions passed.
+  The repeated parking task took 145.7 s (review 5.4 s). The missing-row recovery was exercised separately
+  with a real SQLite store, including reopening the chat and downloading the ZIP. See
+  `output/lavori-veloci/live-candidato/CONFRONTO.md` in the feature worktree.
+
+- **2026-11-24 — A web page can respond to controls and still depict the wrong object.**
+  Qwen3.6 35B coding Q4 produced an offline HTML page that painted different pixels on drag, zoom and reset. Independent screenshots showed a thin hook in place of a recognizable turbine. A count of moving pixels and an empty browser error log were insufficient acceptance criteria. The native job also selected a Rust desktop observation gate for its HTML contract and attempted to finish 23 times. The regression for the gate uses a different static visualization. Evidence in the external benchmark directory under `chat-nativa/turbina-63a906a1`.
+  
 
 - **2026-11-24 — A single HTML page cost 47 minutes, half of them Earendel's.** Inkling 2 Mini Q8 on final29's
   test build (progetto-4f59f4c0eefc): 8 min plan, 11.5 min writing a Node generator `main.js` because the job
@@ -1174,6 +1321,47 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   reviewer.
 
 ## Product behavior
+
+- **2026-11-25 — A judge of expected results cost more than it caught: facts only, the person decides.**
+  On the night of 24–25 Nov (collaudo-app, builds 18–20) 2 of 10 deliveries came out «verificato» while 7 were
+  right and 3 partly right. The checks were wrong on their own as often as the programs: «Ricomincia» looked for
+  before the victory that shows it (memory game, `progetto-5fc01322c015` seq 41), «topo», `test_string`, values the
+  contract computed itself dropped or wrong, and review minutes that ended out of budget. The founder removed the
+  verdict (ROADMAP «Founder decisions», 2026-11-25). What stays useful is observed and unambiguous: it compiles,
+  the project's tests pass, the page runs without a JS error, and what the model ran with its exit code and output.
+  Lesson: a host check earns a gate only when its failure is a fact (an error message), never a reading of what the
+  output should be.
+- **2026-11-25 — A page check the model cannot write is a check that never runs.** On build 23 the
+  football's `{"action":"press","text":"Space"}` was refused three times (every step needed a target)
+  and the tool schema offered only click/type/press: the model never saw its game run, and a score
+  rising on its own went out. Accept the names models write and say what changed over time (fd11fed1).
+- **2026-11-25 — A request to make something must not depend on the classifier.** On builds 21–22
+  «preparami un gioco…» went to chat through the keyword shortcut (no work verb it knew, 311 ms) and
+  «Scrivi uno script…» through the classifier (4.3 s): code to copy and «Il file si chiama …» with no
+  file. A rule now settles «verb of making + a thing that is made» before the classifier, and a
+  correction in a chat with a project reopens it (31ca3525); nouns that are also not software need a
+  guard («programma di allenamento», «pagina di diario», 59301516).
+- **2026-11-25 — «Safe cargo» passed its tests and failed in the app.** The tests called the cargo
+  profile directly; the model on build 22 typed `cargo build` in run_command (exit 127: not a program
+  the sandbox starts), wrote src/main.rs that rust_build did not look for, and moved main.rs to the
+  root. Test the path the model takes, not only the profile (540446f9).
+- **2026-11-25 — pip cannot create a venv in the job sandbox yet.** `python3 -m venv build/venv`
+  fails at ensurepip even with no PIP_* variables (Workspace::run_shell); the wheelhouse is not the
+  cause. Left out of the night's build; the inner pip error must be read first.
+- **2026-11-25 — Helpers share the job's tool dispatcher: a rule for Arc must not catch the parts.**
+  The «edit, don't rewrite an existing file» rule first lived in `call_tool`, which builder parts and
+  subagents also call; their rewrites of the files they were given were refused and two builder tests
+  failed. Arc's calls go through `call_tool`, helpers through `call_tool_for_helper` (6619dcd8).
+- **2026-11-25 — Deleting a module's dead code: let the compiler find it, and keep a backup.** Making a
+  module's items private and deleting what `cargo build` reports unused removed 3,157 → about 360 lines
+  of the checker in minutes; a `pub(crate)` the pattern missed left half a function behind in
+  developer_acceptance, caught at once by the build and redone from the backup (73a0bd7d). The frozen
+  Python bridge (`bridge.rs` arms) kept dead code alive: remove those arms first.
+- **2026-11-25 — The sandbox's refusal moved a program's data into build/.** (collaudo-app, build 20, to-do list.)
+  The model first wrote tasks.json next to main.py; the job sandbox refused the write (`PermissionError …
+  tasks.json.tmp`, journal seq 42), so it changed the program's default to build/tasks.json, which in a person's
+  fresh folder crashed with FileNotFoundError. The refusal note now says a program's own data stays where the
+  person runs it and how to try it from build/try (cbaecad6).
 
 - **2026-11-03 — Under swap only the rules route fast; one question per message was too narrow.**
   final28d (b7684292 in, swap 21.5 → 25.4 GB): «Nel documento allegato cronaca-….txt: …? …? …?
@@ -3093,3 +3281,79 @@ restored from git at once. Assert a slice is non-empty (or `count == 1`) before 
 ## 2026-11-24 — Measure delivery through the final review
 
 For Inkling 2 Mini Q8, the first single-page run reached `finish` in 36 min 27 s. Review was still running 47 minutes after the request. Record the time to first file, to `finish`, and to a terminal review separately. The observed 47 minutes is a lower bound on delivery time. Source: `output/inkling-2-mini/turbina-volo.md`, worktree suspicious-almeida-074e67, attempt 1.
+
+## 2026-11-25 — Stop does not interrupt the model's turn, and a follow-up sent while the job stops is refused
+
+Build 23, collaudo-app, project `progetto-35866f4c7b5f` (Rust, square moved with the arrow keys). Stop
+did not end the job within 60 s, and the follow-up sent next was lost.
+Evidence:
+- RuntimeDiagnostics/events.jsonl, job `16cba03b`: its journal's last model turn ran 53.75 s of output
+  and ended normally at 04:40:50, and the job was recorded `cancelled` only at 04:41:09.
+- The follow-up `0905f277` at 04:40:45 was routed `develop` and closed `partial` in 1 s.
+- The next message `ccdd8f97` went to the chat (`unavailable`).
+
+Causes:
+1. **The actor's model call ignores cancellation.** `host/crates/job/src/job_runner.rs`, `ChatFn::call`,
+   calls `chat_turn(&turn, &mut sink, std::future::pending::<()>())`. `chat_turn` accepts a cancel
+   future (`bounded(timeout, cancel, exchange…)`), but the one it gets never resolves. The job's cancel
+   event is already at hand in `observers.cancel`. So Stop waits for the whole generation, up to the
+   turn's timeout. The fix is to pass a future that resolves once `observers.cancel.is_set()` (poll it
+   every 200 ms with `tokio::time::sleep`). The same holds for the vision call at
+   `tool_loop.rs:422`.
+2. **A develop request is refused while any other turn is busy.**
+   `host/crates/host/src/developer_runtime/owned.rs`, the loop over `ACTIVE`: the request gets 409
+   `BUSY` («Una richiesta è già in corso…»), and that includes a turn that was cancelled but is still
+   ending. With cause 1 fixed, that window shrinks from about a minute to a few seconds. It is still
+   there: a follow-up of the same chat should wait for a cancelled turn to end (a few seconds), not be
+   refused.
+
+The files written before Stop stay: the journal records every write and nothing removes them. The next
+message reopens the same project through the ancestor receipt, once it is admitted.
+
+**Correction, the same night, with the tester's times.** Stop was clicked at 04:38:21; the 04:41:09
+`cancelled` is when the driver closed the app, not the Stop.
+- After the click the job ran six more whole model turns (turns 38-43, until 04:40:50). The tool loop
+  checks `h.cancel` between turns, so the cancellation **never reached the job**: cause 1 above makes
+  a Stop slow, but it is not why this one failed.
+- No stop request reached the host. A `POST /api/tasks/chat/<id>/stop` that the host owns runs
+  `stop_provider`, which emits a `stop` trace event and posts the same stop to Open WebUI; one it does
+  not own is forwarded. Neither the trace event (events.jsonl, request `16cba03b`) nor a POST to
+  `/api/tasks/…/stop` (open-webui.log, 04:38-04:41) is there.
+- Open WebUI's `stopResponse` (src/lib/components/chat/Chat.svelte, in the build 23 bundle) sends
+  `stopTasksByChatId` only when it holds `taskIds` or the last assistant message has `done !== true`.
+  Otherwise it only aborts its own stream and runs `processNextInQueue`. The host's live posts send
+  `done: false` (developer_runtime.rs, `chat:completion`). Which condition failed in the app is not
+  verified: it needs the browser console of a live Stop.
+- The follow-up typed in the same chat at 04:39:27 emptied the composer and no request reached the
+  host in 60 s. That matches Open WebUI queueing a message while it believes a response is still
+  generating: the queue drains only after a finished stop.
+- A new chat at 04:40:46 got 409 «Una richiesta è già in corso» in 0.4 s. `owned.rs` refuses a develop
+  request while **any** turn is busy, in any chat (one job at a time, by design). The person is not
+  told that the earlier job is still running.
+
+Next step: reproduce a Stop in the real app with the browser's network panel open. Check whether
+`/api/tasks/chat/<id>/stop` leaves the page; if not, read `taskIds` and the message's `done` at that
+moment. Then pass the job's cancel to the model call (cause 1).
+## 2026-11-24 — First HTML write and completed chat delivery are separate measurements
+
+On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A later write_file turn used 815.25 s and generated 15,283 tokens, but wrote a working 24,484-byte standalone page. Tool arguments were buffered until the complete call. An empty directory during generation could not distinguish a pending write from a stalled job. Record first HTML, completed checks and downloadable delivery separately. The baseline was stopped before export. See [evidence and candidate](prompts/consegna-claude-pagine-statiche-2026-11-24.md).
+
+## 2026-11-25 — Offline libraries: what a mirror needs, and what local models will trip on
+- `cargo vendor --locked --versioned-dirs` over a workspace of small "smoke" projects gives a
+  directory source that resolves a *fresh* Cargo.toml offline (no Cargo.lock needed). The source is
+  828 crates and 1.1 GB, and it includes every target's dependencies (windows-*, wayland) even on
+  macOS. Optional features are vendored only if some smoke project turns them on.
+- Cold debug build with network denied, nice 10, M2 Max: bevy 0.20 takes 348 s and 7.4 GB of
+  target, eframe 103 s, macroquad 7 s. A target cloned with APFS (`cp -cR`, 2 s, no extra disk)
+  from a built project cuts bevy to 10 s. Prebuilt targets are the lever for heavy crates.
+- APIs moved after most training data: rand 0.10 needs `use rand::RngExt` for `random_range`
+  (0.8's `Rng::gen_range` is gone), eframe 0.37 replaced `App::update(&Context)` with
+  `App::ui(&mut Ui)`, and bevy 0.20 uses `MessageWriter<AppExit>`. Both of my first drafts failed on
+  these. The mirror therefore also carries rand 0.8, and the skill names the new signatures.
+- pygame has no wheel for Python 3.15; pygame-ce does (same `import pygame`). Plain `pip download
+  --platform` fails the whole set on one missing wheel, so pin per interpreter.
+- npm `--offline` with a read-only cache fails with ENOTCACHED even when every tarball is there.
+  It needs a writable cache; an APFS clone per run costs 2.4 s. npm 11.17 here does not run install
+  scripts without approval. `npm ci` alone does not store the registry metadata that a lockfile-less
+  `npm install --offline` needs: resolve once without a lock into the same cache.
+- Evidence: docs/offline/packages.md, scripts/offline-packages/verify-*.sh.

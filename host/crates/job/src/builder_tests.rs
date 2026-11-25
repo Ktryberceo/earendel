@@ -199,7 +199,8 @@ fn tests_the_project_already_had_must_still_pass_at_finish() {
     let finish = call("finish", json!({"summary": "Fatto."}));
     let model = Model {
         arc: Mutex::new(vec![
-            turn(vec![call("write_file", json!({"path": "main.py", "content": "print(365)\n"})), finish.clone()]),
+            // The first whole rewrite of a file the project had is refused once (apply_edit); the second goes through.
+            turn(vec![call("write_file", json!({"path": "main.py", "content": "print(365)\n"})), call("write_file", json!({"path": "main.py", "content": "print(365)  # giorni\n"})), finish.clone()]),
             turn(vec![call("write_file", json!({"path": "main.py", "content": format!("{main}\nprint(365)\n")})), finish]),
         ]),
         parts: Mutex::new(vec![]),
@@ -291,77 +292,13 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
     assert!(headline.starts_with("Nessuna modifica: non ho cambiato nessun file") && headline.contains("non è stato fatto"), "{headline}");
     assert!(!crate::developer_checker::labelled_verified(&json!({"ok": true, "acceptance": {"state": "no_changes"}})));
     let changed = run(vec![turn(vec![call("write_file", json!({"path": "main.py", "content": "print('altro')\n"})), finish])]);
-    assert!(changed.iter().any(|r| r["phase"] == "checker"), "a change is checked as before: {changed:?}");
+    // Since 2026-11-25 no checker runs at all: a change is delivered with the facts of its checks.
+    assert!(!changed.iter().any(|r| r["phase"] == "checker") && changed.iter().any(|r| r["phase"] == "check" && r["origin"] == "finish"), "{changed:?}");
 }
 
-/// The contract model's answers in order; an `Err` is a call that fails as the engine reports it.
-struct Contracts {
-    answers: Mutex<Vec<Result<Value, String>>>,
-    seen: Mutex<Vec<String>>,
-    steps: Mutex<Vec<String>>,
-}
 
-impl Callable for Contracts {
-    fn identity(&self) -> u64 {
-        self as *const Contracts as u64
-    }
-    fn call<'a>(&'a self, args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            self.seen.lock().unwrap().push(args.first().cloned().unwrap_or(Value::Null).to_string());
-            self.steps.lock().unwrap().push(args.get(5).map(py::str_of).unwrap_or_default());
-            let mut answers = self.answers.lock().unwrap();
-            match if answers.is_empty() { Err("review_output_limit".to_string()) } else { answers.remove(0) } {
-                Ok(value) => Ok(py::tuple(vec![value, json!({"eval_count": 1})])),
-                Err(reason) => Err(crate::jobs_host::JobError::raise("OutputLimit", reason)),
-            }
-        })
-    }
-    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
-        Ok(Value::Null)
-    }
-}
 
-/// Live test final27 (progetto-2b3e8820e107, 2026-11-02): «un programma Python da riga di comando
-/// che legge un file di testo e mostra le dieci parole più usate». The contract, asked before any
-/// code, ran into the 8000-token cap (`review_output_limit`); nobody asked again, so a word counter
-/// that a person's checks found right was delivered «Con riserve» as `no_contract`. A contract that
-/// failed is asked once more when the checker would run, with the programs Arc delivered, and the
-/// checker runs it.
-#[test]
-fn a_contract_that_failed_before_the_code_is_asked_again_and_run_at_finish() {
-    let root = std::env::temp_dir().join(format!("earendel-late-contract-{}-{}", std::process::id(), crate::journal::new_job_id()));
-    std::fs::create_dir_all(&root).unwrap();
-    let root = Temp(root.canonicalize().unwrap());
-    let program = "import collections, re, sys\n\ndef main():\n    if len(sys.argv) != 2:\n        print('Uso: python3 main.py <file>', file=sys.stderr)\n        return 2\n    try:\n        text = open(sys.argv[1], encoding='utf-8').read()\n    except OSError as error:\n        print(f'Errore: {error.strerror}: {sys.argv[1]}', file=sys.stderr)\n        return 1\n    words = re.findall(r'[^\\W\\d_]+', text.lower())\n    for word, count in collections.Counter(words).most_common(10):\n        print(f'{word}: {count}')\n    return 0\n\nif __name__ == '__main__':\n    sys.exit(main())\n";
-    let contract = json!({"kind": "cli", "command": ["python3", "main.py"], "output": "", "checks": [
-        {"given": {"args": ["testo.txt"], "stdin": "", "keys": "", "steps": [], "files": [{"name": "testo.txt", "text": "Parole parole PAROLE file\n"}]},
-         "sees": "Mostra parole con 3 e file con 1.", "shows": ["parole"]},
-        {"given": {"args": ["altro.txt"], "stdin": "", "keys": "", "steps": [], "files": [{"name": "altro.txt", "text": "file File mondo\n"}]},
-         "sees": "Mostra file con 2 e mondo con 1.", "shows": ["file"]}]});
-    let contracts = Contracts { answers: Mutex::new(vec![Err("review_output_limit".into()), Ok(contract)]), seen: Mutex::new(vec![]), steps: Mutex::new(vec![]) };
-    let finish = call("finish", json!({"summary": "Conta le parole."}));
-    let model = Model { arc: Mutex::new(vec![turn(vec![call("write_file", json!({"path": "main.py", "content": program})), finish])]), parts: Mutex::new(vec![]) };
-    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
-    let ws = RustWs::open(&root.0, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
-    let cancel = Flag::default();
-    let mut h = host(&ws, &cancel, &model);
-    h.contract_generate = Some(&contracts);
-    let request = json!({"request": "Crea un nuovo progetto: un programma Python da riga di comando che legge un file di testo e mostra le dieci parole più usate con quante volte compaiono, senza distinguere maiuscole e minuscole. Aggiungi i test.",
-                         "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
-    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, JobsConfig::default(), request, s("fixture-model"), Value::Null);
-    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
-    job.init_tool_loop(2);
-    let _ = crate::bridge::block_on(job.run_tool_loop(&h));
-    let history = job.history();
-    let checker = history.iter().find(|r| r["phase"] == "checker").unwrap_or_else(|| panic!("no checker: {history:?}"));
-    assert_ne!(checker["reason"], "no_contract", "{history:?}");
-    assert_eq!(checker["state"], "observed_pass", "{checker:?}");
-    let seen = contracts.seen.lock().unwrap();
-    assert_eq!(seen.len(), 2, "asked once before the code and once more at finish");
-    assert!(seen[1].contains("<planned_files>main.py</planned_files>"), "the second ask names the delivered program: {}", seen[1]);
-    // job-time 2026-11-02: the contract has its own output cap, not the acceptance spec's.
-    assert_eq!(*contracts.steps.lock().unwrap(), vec!["contract".to_string(), "contract".to_string()]);
-}
+
 
 /// A background command on the real sandbox through the job's workspace: its output arrives while
 /// it runs, the workspace's lock stays free for files and one command beside it, a check waits its
@@ -395,4 +332,39 @@ fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     assert_eq!((result["ok"].clone(), result["cancelled"].clone()), (json!(false), json!(true)), "{result}");
     let after = crate::bridge::block_on(ws.run_shell(s("echo again"), Value::Null, json!(10), Value::Null)).unwrap();
     assert_eq!(after["stdout"], json!("again\n"), "{after}");
+}
+
+/// collaudo-app, build 23 (progetto-3753cb058ab5): the football job delivered index.html and a tkinter
+/// main.py, and the follow-up changed main.py while the person opens index.html. The delivery records
+/// the file the person opens in ARC.md; in a later job a new program source in another language
+/// beside it is refused once in favour of that file, and written again it stays with a note.
+#[test]
+fn a_follow_up_stays_on_the_file_the_person_opens() {
+    let root = std::env::temp_dir().join(format!("earendel-open-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("index.html"), "<!DOCTYPE html><canvas></canvas>\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open(&root.0, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let memory = earendel_core::developer_memory::render(&json!({"open": "index.html", "summary": "Un gioco di calcio."}), &[]).unwrap();
+    crate::jobs_host::Workspace::write_memory(&ws, &memory).unwrap();
+    let parsed = earendel_core::developer_memory::parse(&json!(memory)).unwrap();
+    assert_eq!(parsed["open"], json!("index.html"));
+    let model = Model { arc: Mutex::new(vec![]), parts: Mutex::new(vec![]) };
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, &model);
+    let contract = json!({"request": "dopo il primo gol la palla resta nella porta: correggi", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600, "continues": true});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract, s("fixture-model"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    assert_eq!(job.delivered_entry(&h), Some("index.html".to_string()));
+    let write = |turn: i64| {
+        let arguments = job.tool_arguments("write_file", &json!({"path": "main.py", "content": "import tkinter\n"})).unwrap();
+        crate::bridge::block_on(job.call_tool(&h, "write_file", &arguments, turn)).unwrap().0.unwrap()
+    };
+    let refused = write(1);
+    assert_eq!(refused["reason"], json!("second_implementation"), "{refused}");
+    assert!(refused["detail"].as_str().unwrap().contains("index.html"), "{refused}");
+    assert_eq!(write(2)["ok"], json!(true), "written again, it stays");
+    assert!(job.st().tl.delivery_notes.iter().any(|n| n.contains("main.py") && n.contains("index.html")), "{:?}", job.st().tl.delivery_notes);
 }

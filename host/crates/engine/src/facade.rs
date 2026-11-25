@@ -90,6 +90,10 @@ pub struct FacadeConfig {
     /// macOS's own estimate of what is available ([`crate::memory::macos_available_gb`]): an explicit
     /// entry (a preload, a chat that names Medium) counts it too while swap is steady; `None` never looks.
     pub macos_available: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
+    /// GB macOS can give back without swap: free, file-backed and purgeable pages
+    /// ([`crate::memory::reclaimable_gb`]). Heavy's slots fit in it too: inactive app memory and
+    /// another project's wired VM are not free (collaudo-app build 8, 2026-11-24).
+    pub reclaimable_memory: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
     /// Swap (used, total) in GB ([`crate::memory::swap_gb`]) for «Questo Mac»; `None` never looks.
     pub swap: Option<Arc<dyn Fn() -> Option<(f64, f64)> + Send + Sync>>,
     /// Called before a load whose slots change (router id, slots): the preset is rewritten and the
@@ -170,6 +174,7 @@ impl FacadeConfig {
             offers_base: crate::offer_downloads::HUGGING_FACE.to_string(),
             available_memory: None,
             macos_available: None,
+            reclaimable_memory: None,
             swap: None,
             on_slots: None,
             on_placement: None,
@@ -244,6 +249,9 @@ struct Inner {
     /// Heavy, busy when held pressure called for one slot: it unloads the moment its running requests
     /// end, and new ones wait for that ([`step_down_when_idle`]).
     step_down: Mutex<Option<(String, Instant)>>,
+    /// «one»: a level that stood in for another chat level with more than one slot; the reaper sends
+    /// it away once idle, and it comes back with one slot ([`stand_in_leaves`]).
+    stand_in: Mutex<Option<String>>,
     /// Since when the pressure has been below "warn".
     calm_since: Mutex<Option<Instant>>,
     /// When a model last started or finished loading.
@@ -287,6 +295,7 @@ impl Facade {
         if let Some(cache) = &cfg.slots {
             for e in &cfg.catalog.entries {
                 cache.set_slots(&e.router_id(), e.slots.max(1) as usize);
+                cache.set_load(&e.router_id(), &slots::load_of(e));
             }
         }
         let inner = Arc::new(Inner {
@@ -308,6 +317,7 @@ impl Facade {
             pressure_since: Mutex::new(None),
             pressure_capped: AtomicBool::new(false),
             step_down: Mutex::new(None),
+            stand_in: Mutex::new(None),
             calm_since: Mutex::new(None),
             last_load: Mutex::new(None),
             jobs: Mutex::new(Vec::new()),
@@ -336,6 +346,7 @@ impl Facade {
                     settled_reading(&reaper_inner, &models);
                 }
                 relieve_pressure(&reaper_inner);
+                stand_in_leaves(&reaper_inner);
                 apply_pending(&reaper_inner);
                 rewarm(&reaper_inner);
                 if let Some(v) = &reaper_inner.cfg.voice {
@@ -582,6 +593,11 @@ fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)], settled:
     // The same figure as every other decision: the loaded models' weights are not free.
     let read_now = available_now(inner)?;
     let read_now = settled.and_then(|r| r.strict_gb).map_or(read_now, |s| read_now.min(s));
+    // What macOS can give back without swap, beside the loaded models' weights: the slots fit in it too.
+    let read_now = match inner.cfg.reclaimable_memory.as_ref().and_then(|read| read()) {
+        Some(r) => read_now.min(crate::memory::beside_loaded_weights(r, loaded_weights_gb(inner))),
+        None => read_now,
+    };
     let growth = settled.map_or_else(|| swap_growth(inner), |r| r.swap_growth_gb);
     // The fixed budget is a ceiling too: what it leaves beside the models already loaded.
     let loaded_now: f64 = models.iter().filter(|(m, s)| m != id && in_memory(s)).filter_map(|(m, _)| memory_of(inner, m)).sum();
@@ -608,7 +624,7 @@ fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)], settled:
             .sum()
     };
     let cap = if inner.pressure_capped.load(Ordering::SeqCst) { 1 } else { e.slots.max(1) };
-    Some((crate::policy::heavy_slots(cap, available, pending, growth), read_now, available, pending))
+    Some((crate::policy::heavy_slots_for(|n| crate::catalog::entry_memory_gb(e, n), cap, available, pending, growth), read_now, available, pending))
 }
 
 fn in_memory(status: &str) -> bool {
@@ -704,6 +720,12 @@ fn loading(inner: &Inner) {
 }
 
 /// The memory plan for the catalog as it is now; `None` without a fixed budget.
+/// The models' budget every memory decision uses: the engine's (with `memory_reserve_gb`), else the
+/// default for this Mac's memory; `None` when neither is known.
+fn models_budget(inner: &Inner) -> Option<f64> {
+    inner.cfg.memory_budget_gb.or_else(|| inner.cfg.memory_bytes.map(crate::catalog::models_budget_gb))
+}
+
 fn plan(inner: &Inner) -> Option<crate::plan::Plan> {
     inner.cfg.memory_budget_gb.map(|budget| crate::plan::Plan::with_mode(budget, &catalog_now(inner).entries, inner.cfg.one_model))
 }
@@ -748,7 +770,10 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
             })
         })
         .collect();
-    crate::policy::View { budget_gb: inner.cfg.memory_budget_gb, models, reading, light_held: inner.light_held.load(Ordering::SeqCst) }
+    // One model in memory: an open job holds Light out too (its level is the job's; a chat on Light
+    // then goes to it instead of sending it away mid-job), with nothing unloaded for it.
+    let job_open = inner.cfg.one_model && inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|opened| opened.elapsed() < JOB_HOLD_MAX);
+    crate::policy::View { budget_gb: inner.cfg.memory_budget_gb, models, reading, light_held: inner.light_held.load(Ordering::SeqCst) || job_open }
 }
 
 /// Whether `id` is in memory for the policy: listed by the router, and not unloaded by this engine in
@@ -775,6 +800,40 @@ fn settled_reading(inner: &Inner, models: &[(String, String)]) -> crate::policy:
     let engine_gb: f64 = catalog_now(inner).entries.iter().map(|e| e.router_id()).filter(|id| loaded_now(inner, models, id)).filter_map(|id| memory_of(inner, &id)).sum();
     let now = crate::policy::Reading { strict_gb: available_now(inner), macos_gb: inner.cfg.macos_available.as_ref().and_then(|read| read()), swap_growth_gb: swap_growth(inner) };
     inner.settle.lock().unwrap_or_else(|e| e.into_inner()).reading(Instant::now(), now, engine_gb)
+}
+
+/// A call of the host's own (`options.earendel_internal`: the classifier, a warm-up), not the
+/// person's chat: it never chooses a level.
+pub fn internal_call(body: &Value) -> bool {
+    body["options"]["earendel_internal"] == json!(true)
+}
+
+/// One model in memory: `by`, a chat level not loaded, takes the place of the chat levels in `leave`.
+/// They unload, then `by` loads at once, and engine.log says how long each part took (the person
+/// waits for both). False when this is not a switch of levels: the request loads `by` as usual.
+fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[String]) -> bool {
+    let chat = |id: &str| v.model(id).is_some_and(|m| m.role.chat());
+    if !chat(by) || v.model(by).is_some_and(|m| m.loaded) || !leave.iter().any(|m| chat(m)) {
+        return false;
+    }
+    let started = Instant::now();
+    send_away(inner, v, by, leave);
+    let unloaded = started.elapsed().as_secs_f64();
+    choose_slots(inner, by);
+    let loading_from = Instant::now();
+    let outcome = load(inner, by);
+    let loaded = loading_from.elapsed().as_secs_f64();
+    let from = leave.iter().filter(|m| chat(m)).cloned().collect::<Vec<_>>().join(", ");
+    match outcome {
+        Ok(()) => {
+            eprintln!("[earendel-engine] level switch {from} -> {by}: unloaded in {unloaded:.1} s, loaded in {loaded:.1} s, {:.1} s in all", started.elapsed().as_secs_f64());
+            true
+        }
+        Err(err) => {
+            eprintln!("[earendel-engine] level switch {from} -> {by}: unloaded in {unloaded:.1} s, load failed after {loaded:.1} s ({err}); the request loads it");
+            false
+        }
+    }
 }
 
 /// Whether Light has yielded its room to Heavy ([`crate::policy`]): its requests go to Heavy.
@@ -895,6 +954,26 @@ fn relieve_pressure(inner: &Inner) {
     }
 }
 
+/// «one»: the level that stood in for another ([`Inner::stand_in`]) is not the level in use, so once its
+/// requests end it leaves and comes back with one slot; it never keeps its slots beside the level it
+/// keeps out (the trottola, 2026-11-24: Qwen3.6 35B with 3 slots, 32.6 GB, for a job on Qwen3.8 27B).
+fn stand_in_leaves(inner: &Inner) {
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(id) = inner.stand_in.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+    if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|k| k.inflight > 0) {
+        return;
+    }
+    *inner.stand_in.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let Some(models) = models_at_a_glance(inner) else { return };
+    if !loaded_now(inner, &models, &id) {
+        return;
+    }
+    eprintln!("[earendel-engine] {id} unloaded: it stood in for another level and is not the level in use; it comes back with one slot");
+    inner.pressure_capped.store(true, Ordering::SeqCst);
+    unload(inner, &id);
+    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+}
+
 /// Heavy waiting to step down ([`relieve_pressure`]) and idle now: unloaded, back with one slot.
 /// Whether no step-down waits any more.
 fn step_down_when_idle(inner: &Inner) -> bool {
@@ -985,6 +1064,12 @@ fn job_open(inner: &Inner) {
         eprintln!("[earendel-engine] job opened ({open} open): Light already kept out");
         return;
     }
+    // One model in memory: Light is never beside Heavy, so its leaving frees nothing; reloading Heavy
+    // for «the room Light left» cost a full load per job (collaudo-app build 8, 40 GB Q8 + MTP).
+    if inner.cfg.one_model {
+        eprintln!("[earendel-engine] job opened ({open} open): one model in memory, nothing to make room for");
+        return;
+    }
     let cat = catalog_now(inner);
     let Some(heavy) = cat.entries.iter().find(|e| e.role == Role::Heavy) else { return };
     let cat = catalog_now(inner);
@@ -1014,11 +1099,12 @@ fn job_open(inner: &Inner) {
         eprintln!("[earendel-engine] job opened ({open} open): {light_id} kept out for the job, {} (pressure {level}, {} has {slots} slots)",
             if loaded(&light_id) { "unloaded once idle" } else { "not loaded" }, heavy.router_id());
     }
+    // A loaded Heavy runs the job as it is: it is never unloaded only for more slots or room (final
+    // build, «two»: every job paid «unloaded to load again with the room Light left», 25.4 GB read
+    // again, to come back with the one slot it had). The room Light leaves serves Heavy's next load.
     let heavy_id = heavy.router_id();
-    if loaded(&heavy_id) && idle(&heavy_id) && slots < heavy.slots.max(1) {
-        eprintln!("[earendel-engine] {heavy_id} unloaded to load again with the room Light left ({slots} slots now)");
-        unload(inner, &heavy_id);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(heavy_id, Instant::now());
+    if loaded(&heavy_id) && slots < heavy.slots.max(1) {
+        eprintln!("[earendel-engine] {heavy_id} keeps its {slots} slots for the job: a loaded model is not reloaded for room");
     }
 }
 
@@ -1648,7 +1734,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     if mode == Mode::Chat && answer_now(&mut body) {
         eprintln!("[earendel-engine] {} tool rounds in this turn: answering without tools", MAX_TOOL_ROUNDS);
     }
-    let name = body["model"].as_str().unwrap_or("").to_string();
+    let mut name = body["model"].as_str().unwrap_or("").to_string();
     let mut note: Option<String> = None;
     let r = match model(inner, &name) {
         Ok(r) => r,
@@ -1661,6 +1747,8 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Some(e) => match stand_in(inner, &e) {
                 Some(r) => {
                     note = Some(trf!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()));
+                    // The answer names the model that gives it (the trottola, 2026-11-24).
+                    name = r.entry.name.clone();
                     r
                 }
                 None => return Response::error(503, &trf!("{} {} e nessun altro modello di chat è ancora pronto.", e.role.label(), waiting_text(inner, &e))),
@@ -1695,12 +1783,19 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
         let models = router_models(inner).unwrap_or_default();
         let v = view(inner, &models);
-        let decision = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).admit(&v, &id, explicit, empty, Instant::now());
+        // The person's own chat on a level, not a call of the host's own (the classifier, a warm-up:
+        // `options.earendel_internal`) nor a preload: with one model in memory it switches the level.
+        let chosen = inner.cfg.one_model && !empty && !internal_call(&body);
+        let decision = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).admit_level(&v, &id, chosen, explicit, empty, Instant::now());
         policy_log(inner);
         match decision {
             crate::policy::Decision::Use { id: by, unload: leave, note: why } => {
-                send_away(inner, &v, &by, &leave);
-                says_it_loads(&v, &by);
+                if inner.cfg.one_model && level_switch(inner, &v, &by, &leave) {
+                    // Loaded already: nothing left for the request to load.
+                } else {
+                    send_away(inner, &v, &by, &leave);
+                    says_it_loads(&v, &by);
+                }
                 if let Some(n) = &why {
                     if n.resident {
                         keep_forever(inner, &id);
@@ -1713,11 +1808,21 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     match &why {
                         Some(n) => {
                             eprintln!("[earendel-engine] {id}: {}; {by} answers", n.log_line(p.budget_gb));
+                            if inner.cfg.one_model && n.asked.chat() && s.entry.role.chat() && slots_of(inner, &s.entry) > 1 {
+                                eprintln!("[earendel-engine] {by} stands in for {id} with {} slots: once its requests end it leaves, and comes back with one", slots_of(inner, &s.entry));
+                                *inner.stand_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(by.clone());
+                            }
                             if body["format"].is_null() {
                                 note = Some(format!("{}{}", note.unwrap_or_default(), n.text(p.budget_gb, s.entry.role)));
                             }
                         }
                         None => eprintln!("[earendel-engine] {id} yields its room: {by} answers"),
+                    }
+                    // A stand-in's answer names the model that gives it, so a job's journal records who
+                    // answered (the trottola, 2026-11-24: Qwen3.6 35B answered as Qwen3.8 27B). Light's
+                    // requests while it yields (no note) keep the name asked: that is the design.
+                    if why.is_some() {
+                        name = s.entry.name.clone();
                     }
                     id = by;
                     r = s;
@@ -1809,7 +1914,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             if let Some(what) = &lease.note {
                 eprintln!("[earendel-engine] {what}");
             }
-            let warm_other = lease.held.as_ref().filter(|h| h.warm).is_some_and(|h| h.marks.first() != slots::Shape::of(&id, &request).marks.first());
+            let warm_other = lease.held.as_ref().filter(|h| h.warm).is_some_and(|h| h.marks.first() != lease.shape.marks.first());
             if warm_other {
                 eprintln!("[earendel-engine] {id}: the slot held a prewarm with other tools; this request's tools: {}", crate::prewarm::tool_names(&request));
             }
@@ -2414,10 +2519,11 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
         .into_iter().next().map(|(_, f)| f).ok_or(tr("serve il percorso completo di un file .gguf"))?;
     let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or(tr("questo livello non c'è"))?;
     let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());
-    let room = inner.cfg.memory_bytes.map(|m| crate::role_files::room_gb_for(role, m, inner.cfg.one_model));
+    let budget = models_budget(inner);
+    let room = budget.map(|b| crate::role_files::room_gb_in(role, b, inner.cfg.one_model));
     let checked = crate::role_files::check_measured(&file, &kv, e.ctx, room, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure))?;
-    if let Some(memory) = inner.cfg.memory_bytes {
-        if !crate::role_files::fits_for(role, checked.gb, memory, inner.cfg.one_model) {
+    if let Some(budget) = budget {
+        if !crate::role_files::fits_in(role, checked.gb, budget, inner.cfg.one_model) {
             return Err(trf!("serve {:.1} GB di memoria: è più di quanto questo Mac lascia ai modelli", checked.gb));
         }
     }
@@ -2463,6 +2569,7 @@ fn swap_level(inner: &Inner, e: &Entry) -> bool {
     }
     if let Some(c) = &inner.cfg.slots {
         c.forget(&id);
+        c.set_load(&id, &slots::load_of(e));
         let prefix = format!("{id}-");
         for f in std::fs::read_dir(c.dir()).into_iter().flatten().flatten() {
             if f.file_name().to_string_lossy().starts_with(&prefix) {
@@ -2943,7 +3050,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
-            match crate::model_search::inspect_for(&body, crate::settings::DEFAULT_KV_CACHE, inner.cfg.memory_bytes, inner.cfg.one_model, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure)) {
+            match crate::model_search::inspect_for(&body, crate::settings::DEFAULT_KV_CACHE, models_budget(inner), inner.cfg.one_model, inner.cfg.measure.as_deref().map(|m| m as &crate::role_files::Measure)) {
                 Ok(v) => Response::json(200, &v),
                 Err(e) => Response::error(400, &e),
             }

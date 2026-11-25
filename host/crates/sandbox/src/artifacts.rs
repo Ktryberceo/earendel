@@ -505,6 +505,7 @@ impl Workspace {
             return Err(WorkspaceError::ArchiveLimit.into());
         }
         let mut archive = ZipWriter::default();
+        let mut remaining = max_archive;
         for row in &rows {
             let payload =
                 self.root
@@ -512,6 +513,8 @@ impl Workspace {
             if digest(&payload) != row.sha256 {
                 return Err(WorkspaceError::ArtifactChanged.into());
             }
+            let payload = crate::offline_html::package(&row.path, payload, remaining).map_err(|_| WorkspaceError::ArchiveLimit)?;
+            remaining -= payload.len();
             archive.add(
                 &row.path,
                 &payload,
@@ -589,8 +592,14 @@ impl Workspace {
             return Err(WorkspaceError::ArchiveLimit.into());
         }
         let mut archive = ZipWriter::default();
+        // The pages leave as the verified export does (pinned scripts inside): opened from disk,
+        // an incomplete page still runs (lavori-veloci 2026-11-24: THREE undefined). The report
+        // lists the authored sources' hashes.
+        let mut remaining = max_archive.saturating_sub(report.len());
         for ((path, _, _), payload) in sources.iter().zip(&contents) {
-            archive.add(&format!("sources/{path}"), payload, 0o644)?;
+            let packaged = crate::offline_html::package(path, payload.clone(), remaining).map_err(|_| WorkspaceError::ArchiveLimit)?;
+            remaining = remaining.saturating_sub(packaged.len());
+            archive.add(&format!("sources/{path}"), &packaged, 0o644)?;
         }
         archive.add("earendel-report.json", &report, 0o644)?;
         let value = archive.finish();

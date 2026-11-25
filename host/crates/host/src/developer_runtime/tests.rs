@@ -257,14 +257,11 @@ fn continuation_openers_continue_and_creations_start_new_work() {
 #[test]
 fn test_a_delivery_with_review_concerns_never_says_verified() {
     let passed = json!({"state": "observed_pass", "reason": null, "detail": ""});
+    // No label at all since 2026-11-25: a review note is said as a note, never as a verdict.
     let text = delivery_headline(&json!("controlli sui sorgenti e test superati"), &json!("Not delivered. Verified problems:\n- totals"), &passed).unwrap();
-    assert!(text.contains("Consegnato con riserve"));
-    assert!(text.contains("totals"));
-    assert!(text.contains("scrivimelo qui"));
-    assert!(!text.contains("verificato"));
-    assert_eq!(delivery_headline(&json!("build e test superati"), &Value::Null, &passed).unwrap(), "Progetto verificato: build e test superati.");
-    // 0.3.1: without the checker's observed pass there is no "verificato" either.
-    assert!(delivery_headline(&json!("build e test superati"), &Value::Null, &Value::Null).unwrap().starts_with("Consegnato con riserve"));
+    assert_eq!(text, "Fatto. Rileggendo il codice ho notato: - totals.");
+    assert_eq!(delivery_headline(&json!("build e test superati"), &Value::Null, &passed).unwrap(), "Fatto.");
+    assert_eq!(delivery_headline(&json!("build e test superati"), &Value::Null, &Value::Null).unwrap(), "Fatto.");
 }
 
 #[test]
@@ -275,28 +272,33 @@ fn the_receipt_keeps_the_label_and_the_checkers_reason() {
     assert_eq!(receipt["acceptance"], json!({"state": "reserved", "reason": "input_ignored", "checks": 2, "ran": 4}));
     let passed: Map<String, Value> = acceptance_receipt(&json!({"ok": true, "acceptance": {"state": "observed_pass", "reason": null}}))
         .into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    assert_eq!(passed["labelled_verified"], json!(true));
+    assert_eq!(passed["labelled_verified"], json!(false), "no delivery is labelled verified since 2026-11-25");
 }
 
+/// Facts only (2026-11-25): why the job stopped and the last result of each check, never «verificato»,
+/// «incompleto» or a review; the archive is the project as it is.
 #[test]
-fn failure_texts_are_distinct_and_truthful() {
+fn failure_texts_are_distinct_and_state_only_facts() {
     let none: Vec<Value> = vec![];
-    let concern = json!({"review_status": "concern"});
     let empty = json!({});
     let texts: Vec<String> = ["local_model_timeout", "developer_deadline", "project_context_too_large", "fixture_build_failed"]
         .iter()
-        .map(|r| failure_text(r, if *r == "fixture_build_failed" { &empty } else { &concern }, &none).unwrap())
+        .map(|r| failure_text(r, &empty, &none).unwrap())
         .collect();
     assert_eq!(texts.iter().collect::<std::collections::BTreeSet<_>>().len(), 4);
     let source = vec![json!({"phase": "source", "ok": false, "reason": "source_creation_required"})];
-    assert!(failure_text("correction_limit", &json!({}), &source).unwrap().contains("Build e test non sono stati avviati"));
-    let checks = vec![json!({"phase": "check", "ok": true}), json!({"phase": "check", "ok": true})];
-    assert!(failure_text("correction_limit", &json!({"review_status": "not_started"}), &checks).unwrap().contains("limite dei tentativi"));
-    assert!(failure_text("review_no_progress", &concern, &none).unwrap().contains("non ha aggiunto modifiche"));
-    assert!(failure_text("local_model_timeout", &json!({"review_status": "pending"}), &none).unwrap().ends_with("non è stata completata."));
+    assert!(failure_text("correction_limit", &empty, &source).unwrap().contains("build e test non sono partiti"));
+    let checks = vec![json!({"phase": "check", "profile": "python_test", "path": "", "ok": true, "exit_code": 0}),
+                      json!({"phase": "check", "profile": "python_test", "path": "", "ok": false, "exit_code": 1, "stderr": "AssertionError: 2 != 3"})];
+    let text = failure_text("correction_limit", &empty, &checks).unwrap();
+    assert!(text.contains("sono finiti i tentativi") && text.contains("test del progetto: uscita 1 — «AssertionError: 2 != 3»"), "{text}");
+    assert_eq!(text.matches("test del progetto").count(), 1, "the last run of each check only: {text}");
+    for t in texts.iter().chain([&text]) {
+        assert!(!t.contains("verificat") && !t.contains("incomplet") && !t.contains("review"), "{t}");
+    }
     assert!(failure_text("x", &json!([]), &none).is_err(), "result.get on a list raises");
-    let text = incomplete_text("nessun artefatto pubblicato.");
-    assert!(text.starts_with("nessun eseguibile verificato. Allego un archivio incompleto"));
+    let text = incomplete_text("Il lavoro si è fermato.");
+    assert!(text.contains("usa Scarica") && !text.contains("incomplet"), "{text}");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -510,7 +512,7 @@ fn the_engine_choice_builds_the_classes_python_builds() {
     assert!(!plan.kind.tool_loop && !plan.kind.review_v2 && !plan.attrs.brief_first && !plan.attrs.acceptance_first);
     let tools = JobChoice::ToolLoop { review_model: json!("qwen3.6:35b-coding") }.class();
     assert_eq!(tools.name, "ToolLoopJobReviewV2");
-    assert!(tools.kind.tool_loop && tools.kind.review_v2 && tools.attrs.brief_first && tools.attrs.acceptance_first && tools.attrs.shell);
+    assert!(tools.kind.tool_loop && tools.kind.review_v2 && tools.attrs.brief_first && !tools.attrs.acceptance_first && !tools.attrs.contract_first && tools.attrs.shell);
     assert_eq!(tools.attrs.review_v2_model, json!("qwen3.6:35b-coding"));
     assert_eq!(tools.attrs.review_v2_thinking, json!(true));
     let job = JobChoice::Plan.construct(Default::default(), json!({"runtime": "rust"}), json!("m"), Value::Null);
@@ -565,10 +567,29 @@ fn passed() -> Value {
 }
 
 #[test]
+fn a_published_page_points_to_the_actual_browser_file() {
+    let checked = json!({"step":7,"phase":"check","origin":"finish","profile":"check_web","ok":true,"path":"pages/turni estivi.HTM"});
+    let files = json!(["pages/turni estivi.HTM", "build/web-check/screenshot.png"]);
+    for folder in [false,true] {
+        let directions = super::checked_file_directions(std::slice::from_ref(&checked), &files, folder).expect("opening instructions for the published HTML");
+        assert!(directions.contains("pages/turni estivi.HTM") && directions.contains("browser"));
+        assert!(!directions.contains("main.py") && !directions.contains("Terminale"));
+    }
+    assert!(super::checked_file_directions(std::slice::from_ref(&checked), &json!(["other.html"]), true).is_none());
+    let cli = json!({"step":8,"phase":"check","origin":"finish","profile":"python_check","ok":true,"path":"main.py"});
+    let recipe = json!({"step":8,"phase":"check","origin":"finish","profile":"project_recipe","ok":true,"path":"build"});
+    for last in [cli,recipe] {
+        assert!(super::checked_file_directions(&[checked.clone(),last], &files, true).is_none());
+    }
+    let data = json!({"step":7,"phase":"check","origin":"finish","profile":"check_static_file","ok":true,"path":"catalogo.csv"});
+    assert!(super::checked_file_directions(&[data], &json!(["catalogo.csv"]), true).unwrap().contains("catalogo.csv"));
+}
+
+#[test]
 fn test_a_command_line_tool_is_run_where_it_is_with_a_real_run_quoted() {
     let cli = json!({"runtime": "rust", "needs_launch": false});
     let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR), &passed()).unwrap();
-    assert_eq!(text, format!("Progetto verificato: build e test superati. È un programma da riga di comando in Rust. Per usarlo, apri il Terminale e scrivi:\n\n```\ncd {DIR}\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`.\n\nSe vuoi una copia, usa Scarica."));
+    assert_eq!(text, format!("Fatto. È un programma da riga di comando in Rust. Per usarlo, apri il Terminale e scrivi:\n\n```\ncd {DIR}\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`.\n\nSe vuoi una copia, usa Scarica."));
     let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py  a`b", "output": "ok `x`"}), Some(DIR), &Value::Null).unwrap();
     assert!(text.contains("È un programma da riga di comando in Python.") && text.contains(&format!("```\ncd {DIR}\npython3 main.py a'b\n```")) && text.contains("ha stampato `ok 'x'`."));
     assert!(super::delivery_text(&json!({"runtime": "node", "role": "backend"}), &json!("x"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap().contains("È un servizio in Node."));
@@ -590,7 +611,7 @@ fn test_no_output_is_claimed_when_no_run_was_recorded() {
 fn test_a_window_app_says_where_it_is() {
     let window = json!({"runtime": "rust", "needs_launch": true});
     let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, Some("orto"), &json!({"command": "build/app", "output": "x"}), Some(DIR), &passed()).unwrap();
-    assert_eq!(text, "Progetto verificato: build e test superati. È un’app con finestra in Rust. L’app è sulla Scrivania: orto. Aprila con doppio clic; i sorgenti sono anche in Scarica.");
+    assert_eq!(text, "Fatto. È un’app con finestra in Rust. L’app è sulla Scrivania: orto. Aprila con doppio clic; i sorgenti sono anche in Scarica.");
     let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap();
     assert!(text.contains("Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania") && text.contains(&format!("```\nopen {DIR}/build\n```")) && text.ends_with("Se vuoi una copia, usa Scarica."));
     for word in ["review statica", "accettazione", "Ecco cosa preparo", "ha stampato"] {
@@ -602,7 +623,7 @@ fn test_a_window_app_says_where_it_is() {
 fn test_real_reservations_stay_in_plain_words() {
     let text = super::delivery_text(&json!({"runtime": "rust", "needs_launch": false}), &json!("build e test superati"),
         &json!("Not delivered. Verified problems: 0 BPM prints inf."), None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR), &passed()).unwrap();
-    assert!(text.starts_with("Consegnato con riserve: build e test superati") && text.contains("0 BPM prints inf.") && text.contains("./build/app 120"));
+    assert!(text.starts_with("Fatto. Rileggendo il codice ho notato: 0 BPM prints inf.") && text.contains("./build/app 120"), "{text}");
 }
 
 #[test]
@@ -695,7 +716,7 @@ fn a_failed_delivery_also_says_which_helpers_worked() {
         json!({"phase": "delegate", "kind": "build", "ok": true, "files": ["corsi.py"], "merged": ["corsi.py"], "check_ok": true, "started_at": 350.0, "ended_at": 600.0}),
     ];
     let text = super::failure_with_helpers("developer_deadline", &json!({}), &rows, "fai fare le parti a degli aiutanti").unwrap();
-    assert!(text.starts_with("Il lavoro sul progetto ha raggiunto il limite di tempo totale."), "{text}");
+    assert!(text.starts_with("Il lavoro si è fermato prima della consegna: è finito il tempo totale del lavoro."), "{text}");
     assert!(text.ends_with("\n\nSotto-agenti: 2, uno alla volta: costruzione di iscritti.py (verifica superata, unita al progetto), \
         costruzione di corsi.py (verifica superata, unita al progetto)."), "{text}");
     let failed = super::failure_with_helpers("correction_limit", &json!({}), &[json!({"phase": "check", "ok": false})], "usa dei sotto-agenti").unwrap();
@@ -719,8 +740,7 @@ fn a_delivery_nobody_saw_run_says_so_and_claims_nothing() {
     let missing = json!({"state": "reserved", "reason": "missing_command", "detail": "manca main.py; nel progetto ci sono: fiscal_code_validator.py, temp_converter.py"});
     let head = super::delivery_text(&json!({"runtime": "python", "needs_launch": false}), &json!("controlli sui sorgenti e test superati"),
         &Value::Null, None, &Value::Null, Some(DIR), &missing).unwrap();
-    assert!(head.starts_with("Consegnato con riserve: non l\u{2019}ho visto funzionare, perché il comando con cui lo useresti non c\u{2019}è nel progetto (manca main.py; nel progetto ci sono: fiscal_code_validator.py, temp_converter.py)."), "{head}");
-    assert!(head.contains("non bastano a dirlo verificato"), "{head}");
+    assert!(head.starts_with("Fatto. È un programma") && !head.contains("verificat") && !head.contains("riserve"), "{head}");
     let summary = json!("Creati tre strumenti con i loro test. Il validatore è verificato con le tabelle ufficiali. Tutti i 31 test passano.");
     let text = super::with_summary_checked("Consegnato con riserve.\n\nSe vuoi una copia, usa Scarica.", &summary, &missing);
     assert_eq!(text, "Consegnato con riserve.\n\nCosa ho fatto: Creati tre strumenti con i loro test. Tutti i 31 test passano.\n\nSe vuoi una copia, usa Scarica.");
@@ -1153,4 +1173,65 @@ fn a_run_only_job_answers_without_an_archive() {
         assert!(!text.contains("archivio") && !text.contains("build e test"), "{text}");
     }
     assert!(super::run_only_failure_text("local_model_failed").contains("modello"));
+}
+
+
+#[test]
+fn project_publication_reports_only_observed_acceptance_as_verified() {
+    let observed = json!({"state":"observed_pass","checks":2,"ran":2});
+    for (acceptance, concerns, expected) in [
+        // No verdict since 2026-11-25: every delivery is «delivered».
+        (json!({"state":"reserved","checks":2,"ran":0}), Value::Null, ("delivered", "completed")),
+        (Value::Null, Value::Null, ("delivered", "completed")),
+        (observed.clone(), json!("Incorrect total"), ("delivered", "completed")),
+        (observed, Value::Null, ("delivered", "completed")),
+        (json!({"state":"facts","facts":[]}), Value::Null, ("delivered", "completed")),
+    ] {
+        let result = json!({"ok":true,"acceptance":acceptance,"review_concerns":concerns});
+        assert_eq!(super::owned::publication_outcomes(&result), expected, "{result}");
+    }
+}
+
+#[test]
+fn project_publication_replay_preserves_the_saved_verdict() {
+    for receipt in [
+        json!({"state":"verified_build","labelled_verified":false,"acceptance":{"state":"reserved","checks":2,"ran":0}}),
+        json!({"state":"verified_build"}),
+    ] {
+        assert!(super::owned::replay_headline(&receipt).contains(tr("Con riserve")), "{receipt}");
+    }
+    assert_eq!(super::owned::replay_headline(&json!({"state":"verified_analysis"})),
+               tr("Analisi statica già verificata. Usa Scarica per salvare il rapporto."));
+    assert_eq!(super::owned::replay_headline(&json!({"state":"verified_build","labelled_verified":true})),
+               tr("Progetto già verificato. Usa Scarica per salvarlo."));
+}
+
+/// Build 22: a job that only wrote a new index.html (+145 −0) read «Ha modificato 1 file». A file the
+/// journal marks as added is created, not modified; a file that existed is modified.
+#[test]
+fn the_summary_says_created_for_a_new_file_and_modified_for_one_that_existed() {
+    let mut state = live::LiveState::new();
+    let call = |tool: &str, path: &str, id: &str| json!({"name": tool, "arguments": {"path": path}, "output": "", "tool": tool, "ok": true, "seconds": 0.1, "call_id": id});
+    state.take(&json!("call"), &call("write_file", "index.html", "c1")).unwrap();
+    state.take(&json!("diff"), &json!({"call_id": "c1", "files": [{"path": "index.html", "op": "added", "plus": 145, "minus": 0, "diff": "+<html>"}]})).unwrap();
+    assert_eq!(state.summary_line(false), "Crea 1 file");
+    assert!(state.summary_line(true).starts_with("Ha creato 1 file · "), "{}", state.summary_line(true));
+    state.take(&json!("call"), &call("apply_edit", "main.py", "c2")).unwrap();
+    state.take(&json!("diff"), &json!({"call_id": "c2", "files": [{"path": "main.py", "op": "modified", "plus": 2, "minus": 1, "diff": "-a\n+b"}]})).unwrap();
+    assert!(state.summary_line(true).starts_with("Ha creato 1 file, ha modificato 1 file · "), "{}", state.summary_line(true));
+    // The job's whole diff at the end can say it too.
+    let mut late = live::LiveState::new();
+    late.take(&json!("call"), &call("write_file", "app/main.rs", "c3")).unwrap();
+    late.take(&json!("changes"), &json!({"files": [{"path": "app/main.rs", "op": "added", "plus": 40, "minus": 0, "diff": "+fn main() {}"}]})).unwrap();
+    assert_eq!(late.summary_line(false), "Crea 1 file");
+}
+
+/// Build 23: a new chat got «Una richiesta è già in corso» while a stopped job still ran in another
+/// chat. The 409 says the job is in another chat; within the same chat the sentence stays.
+#[test]
+fn a_job_running_in_another_chat_is_named_in_the_busy_answer() {
+    use super::owned::{busy_detail, BUSY_OTHER_CHAT};
+    assert_eq!(busy_detail(&json!("chat-b"), &json!("chat-a")), BUSY_OTHER_CHAT);
+    assert!(busy_detail(&json!("chat-a"), &json!("chat-a")).starts_with("Una richiesta è già in corso"));
+    assert!(busy_detail(&json!(""), &json!("chat-a")).starts_with("Una richiesta è già in corso"), "no chat named: as before");
 }

@@ -838,6 +838,29 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(code, &text(&value))).await?;
         return Ok(());
     }
+    if crate::lessons::is_route(&route) && (method == "GET" || method == "DELETE") {
+        // Memoria › Cosa ho imparato (lessons.rs): the signed-in person's own lessons and recipes.
+        let request = crate::web_search::Caller {
+            host: header(&headers, "host").to_string(),
+            origin: header(&headers, "origin").to_string(),
+            fetch_site: header(&headers, "sec-fetch-site").to_string(),
+            authorization: header(&headers, "authorization").to_string(),
+        };
+        if let Some(reason) = crate::capabilities::refusal(&request) {
+            writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
+            return Ok(());
+        }
+        let Some(user) = caller(host, &auth_from(&headers)).await? else {
+            writer.write(&reply_json(403, "{}")).await?;
+            return Ok(());
+        };
+        let (method, route) = (method.to_string(), route.to_string());
+        let (code, value) = tokio::task::spawn_blocking(move || crate::lessons::page_answer(&crate::lessons::path_for_user(&user), &method, &route))
+            .await
+            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        writer.write(&reply_json(code, &text(&value))).await?;
+        return Ok(());
+    }
     if route == crate::personal_memory::ROUTE || route.starts_with("/earendel/memory/") {
         // The native app's Memoria page (personal_memory.rs): the signed-in person only, as Capacità.
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
@@ -1056,6 +1079,9 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
                     && ((kind == "task" && t.provider_tasks().contains(&value)) || (kind == "chat" && t.get("chat_id") == json!(value)))
             })
             .collect();
+        // Every Stop is written to the host's log with what it matched (collaudo-app, build 23: a
+        // development job went on for 2 min 48 s after the chat's Stop, and nothing showed why).
+        eprintln!("[earendel-host] stop {kind} {value}: {} running job(s) matched", owned.len());
         if !owned.is_empty() {
             let auth = Value::Object(auth_from(&headers));
             let window = json!(header(&headers, WINDOW_HEADER));
@@ -1070,6 +1096,8 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             return Ok(());
         }
         if kind == "task" && value.starts_with("earendel-project-") {
+            // No job of this window owns it: still stop any turn that carries it, then say not found.
+            cancel_turns(host, kind, &value);
             writer.write(&reply_json(404, &text(&json!({"status": false})))).await?;
             return Ok(());
         }

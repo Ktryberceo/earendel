@@ -230,6 +230,7 @@ required=(
   SetupSymbol.png
   python/bin/python3
   open-webui/serve.py
+  open-webui/site-packages/earendel_project_reply.py
   open-webui/site-packages/open_webui/__init__.py
   open-webui/site-packages/open_webui/frontend/index.html
   open-webui/MANIFEST.tsv

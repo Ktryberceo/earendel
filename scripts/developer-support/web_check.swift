@@ -5,11 +5,15 @@
 //
 //   web_check request.json > result.json      (or the request on standard input)
 //
-// request: {"url": "http://127.0.0.1:PORT/", "steps": [{"action": "click|type|press",
-//           "target": "accessible name", "text": "..."}], "screenshot": "/path.png",
+// request: {"url": "http://127.0.0.1:PORT/", "steps": [{"action": "click|type|press|hold|drag|wait",
+//           "target": "accessible name", "text": "...", "seconds": 1}], "screenshot": "/path.png",
 //           "width": 1024, "height": 768, "timeout": 20}
-// The window is never ordered on screen and the app never activates: no Dock icon, no focus.
+// The page runs a second after load and a moment after each step, with its animation frames;
+// each step row carries the page text after it (page_text), the result the text before any step
+// (text_before) and the frames rendered (frames). The window is transparent, ignores the mouse and
+// keeps one pixel on screen; the app never activates: no Dock icon, no focus.
 import AppKit
+import IOKit.pwr_mgt
 import Network
 import WebKit
 
@@ -19,12 +23,31 @@ func fail(_ message: String) -> Never {
 }
 
 let MAX_TEXT = 8000
+let OBSERVE_AFTER_LOAD: TimeInterval = 1.0
+let OBSERVE_AFTER_STEP: TimeInterval = 0.3
 let MAX_CONSOLE = 20
 
 // The page's console, its uncaught errors and failed resource loads, posted to the host. Installed
 // before any page script runs; the hooks live in the page world so they see what the page logs.
 let consoleHook = """
 (() => {
+  // Frames with the display off or the screen locked (WebKit then runs none, measured): every
+  // animation-frame callback also gets a timer, and whichever comes first runs it once. With the
+  // display on, native frames win as before; hidden, the page's code still runs frame by frame.
+  const nativeRAF = window.requestAnimationFrame.bind(window), nativeCAF = window.cancelAnimationFrame.bind(window);
+  const pending = new Map(); let seq = 0;
+  window.requestAnimationFrame = (callback) => {
+    const id = ++seq; let done = false;
+    const run = (time, timer) => { if (done) return; done = true; const p = pending.get(id); pending.delete(id);
+      if (p) { if (timer) nativeCAF(p[0]); else clearTimeout(p[1]); }
+      callback(time); };
+    pending.set(id, [nativeRAF((t) => run(t, false)), setTimeout(() => run(performance.now(), true), 40), run]);
+    return id;
+  };
+  // Hidden pages get slow timers: the helper also sends a tick every ~25 ms, which runs the waiting
+  // callbacks as one frame.
+  window.addEventListener('earendel-tick', () => { const now = performance.now(); for (const p of Array.from(pending.values())) p[2](now, true); });
+  window.cancelAnimationFrame = (id) => { const p = pending.get(id); if (p) { nativeCAF(p[0]); clearTimeout(p[1]); pending.delete(id); } };
   const post = (kind, text) => { try { window.webkit.messageHandlers.earendel.postMessage({kind, text: String(text).slice(0, 500)}); } catch (_) {} };
   const show = (v) => { try { return typeof v === 'string' ? v : (v instanceof Error ? (v.name + ': ' + v.message) : JSON.stringify(v)); } catch (_) { return String(v); } };
   const original = console.error.bind(console);
@@ -99,19 +122,102 @@ const settle = () => new Promise(done => {
   };
   setTimeout(tick, 100);
 });
-const mouse = (el, type) => {
-  const r = el.getBoundingClientRect();
-  el.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, view: window, button: 0,
-    clientX: r.left + r.width / 2, clientY: r.top + r.height / 2}));
+// Pointer and mouse events at a point, as a mouse sends them: pages listen for either.
+const pointAt = (el, type, x, y, buttons) => {
+  const init = {bubbles: true, cancelable: true, composed: true, view: window, button: 0, buttons, clientX: x, clientY: y,
+                screenX: x, screenY: y, pointerId: 1, pointerType: 'mouse', isPrimary: true};
+  el.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, init) : new MouseEvent(type, init));
+};
+const centre = (el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+const mouse = (el, type) => { const [x, y] = centre(el); pointAt(el, type, x, y, type.endsWith('down') ? 1 : 0); };
+// The page's own drawing when a step names no control: its largest canvas or SVG, else the body.
+const surface = () => {
+  const all = Array.from(document.querySelectorAll('canvas,svg')).filter(visible)
+    .map(el => [el, el.getBoundingClientRect()]).filter(([, r]) => r.width * r.height > 0)
+    .sort((a, b) => b[1].width * b[1].height - a[1].width * a[1].height);
+  return all.length ? all[0][0] : document.body;
+};
+const frame = () => new Promise(done => requestAnimationFrame(() => done()));
+const sleep = (ms) => new Promise(done => setTimeout(done, ms));
+// Key names as KeyboardEvent.key, with the legacy keyCode many pages still read.
+const CODES = {Enter: 13, Tab: 9, Escape: 27, ' ': 32, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Backspace: 8,
+               Shift: 16, Control: 17, Alt: 18, PageUp: 33, PageDown: 34, End: 35, Home: 36, '+': 187, '=': 187, '-': 189, ',': 188, '.': 190};
+const KEYS = ['Enter', 'Tab', 'Escape', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace', 'Shift', 'Control',
+              'Alt', 'PageUp', 'PageDown', 'Home', 'End'];
+const keyName = (name) => name === 'Space' ? ' ' : name;
+const validKey = (name) => KEYS.includes(name) || (name.length === 1 && '+-=,.'.concat('abcdefghijklmnopqrstuvwxyz0123456789').includes(name.toLowerCase()));
+const keyEvent = (el, type, name, repeat) => {
+  const lower = name.toLowerCase();
+  const code = name === ' ' ? 'Space' : /^[a-z]$/.test(lower) ? 'Key' + lower.toUpperCase() : /^[0-9]$/.test(name) ? 'Digit' + name : name;
+  const keyCode = CODES[name] || (name.length === 1 ? name.toUpperCase().charCodeAt(0) : 0);
+  // keyCode, which and charCode go in the init: a property defined here would live only in the
+  // host's content world, and the page's handlers would still read 0 (measured).
+  const legacy = type === 'keypress' ? name.charCodeAt(0) : keyCode;
+  el.dispatchEvent(new KeyboardEvent(type, {key: name, code, repeat, bubbles: true, cancelable: true, composed: true, view: window,
+                                            shiftKey: name === 'Shift', ctrlKey: name === 'Control', altKey: name === 'Alt',
+                                            keyCode: legacy, which: legacy, charCode: type === 'keypress' ? legacy : 0}));
 };
 const key = (el, name) => {
   for (const type of ['keydown', 'keypress', 'keyup']) {
     if (type === 'keypress' && name.length !== 1 && name !== 'Enter') continue;
-    el.dispatchEvent(new KeyboardEvent(type, {key: name, code: name.length === 1 ? 'Key' + name.toUpperCase() : name, bubbles: true, cancelable: true}));
+    keyEvent(el, type, name, false);
   }
 };
+// What the page shows now, for the step's row: the checker compares rows, not only the last page.
+const shown = () => norm(document.body ? document.body.innerText : '').slice(0, 600);
 const run = async (step) => {
   const action = step.action, target = step.target || '', text = step.text || '';
+  // A page with no control at all: a click on a name it does not have can only be on its drawing
+  // (a thing drawn in a canvas has no accessible name). With controls, a missing name stays an error.
+  const onDrawing = action === 'click' && (!norm(target)
+    || (controls().length === 0 && surface() !== document.body && !find(CLICKABLE, target).el));
+  if (onDrawing) {
+    // A click on the page's own drawing (a canvas scene, an SVG): at its centre.
+    const el = surface();
+    const [x, y] = centre(el);
+    const top = document.elementFromPoint(x, y) || el;
+    for (const type of ['pointerdown', 'mousedown']) pointAt(top, type, x, y, 1);
+    for (const type of ['pointerup', 'mouseup', 'click']) pointAt(top, type, x, y, 0);
+    await settle();
+    return {ok: true, role: top.tagName.toLowerCase(), on: 'drawing'};
+  }
+  if (action === 'drag') {
+    // A drag of dx,dy pixels from the centre of the named control or of the page's drawing,
+    // across several frames as a hand moves.
+    const found = norm(target) ? find('canvas,svg,input[type=range],[aria-label],' + CLICKABLE, target) : {el: surface()};
+    if (!found.el) return {ok: false, error: found.error, detail: found.detail};
+    const parts = (text || '200,0').split(',').map(Number);
+    if (parts.length !== 2 || parts.some(n => !Number.isFinite(n) || Math.abs(n) > 2000)) return {ok: false, error: 'bad_drag', detail: text};
+    const [x0, y0] = centre(found.el);
+    const at = document.elementFromPoint(x0, y0) || found.el;
+    pointAt(at, 'pointerdown', x0, y0, 1); pointAt(at, 'mousedown', x0, y0, 1);
+    const moves = 12;
+    for (let i = 1; i <= moves; i++) {
+      await frame();
+      const x = x0 + parts[0] * i / moves, y = y0 + parts[1] * i / moves;
+      pointAt(at, 'pointermove', x, y, 1); pointAt(at, 'mousemove', x, y, 1);
+    }
+    const [x1, y1] = [x0 + parts[0], y0 + parts[1]];
+    pointAt(at, 'pointerup', x1, y1, 0); pointAt(at, 'mouseup', x1, y1, 0);
+    await settle();
+    return {ok: true, role: at.tagName.toLowerCase()};
+  }
+  if (action === 'hold') {
+    // A key held down for the step's seconds, repeating as a keyboard does, then released.
+    const name = text || 'ArrowUp';
+    if (!validKey(name)) return {ok: false, error: 'bad_key', detail: name};
+    const el = document.activeElement || document.body;
+    const until = Date.now() + 1000 * Math.min(Math.max(Number(step.seconds) || 1, 0.1), 5);
+    keyEvent(el, 'keydown', keyName(name), false);
+    while (Date.now() < until) { await sleep(50); keyEvent(el, 'keydown', keyName(name), true); }
+    keyEvent(el, 'keyup', keyName(name), false);
+    await settle();
+    return {ok: true};
+  }
+  if (action === 'wait') {
+    await sleep(1000 * Math.min(Math.max(Number(step.seconds) || 1, 0.1), 5));
+    return {ok: true};
+  }
   if (action === 'click') {
     const found = find(CLICKABLE, target);
     if (!found.el) return {ok: false, error: found.error, detail: found.detail};
@@ -162,14 +268,14 @@ const run = async (step) => {
   }
   if (action === 'press') {
     const name = text || 'Enter';
-    if (!['Enter', 'Tab', 'Escape', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace'].includes(name)) return {ok: false, error: 'bad_key', detail: name};
+    if (!validKey(name)) return {ok: false, error: 'bad_key', detail: name};
     let el = document.activeElement || document.body;
     if (target) {
       const found = find(FIELDS + ',' + CLICKABLE, target);
       if (!found.el) return {ok: false, error: found.error, detail: found.detail};
       el = found.el; el.focus();
     }
-    key(el, name === 'Space' ? ' ' : name);
+    key(el, keyName(name));
     // A real Enter in a form field submits the form; a synthetic key event does not.
     if (name === 'Enter' && el.form && el.tagName.toLowerCase() === 'input') el.form.requestSubmit();
     await settle();
@@ -255,6 +361,18 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUID
         config.userContentController.add(self, name: "earendel")
         webView.navigationDelegate = self
         webView.uiDelegate = self
+        // A window that is not on a screen counts as hidden: WebKit then runs no animation frame
+        // at all (measured 2026-11-24: 0 frames, also when ordered in outside every screen), so a
+        // page whose loop throws passed. The window is transparent, ignores the mouse and keeps
+        // one pixel on the main screen's corner: frames run (about 50 a second), the person sees
+        // nothing and keeps the focus.
+        window.ignoresMouseEvents = true
+        window.alphaValue = 0
+        window.level = .floating
+        let screen = NSScreen.screens.first?.frame ?? .zero
+        window.setFrameOrigin(NSPoint(x: screen.minX - frame.width + 1, y: screen.minY - frame.height + 1))
+        // `hidden` (tests): as with the display off or the screen locked, the window is not shown.
+        if (request["hidden"] as? Bool) != true { window.orderFrontRegardless() }
     }
 
     func allowed(_ url: URL?) -> Bool {
@@ -309,11 +427,25 @@ final class Check: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKUID
     }
 }
 
-/// Spin the main run loop until `done()` or the deadline.
+/// The page the helper sends frame ticks to while it waits (set once the page is loading).
+var ticking: WKWebView? = nil
+var lastTick = Date.distantPast
+
+/// Spin the main run loop until `done()` or the deadline. AppKit's events are dequeued too:
+/// without them the window's on-screen state never reaches WebKit and no frame runs (measured).
+/// Every ~25 ms a frame tick goes to the page, which drives its animation frames when the display
+/// is off or the screen locked (WebKit then runs none and slows hidden timers to a few a second).
 func wait(until deadline: Date, _ done: () -> Bool) -> Bool {
     while !done() {
         if Date() >= deadline { return false }
-        RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02))
+        if let page = ticking, Date().timeIntervalSince(lastTick) >= 0.025 {
+            lastTick = Date()
+            page.evaluateJavaScript("if (window.__earendelFrames) window.__earendelFrames.t++; window.dispatchEvent(new Event('earendel-tick')); 0", in: nil, in: .defaultClient) { _ in }
+        }
+        let slice = Date().addingTimeInterval(0.02)
+        if let event = NSApplication.shared.nextEvent(matching: .any, until: slice, inMode: .default, dequeue: true) {
+            NSApplication.shared.sendEvent(event)
+        }
     }
     return true
 }
@@ -350,6 +482,16 @@ let deadline = started.addingTimeInterval(timeout)
 
 let app = NSApplication.shared
 app.setActivationPolicy(.prohibited)
+// No App Nap or timer coalescing while the page is checked: hidden (display off, screen locked) its
+// frames run on timers, which macOS would otherwise slow to a few a second (measured).
+let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical, .idleSystemSleepDisabled],
+                                                     reason: "Earendel checks a page")
+_ = activity
+// The display stays on while the page is checked (released when the helper exits).
+var displayAwake: IOPMAssertionID = 0
+IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                            "Earendel checks a page" as CFString, &displayAwake)
+app.finishLaunching()
 
 // Every load is blocked except the page's own origin (and inline data/blob URLs): no network.
 let escaped = NSRegularExpression.escapedPattern(for: origin + "/")
@@ -380,6 +522,13 @@ func finish(_ reason: String?, _ stepRows: [[String: Any]]) -> Never {
     result["reason"] = reason ?? NSNull()
     result["ok"] = reason == nil
     result["status"] = check.status ?? NSNull()
+    // Native frames, else the ticks the page ran on timers (display off, screen locked): the
+    // page's code ran either way; frames_source says which.
+    if case .success(let value)? = call(check, "const f = window.__earendelFrames || {}; return [f.n || 0, f.t || 0];", [:], until: Date().addingTimeInterval(3)),
+       let pair = value as? [Int], pair.count == 2 {
+        result["frames"] = pair[0] > 0 ? pair[0] : pair[1]
+        result["frames_source"] = pair[0] > 0 ? "display" : "timers"
+    }
     result["console"] = check.console
     result["blocked"] = check.blocked + sink.targets.map { "proxy: " + $0 }
     let read = """
@@ -420,8 +569,19 @@ check.webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheDa
 if !wait(until: deadline, { (check.loaded && check.loading == 0) || check.loadError != nil }) { finish("timeout", []) }
 if !check.loaded { result["error"] = check.loadError ?? ""; finish("load_failed", []) }
 if let code = check.status, code >= 400 { finish("http_\(code)", []) }
-// Let scripts that run after load (timers, fetches of local data) settle.
-_ = wait(until: min(deadline, Date().addingTimeInterval(0.4))) { false }
+// The host's own frame counter, in its content world: frames the browser rendered, whatever the
+// page does. Zero frames means the check could not see the page run (the screen is asleep).
+let counter = "if (!window.__earendelFrames) { window.__earendelFrames = {n: 0, t: 0}; const f = () => { window.__earendelFrames.n++; requestAnimationFrame(f); }; requestAnimationFrame(f); } return true;"
+_ = call(check, counter, [:], until: deadline)
+ticking = check.webView
+// The page runs for a second as a person would watch it (timers, local data, animation frames):
+// an error in a later frame of its loop is seen.
+_ = wait(until: min(deadline, Date().addingTimeInterval(OBSERVE_AFTER_LOAD))) { false }
+func pageText() -> String {
+    if case .success(let value)? = call(check, stepScript + "\nreturn shown();", [:], until: min(deadline, Date().addingTimeInterval(3))) { return (value as? String) ?? "" }
+    return ""
+}
+result["text_before"] = pageText()
 
 var rows: [[String: Any]] = []
 for (index, step) in steps.prefix(20).enumerated() {
@@ -438,6 +598,9 @@ for (index, step) in steps.prefix(20).enumerated() {
         row["navigated"] = true
     }
     _ = wait(until: deadline) { check.loading == 0 }
+    // The page keeps running after the step; what it shows then is the step's result.
+    _ = wait(until: min(deadline, Date().addingTimeInterval(OBSERVE_AFTER_STEP))) { false }
+    row["page_text"] = pageText()
     rows.append(row)
     if (row["ok"] as? Bool) != true { finish("step_failed", rows) }
 }

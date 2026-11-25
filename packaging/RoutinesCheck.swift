@@ -89,7 +89,7 @@ enum RoutinesCheck {
         expect(RoutineText.when(at(2027, 1, 4, 8, 0), now: now, calendar: rome) == "lunedì 4 gennaio 2027 alle 08:00", "another year")
         let lateLine = RoutineText.run(items[1].lastRun!, now: now, calendar: rome)
         expect(lateLine == "Consegnato con riserve · ieri alle 21:05 · in ritardo", "late run: \(lateLine)")
-        for code in ["running", "verified", "reserved", "answered", "failed", "stopped", "not_started", "unchanged"] {
+        for code in ["running", "verified", "reserved", "delivered", "answered", "failed", "stopped", "not_started", "unchanged"] {
             expect(RoutineText.outcome(code) != "Sconosciuto", "outcome \(code) has words")
         }
         expect(RoutineText.failure("invalid_routine_name").hasPrefix("Scrivi un nome"), "failure wording")

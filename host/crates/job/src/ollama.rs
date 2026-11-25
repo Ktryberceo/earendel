@@ -399,6 +399,10 @@ pub struct ChatTurn {
 impl ChatTurn {
     /// The request body, byte for byte `json.dumps(body, ensure_ascii=False).encode()`.
     pub fn request(&self) -> Vec<u8> {
+        self.request_with_budget(None)
+    }
+
+    fn request_with_budget(&self, budget: Option<u32>) -> Vec<u8> {
         let mut options = Map::new();
         options.insert("num_ctx".into(), if py::truthy(&self.num_ctx) { self.num_ctx.clone() } else { self.actor_num_ctx.clone() });
         options.insert("num_predict".into(), self.num_predict.clone());
@@ -411,6 +415,11 @@ impl ChatTurn {
         body.insert("tools".into(), self.tools.clone());
         body.insert("stream".into(), json!(true));
         body.insert("think".into(), self.think.clone());
+        if let Some(tokens) = budget {
+            // Earendel's local facade consumes this top-level extension. Keep the
+            // Ollama model options portable when the job is pointed at a different host.
+            body.insert("thinking_budget_tokens".into(), json!(tokens));
+        }
         body.insert("options".into(), Value::Object(options));
         body.insert("keep_alive".into(), self.keep_alive.clone());
         if let Some(f) = &self.format_schema {
@@ -423,7 +432,13 @@ impl ChatTurn {
 /// One streamed `/api/chat` turn; only a complete `done:true` stream counts.
 /// Returns `(reply, metrics)` or the exception chat_turn raises.
 pub async fn chat_turn(t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>) -> Result<(Value, Map<String, Value>), Raised> {
-    let request = t.request();
+    chat_turn_with_budget(t, sink, cancel, None).await
+}
+
+pub(crate) async fn chat_turn_with_budget(
+    t: &ChatTurn, sink: &mut dyn Sink, cancel: impl Future<Output = ()>, budget: Option<u32>,
+) -> Result<(Value, Map<String, Value>), Raised> {
+    let request = t.request_with_budget(budget);
     let started = Instant::now();
     let mut lines = ChatStream::new(&t.model, t.think_budget, t.max_plan_bytes);
     let outcome = bounded(
@@ -1146,6 +1161,22 @@ mod tests {
 
     fn never() -> impl Future<Output = ()> {
         std::future::pending()
+    }
+
+    #[test]
+    fn direct_job_budget_reaches_the_facade_without_changing_ollama_model_options() {
+        use crate::jobs_host::{Callable, Scope};
+        crate::bridge::block_on(async {
+            let (port, server) = serve(chunked(b"{\"done\":true,\"done_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}\n"), false).await;
+            let chat = crate::job_runner::ChatFn::new(port);
+            let options = Map::from_iter([("thinking_budget_tokens".into(), json!(0)), ("think".into(), json!(false))]);
+            chat.call(vec![json!("m"),json!([{"role":"user","content":"hello"}]),json!([])], options, Scope::default()).await.unwrap();
+            let (request, _) = server.await.unwrap();
+            let req = String::from_utf8(request).unwrap();
+            let body: Value = serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap();
+            assert_eq!(body["thinking_budget_tokens"], json!(0));
+            assert!(body["options"].get("thinking_budget_tokens").is_none());
+        });
     }
 
     /// test_developer_tools.ChatTransportTests.test_stream_accumulates_tool_calls_and_metrics,

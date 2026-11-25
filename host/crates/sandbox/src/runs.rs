@@ -373,8 +373,10 @@ impl Workspace {
                 ));
             }
             let prefix = format!("{}/", self.root_text);
-            let files = commands[0][3..]
+            // The files after the runner's own flags (`--test`, `--test-isolation=none`, `--test-force-exit`).
+            let files = commands[0][1..]
                 .iter()
+                .filter(|value| !value.starts_with("--"))
                 .map(|value| {
                     value
                         .strip_prefix(&prefix)
@@ -403,7 +405,9 @@ impl Workspace {
                     (Some(clang), Some(_)) => clang,
                     _ => return Err(WorkspaceError::MissingMacosSdk.into()),
                 };
-                let source = self.input(path, "main.rs")?;
+                // A Cargo-style layout keeps its entry in src/main.rs (build 22, m3: «file_not_found»).
+                let default = if path.is_empty() && self.root.read("main.rs", false).is_err() && self.root.read("src/main.rs", false).is_ok() { "src/main.rs" } else { "main.rs" };
+                let source = self.input(path, default)?;
                 let binary = format!(
                     "{build}/{}",
                     if profile == "rust_test" {
@@ -429,10 +433,38 @@ impl Workspace {
                 Ok((vec![command], vec!["build/app"]))
             }
             "diagnose" => Ok((self.diagnose_commands(path)?, vec![])),
-            // Cargo build.rs/procedural macros execute arbitrary source at build time.
-            // Process groups cannot contain setsid children on macOS; fail closed.
+            // Cargo only for a package that runs no external code at compile time (no dependencies,
+            // no build.rs, no proc macro, no .cargo config: coordinator, 2026-11-25), offline, on the
+            // copy [`Workspace::stage_cargo_package`] left in build/cargo, with its own CARGO_HOME
+            // (the run's private home), rustc and the linker the rustc profile uses.
             "cargo_build" | "cargo_test" => {
-                Err(WorkspaceError::CargoDisabledUntrustedBuildScripts.into())
+                let cargo = tool("cargo").ok_or(WorkspaceError::CargoDisabledUntrustedBuildScripts)?;
+                let rustc = tool("rustc").ok_or(WorkspaceError::MissingRustc)?;
+                let clang = match (tool("clang"), self.sdk.as_deref().filter(|s| !s.is_empty())) {
+                    (Some(clang), Some(_)) => clang,
+                    _ => return Err(WorkspaceError::MissingMacosSdk.into()),
+                };
+                let verb = if profile == "cargo_test" { "test" } else { "build" };
+                let mut command = vec![
+                    cargo, verb.into(), "--offline".into(), "--quiet".into(),
+                    "--manifest-path".into(), format!("{build}/{CARGO_DIR}/Cargo.toml"),
+                    "--target-dir".into(), format!("{build}/{CARGO_TARGET}"),
+                    "--config".into(), format!("build.rustc={}", toml_string(&rustc)),
+                    "--config".into(), format!("target.aarch64-apple-darwin.linker={}", toml_string(&clang)),
+                ];
+                // Dependencies come only from the curated mirror, a directory source cargo checks file by
+                // file against its pinned checksums; a crate not there is cargo's «no matching package».
+                if let Some(packages) = crate::toolchains::offline_packages() {
+                    let vendor = packages.join("cargo/vendor").to_string_lossy().into_owned();
+                    command.push("--config".into());
+                    command.push("source.crates-io.replace-with=\"earendel-offline\"".into());
+                    command.push("--config".into());
+                    command.push(format!("source.earendel-offline.directory={}", toml_string(&vendor)));
+                }
+                if profile == "cargo_build" {
+                    command.push("--bins".into());
+                }
+                Ok((vec![command], vec![]))
             }
             "python_check" => {
                 let sources = if path.is_empty() {
@@ -493,11 +525,26 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                     return Err(WorkspaceError::NodeTestRequiresIsolationNone.into());
                 }
                 if !path.is_empty() {
+                    // A folder of the project runs the JavaScript test files inside it (collaudo-app,
+                    // build 8: «tests» was read as a file and refused).
+                    let folder = format!("{}/", path.trim_end_matches('/'));
+                    let inside: Vec<String> = self
+                        .sources()?
+                        .into_iter()
+                        .filter(|row| row.path.starts_with(&folder) && [".js", ".cjs", ".mjs"].iter().any(|s| row.path.ends_with(s)))
+                        .map(|row| self.path_of(&row.path))
+                        .collect();
+                    if !inside.is_empty() {
+                        parts(path.trim_end_matches('/'), false)?;
+                        let mut command = vec![node, "--test".into(), "--test-isolation=none".into(), "--test-force-exit".into()];
+                        command.extend(inside);
+                        return Ok((vec![command], vec![]));
+                    }
                     return Ok((
                         vec![vec![
                             node,
                             "--test".into(),
-                            "--test-isolation=none".into(),
+                            "--test-isolation=none".into(), "--test-force-exit".into(),
                             self.input(path, path)?,
                         ]],
                         vec![],
@@ -516,7 +563,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                 if tests.is_empty() {
                     return Err(WorkspaceError::MissingTests.into());
                 }
-                let mut command = vec![node, "--test".into(), "--test-isolation=none".into()];
+                let mut command = vec![node, "--test".into(), "--test-isolation=none".into(), "--test-force-exit".into()];
                 command.extend(tests);
                 Ok((vec![command], vec![]))
             }
@@ -773,6 +820,10 @@ except (SyntaxError, ValueError) as e:
             });
         }
         let before = self.source_hashes()?;
+        let cargo = profile == "cargo_build" || profile == "cargo_test";
+        if cargo {
+            self.stage_cargo_package()?;
+        }
         let (commands, produced) = self.commands_for(profile, path)?;
         let (loopback, gui) = (
             LOOPBACK_PROFILES.contains(&profile),
@@ -788,7 +839,7 @@ except (SyntaxError, ValueError) as e:
             }
             return Ok(base.with_reason("sandbox_probe_failed"));
         }
-        let rust = profile == "rust_build" || profile == "rust_test";
+        let rust = profile == "rust_build" || profile == "rust_test" || cargo;
         let diagnose = profile == "diagnose";
         if (rust || diagnose) && !self.probe(private, false, false, true, false)? {
             return Ok(base.with_reason("sandbox_probe_failed"));
@@ -859,6 +910,14 @@ except (SyntaxError, ValueError) as e:
                 ..result.with_reason("sources_changed")
             });
         }
+        if result.ok && profile == "cargo_build" {
+            // The program is build/app, as with rustc, so the person runs it the same way.
+            if let Some(binary) = self.cargo_binary() {
+                let payload = self.root.bytes(&binary, true, crate::MAX_ARCHIVE_BYTES)?;
+                self.root.atomic("build/app", &payload, true, 0o755)?;
+                self.record_artifact("build/app")?;
+            }
+        }
         if result.ok {
             for relative in produced {
                 self.record_artifact(relative)?;
@@ -871,6 +930,56 @@ except (SyntaxError, ValueError) as e:
             artifacts: Some(self.artifacts()?),
             ..result
         })
+    }
+
+    /// Copies the project's sources into build/cargo (cargo writes Cargo.lock beside the manifest, and a
+    /// project file the run changed would void it), with an empty `[workspace]` so cargo does not look
+    /// above the project; refused unless the package is std-only ([`cargo_refusal`]).
+    pub fn stage_cargo_package(&mut self) -> Result<()> {
+        let rows = self.sources()?;
+        let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+        for row in &rows {
+            files.push((row.path.clone(), self.root.read(&row.path, false)?));
+        }
+        let manifest = files.iter().find(|(p, _)| p == "Cargo.toml").map(|(_, b)| String::from_utf8_lossy(b).into_owned());
+        let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
+        if cargo_refusal(&paths, manifest.as_deref()).is_some() {
+            return Err(WorkspaceError::CargoDisabledUntrustedBuildScripts.into());
+        }
+        // The previous copy goes first (a deleted source must not build); a link is removed, never followed.
+        let staged = self.root.path().join(format!("build/{CARGO_DIR}"));
+        match staged.symlink_metadata() {
+            Ok(info) if info.file_type().is_dir() => std::fs::remove_dir_all(&staged)?,
+            Ok(_) => std::fs::remove_file(&staged)?,
+            Err(_) => {}
+        }
+        for (path, payload) in &files {
+            let payload = if path == "Cargo.toml" {
+                let mut text = String::from_utf8_lossy(payload).into_owned();
+                // A package whose source is a root main.rs (no src/, no target named): that file is its binary.
+                let root_main = paths.contains(&"main.rs") && !paths.contains(&"src/main.rs") && !text.contains("[[bin]]");
+                if root_main {
+                    if let Some(name) = cargo_names(&text).into_iter().next() {
+                        text.push_str(&format!("\n[[bin]]\nname = {}\npath = \"main.rs\"\n", toml_string(&name)));
+                    }
+                }
+                text.push_str("\n[workspace]\n");
+                text.into_bytes()
+            } else {
+                payload.clone()
+            };
+            self.root.atomic(&format!("build/{CARGO_DIR}/{path}"), &payload, true, 0o600)?;
+        }
+        Ok(())
+    }
+
+    /// The package's one binary in the cargo target folder (its name, or the single `[[bin]]`).
+    fn cargo_binary(&self) -> Option<String> {
+        let manifest = self.root.read("Cargo.toml", false).ok()?;
+        let manifest = String::from_utf8_lossy(&manifest).into_owned();
+        let name = cargo_names(&manifest).into_iter().last()?;
+        let relative = format!("build/{CARGO_TARGET}/debug/{name}");
+        self.root.path().join(&relative).is_file().then_some(relative)
     }
 
     /// `command_argv(argv)`: validate one allowlisted program invocation; arguments are data,
@@ -1331,4 +1440,89 @@ pub(crate) enum Slot {
     Alone,
     Background,
     Beside,
+}
+
+/// Where cargo runs: the copy of the package, and its target folder (both under build/).
+pub const CARGO_DIR: &str = "cargo";
+pub const CARGO_TARGET: &str = "cargo-target";
+
+/// A TOML basic string.
+fn toml_string(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Why cargo may not build this package here, or None. Dependencies and dev-dependencies are plain
+/// registry requirements only (a version, or a table of version, features, default-features,
+/// optional, package), resolved from the curated offline mirror, whose crates alone may run build
+/// scripts or proc macros. Refused: path, git or registry sources, build-dependencies, the package's
+/// own build.rs, `build =`, `links`, proc-macro, a `.cargo` config, a workspace, patch or replace.
+pub fn cargo_refusal(paths: &[&str], manifest: Option<&str>) -> Option<&'static str> {
+    let Some(manifest) = manifest else { return Some("no_cargo_toml") };
+    if paths.iter().any(|p| *p == "build.rs" || p.starts_with(".cargo/") || *p == ".cargo") {
+        return Some(if paths.contains(&"build.rs") { "build_script" } else { "cargo_config" });
+    }
+    let mut section = String::new();
+    for raw in manifest.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            section = line.trim_matches(|c| c == '[' || c == ']').trim().to_lowercase();
+            if section.starts_with("workspace") || section.starts_with("patch") || section.starts_with("replace") {
+                return Some("workspace_or_patch");
+            }
+            // `[dependencies.serde]` is a dependency even before its keys.
+            if section.contains("dependencies.") {
+                return Some("dependencies");
+            }
+            continue;
+        }
+        let key = line.split('=').next().unwrap_or("").trim().trim_matches('"').to_lowercase();
+        let value = line.split_once('=').map(|(_, v)| v.trim()).unwrap_or("");
+        let plain = |section: &str| matches!(section, "dependencies" | "dev-dependencies");
+        if section.ends_with("build-dependencies") || key.contains("build-dependencies") {
+            return Some("dependencies");
+        }
+        if section.ends_with("dependencies") || key.ends_with("dependencies") || key.contains("dependencies.") {
+            // `name = "1.2"` or `name = { version = "…", features = […] }` under [dependencies].
+            let table_ok = |v: &str| {
+                let inner = v.trim_start_matches('{').trim_end_matches('}');
+                inner.split(',').filter(|p| p.contains('=')).all(|p| {
+                    matches!(p.split('=').next().unwrap_or("").trim(), "version" | "features" | "default-features" | "default_features" | "optional" | "package")
+                }) && !inner.is_empty()
+            };
+            let registry = plain(&section) && (value.starts_with('"') || (value.starts_with('{') && value.ends_with('}') && table_ok(value)));
+            if !registry {
+                return Some("dependencies");
+            }
+            continue;
+        }
+        if (section == "package" && (key == "build" || key == "links" || key == "workspace")) || key == "proc-macro" || key == "proc_macro" || key == "cargo-features" {
+            return Some("build_script");
+        }
+    }
+    None
+}
+
+/// The binary names a manifest declares: the package name, then any `[[bin]]` names.
+pub fn cargo_names(manifest: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut section = String::new();
+    for raw in manifest.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            section = line.trim_matches(|c| c == '[' || c == ']').trim().to_string();
+            continue;
+        }
+        if let Some(value) = line.strip_prefix("name").map(str::trim).and_then(|r| r.strip_prefix('=')) {
+            let value = value.trim().trim_matches('"').to_string();
+            if section == "package" && names.is_empty() {
+                names.push(value);
+            } else if section == "bin" {
+                names = vec![value];
+            }
+        }
+    }
+    names
 }

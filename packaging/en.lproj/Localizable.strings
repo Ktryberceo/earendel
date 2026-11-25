@@ -36,6 +36,8 @@
 "Progetto verificato" = "Project verified";
 "Arc ha finito e le prove indipendenti sono passate. Apri la chat per usarlo." = "Arc has finished and the independent checks passed. Open the chat to use it.";
 "Consegnato con riserve" = "Delivered with reservations";
+"Progetto consegnato" = "Project delivered";
+"Arc ha finito. Apri la chat per vedere cosa ha eseguito e provarlo." = "Arc finished. Open the chat to see what it ran and try it.";
 "Arc ha consegnato, ma qualcosa non è stato confermato. Apri la chat per i dettagli." = "Arc delivered, but something was not confirmed. Open the chat for the details.";
 "Delivered with reservations" = "Delivered with reservations";
 "Lavoro non riuscito" = "Job not completed";
@@ -1661,3 +1663,10 @@
 "Con questi modelli i messaggi della chat escono dal Mac. Chiavi, account e scelta dei modelli: in Fornitori." = "With these models the chat's messages leave the Mac. Keys, accounts and the choice of models: in Providers.";
 "Nessun modello cloud: collega un fornitore in Fornitori." = "No cloud model: connect a provider in Providers.";
 "I modelli di Arc, sul Mac e nel cloud, i sotto-agenti e la riserva." = "Arc's models, on the Mac and in the cloud, the helpers and the fallback.";
+"COSA HO IMPARATO" = "WHAT I LEARNED";
+"Ancora niente. Quando dici in una chat che una consegna funziona, o cosa non va, Arc ne tiene una nota per i lavori simili." = "Nothing yet. When you say in a chat that a delivery works, or what is wrong with it, Arc keeps a note for similar jobs.";
+"Eliminare questa nota?" = "Delete this note?";
+"Lezione da una correzione" = "Lesson from a correction";
+"Ricetta da una consegna confermata" = "Recipe from a confirmed delivery";
+"lavoro %@" = "job %@";
+"«%@» non verrà più data ai lavori simili. Non si può annullare." = "“%@” will no longer be given to similar jobs. This cannot be undone.";

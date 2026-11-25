@@ -110,6 +110,8 @@ pub struct Tally {
     pub counts: std::collections::BTreeMap<&'static str, (usize, usize)>,
     pub read: std::collections::BTreeSet<String>,
     pub changed: std::collections::BTreeSet<String>,
+    /// Files the journal marks as added (`op`), so the summary says «ha creato», not «ha modificato».
+    pub created: std::collections::BTreeSet<String>,
 }
 
 /// The summary's kind of a tool, or None for the ones it leaves out (plan, guides, finish).
@@ -145,18 +147,40 @@ impl Tally {
         }
     }
 
+    /// The journal's files of a diff event: those it marks as added are created.
+    fn note_ops(&mut self, files: &[Value]) {
+        for f in files {
+            let (Some(path), Some(op)) = (f.get("path").and_then(Value::as_str), f.get("op").and_then(Value::as_str)) else { continue };
+            if op == "added" {
+                self.created.insert(path.to_string());
+            } else {
+                self.created.remove(path);
+            }
+        }
+    }
+
+    /// A changed path the journal saw added (paths match whole, or one ends with the other as a part).
+    fn was_created(&self, path: &str) -> bool {
+        self.created.iter().any(|c| c == path || c.ends_with(&format!("/{path}")) || path.ends_with(&format!("/{c}")))
+    }
+
     /// "ha letto 3 file, ha eseguito 5 comandi (1 fallito)" at the end, "legge 3 file, …" while it
     /// works; empty before any counted step.
     pub fn phrase(&self, past: bool) -> String {
         let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         let failed = |n: usize, one: &str, many: &str| if n == 0 { String::new() } else { format!(" ({n} {})", if n == 1 { one } else { many }) };
         let mut parts = Vec::new();
+        // New files first, as «crea» / «ha creato»; the others stay «modifica».
+        let created = self.changed.iter().filter(|p| self.was_created(p)).count();
+        if created > 0 {
+            parts.push(format!("{} {}", if past { pick("ha creato", "created") } else { pick("crea", "creates") }, count(created, "file", pick("file", "files"))));
+        }
         for kind in ["read", "change", "command", "check", "search", "page", "app"] {
             let Some(&(n, bad)) = self.counts.get(kind) else { continue };
             let (now, then, what, fail) = match kind {
                 "read" => (pick("legge", "reads"), pick("ha letto", "read"), count(self.read.len(), "file", pick("file", "files")),
                            failed(bad, pick("lettura fallita", "read failed"), pick("letture fallite", "reads failed"))),
-                "change" => (pick("modifica", "changes"), pick("ha modificato", "changed"), count(self.changed.len(), "file", pick("file", "files")),
+                "change" => (pick("modifica", "changes"), pick("ha modificato", "changed"), count(self.changed.len() - created, "file", pick("file", "files")),
                              failed(bad, pick("modifica fallita", "change failed"), pick("modifiche fallite", "changes failed"))),
                 "command" => (pick("esegue", "runs"), pick("ha eseguito", "ran"), count(n, pick("comando", "command"), pick("comandi", "commands")),
                               failed(bad, pick("fallito", "failed"), pick("falliti", "failed"))),
@@ -258,9 +282,14 @@ impl LiveState {
                     self.plan_revision = revision;
                 }
             }
-            Some("diff") => self.attach_diff(text),
+            Some("diff") => {
+                self.tally.note_ops(text.get("files").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default());
+                self.attach_diff(text)
+            }
             Some("changes") => {
                 self.changes = text.get("files").and_then(Value::as_array).cloned().unwrap_or_default();
+                let files = self.changes.clone();
+                self.tally.note_ops(&files);
                 // The job's own diff per file replaces the edits' once the journal has it.
                 let whole: Vec<Value> = self.changes.iter().filter_map(card_of).collect();
                 if !whole.is_empty() {

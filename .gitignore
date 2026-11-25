@@ -28,3 +28,4 @@ __pycache__/
 !host/crates/data/
 !tests/rust_port/data/
 .ops/
+/scripts/offline-packages/cargo/target/

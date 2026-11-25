@@ -1,0 +1,102 @@
+# Offline packages for jobs (2026-11-25)
+
+«Domani sparisce internet»: after installation, a developer job must still build software that
+uses the libraries a person expects. This folder of pinned libraries is what makes that possible.
+The model learns what is there from the skill `offline-packages`
+([scripts/developer-skills/offline-packages.md](../../scripts/developer-skills/offline-packages.md)).
+
+## Layout
+
+`<support>/offline-packages/` (support = `~/Library/Application Support/Earendel`, or
+`EARENDEL_SUPPORT_DIR`; the whole folder can live elsewhere with `EARENDEL_OFFLINE_PACKAGES_DIR`):
+
+| Path | What | Pinned by |
+|---|---|---|
+| `cargo/vendor/` | 828 crates as a cargo `directory` source (1.1 GB), licence files inside each crate | `scripts/offline-packages/cargo/Cargo.lock` (checksums; cargo checks each file against `.cargo-checksum.json`) |
+| `cargo/home/config.toml` | source replacement `crates-io -> earendel-offline` and `net.offline = true` | written by the script |
+| `python/cp312/` | 29 wheels for the app's bundled Python 3.12 (macOS arm64) | `scripts/offline-packages/python/wheels-cp312.txt` (sha256, `--require-hashes`) |
+| `python/cp315/` | 29 wheels for Homebrew's Python 3.15 | `wheels-cp315.txt` |
+| `npm/cache/` | npm cacache with every tarball and the registry metadata of the set (231 MB) | `scripts/offline-packages/npm/package-lock.json` (integrity); re-resolved at fetch, a difference is reported |
+| `MANIFEST.md` | short list for the model: exact lines to write | generated |
+| `manifest.json` | every package, version, licence, policy result | generated |
+
+Fill or refresh: `bash scripts/offline-packages.sh` (subcommands `cargo`, `python`, `npm`,
+`manifest`). Sources: crates.io, PyPI, registry.npmjs.org only. The script refuses to run when the
+disk would drop under 60 GB free. Then you can set `EARENDEL_OFFLINE_PACKAGES_DIR` to the SSD.
+
+## The curated set
+
+- Rust: bevy 0.20.1 (default features), macroquad 0.4.16, minifb 0.29.0, pixels 0.17.2 + winit
+  0.30.13, egui/eframe 0.37.0, rand 0.8.8 and 0.10.4, serde 1.0.229 (derive), serde_json, clap 4.6
+  (derive), anyhow, regex, chrono (serde), tokio (full), reqwest 0.13.5 (json, blocking; works
+  only against localhost offline), rayon, image 0.25.10 (default formats), csv, pollster.
+- Python: numpy 2.5.5, pandas 3.1.1, matplotlib 3.11.2, pillow 13.0.0, flask, requests, pytest;
+  pygame 2.6.1 on 3.12, pygame-ce 2.5.8 on 3.15 (pygame has no 3.15 wheel; both `import pygame`).
+- Node: express 5.3.0, jest 30.5.2, vitest 5.1.1.
+
+To add a library, add it to a smoke project (Rust) or the pin file, then refresh and verify.
+Optional dependencies are vendored only if a smoke project enables them. A feature that no smoke
+project turns on can therefore fail offline.
+
+## Licences
+
+Policy (`manifest.py`): permissive and AGPL-3.0 compatible. Allowed: MIT, Apache-2.0, BSD, Zlib,
+ISC, Unicode-3.0, BSL-1.0, CC0, Unlicense, MIT-0, 0BSD, NCSA, CDLA-Permissive-2.0, OFL/Ubuntu font,
+MIT-CMU, PSF. Reviewed exceptions: pygame and pygame-ce (LGPL-2.1, used unmodified as a dynamic
+library); certifi and lightningcss (MPL-2.0, file-level, unmodified); caniuse-lite (CC-BY-4.0,
+data). A new package outside the policy makes `manifest` exit 1.
+
+## Verification (2026-11-25, MacBook Pro M2 Max, nice 10)
+
+`scripts/offline-packages/verify-cargo.sh <work>` copies each smoke project into a fresh folder
+with no Cargo.lock. It builds with `CARGO_HOME=<support>/offline-packages/cargo/home
+cargo build --offline` under `sandbox-exec`, with outbound network denied except localhost. Then
+it runs the program. For a window program it checks with CGWindowList that a window of that pid
+is on screen.
+
+| Project | Cold debug build | Result |
+|---|---|---|
+| bevy (default features) | 348 s, target 7.4 GB | window 1280x720 on screen, 159 frames in 8 s |
+| bevy, `default-features = false, features = ["2d"]` | 72–135 s (two runs), target 5.0 GB; 3 s after editing main.rs | window 1280x720 on screen, 449 frames in 8 s |
+| bevy, same deps, target cloned from a built one (`cp -cR`, 2 s) | 10 s | builds |
+| bevy, shared `CARGO_TARGET_DIR` | 19 s | builds |
+| eframe 0.37 | 103 s, 1.3 GB | window on screen |
+| pixels + winit | 32 s | window on screen |
+| macroquad | 7 s | window on screen |
+| minifb | 4 s | window on screen |
+| tokio + reqwest | 39 s | JSON read from a localhost server |
+| image | 22 s | PNG written and read back |
+| clap, serde, serde_json, regex, chrono, rand 0.10, csv, rayon, anyhow | 9 s | ok |
+| rand 0.8 | 3 s | ok |
+
+Python: `verify-python.sh` makes a venv, installs the whole wheelhouse with `--no-index` while
+network is denied, and uses every package. The install takes about 60 s. The pygame window was
+on screen with both 3.12 (bundled) and 3.15 (Homebrew).
+npm: `npm install --offline` of express, jest and vitest in a fresh project takes 7 s with the
+network denied. vitest served express on localhost, and jest ran. A read-only cache fails with
+ENOTCACHED; an APFS clone of the cache (`cp -cR`, 2.4 s, no extra disk) works.
+
+## What the job sandbox has to do (owned by the job/sandbox code)
+
+1. Cargo: private CARGO_HOME as now, plus `--config source.crates-io.replace-with="earendel-offline"`
+   and `--config source.earendel-offline.directory="<op>/cargo/vendor"`, `--offline`. The sandbox
+   may read `<op>` and must not write to it.
+2. Dependencies only as registry version requirements. No path, git or registry keys, no
+   `[patch]`/`[replace]`/`[build-dependencies]`, and no build.rs or proc-macro in the project.
+   Build scripts and proc macros then run only for vendored crates, which are checksummed against
+   the pinned lock.
+3. Build time limits must allow a cold bevy build (about 6 min). The best speed-up is a prebuilt
+   target per heavy crate, cloned into the run's target dir: 348 s becomes 10 s. It only helps if
+   the prebuilt target was compiled with the same rustc, profile and `--config` flags the job uses.
+4. Python: `PIP_NO_INDEX=1`, `PIP_ONLY_BINARY=:all:`, `PIP_FIND_LINKS=file:///.../Application%20Support/.../python/cp312|cp315`
+   by interpreter, a venv in `build/`. Use a percent-encoded file URL here: pip splits PIP_FIND_LINKS on whitespace, so a
+   plain path with «Application Support» is read as two missing locations (tested). A project with requirements.txt cannot run under `-S`.
+5. npm: clone `<op>/npm/cache` into the run's npm cache before the step; `npm_config_offline=true`.
+6. Set `EARENDEL_OFFLINE_PACKAGES=<op>` in the job's environment: the skill refers to it, because
+   the job's HOME is private and `~` does not point at the real folder.
+7. `install_package` (stub `package_mirror_unavailable`) can now install from these folders.
+
+State in build 23 (2026-11-25, reported by `ai/lavori-veloci`): point 1, 2 and 6 are in (Rust crates work in
+jobs). Python is not: in the job sandbox (`Workspace::run_shell`) `python3 -m venv build/venv` fails at
+`ensurepip`, even without the PIP_* variables, so the wheelhouse cannot be installed there yet. npm is not
+wired either. Until both are, the skill tells the model Python and Node have the standard library only.

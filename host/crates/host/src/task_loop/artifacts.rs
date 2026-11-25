@@ -124,6 +124,9 @@ fn verification(receipt: &Value) -> Value {
         let detail = if checks > 0 { trf!("Le prove dell’host sono passate ({} su {}).", ran, checks) } else { tr("Le prove dell’host sono passate.").to_string() };
         return json!({"verified": true, "label": tr("Verificato"), "detail": detail});
     }
+    if get(acceptance, "state").as_str() == Some("facts") {
+        return json!({"verified": false, "label": tr("Consegnato"), "detail": tr("Nessun giudizio dell’host: cosa è stato eseguito è nella chat.")});
+    }
     let detail = if get(acceptance, "state").as_str() == Some("observed_pass") {
         tr("la revisione del codice ha segnalato dei problemi").to_string()
     } else {
@@ -401,6 +404,13 @@ fn locate(account: &Path, row: &Value) -> Option<(OwnedFd, String)> {
     Some((folder, name.to_string()))
 }
 
+/// Read through the no-follow descriptor first. The HTML preview, saved copy and live server
+/// then deliver the same standalone bytes without changing a past job's recorded source.
+fn delivery_bytes(file: std::fs::File, name: &str, limit: u64) -> Result<Vec<u8>, &'static str> {
+    let source = read_limited(file, limit).ok_or("too_large")?;
+    earendel_sandbox::offline_html::package(name, source, limit as usize).map_err(|_| "too_large")
+}
+
 /// The bytes the preview shows, with their content type.
 pub fn content(account: &Path, id: &str) -> Result<(Vec<u8>, &'static str), &'static str> {
     let row = find(account, id).ok_or("not_found")?;
@@ -409,7 +419,7 @@ pub fn content(account: &Path, id: &str) -> Result<(Vec<u8>, &'static str), &'st
     }
     let (folder, name) = locate(account, &row).ok_or("not_found")?;
     let (file, _) = open_file(&folder, &name).ok_or("not_found")?;
-    let bytes = read_limited(file, CONTENT_BYTES).ok_or("too_large")?;
+    let bytes = delivery_bytes(file, &name, CONTENT_BYTES)?;
     Ok((bytes, content_type(&name)))
 }
 
@@ -427,11 +437,8 @@ pub fn live_files(account: &Path, id: &str) -> Result<(String, std::collections:
     for row in rows.iter().filter(|row| row["project"] == page["project"] && !row["relative"].as_str().unwrap_or("").ends_with(".app")) {
         let Some((folder, name)) = locate(account, row) else { continue };
         let Some((file, _)) = open_file(&folder, &name) else { continue };
-        let Some(bytes) = read_limited(file, CONTENT_BYTES) else { return Err("too_large") };
+        let bytes = delivery_bytes(file, &name, CONTENT_BYTES.min(LIVE_BYTES - total))?;
         total += bytes.len() as u64;
-        if total > LIVE_BYTES {
-            return Err("too_large");
-        }
         if let Some(relative) = row["relative"].as_str() {
             files.insert(relative.to_string(), bytes);
         }
@@ -540,7 +547,7 @@ pub fn copy_to_desktop(account: &Path, id: &str, desktop: &Path) -> Result<PathB
         }
     } else {
         let (file, info) = open_file(&folder, &name).ok_or("not_found")?;
-        let bytes = read_limited(file, COPY_BYTES).ok_or("too_large")?;
+        let bytes = delivery_bytes(file, &name, COPY_BYTES)?;
         create(&target, &free, &bytes, file_mode(&info))?;
     }
     Ok(desktop.join(free))

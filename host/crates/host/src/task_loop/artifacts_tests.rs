@@ -374,3 +374,22 @@ fn a_live_preview_serves_a_snapshot_of_the_pages_project_and_stops() {
     stop_live(false);
     assert!(live_get(&again, "/index.html").is_none(), "stopped");
 }
+
+#[test]
+fn an_existing_html_artifact_is_self_contained_in_preview_download_and_desktop_copy() {
+    let dir = scratch("three-artifact").canonicalize().unwrap();
+    let account = fixture(&dir);
+    let page = account.join("progetto-aaa/index.html");
+    let raw = b"<!doctype html><script src='https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js'></script>";
+    write(&page, raw);
+    let desktop = dir.join("Desktop");
+    std::fs::create_dir_all(&desktop).unwrap();
+    let id = by_name(&list(&account), "index.html")["id"].as_str().unwrap().to_owned();
+    let bytes = content(&account, &id).unwrap().0;
+    assert!(bytes.len() > 600_000);
+    assert_eq!(live_files(&account, &id).unwrap().1["index.html"], bytes);
+    let copy = copy_to_desktop(&account, &id, &desktop).unwrap();
+    assert_eq!(std::fs::read(copy).unwrap(), bytes);
+    assert_eq!(std::fs::read(page).unwrap(), raw);
+    let _ = std::fs::remove_dir_all(dir);
+}

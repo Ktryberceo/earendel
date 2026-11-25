@@ -236,3 +236,30 @@ fn a_thinking_budget_in_the_options_reaches_llama_server() {
     let bounded = chat_request(&json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "think": true, "options": {"num_predict": 900}}), &Map::new(), "m").unwrap();
     assert!(bounded.get("thinking_budget_tokens").is_none(), "no budget imposed on a caller's own bound");
 }
+
+#[test]
+fn a_direct_turn_can_disable_thinking_in_the_local_sampler() {
+    let mut body = json!({"messages":[{"role":"user","content":"hello"}],"think":false,"options":{"num_predict":1024}});
+    assert!(chat_request(&body, &Map::new(), "local").unwrap().get("thinking_budget_tokens").is_none());
+    body["thinking_budget_tokens"] = json!(0);
+    let direct = chat_request(&body, &Map::new(), "local").unwrap();
+    assert_eq!(direct["thinking_budget_tokens"], json!(0));
+    assert_eq!(direct["max_tokens"], json!(1024));
+    body["options"]["thinking_budget_tokens"] = json!(50);
+    assert_eq!(chat_request(&body, &Map::new(), "local").unwrap()["thinking_budget_tokens"], json!(50));
+}
+
+/// The reused prompt tokens reach the caller (llama-server's `timings.cache_n`), so a job's journal
+/// tells a prompt that was not reused from one whose reuse was not reported.
+#[test]
+fn the_done_frame_reports_the_reused_prompt_tokens() {
+    let mut s = Stream::new("m", Mode::Chat);
+    s.push(&json!({"choices": [{"index": 0, "delta": {"content": "Ok"}, "finish_reason": "stop"}],
+                   "timings": {"cache_n": 7500, "prompt_n": 154, "prompt_ms": 900.0, "predicted_n": 3, "predicted_ms": 90.0}}));
+    let done = s.finish();
+    assert_eq!(done["prompt_cached_count"].as_i64(), Some(7500), "{done}");
+    assert_eq!(done["prompt_eval_count"].as_i64(), Some(154));
+    let mut unknown = Stream::new("m", Mode::Chat);
+    unknown.push(&json!({"choices": [{"index": 0, "delta": {"content": "Ok"}, "finish_reason": "stop"}]}));
+    assert!(unknown.finish().get("prompt_cached_count").is_none(), "not reported is not zero");
+}

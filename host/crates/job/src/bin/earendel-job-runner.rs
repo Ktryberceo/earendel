@@ -2,6 +2,7 @@
 //! (bench/run.py's `run_job` with the job in Rust; see `earendel_job::job_runner`).
 //!
 //!     earendel-job-runner < spec.json
+//!     earendel-job-runner --export-html < authored.html > standalone.html
 //!
 //! The spec is one JSON object: `request`, `task` (task.json's `language`, `graphical`, `desktop`),
 //! `model`, `loop` (`tool` | `plan`), `project`, `python`, `scripts_dir`, optional `ollama_url`
@@ -10,9 +11,25 @@
 //! `harness_error` or `exception`. Exit 0 when a final line was written, 2 on a bad spec.
 
 use earendel_job::job_runner::{run, Out, Spec};
-use std::io::Read;
+use std::io::{Read, Write};
+
+/// The same packaging used for verified archives and artifact downloads, without starting a job.
+fn export_html() -> Result<(), String> {
+    let limit = earendel_sandbox::MAX_ARCHIVE_BYTES;
+    let mut source = Vec::new();
+    std::io::stdin().take(limit as u64 + 1).read_to_end(&mut source).map_err(|e| e.to_string())?;
+    let page = earendel_sandbox::offline_html::package("document.html", source, limit).map_err(|e| e.code().to_owned())?;
+    std::io::stdout().lock().write_all(&page).map_err(|e| e.to_string())
+}
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--export-html")) {
+        if let Err(error) = export_html() {
+            eprintln!("earendel-job-runner: HTML export failed: {error}");
+            std::process::exit(2);
+        }
+        return;
+    }
     let mut text = String::new();
     if let Err(error) = std::io::stdin().read_to_string(&mut text) {
         eprintln!("earendel-job-runner: cannot read the spec: {error}");

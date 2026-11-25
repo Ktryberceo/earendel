@@ -250,6 +250,11 @@ function loadTable(source, encoding = 'utf-8') {
   let text = String(source);
   if (!text.includes('\n') && isFile(text)) {
     text = new TextDecoder(encoding, {fatal: true}).decode(fs.readFileSync(text)); // drops a BOM
+  } else if (text.trim() && !text.includes('\n') && !/[;,\t|]/.test(text)) {
+    // One line with no delimiter is a path, not data: say the file is missing.
+    const error = new Error(`file non trovato: ${text}`);
+    error.code = 'ENOENT';
+    throw error;
   }
   const sample = Array.from(text.slice(0, 16384)).slice(0, 8192).join('');
   const dialect = sniff(sample, ';,\t|') || EXCEL;

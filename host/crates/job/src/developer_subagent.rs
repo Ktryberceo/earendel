@@ -360,7 +360,7 @@ impl<'a> Subagent<'a> {
     async fn run_part_check(&self, part: &crate::developer_builder::Part) -> JR<Value> {
         let (name, arguments) = part.call();
         self.agent.step(name, &arguments, self.job.journal().map(|j| j.last_seq() + 1));
-        let (result, _) = self.job.call_tool(self.h, name, &arguments, self.parent_turn).await?;
+        let (result, _) = self.job.call_tool_for_helper(self.h, name, &arguments, self.parent_turn).await?;
         Ok(result.unwrap_or(Value::Null))
     }
 
@@ -527,7 +527,7 @@ impl<'a> Subagent<'a> {
         }
         // Every subagent records its own steps: several may work at once (agent_board.rs).
         self.agent.step(&name, &arguments, self.job.journal().map(|j| j.last_seq() + 1));
-        let (result, _) = self.job.call_tool(self.h, &name, &arguments, self.parent_turn).await?;
+        let (result, _) = self.job.call_tool_for_helper(self.h, &name, &arguments, self.parent_turn).await?;
         self.job.live(self.h, "step", &format!("  aiuto · {name}"));
         Ok(result.unwrap_or(Value::Null))
     }

@@ -450,6 +450,45 @@ fn a_file_is_restored_only_with_the_slot_count_it_was_saved_with_and_dropped_whe
     assert_eq!(calls.lock().unwrap().iter().filter(|c| c.contains("heavy-old")).count(), 1);
 }
 
+/// Night of 23-24 Nov 2026: Heavy's router id (`qwen3.6-35b-coding`) stayed the same while its file
+/// changed (Qwen3.6 Q4 → Inkling 2 Mini IQ4_NL at 64K → Inkling 2 Mini Q8_0 at 256K), and engine.log
+/// ended with «restore qwen3.6-35b-coding-4780f927….bin into slot 0 (1 of 2 messages shared): HTTP 400:
+/// … Unable to restore slot: No available space in KV cache or invalid slot save file». A file is
+/// restored only into a load of the same model file, context and KV type; a file of another load, or
+/// of an engine that did not record it, is never sent to llama-server, and stays for its own load.
+#[test]
+fn a_file_is_restored_only_into_the_load_of_the_model_that_saved_it() {
+    let dir = scratch("slot-load");
+    let (port, calls) = fake_slots_failing(dir.clone(), 9_000, vec![]);
+    let cache = SlotCache::new(dir.clone(), 1 << 30, 4096);
+    let doc = "Arc.\n<context>registro</context>";
+    let long = chat(doc, &["Chi amministra?"]);
+    cache.set_load("heavy", "qwen-q4.gguf ctx 262144 kv q8_0");
+    let lease = cache.acquire_request(port, "heavy", &long).unwrap();
+    cache.release_with(port, "heavy", &lease, earendel_engine::slots::Usage { prompt: 9_000, cached: Some(0) });
+    cache.save_all(port, "heavy");
+    let name = SlotCache::file_name("heavy", &prefix_key("heavy", &long).unwrap());
+    // An older engine's file of the same start, with no load recorded.
+    std::fs::write(dir.join("heavy-legacy.bin"), [0u8; 3]).unwrap();
+    let marks = earendel_engine::slots::marks("heavy", &chat(doc, &["altro", "x", "y"]));
+    std::fs::write(dir.join("heavy-legacy.marks"), json!({"model": "heavy", "marks": marks, "topic": "x", "tokens": 9_500, "slots": 1}).to_string()).unwrap();
+    // Another file under the same router id: nothing is restored, nothing is removed.
+    cache.forget("heavy");
+    cache.set_load("heavy", "inkling-q8.gguf ctx 262144 kv q8_0");
+    for q in [long.clone(), chat(doc, &["Quanto costa il tetto?"])] {
+        let l = cache.acquire_request(port, "heavy", &q).unwrap();
+        assert!(l.note.as_deref().is_none_or(|n| !n.contains("restore")), "{:?}", l.note);
+        cache.abandon("heavy", &l);
+    }
+    assert!(!calls.lock().unwrap().iter().any(|c| c.starts_with("restore")), "{:?}", calls.lock().unwrap());
+    assert!(dir.join(&name).is_file(), "kept for its own model");
+    // Its own model again: restored.
+    cache.forget("heavy");
+    cache.set_load("heavy", "qwen-q4.gguf ctx 262144 kv q8_0");
+    let back = cache.acquire_request(port, "heavy", &long).unwrap();
+    assert!(back.note.as_deref().is_some_and(|n| n.starts_with(&format!("restore {name} into slot 0: {{"))), "{:?}", back.note);
+}
+
 /// final27 (2026-11-02): twenty Heavy anchors (5.6 GB) filled the 6 GiB budget, so a 28,920-token
 /// chat on an attached document saved at 21:54 was removed by the next saves, and its follow-up
 /// read all 29,035 tokens again (45 s). Anchors keep at most half of the budget, and beyond that
@@ -473,4 +512,108 @@ fn many_old_anchors_do_not_push_out_a_recent_chat() {
     assert!(!dir.join("heavy-stale.bin").exists(), "older than any anchor at half its age");
     assert!(!dir.join("heavy-anchor-5.bin").exists(), "anchors over half the budget, oldest first");
     assert!((0..5).all(|i| dir.join(format!("heavy-anchor-{i}.bin")).exists()));
+}
+
+/// A router for one test: `/slots/0` saves and restores like [`fake_slots`], `/apply-template`
+/// renders the messages with the thinking switch either before the first message (`early`: Inkling 2
+/// writes its effort level there, Qwen3.8 drops a system line) or only at the end (Qwen3.6).
+fn fake_template_router(dir: std::path::PathBuf, tokens: i64, early: bool) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
+    let log = calls.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
+            let mut length = 0;
+            loop {
+                let mut h = String::new();
+                reader.read_line(&mut h).unwrap();
+                if h.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let reply = if path.starts_with("/apply-template") {
+                log.lock().unwrap().push("apply-template".to_string());
+                let think = body["chat_template_kwargs"]["enable_thinking"] != json!(false);
+                let text: String = body["messages"].as_array().unwrap().iter().map(|m| format!("<{}>{}", m["role"].as_str().unwrap(), m["content"].as_str().unwrap())).collect();
+                let switch = if think { "[think]" } else { "[no-think]" };
+                let prompt = if early { format!("{switch}{text}<assistant>") } else { format!("{text}<assistant>{switch}") };
+                json!({"prompt": prompt})
+            } else {
+                let file = body["filename"].as_str().unwrap().to_string();
+                if path.contains("action=save") {
+                    log.lock().unwrap().push(format!("save {file}"));
+                    std::fs::write(dir.join(&file), [0u8; 10]).unwrap();
+                    json!({"n_saved": tokens, "n_written": 10})
+                } else {
+                    log.lock().unwrap().push(format!("restore {file}"));
+                    json!({"n_restored": tokens, "n_read": 10})
+                }
+            };
+            let b = reply.to_string();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap();
+        }
+    });
+    (port, calls)
+}
+
+fn with_thinking(mut request: serde_json::Value, on: bool) -> serde_json::Value {
+    let mut kwargs = json!({"preserve_thinking": true, "enable_thinking": on});
+    if !on {
+        kwargs["reasoning_effort"] = json!("none");
+    }
+    request["chat_template_kwargs"] = kwargs;
+    request
+}
+
+/// Defect 5 (lavori-veloci 2026-11-24): a job turned reasoning off for one turn and on again, and
+/// with Inkling 2 Mini and Qwen3.8 27B, whose templates render the switch before the first message,
+/// each switch read the whole prompt again (7,567 and 10,469 tokens, none reused). Where the
+/// template renders it early, the switch is part of the chat's identity: the turn without reasoning
+/// takes the slot as another chat, the chat with reasoning is saved first and restored when it comes
+/// back, so only its new tail is read. Where the switch is rendered at the end (Qwen3.6), nothing
+/// changes: one chat, no save, no restore.
+#[test]
+fn a_thinking_switch_the_template_renders_early_keeps_the_reasoning_chat_on_disk() {
+    use earendel_engine::slots::Usage;
+    let long = "riga del lavoro\n".repeat(2_000);
+    let turn = |n: usize| {
+        let mut turns: Vec<String> = (0..n).map(|i| format!("passo {i}")).collect();
+        turns[0] = format!("{long} passo 0");
+        chat("Sei Arc, il costruttore.", &turns.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let thinking_on = with_thinking(turn(1), true);
+    for early in [true, false] {
+        let dir = scratch(if early { "slot-switch-early" } else { "slot-switch-late" });
+        let (port, calls) = fake_template_router(dir.clone(), 8_000, early);
+        let cache = SlotCache::new(dir.clone(), 1 << 30, 4096);
+        let first = cache.acquire_request(port, "heavy", &thinking_on).unwrap();
+        cache.release_with(port, "heavy", &first, Usage { prompt: 8_000, cached: Some(0) });
+        let off = cache.acquire_request(port, "heavy", &with_thinking(turn(2), false)).unwrap();
+        cache.release_with(port, "heavy", &off, Usage { prompt: 8_200, cached: Some(0) });
+        let back = cache.acquire_request(port, "heavy", &with_thinking(turn(3), true)).unwrap();
+        let reasoning_file = SlotCache::file_name("heavy", &first.key);
+        let io: Vec<String> = calls.lock().unwrap().iter().filter(|c| *c != "apply-template").cloned().collect();
+        if early {
+            assert_ne!(off.key, first.key, "the switch is another chat for this template");
+            assert_eq!(back.key, first.key);
+            assert_eq!(io.first(), Some(&format!("save {reasoning_file}")), "{io:?}");
+            assert_eq!(io.last(), Some(&format!("restore {reasoning_file}")), "{io:?} {:?}", back.note);
+        } else {
+            assert_eq!(off.key, first.key, "a switch at the end changes nothing");
+            assert!(io.is_empty(), "{io:?}");
+        }
+        assert!(calls.lock().unwrap().iter().filter(|c| *c == "apply-template").count() <= 2, "probed once per model");
+    }
 }

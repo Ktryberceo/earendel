@@ -299,7 +299,10 @@ impl Job {
 
     /// `DeveloperJob.__init__` (and `ToolLoopJob.__init__` for a tool loop). `limit_s` arrives
     /// as the contract's value; `round_limit` as MAX_ROUNDS at construction.
-    pub fn new(kind: Kind, attrs: ClassAttrs, cfg: JobsConfig, contract: Value, model: Value, prepared_support: Value) -> Job {
+    pub fn new(kind: Kind, attrs: ClassAttrs, cfg: JobsConfig, mut contract: Value, model: Value, prepared_support: Value) -> Job {
+        if let Some(format) = contract["request"].as_str().and_then(crate::static_delivery::format) {
+            contract["static_format"] = json!(format);
+        }
         let started = monotonic();
         let state = State {
             contract,
@@ -1021,6 +1024,10 @@ impl Job {
         let steps: Vec<&str> = ["build", "test"].into_iter().filter(|step| recipe.as_ref().is_some_and(|r| r["commands"].get(*step).is_some())).collect();
         if !steps.is_empty() {
             checks.extend(steps.into_iter().map(|step| json!({"profile": RECIPE_PROFILE, "path": step})));
+        } else if let Some(format) = contract["static_format"].as_str().filter(|_| recipe.is_none()) {
+            let paths = crate::developer_checker::source_paths(h.workspace);
+            let profile = if format == "html" { "check_web" } else { "check_static_file" };
+            checks.push(json!({"profile": profile, "path": crate::static_delivery::entry(format, &paths, contract["request"].as_str().unwrap_or(""))}));
         } else if runtime.as_str() == Some("rust") {
             let files = h.workspace.list_files()?;
             let paths: Vec<Value> = py::items(&files)
@@ -1030,7 +1037,8 @@ impl Job {
                 .map(|x| if py::is_dict(&x) { get(&x, "path").clone() } else { x })
                 .collect();
             let has = |p: &str| paths.iter().any(|x| x.as_str() == Some(p));
-            if has("main.rs") || !has("Cargo.toml") {
+            // A Cargo.toml decides: cargo builds it (with a root main.rs as its binary).
+            if !has("Cargo.toml") {
                 checks.push(json!({"profile": "rust_build", "path": "main.rs"}));
                 checks.push(json!({"profile": "rust_test", "path": "main.rs"}));
             } else {
@@ -1070,6 +1078,25 @@ impl Job {
     pub async fn check(&self, h: &Host<'_>, check: &Value, remaining: f64) -> JR<Value> {
         if let Some(f) = h.overrides.get("check") {
             return f.call(vec![check.clone(), py::float(remaining)], Map::new(), Scope::default()).await;
+        }
+        if matches!(check["profile"].as_str(), Some("check_web" | "check_static_file")) && check["path"].is_null() {
+            return Ok(json!({"ok":false,"reason":"ambiguous_static_file"}));
+        }
+        match get(check, "profile").as_str() {
+            Some("check_web") => {
+                let result = h.workspace.check_web(check["path"].clone(), json!([]), h.cancel.as_value()).await?;
+                let request = self.contract_get("request");
+                let mut result = crate::static_delivery::internet_as_requested(request.as_str().unwrap_or(""), result);
+                // The browser saw no frame (the display slept): not the page's fault, so the model is
+                // not sent to fix it; the acceptance check reports it not run, never verified.
+                if result["reason"] == "no_frames" {
+                    result["ok"] = json!(true);
+                    result["unobserved"] = json!(true);
+                }
+                return Ok(result);
+            }
+            Some("check_static_file") => return crate::static_delivery::check_text(h.workspace, check["path"].as_str().unwrap_or("")),
+            _ => {}
         }
         if get(check, "profile").as_str() == Some(RECIPE_PROFILE) {
             // Real builds of imported projects take longer than a single-file check.
@@ -1168,6 +1195,6 @@ pub fn edit_path_field(field: &str) -> bool {
 }
 
 /// The engine refused with 503: the model is loading or waits for memory, and loads by itself.
-fn waits_for_model(error: &JobError) -> bool {
+pub(crate) fn waits_for_model(error: &JobError) -> bool {
     error.is("ValueError") && error.message() == "local_model_failed" && get(&error.metrics(), "upstream_status") == &json!(503)
 }

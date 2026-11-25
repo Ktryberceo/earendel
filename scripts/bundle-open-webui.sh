@@ -45,11 +45,12 @@ cp scripts/open_webui_serve.py "${dest}/serve.py"
 # Read by serve.py (Open WebUI's CSV loader) and by the chat's search_document tool.
 cp scripts/earendel_tabular.py "${site}/earendel_tabular.py"
 cp scripts/earendel_media.py "${site}/earendel_media.py"
+cp scripts/earendel_project_reply.py "${site}/earendel_project_reply.py"
 # A console script carries the build machine's interpreter path; the host never runs them.
 rm -rf "${site}/bin"
 # Bytecode for the bundled 3.12, never checked against sources (the app is sealed, the child runs -B).
 "$python" -I -B -m compileall -q -j 0 --invalidation-mode unchecked-hash "$site" >/dev/null || true
-"$python" -I -B -m compileall -q --invalidation-mode unchecked-hash "${site}/open_webui" "${dest}/serve.py" >/dev/null
+"$python" -I -B -m compileall -q --invalidation-mode unchecked-hash "${site}/open_webui" "${site}/earendel_project_reply.py" "${dest}/serve.py" >/dev/null
 "$python" -I -B - "$site" "$dest" "$requirements" <<'PY'
 import hashlib, os, sys
 from importlib.metadata import distributions

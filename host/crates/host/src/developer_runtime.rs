@@ -796,6 +796,35 @@ pub fn with_target_notes(text: &str, notes: &[String]) -> String {
     }
 }
 
+/// Directions for the artifact checked at finish and included in the published archive.
+fn checked_file_directions(rows: &[Value], files: &Value, project_folder: bool) -> Option<String> {
+    // Only the mandatory finish check chooses the deliverable. An actor may also inspect
+    // an HTML file in a CLI project, and imported projects finish with their own recipe.
+    let check = rows.iter().rev().find(|row| row["phase"] == "check" && row["origin"] == "finish")?;
+    let name = check["path"].as_str()?;
+    if check["ok"] != true || !files.as_array()?.iter().any(|file| file == name) {
+        return None;
+    }
+    let path = std::path::Path::new(name);
+    if name.chars().any(char::is_control) || !path.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        return None;
+    }
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    let ticks = "`".repeat(1 + name.split(|c| c != '`').map(str::len).max().unwrap_or(0));
+    let name = format!("{ticks} {name} {ticks}");
+    let open = match (check["profile"].as_str()?, ext.as_str()) {
+        ("check_web", "html" | "htm") => trf!("Apri il file {} nel browser.", name),
+        ("check_static_file", "csv") => trf!("Apri il file {} con un foglio di calcolo.", name),
+        ("check_static_file", "json" | "txt" | "md" | "markdown") => trf!("Apri il file {} con un editor di testo.", name),
+        _ => return None,
+    };
+    Some(if project_folder {
+        format!("{open}{}", tr("\n\nSe vuoi una copia, usa Scarica."))
+    } else {
+        trf!("Usa Scarica ed estrai il progetto. {}", open)
+    })
+}
+
 /// How the brief tells the person to run each runtime's program (`brief_environment_*.txt`).
 pub fn entry_command(runtime: &str) -> Option<&'static str> {
     match runtime {
@@ -923,10 +952,8 @@ pub fn run_only_failure_text(reason: &str) -> String {
 
 /// `incomplete_text(text)`.
 pub fn incomplete_text(text: &str) -> String {
-    text.replace(tr("nessun artefatto pubblicato."), tr("nessun eseguibile verificato."))
-        + tr(" Allego un archivio incompleto contenente solo i sorgenti conservati e il rapporto host. \
-           I byte del file sono verificati; questo non certifica build, test o comportamento. \
-           Usa Scarica per salvarlo e continuare il lavoro.")
+    // Facts only (coordinator, 2026-11-25): the project as it is, the full package, no «incompleto».
+    format!("{text}{}", tr("\n\nIl progetto è conservato così com’è: usa Scarica per salvarlo, oppure scrivimi qui cosa cambiare e continuo dallo stesso progetto."))
 }
 
 /// The terminal text of a failed job (`run_owned`'s `if not result.get('ok')` branch).
@@ -938,69 +965,30 @@ pub fn failure_with_helpers(reason: &str, result: &Value, history: &[Value], req
 }
 
 pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String> {
-    let review_status = py::dget(result, "review_status")?;
-    let pending = review_status == json!("pending") || review_status == json!("incomplete");
-    let mut text = match reason {
-        "local_model_timeout" => tr("La generazione locale non è terminata entro il tempo disponibile. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato."),
-        "developer_deadline" => tr("Il lavoro sul progetto ha raggiunto il limite di tempo totale. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato."),
-        "project_context_too_large" => tr("Il contesto del progetto è troppo grande per continuare questa richiesta. Il progetto e gli eventuali sorgenti sono conservati; nessun eseguibile verificato."),
-        _ => tr("Il progetto non ha superato build e test. I sorgenti e gli errori sono conservati; nessun eseguibile verificato."),
-    }
-    .to_string();
-    let phase = |row: &Value, value: &str| -> R<bool> { Ok(py::dget(row, "phase")? == json!(value)) };
-    let any_check = || -> R<bool> {
-        for row in history {
-            if phase(row, "check")? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    // Facts only (founder decision 2026-11-25): why the job stopped and what ran, never a verdict.
+    py::dget(result, "review_status")?; // a result that is not a dict still raises, as before
+    let checks: Vec<&Value> = history.iter().filter(|r| r.get("phase") == Some(&json!("check"))).collect();
+    let no_source = history.iter().any(|r| r.get("phase") == Some(&json!("source")) && r.get("reason") == Some(&json!("source_creation_required")));
+    let why = match reason {
+        "local_model_timeout" => tr("la generazione locale non è finita nel tempo disponibile").to_string(),
+        "developer_deadline" => tr("è finito il tempo totale del lavoro").to_string(),
+        "project_context_too_large" => tr("il progetto è troppo grande da leggere in una volta").to_string(),
+        "correction_limit" if checks.is_empty() && no_source => tr("non è stato scritto nessun sorgente, quindi build e test non sono partiti").to_string(),
+        "correction_limit" => tr("sono finiti i tentativi a disposizione").to_string(),
+        other => trf!("si è fermato per un errore ({})", other),
     };
-    if ["local_model_timeout", "developer_deadline", "project_context_too_large"].contains(&reason) {
-        // A prior reviewer concern must not hide the actual terminal runtime failure that
-        // stopped the next correction step.
-        if pending {
-            text.push_str(tr(" La review statica del comportamento non è stata completata."));
-        }
-    } else if reason == "correction_limit" && !any_check()? && {
-        let mut found = false;
-        for row in history {
-            if phase(row, "source")? && py::dget(row, "reason")? == json!("source_creation_required") {
-                found = true;
-                break;
-            }
-        }
-        found
-    } {
-        text = tr("Non è stato creato un sorgente applicativo utilizzabile. Build e test non sono stati avviati. \
-                Il progetto e i dettagli dei tentativi sono conservati; nessun artefatto pubblicato.")
-            .into();
-    } else if reason == "review_no_progress" {
-        text = tr("La review statica del modello ha segnalato un possibile difetto; \
-                il tentativo di correzione non ha aggiunto modifiche o nuove verifiche. \
-                I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.")
-            .into();
-    } else if pending || reason.starts_with("review_") {
-        text = tr("La review statica del comportamento non è stata completata o non corrisponde più ai sorgenti. \
-                I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.")
-            .into();
-    } else if review_status == json!("concern") {
-        text = tr("La review statica del modello ha segnalato un possibile difetto non risolto. \
-                I sorgenti e i risultati reali di build e test sono conservati; nessun artefatto pubblicato.")
-            .into();
-    } else if reason == "correction_limit" && any_check()? && {
-        let mut all = true;
-        for row in history {
-            if phase(row, "check")? && !py::truthy(&py::dget(row, "ok")?) {
-                all = false;
-                break;
-            }
-        }
-        all
-    } {
-        text = tr("Il progetto ha raggiunto il limite dei tentativi di correzione senza completare la verifica finale. \
-                I sorgenti e i risultati reali di build e test sono conservati; nessun eseguibile verificato.")
-            .into();
+    let mut text = trf!("Il lavoro si è fermato prima della consegna: {}.", why);
+    // The last run of each check, as the delivery lists them.
+    let mut last: Vec<Value> = Vec::new();
+    for row in &checks {
+        let what = format!("{} {}", py::str_of(&row["profile"]), py::str_of(&row["path"])).trim().to_string();
+        let entry = earendel_job::tool_loop::ran_entry(&what, row, "host");
+        last.retain(|e| e["what"] != entry["what"]);
+        last.push(entry);
+    }
+    if !last.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(&earendel_job::developer_checker::facts_lines(&last).join("\n"));
     }
     Ok(text)
 }
@@ -1647,7 +1635,8 @@ impl<'e> Rt<'e> {
             }
             cancelled()?;
             let mut named = jp::plain_dict(&snapshot).cloned().unwrap_or_default();
-            named.insert("name".into(), s("sorgenti-incompleti.zip"));
+            // The full package under the delivery's own name (coordinator, 2026-11-25: no «incompleti»).
+            named.insert("name".into(), s("progetto.zip"));
             let card = self.upload(lp, turn, &Value::Object(named))?;
             remaining()?;
             cancelled()?;

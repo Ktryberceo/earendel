@@ -162,6 +162,12 @@ fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Val
     kwargs.insert("preserve_thinking".into(), json!(true));
     // Templates that read the effort instead (Inkling 2: `reasoning_effort`, default 0.9, "none"
     // off) get it as a template variable too; Qwen's ignore it.
+    // Known cost (lavori-veloci 2026-11-24): Inkling 2 writes the effort before the first user
+    // message and Qwen3.8 drops its reasoning line from the first system message when
+    // `enable_thinking` is false, so switching reasoning within a conversation re-reads the prompt.
+    // Stopping reasoning in the sampler instead was measured unreliable on llama.cpp b12649 for
+    // Inkling 2 Mini Q8_0 (budgets 0, 8 and 16 ran to the output cap with no answer; 1 and 64 did
+    // not): the template switch stays, the only one that turns reasoning off for every family.
     match &body["think"] {
         Value::Bool(b) => {
             kwargs.insert("enable_thinking".into(), json!(b));
@@ -256,6 +262,13 @@ pub fn chat_request(body: &Value, defaults: &Map<String, Value>, router_model: &
     let messages = body["messages"].as_array().ok_or("messages must be a list")?;
     let mut out = Map::new();
     common(&mut out, body, defaults, router_model)?;
+    // Optional per-chat budget from the developer job. Existing explicit sampling
+    // options take precedence over this portable envelope field.
+    if let Some(tokens) = body["thinking_budget_tokens"].as_u64() {
+        if body["options"].get("thinking_budget_tokens").is_none() {
+            out.insert("thinking_budget_tokens".into(), json!(tokens));
+        }
+    }
     let mut pending = vec![];
     let converted = messages.iter().enumerate().map(|(i, m)| message(m, i, &mut pending)).collect::<Result<Vec<_>, _>>()?;
     out.insert("messages".into(), Value::Array(converted));
@@ -325,6 +338,8 @@ pub struct Stream {
     calls: Vec<Call>,
     finish: Option<String>,
     prompt_n: Option<i64>,
+    /// Prompt tokens llama-server reused from the slot's cache (`timings.cache_n`).
+    cached_n: Option<i64>,
     predicted_n: Option<i64>,
     prompt_ms: Option<f64>,
     predicted_ms: Option<f64>,
@@ -342,6 +357,7 @@ impl Stream {
             calls: vec![],
             finish: None,
             prompt_n: None,
+            cached_n: None,
             predicted_n: None,
             prompt_ms: None,
             predicted_ms: None,
@@ -381,6 +397,7 @@ impl Stream {
         let t = &v["timings"];
         if t.is_object() {
             self.prompt_n = t["prompt_n"].as_i64().or(self.prompt_n);
+            self.cached_n = t["cache_n"].as_i64().or(self.cached_n);
             self.predicted_n = t["predicted_n"].as_i64().or(self.predicted_n);
             self.prompt_ms = t["prompt_ms"].as_f64().or(self.prompt_ms);
             self.predicted_ms = t["predicted_ms"].as_f64().or(self.predicted_ms);
@@ -475,6 +492,9 @@ impl Stream {
         f["total_duration"] = json!(self.started.elapsed().as_nanos() as i64);
         f["load_duration"] = json!(0);
         f["prompt_eval_count"] = json!(self.prompt_n.unwrap_or(0));
+        if let Some(cached) = self.cached_n {
+            f["prompt_cached_count"] = json!(cached);
+        }
         f["prompt_eval_duration"] = json!(ns(self.prompt_ms));
         f["eval_count"] = json!(self.predicted_n.unwrap_or(0));
         f["eval_duration"] = json!(ns(self.predicted_ms));

@@ -14,3 +14,6 @@ libc.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 pycompat = { path = "../pycompat" }
+# Lossless HTML tokenization: only actual classic script elements are eligible for packaging.
+lol_html = "=3.0.3"
+base64 = "=0.22.1"

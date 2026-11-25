@@ -3,6 +3,78 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-25 (notte) — Librerie offline per i lavori (Claude, ai/offline-packages)
+- `scripts/offline-packages.sh` prepara in Application Support un mirror di 828 crate, le wheel per Python 3.12 e 3.15 e una cache npm. Tutto è fissato con checksum e le licenze sono controllate (0 problemi; LGPL/MPL/CC-BY rivisti e annotati).
+- Provato senza rete (sandbox-exec), da copie nuove senza lock. Bevy apre la finestra: 348 s a freddo con tutte le feature, 135 s con «2d», 10 s con un target clonato. eframe 103 s, macroquad 7 s, minifb 4 s, pixels 32 s. Tutte le finestre risultano a schermo.
+- Python: pygame apre la finestra su 3.12 e su 3.15 (pygame-ce); numpy, pandas, matplotlib, flask, requests e pytest sono usati davvero. npm: express+vitest+jest offline in 3 s.
+- Errori trovati e corretti: PIP_FIND_LINKS si spezza sullo spazio di «Application Support» (serve un URL file://), npm ci da solo non basta offline, rand 0.10 ed eframe 0.37 hanno API nuove.
+- Skill `offline-packages` con le righe esatte da scrivere. Prossimo: il sandbox (lavori-veloci) apre cargo con dipendenze dal mirror, pip e npm; poi una prova nell'app.
+
+## 2026-11-25 — Niente verdetto: solo i fatti di cosa è stato eseguito (Claude)
+- Decisione di Giuseppe: l'host non giudica più se il lavoro è giusto. Spenti contratto iniziale, esempi di accettazione, checker, revisione ed etichette «verificato / con riserve».
+- `finish` esegue solo build, sintassi, test del progetto e pagina; al massimo una correzione per un errore vero; poi consegna subito. La chat elenca cosa è stato eseguito (comando, codice d'uscita, estratto) o dice «Non l'ho eseguito».
+- Un'iterazione sullo stesso progetto modifica i file esistenti con apply_edit invece di riscriverli.
+- Prima, sullo stesso ramo: dati del programma fuori da build/, check_web passo per passo, visione non riattesa (cbaecad6, 6ea2a94e).
+- Test Rust di job, host, core e i18n verdi; controlli Swift verdi. Build 21 in attesa di spazio su disco.
+- Build 21 (f6920b7a) sul disco esterno per il collaudo. Poi 69bca320: i controlli che indovinano diventano note, il lavoro fermato consegna progetto.zip con i soli fatti; cargo sicuro offline per pacchetti senza dipendenze né build.rs (provato con cargo vero).
+- Build 22 (19ad1510). Poi: il brief non inventa nomi quando il progetto ha già file e ne cita le firme; un file già presente non si riscrive intero (6619dcd8); cancellato il giudice, circa 5.000 righe (73a0bd7d). Resta developer_review_v2 per il motore precedente.
+- Build 23 (540446f9): smistamento per regola (le richieste di fare qualcosa vanno al progetto, una correzione riapre il progetto), pagina HTML offline quando non si nomina una tecnologia, cargo con le librerie del mirror offline, cargo in run_command, src/main.rs; uniti motore-difetti, miglioramento e ambiente-offline.
+- Build finale (261bcf02, dist-lavori-veloci-final): lo Stop arriva all'host e ferma anche il turno in corso, check_web capisce i passi scritti dai modelli e dice quali numeri cambiano da soli, Cargo.toml decide la build, gli errori prima degli avvisi.
+- final2 (33a62f20): ARC.md ricorda il file che la persona apre e la correzione resta lì; una seconda versione in un'altra tecnologia è rifiutata una volta; un file lungo non si riscrive intero senza un motivo; l'app carica l'interfaccia di ogni build; Heavy non si ricarica a ogni lavoro. check.sh verde.
+- Fuori: Python e Node dal mirror (nel sandbox `venv` si ferma a ensurepip), install_package, lo Stop non provato dal vivo, un lavoro in corso che blocca le altre chat.
+
+## 2026-11-24 (sera) — lavori-veloci: regola di fine lavoro e collaudo nell'app (Claude)
+- Il browser dell'host non eseguiva frame di animazione: ogni pagina 3D passava. Ora i frame girano anche a schermo bloccato; tasti tenuti, trascinamento e verso dei valori sono confrontati.
+- Regola di fine lavoro: si rifà solo per un difetto osservato, una volta, con una modifica; altrimenti «non verificato» con il motivo. Trottola: 10,5 min di lavoro diventati 57 per un «topo» inventato dal contratto.
+- Dal collaudo (build 6–14): comando segnaposto `<file>.py`, file dati preso per output, revisione senza citazioni, server HTTP mai avviato. Tutti corretti con test, anche nel sandbox vero.
+- Uniti i fix del motore: memoria davvero libera, niente ricarica di Heavy a ogni lavoro, Light mai caricato in «one», ragionamento sul codice.
+- Build finale 18 (a34ada70): test node che non restano appesi a un server aperto; «1» non è nominato da «16 carte». Difetto 5 (cache) affrontato dal motore con una cache per variante del template. Prossimo: check.sh alle 00:40, poi decisione su main.
+
+## 2026-11-24 — Trottole esportate offline e replica delle eclissi
+- Il binario del ramo `ai/lavori-veloci` ha esportato le prime pagine di Inkling 2 Mini Q8_0 e Qwen3.6 35B-A3B Q8_0 mantenendo identico il JavaScript delle scene.
+- In Chromium offline entrambe si avviano e si fermano al clic e rispondono al trascinamento. Zero richieste esterne e zero errori. La riscrittura terminale di Qwen conserva l’errore `mat4RotateZ`.
+- Replica eclissi a 32K: Inkling 74,97 s / 1.711 token, Qwen con MTP 15,68 s / 1.054. A seed fisso entrambi riproducono il proprio SVG byte per byte. [Ricevute e prossima verifica](prompts/consegna-claude-pagine-statiche-2026-11-24.md).
+
+## 2026-11-24 — Primo HTML di un progetto vuoto
+- Inkling 2 Mini Q8_0 a 32K ha scritto una pagina di 24.484 byte dopo 1.767,1 s sul candidato 6251e771. La pagina risponde a clic, trascinamento e replay. Prova interrotta prima dello ZIP.
+- Sul ramo `ai/lavori-veloci`, 90322ae5 evita il brief preliminare per una singola pagina nuova senza input. 1ee87019 chiede direttamente il documento, lo scrive con i controlli ordinari e avvia la verifica del browser.
+- Le due regressioni sono state riprodotte prima della correzione. 85/85 test del modulo di lavoro superati. Rapporto e percorsi nel [passaggio di consegne](prompts/consegna-claude-pagine-statiche-2026-11-24.md).
+
+## 2026-11-24 — Consegna delle pagine statiche e revisione nel lavoro nativo
+- Ramo separato `ai/lavori-veloci`. Il controllo apre il file richiesto e il verificatore esercita i suoi controlli nello stesso WebKit dell’app.
+- Baseline con Qwen3.6 35B coding Q4: 377,1 s di lavoro, 239,5 s di revisione e zero verifiche comportamentali eseguite.
+- Due pagine create dal primo candidato superano 7/7 interazioni nel browser indipendente, ma il limite della revisione interrompe entrambe le consegne.
+- Dopo la revisione a chiamata singola, la richiesta inedita arriva in chat con riserva in 166,9 s. Nel replay il file corretto resta fuori dalla chat per una riga assistant mancante nella cronologia.
+- Sul candidato 8d05e182 Scarica funziona per entrambi i progetti. I file salvati dalla chat superano 7/7 prove offline; sosta 145,7 s e banco 123,3 s. La chat conserva una riserva. Corretta in seguito la frase per aprire la pagina.
+
+- Qwen3.5 9B Q4 ha prodotto tre programmi corretti in due casi CLI ma zero ZIP. La turbina con Qwen3.6 35B coding Q4 resta senza consegna dopo 23 tentativi di chiusura; il file locale risponde ai controlli, ma la figura è irriconoscibile.
+- Riprodotto il controllo desktop Rust imposto alla pagina HTML e corretto il contratto in 4b21910c (88/88 test core). Restano il replay in chat e la consegna dei CLI dopo un giudizio inconcludente.
+
+## 2026-11-24 — motore-difetti 2: in «one» Qwen3.6 rispondeva al posto del 27B chiesto (Claude)
+- Ramo `ai/motore-difetti-memoria-slot`. Trottola con Qwen3.8 27B Q8: Qwen3.6 35B (residente, 3 slot, 32,6 GB) ha
+  risposto ai turni 1-8. Causa letta nel log: non il residente (contava già come uscente) ma la lettura di macOS,
+  10,3 + 32,6 − 5 = 37,9 GB contro i 38,0 del 27B. Ogni risposta però portava il nome chiesto: il giornale del
+  lavoro registrava il 27B.
+- Ora: la risposta di un sostituto porta il nome del modello che risponde; in «one» il livello chiesto sostituisce
+  quello inattivo (anche se tenuto); un sostituto con più slot esce appena libero e torna con uno.
+- Quattro test che fallivano prima, ora verdi; tutti i test del motore verdi. Prova dal vivo: vedi ROADMAP/report.
+- Prossimo: il job deve leggere `model` dalla risposta (sessione lavori-veloci); decidere cosa fare in «one» quando
+  il livello chiesto non entra nemmeno da solo.
+
+## 2026-11-24 — motore-difetti: attesa infinita di Heavy in «one» e «Unable to restore slot» (Claude)
+- Ramo `ai/motore-difetti-memoria-slot`. Difetto 3: gli slot di Heavy erano scelti con le misure del Heavy di Arc
+  (2 slot), poi il file Inkling Q8 a 2 slot (43,5 GB) superava il budget di 41,2: attesa senza fine. Ora le misure
+  sono quelle del file; se la memoria manca davvero, la preparazione dice il motivo.
+- Difetto 4: i file di slot di Qwen3.6 venivano ripristinati in Inkling (stesso nome del router). Ora le marks
+  registrano file, contesto e cache KV; un file di un altro modello non viene più provato.
+- Test che fallivano prima e passano ora (engine + setup). Dal vivo, «one» + Inkling Q8 su porte di prova: il
+  motore di final29 con 22 GB letti carica, con 40-41 GB letti rimanda («48,5 … 46,2»: più memoria libera, peggio)
+  e ripristina un'ancora di Qwen in Inkling con HTTP 400; il motore del ramo carica (1 slot) e non prova il file.
+  Evidenze: `output/motore-difetti/` nel worktree laughing-bhabha-ec4ae4.
+- Poi: «Usa per», l'ispezione di un file e il controllo all'avvio usavano il budget predefinito (41,2 GB), non
+  quello di `memory_reserve_gb` (45 GB su questo Mac): un Heavy da 42,1 GB era rifiutato. Ora tutti lo stesso.
+- Prossimo: integrazione nella build e check.sh completo dal coordinatore.
+
 ## 2026-11-24 — Notte e mattina con Codex: classifica Heavy e consegna veloce delle pagine HTML
 - final29 notarizzata e su main (3398f6c2). Consegna di Codex in `docs/prompts/handoff-codex-2026-11-24.md`.
 - Candidati Heavy a 256K (8 compiti): Inkling 2 Mini Q8 7/8 (~13 min a compito), Qwen3.6 35B Q8 + MTP 6/8

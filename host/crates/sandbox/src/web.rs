@@ -26,14 +26,23 @@ use crate::host::{self, HostError};
 use crate::workspace::{Error, Result, Workspace};
 use crate::{WorkspaceError, MAX_FILE_BYTES};
 
+/// The page fault for a script, module or stylesheet taken from another host: it names the address
+/// and a way out that works for any library.
+pub const OFFLINE_NOTE_HEAD: &str = "needs ";
+pub const OFFLINE_NOTE_TAIL: &str = " from the internet, but the page must work offline: write that code into the page itself \
+(Earendel supplies only Three.js r128, as <script src=\"earendel:three/r128/three.min.js\"></script> and earendel:three/r128/OrbitControls.js)";
+
 /// Where the screenshot of the last check is written (build/ is the host's output area).
 pub const WEB_CHECK_DIR: &str = "build/web-check";
 pub const MAX_STEPS: usize = 10;
-pub const ACTIONS: [&str; 3] = ["click", "type", "press"];
+pub const ACTIONS: [&str; 6] = ["click", "type", "press", "hold", "drag", "wait"];
+/// A held key or a wait lasts at most this long (seconds); one second when not given.
+pub const MAX_STEP_SECONDS: f64 = 5.0;
 pub const MAX_TARGET_CHARS: usize = 120;
 pub const MAX_STEP_TEXT_CHARS: usize = 400;
 pub const MAX_PAGE_TEXT_CHARS: usize = 4000;
-/// The page's time: load plus the steps, each settling within 2 s in the helper.
+/// The page's time: load plus the steps, each settling within 2 s in the helper, plus the
+/// seconds of held keys and waits.
 const BASE_SECONDS: u64 = 20;
 const STEP_SECONDS: u64 = 4;
 
@@ -223,22 +232,67 @@ fn answer(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>, names: &[Stri
 }
 
 /// The steps as the helper takes them, or None when one cannot be run as given.
+#[cfg(test)]
+pub fn valid_steps_for_test(steps: &Value) -> Option<Vec<Value>> {
+    valid_steps(steps)
+}
+
 fn valid_steps(steps: &Value) -> Option<Vec<Value>> {
     let list = steps.as_array().filter(|l| l.len() <= MAX_STEPS)?;
     list.iter()
         .map(|step| {
-            let action = step.get("action")?.as_str().filter(|a| ACTIONS.contains(a))?;
-            let target = step.get("target")?.as_str().filter(|t| t.chars().count() <= MAX_TARGET_CHARS)?;
-            let text = match step.get("text") {
+            // The names models write for the same actions (football on build 23: «press» without a
+            // target was refused three times and the game was never seen running).
+            let written = step.get("action")?.as_str()?.trim().to_lowercase();
+            let action = match written.as_str() {
+                "key" | "keypress" | "key_press" | "keydown" | "press_key" => "press",
+                "hold_key" | "keyhold" | "long_press" => "hold",
+                "sleep" | "pause" | "delay" | "idle" => "wait",
+                "tap" | "press_button" => "click",
+                "fill" | "input" | "write" => "type",
+                other => ACTIONS.iter().find(|a| **a == other).copied()?,
+            };
+            // A press, hold, click or wait without a target acts on the page itself.
+            let target = match step.get("target") {
+                None | Some(Value::Null) => "",
+                Some(value) => value.as_str().filter(|t| t.chars().count() <= MAX_TARGET_CHARS)?,
+            };
+            let text = match step.get("text").filter(|v| !v.is_null()).or_else(|| step.get("key")) {
                 None | Some(Value::Null) => "",
                 Some(value) => value.as_str().filter(|t| t.chars().count() <= MAX_STEP_TEXT_CHARS)?,
             };
-            if action != "press" && target.trim().is_empty() {
+            // A click or drag without a name acts on the page's own drawing (its canvas or SVG).
+            if action == "type" && target.trim().is_empty() {
                 return None;
             }
-            Some(json!({"action": action, "target": target, "text": text}))
+            let mut row = json!({"action": action, "target": target, "text": text});
+            if action == "hold" || action == "wait" {
+                // 0 is the contract schema's value for «not given»: one second.
+                let seconds = match step.get("seconds") {
+                    None | Some(Value::Null) => 1.0,
+                    Some(value) => value.as_f64().filter(|s| *s >= 0.0 && *s <= MAX_STEP_SECONDS)?,
+                };
+                let seconds = if seconds == 0.0 { 1.0 } else { seconds };
+                row["seconds"] = json!(seconds);
+            }
+            Some(row)
         })
         .collect()
+}
+
+/// The check's outcome from the helper's answer: a page fault (`page_errors`) only when the page
+/// was seen running; a page that rendered no frame was not seen at all (`no_frames`: the screen
+/// slept or WebKit stopped drawing), which is never a pass.
+fn outcome(helper: &Map<String, Value>, page_faults: bool) -> (bool, Value) {
+    let ok = helper.get("ok") == Some(&json!(true));
+    let reason = helper.get("reason").cloned().unwrap_or(Value::Null);
+    if ok && helper.get("frames").and_then(Value::as_u64).unwrap_or(0) == 0 {
+        return (false, json!("no_frames"));
+    }
+    if ok && page_faults {
+        return (false, json!("page_errors"));
+    }
+    (ok, reason)
 }
 
 fn head(text: &str, limit: usize) -> String {
@@ -287,20 +341,31 @@ impl Workspace {
 
     fn browse(&mut self, name: &str, private: &std::path::Path, page: &str, steps: &[Value]) -> Result<(Value, Option<Vec<u8>>)> {
         let mut files = HashMap::new();
+        let mut remaining = crate::MAX_ARCHIVE_BYTES;
         for row in self.sources()? {
-            files.insert(row.path.clone(), self.bytes(&row.path, false, MAX_FILE_BYTES)?);
+            let source = self.bytes(&row.path, false, MAX_FILE_BYTES)?;
+            let delivered = crate::offline_html::package(&row.path, source, remaining)?;
+            remaining -= delivered.len();
+            files.insert(row.path, delivered);
         }
         let lower = page.to_ascii_lowercase();
         if !(lower.ends_with(".html") || lower.ends_with(".htm")) || resolve(&format!("/{page}"), &files.keys().cloned().collect::<Vec<_>>()).is_none() {
             return Ok((base("no_page"), None));
         }
+        // What the page would fetch from the internet: blocked here as for the person offline.
+        let internet = files.get(page).map(|html| crate::offline_html::internet_resources(html)).unwrap_or_default();
         let tool = self.web_check_tool()?;
         self.root.mkdir(&format!(".earendel-tmp/{name}"))?;
         let server = Server::start(files)?;
-        let seconds = BASE_SECONDS + STEP_SECONDS * steps.len() as u64;
+        let held: f64 = steps.iter().filter_map(|s| s["seconds"].as_f64()).sum();
+        let seconds = BASE_SECONDS + STEP_SECONDS * steps.len() as u64 + held.ceil() as u64;
         let shot_path = private.join("screenshot.png");
-        let request = json!({"url": format!("http://127.0.0.1:{}/{page}", server.port), "steps": steps,
+        let mut request = json!({"url": format!("http://127.0.0.1:{}/{page}", server.port), "steps": steps,
                              "screenshot": shot_path.to_string_lossy(), "width": 1024, "height": 768, "timeout": seconds});
+        // Tests only: the window is not shown, as with the display off or the screen locked.
+        if std::env::var("EARENDEL_WEB_CHECK_HIDDEN").as_deref() == Ok("1") {
+            request["hidden"] = json!(true);
+        }
         let request_path = private.join("request.json");
         std::fs::write(&request_path, request.to_string())?;
         let ran = host::run(&[&tool.to_string_lossy(), &request_path.to_string_lossy()], None, Duration::from_secs(seconds + 15));
@@ -317,24 +382,25 @@ impl Workspace {
             return Ok((failed, None));
         };
         let text = head(helper.get("text").and_then(Value::as_str).unwrap_or(""), MAX_PAGE_TEXT_CHARS);
-        let console = helper.remove("console").unwrap_or_else(|| json!([]));
+        let mut console = helper.remove("console").unwrap_or_else(|| json!([]));
+        if let Some(rows) = console.as_array_mut() {
+            for url in &internet {
+                rows.insert(0, json!({"kind": "offline", "text": format!("{OFFLINE_NOTE_HEAD}{url}{OFFLINE_NOTE_TAIL}")}));
+            }
+        }
         let errors = console.as_array().is_some_and(|c| c.iter().any(|e| e["kind"] != "alert"));
         let mut answer = Map::new();
-        let mut ok = helper.get("ok") == Some(&json!(true));
-        let mut reason = helper.get("reason").cloned().unwrap_or(Value::Null);
-        if ok && (errors || !log.missing.is_empty()) {
-            ok = false;
-            reason = json!("page_errors");
-        }
+        let (ok, reason) = outcome(&helper, errors || !log.missing.is_empty());
         answer.insert("ok".into(), json!(ok));
         answer.insert("reason".into(), reason);
         answer.insert("page".into(), json!(page));
-        for key in ["status", "title", "steps", "controls", "blocked"] {
+        for key in ["status", "title", "steps", "controls", "blocked", "text_before", "frames", "frames_source"] {
             answer.insert(key.into(), helper.remove(key).unwrap_or(Value::Null));
         }
         answer.insert("text".into(), json!(text));
         answer.insert("console".into(), console);
         answer.insert("missing".into(), json!(log.missing));
+        answer.insert("internet".into(), json!(internet));
         answer.insert("served".into(), json!(log.served));
         let shot = std::fs::read(&shot_path).ok().filter(|png| png.starts_with(b"\x89PNG"));
         Ok((Value::Object(answer), shot))
@@ -344,6 +410,27 @@ impl Workspace {
 #[cfg(test)]
 mod server_tests {
     use super::*;
+
+    #[test]
+    fn timed_steps_take_their_seconds_and_zero_means_one() {
+        let steps = valid_steps(&json!([{"action": "hold", "target": "", "text": "ArrowUp", "seconds": 0},
+                                         {"action": "wait", "target": "", "text": "", "seconds": 2.5},
+                                         {"action": "drag", "target": "", "text": "10,0", "seconds": 0}])).unwrap();
+        assert_eq!((steps[0]["seconds"].clone(), steps[1]["seconds"].clone()), (json!(1.0), json!(2.5)));
+        assert!(steps[2].get("seconds").is_none());
+        assert!(valid_steps(&json!([{"action": "hold", "target": "", "text": "ArrowUp", "seconds": 6}])).is_none());
+        assert!(valid_steps(&json!([{"action": "type", "target": "", "text": "x"}])).is_none());
+    }
+
+    #[test]
+    fn a_page_that_rendered_no_frame_was_not_seen() {
+        let answer = |v: Value| v.as_object().unwrap().clone();
+        assert_eq!(outcome(&answer(json!({"ok": true, "frames": 0})), false), (false, json!("no_frames")));
+        assert_eq!(outcome(&answer(json!({"ok": true})), true), (false, json!("no_frames")));
+        assert_eq!(outcome(&answer(json!({"ok": true, "frames": 40})), true), (false, json!("page_errors")));
+        assert_eq!(outcome(&answer(json!({"ok": true, "frames": 40})), false), (true, Value::Null));
+        assert_eq!(outcome(&answer(json!({"ok": false, "reason": "step_failed", "frames": 0})), false), (false, json!("step_failed")));
+    }
 
     fn get(port: u16, target: &str, host: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();

@@ -31,9 +31,10 @@ impl JobChoice {
                 let attrs = ClassAttrs {
                     // spec first (M1.8); run the program before the review (2026-10-19)
                     brief_first: true,
-                    acceptance_first: true,
-                    // acceptance contract and independent checker (0.3.1)
-                    contract_first: true,
+                    // No acceptance examples, contract or checker: the host no longer judges the
+                    // work (founder decision 2026-11-25); it delivers facts and the person decides.
+                    acceptance_first: false,
+                    contract_first: false,
                     review_v2_model: review_model.clone(),
                     review_v2_thinking: json!(true),
                     ..ClassAttrs::default()

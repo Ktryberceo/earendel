@@ -297,6 +297,10 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
             }
         }
     }
+    // The curated offline libraries are read, never written (outside every write rule).
+    if let Some(packages) = crate::toolchains::offline_packages() {
+        reads.push(packages.to_string_lossy().into_owned());
+    }
     // M2: a tool of the offline toolchain pack lives outside READS. Only a tool inside the pack
     // widens reads, and only to its own top folder in the pack (never a home found on PATH);
     // without a pack the text stays equal to Python's.

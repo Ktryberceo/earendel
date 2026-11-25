@@ -682,6 +682,26 @@ fn test_embedded_engine_is_ready_with_heavy_resident_while_light_yields_its_room
     assert!(fake.prepare().is_err());
 }
 
+/// 2026-11-24 («one», Inkling 2 Mini Q8_0): Heavy's preload was deferred and its short answer refused
+/// with the engine's reason («Arc Heavy aspetta che il Mac liberi memoria (servono 48,5 GB …)»);
+/// the window said only «Arc Heavy non è pronto in questo avvio». The person reads why, and that it
+/// loads by itself.
+#[test]
+fn test_embedded_engine_says_why_heavy_is_not_ready() {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (HEAVY, "gguf")]))].into();
+    let reason = "Arc Heavy aspetta che il Mac liberi memoria (servono 48,5 GB compreso il margine, macOS ne ha liberi 30,0). Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.";
+    *fake.touch_errors.borrow_mut() = vec![Some(PyExc::new("RuntimeError", reason)), None].into();
+    fake.loaded = Some(vec![Val::Str(LIGHT.to_string())]);
+    fake.prepare().unwrap();
+    let reports = fake.reports.borrow();
+    let last = reports.last().unwrap();
+    assert_eq!((last.0.as_str(), last.1.as_str()), ("ready", "Arc Light pronto."), "{last:?}");
+    assert!(last.2.contains("aspetta che il Mac liberi memoria") && last.2.contains("si carica da solo"), "{last:?}");
+}
+
 #[test]
 fn test_embedded_engine_with_heavy_on_disk_warms_heavy_and_light() {
     let (fake, result) = run_embedded(Box::new(|_| Ok(())), &[(LIGHT, "gguf"), (HEAVY, "gguf")], &[HEAVY, LIGHT]);

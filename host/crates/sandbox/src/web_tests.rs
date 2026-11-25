@@ -42,7 +42,24 @@ fn open(root: &Path) -> Option<Workspace> {
     }
     let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).unwrap().to_string();
     let config = HostConfig { python, support_dir: Some(repo().join("scripts/developer-support")) };
+    if !frames_render(&config) {
+        eprintln!("SKIPPED: the screen is locked or asleep, WebKit renders no frame (no_frames)");
+        return None;
+    }
     Some(Workspace::new(root, &config).expect("workspace"))
+}
+
+/// Whether the host's browser can see a page run on this Mac now: once per test process, on a
+/// probe page. A locked screen renders no frame (measured 2026-11-24); every page check then
+/// reports `no_frames`, which these tests would read as failures of the code.
+fn frames_render(config: &HostConfig) -> bool {
+    static SEEN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SEEN.get_or_init(|| {
+        let temp = Temp::new();
+        std::fs::write(temp.0.join("index.html"), "<!doctype html><p>probe</p>").unwrap();
+        let mut ws = Workspace::new(&temp.0, config).expect("workspace");
+        ws.check_web("", &json!([]), None).map(|r| r["reason"] != json!("no_frames")).unwrap_or(true)
+    })
 }
 
 fn fixture(root: &Path) {
@@ -174,7 +191,7 @@ fn refuses_what_it_cannot_run() {
     let Some(mut ws) = open(&temp.0) else { return };
     assert_eq!(ws.check_web("", &json!([]), None).unwrap()["reason"], json!("no_page"));
     std::fs::write(temp.0.join("index.html"), "<p>x</p>").unwrap();
-    for steps in [json!("click"), json!([{"action": "drag", "target": "x", "text": ""}]), json!([{"action": "click"}]),
+    for steps in [json!("click"), json!([{"action": "swipe", "target": "x", "text": ""}]), json!([{"action": "type", "text": "x"}]),
                   Value::Array(vec![step("click", "a", ""); 11])] {
         assert_eq!(ws.check_web("", &steps, None).unwrap()["reason"], json!("invalid_steps"), "{steps}");
     }
@@ -192,4 +209,228 @@ fn the_server_serves_only_listed_sources() {
     for refused in ["/../index.html", "/css/../index.html", "/%2e%2e/index.html", "//etc/passwd", "/.earendel/ARC.md", "index.html", "/missing.js"] {
         assert_eq!(resolve(refused, &files), None, "{refused}");
     }
+}
+
+#[test]
+fn pinned_three_scripts_run_offline_and_export_in_the_page_without_enlarging_its_source() {
+    let temp = Temp::new();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let html = r#"<!doctype html><body><script integrity="sha256-knS7zsjZYWhibHMrXTHHdaqM+36qBZm+wMF1kIosHOI=" src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script><script integrity="sha256-ArtK3nEPPmBzKeN6IfCYvDrHDrbjPa+KZeefTbeF57I=" src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script><script>document.body.textContent = THREE.REVISION + " " + typeof THREE.OrbitControls</script></body>"#;
+    ws.write_file("demo.html", html).unwrap();
+    let report = ws.check_web("demo.html", &json!([]), None).unwrap();
+    assert_eq!(report["ok"], json!(true), "{report}");
+    assert!(page_text(&report).contains("128 function"), "{report}");
+    assert_eq!(ws.read_file("demo.html").unwrap(), html);
+
+    let zip = temp.0.join(".earendel/test-export.zip");
+    std::fs::write(&zip, ws.export_zip().unwrap()).unwrap();
+    let out = std::process::Command::new("/usr/bin/unzip").arg("-p").arg(zip).arg("demo.html").output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout, crate::offline_html::package("demo.html", html.as_bytes().to_vec(), crate::MAX_ARCHIVE_BYTES).unwrap());
+    let page = std::str::from_utf8(&out.stdout).unwrap();
+    assert!(!page.contains("https://cdnjs.cloudflare.com"));
+    assert!(!page.contains("https://unpkg.com"));
+    assert!(page.contains("Permission is hereby granted"));
+    assert!(page.len() > 600_000);
+}
+
+// Animation loops (lavori-veloci, 2026-11-24): a page is checked while its frames run, as a
+// person sees it, not only at load. The spinning-top page of Qwen3.6 35B Q8 failed in its loop.
+
+#[test]
+fn the_animation_loop_runs_while_the_page_is_checked() {
+    let temp = Temp::new();
+    let page = "<!doctype html><title>Frames</title><p id=o>0</p><script>let n=0;function f(){n++;o.textContent='frames '+n;requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([]), None).unwrap();
+    let frames: u32 = page_text(&result).trim_start_matches("frames ").trim().parse().unwrap_or(0);
+    assert!(frames >= 20, "the loop ran {frames} frames: {result}");
+}
+
+#[test]
+fn an_error_in_a_later_animation_frame_fails_the_page() {
+    let temp = Temp::new();
+    let page = "<!doctype html><title>Loop</title><p id=o>ok</p><script>let n=0;function f(){n++;if(n===10){undefinedRotate(n)}requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([]), None).unwrap();
+    assert_eq!(result["reason"], json!("page_errors"), "{result}");
+    assert!(result["console"].to_string().contains("undefinedRotate"), "{result}");
+}
+
+fn timed(action: &str, target: &str, text: &str, seconds: f64) -> Value {
+    json!({"action": action, "target": target, "text": text, "seconds": seconds})
+}
+
+fn number_in(text: &str, label: &str) -> f64 {
+    let rest = &text[text.find(label).unwrap_or_else(|| panic!("{label} in {text}")) + label.len()..];
+    rest.trim().split_whitespace().next().unwrap().parse().unwrap()
+}
+
+#[test]
+fn a_held_key_acts_on_every_frame_and_each_step_reports_its_page_text() {
+    let temp = Temp::new();
+    // One handler reads e.key, the other e.keyCode, as pages written either way do.
+    let page = "<!doctype html><title>Quota</title><p id=o></p><script>const down={};let alt=100,speed=50;\
+        addEventListener('keydown',e=>{down[e.key]=true;if(e.keyCode===87)speed+=1});addEventListener('keyup',e=>{down[e.key]=false});\
+        function f(){if(down.ArrowUp)alt+=1;o.textContent='Quota '+alt+' Motore '+speed;requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let steps = json!([timed("hold", "", "ArrowUp", 1.0), step("press", "", "w"), timed("wait", "", "", 0.5)]);
+    let result = ws.check_web("", &steps, None).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    let rows = result["steps"].as_array().unwrap();
+    let before = number_in(result["text_before"].as_str().unwrap(), "Quota");
+    let held = number_in(rows[0]["page_text"].as_str().unwrap(), "Quota");
+    assert!(held - before >= 20.0, "held 1 s: {before} -> {held}: {result}");
+    assert_eq!(number_in(rows[1]["page_text"].as_str().unwrap(), "Motore"), 51.0, "{result}");
+    // Released: the value stays where the hold left it.
+    assert_eq!(number_in(rows[2]["page_text"].as_str().unwrap(), "Quota"), number_in(rows[1]["page_text"].as_str().unwrap(), "Quota"), "{result}");
+    assert!(result["frames"].as_u64().unwrap_or(0) >= 30, "{result}");
+}
+
+#[test]
+fn a_drag_on_the_canvas_reaches_pointer_and_mouse_handlers() {
+    let temp = Temp::new();
+    let page = "<!doctype html><title>Vista</title><p id=o>angolo 0 zoom 0</p><canvas id=c width=600 height=400></canvas><script>\
+        let a=0,m=0,x=null,mx=null;c.addEventListener('pointerdown',e=>{if(e.pointerType)x=e.clientX});\
+        document.addEventListener('pointermove',e=>{if(x!==null){a+=e.clientX-x;x=e.clientX}});document.addEventListener('pointerup',()=>x=null);\
+        c.addEventListener('mousedown',e=>mx=e.clientX);addEventListener('mousemove',e=>{if(mx!==null&&e.buttons===1){m+=e.clientX-mx;mx=e.clientX}});addEventListener('mouseup',()=>mx=null);\
+        setInterval(()=>o.textContent='angolo '+a+' zoom '+m,50)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([step("drag", "", "200,0")]), None).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    let text = result["steps"][0]["page_text"].as_str().unwrap().to_owned();
+    assert!((number_in(&text, "angolo") - 200.0).abs() < 20.0, "{result}");
+    assert!((number_in(&text, "zoom") - 200.0).abs() < 20.0, "{result}");
+}
+
+// Defect 2 (lavori-veloci, 2026-11-24): a page meant to work offline that takes a library from a
+// CDN. Tested with libraries Earendel does not supply (only Three.js r128 is pinned), with every
+// request outside the page blocked as always.
+#[test]
+fn a_page_that_needs_a_library_from_a_cdn_fails_offline() {
+    for page in [
+        // A classic script, used at load (Chart.js).
+        "<!doctype html><title>Grafico</title><canvas id=c></canvas><script src=\"https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js\"></script>\
+         <script>new Chart(c, {type: 'bar', data: {labels: ['a'], datasets: [{data: [1]}]}})</script>",
+        // A module import (d3), and a page that would survive the missing library without an error.
+        "<!doctype html><title>Mappa</title><p id=o>pronto</p><script type=module>import * as d3 from 'https://cdn.jsdelivr.net/npm/d3@7/+esm'; o.textContent = d3.version</script>",
+        "<!doctype html><title>Stile</title><link rel=stylesheet href=\"https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css\"><p>pronto</p>",
+        "<!doctype html><title>Muto</title><p>pronto</p><script src=\"https://unpkg.com/lodash@4.17.21/lodash.min.js\" onerror=\"void 0\"></script>",
+    ] {
+        let temp = Temp::new();
+        std::fs::write(temp.0.join("index.html"), page).unwrap();
+        let Some(mut ws) = open(&temp.0) else { return };
+        let result = ws.check_web("", &json!([]), None).unwrap();
+        assert_eq!(result["reason"], json!("page_errors"), "{page}\n{result}");
+        assert!(result["console"].to_string().contains("https://"), "the failed address is named: {result}");
+        assert!(result["console"][0]["text"].as_str().unwrap().contains("write that code into the page itself"), "{result}");
+        assert_eq!(result["internet"].as_array().unwrap().len(), 1, "{result}");
+    }
+}
+
+// Live, Qwen3.8 27B Q8_0 (lavori-veloci 2026-11-24): the contract clicked «topo», a thing drawn in a
+// canvas scene, which no accessibility name can reach; the page was refused and rewritten. On a page
+// with no control at all, a click on a name it does not have is a click on its drawing. A page with
+// controls still fails on a missing name.
+#[test]
+fn a_named_click_on_a_page_without_controls_lands_on_its_drawing() {
+    let temp = Temp::new();
+    let page = "<!doctype html><title>Scena</title><p id=o>ferma</p><canvas id=c width=500 height=300></canvas>\
+        <script>let on=false;c.addEventListener('click',()=>{on=!on;o.textContent=on?'gira':'ferma'})</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([step("click", "trottola", "")]), None).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert_eq!(result["steps"][0]["page_text"], json!("gira"), "{result}");
+    assert_eq!(result["steps"][0]["on"], json!("drawing"), "{result}");
+    std::fs::write(temp.0.join("index.html"), page.replace("<canvas", "<button>Avvia</button><canvas")).unwrap();
+    let result = ws.check_web("", &json!([step("click", "trottola", "")]), None).unwrap();
+    assert_eq!(result["reason"], json!("step_failed"), "{result}");
+}
+
+// Live, Qwen3.8 27B Q8_0 (lavori-veloci 2026-11-24): a job that ended without verification offered
+// «sorgenti-incompleti.zip»; its page still named earendel:three/… and, opened from disk, THREE was
+// undefined. Incomplete sources are packaged as the verified export is; the report keeps the
+// authored bytes' hashes.
+#[test]
+fn incomplete_sources_carry_the_pinned_scripts_too() {
+    let temp = Temp::new();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let html = r#"<!doctype html><script src="earendel:three/r128/three.min.js"></script><script>document.title = THREE.REVISION</script>"#;
+    ws.write_file("index.html", html).unwrap();
+    let exported = ws.export_source_zip("review_failed").unwrap();
+    let zip = temp.0.join(".earendel/test-sources.zip");
+    std::fs::write(&zip, &exported.payload).unwrap();
+    let out = std::process::Command::new("/usr/bin/unzip").arg("-p").arg(&zip).arg("sources/index.html").output().unwrap();
+    let page = String::from_utf8(out.stdout).unwrap();
+    assert!(!page.contains("earendel:three"), "the pinned script is inside the page");
+    assert!(page.contains("data:text/javascript;base64,") && page.contains("Permission is hereby granted"));
+    assert_eq!(exported.sources[0].2, crate::workspace::digest(html.as_bytes()), "the report lists the authored source");
+}
+
+/// Replays a delivered page through the host's browser check, for evidence (not a gate):
+/// `EARENDEL_REPLAY_PAGE=<file.html> EARENDEL_REPLAY_STEPS='<json steps>' cargo test -p earendel-sandbox
+/// --lib replay_a_page -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn replay_a_page() {
+    let (Ok(page), Ok(steps)) = (std::env::var("EARENDEL_REPLAY_PAGE"), std::env::var("EARENDEL_REPLAY_STEPS")) else { return };
+    let temp = Temp::new();
+    std::fs::copy(&page, temp.0.join("index.html")).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let steps: Value = serde_json::from_str(&steps).unwrap();
+    println!("REPLAY {}", ws.check_web("", &steps, None).unwrap());
+}
+
+// The person sends a request and walks away; the display sleeps and the Mac locks (live, 2026-11-24:
+// no frame, every page «not verified»). With the window not shown, as then, the page still runs its
+// animation frames on timers: a loop error is caught and a held key still acts. One process runs
+// these with the environment switch, so they are serialized by a lock.
+static HIDDEN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn hidden<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = HIDDEN.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("EARENDEL_WEB_CHECK_HIDDEN", "1");
+    let out = f();
+    std::env::remove_var("EARENDEL_WEB_CHECK_HIDDEN");
+    out
+}
+
+#[test]
+fn with_the_window_hidden_the_page_still_runs_its_frames_and_errors_are_caught() {
+    let temp = Temp::new();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let page = "<!doctype html><title>Loop</title><p id=o>0</p><script>let n=0;function f(){n++;o.textContent='frames '+n;if(n===12){undefinedRotate(n)}requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let result = hidden(|| ws.check_web("", &json!([timed("wait", "", "", 1.0)]), None).unwrap());
+    assert_eq!(result["frames_source"], json!("timers"), "{result}");
+    assert_eq!(result["reason"], json!("page_errors"), "{result}");
+    assert!(result["console"].to_string().contains("undefinedRotate"), "{result}");
+
+    let page = "<!doctype html><title>Quota</title><p id=o></p><script>const down={};let alt=100;\
+        addEventListener('keydown',e=>{down[e.key]=true});addEventListener('keyup',e=>{down[e.key]=false});\
+        function f(){if(down.ArrowUp)alt+=1;o.textContent='Quota '+alt;requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let result = hidden(|| ws.check_web("", &json!([timed("hold", "", "ArrowUp", 1.0)]), None).unwrap());
+    assert_eq!(result["ok"], json!(true), "{result}");
+    let before = number_in(result["text_before"].as_str().unwrap(), "Quota");
+    let held = number_in(result["steps"][0]["page_text"].as_str().unwrap(), "Quota");
+    assert!(held - before >= 5.0, "held 1 s hidden: {before} -> {held}: {result}");
+}
+
+/// Football on build 23: `{"action":"press","text":"Space"}` (no target) was refused three times. The
+/// names models write are accepted and a press, hold, click or wait may have no target.
+#[test]
+fn the_step_names_models_write_are_accepted() {
+    let steps = json!([{"action": "press", "text": "Space"}, {"action": "key", "key": "ArrowLeft"}, {"action": "sleep", "seconds": 2},
+                       {"action": "tap", "target": "GIOCA"}, {"action": "hold", "key": "ArrowUp", "seconds": 1.5}, {"action": "fill", "target": "Nome", "text": "Ada"}]);
+    let valid = crate::web::valid_steps_for_test(&steps).expect("valid");
+    let shape: Vec<(String, String, String)> = valid.iter().map(|s| (s["action"].as_str().unwrap().into(), s["target"].as_str().unwrap().into(), s["text"].as_str().unwrap().into())).collect();
+    assert_eq!(shape, vec![("press".into(), "".into(), "Space".into()), ("press".into(), "".into(), "ArrowLeft".into()), ("wait".into(), "".into(), "".into()),
+                           ("click".into(), "GIOCA".into(), "".into()), ("hold".into(), "".into(), "ArrowUp".into()), ("type".into(), "Nome".into(), "Ada".into())]);
+    assert_eq!(valid[2]["seconds"], json!(2.0));
 }

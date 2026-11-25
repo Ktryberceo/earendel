@@ -2,6 +2,72 @@
 
 ## Unreleased
 
+- Offline packages for developer jobs: `scripts/offline-packages.sh` fills `offline-packages/` in the app data. It holds a crate mirror (bevy, macroquad, minifb, pixels/winit, egui/eframe, serde, clap, tokio, reqwest, rand, regex, chrono, rayon, image, csv and their dependencies, 828 crates), Python wheels for 3.12 and 3.15 (pygame, numpy, pandas, matplotlib, pillow, flask, requests, pytest) and an npm cache (express, jest, vitest). Everything is pinned with checksums and the licences are checked. The new skill `offline-packages` tells Arc which lines to write. Jobs can use these libraries once the sandbox opens them.
+
+- Local development branch: verified-job web previews and HTML exports can include the pinned Three.js r128 classic build and its matching OrbitControls. The authored page stays editable at its original size.
+
+### Local development jobs
+- Cosa ho imparato: what the person says after a delivery (or a thumb in the chat) becomes that job's outcome. A correction becomes a lesson, a confirmed delivery a recipe, each with the job's journal lines; similar later jobs (same runtime and type) get at most three of them in their context, and the Memoria page lists them with Elimina.
+- No verdict (founder decision 2026-11-25): the host no longer writes an acceptance contract, runs a checker or a model review, or labels a delivery «verificato» or «con riserve». `finish` runs the build, syntax check, the project's tests and the page check, allows one edit for a real error, and delivers at once. The chat lists what ran (the host's checks and Arc's last run per file, with exit code and an output excerpt), or says that nothing was run. Notifications, Routines and Artefatti say «Consegnato».
+- An iteration on the same project changes the files it already had with apply_edit instead of rewriting them whole.
+- Finish checks that guess a form or an intention (ASCII-only word patterns, an unused data helper, foreign script in comments, a window not observed, data written in the working folder, a program not run on the person's file) no longer refuse the work: the delivery lists them under «Da guardare quando lo provi». A job that stops before delivery ships the project as `progetto.zip` and says why it stopped and what the last checks gave.
+- On a project that already has files, the brief quotes their signatures and never names a class or function that is neither in the request nor in the files; a file the project already had is changed with apply_edit, not rewritten, from the first write.
+- A request to make a program, game, app, page, tool or script always becomes a project with files, whatever the wording; a correction in a chat that has a project continues that project.
+- With no language or technology named, a game, animation, visualization or simulation is delivered as one offline HTML page.
+- Rust projects may use crates from the offline mirror; `cargo build`, `cargo test` and `cargo run` work in a job; a project with a Cargo.toml is always built with cargo, and a failed build shows its errors before its warnings.
+- Stop in the chat reaches a running project job and ends the model's turn in progress.
+- A follow-up changes the file the person was told to open; a second version of the same request in another language is refused; an existing long file is changed with edits, not rewritten whole without a reason.
+- Each build serves its interface under its own address, so the app never runs an earlier build's interface; a job no longer unloads and reloads Heavy just to gain room.
+- A page check accepts the step names models write (press a key without a target, wait) and reports which numbers on the page changed by themselves.
+- Removed the acceptance contract, the checker, the acceptance examples and their oracle, and the verdict labels (about 5,000 lines).
+- Rust projects may use Cargo when the package has no dependencies and no build.rs: `cargo build` and `cargo test` run offline in the sandbox with their own CARGO_HOME, and the program is `build/app`.
+- check_web returns the page text before the steps and after each step; a vision model that failed is not waited for again in the same job.
+- A program's own data file stays where the person runs it, and the sandbox note says how to try it from build/try.
+- End of every job (one rule for checks, acceptance, tests and review): the work goes back to the model only for a defect the host observed and the model can fix, once, never with a detail already given, within the time it took to reach its first finish, and answered with an edit, not a rewrite. Anything else is delivered at once as «non verificato» with the reason, including a review that runs out of time. Every refusal is recorded in the job journal with its stage and reason.
+- Work whose checks all passed when the host ran them at finish is delivered verified without a model review. A mismatch only the model judge saw no longer sends work back.
+- The acceptance check runs the program actually delivered when its command names a guessed script (`<file>.py`, `script.js`), and never takes a data file the job delivered for the program's output.
+- A delivered HTTP server is checked by starting it on a local port (`PORT`), sending the requests a person would send, and stopping it.
+- The browser check runs a page's animation frames with the display off or the screen locked.
+- Node test runs end when the tests end, even if a test leaves a server open (they hung until the timeout).
+- The data helper reports a missing table file («file non trovato») instead of reading its name as data.
+- Contract checks name controls in the request's own words and language; the contract records which model wrote it.
+- A control the request names counts only as a whole word: a check clicking «1» is not the page's defect because the request says «16 carte».
+- A level's own model file («Usa per») can keep its MTP layer with `"mtp": true` when the file has one.
+- The host's browser check now runs the page's animation frames (it ran none before, so a page whose loop threw passed), can hold keys, drag on a control or on the page's drawing and wait, and records the page before and after each step. A step can name a value it watches and how it must change; the host compares the numbers itself. A page nobody used is never «Verificato».
+- A page meant to work offline that takes scripts, modules or stylesheets from the internet is refused, with the address named and a way out; a request that asks for an online library is not.
+- Each model turn of a developer job is journaled with the prompt tokens it read and those reused from the cache.
+- An HTML page that the chat's router sent to «create a file» goes to the project job, which can open it in the browser.
+- New standalone HTML jobs can write the complete page on the first generation and pass it to the browser checks. Existing projects and jobs with attachments keep their normal tools.
+- Single-page requests deliver the HTML directly and the native job opens the delivered file in WebKit. Explicit static data requests are checked on their own output file.
+- Static jobs receive the writable artifact path before generation, and the chat gives opening instructions for the file in the delivered archive. A project reply lost from the saved chat can be restored on its original branch.
+- Final review shares a time limit and an output-token budget across its steps. When the budget runs out, the project keeps its sources and reports an incomplete review.
+
+- Explicit HTML pages skip the native desktop observation step. CLI jobs that request JSON output accept equivalent object key orders. The chat model picker now finishes updating its keyboard shortcuts after a selection.
+### Model engine: two fixes from the first live «one»
+- A short chat question about what a line of code prints or returns reasons at the deepest level: code is
+  known by its shape too (a call, brackets beside an assignment), and predicting output counts as steps.
+  Before, such a question got 128 tokens of reasoning and Qwen3.6 35B got the output wrong.
+- Heavy's slots fit in what macOS can give back without swap (free, file-backed and purgeable pages), not
+  only in its looser «available» figure: inactive app memory and another project's wired VM no longer buy
+  slots that end in swap.
+- In «one» a job opening no longer unloads and reloads Heavy for room no Light left.
+- In «one» Light never loads, not even for the classifier while Heavy waits for memory at the start: the
+  request goes to Heavy, or is refused with Heavy's numbers.
+- Prompt cache when a job turns reasoning off and on again: with models whose template writes that switch
+  before the messages (Inkling 2 Mini, Qwen3.8 27B), the turn with reasoning is restored from disk, not read
+  again from the start.
+- A level using another file («Usa per») gets the slots its own size allows: Inkling 2 Mini Q8_0 as Heavy no
+  longer waits for good at the start («needs 48.5 GB including the margin, macOS has 46.2 free»).
+- When Heavy is not ready at the start, the preparation screen says why and that it loads by itself.
+- A saved chat cache is restored only into the model that saved it: no more «Unable to restore slot» after
+  Heavy's file changed.
+- «Usa per» and the inspection of a file measure the room with this Mac's models' budget (`memory_reserve_gb`),
+  as the plan and Impostazioni already did: a 42.1 GB Heavy file fits a 45 GB budget.
+- An answer given by another model than the one asked (with its «rispondo con …» note) names the model that
+  gave it, so a job's record can tell who answered.
+- With one model in memory, the level asked replaces an idle level that is loaded, and a level that answered in
+  another's place does not keep its extra slots once idle.
+
 ### final29 · 0.3.1-rc1
 - The macOS candidate brings the chat approval cards, provider settings and model picker together with the final28r fixes, the updated llama.cpp engine and model memory modes in one build.
 

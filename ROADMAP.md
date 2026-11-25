@@ -93,6 +93,107 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+**Offline libraries for jobs (2026-11-25, `ai/offline-packages`, data `done`, sandbox side `todo`)**: `scripts/offline-packages.sh` fills `<support>/offline-packages`. It holds 828 vendored crates (bevy, macroquad, minifb, pixels/winit, egui/eframe, serde, clap, tokio, reqwest, rand 0.8/0.10, regex, chrono, rayon, image, csv), wheels for Python 3.12 and 3.15 (pygame, numpy, pandas, matplotlib, pillow, flask, requests, pytest) and an npm cache (express, jest, vitest). Everything is pinned with checksums and the licences are checked. The skill `offline-packages` tells the model the lines to write. Each top-level crate builds offline with the network denied, and the window programs show their window ([docs/offline/packages.md](docs/offline/packages.md)). Next, owned by `ai/lavori-veloci`: cargo with registry dependencies from the mirror (source replacement via `--config`), PIP_* plus a venv in build/, a cloned npm cache, `EARENDEL_OFFLINE_PACKAGES` in the job environment, `install_package` made real, the brief line; the skill merges with that change, not before.
+
+**No verdict, facts only (2026-11-25, `ai/lavori-veloci`, `in_progress`)** — founder decision of 25 Nov: the
+host stops judging correctness. Switched off on the job path: the acceptance contract written before the code,
+the acceptance examples, the checker after finish, the model review, the «verificato / con riserve» labels.
+`finish` runs only the host's facts (compile or syntax check, the project's own tests, the page in the browser,
+the tests the project already had), allows one edit for a real error message, and delivers at once. The chat lists
+what ran (the host's checks and the model's last run per file: command, exit code, output excerpt), or says «Non
+l'ho eseguito». An iteration on the same project («non funziona, cambia X») continues it, and a file the project
+already had is changed with apply_edit, not rewritten. Builds on the SSD
+(`/Volumes/M2 990 PRO/Earendel-builds/`): 21 = f6920b7a, 22 = 19ad1510, 23 = 540446f9, final =
+261bcf02 (`dist-lavori-veloci-final`), final2 = 33a62f20 (`dist-lavori-veloci-final2`; check.sh green,
+1946 Python + 33 + 21 Node suites + 1797 Rust tests). Next session: `docs/prompts/next-session-2026-11-25.md` (what is in, what is left out and why).
+Done since:
+- 31ca3525, 59301516: routing by rule (make requests → project, a correction reopens the project);
+- d86e4d93: no technology named → an offline HTML page for visual/interactive requests; a long file
+  written in the same job is edited, not rewritten; «non compila: «errore»» in the facts;
+- the mirror commit and 540446f9: cargo with dependencies from the offline mirror only; cargo in
+  run_command runs as the cargo checks; src/main.rs found;
+- merged motore-difetti (edaed610, f86f0617, 644d23fd, 6a55f57e, e5c21d9e), miglioramento (f5c74391),
+  ai/offline-packages (2fd95467, 897876ad: the skill offers only Rust crates tonight);
+- final build only: the Stop reaches the host (e5c21d9e), ends the model turn in progress (0d29d8e6) and
+  is logged with what it matched (96a6d3c4); check_web takes the step names models write and says which
+  numbers change on their own (fd11fed1); a Cargo.toml decides the build and errors come before warnings
+  (faeaf9dd);
+- open on final2 (progetto-465069ed0c5c): rewrite_reason given freely (a refused whole rewrite redone with
+  a reason, 237 s); view_image offered with no vision model; check_web invalid_steps twice;
+- left out: Python/Node from the mirror (venv fails at ensurepip in the job sandbox), install_package;
+  a running job blocks other chats and a follow-up waits for it; the Stop is in (e5c21d9e, 96a6d3c4,
+  0d29d8e6) but untested live (the night's presses did not reach the page);
+- final2 (33a62f20): ARC.md keeps «the file the person opens» and the next job stays on it; a second
+  implementation in another language beside it is refused once, then noted; a long existing file is
+  never rewritten whole without rewrite_reason; the app's WebView loads each build's UI (aa40ae40);
+  a job never unloads a loaded Heavy only for slots or room (87da19ca);
+- 73a0bd7d: the judge deleted (contract, checker run and verdict, acceptance examples and oracle, labels;
+  about 5,000 lines). `developer_review_v2` stays: the previous engine (migrations, read-only sources)
+  still reads its code with it, and it holds shared types; removing it means porting that engine first;
+- 6619dcd8: with existing files the brief is shown their signatures and drops items naming what is in
+  neither the request nor the files; a file the project had is refused a whole rewrite once, any size
+  (Aider pilot, scale-generator);
+- done in 69bca320: a failed job ships progetto.zip and says only why it stopped and the last result of each
+  check; the finish gates that guess (ascii_words, data_helper, foreign_script, observe_required,
+  working_directory, not run on the person's file) are notes «Da guardare quando lo provi», not refusals;
+- a check wrong on its own, one more case behind the decision: the memory game's contract looked for
+  «Ricomincia» before the victory, when that button appears only after it (collaudo-app, build 20,
+  `progetto-5fc01322c015` seq 41); also «topo» and `test_string`;
+- done: safe cargo. cargo_build/cargo_test run offline on a copy in build/cargo with the run's own CARGO_HOME,
+  only for a package with no dependencies, build.rs, proc macro, .cargo config or workspace; the binary is
+  build/app. RUST_RULES and the brief say so. Left: the brief still drops items that name cargo, and the plan
+  engine's jobs_instruction still says «no Cargo.toml» (that engine has no cargo profile);
+- build 21 (f6920b7a) on the SSD for collaudo-app; build 22 (b, c, d) next.
+
+**`ai/lavori-veloci` (integration branch, 2026-11-24 night, `in_progress`)** — final build
+`output/dist-lavori-veloci-18` (a34ada70, worktree `lavori-veloci-notte`; 16 was interrupted): lavori-veloci + `ai/motore-difetti-memoria-slot`
+up to 1a3f6387. In it:
+- the browser check runs animation frames, also with the screen locked;
+- the end-of-job rule, and refusals journaled;
+- review skipped when every observed check passed;
+- acceptance runs the delivered program;
+- HTTP servers are started and called;
+- data files are never taken for output;
+- node tests end when they end, even with a server left open;
+- the engine fixes: free memory, no Heavy reload, Light off in «one», cache per template variant, MTP opt-in.
+
+Real-app results: `output/collaudo-app/`. **`scripts/check.sh` on ab858c53 (2026-11-25 00:24–00:41, no model or
+app running): green.** Python 1,942 + 33 tests; 21 Node suites; Rust SDK; Rust host 1,818 tests, none retried
+(log `output/lavori-veloci-live/check-ab858c53.log` in the main checkout). Build 19 (same code, with de11b151): `output/dist-lavori-veloci-19`. Build 20
+(7a9e821d, no «verificato» without an expected value): `output/dist-lavori-veloci-20`; its full check.sh waits until
+collaudo-app has finished testing it. **First open item:** the end-of-job rule governs refusals at
+`finish` only; in m2 (journal `progetto-2f36b6f3fa08/.../20261124T215853293Z-c08942cd.jsonl`) the model never
+called `finish` and lost 25 min to six timeouts of its **own** `run_check node_test` (seq 62, 80, 85, 147, 156,
+182), rewriting correct code. `--test-force-exit` (8ab71aae) removes the Node cause; still to do, generically: a
+check that times out again with the same command and the same output tells the model so («same as before: the
+tests passed and the process stayed open — a server or timer is left running»), and Python tests get the same
+treatment. **Fixed on the branch after build 18, not yet in a build:** the contract's command carried an example
+argument (`cargo run -- test_string`), so «ciao» ran as «test_string ciao» and a correct program was judged
+`not_matched` (`progetto-72655ad3a496`, journal `…231335729Z-313bf285`); the command now stops at the program
+(de11b151). Then, from collaudo-app on build 15 (not fixed tonight):
+- **Ambiguous targets.** The browser helper found «1» ambiguous with «10»–«16» although a control is named exactly «1» (memory game, `progetto-8d480420bcbc`). Since a34ada70 this no longer causes rework; resolving to the exact name, or the first in document order, would let the check run.
+- **How the host runs a multi-file project.** The checker ran it with «ModuleNotFoundError: No module named 'task_manager'» and asked for rework (`progetto-c95b330d55dd`, journal `…225527484Z-662def73`). The project should run from its own root with that root on PYTHONPATH (likewise Node module resolution). An import failure caused by how the host runs it must count as the host's fault.
+- **The request's literal terms go unchecked.** The request asked for «elenca» and the model wrote «elenco»; it asked for pytest and got unittest. The review never completed within its budget tonight. Options: a short review limited to the request's literal terms, or a required-terms check generated from the request. Measure how often the review completes.
+- **A check for a file nobody asked for.** The same job got `check_static_file output.json` (missing_static_file) though the request names no output.json: the static-file check must only look for files the request names.
+- **Quotes from the request's prose reach the program.** A complex Rust job (`progetto-307d30aff199`, journal
+  `…230355975Z-2582a3bf`) had the example written as “2*(3+4)”, and acceptance ran `build/app "\"2*(3+4)\""` with the
+  quotes inside the argument. The program rightly refused «carattere non atteso: '"'» and the host asked for rework
+  (23:08:11), then `input_ignored` (23:10:23), probably from the same cause. The quotes that wrap an example in the
+  prose (" " “ ” « » ' ` ‘ ’) must be stripped before passing the argument. An argument the host built wrong must
+  never cause rework. The same job delivered only main.rs, with no Cargo.toml, so the «cargo test» the request
+  asked for cannot run (the tests pass with rustc --test). A tool the request names (cargo test, pytest) should
+  be required of the delivery.
+
+- **Expected values dropped as not stated.** Since 7a9e821d (build 20) a delivery is verified only if a check
+  compares a concrete expected value. The contract model's `shows` are dropped when the request does not state
+  them (`shows_not_stated`: three in m1 CSV, `progetto-10ce4e3e55b4`), so many correct jobs will end «non
+  verificato: nessun valore atteso». This is the next generic job: once the program or page exists, check those
+  values against the request (compute them on the example data, or accept them when the request's own words
+  imply them).
+
+Other open items: `check.sh` on the final commit at 00:40 (not run while the
+tester measures); merge into main is the coordinator's and Giuseppe's call.
+
 **Codex, night and morning of 2026-11-24** (handoff [docs/prompts/handoff-codex-2026-11-24.md](docs/prompts/handoff-codex-2026-11-24.md),
 next-session prompt [docs/prompts/next-session-2026-11-24b.md](docs/prompts/next-session-2026-11-24b.md), evidence on
 `/Volumes/M2 990 PRO/Earendel-bench-2026-11-24`): final29 notarized and on `main`. Heavy candidates at 256K (8 one-shot
@@ -122,7 +223,18 @@ aggregate and a lookup in an attached document (2.02–13.18 seconds from send t
 (I-001…I-008), final28-difetti (H-046, H-076, A-106, H-060, H-082/G-143, Concisa), unseen development
 requests and `memory_mode` one/auto. Five chat turns do not update the historical inventory of 600/817.
 
-**High-priority defects (`todo`):**
+**Static delivery and review (`in_progress`, separate branch `ai/lavori-veloci`).**
+The native path now opens the requested HTML and checks its interactions through WebKit. On Qwen3.6 35B coding Q4,
+two single-page jobs produced working HTML. The first candidate exhausted its review allowance twice. After a
+single evidence-based review was introduced, the new request reached the chat in 166.9 s. Replaying the baseline
+found a second issue in publication when the stored chat had lost its assistant reply. On 8d05e182 both pages were downloaded from the native chat and passed all seven offline interactions. Parking replay took 145.7 s versus 377.1 s on final29. Evidence and next runs
+are in `output/lavori-veloci/DIARIO.md` and `output/lavori-veloci/live-candidato/` in the feature worktree.
+
+The 3D replay on Qwen3.6 35B coding Q4 wrote HTML in 206.6 s. After 23 attempts to finish, the job was stopped at 24 min 40 s. The offline artifact responded to its controls, but its rotor was visually unrecognizable. Commit `4b21910c` corrects the desktop-runtime contract for an explicit static page. Next native verification covers visual fidelity and ZIP delivery. Three CLI runs on Qwen3.5 9B Q4 produced correct local programs and zero downloadable ZIPs. See the feature diary for the remaining review issue.
+
+The first-write and browser-check changes are in 90322ae5 and 1ee87019. The [handoff](docs/prompts/consegna-claude-pagine-statiche-2026-11-24.md) records the previous 29 min 27 s first write and offline interaction checks.
+
+**Original timing target:**
 - A single HTML page asked in chat with Inkling 2 Mini Q8 took 36 min to reach `finish`, with review still running at 47 min (start 23:30 on 2026-11-23,
   progetto-4f59f4c0eefc): the model writes a generator `main.js` instead of the HTML, one write_file was refused
   with restricted_file, long reasoning before every step. Target: under 10 min. Timing breakdown:
@@ -327,6 +439,15 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 Switch = S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %.
 
 ## Founder decisions (newest first)
+
+- 2026-11-25 (~02:00, in chat): the host stops judging correctness; only the person decides whether something is
+  right, and iterates in the chat. Removed from the job path: acceptance contract, expected values, model judge,
+  final review, verdict labels. Kept: the model's own tools (run_command, run_check, check_web with step results,
+  tests, compile and syntax checks, apply_edit), host safety (sandbox, offline pages, the download that always
+  opens, the HTTP server for the model's checks), and a host step after finish that only observes facts (compiles,
+  the page runs without a JS error, the project's tests), with at most one edit for a real error. Why: that night
+  2 of 10 deliveries were «verificato» while 7 were right and 3 partly right; the judge was wrong on its own in
+  «topo», «Ricomincia» and `test_string`.
 
 - 2026-11-23: every level at 256K, Q8 where it fits; `memory_mode` one/two/auto with the default chosen after the
   per-level ranking; Inkling 2 Mini a candidate for Medium and Heavy; chat cards for questions/approvals and the

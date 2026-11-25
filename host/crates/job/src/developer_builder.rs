@@ -454,7 +454,7 @@ async fn build_in_copy(
         Some(checked) => checked,
         None => {
             agent.step(name, &arguments, job.journal().map(|j| j.last_seq() + 1));
-            job.call_tool(&child, name, &arguments, turn).await?.0.unwrap_or(Value::Null)
+            job.call_tool_for_helper(&child, name, &arguments, turn).await?.0.unwrap_or(Value::Null)
         }
     };
     let check_ok = checked.get("ok") == Some(&json!(true));

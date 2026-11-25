@@ -245,6 +245,19 @@ pub fn delivered_note(body: &Value) -> Result<String, Raise> {
     Ok(format!("[Versione attuale del programma consegnato in questa chat: {}.{originals}]", files.join(", ")))
 }
 
+/// What the chat says when a command changed copies of the person's files (build 22: the chat tool
+/// edited a copy and the answer read «Ha modificato 1 file», while the real file was the same): the
+/// change stayed in the chat's folder, and a change to the project goes through the project.
+pub fn copies_note(changed: &[String]) -> String {
+    if changed.is_empty() {
+        return String::new();
+    }
+    trf!(
+        "\n\nAttenzione: il comando ha cambiato solo la copia di {} nella cartella della chat. I tuoi file veri non sono cambiati. Per cambiarli, chiedi la modifica del progetto: la faccio lì, sui file veri.",
+        changed.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
+    )
+}
+
 /// `_size(count)`.
 pub fn size_text(count: f64) -> String {
     let mut count = count;
@@ -749,7 +762,9 @@ where
             trace.emit("phase", fields(vec![("phase", json!("tool")), ("operation", json!("tool"))]))?;
         }
         let event = turn.cancel_event()?;
+        let before = sandbox.copies();
         let (mut result, mut outputs) = sandbox.run(command, Some(&event), COMMAND_TIMEOUT_S, limits)?;
+        let changed = sandbox::changed_copies(&before, &sandbox.copies());
         checkpoint()?;
         if truthy(&turn.get("cancelled")?) {
             return Err(ChatError::Cancelled);
@@ -793,6 +808,7 @@ where
             }
         }
         let mut reply = describe(command, &result, &cards, monotonic() - started)?;
+        reply.push_str(&copies_note(&changed));
         let mut answered = truthy(get(&result, "ok"));
         if answered && !copied.is_empty() {
             reply.push_str(&trf!(

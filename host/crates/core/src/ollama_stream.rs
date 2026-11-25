@@ -623,6 +623,10 @@ impl ChatStream {
         for key in ["prompt_eval_count", "prompt_eval_duration", "eval_count", "eval_duration", "load_duration", "total_duration"] {
             m.insert(key.into(), metric(dict_get(final_frame, key), false));
         }
+        // The prompt tokens the engine reused from its cache, only when it reports them.
+        if let Some(cached) = dict_get(final_frame, "prompt_cached_count") {
+            m.insert("prompt_cached_count".into(), metric(Some(cached), false));
+        }
     }
 }
 

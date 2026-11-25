@@ -225,6 +225,25 @@ enum WorkspaceExtrasCheck {
             "POST /earendel/memory/entries/m1 text=Vive a Torino.",
             "POST /earendel/memory/cloud on=true",
         ], "the host's contract: \(calls)")
+        // Cosa ho imparato (lessons.rs): listed under the memory; Elimina asks, then DELETE to the host.
+        let learnedView: [String: Any] = ["items": [
+            ["id": "R2", "type": "recipe", "text": "Per python · data: consegna confermata.", "kind": "python · data", "source_job": "j2"] as [String: Any],
+            ["id": "L1", "type": "lesson", "text": "Per un gioco HTML con suoni: usare WebAudio.", "kind": "html · game, audio", "source_job": "j1"] as [String: Any],
+        ]]
+        let learnedItems = LearnedItem.list(learnedView)!
+        expect(learnedItems.map(\.id) == ["R2", "L1"] && learnedItems[1].originText.hasPrefix("Lezione da una correzione · html · game, audio"), learnedItems[1].originText)
+        memory.showLearned(learnedItems)
+        expect(memory.learnedRows.map(\.item.id) == ["R2", "L1"] && memory.rows.count == 3, "the learned items show after the memory")
+        var askedLearned: [String] = []
+        memory.confirm = { title, _, _ in askedLearned.append(title); return false }
+        memory.learnedRows[1].remove.performClick(nil)
+        expect(askedLearned == ["Eliminare questa nota?"] && !sent.contains { $0.1.hasPrefix(LearnedItem.base) }, "a no keeps the note")
+        memory.confirm = { _, _, _ in true }
+        memory.learnedRows[1].remove.performClick(nil)
+        expect(sent.last.map { "\($0.0) \($0.1)" } == "DELETE /earendel/memory/learned/L1", "Elimina removes the note on the host")
+        sent.removeLast()
+        memory.showLearned(Array(learnedItems.prefix(1)))
+        expect(memory.learnedRows.map(\.item.id) == ["R2"], "the host's new list shows")
         memory.refused(memoryErrorText(409, reason: "full"))
         expect(memory.status.stringValue.hasPrefix("La memoria è piena") && memory.cloud.state == .off, "a refusal says why and keeps the view")
         var grown = view

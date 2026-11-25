@@ -64,9 +64,11 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
     assert_eq!(OUTPUT_TOKENS, 600);
     let body = payload(&json!([{"role": "user", "content": "ciao è"}]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
-    // With ROUTER_THINKING = 384 and ROUTER_CLOSE (hash from CPython json.dumps of the same body).
-    assert_eq!(dumps(&body), "d306a6f94386f4e23e2fd9409e963a11a21154963a8a0f8eb42c19d45301ec2c");
+    // With ROUTER_THINKING = 384, ROUTER_CLOSE and `earendel_internal` (2026-11-25: the engine never
+    // takes the classifier's call for the person's choice of a level in «one»).
+    assert_eq!(dumps(&body), "45cbe345b10bf644571677f2f6b074b4af80dee23fa93f48039f3c06391924f4");
     assert_eq!(body["options"]["num_predict"], json!(600));
+    assert_eq!(body["options"]["earendel_internal"], json!(true));
 }
 
 #[test]
@@ -118,7 +120,7 @@ fn chat_agent_route_memo_and_routes_file() {
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("routes.json");
     let mut routes = Routes::new();
-    let original = "Mi scrivi un programma in Node che conti i confermati per tavolo?";
+    let original = "Un programma in Node che conti i confermati per tavolo, si può?";
     let mut body = json!({"user_message": original, "model": "qwen3.8:27b", ROUTE_KEY: {"route": "develop"}});
     let started = action_from_call(&call("start_project", json!({"task": "x", "runtime": "node"}))[0]["message"]["tool_calls"][0]).unwrap().unwrap();
     let mut decide = |_: Value, _: bool| Ok(started.clone());
@@ -328,6 +330,11 @@ fn a_chat_without_attachments_routes_in_one_quick_call() {
             let mut stream = Script::new(vec![call("reply", json!({"kind": "answer"}))]);
             route_request(&mut body, false, None, None, &mut routes, None, &mut stream).unwrap().unwrap();
             let attached = body.get("files").is_some();
+            // A correction in a chat with a project reopens it by rule (2026-11-25): no classifier.
+            if body[ROUTE_KEY]["rescued"] == "project_followup" {
+                assert!(stream.sent.is_empty(), "{body}");
+                continue;
+            }
             assert_eq!(stream.sent.len(), if attached { 2 } else { 1 }, "{body}");
             assert_eq!((stream.sent[0]["model"].clone(), stream.sent[0]["think"].clone()), (json!(ROUTER_MODEL), json!(false)), "{body}");
             if attached {
@@ -536,4 +543,96 @@ fn light_is_primed_at_once_when_loading_it_unloads_no_chat_model() {
     let documents_timed = ps(&format!(r#"{{"name":"qwen3.6:35b-coding","expires_at":"{forever}"}},{{"name":"qwen3-embedding:4b","expires_at":"2026-11-02T16:01:00Z"}}"#));
     assert!(router_may_prime(documents_timed.as_bytes()), "the documents model is no chat model");
     assert!(!router_may_prime(b"not json"));
+}
+
+/// lavori-veloci, 2026-11-24: an interactive page asked for as «one self-contained HTML file» went
+/// to create_file (a chat attachment, no browser check) and ended «no_receipt» after 97 s. An HTML
+/// page is delivered by the project job, which writes it and uses it in the browser.
+#[test]
+fn an_html_page_chosen_as_a_file_goes_to_the_project_job() {
+    for (request, format) in [
+        ("Crea un file HTML con una calcolatrice delle mance da usare sul telefono.", "html"),
+        ("Make me a single web page where I can play a memory card game.", ""),
+        ("Preparami una pagina web singola con un quiz a scelta multipla.", "htm"),
+    ] {
+        let mut action = empty_action("file");
+        action.insert("file_format".into(), json!(format));
+        rescue_page_to_project(&mut action, request);
+        assert_eq!(action["route"], json!("develop"), "{request}");
+        assert_eq!(action["graphical"], json!(true), "{request}");
+        assert_eq!(action["rescued"], json!("html_page"), "{request}");
+    }
+    for (request, format) in [("Fammi un file CSV con le spese del mese.", "csv"), ("Write a PDF report of these notes.", "pdf")] {
+        let mut action = empty_action("file");
+        action.insert("file_format".into(), json!(format));
+        rescue_page_to_project(&mut action, request);
+        assert_eq!(action["route"], json!("file"), "{request}");
+    }
+    let mut chat = empty_action("chat");
+    rescue_page_to_project(&mut chat, "Cos'è un file HTML?");
+    assert_eq!(chat["route"], json!("chat"));
+}
+
+/// Coordinator, 2026-11-25 (top blocker): a request to make something goes to the project path by
+/// rule, whatever the verb and with or without a language, and the classifier cannot turn it into
+/// chat; questions, explanations and snippets stay in chat. Phrasings written for this test only.
+#[test]
+fn a_request_to_make_something_is_a_project_and_the_classifier_cannot_override_it() {
+    let chat_only = json!({"route": "chat", "reply": "answer", "runtime": null, "graphical": false, "desktop": false, "file_format": "", "task": ""});
+    let route_of = |text: &str| {
+        let mut routes = Routes::new();
+        let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+        let mut decide = |_: Value, _: bool| Ok(chat_only.clone());
+        let mut idle = Script::new(vec![]);
+        route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()
+    };
+    for text in [
+        "Fammi un'app per tenere traccia delle spese di casa",
+        "Mi serve un timer da cucina con allarme sonoro",
+        "Costruiscimi un piccolo gioco di carte per due giocatori",
+        "Voglio una pagina con un orologio analogico che ticchetta",
+        "Build me a tool that renames photos by the date they were taken",
+        "Scrivi uno script che conta le parole di un file di testo",
+        "Scrivimi uno script per unire due CSV sulla colonna id",
+    ] {
+        let route = route_of(text);
+        assert_eq!((route["route"].clone(), route["source"].clone(), route["rescued"].clone()), (json!("develop"), json!("rule"), json!("make_request")), "{text}: {route}");
+    }
+    for text in [
+        "Come si scrive un ciclo for in Python?",
+        "Spiegami cosa fa un garbage collector",
+        "Qual è la differenza tra un'app nativa e una web app?",
+        "Dammi uno snippet per leggere un JSON in Rust",
+        "Che tempo fa domani a Milano?",
+        // From motore-difetti's set (coordinator, 2026-11-25).
+        "prepara un programma di allenamento",
+        "come si scrive uno script?",
+        "scrivi una pagina di diario",
+    ] {
+        let route = route_of(text);
+        assert_ne!(route["route"], json!("develop"), "{text}: {route}");
+    }
+}
+
+/// Build 22, m1: «non funziona bene: …fai che dica solo…» in a chat that had a project went to chat,
+/// and the chat changed a copy the person never saw. A correction reopens the chat's project.
+#[test]
+fn a_correction_in_a_chat_with_a_project_reopens_that_project() {
+    let chat_only = json!({"route": "chat", "reply": "answer", "runtime": null, "graphical": false, "desktop": false, "file_format": "", "task": ""});
+    let mut routes = Routes::new();
+    let first = "Scrivimi uno script Python che riassume un file di log per livello";
+    let mut body = json!({"user_message": first, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": first}]});
+    let mut decide = |_: Value, _: bool| Ok(chat_only.clone());
+    let mut idle = Script::new(vec![]);
+    assert_eq!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["route"], "develop");
+    let next = "non funziona: con un file vuoto si blocca, fai che dica che il file è vuoto";
+    let mut body = json!({"user_message": next, "model": "qwen3.6:35b-coding", "messages": [
+        {"role": "user", "content": first}, {"role": "assistant", "content": "Fatto."}, {"role": "user", "content": next}]});
+    let route = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap();
+    assert_eq!((route["route"].clone(), route["rescued"].clone()), (json!("develop"), json!("project_followup")), "{route}");
+    // A plain question about it stays the classifier's.
+    let ask = "che cosa stampa se il file non esiste?";
+    let mut body = json!({"user_message": ask, "model": "qwen3.6:35b-coding", "messages": [
+        {"role": "user", "content": first}, {"role": "assistant", "content": "Fatto."}, {"role": "user", "content": ask}]});
+    assert_ne!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["rescued"], json!("project_followup"));
 }

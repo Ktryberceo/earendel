@@ -433,7 +433,10 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     // Ollama emits a tool call only once it is complete: the cap must leave room
     // for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
     let cap = if think == &json!(true) { OUTPUT_TOKENS } else { ROUTER_OUTPUT_TOKENS };
-    let mut options = json!({"temperature": 0, "num_predict": cap});
+    // `earendel_internal`: the embedded engine never takes the classifier's call for the person's
+    // choice of a level (memory_mode «one»); llama-server never sees it (translate.rs keeps the
+    // sampling keys only).
+    let mut options = json!({"temperature": 0, "num_predict": cap, "earendel_internal": true});
     if think == &json!(true) {
         options["thinking_budget_tokens"] = json!(ROUTER_THINKING);
         options["reasoning_budget_message"] = json!(ROUTER_CLOSE);
@@ -773,6 +776,62 @@ fn project_read(body: &Value, current: &str, history: Option<&Value>, routes: &R
     Ok(Some(route))
 }
 
+/// Verbs that ask to make something, in the forms people write them.
+const MAKE_VERBS: [&str; 48] = [
+    "fammi", "fai", "fate", "preparami", "prepara", "prepari", "preparare", "crea", "creami", "crei", "creare", "costruisci",
+    "costruiscimi", "costruire", "scrivi", "scrivimi", "scrivere", "realizza", "realizzami", "realizzare", "sviluppa", "sviluppami",
+    "sviluppare", "genera", "generami", "voglio", "vorrei", "serve", "servirebbe", "make", "build",
+    "create", "write", "develop", "code", "need", "want", "generate", "prepare", "progetta", "progettami", "inventa",
+    "scrivermi", "farmi", "prepararmi", "crearmi", "costruirmi", "realizzarmi",
+];
+/// Things a person asks to be made that are delivered as files to try.
+const MADE_THINGS: [&str; 46] = [
+    "programma", "programmino", "gioco", "giochino", "videogioco", "app", "applicazione", "pagina", "sito", "tool", "strumento",
+    "script", "utility", "convertitore", "calcolatrice", "calcolatore", "simulatore", "simulazione", "animazione", "visualizzazione",
+    "dashboard", "bot", "gestionale", "quiz", "timer", "cronometro", "orologio", "editor", "cli", "programmi", "giochi", "applicazioni",
+    "game", "page", "website", "site", "program", "application", "simulator", "simulation", "animation", "visualization", "widget",
+    "webapp", "player", "generatore",
+];
+/// Words that ask for an explanation or a piece of code in the answer, not for files.
+const ANSWER_ONLY: [&str; 16] = [
+    "snippet", "frammento", "spiegami", "spiega", "spiegare", "esempio", "esempi", "cos", "cosa", "perché", "perche", "come",
+    "explain", "example", "what", "how",
+];
+
+/// A request to make a program, game, app, page, tool or script, whatever the verb («fammi»,
+/// «preparami», «mi serve», «build»…) and with or without a language: the project path, which writes
+/// files that get tried. Questions, explanations and a snippet asked for the answer stay in chat.
+pub fn asks_to_make(text: &str) -> bool {
+    let words = plain_words(text);
+    let lead: Vec<&String> = words.iter().take(12).collect();
+    let verb = lead.iter().any(|w| MAKE_VERBS.contains(&w.as_str())) || has_phrase(&words, &["mi fai", "mi crei", "mi scrivi", "mi prepari", "mi serve", "mi servirebbe", "ho bisogno di", "i need", "i want"]);
+    // «programma di allenamento», «pagina di diario»: these nouns name software only when not followed
+    // by «di/del/della…» something else (unless that is a language or the web).
+    let thing = words.iter().take(16).enumerate().any(|(i, w)| {
+        MADE_THINGS.contains(&w.as_str()) && !(matches!(w.as_str(), "programma" | "pagina" | "programmi" | "page" | "program")
+            && words.get(i + 1).is_some_and(|n| matches!(n.as_str(), "di" | "del" | "della" | "dei" | "delle" | "dello" | "of"))
+            && !words.get(i + 2).is_some_and(|n| matches!(n.as_str(), "calcolo" | "python" | "rust" | "javascript" | "node")))
+    });
+    let answer_only = lead.iter().take(3).any(|w| ANSWER_ONLY.contains(&w.as_str())) || words.iter().any(|w| matches!(w.as_str(), "snippet" | "frammento"));
+    // A document asked for (a PDF, a spreadsheet) is a file, not a program.
+    let document = words.iter().any(|w| matches!(w.as_str(), "pdf" | "xlsx" | "excel" | "docx" | "word" | "pptx" | "csv" | "foglio"))
+        && !words.iter().any(|w| matches!(w.as_str(), "script" | "programma" | "app" | "applicazione" | "program" | "tool" | "strumento"));
+    verb && thing && !answer_only && !document
+}
+
+/// A turn that asks to change or fix the project this chat already has («non funziona…», «fai che…»,
+/// «aggiungi…»): its route, so the job reopens that project. A plain question stays the classifier's.
+fn project_followup(body: &Value, current: &str, history: Option<&Value>, routes: &Routes) -> Result<Option<Value>, Raise> {
+    let words = plain_words(current);
+    let complaint = has_phrase(&words, &["non funziona", "non va", "non parte", "non compila", "non si apre", "non si sente", "non si vede",
+        "ho provato", "fai che", "fa che", "fallo", "falla", "dovrebbe", "invece di", "doesn t work", "does not work", "make it"]);
+    let change = words.iter().take(6).any(|w| CHANGE_VERBS.contains(&w.as_str()) || matches!(w.as_str(), "aggiungi" | "togli" | "cambia" | "metti" | "sposta" | "rendi" | "add" | "remove" | "change"));
+    if !(complaint || change) || di::ends_project(current) {
+        return Ok(None);
+    }
+    chat_project(body, current, history, routes)
+}
+
 /// The route of the latest earlier request this host remembers.
 fn nearest_route(priors: &[String], routes: &Routes) -> Option<Value> {
     let empty = json!({});
@@ -992,6 +1051,27 @@ pub fn rescue_answer_format(action: &mut Map<String, Value>, current: &str) {
     action.insert("rescued".into(), json!("answer_format"));
 }
 
+/// lavori-veloci (2026-11-24): «Create one self-contained HTML file showing an interactive …» went to
+/// create_file, the chat's attachment path, where nothing opens the page; it ended without a file. A
+/// file chosen for an HTML page goes to the project job, which delivers a single page directly and
+/// uses it in the browser before saying it works. Other formats keep the file path.
+pub fn rescue_page_to_project(action: &mut Map<String, Value>, current: &str) {
+    if action.get("route") != Some(&json!("file")) {
+        return;
+    }
+    let format = action.get("file_format").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+    let page = matches!(format.as_str(), "html" | "htm") || (format.is_empty() && di::static_file_format(current) == Some("html"));
+    if !page {
+        return;
+    }
+    action.insert("route".into(), json!("develop"));
+    action.insert("runtime".into(), Value::Null);
+    action.insert("graphical".into(), json!(true));
+    action.insert("desktop".into(), json!(false));
+    action.insert("task".into(), json!(text::head(current, 300)));
+    action.insert("rescued".into(), json!("html_page"));
+}
+
 /// Which model takes the first action for each chat model. Heavy (a coding model) started
 /// projects or files for vague, read-only and writing requests (93-96 %), with or without
 /// thinking; Light thinking first chose right on all 157 measured requests. Heavy still
@@ -1051,6 +1131,30 @@ pub fn route_request(
         return Ok(None);
     }
     if !project_mode {
+        // A request to make something, or a correction of a project this chat already has, is the
+        // project path by rule: the classifier never turns it into a chat answer (coordinator,
+        // 2026-11-25: builds 21-22 answered «preparami un gioco…» and «scrivi uno script…» with code
+        // to copy, and a follow-up «non funziona…» changed a copy the person never saw).
+        // With attachments the classifier still decides (a script on the person's file may be a command).
+        if !carries_images(body, history) && crate::chat_commands::attachments(body)?.is_empty() {
+            let followup = if asks_to_make(&current) { None } else { project_followup(body, &current, history, routes)? };
+            if asks_to_make(&current) || followup.is_some() {
+                let mut route = empty_action("develop");
+                if let Some(prior) = &followup {
+                    for key in ["runtime", "graphical", "desktop"] {
+                        route.insert(key.into(), get(prior, key).clone());
+                    }
+                }
+                route.insert("task".into(), json!(text::head(&current, 300)));
+                route.insert("rescued".into(), json!(if followup.is_some() { "project_followup" } else { "make_request" }));
+                route.insert("source".into(), json!("rule"));
+                route.insert("model".into(), json!(""));
+                route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
+                route.insert("elapsed_ms".into(), json!(0));
+                route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
+                return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
+            }
+        }
         if let Some(mut route) = project_read(body, &current, history, routes)? {
             route.insert("source".into(), json!("rule"));
             route.insert("model".into(), json!(""));
@@ -1139,6 +1243,7 @@ pub fn route_request(
     rescue_refused_command(&mut route, body, &current, routes);
     rescue_project_command(&mut route, body, &current, routes);
     rescue_answer_format(&mut route, &current);
+    rescue_page_to_project(&mut route, &current);
     tables_in_chat(&mut route, body, history)?;
     read_small_text_in_chat(&mut route, body);
     route.insert("source".into(), json!(source));
@@ -1693,6 +1798,22 @@ const CODE_WORDS: [&str; 24] = [
     "compila", "compile", "compiler", "regex", "sql", "query", "algoritmo", "algorithm", "complessità", "complexity", "debug",
     "segfault",
 ];
+/// Asking what a program prints or returns: it has to be run in the head, step by step
+/// (collaudo-app 2026-11-24: at «minimo» Qwen3.6 35B got a one-line program's output wrong).
+const TRACE_ASKS: [&str; 14] = [
+    "cosa stampa", "che stampa", "cosa restituisce", "che restituisce", "cosa ritorna", "cosa produce", "che output", "output",
+    "what does this print", "what does it print", "what does this return", "what does it return", "what will", "what gets printed",
+];
+
+/// Code by its shape (a language's name alone is not: «confronta Rust e Go» is a choice, not code): a call (`name(`), or brackets beside an assignment or a dot (`xs[0]`, `{k: v}`,
+/// `a.b`), in a token without spaces. Prose's parentheses follow a space.
+fn has_code_shape(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let call = chars.windows(2).any(|w| (w[0].is_alphanumeric() || w[0] == '_') && w[1] == '(') && text.contains(')');
+    let brackets = (text.contains('[') && text.contains(']')) || (text.contains('{') && text.contains('}'));
+    call || (brackets && (text.contains('=') || text.contains(':') || text.contains('.')))
+}
+
 /// Words of mathematics.
 const MATH_WORDS: [&str; 16] = [
     "calcola", "calculate", "derivata", "derivative", "integrale", "integral", "equazione", "equation", "dimostra", "prove",
@@ -1739,9 +1860,14 @@ fn level_for(text: &str) -> &'static str {
     if has_phrase(&words, &BRIEF_ASKS) || brief_by_count(&words) {
         return "minimo";
     }
-    let code = has_phrase(&words, &CODE_WORDS) || trimmed.contains("```") || trimmed.contains("=>") || trimmed.contains("();");
     let maths = has_phrase(&words, &MATH_WORDS) || has_formula(trimmed);
-    let steps = has_phrase(&words, &STEP_WORDS) || trimmed.matches('?').count() >= 3;
+    // A formula's `sin(x)` is not a call: the shape counts as code only outside maths.
+    let code = has_phrase(&words, &CODE_WORDS)
+        || (has_code_shape(trimmed) && !maths)
+        || trimmed.contains("```")
+        || trimmed.contains("=>")
+        || trimmed.contains("();");
+    let steps = has_phrase(&words, &STEP_WORDS) || has_phrase(&words, &TRACE_ASKS) || trimmed.matches('?').count() >= 3;
     let kinds = [code, maths, steps].iter().filter(|k| **k).count();
     let length = text::len(trimmed);
     match kinds {

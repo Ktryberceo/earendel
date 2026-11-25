@@ -41,9 +41,11 @@ const DIFF_LIMIT: usize = 64 * 1024;
 /// Source files are at most 128 KB (`MAX_FILE_BYTES`); read a little more to notice a larger one.
 const READ_LIMIT: usize = 1024 * 1024;
 /// History rows of the job that are checks with evidence (`check` records).
-const CHECK_PHASES: [&str; 10] = [
+const CHECK_PHASES: [&str; 17] = [
     "check", "real_input", "acceptance", "acceptance_overridden", "checker", "observe", "input_variants", "review_unavailable",
     "review_overridden", "working_directory",
+    // What decided the end of the job (collaudo-app, 2026-11-24: none of it was in the journal).
+    "contract", "rework_requested", "rework_declined", "review_skipped", "review_insufficient", "review_progress", "edit_required",
 ];
 
 /// path → sha256 of a project's source files.
@@ -365,13 +367,23 @@ impl Journal {
                 summary.insert("written".into(), written.clone());
             }
         }
-        let row = obj(vec![
+        // A refusal always says where and why (tempi-lavori 2026-11-24: 18 jobs, 32 min of finishes
+        // refused with no reason recorded): its stage, and the stage as reason when it gave none.
+        let stage = py::get(result, "stage").clone();
+        let reason = match py::get(result, "reason") {
+            Value::Null if !ok && stage.is_string() => stage.clone(),
+            other => other.clone(),
+        };
+        let mut row = obj(vec![
             ("call_id", json!(call.call_id)),
             ("ok", json!(ok)),
-            ("reason", py::get(result, "reason").clone()),
+            ("reason", reason),
             ("summary", Value::Object(summary)),
             ("effect_state", json!(effect_state)),
         ]);
+        if stage.is_string() {
+            row.insert("stage".into(), stage);
+        }
         self.append_locked(&mut w, "result", row, call.effect != "none");
         w.current = None;
         drop(w);
@@ -405,6 +417,23 @@ impl Journal {
                 Value::Object(item)
             })
             .collect()
+    }
+
+    /// One model turn of the job (`role`: actor, review…): the prompt tokens it read, those the
+    /// engine reused from its cache (null when it did not say), its output tokens and seconds.
+    pub fn model_call(&self, turn: i64, role: &str, metrics: &Value) {
+        let count = |key: &str| metrics.get(key).and_then(Value::as_i64).map_or(Value::Null, |n| json!(n));
+        let seconds = |key: &str| metrics.get(key).and_then(Value::as_f64).map_or(Value::Null, |ns| json!((ns / 1e7).round() / 100.0));
+        let row = obj(vec![
+            ("turn", json!(turn)),
+            ("role", json!(role)),
+            ("prompt_tokens", count("prompt_eval_count")),
+            ("cached_tokens", count("prompt_cached_count")),
+            ("output_tokens", count("eval_count")),
+            ("prompt_s", seconds("prompt_eval_duration")),
+            ("output_s", seconds("eval_duration")),
+        ]);
+        self.append("model", row, false);
     }
 
     /// A check, acceptance or review step of the job (a history row of a check phase).
@@ -716,6 +745,9 @@ impl Workspace for Journaled<'_> {
     }
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>> {
         self.inner.observe_app(seconds, keys, cancel, screen, screen_after)
+    }
+    fn check_web<'a>(&'a self, path: Value, steps: Value, cancel: Value) -> Fut<'a, JR<Value>> {
+        self.inner.check_web(path, steps, cancel)
     }
     fn remove_output(&self, path: &str) -> JR<()> {
         self.inner.remove_output(path)

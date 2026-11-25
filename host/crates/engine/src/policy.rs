@@ -20,7 +20,7 @@ use earendel_i18n::{tr, trf};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use crate::catalog::{heavy_slots_available, Role, AVAILABLE_MARGIN_GB};
+use crate::catalog::{heavy_slots_sized, Role, AVAILABLE_MARGIN_GB};
 use crate::plan::{Plan, Wait};
 
 /// A kept model this large (Heavy) never leaves for a smaller one unless the person asks.
@@ -219,7 +219,12 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
 /// figure) beside `pending_gb` and the margin, and one while swap grows. final27v: Heavy loaded with two
 /// slots a minute after swap grew 0.9 GB, and ran a job for 11 minutes under held pressure.
 pub fn heavy_slots(cap: u32, available_gb: f64, pending_gb: f64, swap_growth_gb: Option<f64>) -> u32 {
-    heavy_slots_available(if swap_growth_gb.is_some() { 1 } else { cap }, available_gb, pending_gb)
+    heavy_slots_for(|n| crate::catalog::memory_gb(Role::Heavy, n), cap, available_gb, pending_gb, swap_growth_gb)
+}
+
+/// [`heavy_slots`] for a Heavy of `gb_at(slots)` GB (its own file's size, [`crate::catalog::entry_memory_gb`]).
+pub fn heavy_slots_for(gb_at: impl Fn(u32) -> f64, cap: u32, available_gb: f64, pending_gb: f64, swap_growth_gb: Option<f64>) -> u32 {
+    heavy_slots_sized(gb_at, if swap_growth_gb.is_some() { 1 } else { cap }, available_gb, pending_gb)
 }
 
 /// Why a model does not answer itself: the numbers of its [`Fit`].
@@ -355,7 +360,20 @@ impl Policy {
     /// Light for Heavy while it yields.
     fn leaves_for<'a>(&self, want: &'a Model, explicit: bool) -> impl Fn(&Model) -> bool + 'a {
         let yields = self.light_yields();
+        let one = self.one_model;
         move |m: &Model| {
+            // One model in memory: the level asked replaces an idle level, resident or kept (2026-11-24,
+            // the trottola: Qwen3.6 35B answered turns 1-8 of a job that named Qwen3.8 27B).
+            if one && want.role.chat() && m.role.chat() {
+                return true;
+            }
+            // The working levels replace each other in «two» too: the level asked gets its model, the
+            // idle previous one leaves (collaudo-app build 20: Medium, kept and larger, stayed loaded
+            // and answered Heavy's job, which failed in 46 s).
+            let working = |r: Role| matches!(r, Role::Medium | Role::Heavy);
+            if working(want.role) && working(m.role) {
+                return true;
+            }
             if m.resident {
                 (explicit && m.role != Role::Light) || (yields && want.role == Role::Heavy && m.role == Role::Light)
             } else {
@@ -426,6 +444,13 @@ impl Policy {
         if !asked.role.chat() && asked.role != Role::Vision {
             return Decision::Refuse(note);
         }
+        // A job holds Light out: Heavy, its level (the host sends the person's Heavy chats to Light
+        // during a job), is refused with the reason, never answered by another level (a job run by a
+        // model it did not ask for fails without saying why).
+        if v.light_held && asked.role == Role::Heavy {
+            self.log.push(format!("{} not loaded for a job: refused with the reason, no other level answers it", asked.id));
+            return Decision::Refuse(note);
+        }
         let can = |m: &&Model| m.id != asked.id && m.role.chat() && (asked.role != Role::Vision || m.projector);
         let order = [Role::Heavy, Role::Light, Role::Medium];
         if let Some(m) = order.iter().filter_map(|r| v.role(*r)).filter(can).find(|m| m.loaded) {
@@ -449,6 +474,31 @@ impl Policy {
     /// A request for `asked`: `explicit` when the person chose it (a chat naming a model outside the
     /// plan, a preload), `preload` for Ollama's empty request.
     pub fn admit(&mut self, v: &View, asked: &str, explicit: bool, preload: bool, now: Instant) -> Decision {
+        self.admit_level(v, asked, false, explicit, preload, now)
+    }
+
+    /// [`Policy::admit`]; `chosen` when the request is the person's own chat on a level (not the
+    /// classifier, not a preload). With one model in memory (2026-11-25, founder: the three levels are
+    /// three models the person chooses, one at a time on 64 GB) a chosen Light takes the place of the
+    /// idle level loaded, as Medium and Heavy do; the classifier's requests still go to the level
+    /// loaded, and so do Light's while a job holds it out.
+    pub fn admit_level(&mut self, v: &View, asked: &str, chosen: bool, explicit: bool, preload: bool, now: Instant) -> Decision {
+        let mut d = self.decide(v, asked, chosen, explicit, preload, now);
+        // One model in memory: a chat level that loads sends every idle loaded level away, also when
+        // there would be room beside it (one level at a time, whatever the Mac has free).
+        if let (true, Decision::Use { id, unload, .. }) = (self.one_model, &mut d) {
+            if v.model(id).is_some_and(|m| m.role.chat() && !m.loaded) {
+                for m in v.models.iter().filter(|m| m.loaded && !m.busy && m.role.chat() && m.id != *id) {
+                    if !unload.contains(&m.id) {
+                        unload.push(m.id.clone());
+                    }
+                }
+            }
+        }
+        d
+    }
+
+    fn decide(&mut self, v: &View, asked: &str, chosen: bool, explicit: bool, preload: bool, now: Instant) -> Decision {
         let Some(m) = v.model(asked).cloned() else { return Decision::Use { id: asked.to_string(), unload: Vec::new(), note: None } };
         if m.loaded || v.unruled() {
             return Decision::Use { id: m.id, unload: Vec::new(), note: None };
@@ -464,6 +514,13 @@ impl Policy {
             if preload {
                 return Decision::Defer(None);
             }
+            if chosen && self.one_model && !v.light_held {
+                let f = fit(v, &m.id, m.gb, true, self.leaves_for(&m, true));
+                if f.ok {
+                    self.log.push(format!("{} chosen by the person: it takes the place of the level loaded (one model in memory)", m.id));
+                    return Decision::Use { id: m.id, unload: f.unload, note: None };
+                }
+            }
             if let Some(h) = [Role::Heavy, Role::Medium].iter().filter_map(|r| v.role(*r)).find(|h| h.loaded) {
                 return Decision::Use { id: h.id.clone(), unload: Vec::new(), note: None };
             }
@@ -471,6 +528,12 @@ impl Policy {
             if let Some(h) = v.role(Role::Heavy).filter(|h| h.resident).cloned() {
                 if let Ok(unload) = self.place(v, &h, now, false) {
                     return Decision::Use { id: h.id, unload, note: None };
+                }
+                // One model in memory: Light never loads, not even while Heavy waits for memory (collaudo-app
+                // build 8: the classifier loaded Light at the start). Its request is Heavy's, with Heavy's
+                // numbers when it is refused.
+                if self.one_model {
+                    return self.admit(v, &h.id, false, false, now);
                 }
                 self.waiting.remove(&h.id);
             }
@@ -533,7 +596,10 @@ impl Policy {
         }
         // Without a plan every kept model comes back the same way.
         let planned = v.models.iter().any(|m| m.resident);
-        let mut order: Vec<Model> = v.models.iter().filter(|m| m.kept && (m.resident || !planned) && !m.loaded).filter(|m| !(m.role == Role::Light && (v.light_held || self.light_yields()))).cloned().collect();
+        // One model in memory: the level the person chose stays alone; no other level comes back
+        // beside it, whatever room there is (2026-11-25: one level at a time).
+        let level_loaded = self.one_model && v.models.iter().any(|m| m.loaded && m.role.chat());
+        let mut order: Vec<Model> = v.models.iter().filter(|m| m.kept && (m.resident || !planned) && !m.loaded).filter(|m| !(m.role == Role::Light && (v.light_held || self.light_yields()))).filter(|m| !(level_loaded && m.role.chat())).cloned().collect();
         order.sort_by_key(|m| m.role != Role::Light);
         for m in order {
             if let Ok(unload) = self.place(v, &m, now, true) {

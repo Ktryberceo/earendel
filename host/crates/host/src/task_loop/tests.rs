@@ -1859,3 +1859,48 @@ fn salva_in_memoria_as_a_new_chats_first_message_is_kept_confirmed() {
     let entry = kept.entries.iter().find(|e| e.text.contains("elenchi puntati")).expect("an entry");
     assert!(entry.confirmed && entry.source == "chat", "{entry:?}");
 }
+
+#[test]
+fn publication_repairs_only_the_owned_missing_reply() {
+    let parent = json!({"id":"user","role":"user","content":"trial","parentId":null,"childrenIds":["reply"]});
+    let (host, calls, _dir) = fixture(move |c| {
+        if c.method == "GET" {
+            return ok(200,&super::view::dumps(&json!({"id":"chat","chat":{"history":{"currentId":"user","messages":{"user":parent}}}})));
+        }
+        ok(200,b"true")
+    });
+    let receipt = json!({"assistant_message_id":"reply","user_message_id":"user","user_parent_id":null,
+                          "user_message_sha256":pycompat::text::sha256_hex(b"trial")});
+    let turn = Turn::new(json!({"chat_id":"chat","message_id":"reply","developer_receipt":receipt,"developer_job_model":"qwen"}),true);
+    let card = json!({"id":"file","type":"file","name":"project.zip"});
+    run(&host, async {
+        let opts = Declare { files: Some(vec![card.clone()]), guard:Some(&turn), file_event:true, ..Default::default() };
+        assert!(declare_message(&host,"chat","reply",&Headers::new(),"done",opts).await.unwrap());
+    });
+    let calls = lock(&calls);
+    let patch = body_json(&calls[1]);
+    assert_eq!(calls[1].path,"/api/v1/chats/chat/messages/reply/restore-project-reply");
+    assert!(patch.get("chat").is_none());
+    assert_eq!(patch["user_message_sha256"],pycompat::text::sha256_hex(b"trial"));
+    assert_eq!(patch["reply"]["role"],"assistant");
+    assert_eq!(patch["reply"]["parentId"],"user");
+    assert_eq!(patch["reply"]["files"],json!([card]));
+    assert_eq!(patch["reply"]["content"],"done");
+    assert_eq!(body_json(&calls[2])["type"],"chat:message:files");
+    assert_eq!(body_json(&calls[3])["type"],"chat:completion");
+}
+
+#[test]
+fn publication_refuses_a_missing_reply_of_another_or_cancelled_turn() {
+    for (chat, reply, cancelled) in [("other", "reply", false), ("chat", "other", false), ("chat", "reply", true)] {
+        let (host, calls, _dir) = fixture(|_| ok(200, br#"{"chat":{"history":{"messages":{}}}}"#));
+        let turn = Turn::new(json!({"chat_id":chat,"message_id":reply,"cancelled":cancelled,"developer_receipt":{
+            "assistant_message_id":"reply","user_message_id":"user","user_parent_id":null,
+            "user_message_sha256":pycompat::text::sha256_hex(b"trial")}}), true);
+        run(&host, async {
+            let opts = Declare { files: Some(vec![json!({"id":"file"})]), guard: Some(&turn), file_event: true, ..Default::default() };
+            assert!(!declare_message(&host, "chat", "reply", &Headers::new(), "done", opts).await.unwrap());
+        });
+        assert_eq!(lock(&calls).len(), 1);
+    }
+}

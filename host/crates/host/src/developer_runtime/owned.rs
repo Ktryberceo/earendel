@@ -14,6 +14,20 @@ use serde_json::{json, Map, Value};
 
 const RUNTIMES: [(&str, &[&str]); 3] = [("rust", &["rustc", "clang"]), ("python", &["python"]), ("node", &["node"])];
 const BUSY: &str = "Una richiesta è già in corso. Arrestala o attendi il risultato.";
+/// The 409 when the job running is another chat's (build 23: a new chat got [`BUSY`] in 0.4 s while
+/// the earlier job, stopped, still ran elsewhere, and nothing said where).
+pub const BUSY_OTHER_CHAT: &str = "C'è già un lavoro in corso in un'altra chat: aspetta che finisca o fermalo da quella chat.";
+
+/// The 409's sentence, translated: [`BUSY_OTHER_CHAT`] when the running job belongs to another chat
+/// than `chat`, else [`BUSY`].
+pub fn busy_detail(chat: &Value, other_chat: &Value) -> &'static str {
+    let named = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
+    if named(chat) && named(other_chat) && chat != other_chat {
+        tr(BUSY_OTHER_CHAT)
+    } else {
+        tr(BUSY)
+    }
+}
 const NEEDS_WINDOW: &str = "Accesso e finestra Earendel richiesti per lavorare sul progetto.";
 
 fn brief_error(fail: earendel_job::developer_review_v2::PyFail) -> RtErr {
@@ -21,6 +35,24 @@ fn brief_error(fail: earendel_job::developer_review_v2::PyFail) -> RtErr {
     match fail {
         PyFail::Raise { kind, message } => RtErr::raise(&kind, message),
         PyFail::Callback { kinds, message, id } => RtErr::Exc(super::Exc { kinds, message, id }),
+    }
+}
+
+pub(super) fn publication_outcomes(result: &Value) -> (&'static str, &'static str) {
+    // No verdict (founder decision 2026-11-25): every delivery is delivered, the person decides.
+    let _ = result;
+    ("delivered", "completed")
+}
+
+pub(super) fn replay_headline(receipt: &Value) -> String {
+    if receipt["state"] == "verified_analysis" {
+        tr("Analisi statica già verificata. Usa Scarica per salvare il rapporto.").to_string()
+    } else if receipt["labelled_verified"] == true {
+        tr("Progetto già verificato. Usa Scarica per salvarlo.").to_string()
+    } else if receipt["acceptance"]["state"] == "facts" {
+        tr("Progetto già consegnato. Usa Scarica per salvarlo.").to_string()
+    } else {
+        trf!("{}\n\nSe vuoi una copia, usa Scarica.", tr("Con riserve"))
     }
 }
 
@@ -435,13 +467,22 @@ impl<'e> Rt<'e> {
         let concerns = self.get(&result_ref, "review_concerns")?;
         let project_dir = self.project_folder(workspace)?;
         let acceptance = self.get(&result_ref, "acceptance")?;
+        let files = self.get(&result_ref, "delivered_files")?;
         let run_only = py::dget(&contract, "run_only")? == json!(true);
         let mut text = if run_only {
             super::run_only_text(&acceptance, &self.get(&result_ref, "finish_summary")?)
         } else {
-            let text = self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?;
+            let text = if let Some(directions) = super::checked_file_directions(&rows, &files, project_dir.is_some()) {
+                let headline = super::delivery_headline(&s(verification), &concerns, &acceptance)?;
+                format!("{headline} {directions}")
+            } else {
+                self.delivery_text(&contract, verification, &concerns, desktop_name.as_deref(), &example, project_dir.as_deref(), &acceptance)?
+            };
             super::with_summary_checked(&text, &self.get(&result_ref, "finish_summary")?, &acceptance)
         };
+        if !run_only && acceptance["state"] == "facts" {
+            text = super::with_target_notes(&text, &[earendel_job::developer_checker::facts_text(&acceptance)]);
+        }
         let request = py::str_of(&py::dget(&contract, "request")?);
         text = super::with_helpers(&text, &request, &rows);
         text.push_str(&self.migration_notice(turn)?);
@@ -484,7 +525,7 @@ impl<'e> Rt<'e> {
                 ("launch_observed", json!(false)),
                 ("desktop_saved", json!(!desktop.is_null())),
                 // What was delivered, for the Artefatti page: never the model's scratch in build/.
-                ("delivered", json!({"files": self.get(&result_ref, "delivered_files")?, "output": self.get(&result_ref, "declared_output")?})),
+                ("delivered", json!({"files": files, "output": self.get(&result_ref, "declared_output")?})),
             ]
             .into_iter()
             .chain(super::acceptance_receipt(&json!({"ok": true, "review_concerns": concerns, "acceptance": acceptance})))
@@ -493,11 +534,11 @@ impl<'e> Rt<'e> {
         self.private_write(record, &receipt)?;
         self.publication_remaining(turn)?;
         // The same test as the delivery's headline, for the native app's notification.
-        let verified = earendel_job::developer_checker::labelled_verified(&json!({"ok": true, "review_concerns": concerns, "acceptance": acceptance}));
+        let (delivery, tool_outcome) = publication_outcomes(&json!({"ok": true, "review_concerns": concerns, "acceptance": acceptance}));
         self.update(turn, vec![("outcome", s("risposta")), ("phase", s("risposta")), ("notice", s("")), ("settled", json!(true)),
-                               ("delivery", s(if verified { "verified" } else { "reserved" }))])?;
+                               ("delivery", s(delivery))])?;
         if let Some(trace) = self.trace(turn)? {
-            self.sync_kw(&trace, Some("emit"), vec![s("artifact")], kw(vec![("tool", s("project_runner")), ("tool_outcome", s("verified"))]))?;
+            self.sync_kw(&trace, Some("emit"), vec![s("artifact")], kw(vec![("tool", s("project_runner")), ("tool_outcome", s(tool_outcome))]))?;
         }
         Ok(Ended::Done)
     }
@@ -669,7 +710,8 @@ impl<'e> Rt<'e> {
                     let reply = self.sync(lp, Some("reply"), vec![json!(200), json!(text)])?;
                     self.sync(writer, Some("write"), vec![reply])?;
                 } else {
-                    let text = py::dumps(&json!({"detail": tr(BUSY)}), &Dumps::default())?;
+                    let detail = busy_detail(&chat, &self.get(&other, "chat_id")?);
+                    let text = py::dumps(&json!({"detail": detail}), &Dumps::default())?;
                     let reply = self.sync(lp, Some("reply"), vec![json!(409), json!(text)])?;
                     self.sync(writer, Some("write"), vec![reply])?;
                 }
@@ -1159,11 +1201,7 @@ impl<'e> Rt<'e> {
                     return Ok(false);
                 };
                 if py::eq(&status, &json!(200)) && py::eq(&json!(pycompat::text::sha256_hex(&bytes)), &py::ditem(&previous, "sha256")?) {
-                    let mut text = if p("state")? == json!("verified_analysis") {
-                        tr("Analisi statica già verificata. Usa Scarica per salvare il rapporto.").to_string()
-                    } else {
-                        tr("Progetto già verificato. Usa Scarica per salvarlo.").to_string()
-                    };
+                    let mut text = replay_headline(&previous);
                     if py::truthy(&p("sqlite_migration")?) {
                         text.push_str(tr(
                             " Questa richiesta ha già eseguito la migrazione della copia SQLite; \
@@ -1200,7 +1238,7 @@ impl<'e> Rt<'e> {
                 || c("type")? != json!("file")
                 || !py::is_str(&c("id")?)
                 || !py::truthy(&py::ditem(&card, "id")?)
-                || c("name")? != json!("sorgenti-incompleti.zip")
+                || !(c("name")? == json!("progetto.zip") || c("name")? == json!("sorgenti-incompleti.zip"))
                 || c("content_type")? != json!("application/zip")
                 || !py::is_int(&c("size")?)
                 || pyobj::int_i128(&py::ditem(&card, "size")?).is_none_or(|n| n <= 0)
@@ -1224,7 +1262,7 @@ impl<'e> Rt<'e> {
                     };
                     if matches {
                         self.cancelled_check(turn)?;
-                        let text = self.incomplete_text(tr("Il lavoro precedente resta incompleto; il fallimento è conservato."))?;
+                        let text = self.incomplete_text(tr("Il lavoro precedente si era fermato prima della consegna."))?;
                         let args = vec![py::ditem(&previous, "chat_id")?, message_id.clone(), auth.clone(), s(&text)];
                         let published = self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])?;
                         self.deadline_check(finalization_deadline)?;

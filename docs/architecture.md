@@ -225,8 +225,17 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    stays authoritative next to the brief for the developer and reviewer v2.
 4. **Job** — by default (M1.3) `developer_tools.py` `ToolLoopJob` with reviewer v2
    (`developer_review_v2.py`, Arc Heavy reviewing when installed): the model works in small
-   tool calls (list/read/write/edit files, `run_check`, `run_command`, `finish`); the host runs
-   the mandatory checks and the review at `finish`. `read_file` also returns the person's attached
+   tool calls (list/read/write/edit files, `run_check`, `run_command`, `check_web`, `finish`). At
+   `finish` the host only observes facts (founder decision 2026-11-25: the host does not judge
+   whether the work is right): the mandatory build or syntax check, the project's own tests, the page
+   in the browser and the tests the project already had. A real error message there sends the work
+   back once; then it is delivered at once. There is no acceptance contract, checker, model review
+   or «verificato / con riserve» label any more. The chat lists what ran — the host's checks and
+   the model's last run per file, with exit code and an output excerpt — or says «Non l'ho
+   eseguito»; checks that only guess a form (ASCII-only words, an unused helper, a window not
+   observed…) are notes «Da guardare quando lo provi». The person tries it and iterates in the chat;
+   a follow-up continues the same project, and a file it already had is changed with `apply_edit`,
+   not rewritten. A job that stops before delivery ships `progetto.zip` and says why and what ran. `read_file` also returns the person's attached
    documents in `build/in/` as text by page (PDF, .docx, .xlsx, .pptx, .ipynb; 12,000 characters per
    read), parsed offline by `host/crates/documents` in the helper process `earendel-documents`
    (beside `earendel-host`, CPU-limited, killed at 30 s); Rust host only. The previous engine, `developer_jobs.py`
@@ -272,8 +281,9 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    diagnose: plus checks and commands; experiment: plus writes, every changed source restored
    afterwards), at most 10 turns, a 64 KB context and 15 minutes, and returns at most 2000 characters.
    It cannot finish, ask or delegate; at most 6 delegations per job.
-6. **Review** — `developer_review.py`: a separate model call reads the full source against the
-   request; a missing explicit requirement is a defect. The host, not the model, decides PASS.
+6. **Review** — only the previous engine (`DeveloperJob`: migrations, read-only verification) still
+   reads its code once with `developer_review_v2`; its concerns are written as a note, never a label.
+   The tool-loop job has no review since 2026-11-25.
 7. **Learned skills** (M1.24) — `developer_skill_learning.py`: after a native-chat tool-loop job,
    `developer_runtime.learn_after_job` records the skills it read and the host's verdict
    (`skill_usage.py`) and queues it when the host verified it (delivered without concerns, after
@@ -336,7 +346,9 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    measurable offline; loopback bypasses it). Steps: click (accessible
    name), type (field label), press (Enter, Tab…). Result: page text, controls, console errors,
    missing files, blocked requests, `build/web-check/screenshot.png`. Arc gets the `check_web` tool in
-   web jobs (role `frontend` or contract kind `web`); the acceptance checker uses it for kind `web`.
+   web jobs (role `frontend` or a static HTML page); each step returns the page text after it and
+   which numbers changed (a `wait` says «in N s without input»); press, hold, click and wait need no
+   target, and common step names (key, sleep, tap, fill) are accepted.
    Not covered: a project server (`server.mjs`), binary assets (sources are UTF-8 only).
 9. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
    drawing, keys, and `ScreenSampler`/`capture_screen`, using only AppKit/CoreGraphics through
@@ -457,6 +469,44 @@ one part), `builder_tests.rs` (two parts at once on the real sandbox), engine `t
 - **Seen and said.** The Agenti panel lists each part (Costruzione) with its outcome; Stop drops that part
   only. The delivery's "Sotto-agenti:" line says what each part built, its check, whether it was merged, and
   "in parallelo" only when the recorded spans overlap.
+
+## «Cosa ho imparato»: each job leaves something for the next (Rust host, 2026-11-25)
+
+Since the host no longer judges a delivery, the person's reaction in the chat is the outcome, and
+`host/crates/host/src/lessons.rs` turns it into notes for later jobs of the same type.
+
+- **Record.** When a native chat job ends (`runtime_env.rs::run_job` → `record_lesson_job`) the host
+  keeps, in `learned/<key>.json` (0600, support folder, the key of the person's Projects folder): job
+  id, chat id, request, its type (runtime, the person's language, generic domains such as game,
+  audio, data, cli), the facts of its journal (commands and checks that passed or failed, files
+  written, the `end` record, `<file>#<seq>` lines as evidence), its iteration number and the job it
+  fixes. Outcome: `pending`.
+- **Outcome.** `task_loop/completion.rs::handle_completion` first passes the person's next message in
+  that chat to `lessons::person_spoke`: «funziona», «ok» → success; «non funziona», «manca X», any short
+  negated reply → failure with its words (whole words: «funzionalità» is not «funziona»); «aggiungi anche…» → iterated. A thumb in Open WebUI is read
+  from its `feedback` table (read-only, `rating` ±1 with its comment, given after the job ended).
+- **Lesson / recipe.** A failure creates a lesson at once (host text from the person's words); when a
+  later job of the same chat that iterates it is confirmed, the lesson gains what worked. A confirmed
+  job becomes a recipe (files, commands and checks that passed). The model Ollama already holds
+  rewrites each into a short general rule on a thread of its own (`spawn_writer`): only while the
+  admission lock is free and no turn is busy, holding that lock for each call (30 s at most, 160 tokens,
+  no thinking), stopping at the person's next request; a rule with a path or six words
+  in a row of the request is refused and the host text stays. The embedding (`qwen3-embedding:4b`) is
+  computed there too.
+- **Use.** `today_and_person` adds a `<learned>` block to the job's context lines (with the Memoria
+  profile, before the personality): at most 3 items, each with its job id and date. Gate: same runtime,
+  and a shared domain when the item has domains. Score: domain share and request similarity (cosine of
+  embeddings when both exist, word overlap otherwise) times a weight `(1+c)/(1+c+2x)`, where c and x
+  count confirmations and corrections of jobs that were shown the item. Below 0.34 nothing is shown.
+- **Off** with the learned skills' switch (`skill_learning: false`, `EARENDEL_SKILL_LEARNING=0`): the human
+  test gate runs through real chats, so this switch is what keeps it clean. Bench cases enter the job
+  outside a chat (no chat id) and are never recorded or shown anything. Jobs that delivered nothing to
+  judge (a clarifying question, cancelled, an internal error) are not recorded.
+- **Embeddings are opt-in** (`EARENDEL_LESSON_EMBED=1`) until tried live: the embedding model is a second
+  model next to the job's. Without it similarity is word overlap, with runtime nouns left out; an item
+  without domains needs a close request (0.35), one with a single domain a little likeness (0.15).
+- **Page.** Memoria › COSA HO IMPARATO (`packaging/MemoryPage.swift`): `GET /earendel/memory/learned`,
+  `DELETE /earendel/memory/learned/<id>`, the signed-in person only, as the Memoria routes.
 
 ## Measurement
 

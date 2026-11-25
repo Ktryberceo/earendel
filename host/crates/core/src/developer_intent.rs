@@ -304,6 +304,8 @@ fn asks_changes(intent: &str) -> bool {
         r"\b(?:non|don\W?t|do\s+not)\s+(?:cambi\w*|modific\w*|toccar\w*|change|modify|touch|edit)\b"
     ), I).sub(" ", intent, 0);
     pyre!(concat!(
+        // "Build" can mean author a new artifact or compile the current project.
+        r"\bbuild\s+(?:me\s+)?(?:a|an|one|new|single)\s+(?:(?:new|single|self[- ]contained|standalone|static|interactive)\s+)*(?:html\s+(?:file|page)|web\s?page)\b|",
         r"\b(?:aggiung\w*|add|adding|crea\w*|create|genera\w*|generate|implement\w*|ripar\w*|repair|corregg\w*|corrett\w*|correct|",
         r"fix\w*|riscriv\w*|rewrite|scriv\w*|write|svilupp\w*|develop|modific\w*|modify|edit\w*|cambi\w*|change|aggiorn\w*|update|",
         r"sistem\w*|risolv\w*|resolve|solve|migliora\w*|improve|refactor\w*|rinomin\w*|rename|cancell\w*|elimin\w*|delete|",
@@ -412,6 +414,24 @@ fn named_runtimes(intent: &str) -> Vec<&'static str> {
     .collect()
 }
 
+/// A visual or interactive request that names no language, no technology and no native window.
+fn visual_without_technology(request: &str, route: &Value) -> bool {
+    let intent = selection_str(request);
+    if !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
+        return false;
+    }
+    let native = pyre!(concat!(
+        r"\b(?:finestra|window|nativ[ao]|native|desktop|scrivania|macos|mac\s*os|app\s+(?:per|for)\s+(?:il\s+)?mac|menu\s*bar|",
+        r"barra\s+dei\s+menu|terminale|terminal|riga\s+di\s+comando|command\s*line|cli|html|pagina|page|sito|website|web)\b"), I);
+    if native.is_search(&intent) {
+        return false;
+    }
+    let visual = pyre!(concat!(
+        r"\b(?:gioc\w*|videogioc\w*|games?|animazion\w*|animat\w*|visualizzazion\w*|visuali[sz]\w*|simulazion\w*|simulator\w*|",
+        r"simulat\w*|grafic[oi]\s+interattiv\w*|interattiv\w*|interactive|disegn\w*|draw\w*|quiz)\b"), I);
+    visual.is_search(&intent) || truthy(get(route, "graphical"))
+}
+
 /// `_default_runtime`: the runtime of a project whose language nobody named, or None when someone
 /// named one.
 ///
@@ -430,11 +450,72 @@ fn default_runtime(request: &str, role: &Value, route: &Value) -> Option<&'stati
     Some(if truthy(get(route, "graphical")) { "rust" } else { "python" })
 }
 
+/// A service name can be input data for a filter. Keep the ordinary backend
+/// interpretation unless the request explicitly describes both streams and a field.
+fn backend_requested(intent: &str) -> bool {
+    if pyre!(r"\b(?:backend|back[ -]end|api|server)\b", I).is_search(intent) {
+        return true;
+    }
+    if !pyre!(r"\b(?:servizio|service)\b", I).is_search(intent) {
+        return false;
+    }
+    let input = pyre!(r"\b(?:stdin|standard input|input standard)\b", I);
+    let output = pyre!(r"\b(?:stdout|standard output|output standard)\b", I);
+    if !input.is_search(intent) || !output.is_search(intent) {
+        return true;
+    }
+    let service_target = pyre!(concat!(
+        r"\b(?:un|il|a|the)\s+(?:(?:python|node(?:\.js)?|rust|web|background|network)\s+)?(?:servizio|service)\b(?!\s+(?:field|column|key)\b)|",
+        r"\b(?:https?|endpoint|daemon|demone|listen(?:s|ing)?|in ascolto)\b"), I);
+    let field = pyre!(concat!(
+        r"\b(?:campo|chiave|colonna|field|key|column)\s+(?:(?:named|called|chiamat[oa])\s+)?(?:service|servizio)\b|",
+        r"\b(?:service|servizio)\s+(?:field|column|key)\b|",
+        r"\b(?:con|with|fields?|camp[oi])\s+(?:service|servizio)\s*[(,:]"), I);
+    service_target.is_search(intent) || !field.is_search(intent)
+}
+
+/// The explicit deliverable used for workspace selection, behavioural checks and delivery.
+pub fn static_file_format(request: &str) -> Option<&'static str> {
+    let text = normalize_developer_intent(&py::s(request));
+    // A file in the inputs or outputs of a requested CLI is not the program itself.
+    let executable = pyre!(concat!(
+        r"\b(?:script|program(?:ma)?|utility|cli|tool|convertitore|converter|generatore|generator|parser|backend|server)\s+",
+        r"(?:in|che|that|which|per|to|for|python|rust|node|genera\w*|reads?|writes?)\b|",
+        r"\b(?:python|node(?:\.js)?|rust)\s+(?:script|program|tool|cli|server)\b|",
+        r"\b(?:with|using|and|con|e)\s+(?:(?:a|an|un|uno|il|una)\s+)?",
+        r"(?:python|node(?:\.js)?|rust|backend|server|react|vue|svelte)\b"), I);
+    if executable.is_search(&text) {
+        return None;
+    }
+    // The type of the requested artifact is independent of the verb or its conjugation.
+    let artifact = pyre!(concat!(
+        r"\b(?:pagina\s+(?:web|html|statica)|(?:static|web|html)\s+page|webpage|single[- ]page\s+html|",
+        r"file\s+(?:statico\s+)?(?:html|json|csv|txt|md|markdown)|(?:html|json|csv|txt|markdown)\s+file)\b"), I);
+    for target in artifact.finditer(&text) {
+        let before = &text[..target.start()];
+        let after = &text[target.end()..];
+        if pyre!(r"\b(?:from|read|load|parse|import|dal|da|leggi|carica|importa)\s+(?:(?:a|an|the|un|uno|il|single|singolo)\s+)*$", I).is_search(before)
+            || pyre!(r"^\s+(?:as\s+(?:an?\s+)?input|come\s+(?:dati?\s+di\s+)?input|in\s+ingresso)\b", I).is_search(after)
+        {
+            continue;
+        }
+        let label = target.as_str().to_ascii_lowercase();
+        if label.contains("page") || label.contains("pagina") || label.contains("html") {
+            return Some("html");
+        }
+        if label.contains("markdown") || label.contains("md") {
+            return Some("md");
+        }
+        return ["json", "csv", "txt"].into_iter().find(|format| label.contains(format));
+    }
+    None
+}
+
 /// `_contract`: the developer contract a request selects by keywords.
 pub fn contract(request: &str) -> Value {
     let intent = selection_str(request);
     let front = pyre!(r"\b(?:frontend|front[ -]end|sito|website|interfaccia)\b", I).is_search(&intent);
-    let back = pyre!(r"\b(?:backend|back[ -]end|api|server|servizio|service)\b", I).is_search(&intent);
+    let back = backend_requested(&intent);
     let role = if front && !back {
         "frontend"
     } else if back && !front {
@@ -443,13 +524,15 @@ pub fn contract(request: &str) -> Value {
         "development"
     };
     let runtimes = named_runtimes(&intent);
+    let format = static_file_format(request);
+    let web_page = format == Some("html");
     let runtime: Option<&str> = if runtimes.len() == 1 {
         Some(runtimes[0])
     } else if !runtimes.is_empty() {
         None
     } else if role == "frontend" {
         Some("node")
-    } else if role == "backend" {
+    } else if role == "backend" || web_page {
         Some("python")
     } else {
         None
@@ -466,8 +549,11 @@ pub fn contract(request: &str) -> Value {
     result.insert("role".into(), py::s(role));
     result.insert("runtime".into(), runtime.map(py::s).unwrap_or(Value::Null));
     result.insert("project_slug".into(), Value::Null);
-    result.insert("needs_build".into(), Value::Bool(needs_build));
-    result.insert("needs_launch".into(), Value::Bool(launch().is_search(&intent) || graphical));
+    if let Some(format) = format {
+        result.insert("static_format".into(), py::s(format));
+    }
+    result.insert("needs_build".into(), Value::Bool(!web_page && needs_build));
+    result.insert("needs_launch".into(), Value::Bool(!web_page && (launch().is_search(&intent) || graphical)));
     result.insert("export_desktop".into(), Value::Bool(desktop().is_search(&intent)));
     let request_value = py::s(request);
     result.insert("needs_migration".into(), Value::Bool(migration_requested(&request_value)));
@@ -654,7 +740,23 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
         _ => unreachable!(),
     };
     let runtime = get(route, "runtime").as_str().filter(|r| ["rust", "python", "node"].contains(r));
-    let runtime = runtime.or_else(|| default_runtime(request, &result["role"], route));
+    // With no language or technology named, the delivery is what the person can open at once and the
+    // host can try with the job's tools, with no external dependencies: for something visual or
+    // interactive, one offline HTML page (canvas, Web Audio); otherwise a script (coordinator,
+    // 2026-11-25: a game with no language became a native Rust window that never compiled in 15 min).
+    if runtime.is_none() && !result.contains_key("static_format") && visual_without_technology(request, route) {
+        result.insert("static_format".into(), py::s("html"));
+        result.insert("needs_build".into(), json!(false));
+        result.insert("needs_launch".into(), json!(false));
+    }
+    // The router may mark interactive browser content as a native Rust window.
+    // Its containing workspace can use the ordinary lightweight runtime.
+    let web_page = result.get("static_format").and_then(Value::as_str) == Some("html");
+    let runtime = if web_page {
+        runtime.filter(|r| *r != "rust").or(Some("python"))
+    } else {
+        runtime.or_else(|| default_runtime(request, &result["role"], route))
+    };
     if let Some(runtime) = runtime {
         result.insert("runtime".into(), py::s(runtime));
         result.insert("prerequisites".into(), prerequisites(Some(runtime)));
@@ -666,7 +768,7 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
             result.shift_remove("help");
         }
     }
-    let graphical = truthy(get(route, "graphical")) && result["runtime"].as_str() == Some("rust");
+    let graphical = !web_page && truthy(get(route, "graphical")) && result["runtime"].as_str() == Some("rust");
     // The model's reading decides whether there is a window to watch, not keywords: "me li mostri
     // a gruppi" made a command-line duplicate finder a window app (0.2.8, 2026-10-23).
     result.insert("needs_launch".into(), Value::Bool(graphical));
@@ -904,6 +1006,64 @@ mod tests {
         developer_request(&json!({"user_message": text}), true, &routes).unwrap()
     }
 
+    /// No language or technology named: something visual or interactive is one offline HTML page the
+    /// person opens at once; data work is a script; a named language or a native window is kept.
+    /// Requests written for this test only.
+    #[test]
+    fn with_no_technology_named_the_delivery_is_what_opens_at_once() {
+        for text in ["Fammi un gioco di ping pong con i tasti freccia", "Preparami un'animazione del sistema solare con i pianeti che girano",
+                     "Voglio una simulazione di un pendolo con lo smorzamento regolabile"] {
+            let c = routed(text, develop(Value::Null, false));
+            assert_eq!((c["static_format"].clone(), c["needs_launch"].clone()), (json!("html"), json!(false)), "{text}: {c}");
+            assert_ne!(c["runtime"], "rust", "{text}");
+        }
+        for (text, graphical) in [("Scrivimi uno script che somma le colonne di un CSV", false), ("Fammi un gioco di ping pong in Rust", true),
+                                  ("Fammi un'app con una finestra nativa per il Mac che mostra un orologio", true)] {
+            let c = routed(text, develop(Value::Null, graphical));
+            assert_eq!(c["static_format"], Value::Null, "{text}: {c}");
+        }
+    }
+
+    #[test]
+    fn a_requested_html_page_is_checked_in_the_browser_even_on_a_graphical_rust_route() {
+        let text = "Create an interactive star chart. Deliver it as a single HTML page.";
+        for runtime in [json!("rust"), Value::Null] {
+            let page = routed(text, develop(runtime, true));
+            assert_eq!(page["needs_launch"], false, "a browser page cannot satisfy the native-window observation");
+            assert_eq!(page["needs_build"], false);
+            assert_eq!(page["static_format"], "html");
+            assert_ne!(page["runtime"], "rust");
+            assert!(!page["skill_error"].as_bool().unwrap_or(false));
+        }
+
+        for text in [
+            "Create a native Rust window for lab measurements.",
+            "Build a Rust program that reads a single HTML page as input and shows a graph in its native window.",
+        ] {
+            let app = routed(text, develop(json!("rust"), true));
+            assert_eq!(app["runtime"], "rust");
+            assert_eq!(app["needs_launch"], true);
+            assert_eq!(app["static_format"], Value::Null);
+        }
+    }
+
+    #[test]
+    fn stream_filters_with_service_fields_keep_the_command_line_role() {
+        let requests = [
+            ("Build a Python CLI that reads tickets from stdin and writes their ids to stdout. Each ticket has a field called service.", "development"),
+            ("Write a CLI that reads stdin and copies the service field to stdout.", "development"),
+            ("Crea un programma Python. Legge da stdin record con service (stringa) e peso. Scrive su stdout una riga per ciascun servizio.", "development"),
+            ("Build a Python HTTP server. Its import tool reads the service field from stdin and writes ids to stdout.", "backend"),
+            ("Build a Python service. Its helper reads a field called service from stdin and writes labels to stdout.", "backend"),
+            ("Build a Python tool to inspect the service.", "backend"),
+        ];
+        for (request, role) in requests {
+            let selected = routed(request, develop(json!("python"), false));
+            assert_eq!(selected["role"], role, "{request}");
+            assert_eq!(selected["runtime"], "python");
+        }
+    }
+
     /// Live final27s, 2026-11-03: «Nel progetto trova in quali file e in quali righe si calcola la media dei
     /// voti, e mostrami quelle righe senza cambiare nulla» in a project chat. A request to find or show the
     /// project's code changes nothing: the job reads and searches, and edits no file.
@@ -919,6 +1079,19 @@ mod tests {
                      "Find the function that prints the grade and make it round to one decimal", "trova il bug nel progetto e sistemalo"] {
             assert!(!inspection_requested(text), "{text}");
             assert_eq!(contract(text)["run_only"], json!(false), "{text}");
+        }
+    }
+
+    #[test]
+    fn building_a_new_html_file_is_creation_while_building_an_existing_project_is_run_only() {
+        for request in [
+            "Build a single HTML file for a weekly calendar.",
+            "Build one self-contained HTML file and show me the result.",
+        ] {
+            assert_eq!(contract(request)["run_only"], json!(false), "{request}");
+        }
+        for request in ["Build the existing project", "Run the build for the existing project"] {
+            assert_eq!(contract(request)["run_only"], json!(true), "{request}");
         }
     }
 
@@ -985,6 +1158,24 @@ mod tests {
         let c = developer_request(&body, true, &routes).unwrap();
         assert_eq!((&c["runtime"], &c["project_slug"]), (&json!("rust"), &json!("orto")));
         assert!(c["request"].as_str().unwrap().contains(first));
+    }
+
+    /// Founder decision 2026-11-25: the person judges the work and iterates in the chat, so a
+    /// complaint after a delivery («non funziona, cambia X») continues that project, never a new one.
+    #[test]
+    fn a_complaint_after_a_delivery_continues_the_same_project() {
+        let first = "Crea una pagina HTML con un gioco di memoria a carte";
+        let mut routes = Routes::new();
+        let next = "non funziona, cambia il colore delle carte girate";
+        routes.remember(first, develop(Value::Null, false));
+        routes.remember(next, develop(Value::Null, false));
+        let body = json!({"messages": [{"role": "user", "content": first},
+                                       {"role": "assistant", "content": "Fatto. Ecco cosa è stato eseguito e cosa è uscito."},
+                                       {"role": "user", "content": next}]});
+        let c = developer_request(&body, true, &routes).unwrap();
+        assert_eq!(c["continues"], json!(true), "{c}");
+        let request = c["request"].as_str().unwrap();
+        assert!(request.contains(first) && request.contains(next), "{c}");
     }
 
     #[test]

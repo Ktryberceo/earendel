@@ -1,14 +1,16 @@
 # Earendel — operating manual for any AI working on this project
 
 Earendel is a local, offline-first macOS workshop. Its assistant, **Arc**, runs open-weight
-models through Ollama on the founder's Mac. Its host (task module, developer job, tools,
-acceptance, review) is the Rust binary `earendel-host` built from `host/`. Earendel is Rust: since
+models through Ollama on the founder's Mac. Its host (task module, developer job, tools, the
+build and tests run at finish) is the Rust binary `earendel-host` built from `host/`. Earendel is Rust: since
 2026-10-30 there is no Python rollback host. The frozen Python host in `scripts/` is history, not
 shipped and not run; the only Python in the app is the chat's (Open WebUI and the plug-in sources
 pinned into it) ([docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md)). Not in Rust,
 so not available: the Docker backend (off by default before). Subagents (`delegate`, builder parts)
 run in the Rust host. The switch runbook ([docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md))
-is history.
+is history. Since 2026-11-25 the host does not judge whether a delivery is right (no acceptance
+contract, checker, model review or «verificato» label): it delivers the facts of what ran, and the
+person decides and iterates in the chat (founder decision, ROADMAP «Founder decisions»).
 
 The one-year goal (by 2027-10) is a companion that completes software, systems/kernel,
 neural-network and hardware-interface tasks **offline**, with results verified by real builds, tests and simulators.
@@ -154,6 +156,13 @@ release builds; cleaning artifacts your own sessions created.
 | [docs/archive/](docs/archive/) | Superseded process and evidence, read-only history |
 
 ## 9. Runtime facts
+
+- Founder decisions that shape every job: the host does not judge whether a delivery is right; it
+  shows the facts of what ran (2026-11-25), and the person decides and iterates in the chat.
+  Light, Medium and Heavy are three distinct slots the person chooses: name the model in each, never
+  the slot alone. On the 64 GB Mac one model (or two, only when the RAM allows) must suffice, and one
+  alone must be correct and fast (`memory_mode` «one»); the shipped defaults are in the engine's
+  role files, not here.
 
 - Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
   Open WebUI `47322` (run by the host from the bundle, or Docker with `EARENDEL_CHAT=docker`);

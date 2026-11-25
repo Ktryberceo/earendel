@@ -545,18 +545,109 @@ fn test_probe_cache_is_bound_to_all_actual_lease_fds_and_identity() {
 // ------------------------------------------------------------------------------ HostExecution
 
 #[test]
-fn test_compiler_setcontrol_does_not_block_setsid_and_cargo_is_closed() {
-    // The setsid half is tests/exec.rs::compiler_setcontrol_does_not_block_setsid.
+fn cargo_builds_and_tests_a_std_only_package_and_refuses_one_that_runs_other_code() {
+    // Coordinator, 2026-11-25: cargo offline, its own CARGO_HOME, only for a package with no
+    // dependencies and no build.rs. The setsid half is tests/exec.rs::compiler_setcontrol_does_not_block_setsid.
     let temp = Temp::new();
     let mut workspace = open(&temp.0.join("project"));
-    for profile in ["cargo_build", "cargo_test"] {
-        let result = workspace.run(profile, "", None, 120.0).unwrap();
-        assert!(!result.ok);
-        assert_eq!(
-            result.reason.as_deref(),
-            Some("cargo_disabled_untrusted_build_scripts")
-        );
+    // No Cargo.toml: refused.
+    let result = workspace.run("cargo_build", "", None, 120.0).unwrap();
+    assert_eq!(result.reason.as_deref(), Some("cargo_disabled_untrusted_build_scripts"), "{result:?}");
+    workspace.write_file("Cargo.toml", "[package]\nname = \"conta\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n").unwrap();
+    workspace.write_file("src/main.rs", "fn double(x: i32) -> i32 { x * 2 }\nfn main() { println!(\"{}\", double(21)); }\n#[cfg(test)]\nmod tests { use super::*; #[test] fn doubles() { assert_eq!(double(2), 4); } }\n").unwrap();
+    workspace.write_file("tests/cli.rs", "#[test]\nfn runs() { assert_eq!(1 + 1, 2); }\n").unwrap();
+    let built = workspace.run("cargo_build", "", None, 300.0).unwrap();
+    assert!(built.ok, "{built:?}");
+    let output = std::process::Command::new(temp.0.join("project/build/app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "42");
+    let tested = workspace.run("cargo_test", "", None, 300.0).unwrap();
+    assert!(tested.ok, "{tested:?}");
+    assert!(!temp.0.join("project/Cargo.lock").exists(), "the project folder is not changed");
+    // A dependency, a build script or a .cargo config: refused, nothing runs.
+    for (path, text) in [("Cargo.toml", "[package]\nname = \"conta\"\nversion = \"0.1.0\"\n\n[dependencies]\nlocale = { path = \"../locale\" }\n"),
+                         ("build.rs", "fn main() {}\n")] {
+        let mut other = open(&temp.0.join(format!("other-{}", path.replace('.', "-"))));
+        other.write_file("Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n").unwrap();
+        other.write_file("src/main.rs", "fn main() {}\n").unwrap();
+        other.write_file(path, text).unwrap();
+        for profile in ["cargo_build", "cargo_test"] {
+            let result = other.run(profile, "", None, 120.0).unwrap();
+            assert_eq!(result.reason.as_deref(), Some("cargo_disabled_untrusted_build_scripts"), "{path} {profile}: {result:?}");
+        }
     }
+}
+
+/// ambiente-offline, 2026-11-25: dependencies come from the curated mirror only. macroquad and rand
+/// from it build with the network denied; a crate it lacks fails with cargo's own «no matching
+/// package». Skipped where the mirror is not installed.
+#[test]
+fn cargo_takes_dependencies_from_the_offline_mirror_only() {
+    if crate::toolchains::offline_packages().is_none() {
+        eprintln!("no offline mirror here: skipped");
+        return;
+    }
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("gioco"));
+    workspace.write_file("Cargo.toml", "[package]\nname = \"gioco\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nmacroquad = \"0.4.16\"\nrand = \"0.8\"\n").unwrap();
+    workspace.write_file("src/main.rs", "use macroquad::prelude::*;\n#[macroquad::main(\"Gioco\")]\nasync fn main() {\n    let _r: u8 = ::rand::random();\n    if std::env::args().any(|a| a == \"--check\") { println!(\"ok\"); return; }\n    loop { clear_background(BLACK); next_frame().await }\n}\n").unwrap();
+    let built = workspace.run("cargo_build", "", None, 600.0).unwrap();
+    assert!(built.ok, "{built:?}");
+    assert!(temp.0.join("gioco/build/app").is_file());
+    let mut other = open(&temp.0.join("altro"));
+    other.write_file("Cargo.toml", "[package]\nname = \"altro\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nggez = \"0.9\"\n").unwrap();
+    other.write_file("src/main.rs", "fn main() {}\n").unwrap();
+    let failed = other.run("cargo_build", "", None, 300.0).unwrap();
+    assert!(!failed.ok && failed.stderr.contains("no matching package named `ggez`"), "{failed:?}");
+}
+
+/// Build 22, m3: the model wrote src/main.rs and rust_build (no path) said file_not_found. The entry of
+/// a Cargo-style layout is found; cargo_build in the real sandbox builds the same project.
+#[test]
+fn rust_build_finds_src_main_rs_and_cargo_builds_the_same_layout() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("vocali"));
+    workspace.write_file("Cargo.toml", "[package]\nname = \"vocali\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    workspace.write_file("src/main.rs", "fn main() { println!(\"5/4\"); }\n").unwrap();
+    let built = workspace.run("rust_build", "", None, 300.0).unwrap();
+    assert!(built.ok, "{built:?}");
+    let cargo = workspace.run("cargo_build", "", None, 300.0).unwrap();
+    assert!(cargo.ok, "{cargo:?}");
+    let output = std::process::Command::new(temp.0.join("vocali/build/app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "5/4");
+}
+
+/// collaudo-app, build 23: a Cargo.toml beside a root main.rs (no src/) never went through cargo. Its
+/// root main.rs is the package's binary.
+#[test]
+fn cargo_builds_a_package_whose_source_is_a_root_main_rs() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("quadrato"));
+    workspace.write_file("Cargo.toml", "[package]\nname = \"quadrato\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    workspace.write_file("main.rs", "fn main() { println!(\"su\"); }\n").unwrap();
+    let built = workspace.run("cargo_build", "", None, 300.0).unwrap();
+    assert!(built.ok, "{built:?}");
+    let output = std::process::Command::new(temp.0.join("quadrato/build/app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "su");
+}
+
+#[test]
+fn a_cargo_manifest_with_any_dependency_or_build_code_is_refused() {
+    use crate::runs::cargo_refusal;
+    let ok = "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\n[dev-dependencies]\n[[bin]]\nname = \"a\"\n";
+    assert_eq!(cargo_refusal(&["Cargo.toml", "src/main.rs"], Some(ok)), None);
+    // Registry requirements are allowed (resolved from the mirror).
+    for manifest in ["[dependencies]\nrand = \"0.8\"\n", "[dependencies]\nbevy = { version = \"0.15\", default-features = false, features = [\"2d\"] }\n", "[dev-dependencies]\napprox = \"0.5\"\n"] {
+        assert_eq!(cargo_refusal(&["Cargo.toml"], Some(manifest)), None, "{manifest}");
+    }
+    for manifest in ["[dependencies]\nx = { git = \"https://example.org/x\" }\n", "[dev-dependencies]\nx = { path = \"../x\" }\n", "[build-dependencies]\ncc = \"1\"\n",
+                     "[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n", "[dependencies.serde]\nversion = \"1\"\n",
+                     "[package]\nname = \"a\"\nbuild = \"gen.rs\"\n", "[lib]\nproc-macro = true\n", "[workspace]\nmembers = [\"b\"]\n",
+                     "[patch.crates-io]\nx = { path = \"x\" }\n", "[package]\nlinks = \"z\"\n"] {
+        assert!(cargo_refusal(&["Cargo.toml"], Some(manifest)).is_some(), "{manifest}");
+    }
+    assert_eq!(cargo_refusal(&["Cargo.toml", "build.rs"], Some(ok)), Some("build_script"));
+    assert_eq!(cargo_refusal(&["Cargo.toml", ".cargo/config.toml"], Some(ok)), Some("cargo_config"));
+    assert_eq!(cargo_refusal(&["src/main.rs"], None), Some("no_cargo_toml"));
 }
 
 fn built(workspace: &mut Workspace, source: &str) -> Report {
@@ -1477,4 +1568,26 @@ fn test_diagnose_stops_at_its_time_limit() {
     assert!(workspace.run("diagnose", "main.py", None, 60.0).unwrap().ok);
     let report = workspace.run("diagnose", "main.py", None, 0.01).unwrap();
     assert!(!report.ok && report.timed_out, "{report:?}");
+}
+
+/// collaudo-app, build 8: `run_check node_test` with path «tests» was refused as unsafe_path (a folder
+/// read as a file), and the job's own tests could not run. A folder of the project runs the
+/// JavaScript test files inside it.
+#[test]
+fn node_test_on_a_folder_runs_its_test_files() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("project"));
+    workspace.node_isolation_supported = true;
+    workspace.tools.node = Some("/fixture/node".into());
+    workspace.write_file("main.js", "// app\n").unwrap();
+    workspace.write_file("tests/somma.test.js", "// test\n").unwrap();
+    workspace.write_file("tests/route.js", "// test\n").unwrap();
+    workspace.write_file("tests/data.json", "{}\n").unwrap();
+    match workspace.check_identity("node_test", "tests") {
+        crate::runs::Identity::Node(_, files) => {
+            let names: Vec<&str> = files.iter().map(|f| f.rsplit('/').next().unwrap()).collect();
+            assert_eq!(names, ["route.js", "somma.test.js"], "{files:?}");
+        }
+        other => panic!("{other:?}"),
+    }
 }

@@ -32,6 +32,7 @@ pub mod plan_engine;
 pub mod rea_job;
 pub mod search_files;
 pub mod skill_sources;
+mod static_delivery;
 pub mod review_v2_job;
 pub mod tool_loop;
 pub mod write_diagnostics;

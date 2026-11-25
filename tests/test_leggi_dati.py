@@ -73,5 +73,14 @@ class RealFiles(unittest.TestCase):
             self.assertIsNone(parse_number(text), text)
 
 
+    def test_a_missing_file_is_named_not_read_as_data(self):
+        # collaudo-app 2026-11-24: load_table('spese.csv') with no such file parsed the name as a CSV
+        # (header ['spese.csv']), and the program said «colonna 'categoria' non trovata».
+        for name in ('spese.csv', 'dati/spese.tsv', 'export'):
+            with self.assertRaises(FileNotFoundError, msg=name):
+                load_table(name)
+        self.assertEqual(load_table('a;b\n1;2\n'), (['a', 'b'], [['1', '2']]))
+        self.assertEqual(load_table('a,b')[0], ['a', 'b'])
+
 if __name__ == '__main__':
     unittest.main()

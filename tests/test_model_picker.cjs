@@ -180,3 +180,25 @@ test('with the menu closed, ⌘digits are left to the app', async () => {
   assert.equal(key.defaultPrevented, false);
   assert.deepEqual(chosen, []);
 });
+
+test('an unchanged selector row causes no further child-list mutation', async () => {
+  const { ui, picker } = load();
+  picker.ensure();
+  await settle();
+  const row = ui.rows[0];
+  const hint = row.querySelector('.earendel-jump');
+  const text = Object.getOwnPropertyDescriptor(El.prototype, 'textContent');
+  let replacements = 0;
+  Object.defineProperty(hint, 'textContent', {
+    get() { return text.get.call(this); },
+    set(value) { replacements++; text.set.call(this, value); },
+  });
+  // Svelte may reuse an existing row for a different model.
+  row.setAttribute('data-value', MODELS[2]);
+  picker.ensure();
+  assert.equal(hint.textContent, '⌘3');
+  assert.equal(replacements, 1);
+  // Replacing even identical text creates a fresh text child and wakes the observer.
+  picker.ensure();
+  assert.equal(replacements, 1, 'the observer must reach a stable DOM');
+});

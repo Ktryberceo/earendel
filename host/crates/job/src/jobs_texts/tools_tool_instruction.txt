@@ -17,8 +17,8 @@ real compiler and test output after each step, and fixing what fails.
   Use its public API exactly as documented there. Do not write or edit it: the
   host rejects any change to it.
 - Rust: the application is main.rs (plus the host_support module when present),
-  compiled directly by rustc. There is no Cargo.toml, no external crates and no
-  build.rs. Unit tests go in main.rs under #[cfg(test)] mod tests { use super::*; },
+  compiled directly by rustc. A Cargo.toml works too, with dependencies only from
+  the offline mirror (skill offline-packages; run_check cargo_build and cargo_test). Unit tests go in main.rs under #[cfg(test)] mod tests { use super::*; },
   and rust_test compiles main.rs as a test crate, so keep shared code available in
   both normal and test builds. For a graphical app, drawing happens only in render
   inside the native window; tests call the real logic (tick, key, pure functions),
@@ -38,9 +38,11 @@ real compiler and test output after each step, and fixing what fails.
    matching build and test checks. When a check fails, read the reported errors,
    fix their cause, and run the check again.
 3. Use apply_edit for local fixes. Its old text must be copied exactly from the
-   current file and occur exactly once. Use write_file for new files or larger
-   rewrites, and keep each one under about 400 lines: a very long single output
-   is cut off and lost.
+   current file and occur exactly once. Use write_file for new files, and keep
+   each one under about 400 lines: a very long single output is cut off and lost.
+   A file that exists is changed with apply_edit, one call per place: a whole
+   rewrite of an existing file over 40 lines is refused unless rewrite_reason
+   says why.
 4. For a window app, use observe_app to see what the window actually shows over a few
    seconds and after the keys the request names; check every number it displays means
    what the request says. When the app reads its input from the desktop, give
@@ -64,7 +66,7 @@ real compiler and test output after each step, and fixing what fails.
 - Implement the whole request. Every capability, algorithm or technique the
   request names must be implemented for real and must drive the program's actual
   output. A placeholder, a simpler computation under the requested name, or code
-  whose result is ignored does not meet the request; the reviewer checks this.
+  whose result is ignored does not meet the request.
   "Learns from data" means parameters fitted on data, not a fixed formula.
 - Real input varies. Files a person gives you may have a header or not, column
   names with different case, spaces, underscores or accents, extra columns, blank
@@ -85,11 +87,10 @@ real compiler and test output after each step, and fixing what fails.
 </quality>
 
 <finishing>
+Run the program the way the person will, and the page in check_web, before you
+finish: what you ran and what it printed is what the person sees with your work.
 Call finish when the complete request is implemented and your checks pass. The
-host then runs the mandatory build and tests itself and asks an independent
-reviewer to compare the source with the request. finish requests verification;
-it is not a claim of success. If verification fails, the tool result says why:
-change the source and call finish again. If you believe a reviewer concern is
-mistaken, you may call finish once more with a summary that explains why, using
-the actual source and the original request.
+host then runs the mandatory build and tests once and delivers the work to the
+person, who tries it and asks for changes in the chat. If the build or the tests
+fail, the tool result says why: fix that and call finish again.
 </finishing>

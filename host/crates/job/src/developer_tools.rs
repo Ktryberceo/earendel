@@ -118,7 +118,7 @@ pub const READ_LIMIT_BYTES: usize = 32 * 1024;
 pub const GENERATION_RETRIES: usize = 1;
 pub const OUTPUT_EXCERPT_BYTES: usize = 3072;
 pub const NO_TOOL_STREAK_LIMIT: i64 = 3;
-pub const TOOL_PROFILES: [&str; 6] = ["node_check", "node_test", "python_check", "python_test", "rust_build", "rust_test"];
+pub const TOOL_PROFILES: [&str; 8] = ["node_check", "node_test", "python_check", "python_test", "rust_build", "rust_test", "cargo_build", "cargo_test"];
 pub const FAILURE_FOCUS_BYTES: usize = 6144;
 /// A continued turn (0.2.18 native round): the program's earlier output on the person's file,
 /// and what an edit changed in it. A correction must not lose lines the person did not ask to
@@ -235,11 +235,11 @@ fn with_shared_tools(mut table: Value) -> Value {
 /// `check_web`, offered only in web jobs (appended, so every other job's tool table is unchanged).
 pub fn web_tool() -> Value {
     json!({"type": "function", "function": {"name": "check_web",
-        "description": "For a web page (index.html with its CSS and JavaScript): the host serves the project's files and opens the page in a real browser (no network), does your steps as a person would, and returns the text the page shows, its controls, console errors and missing files; a screenshot goes to build/web-check/. Use it to check that the page works and changes when it should.",
+        "description": "For a delivered HTML page: the host serves the project's files and opens the page in a real browser (no network), does your steps as a person would, and returns the text the page shows, its controls, console errors and missing files; a screenshot goes to build/web-check/. Use it to check that the page works and changes when it should.",
         "parameters": {"type": "object", "properties": {
-            "steps": {"type": "array", "description": "In order, at most 10, e.g. [{\"action\": \"type\", \"target\": \"Nome\", \"text\": \"Ada\"}, {\"action\": \"click\", \"target\": \"Salva\"}]. action: click (target: a button's or link's visible name), type (target: the field's label, text: what to type), press (text: Enter).",
-                      "items": {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "type", "press"]}, "target": {"type": "string"}, "text": {"type": "string"}}, "required": ["action"]}},
-            "path": {"type": "string", "description": "Page to open (optional, default index.html)."}}, "required": []}}})
+            "steps": {"type": "array", "description": "In order, at most 10, e.g. [{\"action\": \"click\", \"target\": \"GIOCA\"}, {\"action\": \"press\", \"text\": \"Space\"}, {\"action\": \"wait\", \"seconds\": 3}]. click (target: a visible name; none: the page's drawing), type (target: the field's label, text), press (text: a key, Space, Enter, ArrowLeft…), hold (text: a key, seconds), drag (text: dx,dy), wait (seconds, up to 5). Each step returns the page text after it and which numbers changed.",
+                      "items": {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "type", "press", "hold", "drag", "wait"]}, "target": {"type": "string"}, "text": {"type": "string"}, "seconds": {"type": "number"}}, "required": ["action"]}},
+            "path": {"type": "string", "description": "Project-relative HTML path (optional for the only HTML page or index.html)."}}, "required": []}}})
 }
 
 /// `NO_SHELL_TOOLS`: run_command of jobs without the shell (bench/run.py --no-shell): one
@@ -257,7 +257,7 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 20] = [
     (crate::search_files::NAME, crate::search_files::ARGUMENTS.0, crate::search_files::ARGUMENTS.1),
     (VIEW_IMAGE, &["path"], &["question"]),
     (QUERY_TABLE, &["path"], &["sql", "limit"]),
-    ("write_file", &["path", "content"], &[]),
+    ("write_file", &["path", "content"], &["rewrite_reason"]),
     ("apply_edit", &["path", "old", "new"], &[]),
     (crate::notebook_edit::NAME, crate::notebook_edit::ARGUMENTS.0, crate::notebook_edit::ARGUMENTS.1),
     ("delete_file", &["path"], &[]),
@@ -636,7 +636,7 @@ pub fn host_problem(reason: &Value) -> bool {
     let tools = ["python", "node", "rustc", "cargo", "clang", "ffmpeg", "ffprobe", "sandbox-exec"];
     reason.ends_with("_requires_isolation_none")
         || tools.iter().any(|t| reason == format!("missing_{t}"))
-        || ["sandbox_unavailable", "sandbox_probe_failed", "project_prerequisite_missing"].contains(&reason.as_str())
+        || ["sandbox_unavailable", "sandbox_probe_failed", "project_prerequisite_missing", "web_check_unavailable"].contains(&reason.as_str())
 }
 
 /// `float(x)` for a number, a bool or a numeric str.
@@ -923,7 +923,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
         "read_web_page" => format!("legge la pagina {}", code(&arg("url"), 80)),
         "connector_read" => crate::connector_tool::step_text(arguments),
         "connector_write" => crate::connector_tool::write_step_text(arguments),
-        "finish" => "chiede la verifica finale".to_string(),
+        "finish" => "consegna il lavoro".to_string(),
         other => other.to_string(),
     };
     let reason = get(result, "reason");

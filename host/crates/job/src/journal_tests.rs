@@ -176,6 +176,7 @@ fn every_intent_has_one_result_and_file_hashes_match_the_project() {
     assert!(journal::open_intents(&rows).is_empty());
 }
 
+
 #[test]
 fn commands_record_cwd_exit_code_and_a_stream_with_the_same_exit() {
     let t = Temp::new("commands");
@@ -738,4 +739,90 @@ fn each_changing_call_sends_the_diff_between_its_blobs() {
     assert_eq!((diffs[0]["files"][0]["plus"].clone(), diffs[0]["files"][0]["minus"].clone()), (json!(2), json!(1)));
     assert_eq!((diffs[1]["files"][0]["path"].clone(), diffs[1]["files"][0]["op"].clone(), diffs[1]["files"][0]["plus"].clone()), (json!("nuovo.py"), json!("added"), json!(1)));
     assert_eq!(diffs[2]["files"][0]["diff"], json!("--- a/main.py\n+++ b/main.py\n@@ -1,4 +1,3 @@\n a = 1\n b = 20\n-c = 3\n print(a + b)\n"));
+}
+
+/// Defect 5 (lavori-veloci, 2026-11-24): the reuse of the prompt cache between a job's model calls
+/// was visible only in llama-server's log. Each model turn is journaled with the prompt tokens it
+/// read, those reused from the cache, and its output; an engine that does not report the reuse
+/// leaves it null, never 0.
+#[test]
+fn each_model_turn_is_journaled_with_its_reused_prompt_tokens() {
+    let t = Temp::new("model-calls");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    opened.model_call(1, "actor", &json!({"prompt_eval_count": 7567, "prompt_eval_duration": 67_058_000_000_i64, "eval_count": 35, "eval_duration": 1_697_000_000}));
+    opened.model_call(2, "actor", &json!({"prompt_eval_count": 87, "prompt_cached_count": 7480, "prompt_eval_duration": 900_000_000, "eval_count": 1322, "eval_duration": 60_000_000_000_i64}));
+    let read = journal::read(opened.path()).unwrap();
+    let rows: Vec<&Value> = read.records.iter().filter(|r| r["kind"] == "model").collect();
+    assert_eq!(rows.len(), 2, "{:?}", read.records);
+    assert_eq!((rows[0]["turn"].clone(), rows[0]["role"].clone()), (json!(1), json!("actor")));
+    assert_eq!(rows[0]["prompt_tokens"], json!(7567));
+    assert_eq!(rows[0]["cached_tokens"], Value::Null, "not reported is not zero");
+    assert_eq!(rows[0]["prompt_s"], json!(67.06));
+    assert_eq!((rows[1]["prompt_tokens"].clone(), rows[1]["cached_tokens"].clone(), rows[1]["output_tokens"].clone()), (json!(87), json!(7480), json!(1322)));
+    assert!(read.invalid.is_none() && !read.torn);
+}
+
+/// tempi-lavori (2026-11-24): 18 jobs, 32 min of finishes refused with `reason: null` in the journal,
+/// 23 in a row in the turbine job; the refusal's stage was dropped. Every refused result keeps its
+/// stage and its reason.
+#[test]
+fn a_refused_finish_keeps_its_stage_and_reason_in_the_journal() {
+    let t = Temp::new("refusals");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    let call = opened.intent(3, "finish", &json!({"summary": "done"}));
+    opened.result(&call, &json!({"ok": false, "verified": false, "stage": "checker", "reason": "target_not_found"}), None, None);
+    let call = opened.intent(4, "finish", &json!({"summary": "done"}));
+    opened.result(&call, &json!({"ok": false, "verified": false, "stage": "mandatory_checks", "checks": []}), None, None);
+    let read = journal::read(opened.path()).unwrap();
+    let rows: Vec<&Value> = read.records.iter().filter(|r| r["kind"] == "result").collect();
+    assert_eq!((rows[0]["stage"].clone(), rows[0]["reason"].clone()), (json!("checker"), json!("target_not_found")), "{:?}", rows[0]);
+    assert_eq!((rows[1]["stage"].clone(), rows[1]["reason"].clone()), (json!("mandatory_checks"), json!("mandatory_checks")), "{:?}", rows[1]);
+}
+
+/// collaudo-app, build 8: the checker's input files were deleted after its run and the review's verdict
+/// was in no journal record, so nobody could see why a correct CSV program was refused or a verified
+/// page went out «con riserve». The contract (with the files it gives), the rework decisions and the
+/// review's outcome are journaled.
+#[test]
+fn the_contract_the_rework_decisions_and_the_review_outcome_are_journaled() {
+    let t = Temp::new("visible");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    let contract = json!({"kind": "cli", "checks": [{"given": {"files": [{"name": "spese.csv", "text": "data,categoria,importo\n"}]}}]});
+    for row in [json!({"phase": "contract", "ok": true, "contract": contract, "model": "qwen3.6:35b-coding"}),
+                json!({"phase": "rework_declined", "stage": "checker", "why": "not_actionable"}),
+                json!({"phase": "review_skipped", "reason": "observed_pass"}),
+                json!({"phase": "review_insufficient", "step": 3})] {
+        opened.check(None, &row);
+    }
+    let read = journal::read(opened.path()).unwrap();
+    let stages: Vec<String> = read.records.iter().filter(|r| r["kind"] == "check").map(|r| r["stage"].as_str().unwrap_or("").to_string()).collect();
+    assert_eq!(stages, ["contract", "rework_declined", "review_skipped", "review_insufficient"]);
+    assert!(read.records.iter().any(|r| r["evidence"].to_string().contains("data,categoria,importo")));
+}
+
+
+
+/// collaudo-app, build 12: the model's node:test file started its server and never closed it; every test
+/// passed and `node --test` then hung until the 120 s timeout, four times (now --test-force-exit). The model read «timed out»
+/// as a failing server and rewrote working code for 25 minutes. Node's runner ends once the tests end.
+#[test]
+fn node_tests_that_leave_a_server_open_still_finish() {
+    if earendel_sandbox::workspace::which("node").is_none() {
+        eprintln!("SKIPPED: node unavailable");
+        return;
+    }
+    let temp = Temp::new("node-open-server");
+    let root = temp.0.join("project");
+    write(&root, "main.js", "module.exports = (a, b) => a + b;\n");
+    write(&root, "somma.test.js", "const test = require('node:test');\nconst assert = require('node:assert');\nconst http = require('http');\nconst somma = require('./main.js');\nhttp.createServer((q, r) => r.end('ok')).listen(Number((process.env.EARENDEL_TEST_PORTS || '0').split(',')[0]), '127.0.0.1');\ntest('somma', () => assert.strictEqual(somma(3, 4), 7));\n");
+    let cancel = earendel_sandbox::exec::Event::new();
+    let ws = RustWs::open(&root, &config(), None, cancel.clone()).unwrap();
+    let started = std::time::Instant::now();
+    let result = crate::bridge::block_on(ws.run(s("node_test"), s("somma.test.js"), Value::Null, json!(60))).unwrap();
+    if result["reason"] == "node_test_requires_isolation_none" {
+        eprintln!("SKIPPED: node test isolation unsupported");
+        return;
+    }
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert!(started.elapsed().as_secs() < 30, "finished when the tests did: {:?}", started.elapsed());
 }

@@ -22,6 +22,7 @@ struct MemWs {
     files: Mutex<BTreeMap<String, String>>,
     runs: Mutex<Vec<(String, String)>>,
     exports: Mutex<usize>,
+    zip_exports: bool,
     results: Mutex<HashMap<String, Value>>,
     prerequisites: Mutex<Value>,
     /// The copied data's receipt, for the migration tests (None: no data store).
@@ -192,7 +193,8 @@ impl Workspace for MemWs {
     fn observe_app<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move { self.observed.lock().unwrap().clone().map_or_else(|| not_here("observe_app"), Ok) })
     }
-    fn check_web<'a>(&'a self, _p: Value, _s: Value, _c: Value) -> Fut<'a, JR<Value>> {
+    fn check_web<'a>(&'a self, p: Value, _s: Value, _c: Value) -> Fut<'a, JR<Value>> {
+        self.log.lock().unwrap().push(format!("web:{}", py::str_of(&p)));
         Box::pin(async move { self.web.lock().unwrap().clone().map_or_else(|| not_here("check_web"), Ok) })
     }
     fn remove_output(&self, _path: &str) -> JR<()> {
@@ -212,6 +214,13 @@ impl Workspace for MemWs {
     }
     fn export_zip(&self) -> JR<Value> {
         *self.exports.lock().unwrap() += 1;
+        if self.zip_exports {
+            let mut zip = earendel_sandbox::artifacts::ZipWriter::default();
+            for (name, text) in self.files.lock().unwrap().iter() {
+                zip.add(name, text.as_bytes(), 0o644).unwrap();
+            }
+            return Ok(py::bytes_value(&zip.finish()));
+        }
         Ok(py::bytes_value(py::dumps_default(&json!(*self.files.lock().unwrap())).unwrap().as_bytes()))
     }
     fn read_recipe(&self) -> JR<Option<Value>> {
@@ -292,6 +301,7 @@ impl Cancel for Flag {
 struct Script {
     replies: Mutex<VecDeque<Value>>,
     seen: Mutex<Vec<Value>>,
+    options: Mutex<Vec<Map<String, Value>>>,
     /// The tools offered with each call.
     tools: Mutex<Vec<Value>>,
     delay: Option<f64>,
@@ -300,7 +310,7 @@ struct Script {
 
 impl Script {
     fn new(replies: Vec<Value>) -> Script {
-        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), tools: Mutex::default(), delay: None, dropped: Arc::default() }
+        Script { replies: Mutex::new(replies.into()), seen: Mutex::default(), tools: Mutex::default(), options: Mutex::default(), delay: None, dropped: Arc::default() }
     }
 }
 
@@ -316,10 +326,11 @@ impl Callable for Script {
     fn identity(&self) -> u64 {
         self as *const Script as u64
     }
-    fn call<'a>(&'a self, args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             let _guard = SetOnDrop(self.dropped.clone());
             self.seen.lock().unwrap().push(args.get(1).cloned().unwrap_or(Value::Null));
+            self.options.lock().unwrap().push(kwargs);
             self.tools.lock().unwrap().push(args.get(2).cloned().unwrap_or(Value::Null));
             if let Some(seconds) = self.delay {
                 tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
@@ -416,6 +427,35 @@ fn tool_results(messages: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// A new single page needs no brief; an existing page or a program does. No acceptance contract is
+/// asked any more (founder decision 2026-11-25).
+#[test]
+fn a_new_single_html_page_starts_without_a_brief_or_a_contract() {
+    for (request, files, needs_brief) in [
+        ("Create a single self-contained HTML page for a chess clock.", vec![], false),
+        ("Crea una singola pagina HTML con un calendario.", vec![], false),
+        ("Update a single HTML page for a chess clock.", vec![("clock.html", "<html></html>")], true),
+        ("Build a Python program that reads a single HTML page as input.", vec![], true),
+    ] {
+        let ws = MemWs::with(&files);
+        let cancel = Flag::default();
+        let briefer = Script::new(vec![json!({"raise":"brief_failed"})]);
+        let checker = Script::new(vec![json!({"raise":"developer_deadline"})]);
+        let mut h = host(&ws, &cancel, None, None, None);
+        h.briefer = Some(&briefer);
+        h.contract_generate = Some(&checker);
+        let mut c = contract("javascript");
+        c["request"] = json!(request);
+        let attrs = ClassAttrs { brief_first: true, contract_first: true, acceptance_first: true, ..ClassAttrs::default() };
+        let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, cfg(), c, s("fixture-model"), Value::Null);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let _result = block(job.run_tool_loop(&h)).unwrap();
+        assert_eq!(!briefer.seen.lock().unwrap().is_empty(), needs_brief, "{request}");
+        assert_eq!(checker.seen.lock().unwrap().len(), 0, "no contract: {request}");
+    }
+}
+
 #[test]
 fn write_check_finish_reaches_review_and_export() {
     let ws = MemWs::with(&[]);
@@ -441,6 +481,10 @@ fn write_check_finish_reaches_review_and_export() {
     let seen = chat.seen.lock().unwrap();
     assert_eq!(tool_results(&seen[1])[0]["changed"], json!(true));
 }
+
+
+
+
 
 /// Live job 2026-11-03 (47 min): six actor turns reasoned past the thinking budget, ≈ 140 s each, and the
 /// history showed none of that time. The lost turn now carries how long it ran.
@@ -973,45 +1017,87 @@ fn leading_results(messages: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// The universal persistence check: a window app whose observed run saved into its own working
-/// directory keeps data no later run can read (the Finder starts it in "/"). Finish is refused
-/// with what was written, at most WORKING_DIRECTORY_BLOCKS_PER_JOB times, then the job goes on.
+/// tempi-lavori: a turbine job refused 23 times in a row by a node_check on a main.js the page did
+/// not need. A mandatory check that does not apply to the delivery (its file is missing) never
+/// sends the work back; an observed failure goes back once, never with the same detail twice.
 #[test]
-fn a_window_app_that_saves_into_its_working_directory_is_not_finished_unseen() {
+fn mandatory_checks_send_work_back_only_for_an_observed_failure_once() {
+    let ws = MemWs::with(&[("index.html", "<p>ok</p>"), ("app.js", "let x = 1;\n")]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "node_check", "path": "main.js"}]) };
+    let missing = Fixed { value: json!({"ok": false, "reason": "file_missing"}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &missing);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before".into());
+    assert_ne!(finish_stage(&job, &h, 1), json!("mandatory_checks"), "a check of a file the delivery lacks never blocks");
+    assert!(job.history().iter().any(|r| r["phase"] == "rework_declined" && r["stage"] == "mandatory_checks"), "{:?}", job.history());
+
+    let ws = MemWs::with(&[("main.js", "let x = ;\n")]);
+    let failing = Fixed { value: json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "SyntaxError: Unexpected token ';'"}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &failing);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before".into());
+    assert_eq!(finish_stage(&job, &h, 1), json!("mandatory_checks"), "an observed failure goes back once");
+    assert_ne!(finish_stage(&job, &h, 2), json!("mandatory_checks"), "never twice with the same detail");
+    assert!(job.st().tl.declined_failure.is_some(), "the second failure is delivered with its facts, not sent back");
+}
+
+/// The end-of-job rule as it stays (2026-11-25): one rework, for an actionable failure, never with a
+/// detail already given, and only within the time it took to reach the first finish.
+#[test]
+fn one_rework_for_a_real_failure_never_the_same_detail_twice() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    assert!(!job.rework_allowed(1, "mandatory_checks", "missing file", false), "not actionable: never");
+    assert!(job.rework_allowed(1, "mandatory_checks", "SyntaxError line 3", true));
+    assert!(!job.rework_allowed(2, "mandatory_checks", "SyntaxError line 3", true), "the same detail: never again");
+    assert!(!job.rework_allowed(3, "real_input", "Traceback", true), "one rework per job");
+}
+
+/// The universal persistence check: a window app whose observed run saved into its own working
+/// directory keeps data no later run can read (the Finder starts it in "/"). The model is told when
+/// it observes; the delivery says it to the person.
+#[test]
+fn a_window_app_that_saves_into_its_working_directory_is_delivered_with_a_note() {
+    // Coordinator's rule, 2026-11-25: data written where the app starts is observed but is not an
+    // error, so finish is not refused for it; the person reads it in the delivery.
     let ws = MemWs::with(&[]);
     *ws.observed.lock().unwrap() = Some(json!({"ok": true, "frames": [{"t": 0.2, "width": 400.0, "height": 300.0, "items": []}],
         "captures": [], "exit_code": 0, "timed_out": false, "stderr": "", "working_directory_writes": ["spese.dat"]}));
     let cancel = Flag::default();
-    let limit = crate::developer_tools::WORKING_DIRECTORY_BLOCKS_PER_JOB as usize;
-    let mut turns = vec![
+    let turns = vec![
         turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
         turn(vec![call("run_check", json!({"profile": "rust_build", "path": "main.rs"}))]),
         turn(vec![call("observe_app", json!({"seconds": "3"}))]),
+        turn(vec![call("finish", json!({"summary": "Expenses window app."}))]),
     ];
-    for _ in 0..=limit {
-        turns.push(turn(vec![call("finish", json!({"summary": "Expenses window app."}))]));
-    }
     let chat = Script::new(turns);
-    let reviewer = Script::new(vec![verdict(true, "Checked.")]);
-    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
     let mut window = contract("rust");
     window["needs_launch"] = json!(true);
     let job = tool_job(window);
     block(job.init(&h, Value::Null)).unwrap();
-    job.init_tool_loop(3 + limit as i64 + 2);
+    job.init_tool_loop(6);
     let result = block(job.run_tool_loop(&h)).unwrap();
     let seen = chat.seen.lock().unwrap();
     let observed = leading_results(&seen[3]).last().unwrap().clone();
     assert_eq!(observed["working_directory_writes"], json!(["spese.dat"]), "{observed}");
     assert_eq!(observed["detail"], json!(crate::developer_tools::WORKING_DIRECTORY_NOTE));
-    for refused in 0..limit {
-        let answer = leading_results(&seen[4 + refused]).last().unwrap().clone();
-        assert_eq!(answer["stage"], json!("working_directory"), "{answer}");
-        assert_eq!(answer["working_directory_writes"], json!(["spese.dat"]));
-    }
-    let phases: Vec<Value> = py::list(&result["history"]).iter().map(|row| row["phase"].clone()).collect();
-    assert!(phases.contains(&json!("working_directory_overridden")), "{phases:?}");
-    assert_ne!(result["stage"], json!("working_directory"), "{result}");
+    assert_eq!(result["ok"], json!(true), "the first finish delivers: {result}");
+    let notes = result["acceptance"]["notes"].as_array().cloned().unwrap_or_default();
+    assert!(notes.iter().any(|n| n.as_str().unwrap_or("").contains("spese.dat")), "{result}");
 }
 
 /// One local HTTP server answering every request with `body` as HTML (a search page or a page).
@@ -2708,5 +2794,478 @@ fn a_write_the_sandbox_refused_says_where_commands_write_and_how_to_copy_a_binar
         let note = refused["host_note"].as_str().unwrap_or_else(|| panic!("no note for «{command}»: {refused}"));
         assert!(note.contains("write only in build/"), "{note}");
         assert!(note.contains("cp ") && note.contains("build/") && note.to_lowercase().contains("binary"), "{note}");
+        // collaudo-app, build 20: refused «tasks.json.tmp» in the project folder, the model moved the
+        // to-do list's default into build/, and in a fresh folder the program crashed. The note says
+        // where a program's own data stays and how to try it here.
+        assert!(note.contains("never under build/") && note.contains("cd build/try"), "{note}");
     }
 }
+
+#[test]
+fn static_delivery_checks_the_requested_artifact_in_its_own_format() {
+    let cancel = Flag::default();
+    for (runtime, request, filename, content, profile) in [
+        ("node", "Build one standalone HTML page with a button.", "panel.htm", "<button>Start</button>", "check_web"),
+        ("python", "Crea una singola pagina HTML offline.", "orari.html", "<main>Orari</main>", "check_web"),
+        ("python", "Consegna un singolo file JSON con le categorie richieste.", "categorie.json", "{\"colori\":[]}", "check_static_file"),
+    ] {
+        let ws = MemWs::with(&[(filename, content)]);
+        *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"page_errors"}));
+        let h = host(&ws, &cancel, None, None, None);
+        let routed = earendel_core::developer_intent::routed_contract(request, &json!({"runtime":runtime}));
+        let job = tool_job(routed);
+        assert!(!job.script_only());
+        let brief = crate::developer_brief::brief_messages(&json!(request), &json!(runtime), &Value::Null).unwrap();
+        let prompt = brief[1]["content"].as_str().unwrap();
+        assert!(prompt.contains("project source tree") && !prompt.contains("The user runs it as"), "{prompt}");
+        let checks = job.mandatory_checks(&h).unwrap();
+        assert_eq!(checks, [json!({"profile":profile,"path":filename})], "{request}");
+        let result = block(job.check(&h, &checks[0], 60.0)).unwrap();
+        assert_eq!(result["ok"], profile != "check_web", "{result}");
+        if profile == "check_web" {
+            ws.log.lock().unwrap().clear();
+            block(job.check_web(&h, &json!([]), &json!(""))).unwrap();
+            assert_eq!(ws.log.lock().unwrap().last().unwrap(), &format!("web:{filename}"));
+        }
+        if profile == "check_static_file" {
+            ws.write_file(&json!(filename), &json!("{broken")).unwrap();
+            assert_eq!(block(job.check(&h, &checks[0], 60.0)).unwrap()["ok"], false);
+        }
+    }
+}
+
+#[test]
+fn a_program_that_generates_a_static_file_keeps_program_checks() {
+    let cancel = Flag::default();
+    let ws = MemWs::with(&[("main.py","print('report')")]);
+    let h = host(&ws, &cancel, None, None, None);
+    for request in [
+        "Write a Python program that generates a single HTML page from a log.",
+        "Build a forecast from a JSON file and print a table on stdout.",
+        "Use a CSV file as input and write a Python script that sums its rows.",
+        "Create a CLI to save an HTML file.",
+        "Create a single HTML page and a Python server for synchronizing the results.",
+    ] {
+        let c = earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"python"}));
+        assert_eq!(tool_job(c).mandatory_checks(&h).unwrap()[0]["profile"], "python_check", "{request}");
+    }
+}
+
+#[test]
+fn a_named_static_page_wins_over_index_and_an_ambiguous_single_delivery_is_refused() {
+    let ws = MemWs::with(&[("index.html", "<p>placeholder</p>"), ("report.html","<p>Report</p>")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let make = |request| tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"node"})));
+    let named = make("Deliver a single HTML file named report.html.");
+    assert_eq!(named.mandatory_checks(&h).unwrap()[0]["path"], "report.html");
+    let unnamed = make("Deliver a single HTML file.");
+    let check = unnamed.mandatory_checks(&h).unwrap().remove(0);
+    assert_eq!(block(unnamed.check(&h, &check, 60.0)).unwrap()["reason"], "ambiguous_static_file");
+}
+
+#[test]
+fn static_job_names_a_writable_delivery_path_before_generating_the_file() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let request = "Deliver a single HTML file named guide.html.";
+    let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"python"})));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let opening = job.opening(&h).unwrap();
+    let delivery = opening[1]["content"].as_str().unwrap().split("<delivery>").nth(1).unwrap().split("</delivery>").next().unwrap();
+    assert!(delivery.contains("write_file") && delivery.contains("guide.html") && delivery.contains("build/in/"), "{delivery}");
+}
+
+#[test]
+fn html_recovery_delivers_the_missing_named_document_after_thinking_budget() {
+    let request = "Create a single self-contained HTML page named clock.html for a chess clock.";
+    let page = "<!DOCTYPE html><html><title>Clock</title><body>Clock</body></html>";
+    for (reply, present) in [
+        (json!({"content":page,"tool_calls":[],"done_reason":"stop"}), true),
+        (json!({"content":page,"done_reason":"stop"}), true),
+        (json!({"content":page,"tool_calls":null,"done_reason":"stop"}), true),
+        (json!({"content":page,"tool_calls":[call("list_files",json!({}))],"done_reason":"stop"}), false),
+        (json!({"content":page,"tool_calls":{},"done_reason":"stop"}), false),
+        (json!({"content":page,"tool_calls":[],"done_reason":"length"}), false),
+        (json!({"content":"<html>partial","tool_calls":[],"done_reason":"stop"}), false),
+    ] {
+        let ws = MemWs::with(&[]);
+        let cancel = Flag::default();
+        *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"page_errors"}));
+        let actor = Script::new(vec![turn(vec![]), json!({"raise":"thinking_budget"}), reply, turn(vec![])]);
+        let h = host(&ws, &cancel, Some(&actor), None, None);
+        let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"node"})));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(4);
+        block(job.run_tool_loop(&h)).unwrap();
+        assert!(!tool_names(&actor.tools.lock().unwrap()[1]).is_empty());
+        assert_eq!(actor.tools.lock().unwrap()[2], json!([]));
+        assert_eq!(actor.options.lock().unwrap()[2]["think"], json!(false));
+        assert_eq!(crate::developer_checker::source_paths(&ws).contains(&"clock.html".to_owned()), present);
+        if present {
+            assert_eq!(ws.read_file(&json!("clock.html")).unwrap(), json!(page));
+        }
+        assert!(tool_names(&actor.tools.lock().unwrap()[3]).contains(&"check_web".to_owned()));
+    }
+}
+
+#[test]
+fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
+    let request = "Create a single self-contained HTML page named clock.html for a chess clock.";
+    let page = "<!DOCTYPE html><html><title>Clock</title><body>Clock</body></html>";
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let actor = Script::new(vec![json!({"content":page,"tool_calls":[],"done_reason":"stop"}), turn(vec![])]);
+    *ws.web.lock().unwrap() = Some(json!({"ok":false,"reason":"page_errors"}));
+    let h = host(&ws, &cancel, Some(&actor), None, None);
+    let job = tool_job(earendel_core::developer_intent::routed_contract(request, &json!({"runtime":"node"})));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(actor.tools.lock().unwrap()[0], json!([]));
+    assert_eq!(actor.options.lock().unwrap()[0]["think"], json!(false));
+    assert_eq!(actor.options.lock().unwrap()[0].get("thinking_budget_tokens"), Some(&json!(0)));
+    assert!(actor.seen.lock().unwrap()[0].to_string().contains("earendel:three/r128/three.min.js"));
+    assert!(actor.options.lock().unwrap()[1].get("thinking_budget_tokens").is_none());
+    assert_eq!(ws.read_file(&json!("clock.html")).unwrap(), json!(page));
+    assert!(tool_names(&actor.tools.lock().unwrap()[1]).contains(&"check_web".to_owned()));
+    assert!(ws.log.lock().unwrap().iter().any(|entry| entry == "web:clock.html"));
+    assert!(actor.seen.lock().unwrap()[1].to_string().contains("mandatory_checks"));
+}
+
+
+// The end-of-job rule (lavori-veloci, 2026-11-24). Rework only for a defect the host observed in the
+// delivered artifact and the model can act on, once, within a window as long as the time to the first
+// finish; anything else is delivered at once, «non verificato» with its reason. Built from the live
+// spinning-top job (journal 20261124T180850681Z-a6c09041: three good finishes refused because the
+// contract, written before the page existed, clicked «topo») and from tempi-lavori's ranking
+// (identical refusals repeated, checks that do not apply to the delivery).
+
+
+fn contract_for(request: &str) -> Value {
+    earendel_core::developer_intent::routed_contract(request, &json!({"runtime": "python"}))
+}
+
+
+
+
+
+
+/// A hook that answers the same value, called either way.
+struct Fixed {
+    value: Value,
+}
+
+impl Callable for Fixed {
+    fn identity(&self) -> u64 {
+        self as *const Fixed as u64
+    }
+    fn call<'a>(&'a self, _args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        let value = self.value.clone();
+        Box::pin(async move { Ok(value) })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(self.value.clone())
+    }
+}
+
+fn finish_stage(job: &Job, h: &Host<'_>, turn: i64) -> Value {
+    match block(job.finish(h, &s("Fatto."), turn)) {
+        Ok((Some(tool), None)) => tool["stage"].clone(),
+        Ok((_, Some(done))) if done["ok"] == json!(true) => json!("delivered"),
+        Ok((_, Some(done))) => json!(format!("stopped: {}", py::str_or_empty(&done["reason"]))),
+        Ok((None, None)) => json!("none"),
+        Err(error) => json!(format!("error: {}", error.message())),
+    }
+}
+
+
+
+
+
+/// tempi-lavori: 22 jobs, 82 min rewriting a whole valid file to change a few lines (the live
+/// spinning top: 4,521 tokens in 863 s after a refusal). While a rework is open, rewriting an existing
+/// file of 40 lines or more is refused once with a pointer to apply_edit; new and small files, and a
+/// second try, go through.
+#[test]
+fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
+    let long: String = (1..=60).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[("app.js", long.as_str()), ("small.js", "let a = 1;\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    let rewritten = long.replace("const line7 = 7;", "const line7 = 70;");
+    // Final build, football: a long existing file is refused a whole rewrite every time, not once.
+    assert_eq!(call("write_file", json!({"path": "app.js", "content": rewritten.clone()}), 1)["reason"], json!("edit_required"));
+    job.st().tl.rework_open = true;
+    let refused = call("write_file", json!({"path": "app.js", "content": long.clone()}), 2);
+    assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
+    assert!(refused["detail"].as_str().unwrap().contains("apply_edit"), "{refused}");
+    assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 3)["ok"], json!(true));
+    assert_eq!(call("write_file", json!({"path": "new.js", "content": long.clone()}), 4)["ok"], json!(true));
+    assert_eq!(call("write_file", json!({"path": "app.js", "content": long.clone()}), 5)["reason"], json!("edit_required"), "refused again");
+    let with_reason = call("write_file", json!({"path": "app.js", "content": long.replace("= 3;", "= 30;"), "rewrite_reason": "riscrittura richiesta dalla persona"}), 6);
+    assert_eq!(with_reason["ok"], json!(true), "with a reason it goes through: {with_reason}");
+    // The model knows before writing: the tool's description says so.
+    let write = crate::developer_tools::tools().as_array().unwrap().iter().find(|f| f["function"]["name"] == "write_file").cloned().unwrap();
+    assert!(write["function"]["description"].as_str().unwrap().contains("use apply_edit"), "{write}");
+}
+
+
+/// Founder decision 2026-11-25: no verdict. finish runs the host's checks (here the syntax check)
+/// and delivers at once, with what ran as facts: the host's checks and the model's own last run, its
+/// exit code and output. No contract, checker or review runs, and nothing is called verified.
+#[test]
+fn finish_delivers_at_once_with_the_facts_of_what_ran() {
+    let ws = MemWs::with(&[("main.py", "import sys\nprint('Ciao', sys.argv[1])\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "Ciao 3\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": ""}]) };
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passed);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before".into());
+    let arguments = job.tool_arguments("run_command", &json!({"command": "python3 main.py 3"})).unwrap();
+    block(job.call_tool(&h, "run_command", &arguments, 1)).unwrap();
+    let (tool, done) = block(job.finish(&h, &s("Saluta."), 2)).unwrap();
+    let done = done.unwrap_or_else(|| panic!("finish did not deliver: {tool:?}"));
+    assert_eq!((done["ok"].clone(), tool.unwrap()["verified"].clone()), (json!(true), json!(false)));
+    let acceptance = &done["acceptance"];
+    assert_eq!(acceptance["state"], json!("facts"), "{acceptance}");
+    let facts = acceptance["facts"].as_array().unwrap();
+    assert!(facts.iter().any(|f| f["by"] == "host" && f["what"] == "python_check" && f["ok"] == true), "{acceptance}");
+    assert!(facts.iter().any(|f| f["by"] == "model" && f["what"] == "python3 main.py 3" && f["exit_code"] == 0 && f["excerpt"] == "Ciao 3"), "{acceptance}");
+    assert!(!job.history().iter().any(|r| ["checker", "review_skipped", "review_unavailable", "acceptance_spec"].contains(&r["phase"].as_str().unwrap_or(""))), "{:?}", job.history());
+    assert_eq!(crate::developer_checker::headline("", &Value::Null, acceptance).unwrap(), "Fatto.");
+    let text = crate::developer_checker::facts_text(acceptance);
+    assert!(text.contains("`python3 main.py 3`: uscita 0 — «Ciao 3»") && text.contains("controllo della sintassi: uscita 0"), "{text}");
+    assert!(!text.contains("verificat") && !text.contains("riserve"), "{text}");
+    assert!(!crate::developer_checker::labelled_verified(&done));
+    // Nothing ran: said plainly.
+    let none = crate::developer_checker::facts_text(&json!({"state": "facts", "facts": []}));
+    assert!(none.starts_with("Non l\u{2019}ho eseguito"), "{none}");
+}
+
+/// Coordinator's rule, 2026-11-25: a gate that guesses a form never refuses finish. Tonight ascii_words
+/// then data_helper refused four correct jobs back to back (334 s); now what they find is a note in
+/// the delivery, and the first finish delivers.
+#[test]
+fn a_guessing_gate_is_a_note_in_the_delivery_not_a_refusal() {
+    let ws = MemWs::with(&[("main.py", "import re, sys\n# 跳过\nprint(len(re.findall(r'[a-z]+', sys.argv[1])))\n")]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": ""}]) };
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passed);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before".into());
+    let (tool, done) = block(job.finish(&h, &s("Conta le parole."), 1)).unwrap();
+    let done = done.unwrap_or_else(|| panic!("refused: {tool:?}"));
+    let notes: Vec<String> = done["acceptance"]["notes"].as_array().unwrap().iter().map(py::str_of).collect();
+    assert!(notes.iter().any(|n| n.contains("ASCII")) && notes.iter().any(|n| n.contains("cinese")), "{notes:?}");
+    let text = crate::developer_checker::facts_text(&done["acceptance"]);
+    assert!(text.contains("Da guardare quando lo provi:\n- main.py"), "{text}");
+}
+
+/// Build 22, m3: `cargo build` in run_command got exit 127 (cargo is not a program the sandbox starts).
+/// It runs as the cargo check; `cargo run -- x` builds, then runs build/app with its arguments.
+#[test]
+fn cargo_in_run_command_runs_as_the_cargo_check() {
+    use crate::tool_loop::cargo_verb;
+    assert_eq!(cargo_verb("cargo build 2>&1"), Some(("build", String::new())));
+    assert_eq!(cargo_verb("cd . && cargo run --release -- Ciao Mondo"), Some(("run", "Ciao Mondo".to_string())));
+    assert_eq!(cargo_verb("cargo test"), Some(("test", String::new())));
+    assert_eq!(cargo_verb("cargo add rand"), None);
+    assert_eq!(cargo_verb("python3 main.py"), None);
+    let ws = MemWs::with(&[("Cargo.toml", "[package]\nname = \"x\"\n"), ("src/main.rs", "fn main() {}\n")]);
+    let cancel = Flag::default();
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("check".into(), &passed);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let arguments = job.tool_arguments("run_command", &json!({"command": "cargo build 2>&1"})).unwrap();
+    let out = block(job.call_tool(&h, "run_command", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(out["profile"], json!("cargo_build"), "{out}");
+    assert!(out["host_note"].as_str().unwrap().contains("run_check cargo_build"), "{out}");
+    assert!(job.history().iter().any(|r| r["phase"] == "check" && r["profile"] == "cargo_build"), "{:?}", job.history());
+}
+
+/// Football on build 23: the score rose with no input and the timer stood still, and the model never saw
+/// it. check_web says which numbers changed in each step, and a refused step lists the accepted ones.
+#[test]
+fn check_web_says_what_changed_on_its_own_and_how_to_write_steps() {
+    use crate::tool_loop::number_changes;
+    assert_eq!(number_changes("CASA 0 - 0 OSPITI  0:04", "CASA 0 - 3 OSPITI  0:04"), Some("0 → 3".to_string()));
+    assert_eq!(number_changes("Tempo 0:04", "Tempo 0:04"), Some("nothing changed (0:04)".to_string()));
+    assert_eq!(number_changes("GIOCA", "GIOCA"), None);
+    let ws = MemWs::with(&[("index.html", "<canvas></canvas>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true, "reason": null, "text": "CASA 0 - 3 OSPITI 0:04", "text_before": "CASA 0 - 0 OSPITI 0:04", "frames": 90, "console": [],
+        "steps": [{"step": 1, "action": "wait", "target": "", "text": "", "seconds": 3, "ok": true, "page_text": "CASA 0 - 3 OSPITI 0:04"}]}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let request = "Crea una singola pagina HTML con un gioco.";
+    let mut c = contract_for(request);
+    c["request"] = json!(request);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let arguments = job.tool_arguments("check_web", &json!({"steps": [{"action": "wait", "seconds": 3}]})).unwrap();
+    let out = block(job.call_tool(&h, "check_web", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(out["changes"], json!(["step 1: 0 → 3 in 3 s without input"]), "{out}");
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "invalid_steps"}));
+    let out = block(job.call_tool(&h, "check_web", &arguments, 2)).unwrap().0.unwrap();
+    assert!(out["accepted"].as_str().unwrap().contains("{\"action\":\"press\",\"text\":\"Space\"}"), "{out}");
+}
+
+/// collaudo-app, build 23: a link error sat after 10 KB of warnings; the model saw only the warnings.
+/// A failed build's error and linker lines come first.
+#[test]
+fn a_failed_build_shows_its_errors_before_its_warnings() {
+    let warnings: String = (0..300).map(|i| format!("warning: function `f{i}` is never used\n")).collect();
+    let stderr = format!("{warnings}error: linking with `cc` failed: exit status: 1\n  = note: ld: framework 'AppKitt' not found\nerror: aborting due to 1 previous error\n");
+    let ws = MemWs::with(&[("main.rs", "fn main() {}\n")]);
+    let cancel = Flag::default();
+    let failed = Fixed { value: json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": stderr}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("check".into(), &failed);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let arguments = job.tool_arguments("run_check", &json!({"profile": "rust_build", "path": "main.rs"})).unwrap();
+    let out = block(job.call_tool(&h, "run_check", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(out["error_lines"], json!(["error: linking with `cc` failed: exit status: 1", "= note: ld: framework 'AppKitt' not found", "error: aborting due to 1 previous error"]), "{out}");
+}
+
+/// A later run of the same program replaces the earlier one among the facts; other files keep theirs.
+#[test]
+fn the_facts_keep_the_last_run_of_each_program() {
+    assert_eq!(crate::tool_loop::ran_key("cd build/try && python3 ../../main.py aggiungi \"latte\""), "../../main.py");
+    assert_eq!(crate::tool_loop::ran_key("ls -la"), "ls -la");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.note_ran("main.py", "python3 main.py a", &json!({"ok": false, "exit_code": 1, "stderr": "Traceback"}));
+    job.note_ran("other.py", "python3 other.py", &json!({"ok": true, "exit_code": 0, "stdout": "x"}));
+    job.note_ran("main.py", "python3 main.py b", &json!({"ok": true, "exit_code": 0, "stdout": "ok"}));
+    let whats: Vec<Value> = job.facts().iter().map(|f| f["what"].clone()).collect();
+    assert_eq!(whats, vec![json!("python3 other.py"), json!("python3 main.py b")]);
+}
+
+/// The person iterates in the chat («non funziona, cambia X»): a file the project already had when the
+/// job started is changed with apply_edit, not rewritten whole; a second try goes through.
+#[test]
+fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
+    let long: String = (1..=60).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[("app.js", long.as_str())]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_files.insert("app.js".into());
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    let refused = call("write_file", json!({"path": "app.js", "content": long.replace("= 7;", "= 70;")}), 1);
+    assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
+    assert!(refused["detail"].as_str().unwrap().contains("the person asked for a change"), "{refused}");
+    assert_eq!(call("write_file", json!({"path": "new.js", "content": long.clone()}), 2)["ok"], json!(true), "a new file is written");
+    let second = call("write_file", json!({"path": "app.js", "content": long.replace("= 8;", "= 80;")}), 3);
+    assert_eq!(second["reason"], json!("edit_required"), "a long file: refused again: {second}");
+    assert!(second["detail"].as_str().unwrap().contains("\"old\": \"<the exact lines to change>\""), "an example apply_edit: {second}");
+    // Aider pilot, scale-generator: a 9-line stub the project had, rewritten whole, lost its signature.
+    // A file that existed at the start is changed with apply_edit whatever its size, from the first write.
+    let stub = "class Scale:\n    def __init__(self, tonic):\n        pass\n";
+    let ws = MemWs::with(&[("scale_generator.py", stub)]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_files.insert("scale_generator.py".into());
+    let arguments = job.tool_arguments("write_file", &json!({"path": "scale_generator.py", "content": "class ScaleGenerator:\n    pass\n"})).unwrap();
+    let refused = block(job.call_tool(&h, "write_file", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
+
+    // A long file Arc wrote earlier in this same job is not rewritten whole either; a short one may be.
+    let ws = MemWs::with(&[]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("write_file", json!({"path": "game.js", "content": long.clone()}), 1)["ok"], json!(true));
+    let again = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 90;")}), 2);
+    assert_eq!(again["reason"], json!("edit_required"), "{again}");
+    assert!(again["detail"].as_str().unwrap().contains("you already wrote it"), "{again}");
+    assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 1;\n"}), 3)["ok"], json!(true));
+    assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 4)["ok"], json!(true), "a short file may be rewritten");
+}
+
+/// collaudo-app, build 20: after a passing check_web the model called it six more times typing other
+/// values, because only the final page came back. The result says what the page showed before any step
+/// and after each step.
+#[test]
+fn check_web_tells_the_model_what_each_step_did() {
+    let ws = MemWs::with(&[("index.html", "<input aria-label=Celsius><p id=o>—</p>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true, "reason": null, "text": "100 °C = 212.00 °F", "text_before": "—", "frames": 60, "console": [],
+        "steps": [{"step": 1, "action": "type", "target": "Celsius", "text": "100", "ok": true, "page_text": "100 °C = 212.00 °F"}]}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let request = "Crea una singola pagina HTML che converte Celsius in Fahrenheit.";
+    let mut c = contract_for(request);
+    c["request"] = json!(request);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.check_web(&h, &json!([{"action": "type", "target": "Celsius", "text": "100"}]), &json!("index.html"))).unwrap();
+    assert_eq!(result["page_before"], json!("—"), "{result}");
+    assert_eq!(result["after_each_step"][0]["page_after"], json!("100 °C = 212.00 °F"), "{result}");
+    assert_eq!(result["after_each_step"][0]["text"], json!("100"), "{result}");
+}
+
+/// collaudo-app, build 20: view_image waited 50 s for a vision model that could not load in «one». Once
+/// it failed in a job, later calls are refused at once and never reach the vision model again.
+#[test]
+fn a_vision_model_that_failed_once_is_not_waited_for_again() {
+    let ws = MemWs::with(&[("index.html", "<p>x</p>")]);
+    ws.outputs.lock().unwrap().insert("build/web-check/screenshot.png".into(), b"\x89PNG fake".to_vec());
+    let cancel = Flag::default();
+    let broken = SeeFake { calls: Mutex::new(vec![]), fail: true };
+    let h = host(&ws, &cancel, Some(&broken), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |turn: i64| {
+        let arguments = job.tool_arguments("view_image", &json!({"path": "build/web-check/screenshot.png"})).unwrap();
+        block(job.call_tool(&h, "view_image", &arguments, turn)).unwrap().0.unwrap()
+    };
+    assert_eq!(call(1)["reason"], json!("vision_unavailable"));
+    let second = call(2);
+    assert_eq!(second["reason"], json!("vision_unavailable"), "{second}");
+    assert!(second["detail"].as_str().unwrap().contains("check_web"), "{second}");
+    assert_eq!(broken.calls.lock().unwrap().len(), 1, "the second call never waited for the vision model");
+}
+

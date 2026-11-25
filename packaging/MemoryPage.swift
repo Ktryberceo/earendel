@@ -64,6 +64,94 @@ struct MemoryState: Equatable {
     var usageText: String { L("\(used) di \(limit) caratteri usati") }
 }
 
+/// One thing earlier jobs taught (host/crates/host/src/lessons.rs): a lesson from a correction the
+/// person made in the chat, or a recipe from a delivery they confirmed. Jobs of the same type read
+/// at most three of them.
+/// `GET /earendel/memory/learned` → `{items: [{id, type, text, kind, source_job}], jobs}`;
+/// `DELETE /earendel/memory/learned/{id}` removes one and answers the new list.
+struct LearnedItem: Equatable {
+    static let base = "/earendel/memory/learned"
+
+    var id: String
+    var type: String
+    var text: String
+    var kind: String
+    var sourceJob: String
+
+    init?(_ value: [String: Any]) {
+        guard let id = value["id"] as? String, !id.isEmpty, let text = value["text"] as? String else { return nil }
+        self.id = id
+        self.text = text
+        type = value["type"] as? String ?? ""
+        kind = value["kind"] as? String ?? ""
+        sourceJob = value["source_job"] as? String ?? ""
+    }
+
+    static func list(_ value: [String: Any]) -> [LearnedItem]? {
+        (value["items"] as? [[String: Any]]).map { $0.compactMap(LearnedItem.init) }
+    }
+
+    /// "Lezione · html · game, audio · lavoro 1764…".
+    var originText: String {
+        let what = type == "lesson" ? L("Lezione da una correzione") : L("Ricetta da una consegna confermata")
+        return [what, kind, sourceJob.isEmpty ? "" : L("lavoro \(sourceJob)")].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// A learned item: its text, where it came from, and Elimina.
+final class LearnedRowView: NSView {
+    let item: LearnedItem
+    let remove = SettingsButton(title: L("Elimina"), target: nil, action: nil)
+    var onDelete: ((LearnedRowView) -> Void)?
+
+    init(item: LearnedItem) {
+        self.item = item
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+        layer?.borderWidth = 1
+        let field = NSTextField(wrappingLabelWithString: item.text)
+        field.font = .systemFont(ofSize: 13)
+        field.textColor = CapabilitiesPalette.text
+        let origin = NSTextField(labelWithString: item.originText)
+        origin.font = .systemFont(ofSize: 11)
+        origin.textColor = CapabilitiesPalette.quiet
+        remove.role = .danger
+        remove.target = self
+        remove.action = #selector(deletePressed(_:))
+        remove.setContentHuggingPriority(.required, for: .horizontal)
+        remove.setAccessibilityLabel(L("Elimina: \(item.text)"))
+        let text = NSStackView(views: [field, origin])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 3
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = NSStackView(views: [text, remove])
+        row.alignment = .top
+        row.spacing = 8
+        row.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 9),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+        ])
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = CapabilitiesPalette.card.cgColor
+            layer?.borderColor = CapabilitiesPalette.cardEdge.cgColor
+        }
+    }
+
+    @objc func deletePressed(_ sender: Any?) { onDelete?(self) }
+}
+
 /// The host's reason, in Italian.
 func memoryErrorText(_ code: Int, reason: String?) -> String {
     switch (code, reason ?? "") {
@@ -227,6 +315,9 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
     private let list = NSStackView()
     private(set) var shown: MemoryState?
     private(set) var rows: [MemoryRowView] = []
+    /// What earlier jobs taught (nil until the host answered).
+    private(set) var learned: [LearnedItem]?
+    private(set) var learnedRows: [LearnedRowView] = []
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -357,7 +448,35 @@ final class MemoryPageView: NSView, NSTextFieldDelegate {
             add(quiet(L("Arc non sa ancora niente di te. Aggiungi una voce qui sopra o chiedilo in una chat.")))
         }
         for entry in state.entries { add(row(entry, proposal: false)) }
+        addLearned()
         updateAdd()
+    }
+
+    /// Cosa ho imparato: the host's list, drawn under the memory.
+    func showLearned(_ items: [LearnedItem]) {
+        learned = items
+        if let shown { show(shown) }
+    }
+
+    private func addLearned() {
+        guard let learned else { return }
+        learnedRows = []
+        add(section(L("COSA HO IMPARATO")))
+        if learned.isEmpty {
+            add(quiet(L("Ancora niente. Quando dici in una chat che una consegna funziona, o cosa non va, Arc ne tiene una nota per i lavori simili.")))
+        }
+        for item in learned {
+            let row = LearnedRowView(item: item)
+            row.onDelete = { [weak self] row in self?.deleteLearned(row) }
+            learnedRows.append(row)
+            add(row)
+        }
+    }
+
+    private func deleteLearned(_ row: LearnedRowView) {
+        guard confirm(L("Eliminare questa nota?"), L("«\(String(row.item.text.prefix(160)))» non verrà più data ai lavori simili. Non si può annullare."), L("Elimina")) else { return }
+        let id = row.item.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? row.item.id
+        send("DELETE", LearnedItem.base + "/" + id, nil)
     }
 
     private func row(_ entry: MemoryEntry, proposal: Bool) -> MemoryRowView {
@@ -486,15 +605,32 @@ final class MemoryPresenter {
             guard let self else { return }
             if code == 200, let value, let state = MemoryState(value) {
                 self.view.show(state)
+                self.loadLearned()
             } else {
                 self.view.showMessage(memoryErrorText(code, reason: value?["reason"] as? String))
             }
         }
     }
 
+    /// Cosa ho imparato; an older host without it leaves the section out.
+    func loadLearned() {
+        send("GET", LearnedItem.base, nil) { [weak self] code, value in
+            if code == 200, let value, let items = LearnedItem.list(value) { self?.view.showLearned(items) }
+        }
+    }
+
     private func change(_ method: String, _ path: String, _ body: [String: Any]?) {
         send(method, path, body) { [weak self] code, value in
             guard let self else { return }
+            if path.hasPrefix(LearnedItem.base) {
+                if code == 200, let value, let items = LearnedItem.list(value) {
+                    self.view.status.stringValue = ""
+                    self.view.showLearned(items)
+                } else {
+                    self.view.refused(memoryErrorText(code, reason: value?["reason"] as? String))
+                }
+                return
+            }
             if code == 200, let value, let state = MemoryState(value) {
                 self.view.saved(state, added: path == MemoryState.base + "/entries")
             } else {

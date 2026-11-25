@@ -6,6 +6,7 @@
 //! review, packaging and export. The conversation keeps a stable prefix (system prompt and
 //! opening never change) and is shortened by sticky elision of whole old exchanges.
 
+use earendel_i18n::{tr, trf};
 use crate::developer_job::{py_min, Generator, Host, Job};
 use crate::developer_jobs::{self as dj, Apply};
 use crate::developer_review_v2::Fut;
@@ -35,6 +36,79 @@ impl std::fmt::Debug for BackgroundRun {
 }
 
 /// The tool loop's own attributes (ToolLoopJob.__init__ and those set later by the job).
+/// Check failures that say the check does not apply to the delivery: they never send work back.
+pub const NOT_APPLICABLE: [&str; 6] = ["file_missing", "missing_file", "missing_script", "no_page", "missing_static_file", "ambiguous_static_file"];
+/// The end of every refusal the rule allows: one edit, then delivery as it is.
+pub const REWORK_NOTE: &str = "Change only what failed, with apply_edit on the existing file: do not rewrite it. This is the only time the work comes back: after the next finish it is delivered as it is.";
+
+/// During a rework, an existing file this long is changed with apply_edit, not rewritten.
+pub const EDIT_REQUIRED_LINES: usize = 40;
+
+/// `cargo build`, `cargo test`, `cargo run [-- args]` (with `cd` or flags before them): the verb and
+/// what follows `--` for run. None for anything else.
+pub fn cargo_verb(command: &str) -> Option<(&'static str, String)> {
+    let tail = command.trim().rsplit("&&").next()?.trim();
+    let mut words = tail.split_whitespace();
+    if words.next()? != "cargo" {
+        return None;
+    }
+    let verb = words.find(|w| !w.starts_with('-'))?;
+    let verb = match verb { "build" | "b" => "build", "test" | "t" => "test", "run" | "r" => "run", "check" => "build", _ => return None };
+    let rest = tail.split_once(" -- ").map(|(_, r)| r.trim().to_string()).unwrap_or_default();
+    Some((verb, rest))
+}
+
+/// check_web's steps as a refusal lists them, one line each (football on build 23: three refusals in a row).
+pub const WEB_STEPS_HELP: &str = "Steps (at most 10), target optional unless said: click {\"action\":\"click\",\"target\":\"GIOCA\"} (no target: the page's drawing); type {\"action\":\"type\",\"target\":\"Nome\",\"text\":\"Ada\"} (target required); press a key {\"action\":\"press\",\"text\":\"Space\"} (Enter, ArrowLeft…, a letter); hold a key {\"action\":\"hold\",\"text\":\"ArrowUp\",\"seconds\":2}; drag {\"action\":\"drag\",\"target\":\"\",\"text\":\"100,0\"}; wait {\"action\":\"wait\",\"seconds\":3} (up to 5 s; the answer says which numbers changed meanwhile).";
+
+/// The numbers a page shows before and after, in order, and those that differ («0-0 → 0-3»), or
+/// «nothing changed (0:04)» when a page with numbers shows the same ones. None without numbers.
+pub fn number_changes(before: &str, after: &str) -> Option<String> {
+    let numbers = |t: &str| -> Vec<String> {
+        pycompat::pyre!(r"\d+(?:[:.,\-]\d+)*").findall(t).iter().map(|m| m.one().to_string()).take(12).collect()
+    };
+    let (a, b) = (numbers(before), numbers(after));
+    if a.is_empty() && b.is_empty() {
+        return None;
+    }
+    if a == b {
+        return Some(format!("nothing changed ({})", text::head(&a.join(" "), 80)));
+    }
+    if a.len() == b.len() {
+        let moved: Vec<String> = a.iter().zip(&b).filter(|(x, y)| x != y).map(|(x, y)| format!("{x} → {y}")).collect();
+        return Some(moved.join(", "));
+    }
+    Some(format!("{} → {}", text::head(&a.join(" "), 80), text::head(&b.join(" "), 80)))
+}
+
+/// Runs of the model's own kept for the delivery's facts.
+pub const RAN_KEPT: usize = 6;
+
+/// The key of a command among the model's runs: the first file it names (main.py, index.html), else
+/// the command itself, so a later run of the same program replaces the earlier one.
+pub fn ran_key(command: &str) -> String {
+    command.split_whitespace().map(|w| w.trim_matches(|c| c == '"' || c == '\'')).find(|w| {
+        let lower = w.to_lowercase();
+        [".py", ".js", ".mjs", ".html", ".htm", ".rs", ".sh", ".rb"].iter().any(|x| lower.ends_with(x)) && !w.starts_with('-')
+    }).map(str::to_string).unwrap_or_else(|| text::head(command.trim(), 120).to_string())
+}
+
+/// One fact: what ran, by whom, its exit code and a short excerpt of what came out.
+pub fn ran_entry(what: &str, row: &Value, by: &str) -> Value {
+    let pick = |k: &str| text::strip(&py::str_or_empty(get(row, k))).to_string();
+    let mut excerpt = [pick("stdout"), pick("stderr"), pick("detail"), pick("text"), pick("reason")].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
+    if let Some(errors) = get(row, "errors").as_array().filter(|e| !e.is_empty()) {
+        excerpt = errors.iter().map(py::str_of).collect::<Vec<_>>().join("; ");
+    }
+    let excerpt: String = text::split_ws(&excerpt).join(" ");
+    json!({"what": text::head(what, 160), "by": by, "ok": py::truthy(get(row, "ok")), "exit_code": get(row, "exit_code").clone(),
+           "excerpt": text::head(&excerpt, 200)})
+}
+
+/// Reworks the end-of-job rule allows per job, and the shortest window for one (seconds).
+pub const REWORKS_PER_JOB: i64 = 1;
+pub const REWORK_MIN_WINDOW_S: f64 = 60.0;
+
 #[derive(Debug, Clone, Default)]
 pub struct ToolState {
     /// Questions asked with ask_person in this job.
@@ -87,6 +161,36 @@ pub struct ToolState {
     /// The checker's last verdict (with the source state it ran on), Null before it ran.
     pub checker_verdict: Value,
     pub checker_blocks: i64,
+    /// The end-of-job rule (lavori-veloci 2026-11-24): when the first finish came (monotonic), how
+    /// many reworks were asked, and every refusal already given (stage and detail).
+    pub first_finish_at: Option<f64>,
+    pub reworks: i64,
+    pub refused: BTreeSet<String>,
+    /// A failure the rule delivered without rework (stage: detail): what goes out is not verified.
+    pub declined_failure: Option<String>,
+    /// A rework is open (a finish was sent back, the next finish closes it): it is answered with
+    /// edits; the files whose whole rewrite was already refused once.
+    pub rework_open: bool,
+    pub edit_refused: BTreeSet<String>,
+    /// The project's files when this job started: on an iteration («non funziona, cambia X») they are
+    /// changed with apply_edit, not rewritten (founder decision 2026-11-25: the person iterates in the chat).
+    pub start_files: BTreeSet<String>,
+    /// Files Arc itself wrote in this job: a later whole rewrite of a long one is refused once
+    /// (coordinator, 2026-11-25: a 12,066-token main.rs rewritten whole in the next turn, 5.5 min).
+    pub written_files: BTreeSet<String>,
+    /// Second implementations refused once (a new program source beside the delivered page).
+    pub second_refused: BTreeSet<String>,
+    /// The vision model could not answer once in this job (in «one» it cannot load beside the worker):
+    /// later view_image calls are refused at once instead of waiting again (collaudo-app, build 20: 50 s).
+    pub vision_down: bool,
+    /// What the model ran itself (run_command, run_check, check_web), the last run per file or
+    /// command: the facts the delivery lists (founder decision 2026-11-25: no verdict, only facts).
+    pub ran: Vec<Value>,
+    /// The project's own earlier tests run at finish: (passed, output head).
+    pub existing_tests_outcome: Option<(bool, String)>,
+    /// What a finish gate that only guesses (a form, an intention) found: written in the delivery for
+    /// the person, never a refusal (coordinator's rule, 2026-11-25).
+    pub delivery_notes: Vec<String>,
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
@@ -185,11 +289,80 @@ fn arguments_key(arguments: &Value) -> JR<String> {
     py::dumps(arguments, &pycompat::json::Dumps::new().ascii(false).sorted(true))
 }
 
+/// Recover only a new standalone page. Existing project files and attachments require
+/// the actor's normal tools and conversation to preserve the user's source material.
+fn missing_html_delivery(job: &Job, h: &Host<'_>) -> Option<String> {
+    let request = job.contract_get("request");
+    let request = request.as_str()?;
+    if !job.fresh_single_html(h) {
+        return None;
+    }
+    crate::static_delivery::entry("html", &[], request)
+}
+
+/// A stopped text response can become one guarded write. Partial streams, tool calls,
+/// prose and a document without its final closing tag never become workspace files.
+fn completed_html(reply: &Value) -> Option<&str> {
+    if reply["done_reason"] != "stop" {
+        return None;
+    }
+    let calls = &reply["tool_calls"];
+    if !calls.is_null() && !calls.as_array()?.is_empty() {
+        return None;
+    }
+    let mut page = reply["content"].as_str()?.trim();
+    if page.starts_with("```") {
+        let (fence, body) = page.split_once('\n')?;
+        if !(fence.trim_end().eq_ignore_ascii_case("```html") || fence.trim_end() == "```") {
+            return None;
+        }
+        page = body.trim_end().strip_suffix("```")?.trim();
+    }
+    let tag = page.split_once('>')?.0;
+    let document = tag.eq_ignore_ascii_case("<!doctype html") ||
+        tag.split_ascii_whitespace().next()?.eq_ignore_ascii_case("<html");
+    (document && page.get(page.len().saturating_sub(7)..)?.eq_ignore_ascii_case("</html>")).then_some(page)
+}
+
 /// The actor's generator: `self.chat(model, messages, TOOLS, timeout=..., think=..., ...)`.
 struct ActorGenerator<'a> {
     job: &'a Job,
     h: &'a Host<'a>,
     thinks: Value,
+    direct_html: bool,
+}
+
+impl ActorGenerator<'_> {
+    fn tools(&self) -> Value {
+        if self.direct_html {
+            return json!([]);
+        }
+        let attrs = self.job.a();
+        let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+        if attrs.delegate {
+            if let Value::Array(list) = &mut tools {
+                list.push(crate::developer_subagent::tool().clone());
+            }
+        }
+        let connector_read = !self.job.st().tl.connector_calls.is_empty();
+        if self.h.web.is_some() && !connector_read {
+            if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
+                list.extend(web.iter().cloned());
+            }
+        }
+        if self.job.web_job(self.h) {
+            if let Some(list) = tools.as_array_mut() {
+                list.push(dt::web_tool());
+            }
+        }
+        crate::connector_tool::extend(&mut tools, self.h.connectors);
+        if crate::person_questions::installed().is_some() {
+            if let Some(list) = tools.as_array_mut() {
+                list.push(crate::person_questions::tool().clone());
+            }
+        }
+        tools
+    }
 }
 
 impl Generator for ActorGenerator<'_> {
@@ -200,40 +373,19 @@ impl Generator for ActorGenerator<'_> {
                 (st.tl.cfg.clone(), st.tl.act_now)
             };
             // ACTOR_THINK and not self._act_now and thinks
-            let think = if !cfg.actor_think || act_now { json!(false) } else { self.thinks.clone() };
-            let attrs = self.job.a();
-            let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
-            if attrs.delegate {
-                if let Value::Array(list) = &mut tools {
-                    list.push(crate::developer_subagent::tool().clone());
-                }
-            }
-            let connector_read = !self.job.st().tl.connector_calls.is_empty();
-            if self.h.web.is_some() && !connector_read {
-                if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
-                    list.extend(web.iter().cloned());
-                }
-            }
-            if self.job.web_job(self.h) {
-                if let Some(list) = tools.as_array_mut() {
-                    list.push(dt::web_tool());
-                }
-            }
-            crate::connector_tool::extend(&mut tools, self.h.connectors);
-            if crate::person_questions::installed().is_some() {
-                if let Some(list) = tools.as_array_mut() {
-                    list.push(crate::person_questions::tool().clone());
-                }
-            }
+            let think = if !cfg.actor_think || act_now || self.direct_html { json!(false) } else { self.thinks.clone() };
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
+            if self.direct_html {
+                kwargs.insert("thinking_budget_tokens".into(), json!(0));
+            }
             kwargs.insert("think".into(), think);
             kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens));
             kwargs.insert("num_ctx".into(), json!(cfg.num_ctx_for(model.as_str().unwrap_or(""))));
             kwargs.insert("model_sampling".into(), json!(true));
             kwargs.insert("think_budget".into(), json!(cfg.actor_think_budget_bytes));
             match self.h.chat {
-                Some(chat) => chat.call(vec![model, messages, tools], kwargs, scope).await,
+                Some(chat) => chat.call(vec![model, messages, self.tools()], kwargs, scope).await,
                 None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
             }
         })
@@ -273,8 +425,10 @@ impl Generator for BriefGenerator<'_> {
                     let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_module };
                     let files = if previews.is_empty() { Value::Null } else { files };
                     let written = std::env::var("EARENDEL_BRIEF_LANGUAGE").ok();
+                    // The project's existing files: the brief quotes their names and invents none.
+                    let sources: Vec<(String, String)> = self.job.source_snapshot(self.h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
                     let (brief, metrics) =
-                        crate::developer_brief::make_brief(&model, &request, &runtime, &limit, &chat, &files, written.as_deref(), true)
+                        crate::developer_brief::make_brief_in(&model, &request, &runtime, &limit, &chat, &files, written.as_deref(), true, &sources)
                             .await
                             .map_err(JobError::from)?;
                     Ok(py::tuple(vec![brief, metrics]))
@@ -284,99 +438,11 @@ impl Generator for BriefGenerator<'_> {
     }
 }
 
-/// The acceptance spec generator: `generate(messages, SPEC_SCHEMA, validator, timeout, False,
-/// 'acceptance')`.
-struct SpecGenerator<'a> {
-    job: &'a Job,
-    h: &'a Host<'a>,
-    messages: Value,
-}
 
-impl Generator for SpecGenerator<'_> {
-    fn generate<'a>(&'a self, _model: Value, _view: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let limit = py_min(timeout, json!(crate::developer_acceptance::SPEC_LIMIT_S));
-            match self.h.acceptance_generate {
-                Some(generate) => {
-                    let (schema, validator) = crate::jobs_bridge::v2_schema_args("SPEC_SCHEMA", crate::developer_acceptance::spec_schema())?;
-                    generate.call(vec![self.messages.clone(), schema, validator, limit, json!(false), s("acceptance")], Map::new(), scope).await
-                }
-                None => {
-                    let model = if py::truthy(&self.job.a().review_v2_model) { self.job.a().review_v2_model.clone() } else { self.job.st().model.clone() };
-                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_default };
-                    let generate = crate::developer_review_v2::ollama_generate(model, json!(crate::developer_review_v2::THINK_CALL_LIMIT_S), json!(11434), &chat);
-                    let schema = crate::developer_acceptance::spec_schema();
-                    let validator = crate::developer_review_v2::validator_for(schema);
-                    use crate::developer_review_v2::Generate;
-                    let (value, metrics) = generate
-                        .generate(self.messages.clone(), schema, &validator, limit, json!(false), "acceptance")
-                        .await
-                        .map_err(JobError::from)?;
-                    Ok(py::tuple(vec![value, metrics]))
-                }
-            }
-        })
-    }
-}
 
-/// A structured call of the checker (`generate(messages, SCHEMA, validator, timeout, False,
-/// 'acceptance')`): the contract and the judge, on the reviewer's model, never on the code.
-struct CheckerGenerator<'a> {
-    job: &'a Job,
-    h: &'a Host<'a>,
-    messages: Value,
-    schema: &'static Value,
-    name: &'static str,
-    limit: i64,
-    callable: Option<&'a dyn crate::jobs_host::Callable>,
-    /// The output cap's step: "contract" has its own ([`crate::developer_review_v2::OUTPUT_TOKENS`]).
-    step: &'static str,
-}
 
-impl Generator for CheckerGenerator<'_> {
-    fn generate<'a>(&'a self, _model: Value, _view: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let limit = py_min(timeout, json!(self.limit));
-            match self.callable {
-                Some(generate) => {
-                    let (schema, validator) = crate::jobs_bridge::v2_schema_args(self.name, self.schema)?;
-                    generate.call(vec![self.messages.clone(), schema, validator, limit, json!(false), s(self.step)], Map::new(), scope).await
-                }
-                None => {
-                    let model = if py::truthy(&self.job.a().review_v2_model) { self.job.a().review_v2_model.clone() } else { self.job.st().model.clone() };
-                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_default };
-                    let generate = crate::developer_review_v2::ollama_generate(model, json!(crate::developer_review_v2::THINK_CALL_LIMIT_S), json!(11434), &chat);
-                    let validator = crate::developer_review_v2::validator_for(self.schema);
-                    use crate::developer_review_v2::Generate;
-                    let (value, metrics) = generate
-                        .generate(self.messages.clone(), self.schema, &validator, limit, json!(false), self.step)
-                        .await
-                        .map_err(JobError::from)?;
-                    Ok(py::tuple(vec![value, metrics]))
-                }
-            }
-        })
-    }
-}
 
-/// The checker's judge through the job's generation guard (deadline, engine retry).
-struct CheckerJudge<'a> {
-    job: &'a Job,
-    h: &'a Host<'a>,
-}
 
-impl crate::developer_checker::Judge for CheckerJudge<'_> {
-    fn judge<'a>(&'a self, messages: Value, schema: &'static Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let generator = CheckerGenerator {
-                job: self.job, h: self.h, messages, schema, name: "JUDGE_SCHEMA",
-                limit: crate::developer_checker::JUDGE_LIMIT_S, callable: self.h.judge_generate, step: "acceptance",
-            };
-            let (value, _) = py::unpack2(self.job.generation(self.h, &generator, json!([])).await?)?;
-            Ok(value)
-        })
-    }
-}
 
 /// `developer_checker.ollama_vision(self.chat)`: the vision model reads an image the program wrote.
 struct CheckerVision<'a> {
@@ -419,8 +485,9 @@ impl crate::developer_checker::Vision for CheckerVision<'_> {
                         max_plan_bytes: dj::MAX_PLAN_BYTES,
                     };
                     let mut sink = earendel_core::ollama_stream::NoSink;
-                    match crate::ollama::chat_turn(&turn, &mut sink, std::future::pending::<()>()).await {
+                    match crate::ollama::chat_turn(&turn, &mut sink, crate::job_runner::on_cancel(Some(self.h.cancel))).await {
                         Ok((reply, _)) => reply,
+                        Err(_) if self.h.cancel.is_set() => return Err(JobError::cancelled()),
                         Err(_) => return Err(JobError::value("vision_unavailable")),
                     }
                 }
@@ -1060,6 +1127,9 @@ impl Job {
             format!("<request>\n{}\n</request>", py::fstr(&request)),
             format!("<runtime>{}</runtime>\n<role>{}</role>", py::fstr(py::idx(&contract, "runtime")?), py::fstr(py::idx(&contract, "role")?)),
         ];
+        if contract["static_format"] == "html" {
+            parts.push(earendel_sandbox::offline_html::AUTHOR_NOTE.to_owned());
+        }
         let brief = self.st().tl.brief.clone();
         if py::truthy(&brief) {
             let rendered = crate::developer_brief::render_for_model(&brief).map_err(JobError::from)?;
@@ -1082,9 +1152,8 @@ impl Job {
                 ));
             }
         }
-        let checks: Vec<String> = self
-            .mandatory_checks(h)?
-            .iter()
+        let mandatory = self.mandatory_checks(h)?;
+        let checks: Vec<String> = mandatory.iter()
             .map(|c| {
                 let path = get(c, "path");
                 format!("{} {}", py::fstr(get(c, "profile")), if py::truthy(path) { py::fstr(path) } else { "(default)".into() })
@@ -1168,7 +1237,14 @@ impl Job {
                 ));
             }
         }
-        if self.script_only() {
+        if let Some(check) = mandatory.iter().find(|c| matches!(c["profile"].as_str(), Some("check_web" | "check_static_file"))) {
+            let destination = match check["path"].as_str() {
+                Some(path) => format!("Use write_file with the project-relative path {}.", json!(path)),
+                None => "Use write_file with the project-relative filename requested by the user.".to_owned(),
+            };
+            let verification = if check["profile"] == "check_web" { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
+            parts.push(format!("<delivery>{destination} Keep the filename the user requested. Paths start at the project root. build/in/ holds read-only attachments. {verification} Call finish when the file is ready.</delivery>"));
+        } else if self.script_only() {
             parts.push("<verification>This is a command-line program: do not write unit tests. Verify it by running it with run_command the way the person will, on every example the request gives and on realistic input (the person's files when attached), and compare what it prints with what the request asks. The host runs it on real input again at finish.</verification>".to_string());
             parts.push("Start now: inspect what you need, implement the request, run it on real input, and call finish when it is complete.".to_string());
         } else {
@@ -1315,6 +1391,13 @@ impl Job {
             if get(result, "reason").as_str().is_some_and(|r| ["no_test_summary", "no_tests_executed", "tests_failed_despite_exit_0"].contains(&r)) {
                 py::set(&mut feedback, "detail", s(dj::TEST_EVIDENCE_NOTE));
             }
+            if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") {
+                // A refusal that names a way that works (coordinator, 2026-11-25).
+                py::set(&mut feedback, "detail", s("Cargo runs here offline, for a package with a Cargo.toml whose [dependencies] and [dev-dependencies] are plain versions of crates in the offline mirror (read the skill offline-packages for the list). Refused: path, git or registry dependencies, [build-dependencies], the package's own build.rs or build key, proc-macro, links, a .cargo folder, a workspace, patch or replace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
+            }
+        }
+        if let Some(name) = pycompat::pyre!(r"no matching package named `([^`]+)` found").search(&py::str_or_empty(get(result, "stderr"))).and_then(|m| m.group(1).map(str::to_string)) {
+            py::set(&mut feedback, "detail", s(&format!("{name} is not among the offline libraries: read the skill offline-packages for those that are, and use one of them or the standard library.")));
         }
         if py::truthy(get(result, "working_directory_writes")) {
             py::set(&mut feedback, "working_directory_writes", get(result, "working_directory_writes").clone());
@@ -1322,7 +1405,21 @@ impl Job {
         }
         let mut cap = self.tcfg().output_excerpt_bytes;
         let profile = py::str_of(py::idx(check, "profile")?);
-        if profile.starts_with("rust_") && !py::truthy(get(result, "ok")) {
+        if (profile.starts_with("rust_") || profile.starts_with("cargo_")) && !py::truthy(get(result, "ok")) {
+            // The errors before the warnings: a link error sat after 10 KB of warnings and the model
+            // tried seven pipelines blind (collaudo-app, build 23, progetto-35866f4c7b5f).
+            let stderr = clean(get(result, "stderr"));
+            let mut first: Vec<String> = Vec::new();
+            for line in stderr.lines() {
+                let l = line.trim_start();
+                if (l.starts_with("error") || l.starts_with("ld:") || l.contains("Undefined symbols") || l.contains("undefined reference") || l.starts_with("= note: ld:"))
+                    && !first.iter().any(|f| f == l) && first.len() < 30 {
+                    first.push(text::head(l, 300).to_string());
+                }
+            }
+            if !first.is_empty() {
+                py::set(&mut feedback, "error_lines", json!(first));
+            }
             let merged = py::merge(check, result);
             let summary = dj::rust_error_summary(&[merged], h.workspace.root()?.as_deref(), 4096)?;
             if py::truthy(&summary["errors"]) {
@@ -1631,6 +1728,25 @@ impl Job {
 
     /// Returns (result, final_job_result_or_None).
     pub async fn call_tool(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
+        if let Some(refusal) = self.rewrite_during_rework(h, name, arguments, turn) {
+            return Ok((Some(refusal), None));
+        }
+        if let Some(refusal) = self.second_implementation(h, name, arguments, turn) {
+            return Ok((Some(refusal), None));
+        }
+        let out = self.call_tool_for_helper(h, name, arguments, turn).await?;
+        if name == "write_file" && out.0.as_ref().is_some_and(|r| py::truthy(get(r, "ok"))) {
+            let path = py::str_or_empty(get(arguments, "path"));
+            self.tl(|t| {
+                t.written_files.insert(path);
+            });
+        }
+        Ok(out)
+    }
+
+    /// [`Self::call_tool`] for a helper (a builder part, a subagent): a part rewrites the files it was
+    /// given, so only Arc's own calls get the rewrite rule.
+    pub async fn call_tool_for_helper(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
         if dt::is_web_tool(name) {
             return Ok((Some(self.web_tool(h, name, arguments).await?), None));
         }
@@ -1866,6 +1982,8 @@ impl Job {
                 }
                 self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
                 let row = self.run_one_check(h, &check, turn, "actor").await?;
+                let what = format!("{} {}", py::str_of(&check["profile"]), py::str_of(&check["path"])).trim().to_string();
+                self.note_ran(&what, &what, &row);
                 Ok((Some(self.check_feedback(h, &check, &row)?), None))
             }
             "run_command" => {
@@ -1885,7 +2003,9 @@ impl Job {
                     let shown = self.on_previous(h, turn, || self.run_command_with(h, &command, turn, &stdin, false), Ok).await?;
                     return Ok((Some(shown), None));
                 }
-                Ok((Some(self.run_command(h, &command, turn, &stdin).await?), None))
+                let shown = self.run_command(h, &command, turn, &stdin).await?;
+                self.note_ran(&ran_key(&command), &command, &shown);
+                Ok((Some(shown), None))
             }
             "try_input_variants" => {
                 let how = if py::has(arguments, "how") { py::str_of(&arg("how")) } else { "file".into() };
@@ -1894,7 +2014,10 @@ impl Job {
             "check_web" => {
                 let steps = if py::has(arguments, "steps") { arg("steps") } else { json!([]) };
                 let path = if py::has(arguments, "path") { arg("path") } else { s("") };
-                Ok((Some(self.check_web(h, &steps, &path).await?), None))
+                let shown = self.check_web(h, &steps, &path).await?;
+                let page = if py::truthy(&path) { py::str_of(&path) } else { py::str_or_empty(get(&shown, "path")) };
+                self.note_ran(&format!("check_web {page}"), &format!("check_web {page}").trim().to_string(), &shown);
+                Ok((Some(shown), None))
             }
             "observe_app" => {
                 let opt = |k: &str| if py::has(arguments, k) { arg(k) } else { s("") };
@@ -2030,6 +2153,9 @@ impl Job {
         if image.len() > dt::VIEW_IMAGE_BYTES {
             return Ok(refused("image_too_large", "The image is over 10 MB: save a smaller copy and view that."));
         }
+        if self.st().tl.vision_down {
+            return Ok(refused("vision_unavailable", "The vision model could not answer earlier in this job and is still unavailable: use check_web's page text and controls instead."));
+        }
         let asked = if question.trim().is_empty() { dt::VIEW_IMAGE_DEFAULT_QUESTION } else { question.trim() };
         let prompt = dt::VIEW_IMAGE_PROMPT.replace("{question}", text::head(asked, 500));
         // The exact text, by macOS Vision's OCR (docs/design/file-readers.md): a vision model's copy
@@ -2045,6 +2171,7 @@ impl Job {
         match crate::developer_checker::Vision::see(&CheckerVision { h }, prompt, image).await {
             Ok(seen) => Ok(with_ocr(dict(vec![("ok", json!(true)), ("path", s(path)), ("saw", get(&seen, "saw").clone()), ("matches", get(&seen, "matches").clone())]))),
             Err(error) if error.is_exception() && !h.cancel.is_set() => {
+                self.tl(|t| t.vision_down = true);
                 Ok(with_ocr(refused("vision_unavailable", "The vision model could not look at the image now; continue with other checks.")))
             }
             Err(error) => Err(error),
@@ -2402,7 +2529,10 @@ impl Job {
         if self.st().tl.app_state.as_deref() == Some(state.as_str()) {
             return Ok((None, None));
         }
-        let check = dict(vec![("profile", s("rust_build")), ("path", s(""))]);
+        // A Cargo package is rebuilt with cargo (build 22, m3: rust_build found no main.rs; build 23: a
+        // Cargo.toml naming macroquad beside a root main.rs never went through cargo).
+        let cargo = h.workspace.read_file(&s("Cargo.toml")).is_ok();
+        let check = dict(vec![("profile", s(if cargo { "cargo_build" } else { "rust_build" })), ("path", s(""))]);
         let row = self.run_one_check(h, &check, turn, "rebuild").await?;
         if !py::truthy(get(&row, "ok")) {
             let feedback = self.check_feedback(h, &check, &row)?;
@@ -2427,8 +2557,8 @@ impl Job {
     /// A web job: the request is a frontend, or the acceptance contract expects a page.
     pub fn web_job(&self, h: &Host<'_>) -> bool {
         h.workspace.has("check_web")
-            && (self.contract_get("role").as_str() == Some("frontend")
-                || get(&self.st().tl.acceptance_contract, "kind").as_str() == Some("web"))
+            && (self.contract_get("static_format").as_str() == Some("html")
+                || self.contract_get("role").as_str() == Some("frontend"))
     }
 
     /// `check_web`: the host serves the project's page and drives it in its browser; Arc reads what
@@ -2442,7 +2572,15 @@ impl Job {
             Some(t) => serde_json::from_str::<Value>(t).unwrap_or(Value::Null),
             None => steps.clone(),
         };
-        let path = s(&py::str_of(path));
+        let path = if path.as_str() == Some("") {
+            let request = self.contract_get("request");
+            let Some(path) = crate::static_delivery::entry("html", &crate::developer_checker::source_paths(h.workspace), request.as_str().unwrap_or("")) else {
+                return Ok(json!({"ok":false,"reason":"ambiguous_static_file"}));
+            };
+            s(&path)
+        } else {
+            s(&py::str_of(path))
+        };
         let started = monotonic();
         let result = h.workspace.check_web(path, steps, h.cancel.as_value()).await?;
         self.spent("web", started);
@@ -2465,6 +2603,37 @@ impl Job {
         }
         py::set(&mut feedback, "steps_done", json!(py::list(get(&result, "steps")).iter().filter(|r| py::truthy(get(r, "ok"))).count()));
         py::set(&mut feedback, "text", s(text::head(&py::str_or_empty(get(&result, "text")), 1500)));
+        // What each step did, as the page showed it: one call tells the model what the page answers to
+        // each action (collaudo-app, build 20: six check_web calls typing different values, after the
+        // first had passed, because only the final page came back).
+        let done = py::list(get(&result, "steps"));
+        if !done.is_empty() {
+            py::set(&mut feedback, "page_before", s(text::head(&py::str_or_empty(get(&result, "text_before")), 300)));
+            let after: Vec<Value> = done.iter().map(|r| json!({
+                "step": get(r, "step"), "action": get(r, "action"), "target": get(r, "target"), "text": get(r, "text"),
+                "ok": get(r, "ok"), "page_after": text::head(&py::str_or_empty(get(r, "page_text")), 300)})).collect();
+            py::set(&mut feedback, "after_each_step", Value::Array(after));
+            // What changed on its own and what did not: the numbers on the page before and after each
+            // step (football on build 23: a score rising with no input, a frozen timer).
+            let mut before = py::str_or_empty(get(&result, "text_before"));
+            let mut changes = Vec::new();
+            for r in done.iter() {
+                let after = py::str_or_empty(get(r, "page_text"));
+                let line = number_changes(&before, &after);
+                if let Some(line) = line.filter(|_| py::truthy(get(r, "ok"))) {
+                    let action = py::str_or_empty(get(r, "action"));
+                    let how = if action == "wait" { format!("in {} s without input", get(r, "seconds").as_f64().unwrap_or(1.0)) } else { format!("after {action}") };
+                    changes.push(json!(format!("step {}: {line} {how}", py::str_of(get(r, "step")))));
+                }
+                before = after;
+            }
+            if !changes.is_empty() {
+                py::set(&mut feedback, "changes", Value::Array(changes));
+            }
+        }
+        if get(&result, "reason").as_str() == Some("invalid_steps") {
+            py::set(&mut feedback, "accepted", s(WEB_STEPS_HELP));
+        }
         Ok(feedback)
     }
 
@@ -2614,6 +2783,21 @@ impl Job {
     }
 
     pub async fn run_command(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value) -> JR<Value> {
+        // `cargo build|test|run` is not a program the sandbox starts by name (build 22, m3: exit 127):
+        // it runs as the cargo checks, offline on the mirror, and `cargo run` then runs build/app.
+        if let Some((verb, rest)) = cargo_verb(command) {
+            let profile = if verb == "test" { "cargo_test" } else { "cargo_build" };
+            let check = dict(vec![("profile", s(profile)), ("path", s(""))]);
+            self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
+            let row = self.run_one_check(h, &check, turn, "actor").await?;
+            let mut feedback = self.check_feedback(h, &check, &row)?;
+            py::set(&mut feedback, "host_note", s(&format!("The host ran `{}` as run_check {profile} (offline, crates from the mirror).", command.trim())));
+            if verb == "run" && py::truthy(get(&row, "ok")) {
+                let ran = self.run_command_with(h, &format!("./build/app {rest}").trim().to_string(), turn, stdin, true).await?;
+                py::set(&mut feedback, "run", ran);
+            }
+            return Ok(feedback);
+        }
         self.run_command_with(h, command, turn, stdin, true).await
     }
 
@@ -2817,7 +3001,7 @@ impl Job {
         {
             // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary
             // file, which write_file cannot hold: the job had base64-encoded a picture for 29 minutes.
-            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is."));
+            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is. A program that keeps its own data file (a list, a saved state) keeps it where the person runs it, never under build/: to try it here, run it from a folder under build/, for example mkdir -p build/try && cd build/try && python3 ../../main.py."));
         }
         for key in ["reason", "commands"] {
             if py::truthy(get(&result, key)) {
@@ -2984,126 +3168,6 @@ impl Job {
         Ok(feedback)
     }
 
-    /// Run the delivered program as its user would (developer_acceptance); blocking failures.
-    pub async fn acceptance(&self, h: &Host<'_>, turn: i64) -> JR<Vec<Value>> {
-        use crate::developer_acceptance as acc;
-        if !self.st().tl.acceptance_asked {
-            self.tl(|t| t.acceptance_asked = true);
-            let contract = self.contract();
-            let mut messages = acc::spec_messages(py::idx(&contract, "request")?, py::idx(&contract, "runtime")?);
-            // Examples of a program that reads the clock follow today's date (live 2026-10-30).
-            if let (Some(today), Some(user)) = (&h.today, messages.get_mut(1).and_then(|m| m.get_mut("content"))) {
-                *user = json!(format!("{}\n{today}", user.as_str().unwrap_or("")));
-            }
-            let generator = SpecGenerator { job: self, h, messages };
-            let outcome = async {
-                let (value, metrics) = py::unpack2(self.generation(h, &generator, json!([])).await?)?;
-                let spec = acc::validate_spec(&value).map_err(JobError::from)?;
-                // Only outputs the request itself states are compared literally (live test, final5).
-                let (spec, dropped) = if spec.is_null() { (spec, Vec::new()) } else { acc::stated_examples(&spec, py::idx(&contract, "request")?) };
-                Ok::<_, JobError>((value, metrics, spec, dropped))
-            }
-            .await;
-            match outcome {
-                Ok((value, metrics, spec, dropped)) => {
-                    self.tl(|t| t.acceptance_spec = spec.clone());
-                    let examples = get(&value, "examples");
-                    let listed = |v: &Value| -> JR<Value> {
-                        if py::truthy(v) { Ok(Value::Array(crate::developer_review_v2::pyv::iter(v).map_err(JobError::from)?)) } else { Ok(json!([])) }
-                    };
-                    let command = listed(get(&value, "command"))?;
-                    let mut example_args = Vec::new();
-                    if py::truthy(examples) {
-                        for e in crate::developer_review_v2::pyv::iter(examples).map_err(JobError::from)? {
-                            if py::is_dict(&e) {
-                                example_args.push(listed(get(&e, "args"))?);
-                            }
-                        }
-                    }
-                    example_args.truncate(10);
-                    self.history_push(dict(vec![
-                        ("step", json!(turn)),
-                        ("phase", s("acceptance_spec")),
-                        ("ok", json!(true)),
-                        ("applicable", json!(!spec.is_null())),
-                        ("metrics", metrics),
-                        ("examples", json!(if py::truthy(examples) { py::list(examples).len() } else { 0 })),
-                        ("oracle", json!(py::truthy(get(&value, "oracle")))),
-                        // Kept so a refusal can be replayed (session C: Medium ml-kmeans, 2026-10-26).
-                        ("command", command),
-                        ("example_args", Value::Array(example_args)),
-                        ("spec_examples", spec_examples(&value)?),
-                        ("examples_not_stated", json!(dropped.len())),
-                    ]));
-                }
-                Err(error) if error.is("ValueError") || error.is("OSError") => {
-                    if error.message() == "developer_deadline" {
-                        return Err(error);
-                    }
-                    let reason = py::or(error.message(), &error.type_name()).to_string();
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("acceptance_spec")), ("ok", json!(false)), ("reason", s(&reason))]));
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        let spec = self.st().tl.acceptance_spec.clone();
-        if spec.is_null() {
-            return Ok(Vec::new());
-        }
-        self.phase(h, "Progetto: provo il programma come lo userebbe la persona.").await?;
-        let workspace = crate::jobs_bridge::AccWorkspace(h.workspace);
-        let factory = crate::jobs_bridge::AccFactory(h.workspace);
-        let report = acc::check(&workspace, &spec, &h.cancel.as_value(), &factory).await.map_err(JobError::from)?;
-        let snapshot = Value::Object(self.source_snapshot(h)?);
-        let fingerprint = acc::source_fingerprint(&snapshot).map_err(JobError::from)?;
-        let mut failures: Vec<Value> = py::list(&report["examples"]).to_vec();
-        let disagreements = py::list(&report["disagreements"]).to_vec();
-        let waived = !disagreements.is_empty() && !self.st().tl.acceptance_waived.is_empty();
-        if !disagreements.is_empty() && !waived {
-            failures.extend(disagreements.iter().cloned());
-            self.tl(|t| {
-                t.acceptance_waived.insert(fingerprint.clone());
-            });
-        }
-        let unvalidated = if py::has(&report, "unvalidated") { report["unvalidated"].clone() } else { json!([]) };
-        let mut row = vec![
-            ("step", json!(turn)),
-            ("phase", s("acceptance")),
-            ("ok", json!(failures.is_empty())),
-            ("ran", report["ran"].clone()),
-            ("oracle", report["oracle"].clone()),
-        ];
-        // Why an oracle was rejected, when it was (S2 analysis: 9 rejections, no reason kept).
-        if py::truthy(get(&report, "oracle_reason")) {
-            row.push(("oracle_reason", report["oracle_reason"].clone()));
-        }
-        row.extend([
-            ("example_failures", report["examples"].clone()),
-            ("disagreements", report["disagreements"].clone()),
-            ("waived", json!(waived)),
-            ("unvalidated_disagreements", unvalidated),
-        ]);
-        self.history_push(dict(row));
-        if !failures.is_empty() {
-            let blocks = self.tl(|t| {
-                t.acceptance_blocks += 1;
-                t.acceptance_blocks
-            });
-            if blocks > self.tcfg().acceptance_blocks_per_job {
-                // What the person reads with the delivery: plain Italian, not the host's English.
-                let concern = acc::acceptance_concern(&failures);
-                self.tl(|t| t.review_concerns = s(&concern));
-                self.history_push(dict(vec![
-                    ("step", json!(turn)),
-                    ("phase", s("acceptance_overridden")),
-                    ("blocks", json!(blocks)),
-                    ("concern", s(text::head(&concern, 500))),
-                ]));
-                return Ok(Vec::new());
-            }
-        }
-        Ok(failures)
-    }
 
     /// The project's own Python tests, run as they are: each file loaded from its folder with the
     /// project on the import path, as the `python_test` profile does (run_command runs in build/).
@@ -3151,6 +3215,8 @@ impl Job {
             Some((ok, _, output)) => (ok && still.len() == self.st().tl.existing_tests.as_ref().map_or(0, |e| e.0.len()), output),
             None => (false, "the existing tests could not be run".to_string()),
         };
+        let head = text::head(&output, 300).to_string();
+        self.tl(|t| t.existing_tests_outcome = Some((passed, head)));
         if passed {
             return Ok(None);
         }
@@ -3182,7 +3248,11 @@ impl Job {
         if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
             return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("source_creation_required"))])), None));
         }
-        self.tl(|t| t.finish_attempts += 1);
+        self.tl(|t| {
+            t.finish_attempts += 1;
+            t.first_finish_at.get_or_insert_with(monotonic);
+            t.rework_open = false;
+        });
         if self.run_only() {
             return self.run_only_report(h, turn).await;
         }
@@ -3220,47 +3290,46 @@ impl Job {
             ));
         }
         if !feedback.iter().all(|row| py::truthy(get(row, "ok"))) {
-            let mut checks = Vec::new();
-            for row in &feedback {
-                checks.push(self.check_feedback(h, row, row)?);
+            let failed: Vec<&Value> = feedback.iter().filter(|row| !py::truthy(get(row, "ok"))).collect();
+            let detail = failed.iter().map(|row| format!("{} {}: {}", py::str_or_empty(get(row, "profile")), py::str_or_empty(get(row, "path")),
+                text::head(&[py::str_or_empty(get(row, "reason")), py::str_or_empty(get(row, "stderr")), py::str_or_empty(get(row, "stdout"))]
+                    .iter().filter(|t| !t.is_empty()).cloned().collect::<Vec<_>>().join(" "), 200))).collect::<Vec<_>>().join("; ");
+            // A check of something the delivery does not have (its file is missing) does not apply.
+            let actionable = failed.iter().any(|row| !NOT_APPLICABLE.contains(&py::str_or_empty(get(row, "reason")).as_str()));
+            if self.rework_allowed(turn, "mandatory_checks", &detail, actionable) {
+                let mut checks = Vec::new();
+                for row in &feedback {
+                    checks.push(self.check_feedback(h, row, row)?);
+                }
+                return Ok((Some(dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("mandatory_checks")), ("checks", Value::Array(checks)),
+                                          ("note", s(REWORK_NOTE))])), None));
             }
-            return Ok((Some(dict(vec![("ok", json!(false)), ("verified", json!(false)), ("stage", s("mandatory_checks")), ("checks", Value::Array(checks))])), None));
+            self.tl(|t| t.declined_failure = Some(format!("mandatory_checks: {detail}")));
         }
         if let Some(problem) = self.existing_tests_problem(h, turn).await? {
-            return Ok((Some(problem), None));
+            let detail = text::head(&problem.to_string(), 400).to_string();
+            if self.rework_allowed(turn, "existing_tests", &detail, true) {
+                return Ok((Some(problem), None));
+            }
+            self.tl(|t| t.declined_failure = Some(format!("existing_tests: {detail}")));
         }
         // Qwen sometimes writes a comment in Chinese (rc1 trial row 37: "# Se il nuovo nome è uguale
         // al vecchio,跳过"): the person's language is the request's.
         let request = py::str_of(&self.contract_get("request"));
-        if self.st().tl.script_blocks < 1 {
-            let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
-            let foreign = foreign_script_files(&sources, &request);
-            if !foreign.is_empty() {
-                self.tl(|t| t.script_blocks += 1);
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("foreign_script")), ("ok", json!(false)), ("files", json!(foreign))]));
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("verified", json!(false)),
-                    ("stage", s("foreign_script")),
-                    ("files", json!(foreign)),
-                    ("note", s("These files contain Chinese, Japanese or Korean text the request does not have. Write comments and messages in the request's language, then finish.")),
-                ])), None));
-            }
+        // Gates that guess a form or an intention never refuse finish (coordinator's rule, 2026-11-25:
+        // a refusal must rest on an observed fact the model can fix). What they found is a note for the
+        // person. Tonight's journals: ascii_words then data_helper refused 4 correct jobs back to back
+        // (10ce4e3e55b4 seq 81/105, c729e596cd57 47/52, 8c326c24a51c 49/54, 2303bd6c684b 71/94), 334 s.
+        let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
+        let foreign = foreign_script_files(&sources, &request);
+        if !foreign.is_empty() {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("foreign_script")), ("ok", json!(false)), ("files", json!(foreign)), ("noted", json!(true))]));
+            self.delivery_note(trf!("{} contiene testo in cinese, giapponese o coreano che la richiesta non ha", foreign.join(", ")));
         }
-        if self.st().tl.ascii_word_blocks < 1 {
-            let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
-            let ascii = ascii_word_files(&sources);
-            if !ascii.is_empty() {
-                self.tl(|t| t.ascii_word_blocks += 1);
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("ascii_words")), ("ok", json!(false)), ("files", json!(ascii))]));
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("verified", json!(false)),
-                    ("stage", s("ascii_words")),
-                    ("files", json!(ascii)),
-                    ("note", s("These files match words with ASCII letters only ([a-z]+ or [A-Za-z]+). If they read people's text, accented letters are cut off: «città» becomes «citt», «è» is lost. Use [^\\W\\d_]+ in Python or /\\p{L}+/gu in JavaScript, add a test with accented words, then finish. If the pattern reads codes or identifiers, not words, leave it and finish.")),
-                ])), None));
-            }
+        let ascii = ascii_word_files(&sources);
+        if !ascii.is_empty() {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("ascii_words")), ("ok", json!(false)), ("files", json!(ascii)), ("noted", json!(true))]));
+            self.delivery_note(trf!("{} riconosce le parole con sole lettere ASCII: se legge testo di persone, le lettere accentate («città») possono essere tagliate", ascii.join(", ")));
         }
         // The data helper (rc1 trial rows 34-35): "5,5" was dropped by a hand-written float(), and
         // the unused leggi_dati.py was delivered anyway.
@@ -3272,13 +3341,8 @@ impl Job {
                 HelperVerdict::Keep => {}
                 HelperVerdict::Block => {
                     self.tl(|t| t.helper_blocks += 1);
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("data_helper")), ("ok", json!(false))]));
-                    return Ok((Some(dict(vec![
-                        ("ok", json!(false)),
-                        ("verified", json!(false)),
-                        ("stage", s("data_helper")),
-                        ("note", s(&format!("{name} is in the project and unused, while the program converts numbers itself: people write decimals with a comma (5,5) and thousands with a dot. Read numbers with parse_number (and the files with load_table), then finish."))),
-                    ])), None));
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("data_helper")), ("ok", json!(false)), ("noted", json!(true))]));
+                    self.delivery_note(trf!("{} è nel progetto ma non è usato: il programma converte i numeri da sé, e un decimale con la virgola (5,5) potrebbe non essere letto", name));
                 }
                 HelperVerdict::Remove => {
                     if h.workspace.delete_file(&s(&name)).is_ok() {
@@ -3289,42 +3353,40 @@ impl Job {
         }
         let observed = self.st().tl.observed_state.clone();
         if py::truthy(&self.contract_get("needs_launch")) && h.workspace.has("observe_app") && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
-            // A window app is seen running before it is delivered (2026-10-20: two colour apps
-            // were delivered showing a constant or unstable count nobody had looked at).
-            return Ok((Some(dict(vec![
-                ("ok", json!(false)),
-                ("verified", json!(false)),
-                ("stage", s("observe_required")),
-                ("note", s("Before finish, run observe_app on the current code and check what the window shows against the request: every number and element, and the keys it names. If the app reads its input from the desktop, give it an input you know and check the answer.")),
-            ])), None));
+            // Not seeing the window is not an observed defect: said to the person, not refused.
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("observe_required")), ("ok", json!(false)), ("noted", json!(true))]));
+            self.delivery_note(tr("non ho visto aprirsi la finestra dell\u{2019}app su questo codice").to_string());
         }
         // Data the observed app saved into its working directory is lost for every later run.
         let written = self.st().tl.working_directory_writes.clone();
         if let Some((_, names)) = written.filter(|(state, _)| self.source_state(h).is_ok_and(|now| &now == state)) {
-            let blocks = self.tl(|t| {
-                t.working_directory_blocks += 1;
-                t.working_directory_blocks
-            });
-            if blocks <= dt::WORKING_DIRECTORY_BLOCKS_PER_JOB {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("working_directory")), ("ok", json!(false)), ("working_directory_writes", names.clone())]));
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("verified", json!(false)),
-                    ("stage", s("working_directory")),
-                    ("working_directory_writes", names),
-                    ("note", s(dt::WORKING_DIRECTORY_NOTE)),
-                ])), None));
-            }
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("working_directory_overridden")), ("ok", json!(false)), ("working_directory_writes", names)]));
+            // Observed, but not an error: the person reads it (data saved where the app starts is lost elsewhere).
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("working_directory")), ("ok", json!(false)), ("working_directory_writes", names.clone()), ("noted", json!(true))]));
+            let listed: Vec<String> = py::list(&names).iter().map(py::str_of).collect();
+            self.delivery_note(trf!("l\u{2019}app ha scritto {} nella cartella da cui parte: avviata da un\u{2019}altra cartella non li ritrova", listed.join(", ")));
             self.tl(|t| t.working_directory_writes = None);
         }
         // The person's own file (M1.13): the program ran on it, and runs on it once more here.
-        let refusal = match self.real_input_gate(h)? {
-            Some(r) => Some(r),
-            None => self.real_input_check(h, turn).await?,
-        };
-        if let Some(refusal) = refusal.filter(py::truthy) {
-            return Ok((Some(refusal), None));
+        // Only a run on it that failed with an error refuses finish, and once; not having run on it, no
+        // output or a changed output is a note.
+        if let Some(gate) = self.real_input_gate(h)? {
+            let files: Vec<String> = py::list(&gate["files"]).iter().map(|f| py::str_of(f).rsplit('/').next().unwrap_or("").to_string()).collect();
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("real_input_required")), ("ok", json!(false)), ("noted", json!(true))]));
+            self.delivery_note(trf!("non ho eseguito il programma sul tuo file ({})", files.join(", ")));
+        } else if let Some(refusal) = self.real_input_check(h, turn).await?.filter(py::truthy) {
+            let failed = refusal["stage"] == "real_input" && refusal["reason"] != "no_output";
+            let detail = text::head(&format!("{} {}", py::str_or_empty(&refusal["reason"]), py::str_or_empty(&refusal["stderr"])), 300).to_string();
+            if failed && self.rework_allowed(turn, "real_input", &detail, true) {
+                return Ok((Some(refusal), None));
+            }
+            if failed {
+                self.tl(|t| t.declined_failure = Some(format!("real_input: {detail}")));
+                self.delivery_note(trf!("sul tuo file il programma si è fermato con un errore: {}", text::head(&py::str_or_empty(&refusal["stderr"]), 200)));
+            } else if refusal["stage"] == "output_changed" {
+                self.delivery_note(tr("sul tuo file il risultato è cambiato rispetto a prima del lavoro: alcune righe di prima non ci sono più").to_string());
+            } else {
+                self.delivery_note(tr("sul tuo file il programma non ha stampato niente").to_string());
+            }
         }
         // A job that changed nothing delivers no program of its own: an answer about the project
         // is not held to a program's checks (live test final17: a correct answer without changes
@@ -3336,122 +3398,54 @@ impl Job {
             // Never verified, and said first: if the request asked for a change, it was not made.
             self.tl(|t| t.checker_verdict = json!({"state": "no_changes", "reason": "no_changes", "detail": "", "checks": 0, "ran": 0, "source_state": now_state}));
         }
-        if self.a().acceptance_first && !unchanged {
-            let accepting = monotonic();
-            let failures = self.acceptance(h, turn).await;
-            self.spent("acceptance", accepting);
-            let failures = failures?;
-            if !failures.is_empty() {
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("verified", json!(false)),
-                    ("stage", s("acceptance")),
-                    ("failures", Value::Array(failures)),
-                    ("note", s(dt::ACCEPTANCE_NOTE)),
-                ])), None));
-            }
-        }
-        if self.a().contract_first && !unchanged {
-            let checking = monotonic();
-            let refusal = self.run_checker(h, turn).await;
-            self.spent("checker", checking);
-            if let Some(refusal) = refusal? {
-                return Ok((Some(refusal), None));
-            }
-        }
-        let mut reconsideration = Value::Null;
-        if self.review_no_progress(h)? {
-            reconsideration = self.reconsideration(summary);
-            self.history_push(dict(vec![
-                ("step", json!(turn)),
-                ("phase", s("review_progress")),
-                ("scope", s("model_static_review")),
-                ("ok", json!(false)),
-                ("reason", s("review_no_progress")),
-                ("reconsideration_requested", json!(!reconsideration.is_null())),
-            ]));
-            if reconsideration.is_null() {
-                let concern = py::idx(&self.st().review_report, "summary")?.clone();
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("verified", json!(false)),
-                    ("stage", s("static_review")),
-                    ("reason", s("review_no_progress")),
-                    ("concern", concern),
-                    ("next", s("The source is unchanged since this concern was confirmed. Change the source to resolve it; finishing again on the same source cannot pass.")),
-                ])), None));
-            }
-        }
-        let reviewing = monotonic();
-        let reviewed = self.review(h, json!(turn), summary.clone(), reconsideration).await;
-        if reviewed.as_ref().is_ok() || reviewed.as_ref().is_err_and(|e| e.is("ValueError")) {
-            self.spent("review", reviewing);
-        }
-        let passed = match reviewed {
-            Ok(passed) => passed,
-            Err(error) if error.is("ValueError") && dt::REVIEW_BREAKDOWNS.contains(&error.message()) => {
-                // The review model broke down (Ollama: "token repeat limit reached"), not the program,
-                // which built and passed its checks and acceptance: it is delivered with that fact
-                // written in the message (Claude inside Earendel, run 1: a program the hidden verifier
-                // passed was lost).
-                let metrics = error.metrics();
-                let metrics = if py::truthy(&metrics) { metrics } else { json!({}) };
-                let upstream = get(&metrics, "upstream_error").clone();
-                let detail = if py::truthy(&upstream) {
-                    match upstream.as_str() {
-                        Some(text) => text.to_string(),
-                        None => return Err(JobError::raise("TypeError", "can only concatenate str to str")),
-                    }
-                } else {
-                    error.message().to_string()
-                };
-                let concerns = format!(
-                    "La revisione automatica del codice non si \u{e8} completata ({}): il programma ha superato build, controlli e prove, ma nessuno ne ha riletto il codice.",
-                    text::head(&detail, 160)
-                );
-                self.tl(|t| t.review_concerns = s(&concerns));
-                self.history_push(dict(vec![
-                    ("step", json!(turn)),
-                    ("phase", s("review_unavailable")),
-                    ("reason", s(error.message())),
-                    ("detail", s(text::head(&detail, 300))),
-                ]));
-                let state = self.source_state(h)?;
-                self.tl(|t| t.review_unavailable = Some(state));
-                return self.deliver(h, turn).await;
-            }
-            Err(error) => return Err(error),
-        };
-        if !passed {
-            let blocks = self.tl(|t| {
-                t.review_blocks += 1;
-                t.review_blocks
-            });
-            let concern = py::idx(&self.st().review_report, "summary")?.clone();
-            if blocks > self.tcfg().review_blocks_per_job {
-                // The static review reads code without running it. Twice its concerns went back to
-                // the actor; now the program, which built, passed its checks and ran on the
-                // person's file, is delivered with the concerns written in the message (repair
-                // runs 2026-10-24: correct programs rejected 6 and 5 times, each time for another
-                // reading, and lost).
-                self.tl(|t| t.review_concerns = concern.clone());
-                self.history_push(dict(vec![
-                    ("step", json!(turn)),
-                    ("phase", s("review_overridden")),
-                    ("blocks", json!(blocks)),
-                    ("concern", s(text::head(&py::str_of(&concern), 500))),
-                ]));
-                return self.deliver(h, turn).await;
-            }
-            return Ok((Some(dict(vec![
-                ("ok", json!(false)),
-                ("verified", json!(false)),
-                ("stage", s("static_review")),
-                ("concern", concern),
-                ("note", s("A separate model read the source statically; this is not an executed test. Compare the concern with the actual code and the request. Fix real defects with source changes. If it is mistaken, call finish again and explain why.")),
-            ])), None));
+        // Founder decision 2026-11-25: the host no longer judges whether the work is right (no contract
+        // written up front, no expected values, no model judge, no review, no verdict label). The person
+        // decides in the chat. What the host observed (compile, the project's tests, the page) and what
+        // the model itself ran are delivered as facts, at once.
+        if !unchanged {
+            let facts = self.facts();
+            let state = self.source_state(h)?;
+            let notes = self.st().tl.delivery_notes.clone();
+            self.tl(|t| t.checker_verdict = json!({"state": "facts", "facts": facts, "notes": notes, "source_state": state}));
         }
         self.deliver(h, turn).await
+    }
+
+    /// The facts a delivery lists: the host's finish checks (compile, tests, the page), the project's
+    /// earlier tests, then the model's own last run per file or command. Never a verdict.
+    pub fn facts(&self) -> Vec<Value> {
+        let st = self.st();
+        let mut out: Vec<Value> = st.feedback.iter().map(|row| {
+            let what = format!("{} {}", py::str_or_empty(get(row, "profile")), py::str_or_empty(get(row, "path"))).trim().to_string();
+            ran_entry(&what, row, "host")
+        }).collect();
+        if let Some((passed, output)) = &st.tl.existing_tests_outcome {
+            out.push(json!({"what": "existing_tests", "by": "host", "ok": passed, "exit_code": Value::Null, "excerpt": text::head(output, 200)}));
+        }
+        out.extend(st.tl.ran.iter().cloned());
+        out
+    }
+
+    /// A note for the person in the delivery (each once).
+    pub fn delivery_note(&self, note: String) {
+        self.tl(|t| {
+            if !t.delivery_notes.contains(&note) {
+                t.delivery_notes.push(note);
+            }
+        });
+    }
+
+    /// Records the model's own run as the latest for its key (a script file, a page, a profile).
+    pub fn note_ran(&self, key: &str, what: &str, feedback: &Value) {
+        let mut entry = ran_entry(what, feedback, "model");
+        py::set(&mut entry, "key", s(key));
+        self.tl(|t| {
+            t.ran.retain(|r| r["key"] != json!(key));
+            t.ran.push(entry);
+            if t.ran.len() > RAN_KEPT {
+                t.ran.remove(0);
+            }
+        });
     }
 
     /// A run-only request's end: what ran is the model's report, delivered without a change check or a
@@ -3474,22 +3468,7 @@ impl Job {
         }
         self.progress_event(h, Some("export"), true, vec![]);
         self.phase(h, "Progetto: verifico gli artefatti.").await?;
-        // Delivery needs the review of exactly this source, or its recorded breakdown on exactly this source.
-        let unreviewed = || -> JR<bool> {
-            if self.run_only() || !self.current_review(h)?.is_null() {
-                return Ok(false);
-            }
-            let unavailable = self.st().tl.review_unavailable.clone();
-            let state = self.source_state(h)?;
-            Ok(unavailable.as_deref() != Some(state.as_str()))
-        };
-        if unreviewed()? {
-            return Err(JobError::value("review_source_changed"));
-        }
         let payload = h.workspace.export_zip()?;
-        if unreviewed()? {
-            return Err(JobError::value("review_source_changed"));
-        }
         self.save_memory(h, turn)?;
         let bytes = py::bytes_of(&payload).ok_or_else(|| JobError::raise("TypeError", "export_zip must return bytes"))?;
         let st = self.st();
@@ -3506,12 +3485,10 @@ impl Job {
             ("desktop_saved", json!(false)),
             // What the Artefatti page lists: the ZIP's files and the output file the request names.
             ("delivered_files", json!(zip_names(&bytes))),
-            ("declared_output", s(&py::str_or_empty(get(&st.tl.acceptance_contract, "output")))),
+            ("declared_output", s("")),
         ]);
         drop(st);
-        if self.a().contract_first || self.run_only() {
-            py::set(&mut final_, "acceptance", self.acceptance_verdict(h)?);
-        }
+        py::set(&mut final_, "acceptance", self.delivered_facts(h)?);
         let st = self.st();
         if py::truthy(&st.tl.review_concerns) {
             py::set(&mut final_, "review_concerns", st.tl.review_concerns.clone());
@@ -3520,7 +3497,8 @@ impl Job {
         if py::truthy(&st.tl.finish_summary) {
             py::set(&mut final_, "finish_summary", st.tl.finish_summary.clone());
         }
-        Ok((Some(dict(vec![("ok", json!(true)), ("verified", json!(true))])), Some(final_)))
+        // No verdict: `verified` stays in the shape the loop reads, always false (nobody judged it).
+        Ok((Some(dict(vec![("ok", json!(true)), ("verified", json!(false))])), Some(final_)))
     }
 
     /// The request only runs or checks the project and reports (developer_intent::run_only_requested):
@@ -3537,6 +3515,7 @@ impl Job {
         let c = &st.contract;
         let role = if py::has(c, "role") { get(c, "role").clone() } else { s("development") };
         get(c, "runtime").as_str().is_some_and(|r| r == "python" || r == "node")
+            && c["static_format"].is_null()
             && role.as_str() == Some("development")
             && !py::truthy(get(c, "needs_launch"))
             && st.migration_binding.is_null()
@@ -3717,186 +3696,107 @@ impl Job {
             out = self.with_summary(out);
             return Ok(Some(out));
         }
-        let mut line = crate::developer_brief::understood(&brief, 10).map_err(JobError::from)?;
-        if self.a().contract_first {
-            self.make_contract(h).await?;
-            let contract = self.st().tl.acceptance_contract.clone();
-            if py::truthy(&contract) {
-                line = format!("{line}\n{}", crate::developer_checker::contract_text(&contract));
-            }
-        }
+        let line = crate::developer_brief::understood(&brief, 10).map_err(JobError::from)?;
         self.phase(h, &line).await?;
         Ok(None)
     }
 
-    /// The acceptance contract: 2-4 checks "given this input, a person sees this", from the request
-    /// alone, before any code. A failed call never blocks: nobody then observes the contract, and the
-    /// delivery says so.
-    pub async fn make_contract(&self, h: &Host<'_>) -> JR<()> {
-        if self.st().tl.contract_asked {
-            return Ok(());
-        }
-        self.tl(|t| t.contract_asked = true);
-        // The program files the brief plans, so the contract runs what Arc will write (live test
-        // 2026-10-30, b2: three separate tools planned, a contract on a main.py nobody wrote).
-        let planned = crate::developer_brief::planned_programs(&self.st().tl.brief);
-        self.ask_contract(h, &planned, true).await
-    }
 
-    /// One ask for the contract on `planned` program files; `cover_parts` asks a second time when a
-    /// planned program has no check.
-    async fn ask_contract(&self, h: &Host<'_>, planned: &[String], cover_parts: bool) -> JR<()> {
-        use crate::developer_checker as checker;
-        let contract = self.contract();
-        let files: Vec<(String, String)> = self
-            .input_previews()
-            .into_iter()
-            .map(|(path, lines)| (path.rsplit('/').next().unwrap_or(&path).to_string(), lines))
-            .collect();
-        let request = py::str_of(py::idx(&contract, "request")?);
-        let messages = checker::contract_messages_on(&request, &py::str_of(py::idx(&contract, "runtime")?), &files, h.today.as_deref());
-        let messages = checker::with_planned(messages, planned);
-        let generator = CheckerGenerator {
-            job: self, h, messages: messages.clone(), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
-            limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate, step: "contract",
-        };
-        let started = monotonic();
-        let outcome = async { py::unpack2(self.generation(h, &generator, json!([])).await?) }.await;
-        // Every part of the plan has a check, or the contract is asked for once more (final25 B&B: two
-        // checks on one module of three, and the wrong breakfast count was never run).
-        let outcome = match outcome {
-            Ok((value, metrics)) => {
-                let missing = checker::uncovered_parts(&checker::validate_contract(&value), planned);
-                if missing.is_empty() || !cover_parts {
-                    Ok((value, metrics))
-                } else {
-                    let again = CheckerGenerator {
-                        job: self, h, messages: checker::with_missing(messages, &missing), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
-                        limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate, step: "contract",
-                    };
-                    let second = async { py::unpack2(self.generation(h, &again, json!([])).await?) }.await;
-                    let second_value = match &second {
-                        Ok((v, _)) => checker::validate_contract(v),
-                        Err(error) if error.message() == "developer_deadline" => return Err(second.unwrap_err()),
-                        Err(_) => Value::Null,
-                    };
-                    let chosen = checker::better_contract(checker::validate_contract(&value), second_value, planned);
-                    self.history_push(dict(vec![("phase", s("contract_retry")), ("missing", json!(missing)),
-                                                ("still_missing", json!(checker::uncovered_parts(&chosen, planned)))]));
-                    Ok((chosen, metrics))
-                }
-            }
-            other => other,
-        };
-        self.spent("contract", started);
-        match outcome {
-            Ok((value, metrics)) => {
-                // Only texts the request states are compared literally (live test final5, request 10).
-                let (valid, not_stated) = checker::stated_shows(&checker::validate_contract(&value), &request);
-                // Check digits are the host's arithmetic, never the model's (live test 2026-10-30, b2).
-                let (valid, digits) = if valid.is_null() { (valid, Vec::new()) } else { crate::check_digits::fixed_contract(&valid) };
-                self.tl(|t| t.acceptance_contract = valid.clone());
-                self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(!valid.is_null())),
-                                            ("contract", valid), ("shows_not_stated", json!(not_stated)),
-                                            ("check_digits_fixed", json!(digits.len())), ("metrics", metrics)]));
-            }
-            Err(error) if error.is("ValueError") || error.is("OSError") => {
-                if error.message() == "developer_deadline" {
-                    return Err(error);
-                }
-                let reason = py::or(error.message(), &error.type_name()).to_string();
-                // The time a failed contract took, which no metrics show (job-time 2026-11-02).
-                let elapsed = py::float(dt::round1(monotonic() - started));
-                self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(false)), ("reason", s(&reason)), ("elapsed_s", elapsed)]));
-            }
-            Err(error) => return Err(error),
-        }
-        Ok(())
-    }
 
-    /// The independent checker on the current source: it sees neither the code nor Arc's tests.
-    /// Returns a finish refusal while the checker may still block, else None.
-    pub async fn run_checker(&self, h: &Host<'_>, turn: i64) -> JR<Option<Value>> {
-        use crate::developer_checker as checker;
-        self.phase(h, "Progetto: provo il programma come lo useresti tu.").await?;
-        // A contract asked before the code that came back with none (live test final27: the answer
-        // ran into the token cap, review_output_limit) is asked once more, now naming the programs
-        // Arc delivered; otherwise a working program goes out «Con riserve» as no_contract.
-        let again = {
+
+    /// The end-of-job rule (lavori-veloci 2026-11-24): a finish goes back to the model only for a
+    /// defect the host observed in the delivered artifact and the model can act on (`actionable`),
+    /// once per job, never for a refusal already given, and only within a window as long as the job
+    /// took to reach its first finish. Anything else is delivered at once, labelled «non
+    /// verificato» with its reason (the live spinning top: three good finishes refused for a target
+    /// the contract had guessed, 57 min instead of 10.5). Every decision is in the history.
+    pub fn rework_allowed(&self, turn: i64, stage: &str, detail: &str, actionable: bool) -> bool {
+        let key = format!("{stage}|{detail}");
+        let now = monotonic();
+        let (started, first, reworks, seen) = {
             let st = self.st();
-            st.tl.acceptance_contract.is_null() && st.tl.contract_asked && !st.tl.contract_again
+            (st.started, st.tl.first_finish_at.unwrap_or(now), st.tl.reworks, st.tl.refused.contains(&key))
         };
-        if again {
-            self.tl(|t| t.contract_again = true);
-            let planned = checker::delivered_programs(&checker::source_paths(h.workspace));
-            self.ask_contract(h, &planned, false).await?;
+        let window = (first - started).max(REWORK_MIN_WINDOW_S);
+        let why = if !actionable {
+            Some("not_actionable")
+        } else if seen {
+            Some("already_refused")
+        } else if reworks >= REWORKS_PER_JOB {
+            Some("rework_done")
+        } else if now - first > window {
+            Some("past_window")
+        } else {
+            None
+        };
+        let row = |phase: &str| dict(vec![("step", json!(turn)), ("phase", s(phase)), ("stage", s(stage)),
+                                          ("detail", s(text::head(detail, 300))), ("why", why.map_or(Value::Null, |w| s(w)))]);
+        match why {
+            Some(_) => {
+                self.history_push(row("rework_declined"));
+                false
+            }
+            None => {
+                self.tl(|t| {
+                    t.reworks += 1;
+                    t.refused.insert(key);
+                    t.rework_open = true;
+                });
+                self.history_push(row("rework_requested"));
+                true
+            }
         }
-        let attachments: Vec<(String, Vec<u8>)> = self
-            .copied_inputs()
-            .iter()
-            .map(|item| (py::str_of(get(item, "name")), py::bytes_of(get(item, "data")).unwrap_or_default()))
-            .collect();
-        let contract = self.st().tl.acceptance_contract.clone();
+    }
+
+    /// While a rework is open, or on a file the project already had when this job started (an
+    /// iteration on the same project), a whole rewrite of a file of [`EDIT_REQUIRED_LINES`] lines or
+    /// more is refused once with a pointer to apply_edit (tempi-lavori: 22 jobs, 82 min rewriting a
+    /// valid file to change a few lines). A second try on the same file goes through.
+    fn rewrite_during_rework(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> Option<Value> {
+        if name != "write_file" {
+            return None;
+        }
+        let path = py::str_or_empty(get(arguments, "path"));
+        let current = h.workspace.read_file(&s(&path)).ok().map(|v| py::str_or_empty(&v))?;
+        let lines = current.lines().count();
+        let iteration = self.st().tl.start_files.contains(&path);
+        let reason = py::str_or_empty(get(arguments, "rewrite_reason"));
+        // A long existing file is never rewritten whole without a reason, however many times it is
+        // tried (football on the final build: an 11,195-token rewrite refused once after generation,
+        // then a 10,412-token one accepted, 10 of 17 minutes). The tool's description says so first.
+        if lines >= EDIT_REQUIRED_LINES {
+            if !reason.trim().is_empty() {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_with_reason")), ("path", s(&path)), ("reason", s(text::head(&reason, 200)))]));
+                return None;
+            }
+        } else if !(iteration && !self.st().tl.rework_open && !current.trim().is_empty() && !self.st().tl.edit_refused.contains(&path)) {
+            // A short file: only a stub the project already had is refused, once (Aider pilot: a 9-line
+            // stub rewritten whole lost its signature).
+            return None;
+        }
+        self.tl(|t| {
+            t.edit_refused.insert(path.clone());
+        });
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("edit_required")), ("path", s(&path))]));
+        let why = if self.st().tl.rework_open { "the work came back for a specific problem" } else if iteration { "the person asked for a change to it" } else { "you already wrote it" };
+        Some(dict(vec![
+            ("ok", json!(false)),
+            ("reason", s("edit_required")),
+            ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. A whole rewrite costs minutes of generation. Rewrite it whole only if that is really needed: call write_file with rewrite_reason saying why (for example «riscrittura richiesta dalla persona»)."))),
+        ]))
+    }
+
+    /// What the delivery carries in `acceptance`: «no_changes» and «run_only» as they are, otherwise the
+    /// facts (computed again when the source changed after finish, or when finish did not set them).
+    pub fn delivered_facts(&self, h: &Host<'_>) -> JR<Value> {
+        let verdict = self.st().tl.checker_verdict.clone();
         let state = self.source_state(h)?;
-        let judge = CheckerJudge { job: self, h };
-        let vision = CheckerVision { h };
-        let verdict = checker::check(h.workspace, &contract, &attachments, Some(&judge), Some(&vision), &h.cancel.as_value(), &s(&state)).await?;
-        if h.cancel.is_set() {
-            return Err(JobError::cancelled());
+        if matches!(verdict["state"].as_str(), Some("no_changes" | "run_only" | "facts")) && verdict["source_state"] == json!(state) {
+            return Ok(verdict);
         }
-        self.tl(|t| t.checker_verdict = verdict.clone());
-        self.history_push(dict(vec![
-            ("step", json!(turn)),
-            ("phase", s("checker")),
-            ("state", get(&verdict, "state").clone()),
-            ("reason", get(&verdict, "reason").clone()),
-            ("detail", s(text::head(&py::str_or_empty(get(&verdict, "detail")), 300))),
-            // Every problem Arc was told, not only the first (live job 2026-11-03: prova 3 unknown afterwards).
-            ("problems", get(&verdict, "problems").clone()),
-            ("checks", get(&verdict, "checks").clone()),
-            ("ran", get(&verdict, "ran").clone()),
-            ("observed", get(&verdict, "observed").clone()),
-        ]));
-        let reason = get(&verdict, "reason").as_str().unwrap_or("").to_string();
-        if get(&verdict, "state").as_str() != Some("observed_pass") && checker::blocking(&reason)
-            && self.st().tl.checker_blocks < checker::CHECKER_BLOCKS_PER_JOB
-        {
-            self.tl(|t| t.checker_blocks += 1);
-            return Ok(Some(checker::feedback(&verdict)));
-        }
-        Ok(None)
+        Ok(json!({"state": "facts", "facts": self.facts(), "notes": self.st().tl.delivery_notes.clone(), "source_state": state}))
     }
 
-    /// The checker's verdict for exactly the delivered source; a verdict on older code is stale.
-    pub fn acceptance_verdict(&self, h: &Host<'_>) -> JR<Value> {
-        let (verdict, contract) = {
-            let st = self.st();
-            (st.tl.checker_verdict.clone(), st.tl.acceptance_contract.clone())
-        };
-        let without_observed = |v: &Value| {
-            let mut v = v.clone();
-            if let Value::Object(m) = &mut v {
-                m.shift_remove("observed");
-            }
-            v
-        };
-        if verdict.is_null() {
-            return Ok(dict(vec![
-                ("state", s("reserved")),
-                ("reason", s(if contract.is_null() { "no_contract" } else { "not_executed" })),
-                ("detail", s("")),
-                ("checks", json!(py::list(get(&contract, "checks")).len())),
-                ("ran", json!(0)),
-            ]));
-        }
-        let mut out = without_observed(&verdict);
-        if get(&verdict, "source_state").as_str() != Some(self.source_state(h)?.as_str()) {
-            py::set(&mut out, "state", s("reserved"));
-            py::set(&mut out, "reason", s("stale"));
-            py::set(&mut out, "detail", s(""));
-        }
-        Ok(out)
-    }
 
     // Project memory and the person's preferences (M1.16) ------------------
 
@@ -3929,6 +3829,51 @@ impl Job {
     /// person's file and its first output lines, the review verdict, Arc's optional note, earlier
     /// corrections. A fact this turn did not produce (no file run, no note) keeps its value from
     /// the earlier turn.
+    /// The one file the person is told to open: the page of a page delivery, else the file a previous
+    /// delivery of this project named (its ARC.md). None for a program run from the Terminal.
+    pub fn delivered_entry(&self, h: &Host<'_>) -> Option<String> {
+        let paths = crate::developer_checker::source_paths(h.workspace);
+        if let Some(format) = self.contract_get("static_format").as_str() {
+            let request = self.contract_get("request");
+            if let Some(page) = crate::static_delivery::entry(format, &paths, request.as_str().unwrap_or("")) {
+                return Some(page);
+            }
+        }
+        let memory = h.workspace.read_memory().ok()?;
+        let open = earendel_core::developer_memory::parse(&memory).ok()?.get("open").and_then(Value::as_str).map(str::to_string)?;
+        paths.iter().any(|p| *p == open).then_some(open)
+    }
+
+    /// A second implementation of the same request in another technology (collaudo-app, build 23: the
+    /// football job delivered index.html and a tkinter main.py, and the follow-up changed the one the
+    /// person does not open): a new program source beside the delivered page is refused once in favour
+    /// of the page; written again, it stays, with a note in the delivery.
+    fn second_implementation(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> Option<Value> {
+        if name != "write_file" {
+            return None;
+        }
+        let path = py::str_or_empty(get(arguments, "path"));
+        const OTHER: [&str; 9] = [".py", ".rs", ".swift", ".java", ".go", ".rb", ".c", ".cpp", ".kt"];
+        let lower = path.to_lowercase();
+        if path.contains('/') || !OTHER.iter().any(|x| lower.ends_with(x)) || h.workspace.read_file(&s(&path)).is_ok() {
+            return None;
+        }
+        let entry = self.delivered_entry(h).filter(|e| e.to_lowercase().ends_with(".html") || e.to_lowercase().ends_with(".htm"))?;
+        if self.st().tl.second_refused.contains(&path) {
+            self.delivery_note(trf!("il progetto contiene anche {}, un\u{2019}altra versione: quella da aprire è {}", path, entry));
+            return None;
+        }
+        self.tl(|t| {
+            t.second_refused.insert(path.clone());
+        });
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("second_implementation")), ("path", s(&path)), ("entry", s(&entry))]));
+        Some(dict(vec![
+            ("ok", json!(false)),
+            ("reason", s("second_implementation")),
+            ("detail", s(&format!("The person opens {entry}: the request is delivered there, as one page. Do not write a second version of it in another language; make the change in {entry} (apply_edit). If this file is really a separate part the request asks for, call write_file again."))),
+        ]))
+    }
+
     pub fn save_memory(&self, h: &Host<'_>, turn: i64) -> JR<()> {
         if !h.workspace.has("write_memory") {
             return Ok(());
@@ -3939,13 +3884,14 @@ impl Job {
             } else {
                 json!({})
             };
+            let open = self.delivered_entry(h).map(|p| s(&p)).unwrap_or(Value::Null);
             let (note, summary, run, output, review) = {
                 let st = self.st();
                 let run = st.tl.input_run.as_ref().map(|r| s(&dt::shown(py::list(get(r, "argv"))))).unwrap_or(Value::Null);
                 (st.tl.memory_note.clone(), st.tl.finish_summary.clone(), run, st.tl.input_output.clone(), get(&st.review_report, "summary").clone())
             };
             let mut fields = Map::new();
-            for (key, value) in [("note", note), ("summary", summary), ("run", run), ("output", output), ("review", review)] {
+            for (key, value) in [("open", open), ("note", note), ("summary", summary), ("run", run), ("output", output), ("review", review)] {
                 let value = if py::truthy(&value) { value } else { get(&previous, key).clone() };
                 fields.insert(key.into(), value);
             }
@@ -4081,6 +4027,12 @@ impl Job {
         }
     }
 
+    fn fresh_single_html(&self, h: &Host<'_>) -> bool {
+        crate::static_delivery::single_html_page(self.contract_get("request").as_str().unwrap_or_default())
+            && self.st().tl.inputs.is_empty()
+            && h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(Vec::is_empty))
+    }
+
     async fn run_turns(&self, h: &Host<'_>) -> JR<Value> {
         self.prepare_support(h, false)?;
         self.reuse_inputs(h)?;
@@ -4090,20 +4042,21 @@ impl Job {
         self.capture_previous_output(h).await?;
         if self.st().tl.start_state.is_none() {
             let state = self.source_state(h)?;
-            self.tl(|t| t.start_state = Some(state));
+            let files: BTreeSet<String> = py::list(&h.workspace.list_files()?).iter().filter_map(|r| r["path"].as_str().map(str::to_string)).collect();
+            self.tl(|t| {
+                t.start_state = Some(state);
+                t.start_files = files;
+            });
         }
         self.measure_existing_tests(h).await;
         let run_only = self.run_only();
         if self.a().brief_first && !run_only && self.st().tl.brief.is_null() {
-            if let Some(stopped) = self.make_brief(h).await? {
-                return Ok(stopped);
-            }
-        }
-        if self.a().contract_first && !run_only && !self.st().tl.contract_asked {
-            self.make_contract(h).await?;
-            let contract = self.st().tl.acceptance_contract.clone();
-            if py::truthy(&contract) {
-                self.phase(h, &crate::developer_checker::contract_text(&contract)).await?;
+            // For a new standalone page the user's request already specifies the work. Existing
+            // projects and inputs still need a brief.
+            if !self.fresh_single_html(h) {
+                if let Some(stopped) = self.make_brief(h).await? {
+                    return Ok(stopped);
+                }
             }
         }
         // The brief's independent parts: the host starts a builder for each in the first turn.
@@ -4133,7 +4086,8 @@ impl Job {
             Some(f) => f.call(vec![model.clone()], Map::new(), Scope::default()).await?,
             None => json!(h.transport.thinking_supported(&model).await?),
         };
-        let generator = ActorGenerator { job: self, h, thinks };
+        let mut next_html = if run_only || !self.st().tl.host_parts.is_empty() { None } else { missing_html_delivery(self, h) };
+        let mut tried_html = false;
         let mut no_tool_streak = 0;
         let max_turns = self.st().tl.max_turns;
         for turn in 1..=max_turns {
@@ -4149,6 +4103,14 @@ impl Job {
                 self.host_note(&format!("{left} turns are left. If the program already does what the request asks on its examples, call finish now; otherwise fix only the most important remaining problem, then call finish."));
                 view = self.view()?;
             }
+            let recovery = next_html.take();
+            if let Some(path) = &recovery {
+                view = json!([
+                    {"role":"system","content":format!("Return the complete standalone HTML document as source text. Start with <!DOCTYPE html> and end with </html>. Implement the user's request and acceptance criteria within the output budget. {}", earendel_sandbox::offline_html::AUTHOR_NOTE)},
+                    {"role":"user","content":json!({"request":self.contract_get("request"),"filename":path}).to_string()}
+                ]);
+            }
+            let generator = ActorGenerator { job: self, h, thinks: thinks.clone(), direct_html: recovery.is_some() };
             self.st().live_active = h.live_sink.is_some();
             let generating = monotonic();
             let host_parts = std::mem::take(&mut self.st().tl.host_parts);
@@ -4160,7 +4122,7 @@ impl Job {
             };
             self.spent("actor", generating);
             self.st().live_active = false;
-            let (reply, metrics) = match outcome {
+            let (mut reply, metrics) = match outcome {
                 Ok(pair) => pair,
                 Err(error) if error.is("TimeoutError") => {
                     if error.message() != "local_model_timeout" {
@@ -4185,6 +4147,10 @@ impl Job {
                         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s("thinking_budget")),
                                                     ("elapsed_s", elapsed)]));
                         self.tl(|t| t.act_now = true);
+                        if !run_only && !tried_html {
+                            next_html = missing_html_delivery(self, h);
+                            tried_html = next_html.is_some();
+                        }
                         self.host_note("Your previous turn reasoned past its budget and was stopped before any tool call. Act now: make the single most useful tool call for the next step.");
                         continue;
                     }
@@ -4209,7 +4175,21 @@ impl Job {
                 }
                 Err(error) => return Err(error),
             };
+            let direct_html = recovery.is_some();
+            if let Some(path) = recovery {
+                let page = completed_html(&reply).filter(|_| missing_html_delivery(self, h).as_ref() == Some(&path));
+                let calls = page.map(|content| json!([
+                    {"function":{"name":"write_file","arguments":{"path":path,"content":content}}},
+                    {"function":{"name":"finish","arguments":{"summary":path}}}
+                ]));
+                self.history_push(json!({"step":turn,"phase":"html_direct","trigger":if turn == 1 {"initial"} else {"thinking_budget"},"document_complete":calls.is_some(),"path":path}));
+                reply["tool_calls"] = calls.unwrap_or_else(|| json!([]));
+                reply["content"] = json!("");
+            }
             self.tl(|t| t.act_now = false);
+            if let Some(journal) = self.journal() {
+                journal.model_call(turn, "actor", &metrics);
+            }
             let (eval_count, eval_duration) = (get(&metrics, "eval_count").clone(), get(&metrics, "eval_duration").clone());
             if py::truthy(&eval_count) && py::truthy(&eval_duration) {
                 let speed = py::num(&eval_count).unwrap_or(0.0) / (py::num(&eval_duration).unwrap_or(0.0) / 1e9);
@@ -4294,10 +4274,11 @@ impl Job {
             let cfg = self.tcfg();
             // Two or more build parts in one turn work at the same time (developer_builder.rs).
             let mut ready = self.build_parts_together(h, &calls, cfg.max_calls_per_turn, turn).await;
+            let mut direct_write_failed = false;
             for (index, call) in calls.iter().enumerate() {
                 let function = get(call, "function").clone();
                 let name = get(&function, "name").as_str().unwrap_or("").to_string();
-                let result = if final_.is_some() || index >= cfg.max_calls_per_turn {
+                let result = if final_.is_some() || direct_write_failed || index >= cfg.max_calls_per_turn {
                     not_executed(&cfg)
                 } else {
                     if !py::is_dict(&function) {
@@ -4324,6 +4305,9 @@ impl Job {
                         }
                     }
                 };
+                if direct_html && name == "write_file" && !py::truthy(get(&result, "ok")) {
+                    direct_write_failed = true;
+                }
                 let mut row = dict(vec![("step", json!(turn)), ("phase", s("tool")), ("tool", s(&name)), ("ok", get(&result, "ok").clone())]);
                 for key in ["reason", "path", "stage", "changed"] {
                     if py::has(&result, key) {
@@ -4356,31 +4340,6 @@ impl Job {
     }
 }
 
-/// The view: opening, the drop note, and every kept exchange (elided where marked).
-/// The spec's examples as the acceptance_spec history row keeps them, so a refusal can be replayed
-/// (S2 analysis, 2026-10-27: without the expected outputs no refusal could be): args and exit_code as
-/// given, stdin and stdout as `str(...)[:500]`, dict examples only, at most ten.
-fn spec_examples(value: &Value) -> JR<Value> {
-    use crate::developer_review_v2::pyv;
-    let examples = get(value, "examples");
-    let mut kept = Vec::new();
-    if py::truthy(examples) {
-        for e in pyv::iter(examples).map_err(JobError::from)? {
-            if !py::is_dict(&e) {
-                continue;
-            }
-            let mut row = Map::new();
-            for key in ["args", "stdin", "stdout", "exit_code"] {
-                let field = pyv::get_or_null(&e, key).map_err(JobError::from)?;
-                let field = if key == "stdin" || key == "stdout" { s(text::head(&pyv::fstr(field), 500)) } else { field.clone() };
-                row.insert(key.into(), field);
-            }
-            kept.push(Value::Object(row));
-        }
-    }
-    kept.truncate(10);
-    Ok(Value::Array(kept))
-}
 
 fn render_state(t: &ToolState) -> Vec<Value> {
     let mut view: Vec<Value> = t.opening.iter().take(2).cloned().collect();
@@ -4776,30 +4735,6 @@ mod helper_tests {
     }
 }
 
-#[cfg(test)]
-mod acceptance_history_tests {
-    use super::*;
-
-    /// tests/test_acceptance_evidence.py (main b55c24ad): the acceptance_spec row keeps the spec's examples,
-    /// stdin and stdout cut to 500 characters (str() of what is there), dicts only, at most ten.
-    #[test]
-    fn the_spec_row_keeps_the_examples_cut_to_500_characters() {
-        let long = "é".repeat(501);
-        let value = json!({"examples": [
-            {"args": ["build", "1"], "stdin": long, "stdout": "01 03", "exit_code": 0, "extra": 1},
-            "not a dict",
-            {"stdout": 5}
-        ]});
-        let kept = spec_examples(&value).unwrap();
-        assert_eq!(kept, json!([
-            {"args": ["build", "1"], "stdin": "é".repeat(500), "stdout": "01 03", "exit_code": 0},
-            {"args": null, "stdin": "None", "stdout": "5", "exit_code": null}
-        ]));
-        let many = json!({"examples": vec![json!({"args": []}); 12]});
-        assert_eq!(spec_examples(&many).unwrap().as_array().map(Vec::len), Some(10));
-        assert_eq!(spec_examples(&json!({"examples": null})).unwrap(), json!([]));
-    }
-}
 
 #[cfg(test)]
 mod delivered_tests {
