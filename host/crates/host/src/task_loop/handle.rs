@@ -1079,6 +1079,9 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
                     && ((kind == "task" && t.provider_tasks().contains(&value)) || (kind == "chat" && t.get("chat_id") == json!(value)))
             })
             .collect();
+        // Every Stop is written to the host's log with what it matched (collaudo-app, build 23: a
+        // development job went on for 2 min 48 s after the chat's Stop, and nothing showed why).
+        eprintln!("[earendel-host] stop {kind} {value}: {} running job(s) matched", owned.len());
         if !owned.is_empty() {
             let auth = Value::Object(auth_from(&headers));
             let window = json!(header(&headers, WINDOW_HEADER));
@@ -1093,6 +1096,8 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             return Ok(());
         }
         if kind == "task" && value.starts_with("earendel-project-") {
+            // No job of this window owns it: still stop any turn that carries it, then say not found.
+            cancel_turns(host, kind, &value);
             writer.write(&reply_json(404, &text(&json!({"status": false})))).await?;
             return Ok(());
         }
