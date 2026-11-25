@@ -3129,8 +3129,9 @@ fn check_web_says_what_changed_on_its_own_and_how_to_write_steps() {
     let arguments = job.tool_arguments("check_web", &json!({"steps": [{"action": "wait", "seconds": 3}]})).unwrap();
     let out = block(job.call_tool(&h, "check_web", &arguments, 1)).unwrap().0.unwrap();
     assert_eq!(out["changes"], json!(["step 1: 0 → 3 in 3 s without input"]), "{out}");
-    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "invalid_steps"}));
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "invalid_steps", "detail": "14 steps, at most 10 per call: split them over two calls"}));
     let out = block(job.call_tool(&h, "check_web", &arguments, 2)).unwrap().0.unwrap();
+    assert_eq!(out["detail"], json!("14 steps, at most 10 per call: split them over two calls"), "{out}");
     assert!(out["accepted"].as_str().unwrap().contains("{\"action\":\"press\",\"text\":\"Space\"}"), "{out}");
 }
 

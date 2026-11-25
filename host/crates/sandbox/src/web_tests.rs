@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::exec::uuid4_hex;
-use crate::web::{resolve, WEB_CHECK_DIR};
+use crate::web::{refusal_for_test, resolve, valid_steps_for_test, MAX_STEPS, MAX_STEP_SECONDS, WEB_CHECK_DIR};
 use crate::workspace::{which, HostConfig, Workspace};
 
 struct Temp(PathBuf);
@@ -433,4 +433,24 @@ fn the_step_names_models_write_are_accepted() {
     assert_eq!(shape, vec![("press".into(), "".into(), "Space".into()), ("press".into(), "".into(), "ArrowLeft".into()), ("wait".into(), "".into(), "".into()),
                            ("click".into(), "GIOCA".into(), "".into()), ("hold".into(), "".into(), "ArrowUp".into()), ("type".into(), "Nome".into(), "Ada".into())]);
     assert_eq!(valid[2]["seconds"], json!(2.0));
+}
+
+/// final2 (progetto-465069ed0c5c, 2026-11-25): «wait 90» and «press + ten waits of 5» were refused
+/// as invalid_steps although the limits were in the description. A long wait runs as the longest
+/// one, consecutive waits are one wait, and what is still refused says why.
+#[test]
+fn long_and_repeated_waits_run_as_the_longest_wait() {
+    let steps = valid_steps_for_test(&json!([{"action": "press", "text": "Enter"}, {"action": "wait", "seconds": 90}])).unwrap();
+    assert_eq!(steps[1]["seconds"], json!(MAX_STEP_SECONDS), "{steps:?}");
+    let mut eleven = vec![json!({"action": "press", "text": "Enter"})];
+    eleven.extend(std::iter::repeat(json!({"action": "wait", "seconds": 5})).take(10));
+    let steps = valid_steps_for_test(&Value::Array(eleven)).unwrap();
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert_eq!(steps[1]["seconds"], json!(MAX_STEP_SECONDS));
+    let press = json!({"action": "press", "text": "Space"});
+    assert_eq!(valid_steps_for_test(&Value::Array(vec![press; 14])), None);
+    let why = refusal_for_test(&Value::Array(vec![json!({"action": "press", "text": "Space"}); 14]));
+    assert!(why.contains("14") && why.contains(&MAX_STEPS.to_string()), "{why}");
+    assert!(refusal_for_test(&json!([{"action": "type", "text": "x"}])).contains("target"));
+    assert!(refusal_for_test(&json!([{"action": "swipe"}])).contains("swipe"));
 }

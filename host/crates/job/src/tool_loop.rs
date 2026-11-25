@@ -2599,7 +2599,7 @@ impl Job {
             ("console", json!(py::list(get(&result, "console")).len())),
         ]));
         let mut feedback = dict(vec![("ok", json!(py::truthy(get(&result, "ok"))))]);
-        for key in ["reason", "status", "title", "controls", "console", "missing", "blocked", "screenshot"] {
+        for key in ["reason", "detail", "status", "title", "controls", "console", "missing", "blocked", "screenshot"] {
             let v = get(&result, key);
             if !(v.is_null() || py::eq(v, &json!(false)) || v.as_array().is_some_and(Vec::is_empty)) {
                 py::set(&mut feedback, key, v.clone());
