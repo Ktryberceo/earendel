@@ -2,7 +2,7 @@
 # Draws the selector's provider icons (packaging/provider-icons/*.svg) as 64×64 PNG for the host
 # (host/crates/host/assets/provider-icons/), with Google Chrome headless. Open WebUI 0.11.4 serves a
 # model's data: image only as PNG/JPEG/GIF/WebP, never SVG (routers/models.py, profile/image).
-# OpenAI and Anthropic carry their official logos, unmodified (founder decision 2026-11-25); where each
+# OpenAI, Anthropic and xAI carry their official logos, unmodified and centred (founder decision 2026-11-25); where each
 # file comes from: packaging/provider-icons/SOURCES.md.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"

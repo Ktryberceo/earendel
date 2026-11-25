@@ -1,11 +1,11 @@
 import Cocoa
 
 /// The providers' icons (t3code-inspired proposal, output/t3code-design/proposta.md): the official
-/// logos of OpenAI (also ChatGPT) and Anthropic (founder decision 2026-11-25, sources in
-/// packaging/provider-icons/SOURCES.md); a monogram where no official file could be taken (xAI).
-/// Arc has Earendel's four-point star; a cloud provider's icon carries a small cloud: the messages
-/// of its chats leave the Mac. The chat's selector shows the same drawings
-/// (packaging/provider-icons/*.svg, host/crates/host/src/provider_icons.rs).
+/// logos of OpenAI (also ChatGPT), Anthropic and xAI in their official colours (founder decision
+/// 2026-11-25, sources in packaging/provider-icons/SOURCES.md), like app icons: no badge, the
+/// section and the selector already say these are cloud providers. Arc has Earendel's four-point
+/// star. The chat's selector shows the same drawings (packaging/provider-icons/*.svg,
+/// host/crates/host/src/provider_icons.rs).
 enum ProviderIcon {
     /// The family of a model name: `cloud/<family>/<id>`, else Arc's.
     static func family(of name: String) -> String {
@@ -15,29 +15,20 @@ enum ProviderIcon {
     }
 
     static func color(_ family: String) -> NSColor {
-        switch family {
-        case "arc": return rgb(0x081321)
-        case "xai": return rgb(0x2b2f36)
-        default: return rgb(0x466a5a)
-        }
-    }
-
-    static func letter(_ family: String) -> String? {
-        switch family {
-        case "xai": return "x"
-        default: return nil
-        }
+        family == "arc" ? rgb(0x081321) : rgb(0x466a5a)
     }
 
     /// The official logos (founder decision 2026-11-25), their path data verbatim from the files in
-    /// packaging/provider-icons/SOURCES.md, only scaled onto the tile: the tile's colour, the logo's
-    /// colour, its origin and scale in the 64-unit tile, its paths.
+    /// packaging/provider-icons/SOURCES.md, only scaled and centred on the tile
+    /// (scripts/provider_logo_layout.py: the mark's bounding box centred, its longer side 40 of 64
+    /// units): the tile's colour, the logo's colour, its origin and scale, its paths.
     struct Logo { let tile: Int; let ink: Int; let x: CGFloat; let y: CGFloat; let scale: CGFloat; let paths: [String] }
 
     static func logo(_ family: String) -> Logo? {
         switch family {
-        case "openai", "chatgpt": return Logo(tile: 0x000000, ink: 0xffffff, x: -13.074, y: -13.074, scale: 0.114784, paths: ["M508.749 317.399C516.777 287.314 508.991 253.884 485.389 230.282C461.788 206.681 428.36 198.895 398.273 206.923C376.231 184.928 343.39 174.956 311.148 183.596C278.906 192.234 255.45 217.292 247.36 247.361C217.291 255.451 192.233 278.91 183.595 311.149C174.957 343.391 184.927 376.232 206.924 398.274C198.896 428.359 206.683 461.789 230.284 485.391C253.885 508.992 287.313 516.779 317.401 508.75C339.442 530.745 372.286 540.717 404.525 532.079C436.767 523.441 460.223 498.384 468.313 468.315C498.383 460.224 523.44 436.766 532.078 404.526C540.716 372.285 530.747 339.443 508.749 317.402V317.399ZM470.899 244.776C486.892 260.77 493.488 282.601 490.687 303.412L415.577 260.046C412.411 258.218 408.509 258.218 405.345 260.046L317.401 310.82V277.526C317.401 275.191 318.652 273.005 320.676 271.837L387.644 233.174C414.178 218.353 448.346 222.223 470.901 244.776H470.899ZM357.837 311.144L398.275 334.491V381.185L357.837 404.532L317.398 381.185V334.491L357.837 311.144ZM264.776 269.693C265.207 239.305 285.644 211.649 316.453 203.393C338.3 197.54 360.505 202.744 377.127 215.573L302.014 258.937C298.848 260.764 296.898 264.144 296.898 267.798V369.346L268.065 352.699C266.043 351.531 264.776 349.353 264.776 347.017V269.691V269.693ZM203.391 316.454C209.244 294.608 224.854 277.978 244.276 269.999V356.73C244.276 360.384 246.226 363.763 249.392 365.591L337.337 416.365L308.503 433.013C306.481 434.181 303.961 434.188 301.939 433.02L234.971 394.357C208.868 378.789 195.138 347.261 203.391 316.454ZM244.775 470.9C228.781 454.906 222.186 433.075 224.986 412.264L300.096 455.63C303.263 457.457 307.164 457.457 310.328 455.63L398.273 404.856V438.149C398.273 440.485 397.022 442.671 394.997 443.839L328.029 482.502C301.495 497.322 267.327 493.452 244.772 470.9H244.775ZM450.897 445.982C450.466 476.371 430.029 504.027 399.22 512.283C377.373 518.136 355.168 512.932 338.547 500.102L413.659 456.738C416.826 454.911 418.775 451.532 418.775 447.877V346.329L447.609 362.977C449.631 364.145 450.897 366.323 450.897 368.659V445.985V445.982ZM512.282 399.221C506.429 421.068 490.819 437.697 471.397 445.676V358.946C471.397 355.292 469.448 351.912 466.281 350.085L378.336 299.311L407.17 282.663C409.192 281.495 411.712 281.487 413.734 282.655L480.702 321.318C506.805 336.887 520.536 368.415 512.282 399.221Z"])
-        case "anthropic": return Logo(tile: 0x141413, ink: 0xfaf9f5, x: 8, y: 14.4, scale: 0.39375, paths: ["M65.92 0H51.9314L77.44 64H91.4286L65.92 0Z", "M25.5086 0L0 64H14.2629L19.4798 50.56H46.166L51.3829 64H65.6457L40.1371 0H25.5086ZM24.0933 38.6743L32.8229 16.1829L41.5525 38.6743H24.0933Z"])
+        case "openai", "chatgpt": return Logo(tile: 0x000000, ink: 0xffffff, x: -8.357, y: -8.357, scale: 0.112781, paths: ["M508.749 317.399C516.777 287.314 508.991 253.884 485.389 230.282C461.788 206.681 428.36 198.895 398.273 206.923C376.231 184.928 343.39 174.956 311.148 183.596C278.906 192.234 255.45 217.292 247.36 247.361C217.291 255.451 192.233 278.91 183.595 311.149C174.957 343.391 184.927 376.232 206.924 398.274C198.896 428.359 206.683 461.789 230.284 485.391C253.885 508.992 287.313 516.779 317.401 508.75C339.442 530.745 372.286 540.717 404.525 532.079C436.767 523.441 460.223 498.384 468.313 468.315C498.383 460.224 523.44 436.766 532.078 404.526C540.716 372.285 530.747 339.443 508.749 317.402V317.399ZM470.899 244.776C486.892 260.77 493.488 282.601 490.687 303.412L415.577 260.046C412.411 258.218 408.509 258.218 405.345 260.046L317.401 310.82V277.526C317.401 275.191 318.652 273.005 320.676 271.837L387.644 233.174C414.178 218.353 448.346 222.223 470.901 244.776H470.899ZM357.837 311.144L398.275 334.491V381.185L357.837 404.532L317.398 381.185V334.491L357.837 311.144ZM264.776 269.693C265.207 239.305 285.644 211.649 316.453 203.393C338.3 197.54 360.505 202.744 377.127 215.573L302.014 258.937C298.848 260.764 296.898 264.144 296.898 267.798V369.346L268.065 352.699C266.043 351.531 264.776 349.353 264.776 347.017V269.691V269.693ZM203.391 316.454C209.244 294.608 224.854 277.978 244.276 269.999V356.73C244.276 360.384 246.226 363.763 249.392 365.591L337.337 416.365L308.503 433.013C306.481 434.181 303.961 434.188 301.939 433.02L234.971 394.357C208.868 378.789 195.138 347.261 203.391 316.454ZM244.775 470.9C228.781 454.906 222.186 433.075 224.986 412.264L300.096 455.63C303.263 457.457 307.164 457.457 310.328 455.63L398.273 404.856V438.149C398.273 440.485 397.022 442.671 394.997 443.839L328.029 482.502C301.495 497.322 267.327 493.452 244.772 470.9H244.775ZM450.897 445.982C450.466 476.371 430.029 504.027 399.22 512.283C377.373 518.136 355.168 512.932 338.547 500.102L413.659 456.738C416.826 454.911 418.775 451.532 418.775 447.877V346.329L447.609 362.977C449.631 364.145 450.897 366.323 450.897 368.659V445.985V445.982ZM512.282 399.221C506.429 421.068 490.819 437.697 471.397 445.676V358.946C471.397 355.292 469.448 351.912 466.281 350.085L378.336 299.311L407.17 282.663C409.192 281.495 411.712 281.487 413.734 282.655L480.702 321.318C506.805 336.887 520.536 368.415 512.282 399.221Z"])
+        case "anthropic": return Logo(tile: 0x141413, ink: 0xfaf9f5, x: 12, y: 18, scale: 0.4375, paths: ["M65.92 0H51.9314L77.44 64H91.4286L65.92 0Z", "M25.5086 0L0 64H14.2629L19.4798 50.56H46.166L51.3829 64H65.6457L40.1371 0H25.5086ZM24.0933 38.6743L32.8229 16.1829L41.5525 38.6743H24.0933Z"])
+        case "xai": return Logo(tile: 0x000000, ink: 0xffffff, x: 13.265, y: 24.362, scale: 0.018382, paths: ["M352 522 57 305H308L490 436Q417 478 352 522ZM766 831 545 668Q619 612 670 576L1018 831ZM294 831H40L70 803Q208 668 450.5 506.5Q693 345 1145.5 190Q1598 35 2216 0Q1995 19 1684.5 88.5Q1374 158 989 339Q604 520 294 831Z"])
         default: return nil
         }
     }
@@ -53,7 +44,7 @@ enum ProviderIcon {
         }
     }
 
-    /// An SVG path of absolute M, L, H, V, C and Z commands (all the logos use) as a flipped
+    /// An SVG path of absolute M, L, H, V, C, Q and Z commands (all the logos use) as a flipped
     /// NSBezierPath, placed at `x`, `y` and scaled.
     static func svgPath(_ d: String, x: CGFloat, y: CGFloat, scale: CGFloat) -> NSBezierPath {
         let path = NSBezierPath()
@@ -71,6 +62,11 @@ enum ProviderIcon {
             case "H": current = NSPoint(x: x + number() * scale, y: current.y); path.line(to: current)
             case "V": current = NSPoint(x: current.x, y: y + number() * scale); path.line(to: current)
             case "C": let a = point(), b = point(); current = point(); path.curve(to: current, controlPoint1: a, controlPoint2: b)
+            case "Q":
+                // A quadratic curve as the cubic it equals.
+                let q = point(), start = current; current = point()
+                path.curve(to: current, controlPoint1: NSPoint(x: start.x + (q.x - start.x) * 2 / 3, y: start.y + (q.y - start.y) * 2 / 3),
+                           controlPoint2: NSPoint(x: current.x + (q.x - current.x) * 2 / 3, y: current.y + (q.y - current.y) * 2 / 3))
             case "Z", "z": path.close()
             default: return path
             }
@@ -89,37 +85,14 @@ enum ProviderIcon {
                 for d in logo.paths { svgPath(d, x: logo.x * unit, y: logo.y * unit, scale: logo.scale * unit).fill() }
             } else if family == "arc" {
                 star(unit).fill()
-            } else if let letter = letter(family) {
-                let font = NSFont.systemFont(ofSize: 30 * unit, weight: .semibold)
-                let text = NSAttributedString(string: letter, attributes: [.font: font, .foregroundColor: NSColor.white])
-                let bounds = text.size()
-                text.draw(at: NSPoint(x: 30 * unit - bounds.width / 2, y: 32 * unit - bounds.height / 2))
             } else {
-                NSColor.white.setStroke()
-                for y in [14.0, 31.0] {
-                    let box = NSBezierPath(roundedRect: NSRect(x: 15 * unit, y: y * unit, width: 30 * unit, height: 12 * unit), xRadius: 3.5 * unit, yRadius: 3.5 * unit)
+                // The compatible endpoint: two server boxes, centred (packaging/provider-icons/custom.svg).
+                NSColor.white.set()
+                for y in [17.5, 34.5] {
+                    let box = NSBezierPath(roundedRect: NSRect(x: 17 * unit, y: y * unit, width: 30 * unit, height: 12 * unit), xRadius: 3.5 * unit, yRadius: 3.5 * unit)
                     box.lineWidth = 3.2 * unit
                     box.stroke()
-                }
-            }
-            if logo != nil {
-                // The cloud badge, smaller, so it stays clear of the logo.
-                rgb(0xf2f5f7).setFill()
-                NSBezierPath(ovalIn: NSRect(x: 40 * unit, y: 40 * unit, width: 20 * unit, height: 20 * unit)).fill()
-                rgb(0x5b6876).setFill()
-                for oval in [NSRect(x: 43.6 * unit, y: 48 * unit, width: 6.4 * unit, height: 6 * unit),
-                             NSRect(x: 46.4 * unit, y: 44.8 * unit, width: 7.2 * unit, height: 7.2 * unit),
-                             NSRect(x: 50 * unit, y: 47.6 * unit, width: 5.2 * unit, height: 6.4 * unit)] {
-                    NSBezierPath(ovalIn: oval).fill()
-                }
-            } else if family != "arc" {
-                rgb(0xf2f5f7).setFill()
-                NSBezierPath(ovalIn: NSRect(x: 34.5 * unit, y: 34.5 * unit, width: 25 * unit, height: 25 * unit)).fill()
-                rgb(0x5b6876).setFill()
-                for oval in [NSRect(x: 39 * unit, y: 44.5 * unit, width: 8 * unit, height: 7.5 * unit),
-                             NSRect(x: 42.5 * unit, y: 40.5 * unit, width: 9 * unit, height: 9 * unit),
-                             NSRect(x: 47 * unit, y: 44 * unit, width: 6.5 * unit, height: 8 * unit)] {
-                    NSBezierPath(ovalIn: oval).fill()
+                    NSBezierPath(ovalIn: NSRect(x: 21 * unit, y: (y + 4) * unit, width: 4 * unit, height: 4 * unit)).fill()
                 }
             }
             return true

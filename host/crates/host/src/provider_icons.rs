@@ -2,10 +2,10 @@
 //! groups it is found by (t3code-inspired selector, output/t3code-design/proposta.md).
 //!
 //! The icons are tiles drawn for Earendel (packaging/provider-icons/*.svg, made into PNG by
-//! scripts/make-provider-icons.sh): OpenAI's (also ChatGPT's) and Anthropic's carry their official
-//! logos, unmodified (founder decision 2026-11-25, packaging/provider-icons/SOURCES.md); xAI keeps a
-//! monogram until an official file is recorded there. A cloud icon carries a small cloud: the
-//! messages of that chat leave the Mac. Open WebUI 0.11.4 serves a model's `data:` image only as a
+//! scripts/make-provider-icons.sh): OpenAI's (also ChatGPT's), Anthropic's and xAI's carry their
+//! official logos in their official colours, unmodified and centred (founder decision 2026-11-25,
+//! packaging/provider-icons/SOURCES.md), with no badge: the selector's «Nel cloud» group already
+//! says those chats leave the Mac. Open WebUI 0.11.4 serves a model's `data:` image only as a
 //! raster type (routers/models.py, `profile/image`), so they are PNG.
 
 use crate::chat_commands::b64encode;

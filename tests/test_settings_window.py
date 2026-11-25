@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -51,13 +52,25 @@ class Wiring(unittest.TestCase):
         # The native app draws the same path data the selector's tiles carry, at the same place.
         page = (PACKAGING / 'ProvidersPage.swift').read_text()
         sources = (PACKAGING / 'provider-icons/SOURCES.md').read_text()
-        for family, case in (('openai', '"openai", "chatgpt"'), ('anthropic', '"anthropic"')):
+        sys.path.insert(0, str(ROOT / 'scripts'))
+        from provider_logo_layout import layout
+        # The mark's bounding box sits on the tile's centre; xAI's hairline tip fades at icon sizes, so
+        # its mark moves 2 units right to look centred (packaging/provider-icons/SOURCES.md).
+        optical = {'xai': 2.0}
+        for family, case in (('openai', '"openai", "chatgpt"'), ('anthropic', '"anthropic"'), ('xai', '"xai"')):
             svg = (PACKAGING / f'provider-icons/{family}.svg').read_text()
             line = re.search(rf'case {re.escape(case)}: return Logo\((.*)\)$', page, re.M).group(1)
-            self.assertEqual(re.findall(r'"(M[^"]+)"', line), re.findall(r'<path d="([^"]+)"', svg), family)  # the cloud's path starts with transform
+            paths = re.findall(r'"(M[^"]+)"', line)
+            self.assertEqual(paths, re.findall(r'<path d="([^"]+)"', svg), family)
             x, y, scale = re.search(r'x: ([-\d.]+), y: ([-\d.]+), scale: ([\d.]+)', line).groups()
             self.assertIn(f'translate({x} {y}) scale({scale.lstrip("0")})', svg, family)
+            cx, cy, cscale, _ = layout(paths)
+            self.assertEqual((float(x), float(y), float(scale)), (round(cx + optical.get(family, 0), 3), cy, cscale), family)
             self.assertIn(f'`{family}.svg`', sources)
+        # No cloud badge on any tile: the section and the selector's «Nel cloud» already say it.
+        for svg in (PACKAGING / 'provider-icons').glob('*.svg'):
+            self.assertNotIn('#f2f5f7', svg.read_text(), svg.name)
+        self.assertNotIn('0xf2f5f7', page)
 
     def test_every_menu_entry_opens_its_section(self):
         # The app menu is built from settingsMenuEntries; none of its entries acts on its own any more.
