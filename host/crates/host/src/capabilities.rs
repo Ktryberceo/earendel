@@ -84,7 +84,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { chat: &["run_command"], check: Check::Programs(&[("ffmpeg", "ffmpeg")]), ..entry("chat_command", Group::Code, "Eseguire un programma", "Lancia una volta ffmpeg, python3 o node sui file allegati, senza rete.") },
     Entry { job: &["run_command", "command_status", "try_input_variants"], ..entry("job_command", Group::Code, "Comandi nel progetto", "Esegue comandi nella sandbox del progetto e prova il programma con input diversi.") },
     Entry { job: &["run_check"], ..entry("run_check", Group::Code, "Compilare e testare", "Compila e lancia i test con i profili del linguaggio del progetto.") },
-    Entry { job: &["install_package"], internet: true, ..entry("install_package", Group::Code, "Installare pacchetti", "Aggiunge una libreria al progetto (pip, npm, cargo).") },
+    Entry { job: &["install_package"], ..entry("install_package", Group::Code, "Installare pacchetti", "Aggiunge al progetto una libreria del mirror offline (pip, npm, cargo).") },
     Entry { check: Check::WriteDiagnostics, ..entry("write_diagnostics", Group::Code, "Errori dopo ogni scrittura", "Controlla col compilatore ogni file appena scritto e riporta gli errori subito.") },
     Entry { check: Check::Programs(&[("cargo", "Rust"), ("rustc", "Rust")]), ..entry("toolchain_rust", Group::Code, "Rust", "Toolchain per compilare e testare progetti Rust.") },
     Entry { check: Check::Programs(&[("python3", "Python")]), ..entry("toolchain_python", Group::Code, "Python", "Interprete per eseguire e testare progetti Python.") },

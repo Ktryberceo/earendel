@@ -77,4 +77,5 @@ node server.js                          # require('express') finds build/node_mo
 ```
 
 Use `require(...)` (CommonJS): ES `import` from the project does not look in build/. `tsc`, `vitest` and
-`jest` are on the PATH after the install. For SQLite use the built-in `node:sqlite`.
+`jest` are on the PATH after the install; jest needs a package.json in the project, and vitest tests
+that `import` must sit under build/ (`vitest run --root build`). For SQLite use the built-in `node:sqlite`.

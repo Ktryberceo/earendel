@@ -1346,7 +1346,7 @@ fn test_sh_is_the_same_shell_and_globbing_is_on() {
     );
     assert_eq!(
         crate::workspace::SHELL_COMMAND,
-        ["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c"]
+        ["/bin/zsh", "--emulate", "sh", "--no-rcs", "+o", "hashcmds", "-c"]
     );
     assert_eq!(
         crate::workspace::SHELL_COMMAND[0],
@@ -1669,4 +1669,39 @@ fn express_installs_offline_and_requires() {
     let missing = workspace.install_offline("expres", "npm", None, 60.0).unwrap();
     assert_eq!(missing["reason"], "not_available_offline", "{missing}");
     assert!(missing["close"].as_array().unwrap().iter().any(|n| n == "express (npm)"), "{missing}");
+}
+
+/// librerie-offline, 2026-11-25: every library the skill offline-packages names, installed together
+/// and used once in the real sandbox. Slow (about a minute per interpreter): run with --ignored when
+/// the mirror changes.
+#[test]
+#[ignore]
+fn every_listed_library_works_offline() {
+    let Some(_packages) = crate::toolchains::offline_packages() else { return };
+    for python in interpreters() {
+        let temp = Temp::new();
+        let mut workspace = Workspace::new(&temp.0.join("tutte"), &HostConfig { python: python.clone(), support_dir: None }).unwrap();
+        let game = if crate::offline::python_tag(&crate::sweep::py_realpath(&python)).as_deref() == Some("cp315") { "pygame-ce" } else { "pygame" };
+        workspace.write_file("use_all.py", "import numpy, pandas, matplotlib, PIL, requests, httpx, flask, fastapi, uvicorn, pydantic, pytest, rich, click, bs4, yaml, pygame\nmatplotlib.use('Agg')\nimport matplotlib.pyplot as plt\nplt.plot([1, 2]); plt.savefig('build/c.png')\nfrom fastapi.testclient import TestClient\napp = fastapi.FastAPI()\napp.get('/')(lambda: {'ok': True})\nprint('fastapi', TestClient(app).get('/').json()['ok'], 'soup', bs4.BeautifulSoup('<b>x</b>', 'html.parser').b.text, 'yaml', yaml.safe_load('a: 1')['a'])\n").unwrap();
+        workspace.write_file("tests/test_t.py", "import unittest\nimport pandas\nclass T(unittest.TestCase):\n    def test_sum(self):\n        self.assertEqual(int(pandas.Series([1, 2]).sum()), 3)\n").unwrap();
+        let line = format!("python3 -m venv build/venv && pip install --quiet numpy pandas matplotlib pillow requests httpx flask fastapi uvicorn pydantic pytest rich click beautifulsoup4 pyyaml {game} && MPLCONFIGDIR=build/mpl python3 use_all.py && pytest -q -p no:cacheprovider tests");
+        let ran = workspace.run_shell(Some(&line), None, 600.0, &crate::runs::Input::None).unwrap();
+        assert!(ran.ok && ran.stdout.contains("fastapi True soup x yaml 1"), "{python}: {ran:?}");
+        let tested = workspace.run("python_test", "", None, 120.0).unwrap();
+        assert!(tested.ok, "{python} python_test: {tested:?}");
+        workspace.remove_stray_outputs().unwrap();
+        assert!(temp.0.join("tutte/build/venv/bin/python").exists(), "the venv survives remove_stray_outputs");
+    }
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("nodo"));
+    workspace.write_file("use_all.js", "for (const n of ['express', 'ws', 'commander', 'chalk', 'yargs', 'lodash', 'dayjs', 'csv-parse']) require(n);\nconsole.log('required all');\n").unwrap();
+    workspace.write_file("sum.test.js", "const express = require('express');\ntest('sum', () => { expect(typeof express).toBe('function'); });\n").unwrap();
+    workspace.write_file("package.json", "{\"name\": \"nodo\", \"private\": true}\n").unwrap();
+    workspace.write_file("add.ts", "export function add(a: number, b: number): number { return a + b; }\n").unwrap();
+    let line = "npm install --prefix build --no-audit --no-fund express ws commander chalk yargs lodash dayjs csv-parse typescript jest vitest && node use_all.js && tsc --outDir build/ts add.ts && ls build/ts && jest 2>&1 | tail -6";
+    let ran = workspace.run_shell(Some(line), None, 600.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.contains("required all") && ran.stdout.contains("add.js") && ran.stdout.contains("Tests:       1 passed"), "{ran:?}");
+    // vitest resolves `import` from the file's folder: its tests run from build/ (ES import does not use NODE_PATH).
+    let vitest = workspace.run_shell(Some("printf 'import { test, expect } from \"vitest\";\\ntest(\"a\", () => expect(1).toBe(1));\\n' > build/a.test.mjs && vitest run --root build 2>&1 | tail -5"), None, 300.0, &crate::runs::Input::None).unwrap();
+    assert!(vitest.ok && vitest.stdout.contains("1 passed"), "{vitest:?}");
 }

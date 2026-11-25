@@ -616,8 +616,9 @@ impl Workspace for RustWs {
         self.with(|ws| ws.remove_stray_outputs()).map(|v| json!(v))
     }
     fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
-        let (name, ecosystem) = (py::str_of(name), ecosystem.as_str().unwrap_or("").to_owned());
-        self.with(|ws| ws.install_offline(&name, &ecosystem, None, 300.0)).map(tags_to_py)
+        // Synchronous in the trait: the job's own stop event ends the install (pip or npm) early.
+        let (name, ecosystem, cancel) = (py::str_of(name), ecosystem.as_str().unwrap_or("").to_owned(), self.cancel.clone());
+        self.with(|ws| ws.install_offline(&name, &ecosystem, Some(&cancel), 180.0)).map(tags_to_py)
     }
     fn package_app(&self) -> JR<()> {
         self.with(|ws| ws.package_app("Progetto")).map(|_| ())
@@ -1308,6 +1309,27 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// librerie-offline, 2026-11-25: the job's install_package tool reaches the offline mirror
+    /// through the runner's workspace (the path a job in the app takes): a listed name is installed
+    /// in the real sandbox, an unlisted one is refused with close names. Skipped without the mirror.
+    #[test]
+    fn install_package_through_the_job_workspace_uses_the_offline_mirror() {
+        if earendel_sandbox::toolchains::offline_packages().is_none() {
+            eprintln!("no offline mirror here: skipped");
+            return;
+        }
+        let root = std::env::temp_dir().join(format!("earendel-job-install-{}", std::process::id()));
+        let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).unwrap();
+        let ws = RustWs::open(&root, &HostConfig { python: python.into(), support_dir: None }, None, Event::default()).unwrap();
+        let installed = ws.install_package(&json!("pyyaml"), &json!(null)).unwrap();
+        assert_eq!((installed["ok"].clone(), installed["ecosystem"].clone()), (json!(true), json!("pip")), "{installed}");
+        assert!(root.join("build/venv/bin/python").exists());
+        let missing = ws.install_package(&json!("pyyml"), &json!("pip")).unwrap();
+        assert_eq!(missing["reason"], json!("not_available_offline"), "{missing}");
+        assert!(missing["close"].as_array().unwrap().iter().any(|n| n == "PyYAML (pip)"), "{missing}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// Python's `_THINKS` is a module global: a second job of the same host does not ask
     /// `/api/show` again (the cache used to live in each job's transport).

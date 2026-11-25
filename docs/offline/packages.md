@@ -105,9 +105,17 @@ writes only in `build/`.
   package into `build/node_modules`, a crate answers its Cargo.toml line. A name not in
   `manifest.json` is `not_available_offline` with up to five close names (`pygame` on 3.15 lists
   `pygame-ce`).
+- run_shell's zsh starts with `+o hashcmds`: without it `python3 -m venv build/venv && pip install x &&
+  python3 main.py` ran the base python3 the second time (zsh cached the first lookup).
 - Tests (real sandbox): `a_venv_with_pip_can_be_made_in_run_shell`,
   `pandas_installs_offline_into_a_venv_and_imports` (Homebrew 3.15 and the bundled 3.12),
-  `express_installs_offline_and_requires` in `host/crates/sandbox/src/workspace_tests.rs`.
+  `express_installs_offline_and_requires` in `host/crates/sandbox/src/workspace_tests.rs`;
+  `install_package_through_the_job_workspace_uses_the_offline_mirror` in `host/crates/job/src/job_runner.rs`
+  (the runner's workspace a job in the app uses). `every_listed_library_works_offline` (ignored, about
+  40 s; run with `--ignored` when the mirror changes) installs all 16 Python libraries on both
+  interpreters and uses them (fastapi TestClient, bs4, yaml, a matplotlib chart, pytest, python_test, the
+  venv kept by remove_stray_outputs), requires every npm package, compiles with tsc, runs a jest test
+  (needs a package.json in the project) and a vitest test placed under build/ (`vitest run --root build`).
 
 ## Where the folder comes from
 

@@ -3371,6 +3371,9 @@ On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A l
   program) works during that run only, when the interpreter is not a framework build: its pyvenv.cfg
   `home` and `bin/python3.12` point into the folder that is removed after the run (the app's bundled 3.12;
   Homebrew's framework 3.15 resolves to the real path). The host repoints such venvs after each run.
+- zsh hashes a command at its first lookup: in one line `python3 -m venv build/venv && pip install x &&
+  python3 main.py` the second python3 was still the base interpreter, though build/venv/bin is first on
+  PATH. run_shell now starts zsh with `+o hashcmds`.
 - With node from nvm, npm's `npm-cli.js` is outside every read rule (`EPERM ... open npm-cli.js`): npm
   needs its own package folder readable, nothing else of node's prefix.
 - Evidence: host/crates/sandbox/src/workspace_tests.rs (three tests), docs/offline/packages.md.

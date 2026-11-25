@@ -66,6 +66,12 @@ pub fn venv_python(root: &str, python: &str) -> Option<String> {
     (Path::new(&venv).is_file() && real(&venv) == real(python)).then_some(venv)
 }
 
+/// True when `path` is a symbolic link (not followed). The model writes in build/, so the host
+/// never follows a link there.
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 /// A venv made in run_shell by `python3 -m venv build/<name>` records the run's private PATH folder
 /// (`.earendel/bin-<id>`, removed after the run) as its home when the interpreter is not a framework
 /// build (the app's bundled 3.12): its `bin/python3.12` then points nowhere. After each shell run the
@@ -74,11 +80,18 @@ pub fn repair_venvs(root: &str, python: &str) -> usize {
     let dead = format!("{root}/.earendel/bin-");
     let real = crate::sweep::py_realpath(python);
     let Some(home) = Path::new(&real).parent().map(|p| p.to_string_lossy().into_owned()) else { return 0 };
-    let Ok(entries) = std::fs::read_dir(format!("{root}/build")) else { return 0 };
+    let build = PathBuf::from(format!("{root}/build"));
+    if is_link(&build) {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(&build) else { return 0 };
     let mut repaired = 0;
     for entry in entries.flatten() {
         let venv = entry.path();
         let cfg = venv.join("pyvenv.cfg");
+        if is_link(&venv) || is_link(&cfg) || is_link(&venv.join("bin")) || !cfg.is_file() {
+            continue;
+        }
         let Ok(text) = std::fs::read_to_string(&cfg) else { continue };
         if !text.lines().any(|l| l.split_once('=').is_some_and(|(k, v)| k.trim() == "home" && v.trim().starts_with(&dead))) {
             continue;
@@ -155,11 +168,15 @@ pub fn ensure_npm_cache(packages: &Path, root: &str) -> std::io::Result<bool> {
     if !source.is_dir() {
         return Ok(false);
     }
+    let build = PathBuf::from(format!("{root}/build"));
+    let partial = target.with_extension("partial");
+    if [&build, &target, &partial].iter().any(|p| is_link(p)) {
+        return Err(std::io::Error::other("a link in build/ is not followed"));
+    }
     if target.is_dir() {
         return Ok(true);
     }
-    std::fs::create_dir_all(target.parent().unwrap_or(Path::new(root)))?;
-    let partial = target.with_extension("partial");
+    std::fs::create_dir_all(&build)?;
     let _ = std::fs::remove_dir_all(&partial);
     for flags in [&["-cR"][..], &["-R"][..]] {
         let status = std::process::Command::new("/bin/cp").args(flags).arg(&source).arg(&partial).status()?;
@@ -167,7 +184,9 @@ pub fn ensure_npm_cache(packages: &Path, root: &str) -> std::io::Result<bool> {
             std::fs::rename(&partial, &target)?;
             return Ok(true);
         }
-        let _ = std::fs::remove_dir_all(&partial);
+        if !is_link(&partial) {
+            let _ = std::fs::remove_dir_all(&partial);
+        }
     }
     Err(std::io::Error::other("npm cache copy failed"))
 }
@@ -308,5 +327,24 @@ mod tests {
         assert_eq!(close_names("request", &names), vec!["requests"]);
         assert_eq!(close_names("pandsa", &names), vec!["pandas"]);
         assert!(close_names("tensorflow", &names).is_empty());
+    }
+
+    #[test]
+    fn host_side_helpers_do_not_follow_links_in_build() {
+        let base = std::env::temp_dir().join(format!("earendel-offline-links-{}", std::process::id()));
+        let outside = base.join("outside");
+        std::fs::create_dir_all(base.join("project/build")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("pyvenv.cfg"), "home = /x/.earendel/bin-1\n").unwrap();
+        let root = base.join("project").to_string_lossy().into_owned();
+        std::os::unix::fs::symlink(&outside, base.join("project/build/venv")).unwrap();
+        assert_eq!(repair_venvs(&root, "/usr/bin/python3"), 0);
+        assert_eq!(std::fs::read_to_string(outside.join("pyvenv.cfg")).unwrap(), "home = /x/.earendel/bin-1\n");
+        let packages = base.join("packages");
+        std::fs::create_dir_all(packages.join("npm/cache")).unwrap();
+        std::os::unix::fs::symlink(&outside, base.join("project/build/.npm-cache.partial")).unwrap();
+        assert!(ensure_npm_cache(&packages, &root).is_err());
+        assert!(!outside.join("cache").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

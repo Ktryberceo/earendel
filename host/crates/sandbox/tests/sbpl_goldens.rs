@@ -2,8 +2,9 @@
 //! (tests/rust_port/goldens/sbpl/, captured by tests/rust_port/sandbox/capture_sbpl_goldens.py),
 //! plus the sha256 of all 192 `_policy` option combinations per host. Any difference is a
 //! security finding, never an accepted change, except the D10 lines (`policy::d10_lines`: the
-//! stage-write denial and the run marker; the marker only in the migration policy), which must
-//! each appear exactly once and are removed before the comparison.
+//! stage-write denial and the run marker; the marker only in the migration policy) and the Rust-only
+//! reads (`policy::read_additions`: pip's mime.types, the offline libraries), which must each appear
+//! exactly once and are removed before the comparison.
 use std::path::PathBuf;
 
 use earendel_sandbox::policy::{self, Host, Options, PyPath, Tools, Writes};
@@ -82,8 +83,14 @@ fn without_d10(produced: &str, private: &str, migration: bool) -> Result<String,
     };
     let mut lines: Vec<&str> = produced.split('\n').collect();
     let mut expected = expected;
-    // Rust-only reads (policy::read_additions): pip's mime.types and the offline libraries.
-    expected.extend(policy::read_additions());
+    // Rust-only reads, written out here so a new one cannot pass unseen (librerie-offline,
+    // 2026-11-25): pip's mime.types, and the offline libraries when this Mac has them.
+    let mut additions = vec!["(allow file-read* (literal \"/private/etc/apache2/mime.types\"))".to_owned()];
+    if let Some(packages) = earendel_sandbox::toolchains::offline_packages() {
+        additions.push(format!("(allow file-read* (subpath {}))", policy::quote(&packages.to_string_lossy())));
+    }
+    assert_eq!(policy::read_additions(), additions, "policy::read_additions changed: review the new read here");
+    expected.extend(additions);
     for line in &expected {
         let count = lines.iter().filter(|l| **l == line.as_str()).count();
         if count != 1 {
