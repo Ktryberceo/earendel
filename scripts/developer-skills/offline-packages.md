@@ -1,11 +1,11 @@
-description: Libraries available offline (Rust crates, Python wheels, npm packages) and the exact Cargo.toml, requirements.txt and package.json lines that build without internet.
+description: Libraries available offline in a job: Rust crates from a local mirror, with the exact Cargo.toml lines that build without internet. Python and Node: standard library only.
 
 # Offline libraries
 
-There is no internet. A local mirror holds a fixed set of libraries; nothing else can be installed.
+There is no internet. A local mirror holds a fixed set of Rust crates; nothing else can be installed.
 The full list, with versions and licences, is in `MANIFEST.md` of the offline packages folder
-(its path is in the environment variable `EARENDEL_OFFLINE_PACKAGES`). A name not listed fails to install:
-write the code with the standard library instead, or with a library from this list.
+(its path is in the environment variable `EARENDEL_OFFLINE_PACKAGES`). A crate not listed fails with
+«no matching package»: write the code with the standard library instead, or with a crate from this list.
 
 ## Rust: Cargo.toml lines that build with `cargo build --offline`
 
@@ -51,17 +51,10 @@ Choosing:
 - To look up an API, read the crate's own source:
   `$EARENDEL_OFFLINE_PACKAGES/cargo/vendor/<name>-<version>/` (src/, README.md).
 
-## Python: requirements.txt
+## Python and Node: standard library only
 
-One name per line, no versions: `numpy`, `pandas`, `matplotlib`, `pillow`, `flask`, `requests`,
-`pytest`, `pygame` (on Python 3.15 write `pygame-ce`; the import is still `import pygame`).
-Install offline into a virtual environment in the build folder (pip already knows where the
-wheels are): `python3 -m venv build/venv && build/venv/bin/pip install -r requirements.txt`,
-then run the program with `build/venv/bin/python`.
-matplotlib in a program without a window: `matplotlib.use("Agg")` before `import matplotlib.pyplot`.
-
-## Node: package.json
-
-`"express": "^5.3.0"` in dependencies; `"vitest": "^5.1.1"` or `"jest": "^30.5.2"` in
-devDependencies. Install with `npm install --offline`. Package install scripts do not run.
-Only these packages and their dependencies are there: no React, no TypeScript compiler.
+In a job, Python and Node have no third-party packages: `pip install`, `python3 -m venv` and
+`npm install` do not work (the job sandbox cannot create a venv). Do not write a requirements.txt
+or dependencies in package.json. Use the standard library: Python `tkinter` for a window,
+`http.server`, `json`, `csv`, `sqlite3`, `unittest`; Node `node:http`, `node:fs`, `node:test`.
+For a game, a chart or anything that needs a library, write it in Rust with a crate from the list above.
