@@ -1,0 +1,90 @@
+✖ GET /somma?a=3&b=4 → 200 {"risultato":7} (5004.329333ms)
+✖ GET /somma?a=abc&b=4 → 400 (5003.483875ms)
+✖ GET /somma?b=4 → 400 (a mancante) (5003.02475ms)
+✖ GET /somma?a=10&b=20 → 200 {"risultato":30} (5003.087666ms)
+✖ GET /somma?a=-5&b=3 → 200 {"risultato":-2} (5003.354542ms)
+✖ GET /somma?a=1.5&b=2.5 → 200 {"risultato":4} (5002.063958ms)
+✖ GET /altro → 404 (5002.511667ms)
+✖ POST /somma?a=1&b=2 → 405 (5003.14725ms)
+✖ GET /somma?a=&b=4 → 400 (a vuoto) (5003.02575ms)
+✖ GET /somma?a=0&b=0 → 200 {"risultato":0} (5002.001ms)
+ℹ tests 10
+ℹ suites 0
+ℹ pass 0
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 50045.331459
+
+✖ failing tests:
+
+test at tests/test.js:67:1
+✖ GET /somma?a=3&b=4 → 200 {"risultato":7} (5004.329333ms)
+  Error: Timeout avvio server
+      at Timeout._onTimeout (/project/tests/test.js:19:29)
+      at listOnTimeout (node:internal/timers:685:17)
+      at process.processTimers (node:internal/timers:618:7)
+
+test at tests/test.js:76:1
+✖ GET /somma?a=abc&b=4 → 400 (5003.483875ms)
+  Error: Timeout avvio server
+      at Timeout._onTimeout (/project/tests/test.js:19:29)
+      at listOnTimeout (node:internal/timers:685:17)
+      at process.processTimers (node:internal/timers:618:7)
+
+test at tests/test.js:86:1
+✖ GET /somma?b=4 → 400 (a mancante) (5003.02475ms)
+  Error: Timeout avvio server
+      at Timeout._onTimeout (/project/tests/test.js:19:29)
+      at listOnTimeout (node:internal/timers:685:17)
+      at process.processTimers (node:internal/timers:618:7)
+
+test at tests/test.js:96:1
+✖ GET /somma?a=10&b=20 → 200 {"risultato":30} (5003.087666ms)
+  Error: Timeout avvio server
+      at Timeout._onTimeout (/project/tests/test.js:19:29)
+      at listOnTimeout (node:internal/timers:685:17)
+      at process.processTimers (node:internal/timers:618:7)
+
+test at tests/test.js:105:1
+✖ GET /somma?a=-5&b=3 → 200 {"risultato":-2} (5003.354542ms)
+  Error: Timeout avvio server
+      at Timeout._onTimeout (/project/tests/test.js:19:29)
+      at listOnTimeout (node:internal/timers:685:17)
+      at process.processTimers (node:internal/timers:618:7)
+
+test at tests/test.js:114:1
+✖ GET /somma?a=1.5&b=2.5 → 200 {"risultato":4} (5002.063958ms)
+  Error: Timeout avvio server
+      at Timeout._onTimeout (/project/tests/test.js:19:29)
+      at listOnTimeout (node:internal/timers:685:17)
+      at process.processTimers (node:internal/timers:618:7)
+
+test at tests/test.js:123:1
+✖ GET /altro → 404 (5002.511667ms)
+  Error: Timeout avvio server
+      at Timeout._onTimeout (/project/tests/test.js:19:29)
+      at listOnTimeout (node:internal/timers:685:17)
+      at process.processTimers (node:internal/timers:618:7)
+
+test at tests/test.js:133:1
+✖ POST /somma?a=1&b=2 → 405 (5003.14725ms)
+  Error: Timeout avvio server
+      at Timeout._onTimeout (/project/tests/test.js:19:29)
+      at listOnTimeout (node:internal/timers:685:17)
+      at process.processTimers (node:internal/timers:618:7)
+
+test at tests/test.js:143:1
+✖ GET /somma?a=&b=4 → 400 (a vuoto) (5003.02575ms)
+  Error: Timeout avvio server
+      at Timeout._onTimeout (/project/tests/test.js:19:29)
+      at listOnTimeout (node:internal/timers:685:17)
+      at process.processTimers (node:internal/timers:618:7)
+
+test at tests/test.js:153:1
+✖ GET /somma?a=0&b=0 → 200 {"risultato":0} (5002.001ms)
+  Error: Timeout avvio server
+      at Timeout._onTimeout (/project/tests/test.js:19:29)
+      at listOnTimeout (node:internal/timers:685:17)
+      at process.processTimers (node:internal/timers:618:7)
