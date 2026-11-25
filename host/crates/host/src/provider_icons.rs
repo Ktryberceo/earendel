@@ -1,9 +1,10 @@
 //! What the chat's model selector shows for each model: a short name, the provider's icon and the
 //! groups it is found by (t3code-inspired selector, output/t3code-design/proposta.md).
 //!
-//! The icons are generic monograms drawn for Earendel (packaging/provider-icons/*.svg, made into PNG
-//! by scripts/make-provider-icons.sh), not the providers' logos: none of their brand pages allows a
-//! logo in another app without asking (proposta.md §4). A cloud icon carries a small cloud: the
+//! The icons are tiles drawn for Earendel (packaging/provider-icons/*.svg, made into PNG by
+//! scripts/make-provider-icons.sh): OpenAI's (also ChatGPT's) and Anthropic's carry their official
+//! logos, unmodified (founder decision 2026-11-25, packaging/provider-icons/SOURCES.md); xAI keeps a
+//! monogram until an official file is recorded there. A cloud icon carries a small cloud: the
 //! messages of that chat leave the Mac. Open WebUI 0.11.4 serves a model's `data:` image only as a
 //! raster type (routers/models.py, `profile/image`), so they are PNG.
 

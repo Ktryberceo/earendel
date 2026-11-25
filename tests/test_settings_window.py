@@ -46,6 +46,19 @@ class Wiring(unittest.TestCase):
             self.assertIn('packaging/' + name, sources)
         self.assertNotIn('packaging/SettingsCheck.swift', sources)  # its own @main
 
+    def test_the_native_logos_are_the_tiles_official_paths(self):
+        # Founder decision 2026-11-25: official logos, unmodified (packaging/provider-icons/SOURCES.md).
+        # The native app draws the same path data the selector's tiles carry, at the same place.
+        page = (PACKAGING / 'ProvidersPage.swift').read_text()
+        sources = (PACKAGING / 'provider-icons/SOURCES.md').read_text()
+        for family, case in (('openai', '"openai", "chatgpt"'), ('anthropic', '"anthropic"')):
+            svg = (PACKAGING / f'provider-icons/{family}.svg').read_text()
+            line = re.search(rf'case {re.escape(case)}: return Logo\((.*)\)$', page, re.M).group(1)
+            self.assertEqual(re.findall(r'"(M[^"]+)"', line), re.findall(r'<path d="([^"]+)"', svg), family)  # the cloud's path starts with transform
+            x, y, scale = re.search(r'x: ([-\d.]+), y: ([-\d.]+), scale: ([\d.]+)', line).groups()
+            self.assertIn(f'translate({x} {y}) scale({scale.lstrip("0")})', svg, family)
+            self.assertIn(f'`{family}.svg`', sources)
+
     def test_every_menu_entry_opens_its_section(self):
         # The app menu is built from settingsMenuEntries; none of its entries acts on its own any more.
         self.assertIn('for (index, entry) in settingsMenuEntries.enumerated()', self.window)
