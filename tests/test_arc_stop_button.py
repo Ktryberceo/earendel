@@ -64,6 +64,14 @@ class ArcStopButtonTests(unittest.TestCase):
         self.assertIn("window.fetch('/api/tasks/chat/' + encodeURIComponent(", click)
         self.assertIn("'Authorization': 'Bearer ' + (localStorage.getItem('token') || '')", click)
 
+    def test_a_pending_stop_never_silences_another_chat_and_a_refusal_frees_it(self):
+        # Build d3769b0d: `if (!chat || stopping) return;` kept one chat's pending Stop for all of them.
+        block = self.stop_block()
+        self.assertIn('if (!chat || stopping === chat) return;', block)
+        self.assertNotIn('if (!chat || stopping) return;', block)
+        self.assertIn('if (!r.ok && stopping === target) stopping = null;', block)
+        self.assertIn('if (stopping !== null && stopping !== id) stopping = null;', block)
+
     def test_the_button_is_named_in_the_persons_language(self):
         self.assertIn('Arresta il lavoro di Arc', self.script)
         # The English comes from the table, keyed by the Italian (docs/i18n.md).

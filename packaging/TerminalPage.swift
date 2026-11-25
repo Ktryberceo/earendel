@@ -24,6 +24,23 @@ func terminalBackground(_ agents: AgentsState?) -> [AgentRowModel] {
 /// A chat answer's row (the host's `chat:` id): it belongs to no job, so no project narrows it away.
 func terminalChatRow(_ row: AgentRowModel) -> Bool { row.id.hasPrefix("chat:") }
 
+/// The chat the «■ Stop» on Arc's tab stops: the open chat when Arc works in it (a job or a chat
+/// answer), else the one chat Arc works in; nil when nothing runs or the choice is not one chat.
+/// Build d3769b0d (2026-11-25): that Stop only interrupted a shell, so on Arc's tab it was disabled
+/// and Giuseppe pressed it about a hundred times while a job ran, with nothing sent.
+func arcStopChat(_ agents: AgentsState?, openChat: String?) -> String? {
+    let jobs = (agents?.trees ?? []).map(\.job).filter { $0.stoppable && ($0.status == "working" || $0.status == "queued") }
+    let chats = (jobs + (agents?.chat ?? [])).compactMap(\.chatID).filter(validStopChat)
+    if let openChat, chats.contains(openChat) { return openChat }
+    let distinct = Array(Set(chats))
+    return distinct.count == 1 ? distinct[0] : nil
+}
+
+/// A chat id the page's Stop may put in its path.
+func validStopChat(_ chat: String) -> Bool {
+    (1...64).contains(chat.count) && chat.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" }
+}
+
 /// The Ferma of a running command: its job's row when the host lists it, else the only running job.
 func terminalStopID(for command: TerminalCommand, jobs: [AgentTree]) -> String? {
     guard command.running else { return nil }
@@ -77,6 +94,8 @@ final class TerminalPageView: NSView {
     private(set) var opened: Set<String> = []
     private(set) var stopButtons: [String: NSButton] = [:]
     private var trees: [AgentTree] = []
+    /// Chats whose Stop was sent while they still run: their rows say «Fermo in corso», without Ferma.
+    var stoppingChats: Set<String> = [] { didSet { if stoppingChats != oldValue { redraw() } } }
     private var scrollTop: NSLayoutConstraint?
     private var listInset: NSLayoutConstraint?
     private var listWidth: NSLayoutConstraint?
@@ -220,9 +239,10 @@ final class TerminalPageView: NSView {
                 add(quiet(L("Arc non sta lavorando.")))
             }
             for row in background {
+                let halting = row.chatID.map(stoppingChats.contains) ?? false
                 add(card(title: row.roleText.isEmpty ? "Arc" : row.roleText, detail: [row.goal, row.lastStep].filter { !$0.isEmpty }.joined(separator: " · "),
-                         state: [row.statusText, agentElapsedText(row.elapsedMS)].filter { !$0.isEmpty }.joined(separator: " · "),
-                         stop: row.stoppable ? row.id : nil, key: "agent:" + row.id))
+                         state: [halting ? L("Fermo in corso") : row.statusText, agentElapsedText(row.elapsedMS)].filter { !$0.isEmpty }.joined(separator: " · "),
+                         stop: row.stoppable && !halting ? row.id : nil, key: "agent:" + row.id))
             }
         }
         if jobs.isEmpty {
@@ -634,6 +654,7 @@ final class TerminalPresenter {
             guard let self else { return }
             self.agentsAnswered = code == 200
             self.agents = code == 200 ? AgentsState.parse(value) : nil
+            self.noteRunning()
         }
         guard let account else {
             client.request("GET", "/api/v1/auths/") { [weak self] code, value in
@@ -663,18 +684,49 @@ final class TerminalPresenter {
         }
     }
 
+    /// The open chat (the window's), which Arc's «■ Stop» prefers when Arc works in several.
+    var openChat: () -> String? = { nil }
+    /// After each answer of the host: the chat Arc's «■ Stop» stops now (nil: nothing runs).
+    var onArcStopChat: ((String?) -> Void)?
+    /// The chats whose Stop was sent and that still run: their rows say «Fermo in corso».
+    private(set) var stopping: Set<String> = [] { didSet { view.stoppingChats = stopping } }
+
+    private func noteRunning() {
+        let running = Set(((agents?.trees ?? []).map(\.job).filter { $0.status == "working" || $0.status == "queued" } + (agents?.chat ?? [])).compactMap(\.chatID))
+        if agentsAnswered { stopping = stopping.intersection(running) }
+        onArcStopChat?(arcStopChat(agents, openChat: openChat()))
+    }
+
     /// Ferma asks first (confirmStop), then the host stops it.
     func stop(_ id: String) {
         confirmStop(view.window) { [weak self] in self?.sendStop(id) }
     }
 
+    /// Arc's «■ Stop» (the terminals' tab bar): asks first, then the chat Stop; `started` runs once
+    /// the person confirms, `done` gets whether the host took it.
+    func stopArc(chat: String, window: NSWindow?, started: @escaping () -> Void, done: @escaping (Bool) -> Void) {
+        guard let stopChat else { return done(false) }
+        confirmStop(window) { [weak self] in
+            started()
+            self?.stopping.insert(chat)
+            stopChat(chat) { [weak self] code in
+                if code != 200 { self?.stopping.remove(chat) }
+                done(code == 200)
+                self?.refresh()
+            }
+        }
+    }
+
     /// The host's stop; checks replace it.
     lazy var sendStop: (String) -> Void = { [weak self] id in
         guard let self else { return }
-        // A job's own row: the chat's Stop, as the page sends it (AgentsPanel.swift).
-        if let chat = agentJobStopChat(id, trees: self.agents?.trees ?? []), let stopChat = self.stopChat {
+        // A job's own row or a chat answer's: the chat's Stop, as the page sends it (AgentsPanel.swift).
+        if let chat = agentStopChat(id, state: self.agents), let stopChat = self.stopChat {
+            self.stopping.insert(chat)
             return stopChat(chat) { [weak self] code in
-                if code == 200 { self?.refresh() } else { self?.stopByAgents(id) }
+                if code == 200 { self?.refresh(); return }
+                self?.stopping.remove(chat)
+                if !id.hasPrefix("chat:") { self?.stopByAgents(id) }
             }
         }
         self.stopByAgents(id)

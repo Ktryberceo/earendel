@@ -258,6 +258,33 @@ enum ProjectPanelCheck {
         expect(page.heading.window == nil && page.summary.superview == nil, "no title in the panel")
         var tabs = dock.tabsBar.tabViews
         expect(tabs.map(\.title.stringValue) == ["Comandi di Arc"] && tabs[0].active && tabs[0].close.isHidden && !dock.stop.isEnabled, "Arc's tab first, no Stop")
+        expect(dock.stop.toolTip == "Arc non sta lavorando.", "Arc idle: Stop off and says why: \(dock.stop.toolTip ?? "")")
+        // Build d3769b0d: on Arc's tab this Stop only interrupted shells, so it stayed off while a job
+        // ran and a hundred presses sent nothing. Now, while Arc works, it sends the chat Stop.
+        var asked: [String] = []
+        var finish: ((Bool) -> Void)?
+        dock.onArcStop = { chat, started, done in asked.append(chat); started(); finish = done }
+        dock.arcChat = "chat-7f3a"
+        expect(dock.stop.isEnabled && dock.stop.title == "Stop" && dock.stop.toolTip == "Ferma il lavoro di Arc in questa sessione", "Arc works: Stop on")
+        dock.stop.performClick(nil)
+        expect(asked == ["chat-7f3a"] && !dock.stop.isEnabled && dock.stop.title == "Fermo in corso…", "pressed: the chat Stop, and the button says so at once")
+        dock.stop.performClick(nil)
+        expect(asked.count == 1, "no second stop while one is in flight")
+        finish?(false)
+        expect(dock.stop.isEnabled && dock.stop.title == "Stop", "refused: Stop is on again")
+        dock.stop.performClick(nil)
+        finish?(true)
+        expect(asked.count == 2 && dock.arcStopping && !dock.stop.isEnabled, "taken: «Fermo in corso…» until Arc ends")
+        dock.arcChat = nil
+        expect(!dock.arcStopping && !dock.stop.isEnabled && dock.stop.title == "Stop", "Arc ended: Stop off, as before")
+        // Which chat: the open one when Arc works in it, else the only one; none when ambiguous.
+        let two = AgentsState.parse(["active": true, "jobs": [], "chat": [
+            ["id": "chat:m1", "status": "working", "chat_id": "c1", "stoppable": true],
+            ["id": "chat:m2", "status": "working", "chat_id": "c2", "stoppable": true]]])
+        expect(arcStopChat(two, openChat: "c2") == "c2" && arcStopChat(two, openChat: "c9") == nil && arcStopChat(nil, openChat: "c1") == nil,
+               "the open chat first, never a guess")
+        let one = AgentsState.parse(["active": true, "jobs": [["id": "j1", "status": "working", "chat_id": "c3", "stoppable": true]]])
+        expect(arcStopChat(one, openChat: nil) == "c3" && agentStopChat("chat:m1", state: two) == "c1", "the only job's chat; a chat row's Ferma")
         var started: [URL] = []
         dock.start = { directory, columns, rows in
             started.append(directory)

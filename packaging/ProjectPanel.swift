@@ -414,7 +414,7 @@ final class ProjectPanelView: NSView, NSOutlineViewDataSource, NSOutlineViewDele
 // MARK: - Terminals
 
 /// The terminal tabs: Arc's first, then the person's shells; "+" opens a shell in the project
-/// folder, Stop interrupts the shown shell's command.
+/// folder, Stop interrupts the shown shell's command or, on Arc's tab, stops Arc's work.
 final class TerminalDockView: NSView {
     /// The tabs: Comandi di Arc first, then the shells, then "+" (SessionTabsBar, each tab as wide as
     /// its title). Live on final25 the stacked tabs, "+", Stop and "×" drew over one another.
@@ -427,6 +427,14 @@ final class TerminalDockView: NSView {
     /// Arc's commands (TerminalPageView, embedded), set by the window.
     var arcView: NSView? { didSet { oldValue?.removeFromSuperview(); place(arcView); render() } }
     private(set) var shells: [(session: ShellSession?, view: ShellTerminalView, title: String)] = []
+    /// The chat whose work Stop stops on Arc's tab (the window sets it from the host's answer each
+    /// second); nil: Arc does not work, and Stop is off. Build d3769b0d: this Stop only interrupted
+    /// shells, so on Arc's tab it was disabled while a job ran, and a hundred presses sent nothing.
+    var arcChat: String? { didSet { if arcChat != oldValue { if arcChat == nil { arcStopping = false }; render() } } }
+    /// Stop pressed on Arc's tab and confirmed, the chat still running: the button says so, off.
+    private(set) var arcStopping = false
+    /// Arc's Stop for a chat: `started` once confirmed, `done(true)` when the host took it.
+    var onArcStop: ((String, @escaping () -> Void, @escaping (Bool) -> Void) -> Void)?
     /// 0 is Arc's tab, 1… the shells.
     private(set) var active = 0
     private var counter = 0
@@ -556,13 +564,30 @@ final class TerminalDockView: NSView {
         tabsBar.needsLayout = true
         arcView?.isHidden = active != 0
         for (index, shell) in shells.enumerated() { shell.view.isHidden = active != index + 1 }
-        let running = activeShell.map { !$0.exited } ?? false
-        stop.isEnabled = running
-        stop.toolTip = active == 0 ? L("Per fermare Arc usa Ferma accanto al suo comando") : L("Interrompe il comando in corso (Ctrl-C)")
-        stop.setAccessibilityLabel(L("Interrompi il comando del terminale"))
+        if active == 0 {
+            stop.isEnabled = arcChat != nil && !arcStopping
+            stop.title = arcStopping ? L("Fermo in corso…") : L("Stop")
+            stop.toolTip = arcStopping ? L("Arc si sta fermando") : arcChat == nil ? L("Arc non sta lavorando.") : L("Ferma il lavoro di Arc in questa sessione")
+            stop.setAccessibilityLabel(arcStopping ? L("Fermo in corso") : L("Ferma il lavoro di Arc"))
+        } else {
+            stop.isEnabled = activeShell.map { !$0.exited } ?? false
+            stop.title = L("Stop")
+            stop.toolTip = L("Interrompe il comando in corso (Ctrl-C)")
+            stop.setAccessibilityLabel(L("Interrompi il comando del terminale"))
+        }
     }
 
     @objc private func addShell(_ sender: Any?) { openShell() }
 
-    @objc private func stopPressed(_ sender: Any?) { activeShell?.interrupt() }
+    @objc private func stopPressed(_ sender: Any?) {
+        guard active == 0 else { activeShell?.interrupt(); return }
+        guard let chat = arcChat, !arcStopping else { return }
+        onArcStop?(chat, { [weak self] in
+            self?.arcStopping = true
+            self?.render()
+        }, { [weak self] took in
+            // Refused or failed: Stop is on again; taken: it stays «Fermo in corso…» until Arc ends.
+            if !took { self?.arcStopping = false; self?.render() }
+        })
+    }
 }

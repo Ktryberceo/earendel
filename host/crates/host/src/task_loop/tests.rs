@@ -1915,3 +1915,78 @@ fn publication_refuses_a_missing_reply_of_another_or_cancelled_turn() {
         assert_eq!(lock(&calls).len(), 1);
     }
 }
+
+// The chat Stop over a real socket (2026-11-25, build d3769b0d) ---------------------------------
+// Giuseppe pressed the «■ Stop» of the Comandi di Arc panel about a hundred times while a job ran and
+// nothing stopped: that Stop only interrupted shells. The panel now sends the chat Stop the page
+// sends; these tests send that request to a host over TCP, the way the page's fetch reaches it.
+
+/// A developer runtime that records which chats' jobs it was asked to stop.
+struct Halting(Arc<Mutex<Vec<String>>>);
+
+impl DeveloperRuntime for Halting {
+    fn pending_clarification<'a>(&'a self, _h: &'a Arc<Host>, _b: &'a Value, _hd: &'a Headers) -> LocalFuture<'a, Res<Option<Value>>> {
+        Box::pin(async { Ok(None) })
+    }
+    fn dispatch<'a>(&'a self, _h: &'a Arc<Host>, _w: &'a Writer, _b: &'a Value, _hd: &'a Headers, _t: &'a TraceRef) -> LocalFuture<'a, Res<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+    fn stop_owned<'a>(&'a self, _h: &'a Arc<Host>, t: &'a TurnRef) -> LocalFuture<'a, Res<bool>> {
+        let chat = t.str("chat_id");
+        Box::pin(async move {
+            lock(&self.0).push(chat);
+            Ok(true)
+        })
+    }
+}
+
+fn stop_host(name: &str) -> (Arc<Host>, Calls, Arc<Mutex<Vec<String>>>) {
+    let stopped = Arc::new(Mutex::new(Vec::new()));
+    let mut services = quiet_services();
+    services.runtime = Box::new(Halting(stopped.clone()));
+    let (host, calls) = host_with(&scratch(name), services, Box::new(two_accounts));
+    (host, calls, stopped)
+}
+
+#[test]
+fn test_the_chat_stop_over_tcp_ends_a_running_developer_job() {
+    let (host, calls, stopped) = stop_host("stop-tcp-job");
+    let job = Turn::new(
+        json!({"chat_id": "a1", "message_id": "m-a1", "auth": {"authorization": "Bearer alice"}, "window_id": WINDOW_A,
+               "developer_contract": {"runtime": "python"}, "phase": "strumento", "started_at": monotonic()}),
+        true,
+    );
+    host.active_set("m-a1", job.clone());
+    let answer = native(&host, "POST", "/api/tasks/chat/a1/stop", Some("alice"), WINDOW_A);
+    assert!(answer.starts_with("HTTP/1.1 200") && answer.ends_with(r#"{"status": true}"#), "{answer}");
+    assert_eq!(*lock(&stopped), vec!["a1".to_string()], "the job's own stop ran");
+    assert!(job.truthy("cancelled"), "the job's model turn is cancelled");
+    assert!(!paths(&calls).contains(&"/api/tasks/chat/a1/stop".to_string()), "the job's stop is the host's, not Open WebUI's");
+}
+
+#[test]
+fn test_the_chat_stop_over_tcp_from_another_window_leaves_the_job() {
+    let (host, _calls, stopped) = stop_host("stop-tcp-other");
+    let job = Turn::new(
+        json!({"chat_id": "a1", "message_id": "m-a1", "auth": {"authorization": "Bearer alice"}, "window_id": WINDOW_A,
+               "developer_contract": {"runtime": "python"}, "phase": "strumento", "started_at": monotonic()}),
+        true,
+    );
+    host.active_set("m-a1", job.clone());
+    let answer = native(&host, "POST", "/api/tasks/chat/a1/stop", Some("alice"), WINDOW_B);
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(lock(&stopped).is_empty() && !job.truthy("cancelled"));
+}
+
+#[test]
+fn test_the_chat_stop_over_tcp_ends_a_chat_answer_without_a_job() {
+    // A chat answer (no developer job): its Ferma sends the same request (workspace.rs chat rows).
+    let (host, calls, stopped) = stop_host("stop-tcp-chat");
+    let turn = Turn::new(json!({"chat_id": "a3", "message_id": "m-a3", "auth": {"authorization": "Bearer alice"}, "window_id": WINDOW_A, "phase": "attesa"}), true);
+    host.active_set("m-a3", turn.clone());
+    let answer = native(&host, "POST", "/api/tasks/chat/a3/stop", Some("alice"), WINDOW_A);
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    assert!(turn.truthy("cancelled"), "the answer's turn is cancelled");
+    assert!(lock(&stopped).is_empty(), "no job to stop");
+    assert!(paths(&calls).contains(&"/api/tasks/chat/a3/stop".to_string()), "Open WebUI stops its own task: {:?}", paths(&calls));
+}

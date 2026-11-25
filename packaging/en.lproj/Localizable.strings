@@ -1209,7 +1209,11 @@
 "Terminali" = "Terminals";
 "Nuovo terminale nella cartella del progetto" = "New terminal in the project folder";
 "Nuovo terminale" = "New terminal";
-"Per fermare Arc usa Ferma accanto al suo comando" = "To stop Arc, use Stop next to its command";
+"Fermo in corso…" = "Stopping…";
+"Fermo in corso" = "Stopping";
+"Arc si sta fermando" = "Arc is stopping";
+"Ferma il lavoro di Arc in questa sessione" = "Stop Arc's work in this session";
+"Ferma il lavoro di Arc" = "Stop Arc's work";
 "Interrompe il comando in corso (Ctrl-C)" = "Interrupts the running command (Ctrl-C)";
 "Interrompi il comando del terminale" = "Interrupt the terminal’s command";
 "Tasto %@" = "Key %@";

@@ -3471,3 +3471,24 @@ On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A l
   downloads (`cdn.openai.com/brand/openai-logos.zip`, the Anthropic press kit zip); xAI's
   (`data.x.ai/logos/...zip`) answers 403 to scripts behind a bot check, so it stays a monogram until it
   is downloaded by hand. Sources and hashes: `packaging/provider-icons/SOURCES.md`.
+
+## 2026-11-25 — A Stop that sends nothing leaves no trace in either log
+
+- Build d3769b0d: Giuseppe pressed the «■ Stop» of the Comandi di Arc panel about a hundred times
+  (10:40–10:50) while Arc worked, and nothing stopped. Cause: that button (`TerminalDockView` in
+  `packaging/ProjectPanel.swift`) only sent Ctrl-C to the shown shell; on Arc's own tab there is no
+  shell, so it was disabled and its action did nothing. Fix: on Arc's tab it now sends the chat Stop
+  the page sends (`POST /api/tasks/chat/{id}/stop` through 47321, `TerminalPresenter.stopArc`). It is on
+  whenever the host lists a running job or chat answer (`arcStopChat`), and reads «Fermo in corso…»
+  from the click until Arc ends; a refused stop turns it back on.
+- How it was found: the host prints «stop chat …: N running job(s) matched» for every stop it
+  receives (`handle.rs`), and there was none. The one Open WebUI stop at 10:45:31 looked like the
+  person's, but the host sent it itself (`recall.rs` `stop_provider` after a file turn's card, preceded
+  by `file_attempt_finished`'s GET). Host-to-Open-WebUI calls skip `handle.rs`, so they print no stop
+  line. A probe stop for a nonexistent chat through 47321 printed the line at once, so the host path
+  worked and the click never left the app. Read the client's controls before the server's routes.
+- Two more silent Stops, fixed together: the page's Stop beside the composer (`#earendel-arc-stop`)
+  returned on any pending stop of any chat (`if (!chat || stopping)`), and chat-answer rows had no
+  Ferma (`stoppable: false`). Tests: `host/.../task_loop/tests.rs` `*chat_stop_over_tcp*` (a real
+  socket to `handle::connection`, with and without a job, and from another window), `ProjectPanelCheck`
+  (Arc's Stop sends, says «Fermo in corso…», is off when idle), `tests/test_arc_stop_button.py`.

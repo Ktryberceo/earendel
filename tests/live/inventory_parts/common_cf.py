@@ -297,8 +297,12 @@ def close_own_shells(ctx, tabs: list[str]) -> None:
 
 
 def stop_button(ctx) -> dict:
-    rows = ctx.d.find("AXButton", "=" + ctx.L("Interrompi il comando del terminale"), window=WORK, limit=1)
-    return rows[0] if rows else {}
+    # A shell's tab names it for the shell; Arc's tab for Arc's work (2026-11-25, build d3769b0d).
+    for label in ("Interrompi il comando del terminale", "Ferma il lavoro di Arc", "Fermo in corso"):
+        rows = ctx.d.find("AXButton", "=" + ctx.L(label), window=WORK, limit=1)
+        if rows:
+            return rows[0]
+    return {}
 
 
 # --- relaunch (⌘Q and open again) -------------------------------------------------------------

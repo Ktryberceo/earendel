@@ -78,6 +78,15 @@ func agentJobStopChat(_ id: String, trees: [AgentTree]) -> String? {
     return chat
 }
 
+/// The chat a row's Ferma stops: a job's own row (as above) or a chat answer's row (`chat:` id),
+/// which has no job and stops only through the chat Stop.
+func agentStopChat(_ id: String, state: AgentsState?) -> String? {
+    if let chat = agentJobStopChat(id, trees: state?.trees ?? []) { return chat }
+    guard id.hasPrefix("chat:"), let row = (state?.chat ?? []).first(where: { $0.id == id }), let chat = row.chatID,
+          (1...64).contains(chat.count), chat.allSatisfy({ ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" }) else { return nil }
+    return chat
+}
+
 /// The web Stop's own request, run in the chat's page: the same `fetch` the page's Stop button
 /// sends, so it carries the page's token, cookies and window header (the host stops a job only for
 /// the request that matches its turn's). `done` gets the HTTP status, 0 when it did not run.
