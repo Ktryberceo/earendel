@@ -42,6 +42,10 @@ is on branch `ai/lavori-veloci`, merged into main once the final build was tried
 - `developer_review_v2` stays: the previous engine (migrations, read-only sources) reads its code
   with it, and it holds shared types (Fut, PyFail, pyv). Port that engine to the facts model first.
 - A job the person stops is not built at the stop; only the turn cap runs the final checks.
+- A follow-up that arrives while a stopped job is still closing gets 409 «Una richiesta è già in corso»
+  and is lost (developer_runtime/owned.rs, begin_turn). Wait for the previous job to end (up to 30 s),
+  then start it, or say plainly that the previous job is still stopping. The Stop now ends the model
+  turn in progress (0d29d8e6) and logs what it matched (96a6d3c4): read that log line from a live Stop.
 - The `draft` key for role files (MTP heads for Light/Medium from role files).
 - Learned skills (`developer_skill_learning`) queue only «verified» jobs, which no longer exist:
   decide with miglioramento's outcomes (the person's next message) what replaces that signal.

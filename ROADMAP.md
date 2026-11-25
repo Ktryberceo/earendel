@@ -114,6 +114,7 @@ Done since:
 - merged motore-difetti (edaed610, f86f0617, 644d23fd, 6a55f57e), miglioramento (f5c74391),
   ai/offline-packages (2fd95467);
 - left out: Python/Node from the mirror (venv fails at ensurepip in the job sandbox), install_package;
+  the follow-up lost on 409 while a stopped job closes (the Stop itself: 0d29d8e6, 96a6d3c4);
 - 73a0bd7d: the judge deleted (contract, checker run and verdict, acceptance examples and oracle, labels;
   about 5,000 lines). `developer_review_v2` stays: the previous engine (migrations, read-only sources)
   still reads its code with it, and it holds shared types; removing it means porting that engine first;
