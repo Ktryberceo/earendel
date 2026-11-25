@@ -20,7 +20,8 @@ cambiato, risultato misurato, prossimo passo.
 - Build 22 (19ad1510). Poi: il brief non inventa nomi quando il progetto ha già file e ne cita le firme; un file già presente non si riscrive intero (6619dcd8); cancellato il giudice, circa 5.000 righe (73a0bd7d). Resta developer_review_v2 per il motore precedente.
 - Build 23 (540446f9): smistamento per regola (le richieste di fare qualcosa vanno al progetto, una correzione riapre il progetto), pagina HTML offline quando non si nomina una tecnologia, cargo con le librerie del mirror offline, cargo in run_command, src/main.rs; uniti motore-difetti, miglioramento e ambiente-offline.
 - Build finale (261bcf02, dist-lavori-veloci-final): lo Stop arriva all'host e ferma anche il turno in corso, check_web capisce i passi scritti dai modelli e dice quali numeri cambiano da soli, Cargo.toml decide la build, gli errori prima degli avvisi.
-- Fuori: Python e Node dal mirror (nel sandbox `venv` si ferma a ensurepip), install_package, il seguito perso col 409 mentre un lavoro fermato si chiude. Prossimo: check.sh alle 07:00, unione in main.
+- final2 (33a62f20): ARC.md ricorda il file che la persona apre e la correzione resta lì; una seconda versione in un'altra tecnologia è rifiutata una volta; un file lungo non si riscrive intero senza un motivo; l'app carica l'interfaccia di ogni build; Heavy non si ricarica a ogni lavoro. check.sh verde.
+- Fuori: Python e Node dal mirror (nel sandbox `venv` si ferma a ensurepip), install_package, lo Stop non provato dal vivo, un lavoro in corso che blocca le altre chat.
 
 ## 2026-11-24 (sera) — lavori-veloci: regola di fine lavoro e collaudo nell'app (Claude)
 - Il browser dell'host non eseguiva frame di animazione: ogni pagina 3D passava. Ora i frame girano anche a schermo bloccato; tasti tenuti, trascinamento e verso dei valori sono confrontati.

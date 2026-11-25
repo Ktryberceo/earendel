@@ -104,7 +104,8 @@ what ran (the host's checks and the model's last run per file: command, exit cod
 l'ho eseguito». An iteration on the same project («non funziona, cambia X») continues it, and a file the project
 already had is changed with apply_edit, not rewritten. Builds on the SSD
 (`/Volumes/M2 990 PRO/Earendel-builds/`): 21 = f6920b7a, 22 = 19ad1510, 23 = 540446f9, final =
-261bcf02 (`dist-lavori-veloci-final`). Next session: `docs/prompts/next-session-2026-11-25.md` (what is in, what is left out and why).
+261bcf02 (`dist-lavori-veloci-final`), final2 = 33a62f20 (`dist-lavori-veloci-final2`; check.sh green,
+1946 Python + 33 + 21 Node suites + 1797 Rust tests). Next session: `docs/prompts/next-session-2026-11-25.md` (what is in, what is left out and why).
 Done since:
 - 31ca3525, 59301516: routing by rule (make requests → project, a correction reopens the project);
 - d86e4d93: no technology named → an offline HTML page for visual/interactive requests; a long file
@@ -120,8 +121,10 @@ Done since:
 - left out: Python/Node from the mirror (venv fails at ensurepip in the job sandbox), install_package;
   a running job blocks other chats and a follow-up waits for it; the Stop is in (e5c21d9e, 96a6d3c4,
   0d29d8e6) but untested live (the night's presses did not reach the page);
-  two implementations of one request (index.html and a tkinter main.py) and a follow-up that edits the
-  one the person does not open (build 23, progetto-3753cb058ab5);
+- final2 (33a62f20): ARC.md keeps «the file the person opens» and the next job stays on it; a second
+  implementation in another language beside it is refused once, then noted; a long existing file is
+  never rewritten whole without rewrite_reason; the app's WebView loads each build's UI (aa40ae40);
+  a job never unloads a loaded Heavy only for slots or room (87da19ca);
 - 73a0bd7d: the judge deleted (contract, checker run and verdict, acceptance examples and oracle, labels;
   about 5,000 lines). `developer_review_v2` stays: the previous engine (migrations, read-only sources)
   still reads its code with it, and it holds shared types; removing it means porting that engine first;

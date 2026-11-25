@@ -48,11 +48,6 @@ is on branch `ai/lavori-veloci`, merged into main once the final build was tried
   and the model turn in progress ends on it (0d29d8e6). Press Stop with a real click and read that line.
 - A running job blocks a request in another chat («Una richiesta è già in corso», now naming the other
   chat), and a follow-up in the same chat waits in the queue until the job ends.
-- One delivery, one implementation: on build 23 the football job delivered index.html AND a tkinter
-  main.py of the same game, and the follow-up then changed main.py while the person opens index.html
-  (collaudo-app, progetto-3753cb058ab5, request 4a84fd8971db4d1892a241b353d58cb6). Make the facts name the
-  file the person is told to open, keep a follow-up on that file, and refuse or note a second
-  implementation of the same request.
 - The `draft` key for role files (MTP heads for Light/Medium from role files).
 - Learned skills (`developer_skill_learning`) queue only «verified» jobs, which no longer exist:
   decide with miglioramento's outcomes (the person's next message) what replaces that signal.

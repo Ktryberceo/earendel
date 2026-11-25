@@ -16,6 +16,8 @@
 - With no language or technology named, a game, animation, visualization or simulation is delivered as one offline HTML page.
 - Rust projects may use crates from the offline mirror; `cargo build`, `cargo test` and `cargo run` work in a job; a project with a Cargo.toml is always built with cargo, and a failed build shows its errors before its warnings.
 - Stop in the chat reaches a running project job and ends the model's turn in progress.
+- A follow-up changes the file the person was told to open; a second version of the same request in another language is refused; an existing long file is changed with edits, not rewritten whole without a reason.
+- Each build serves its interface under its own address, so the app never runs an earlier build's interface; a job no longer unloads and reloads Heavy just to gain room.
 - A page check accepts the step names models write (press a key without a target, wait) and reports which numbers on the page changed by themselves.
 - Removed the acceptance contract, the checker, the acceptance examples and their oracle, and the verdict labels (about 5,000 lines).
 - Rust projects may use Cargo when the package has no dependencies and no build.rs: `cargo build` and `cargo test` run offline in the sandbox with their own CARGO_HOME, and the program is `build/app`.
