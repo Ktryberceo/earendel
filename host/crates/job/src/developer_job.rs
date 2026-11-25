@@ -38,6 +38,9 @@ pub struct ClassAttrs {
     /// `delegate` (developer_subagent, 2026-10-26): Arc may hand a focused question to a
     /// fresh-context subagent; off until measured.
     pub delegate: bool,
+    /// The vision model is installed (Ollama lists it): only then is view_image offered
+    /// (final2, 2026-11-25: offered and called twice with no vision model). On by default.
+    pub vision: bool,
     pub input_dir: String,
     pub check_dir: String,
     pub max_input_files: usize,
@@ -62,6 +65,7 @@ impl Default for ClassAttrs {
             acceptance_first: false,
             contract_first: false,
             delegate: false,
+            vision: true,
             input_dir: "build/in".into(),
             check_dir: "build/host-check".into(),
             max_input_files: 4,

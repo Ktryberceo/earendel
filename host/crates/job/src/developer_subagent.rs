@@ -318,7 +318,7 @@ impl<'a> Subagent<'a> {
         let offered = if self.job.a().shell { dt::tools() } else { dt::no_shell_tools() };
         let mut out: Vec<Value> = py::list(offered)
             .iter()
-            .filter(|tool| tool["function"]["name"].as_str().is_some_and(|n| self.allowed().contains(&n)))
+            .filter(|tool| tool["function"]["name"].as_str().is_some_and(|n| self.allowed().contains(&n) && (n != dt::VIEW_IMAGE || self.job.a().vision)))
             .cloned()
             .collect();
         out.push(report().clone());

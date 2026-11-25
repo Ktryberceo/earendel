@@ -234,50 +234,68 @@ fn answer(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>, names: &[Stri
 /// The steps as the helper takes them, or None when one cannot be run as given.
 #[cfg(test)]
 pub fn valid_steps_for_test(steps: &Value) -> Option<Vec<Value>> {
-    valid_steps(steps)
+    valid_steps(steps).ok()
 }
 
-fn valid_steps(steps: &Value) -> Option<Vec<Value>> {
-    let list = steps.as_array().filter(|l| l.len() <= MAX_STEPS)?;
-    list.iter()
-        .map(|step| {
-            // The names models write for the same actions (football on build 23: «press» without a
-            // target was refused three times and the game was never seen running).
-            let written = step.get("action")?.as_str()?.trim().to_lowercase();
-            let action = match written.as_str() {
-                "key" | "keypress" | "key_press" | "keydown" | "press_key" => "press",
-                "hold_key" | "keyhold" | "long_press" => "hold",
-                "sleep" | "pause" | "delay" | "idle" => "wait",
-                "tap" | "press_button" => "click",
-                "fill" | "input" | "write" => "type",
-                other => ACTIONS.iter().find(|a| **a == other).copied()?,
+pub fn refusal_for_test(steps: &Value) -> String {
+    valid_steps(steps).err().unwrap_or_default()
+}
+
+/// The steps as the helper runs them, or why they cannot run (the `detail` of `invalid_steps`).
+/// A wait or hold longer than MAX_STEP_SECONDS runs for MAX_STEP_SECONDS, and consecutive waits
+/// are one wait (final2, 2026-11-25: «wait 90» and «press + ten waits of 5» were refused twice).
+fn valid_steps(steps: &Value) -> Result<Vec<Value>, String> {
+    let list = steps.as_array().ok_or("steps must be a list of {action, target, text, seconds}")?;
+    let mut rows: Vec<Value> = Vec::new();
+    for (index, step) in list.iter().enumerate() {
+        let n = index + 1;
+        // The names models write for the same actions (football on build 23: «press» without a
+        // target was refused three times and the game was never seen running).
+        let written = step.get("action").and_then(Value::as_str).map(|a| a.trim().to_lowercase()).ok_or(format!("step {n}: no action"))?;
+        let action = match written.as_str() {
+            "key" | "keypress" | "key_press" | "keydown" | "press_key" => "press",
+            "hold_key" | "keyhold" | "long_press" => "hold",
+            "sleep" | "pause" | "delay" | "idle" => "wait",
+            "tap" | "press_button" => "click",
+            "fill" | "input" | "write" => "type",
+            other => ACTIONS.iter().find(|a| **a == other).copied().ok_or(format!("step {n}: unknown action {other:?}; use {}", ACTIONS.join(", ")))?,
+        };
+        // A press, hold, click or wait without a target acts on the page itself.
+        let target = match step.get("target") {
+            None | Some(Value::Null) => "",
+            Some(value) => value.as_str().filter(|t| t.chars().count() <= MAX_TARGET_CHARS).ok_or(format!("step {n}: target must be text of at most {MAX_TARGET_CHARS} characters"))?,
+        };
+        let text = match step.get("text").filter(|v| !v.is_null()).or_else(|| step.get("key")) {
+            None | Some(Value::Null) => "",
+            Some(value) => value.as_str().filter(|t| t.chars().count() <= MAX_STEP_TEXT_CHARS).ok_or(format!("step {n}: text must be at most {MAX_STEP_TEXT_CHARS} characters"))?,
+        };
+        // A click or drag without a name acts on the page's own drawing (its canvas or SVG).
+        if action == "type" && target.trim().is_empty() {
+            return Err(format!("step {n}: type needs a target, the field's visible label"));
+        }
+        let mut row = json!({"action": action, "target": target, "text": text});
+        if action == "hold" || action == "wait" {
+            // 0 is the contract schema's value for «not given»: one second.
+            let seconds = match step.get("seconds") {
+                None | Some(Value::Null) => 1.0,
+                Some(value) => value.as_f64().filter(|s| *s >= 0.0).ok_or(format!("step {n}: seconds must be a number"))?,
             };
-            // A press, hold, click or wait without a target acts on the page itself.
-            let target = match step.get("target") {
-                None | Some(Value::Null) => "",
-                Some(value) => value.as_str().filter(|t| t.chars().count() <= MAX_TARGET_CHARS)?,
-            };
-            let text = match step.get("text").filter(|v| !v.is_null()).or_else(|| step.get("key")) {
-                None | Some(Value::Null) => "",
-                Some(value) => value.as_str().filter(|t| t.chars().count() <= MAX_STEP_TEXT_CHARS)?,
-            };
-            // A click or drag without a name acts on the page's own drawing (its canvas or SVG).
-            if action == "type" && target.trim().is_empty() {
-                return None;
+            let seconds = if seconds == 0.0 { 1.0 } else { seconds.min(MAX_STEP_SECONDS) };
+            if action == "wait" {
+                if let Some(last) = rows.last_mut().filter(|r| r["action"] == "wait") {
+                    let joined = (last["seconds"].as_f64().unwrap_or(1.0) + seconds).min(MAX_STEP_SECONDS);
+                    last["seconds"] = json!(joined);
+                    continue;
+                }
             }
-            let mut row = json!({"action": action, "target": target, "text": text});
-            if action == "hold" || action == "wait" {
-                // 0 is the contract schema's value for «not given»: one second.
-                let seconds = match step.get("seconds") {
-                    None | Some(Value::Null) => 1.0,
-                    Some(value) => value.as_f64().filter(|s| *s >= 0.0 && *s <= MAX_STEP_SECONDS)?,
-                };
-                let seconds = if seconds == 0.0 { 1.0 } else { seconds };
-                row["seconds"] = json!(seconds);
-            }
-            Some(row)
-        })
-        .collect()
+            row["seconds"] = json!(seconds);
+        }
+        rows.push(row);
+    }
+    if rows.len() > MAX_STEPS {
+        return Err(format!("{} steps, at most {MAX_STEPS} per call: split them over two calls", rows.len()));
+    }
+    Ok(rows)
 }
 
 /// The check's outcome from the helper's answer: a page fault (`page_errors`) only when the page
@@ -311,7 +329,14 @@ impl Workspace {
     /// `ok: false` with a reason (`step_failed`, `page_errors`, `load_failed`, `http_404`,
     /// `timeout`); refusals are `no_page`, `invalid_steps`, `workspace_busy`, `web_check_unavailable`.
     pub fn check_web(&mut self, path: &str, steps: &Value, cancel: Option<&Event>) -> Result<Value> {
-        let Some(steps) = valid_steps(steps) else { return Ok(base("invalid_steps")) };
+        let steps = match valid_steps(steps) {
+            Ok(steps) => steps,
+            Err(detail) => {
+                let mut refused = base("invalid_steps");
+                refused["detail"] = json!(detail);
+                return Ok(refused);
+            }
+        };
         let page = if path.is_empty() { "index.html".to_owned() } else { path.trim_start_matches('/').to_owned() };
         if cancel.is_some_and(Event::is_set) {
             return Ok(base("cancelled"));
@@ -418,8 +443,9 @@ mod server_tests {
                                          {"action": "drag", "target": "", "text": "10,0", "seconds": 0}])).unwrap();
         assert_eq!((steps[0]["seconds"].clone(), steps[1]["seconds"].clone()), (json!(1.0), json!(2.5)));
         assert!(steps[2].get("seconds").is_none());
-        assert!(valid_steps(&json!([{"action": "hold", "target": "", "text": "ArrowUp", "seconds": 6}])).is_none());
-        assert!(valid_steps(&json!([{"action": "type", "target": "", "text": "x"}])).is_none());
+        // Longer than MAX_STEP_SECONDS: runs for MAX_STEP_SECONDS (final2, 2026-11-25).
+        assert_eq!(valid_steps(&json!([{"action": "hold", "target": "", "text": "ArrowUp", "seconds": 6}])).unwrap()[0]["seconds"], json!(MAX_STEP_SECONDS));
+        assert!(valid_steps(&json!([{"action": "type", "target": "", "text": "x"}])).is_err());
     }
 
     #[test]
