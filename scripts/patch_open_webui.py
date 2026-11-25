@@ -119,26 +119,37 @@ def apply(site):
 FRONTEND = 'open_webui/frontend/_app/immutable'
 STOP_OLD = 'Q=!!g()&&(q||(C==null?void 0:C.role)==="assistant"&&(C==null?void 0:C.done)!==!0);if(q||Q){if(g())'
 STOP_NEW = 'Q=!!g()&&(q||(C==null?void 0:C.role)==="assistant"&&(C==null?void 0:C.done)!==!0);if(q||Q||g()){if(g())'
+# final2 (2026-11-25): a correction typed in a running job's chat waited in Open WebUI's queue until the
+# job ended, because submitPrompt queues every message while the last answer is not done. While the
+# page holds the host job's task id (`earendel-project-…`, from the job's reply, kept in `taskIds`),
+# the message is sent: the host gives it to the running job. Any other answer in progress queues as before.
+QUEUE_OLD = 'const Pe=r(je).currentId?r(je).messages[r(je).currentId]:null;if(Pe&&Pe.role==="assistant"&&!Pe.done)if('
+QUEUE_NEW = ('const Pe=r(je).currentId?r(je).messages[r(je).currentId]:null;if(Pe&&Pe.role==="assistant"&&!Pe.done'
+             '&&!(r(Wr)??[]).some(t=>String(t).startsWith("earendel-project-")))if(')
+FRONTEND_PATCHES = [('stopResponse condition', STOP_OLD, STOP_NEW), ('message queue condition', QUEUE_OLD, QUEUE_NEW)]
 FRONTEND_TEXTS = {}
 
 
 def frontend_problems(site):
-    """Finds the one compiled file with stopResponse's condition and prepares its change."""
+    """Finds the one compiled file with each condition (stopResponse, the message queue) and
+    prepares its change."""
     FRONTEND_TEXTS.clear()
     folder = Path(site) / FRONTEND
     if not folder.is_dir():
         return [f'{FRONTEND}: not found']
-    found = []
-    for path in sorted(folder.rglob('*.js')):
-        text = path.read_text(encoding='utf-8', errors='replace')
-        count = text.count(STOP_OLD)
-        if count:
-            found.append((path, text, count))
-    if len(found) != 1 or found[0][2] != 1:
-        return [f'{FRONTEND}: expected one stopResponse condition, found {sum(c for _, _, c in found)} in {len(found)} files']
-    path, text, _ = found[0]
-    FRONTEND_TEXTS[path] = text.replace(STOP_OLD, STOP_NEW)
-    return []
+    texts = {path: path.read_text(encoding='utf-8', errors='replace') for path in sorted(folder.rglob('*.js'))}
+    problems = []
+    for name, old, new in FRONTEND_PATCHES:
+        found = [(path, text.count(old)) for path, text in texts.items() if old in text]
+        if len(found) != 1 or found[0][1] != 1:
+            problems.append(f'{FRONTEND}: expected one {name}, found {sum(c for _, c in found)} in {len(found)} files')
+            continue
+        path = found[0][0]
+        texts[path] = texts[path].replace(old, new)
+        FRONTEND_TEXTS[path] = texts[path]
+    if problems:
+        FRONTEND_TEXTS.clear()
+    return problems
 
 
 if __name__ == '__main__':

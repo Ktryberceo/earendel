@@ -606,6 +606,33 @@ impl NativeEnv {
             }
             "add_inputs" => self.with_job_host(job, |h| job.job.add_inputs(h, &args.first().cloned().unwrap_or(Value::Null)).map(|_| Value::Null)).map_err(rt_job),
             "progress_snapshot" => Ok(job.job.progress_snapshot(None)),
+            "facts_at_stop" => {
+                // The job's cancel is set by the Stop: the checks watch a fresh event, set when `scope`
+                // (developer_runtime::STOP_FACTS_S) runs out, so the sandbox ends a build still running.
+                let job2 = job.clone();
+                let port = self.0.port;
+                let limit = scope.unwrap_or(crate::developer_runtime::STOP_FACTS_S);
+                self.await_job(
+                    async move {
+                        let stop = earendel_sandbox::exec::Event::new();
+                        let ws = job2.workspace.rust.with_cancel(stop.clone());
+                        let cancel = RunnerCancel(stop.clone());
+                        let transport = PortTransport::new(port);
+                        let host = bare_host(&ws, &cancel, &transport);
+                        let run = job2.job.facts_at_stop(&host);
+                        tokio::pin!(run);
+                        match tokio::time::timeout(std::time::Duration::from_secs_f64(limit), &mut run).await {
+                            Ok(facts) => facts,
+                            Err(_) => {
+                                stop.set();
+                                let _ = run.await;
+                                Err(JobError::timeout("stop_facts_timeout"))
+                            }
+                        }
+                    },
+                    None,
+                )
+            }
             other => Err(attribute_error("Job", other)),
         }
     }
@@ -1560,6 +1587,12 @@ impl DeveloperRuntime for NativeRuntime {
 
     fn board(&self, turn: &TurnRef) -> Option<Arc<earendel_job::agent_board::Board>> {
         Some(self.env.get()?.job_of(turn)?.job.board())
+    }
+
+    fn correct(&self, turn: &TurnRef, text: &str) -> bool {
+        let Some(job) = self.env.get().and_then(|env| env.job_of(turn)) else { return false };
+        job.job.add_correction(text);
+        true
     }
 
     fn job_view(&self, turn: &TurnRef) -> Option<Value> {

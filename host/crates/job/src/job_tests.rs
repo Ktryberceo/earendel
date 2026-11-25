@@ -486,6 +486,130 @@ fn write_check_finish_reaches_review_and_export() {
 
 
 
+/// The model's calls, with the person's message arriving while the first turn is generating.
+struct CorrectedDuringTurn<'a> {
+    inner: &'a Script,
+    job: &'a Job,
+    text: &'static str,
+}
+
+impl Callable for CorrectedDuringTurn<'_> {
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        if self.inner.seen.lock().unwrap().is_empty() {
+            self.job.add_correction(self.text);
+        }
+        self.inner.call(args, kwargs, scope)
+    }
+    fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+        self.inner.call_sync(args, kwargs)
+    }
+}
+
+/// final2 (2026-11-25): a correction typed in the job's chat while it ran waited until the job ended.
+/// The person's message now enters the model's context at the next turn, as the person's words.
+#[test]
+fn a_message_sent_while_the_job_runs_reaches_the_model_at_the_next_turn() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+    ]);
+    let job = tool_job(contract("rust"));
+    let text = "Le lancette devono essere rosse.";
+    let chat = CorrectedDuringTurn { inner: &script, job: &job, text };
+    let reviewer = Script::new(vec![verdict(true, "ok")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = script.seen.lock().unwrap();
+    assert!(seen.len() >= 2, "two turns: {}", seen.len());
+    assert!(!seen[0].to_string().contains(text), "not before it was sent");
+    assert!(seen[1].to_string().contains(text), "the next turn carries it: {}", seen[1]);
+    assert_eq!(seen[1].to_string().matches(text).count(), 1, "once");
+    assert!(job.history().iter().any(|r| r["phase"] == json!("person_message")), "the history records it");
+}
+
+/// The person's message arriving while the second (last) turn is generating.
+struct LateCorrection<'a> {
+    inner: &'a Script,
+    job: &'a Job,
+    text: &'static str,
+}
+
+impl Callable for LateCorrection<'_> {
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        if self.inner.seen.lock().unwrap().len() == 1 {
+            self.job.add_correction(self.text);
+        }
+        self.inner.call(args, kwargs, scope)
+    }
+    fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+        self.inner.call_sync(args, kwargs)
+    }
+}
+
+/// A message that arrives while the model's last turn is generating (it calls finish) has no next
+/// turn: the delivery names it as not applied, instead of the chat's «lo passo al lavoro» staying unkept.
+#[test]
+fn a_message_sent_during_the_last_turn_is_named_in_the_delivery() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+    ]);
+    let job = tool_job(contract("rust"));
+    let text = "Aggiungi anche la data.";
+    let chat = LateCorrection { inner: &script, job: &job, text };
+    let reviewer = Script::new(vec![verdict(true, "ok")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let notes = result["acceptance"]["notes"].to_string();
+    assert!(notes.contains(text) && notes.contains("non l"), "{result}");
+}
+
+/// final2 (2026-11-25): a stopped job was neither built nor checked, so the person did not know what
+/// state the files were in. At a Stop the host's own checks run once on what was written (no rework,
+/// no model), and their facts come back; with nothing written, nothing runs.
+#[test]
+fn a_stopped_job_reports_the_facts_of_the_files_written_so_far() {
+    let ws = MemWs::with(&[("main.rs", "fn main() {}\n")]);
+    let stopped = Flag::default();
+    stopped.set();
+    let fresh = Flag::default();
+    let job = tool_job(contract("rust"));
+    block(job.init(&host(&ws, &stopped, None, None, None), Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let facts = block(job.facts_at_stop(&host(&ws, &fresh, None, None, None))).unwrap();
+    let runs: Vec<String> = ws.runs.lock().unwrap().iter().map(|r| r.0.clone()).collect();
+    assert!(runs.contains(&"rust_build".to_string()), "the build ran on what was written: {runs:?}");
+    assert_eq!(facts["state"], json!("facts"));
+    assert_eq!(facts["stopped"], json!(true));
+    assert!(py::list(&facts["facts"]).iter().any(|f| f["what"].as_str().is_some_and(|w| w.starts_with("rust_build"))), "{facts}");
+    let text = crate::developer_checker::facts_lines(py::list(&facts["facts"])).join("\n");
+    assert!(text.contains("compila"), "{text}");
+    for word in ["verificato", "riserve"] {
+        assert!(!text.contains(word), "facts only: {text}");
+    }
+
+    let empty = MemWs::with(&[]);
+    let job = tool_job(contract("rust"));
+    block(job.init(&host(&empty, &fresh, None, None, None), Value::Null)).unwrap();
+    let facts = block(job.facts_at_stop(&host(&empty, &fresh, None, None, None))).unwrap();
+    assert!(empty.runs.lock().unwrap().is_empty() && py::list(&facts["facts"]).is_empty(), "nothing written, nothing run: {facts}");
+    assert_eq!(facts["written"], json!(false));
+}
+
 /// Live job 2026-11-03 (47 min): six actor turns reasoned past the thinking budget, ≈ 140 s each, and the
 /// history showed none of that time. The lost turn now carries how long it ran.
 #[test]

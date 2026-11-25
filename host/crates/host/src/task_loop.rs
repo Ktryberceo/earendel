@@ -52,6 +52,8 @@ pub mod workspace;
 mod tests;
 #[cfg(test)]
 mod artifacts_tests;
+#[cfg(test)]
+mod job_chat_tests;
 
 pub use state::Host;
 

@@ -1235,3 +1235,25 @@ fn a_job_running_in_another_chat_is_named_in_the_busy_answer() {
     assert!(busy_detail(&json!("chat-a"), &json!("chat-a")).starts_with("Una richiesta è già in corso"));
     assert!(busy_detail(&json!(""), &json!("chat-a")).starts_with("Una richiesta è già in corso"), "no chat named: as before");
 }
+
+/// final2 (2026-11-25): a job the person stopped was neither built nor checked. The Stop's message says
+/// what ran on the files written so far, with exit codes and excerpts, and no verdict.
+#[test]
+fn a_stop_says_what_ran_on_the_files_written_so_far() {
+    use super::owned::stop_facts_text;
+    let facts = json!({"state": "facts", "stopped": true, "written": true, "facts": [
+        {"what": "rust_build main.rs", "by": "host", "ok": false, "exit_code": 1, "excerpt": "error[E0425]: cannot find value `x`"},
+        {"what": "python3 main.py", "by": "model", "ok": true, "exit_code": 0, "excerpt": "42"}]});
+    let text = stop_facts_text(Some(&facts));
+    assert!(text.starts_with("Sui file scritti finora ho eseguito:"), "{text}");
+    assert!(text.contains("non compila: «error[E0425]"), "{text}");
+    assert!(text.contains("`python3 main.py`: uscita 0"), "{text}");
+    for word in ["verificat", "riserve", "corretto"] {
+        assert!(!text.contains(word), "facts only: {text}");
+    }
+    assert!(stop_facts_text(Some(&json!({"written": false, "facts": []}))).contains("nessun file"));
+    assert!(stop_facts_text(Some(&json!({"written": true, "facts": []}))).contains("niente da compilare"));
+    assert!(stop_facts_text(None).contains("non sono finiti in tempo"));
+    let noted = stop_facts_text(Some(&json!({"written": true, "facts": [], "notes": ["mi hai scritto «rosso» quando avevo già finito"]})));
+    assert!(noted.contains("Da guardare quando lo provi:\n- mi hai scritto «rosso»"), "{noted}");
+}

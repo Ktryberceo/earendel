@@ -29,6 +29,11 @@ pub mod jobs;
 pub mod learn;
 pub mod live;
 pub mod py;
+pub mod queue;
+
+/// At most this long, at a Stop, for the host's checks on the files written so far (final2,
+/// 2026-11-25: a stopped job was neither built nor checked).
+pub const STOP_FACTS_S: f64 = 30.0;
 pub mod webui;
 #[cfg(test)]
 mod tests;
@@ -1164,7 +1169,8 @@ impl<'e> Rt<'e> {
         {
             self.sync(&task, Some("cancel"), vec![])?;
         }
-        let deadline = monotonic() + 10.0;
+        // The stopped job's final facts run before it ends (`run_owned`): the Stop waits for them too.
+        let deadline = monotonic() + 10.0 + STOP_FACTS_S;
         while py::truthy(&task) && !self.env.same(&task, &current) {
             match self.env.wait_task(&task, (deadline - monotonic()).max(0.001)) {
                 Ok(()) => {}

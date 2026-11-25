@@ -128,6 +128,8 @@ pub const REWORK_MIN_WINDOW_S: f64 = 60.0;
 pub struct ToolState {
     /// Questions asked with ask_person in this job.
     pub questions_asked: usize,
+    /// What the person wrote in the job's chat while it runs, not yet given to the model.
+    pub corrections: Vec<String>,
     /// connector_write calls this job made (never reset: `connector_calls` keeps only the last 50).
     pub connector_writes: usize,
     /// Background commands not yet reported as ended, and the last id given.
@@ -3511,7 +3513,9 @@ impl Job {
             ("declared_output", s("")),
         ]);
         drop(st);
-        py::set(&mut final_, "acceptance", self.delivered_facts(h)?);
+        let mut acceptance = self.delivered_facts(h)?;
+        self.unread_corrections(&mut acceptance);
+        py::set(&mut final_, "acceptance", acceptance);
         let st = self.st();
         if py::truthy(&st.tl.review_concerns) {
             py::set(&mut final_, "review_concerns", st.tl.review_concerns.clone());
@@ -3542,6 +3546,30 @@ impl Job {
             && role.as_str() == Some("development")
             && !py::truthy(get(c, "needs_launch"))
             && st.migration_binding.is_null()
+    }
+
+    /// A Stop (final2, 2026-11-25: a stopped job was neither built nor checked). The host's own checks
+    /// run once on what was written so far, with no rework and no model, and their facts are returned
+    /// (`stopped: true`; `written: false` when there is no source). `h` carries a cancel nobody set:
+    /// the job's own is set by the Stop.
+    pub async fn facts_at_stop(&self, h: &Host<'_>) -> JR<Value> {
+        let written = self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty());
+        if !written || self.run_only() {
+            return Ok(json!({"state": "facts", "facts": [], "notes": [], "stopped": true, "written": written}));
+        }
+        self.st().feedback = Vec::new();
+        let mut seen = BTreeSet::new();
+        for check in self.mandatory_checks(h)? {
+            if !seen.insert(self.canonical_check(h, &check)?) {
+                continue;
+            }
+            let row = self.run_one_check(h, &check, 0, "stop").await?;
+            self.st().feedback.push(row);
+        }
+        let notes = self.st().tl.delivery_notes.clone();
+        let mut facts = json!({"state": "facts", "facts": self.facts(), "notes": notes, "stopped": true, "written": true, "source_state": self.source_state(h)?});
+        self.unread_corrections(&mut facts);
+        Ok(facts)
     }
 
     /// The turns ran out: the host asks for the final verification once on the current source
@@ -3656,6 +3684,39 @@ impl Job {
             ("review_status", s(&st.review_status)),
             ("model_review", st.review_report.clone()),
         ])
+    }
+
+    /// The person wrote in the job's chat while it runs (final2, 2026-11-25: the correction waited
+    /// until the job ended). It reaches the model at its next turn ([`Self::take_corrections`]).
+    pub fn add_correction(&self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        self.tl(|t| t.corrections.push(text.to_string()));
+        self.history_push(dict(vec![("phase", s("person_message")), ("chars", json!(text.chars().count()))]));
+    }
+
+    /// The person's messages the model never saw (they came during its last turn, or at a Stop): named
+    /// in the delivery as not applied, so the chat's «lo passo al lavoro» is not left unkept.
+    fn unread_corrections(&self, acceptance: &mut Value) {
+        for text in self.tl(|t| std::mem::take(&mut t.corrections)) {
+            let note = trf!("mi hai scritto «{}» quando avevo già finito: non l\u{2019}ho applicato. Rimandamelo e continuo dallo stesso progetto", text);
+            self.delivery_note(note.clone());
+            if !acceptance["notes"].is_array() {
+                acceptance["notes"] = json!([]);
+            }
+            if let Some(notes) = acceptance["notes"].as_array_mut().filter(|n| !n.contains(&json!(note))) {
+                notes.push(json!(note));
+            }
+        }
+    }
+
+    /// The person's messages not yet seen by the model, as their own words in its context.
+    fn take_corrections(&self) {
+        for text in self.tl(|t| std::mem::take(&mut t.corrections)) {
+            self.host_note(&format!("The person wrote in the chat while you work: «{text}». These are the person's own words: follow them from now on; where they differ from the request, they win."));
+        }
     }
 
     /// A host note rides on the latest tool result, not yet sent to the model. As a user message
@@ -4120,6 +4181,7 @@ impl Job {
             self.remaining(h)?;
             self.progress_event(h, Some("generation"), true, vec![("round", json!(turn))]);
             self.phase(h, if turn == 1 { "Progetto: genero le modifiche." } else { "Progetto: correggo e verifico." }).await?;
+            self.take_corrections();
             let mut view = self.view()?;
             self.live(h, "turn", &turn.to_string());
             let left = max_turns - turn + 1;

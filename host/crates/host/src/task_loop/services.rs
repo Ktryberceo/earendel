@@ -93,6 +93,12 @@ pub trait DeveloperRuntime: Send + Sync {
         let _ = turn;
         None
     }
+    /// The person's message in a running job's chat goes to the job's next model turn; false while
+    /// the turn has no job yet (or the job takes no messages).
+    fn correct(&self, turn: &TurnRef, text: &str) -> bool {
+        let _ = (turn, text);
+        false
+    }
 }
 
 /// `portable_verification.Runner` as task_loop calls it (`verification_runner()`).

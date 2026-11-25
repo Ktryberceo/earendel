@@ -408,6 +408,12 @@ impl RustWs {
         Ok(RustWs { ws: Arc::new(Mutex::new(ws)), root, config: config.clone(), migrate: runner, cancel })
     }
 
+    /// The same workspace, watching `cancel` instead of the job's own event (the checks run at a Stop,
+    /// when the job's event is already set).
+    pub fn with_cancel(&self, cancel: Event) -> RustWs {
+        RustWs { ws: self.ws.clone(), root: self.root.clone(), config: self.config.clone(), migrate: self.migrate.clone(), cancel }
+    }
+
     fn with<T>(&self, f: impl FnOnce(&mut earendel_sandbox::Workspace) -> Result<T, WsError>) -> JR<T> {
         let mut ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
         f(&mut ws).map_err(ws_error)

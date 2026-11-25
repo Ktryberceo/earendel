@@ -198,7 +198,8 @@ impl<'e> Rt<'e> {
         self.deadline_of(turn)?;
         let job = std::cell::RefCell::new(Value::Null);
         let cell = self.env.new_dict()?;
-        let outcome = self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell);
+        let key = py::str_of(&self.item(turn, "message_id")?);
+        let outcome = self.wait_in_line(lp, turn, &key).and_then(|_| self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell));
         // The live view refreshes from the job's start; whatever ended the body, it stops before the
         // terminal message so a late refresh never covers it.
         let live = self.get(turn, "developer_live")?;
@@ -215,6 +216,10 @@ impl<'e> Rt<'e> {
                 let receipt = self.job_receipt(turn, identity, "cancelled", vec![])?;
                 self.record_failure(record, &receipt)?;
                 let text = self.concat_cancelled(lp, &self.migration_notice(turn)?)?;
+                let text = match self.facts_at_stop(&job) {
+                    Some(facts) => s(&format!("{}\n\n{facts}", py::str_of(&text))),
+                    None => text,
+                };
                 self.terminal_message(lp, turn, &text)?;
                 self.update(turn, vec![("outcome", s("annullata")), ("phase", s("annullata")), ("notice", text), ("settled", json!(true))])?;
                 Err(RtErr::Cancelled)
@@ -265,7 +270,51 @@ impl<'e> Rt<'e> {
             }
             self.finish_lifecycle(lp, turn, clean)
         })();
+        super::queue::leave(&key);
         finally(handled, cleanup)
+    }
+
+    /// The facts of the files written before a Stop, as the chat says them (`stop_facts_text`); `None`
+    /// without a job. The Stop's cancel may still be pending on this task: the call is tried once more.
+    fn facts_at_stop(&self, job: &Value) -> Option<String> {
+        if !py::truthy(job) {
+            return None;
+        }
+        let mut outcome = Err(RtErr::Cancelled);
+        for _ in 0..2 {
+            outcome = self.env.call(job, Some("facts_at_stop"), vec![], Map::new(), super::Mode::Await, Some(super::STOP_FACTS_S));
+            if !matches!(outcome, Err(RtErr::Cancelled)) {
+                break;
+            }
+        }
+        match outcome {
+            Ok(facts) => Some(stop_facts_text(Some(&facts))),
+            Err(RtErr::Expired(_)) => Some(stop_facts_text(None)),
+            Err(e) if e.is("TimeoutError") => Some(stop_facts_text(None)),
+            // Stopped before the project was open (admission): there is nothing to say about files.
+            Err(_) => None,
+        }
+    }
+
+    /// Waits until this job is first in line (`queue`): its chat says its place whenever it changes,
+    /// a Stop ends the wait, and the time waited is added to the turn's deadline, which counts the
+    /// job's own work, not the line.
+    fn wait_in_line(&self, lp: &Value, turn: &Value, key: &str) -> R<()> {
+        let since = monotonic();
+        let stopped = || Ok(py::truthy(&self.get(turn, "cancelled")?));
+        let show = |place: usize| self.event(lp, turn, &s(&super::queue::waiting_text(place)));
+        match super::queue::wait(key, stopped, show, || self.sleep(&json!(0.5))) {
+            Ok(true) => {
+                let deadline = self.get(turn, "deadline")?;
+                if let Ok(at) = py::number(&deadline) {
+                    self.set(turn, "deadline", pycompat::json::float(at + (monotonic() - since)))?;
+                }
+                Ok(())
+            }
+            Ok(false) => Ok(()),
+            Err(None) => Err(RtErr::Cancelled),
+            Err(Some(e)) => Err(e),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -704,6 +753,14 @@ impl<'e> Rt<'e> {
                     && py::eq(&self.get(&other, "auth")?, &auth)
                     && py::eq(&self.get(&other, "window_id")?, &window)
                     && (!py::truthy(&chat) || py::eq(&py::ditem(body, "chat_id")?, &self.get(&other, "chat_id")?));
+                let beside = !same && super::queue::waits_beside(&chat, &self.get(&other, "chat_id")?)
+                    && py::truthy(&self.get(&other, "developer_contract")?)
+                    && !self.is_rea(&self.get(&other, "developer_contract")?)?;
+                if beside {
+                    // Another chat's project job: this one is admitted and waits in line (`run_owned`).
+                    // An analysis (REA) never joins the line, so beside it the request is refused as before.
+                    continue;
+                }
                 if same && py::eq(&self.get(&other, "developer_contract")?, &contract) {
                     let response = self.item(&other, "developer_response")?;
                     let text = py::dumps(&response, &Dumps::default())?;
@@ -1303,6 +1360,28 @@ impl<'e> Rt<'e> {
 }
 
 /// `owned, turn = loop.begin_turn(...)`.
+/// What a Stop says about the files written so far: what the host ran on them and what came out,
+/// that nothing was written, or that the checks did not end in time. Facts only, no verdict.
+pub fn stop_facts_text(facts: Option<&Value>) -> String {
+    let Some(facts) = facts else {
+        return tr("Sui file scritti finora i controlli non sono finiti in tempo: provali tu, o scrivimi cosa fare e continuo dallo stesso progetto.").to_string();
+    };
+    if facts["written"] == json!(false) {
+        return tr("Prima dello Stop non avevo ancora scritto nessun file.").to_string();
+    }
+    let lines = earendel_job::developer_checker::facts_lines(py::items(&facts["facts"]).as_deref().unwrap_or(&[]));
+    let mut text = if lines.is_empty() {
+        tr("Sui file scritti finora non c\u{2019}era niente da compilare o provare. Scrivimi cosa fare e continuo dallo stesso progetto.").to_string()
+    } else {
+        trf!("Sui file scritti finora ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.", lines.join("\n"))
+    };
+    let notes: Vec<String> = py::items(&facts["notes"]).unwrap_or_default().iter().map(|n| format!("- {}", py::str_of(n))).collect();
+    if !notes.is_empty() {
+        text.push_str(&trf!("\n\nDa guardare quando lo provi:\n{}", notes.join("\n")));
+    }
+    text
+}
+
 fn unpack_turn(value: &Value) -> R<(Value, Value)> {
     unpack_pair(value)
 }

@@ -731,6 +731,126 @@ pub async fn persist_skill_rejection(host: &Arc<Host>, body: &Value, headers: &H
     }
 }
 
+/// What the chat answers when the person's message went to the job running in it.
+pub const CORRECTION_SENT: &str = "Ricevuto: lo passo al lavoro in corso, che ne tiene conto dal prossimo passo.";
+
+/// How long a message waits for the job of its chat to exist (the request is still being admitted).
+const JOB_START_WAIT_S: f64 = 20.0;
+
+/// How long a message waits for a stopped job of its chat to end: the Stop's own wait (10 s), the
+/// final facts on the files written so far ([`crate::developer_runtime::STOP_FACTS_S`]) and the last message.
+pub const STOPPED_JOB_WAIT_S: f64 = 60.0;
+
+/// The job running in `chat_id`, other than the request `message_id` itself (a retry of the job's
+/// own message is that job, not a message to it).
+pub fn job_turn_of_chat(host: &Host, chat_id: &str, message_id: &str) -> Option<super::state::TurnRef> {
+    if chat_id.is_empty() {
+        return None;
+    }
+    host.active_values().into_iter().find(|t| {
+        turn_busy(Some(t)) && t.truthy("developer_contract") && t.get("chat_id") == json!(chat_id) && t.get("message_id") != json!(message_id)
+    })
+}
+
+/// final2 (2026-11-25): a correction in the job's chat waited until the job ended. A message in the
+/// chat of a running job goes to that job's next model turn, and the chat says so. Not handled (false):
+/// no job in this chat, a stopped one, no text, or the job never took it.
+async fn to_the_running_job(host: &Arc<Host>, writer: &Writer, headers: &Headers, raw: &[u8], trace: &TraceRef) -> Res<bool> {
+    let (message_id, chat_id, body) = ids_of(raw);
+    if message_id.is_empty() {
+        return Ok(false);
+    }
+    let Some(job) = job_turn_of_chat(host, &chat_id, &message_id) else { return Ok(false) };
+    if job.truthy("cancelled") {
+        // Stopped, still ending (its final checks, its last message): the message is a new request
+        // once it ended, not a refusal (final2: a correction right after a Stop never got through).
+        let until = monotonic() + STOPPED_JOB_WAIT_S;
+        while turn_busy(Some(&job)) && monotonic() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        return Ok(false);
+    }
+    let text = body.as_ref().map(super::learn_source::user_text).unwrap_or_default();
+    if text.trim().is_empty() {
+        return Ok(false);
+    }
+    let until = monotonic() + JOB_START_WAIT_S;
+    while !host.services.runtime.correct(&job, &text) {
+        if monotonic() >= until || job.truthy("cancelled") || !turn_busy(Some(&job)) {
+            return Ok(false);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    eprintln!("[earendel-host] message {message_id} went to the job running in chat {chat_id}");
+    let text = tr(CORRECTION_SENT);
+    if save_pair(host, &chat_id, &message_id, headers, body.as_ref().unwrap_or(&Value::Null)).await?
+        && declare_message(host, &chat_id, &message_id, headers, text, Declare::default()).await?
+    {
+        let mut json_headers = headers.clone();
+        json_headers.insert("content-type".into(), json!("application/json"));
+        let event = dumps(&json!({"type": "chat:completion", "data": {"content": text, "done": true}}));
+        let path = format!("/api/v1/chats/{}/messages/{}/event", web::quote(&chat_id), web::quote(&message_id));
+        let _ = host.exchange("POST", &path, &json_headers, Some(&event), 5.0).await;
+    }
+    trace.finish("succeeded");
+    let answer = String::from_utf8(dumps(&json!({"status": true, "chat_id": chat_id, "task_ids": []}))).unwrap_or_default();
+    writer.write(&reply_json(200, &answer)).await?;
+    Ok(true)
+}
+
+/// Puts the person's message and its (empty) answer in the saved chat when they are not there: the
+/// page leaves that to Open WebUI's server, which this message never reaches (`_admit` does the same
+/// for a job). False: the chat could not be read or saved.
+async fn save_pair(host: &Host, chat_id: &str, message_id: &str, headers: &Headers, body: &Value) -> Res<bool> {
+    let path = format!("/api/v1/chats/{}", web::quote(chat_id));
+    let ex = host.exchange("GET", &path, headers, None, 10.0).await?;
+    let Ok(mut parsed) = loads_utf8(&ex.payload) else { return Ok(false) };
+    if ex.status != 200 || !is_dict(get(&parsed, "chat")) {
+        return Ok(false);
+    }
+    let chat = &mut parsed["chat"];
+    if !is_dict(get(chat, "history")) {
+        chat["history"] = json!({"messages": {}});
+    }
+    if !is_dict(get(&chat["history"], "messages")) {
+        chat["history"]["messages"] = json!({});
+    }
+    if is_dict(get(&chat["history"]["messages"], message_id)) {
+        return Ok(true);
+    }
+    let user = get(body, "user_message");
+    let Some(user_id) = get(user, "id").as_str().filter(|id| !id.is_empty() && *id != message_id).map(str::to_string) else { return Ok(false) };
+    let messages = &mut chat["history"]["messages"];
+    let parent = get(user, "parentId").clone();
+    if let Some(parent_id) = parent.as_str() {
+        if let Some(children) = messages.get_mut(parent_id).and_then(|m| m.as_object_mut()) {
+            let list = children.entry("childrenIds").or_insert(json!([]));
+            if let Some(list) = list.as_array_mut().filter(|l| !l.contains(&json!(user_id))) {
+                list.push(json!(user_id));
+            }
+        }
+    }
+    let mut saved_user = get(messages, &user_id).as_object().cloned().unwrap_or_default();
+    for key in ["id", "role", "content", "parentId", "files", "timestamp"] {
+        if let Some(v) = user.get(key) {
+            saved_user.insert(key.into(), v.clone());
+        }
+    }
+    saved_user.entry("role").or_insert(json!("user"));
+    let children = saved_user.entry("childrenIds").or_insert(json!([]));
+    if let Some(list) = children.as_array_mut().filter(|l| !l.contains(&json!(message_id))) {
+        list.push(json!(message_id));
+    }
+    messages[user_id.as_str()] = Value::Object(saved_user);
+    messages[message_id] = json!({"id": message_id, "parentId": user_id, "childrenIds": [], "role": "assistant",
+                                  "model": get(body, "model"), "content": "", "done": false});
+    chat["history"]["currentId"] = json!(message_id);
+    let mut json_headers = headers.clone();
+    json_headers.insert("content-type".into(), json!("application/json"));
+    let ex = host.exchange("POST", &path, &json_headers, Some(&dumps(&json!({"chat": parsed["chat"]}))), 10.0).await?;
+    Ok(ex.status == 200)
+}
+
 /// Whether a job refuses this chat's message: only in the job's own chat, never in another one.
 pub fn blocked_by_job(chat_id: &str, job_chats: &[String]) -> bool {
     !chat_id.is_empty() && job_chats.iter().any(|c| c == chat_id)
@@ -764,6 +884,9 @@ fn dget(v: &Value, key: &str) -> Res<Value> {
 pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, headers: &Headers, raw: Vec<u8>, trace: &TraceRef) -> Res<()> {
     if super::learn_source::handle(host, writer, headers, &raw, trace).await? {
         return Ok(()); // /learn, /guide, /approva, /dimentica: the host answers (skill_sources)
+    }
+    if to_the_running_job(host, writer, headers, &raw, trace).await? {
+        return Ok(()); // the person's message went to the job running in this chat
     }
     let raw = route_entry(host, &raw, headers, Some(trace)).await?;
     let (message_id, chat_id, initial) = ids_of(&raw);
