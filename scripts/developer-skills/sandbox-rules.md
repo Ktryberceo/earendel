@@ -29,8 +29,8 @@ attempts: a limit is not a bug in your code, so work with it instead of retrying
   Use project-relative paths: `samples/a.csv`, `build/out.txt`.
 - Writes: programs may write only under `build/`. `/tmp` is denied. During a test check,
   creating or changing any file outside `build/` makes the check fail with `sources_changed`.
-- No package installs: `install_package` always fails. Standard library only: no pip, npm or
-  crates. Rust is a single `main.rs` for `rustc`, no Cargo.
+- Packages only from the offline mirror (skill offline-packages): pip into `build/venv`, npm into
+  `build/node_modules`, crates through cargo_build; nothing else can be installed.
 - `python3` runs isolated (`-I`): the script's folder is not on `sys.path`, so a script cannot
   `import` a sibling file by name. Keep a CLI in one file, or load a module by path with
   `importlib.util.spec_from_file_location`.

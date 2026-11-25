@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-25 — Python e Node offline nei lavori (Claude, claude/librerie-offline-4ec1d6)
+- Causa di ensurepip: pip legge `/etc/apache2/mime.types`; il sandbox ne permette lo stat ma non la lettura, e l'OSError fermava ogni installazione. Ora quel solo file è leggibile.
+- Wheelhouse a 49 wheel per 3.12 e 3.15 (+ fastapi, uvicorn, pydantic, httpx, rich, beautifulsoup4, PyYAML); cache npm con ws, commander, chalk, yargs, typescript 7, lodash, dayjs, csv-parse (431 pacchetti). better-sqlite3 escluso: il binario arriva da GitHub.
+- Nei lavori: venv in build/venv e pip solo dal wheelhouse; npm --offline su un clone della cache, pacchetti in build/node_modules. install_package installa dal mirror o elenca i nomi vicini.
+- Test nel sandbox vero, verdi: venv con pip, pandas importato (Homebrew 3.15 e Python 3.12 dell'app), express richiesto da server.js. Test di sandbox e job verdi.
+- Set completo (1,45 GB) su `/Volumes/M2 990 PRO/Earendel-offline-packages-2026-11-25`. Prossimo: riempire la cartella dell'app con lo script, poi una prova con un modello nell'app.
+
 ## 2026-11-25 (notte) — Librerie offline per i lavori (Claude, ai/offline-packages)
 - `scripts/offline-packages.sh` prepara in Application Support un mirror di 828 crate, le wheel per Python 3.12 e 3.15 e una cache npm. Tutto è fissato con checksum e le licenze sono controllate (0 problemi; LGPL/MPL/CC-BY rivisti e annotati).
 - Provato senza rete (sandbox-exec), da copie nuove senza lock. Bevy apre la finestra: 348 s a freddo con tutte le feature, 135 s con «2d», 10 s con un target clonato. eframe 103 s, macroquad 7 s, minifb 4 s, pixels 32 s. Tutte le finestre risultano a schermo.

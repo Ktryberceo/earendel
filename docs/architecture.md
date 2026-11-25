@@ -266,6 +266,13 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    `~/Library/Application Support/Earendel/toolchains/manifest.json` (`host/crates/sandbox/src/toolchains.rs`,
    prepared by `scripts/prepare_toolchains.py` from pinned archives), then from `PATH` (Homebrew, rustup);
    clang, the SDK and swiftc always come from Apple's tools. Inventory: `docs/offline/dependencies.md`.
+   **Offline libraries** (2026-11-25) — `<support>/offline-packages` (or `EARENDEL_OFFLINE_PACKAGES`),
+   filled by `scripts/offline-packages.sh`, is read-only in every policy (`policy::read_additions`).
+   Cargo replaces crates-io with its vendor folder; pip gets `PIP_NO_INDEX` and `PIP_FIND_LINKS` (the
+   interpreter's wheelhouse) and installs into `build/venv`; npm runs `--offline` on a clone of the cache
+   in `build/.npm-cache` and installs into `build/node_modules` (`NODE_PATH`). Both `bin` folders come first
+   on run_shell's PATH, and npm/npx are shell programs. `install_package` (`Workspace::install_offline`,
+   `host/crates/sandbox/src/offline.rs`) runs the same commands in the job's sandbox. Details: `docs/offline/packages.md`.
    **Docker backend** (2026-10-26, off by default) — `developer_docker.py`: when
    `developer-settings.json` has `"docker": {"enabled": true}` (or bench `--docker`) and the job's
    runtime is listed (default python, node) or the contract sets `needs_linux`, `run_command`/`run_shell`

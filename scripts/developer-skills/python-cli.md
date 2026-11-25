@@ -2,8 +2,8 @@ description: Python command-line script, stdlib only: argparse, csv with the rig
 
 # Python CLI with the standard library
 
-No pip packages (no pandas, click, requests). `python_test` runs `unittest` discovery on
-`tests/`; `run_command` runs `python3 script.py ARGS` from the project root.
+Standard library first; pandas, click, requests work from `build/venv` (skill offline-packages).
+`python_test` runs `unittest` discovery on `tests/`; `run_command` runs `python3 script.py ARGS` from the project root.
 
 ## Rules
 - Put everything in one script, with `main(argv=None) -> int` and

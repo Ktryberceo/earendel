@@ -615,8 +615,9 @@ impl Workspace for RustWs {
     fn remove_stray_outputs(&self) -> JR<Value> {
         self.with(|ws| ws.remove_stray_outputs()).map(|v| json!(v))
     }
-    fn install_package(&self, name: &Value, _ecosystem: &Value) -> JR<Value> {
-        Ok(tags_to_py(earendel_sandbox::Workspace::install_package(&py::str_of(name))))
+    fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
+        let (name, ecosystem) = (py::str_of(name), ecosystem.as_str().unwrap_or("").to_owned());
+        self.with(|ws| ws.install_offline(&name, &ecosystem, None, 300.0)).map(tags_to_py)
     }
     fn package_app(&self) -> JR<()> {
         self.with(|ws| ws.package_app("Progetto")).map(|_| ())

@@ -3357,6 +3357,23 @@ On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A l
   scripts without approval. `npm ci` alone does not store the registry metadata that a lockfile-less
   `npm install --offline` needs: resolve once without a lock into the same cache.
 - Evidence: docs/offline/packages.md, scripts/offline-packages/verify-*.sh.
+
+## 2026-11-25 — ensurepip in the sandbox: a readable stat, an unreadable file
+
+- `python3 -m venv build/venv` failed in `Workspace::run_shell` at ensurepip with
+  `OSError: [Errno 1] Operation not permitted: '/etc/apache2/mime.types'`. pip calls `mimetypes.init()`,
+  which checks each known mime.types path with `os.path.isfile` and then opens it. The policy allows
+  `file-read-metadata` everywhere but `file-read*` only on its list, so the check passed and the open
+  raised EPERM, which mimetypes does not catch. Any profile that allows metadata but not data trips
+  code that probes before reading: read the real error (the inner pip command) first. Fix: that one
+  file readable; regression `a_venv_with_pip_can_be_made_in_run_shell`.
+- A venv made with `python3` from run_shell's private PATH folder (`.earendel/bin-<id>`, a symlink per
+  program) works during that run only, when the interpreter is not a framework build: its pyvenv.cfg
+  `home` and `bin/python3.12` point into the folder that is removed after the run (the app's bundled 3.12;
+  Homebrew's framework 3.15 resolves to the real path). The host repoints such venvs after each run.
+- With node from nvm, npm's `npm-cli.js` is outside every read rule (`EPERM ... open npm-cli.js`): npm
+  needs its own package folder readable, nothing else of node's prefix.
+- Evidence: host/crates/sandbox/src/workspace_tests.rs (three tests), docs/offline/packages.md.
 ## 2026-11-24 — The developer job cannot work on a large existing repository
 
 - `Workspace` admits at most 128 files and 1 MB of source (`host/crates/sandbox/src/workspace.rs`,

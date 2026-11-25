@@ -90,7 +90,7 @@ in render inside the native window; tests call the real logic (tick, key, pure
 functions), never render, and must not start the screen sampler. Do not run
 build/app: it opens a window.";
 
-pub const PYTHON_RULES: &str = "Runtime: Python 3, standard library only. Tests are unittest files in tests/.
+pub const PYTHON_RULES: &str = "Runtime: Python 3, standard library or the offline mirror's libraries in build/venv (skill offline-packages). Tests are unittest files in tests/.
 Check: python3 -I -B -c \"import compileall,sys; sys.exit(not compileall.compile_dir('.', quiet=1))\"
 Tests: python3 -B -m unittest discover -s tests -v   (run from the project directory)
 Both must succeed with at least one test.";
