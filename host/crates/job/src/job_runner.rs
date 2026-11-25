@@ -45,7 +45,7 @@ use std::sync::{Arc, Mutex};
 /// `heavy_model.MODEL` (`resident_model.CHAT_MODELS[2]`).
 pub const HEAVY_MODEL: &str = "qwen3.6:35b-coding";
 /// `bench/run.py` `REQUIRED_TOOLS`.
-pub const REQUIRED_TOOLS: [(&str, &[&str]); 3] = [("rust", &["rustc", "clang"]), ("python", &["python"]), ("node", &["node"])];
+pub const REQUIRED_TOOLS: [(&str, &[&str]); 4] = [("rust", &["rustc", "clang"]), ("python", &["python"]), ("node", &["node"]), ("shell", &[])];
 /// `resident_model.OLLAMA_URL`'s default.
 pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 

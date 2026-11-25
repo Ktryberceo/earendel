@@ -368,3 +368,25 @@ fn a_follow_up_stays_on_the_file_the_person_opens() {
     assert_eq!(write(2)["ok"], json!(true), "written again, it stays");
     assert!(job.st().tl.delivery_notes.iter().any(|n| n.contains("main.py") && n.contains("index.html")), "{:?}", job.st().tl.delivery_notes);
 }
+
+/// collaudo-unica, 2026-11-25: the shell profiles through the job's workspace on the real sandbox, as
+/// the finish stage runs them: a sound script and its test pass, a wrong expectation fails.
+#[test]
+fn shell_checks_run_through_the_job_workspace() {
+    let root = std::env::temp_dir().join(format!("earendel-shell-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("main.sh"), "#!/bin/bash\nset -eu\nsort -n \"$1\" | tail -1\n").unwrap();
+    std::fs::create_dir_all(root.0.join("tests")).unwrap();
+    std::fs::write(root.0.join("tests/numeri.txt"), "3\n12\n7\n").unwrap();
+    std::fs::write(root.0.join("tests/test_main.sh"), "#!/bin/bash\n[ \"$(bash main.sh tests/numeri.txt)\" = 12 ] || { echo wrong; exit 1; }\necho passed\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open(&root.0, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let checked = crate::bridge::block_on(ws.run(s("shell_check"), s(""), Value::Null, json!(60))).unwrap();
+    assert_eq!(checked["ok"], json!(true), "{checked}");
+    let tested = crate::bridge::block_on(ws.run(s("shell_test"), s(""), Value::Null, json!(60))).unwrap();
+    assert!(tested["ok"] == json!(true) && tested["stdout"].as_str().unwrap().contains("passed"), "{tested}");
+    std::fs::write(root.0.join("tests/test_main.sh"), "#!/bin/bash\n[ \"$(bash main.sh tests/numeri.txt)\" = 7 ] || { echo wrong; exit 1; }\n").unwrap();
+    let tested = crate::bridge::block_on(ws.run(s("shell_test"), s(""), Value::Null, json!(60))).unwrap();
+    assert!(tested["ok"] == json!(false) && tested["stdout"].as_str().unwrap().contains("wrong"), "{tested}");
+}

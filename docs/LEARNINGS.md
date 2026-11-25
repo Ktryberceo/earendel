@@ -3492,3 +3492,26 @@ On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A l
   Ferma (`stoppable: false`). Tests: `host/.../task_loop/tests.rs` `*chat_stop_over_tcp*` (a real
   socket to `handle::connection`, with and without a job, and from another window), `ProjectPanelCheck`
   (Arc's Stop sends, says «Fermo in corso…», is off when idle), `tests/test_arc_stop_button.py`.
+## 2026-11-25 — Homebrew's node keeps npm outside its own prefix
+
+The sandbox looked for `npm-cli.js` only at `<node prefix>/lib/node_modules/npm/bin`, the nvm and
+official-tarball layout. The host resolves `/opt/homebrew/bin/node` to the keg
+`/opt/homebrew/Cellar/node/26.13.1_2/bin/node`, whose `lib` holds only `libnode.dylib`: npm is in the keg's
+`libexec/lib/node_modules/npm` (and linked from `/opt/homebrew/lib/node_modules/npm`). So npm and npx were never
+on run_shell's PATH, and Express, jest and vitest from the mirror could not be installed (collaudo-unica on build
+d3769b0d). The existing `express_installs_offline_and_requires` test passed by skipping: under `cargo test` the
+PATH found nvm's node first. `offline::npm_scripts` now tries `lib/`, the keg's `libexec/lib/` and the folder
+above `Cellar`; `npm_installs_express_offline_with_homebrew_node` forces the Homebrew node and runs
+`npm install --offline express` in the real sandbox. A test that skips when a tool is missing must be checked
+with the tool the app actually finds, not the one the developer's shell finds first.
+
+## 2026-11-25 — The command shown to the person ran with the job's PATH, not the person's
+
+run_shell puts `build/venv/bin` and `build/node_modules/.bin` first on PATH and sets `NODE_PATH`, so a job that
+installed pandas or Pillow into `build/venv` recorded `python3 main.py` as a working run. The delivery repeated
+those words verbatim; in a plain Terminal `python3` is the system's and the person got ModuleNotFoundError
+(collaudo-unica on build d3769b0d). The job's environment is not the person's: a command copied from a sandbox
+run must be rewritten for the environment it will be typed in, and tested there. `person_command` now names
+`build/venv/bin/<program>` and `build/node_modules/.bin/<program>` when the project holds them, prefixes `node`
+with `NODE_PATH=build/node_modules`, and adds one line saying where the libraries are; the test runs the shown
+block with `env -i PATH=/usr/bin:/bin`, and the pandas sandbox test runs the venv's interpreter outside the sandbox.

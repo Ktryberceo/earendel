@@ -1637,6 +1637,11 @@ fn pandas_installs_offline_into_a_venv_and_imports() {
         assert!(ran.ok && ran.stdout.starts_with("42\n") && ran.stdout.contains("build/venv"), "{python}: {ran:?}");
         let command = workspace.run_command(&crate::runs::Argv::Strings(vec!["python3".into(), "main.py".into()]), None, 60.0, "", Some(crate::MAX_ARCHIVE_BYTES as i128), &crate::runs::Input::None).unwrap();
         assert!(command.ok && command.stdout.trim() == "42", "{python}: {command:?}");
+        // collaudo-unica, 2026-11-25: the person runs the delivered command from a plain Terminal
+        // (no venv on PATH): the venv's own interpreter must find pandas outside the sandbox too.
+        let outside = std::process::Command::new(temp.0.join("dati/build/venv/bin/python3")).arg("main.py").current_dir(temp.0.join("dati"))
+            .env_clear().env("PATH", "/usr/bin:/bin").output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&outside.stdout).trim(), "42", "{python}: {outside:?}");
         let missing = workspace.install_offline("tensorflow", "pip", None, 60.0).unwrap();
         assert_eq!(missing["reason"], "not_available_offline", "{missing}");
         if crate::offline::python_tag(&crate::sweep::py_realpath(&python)).as_deref() == Some("cp315") {
@@ -1669,6 +1674,29 @@ fn express_installs_offline_and_requires() {
     let missing = workspace.install_offline("expres", "npm", None, 60.0).unwrap();
     assert_eq!(missing["reason"], "not_available_offline", "{missing}");
     assert!(missing["close"].as_array().unwrap().iter().any(|n| n == "express (npm)"), "{missing}");
+}
+
+/// collaudo-unica, 2026-11-25: the app finds Homebrew's node (`Cellar/node/V/bin/node`), whose npm
+/// lives in the keg's libexec: npm must be on run_shell's PATH and `npm install --offline express`
+/// must work in the real sandbox. Skipped without the mirror or without Homebrew node.
+#[test]
+fn npm_installs_express_offline_with_homebrew_node() {
+    let Some(packages) = crate::toolchains::offline_packages() else {
+        eprintln!("no offline mirror here: skipped");
+        return;
+    };
+    let brew = crate::sweep::py_realpath("/opt/homebrew/bin/node");
+    if !Path::new(&brew).is_file() || !packages.join("npm/cache").is_dir() {
+        eprintln!("no Homebrew node or npm cache here: skipped");
+        return;
+    }
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("brewnode"));
+    workspace.tools.node = Some(brew.clone());
+    assert!(workspace.shell_programs().contains_key("npm"), "npm beside {brew}");
+    workspace.write_file("server.js", "const express = require('express');\nconsole.log(typeof express());\n").unwrap();
+    let ran = workspace.run_shell(Some("npm install --offline --prefix build --no-audit --no-fund express && node server.js"), None, 300.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim_end().ends_with("function"), "{ran:?}");
 }
 
 /// librerie-offline, 2026-11-25: every library the skill offline-packages names, installed together
@@ -1704,4 +1732,42 @@ fn every_listed_library_works_offline() {
     // vitest resolves `import` from the file's folder: its tests run from build/ (ES import does not use NODE_PATH).
     let vitest = workspace.run_shell(Some("printf 'import { test, expect } from \"vitest\";\\ntest(\"a\", () => expect(1).toBe(1));\\n' > build/a.test.mjs && vitest run --root build 2>&1 | tail -5"), None, 300.0, &crate::runs::Input::None).unwrap();
     assert!(vitest.ok && vitest.stdout.contains("1 passed"), "{vitest:?}");
+}
+
+/// collaudo-unica, 2026-11-25: a request for a bash script had no runtime (it became Python) and
+/// `bash` was not even on run_shell's PATH. `shell_check` checks the syntax of every script (`bash -n`,
+/// `zsh -n` for zsh ones, and shellcheck at error severity when installed); `shell_test` runs the
+/// test scripts in tests/, which run the script on test data, in the real sandbox.
+#[test]
+fn shell_scripts_are_checked_and_run_on_test_data() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("conta"));
+    assert!(workspace.shell_programs().contains_key("bash"), "bash on run_shell's PATH");
+    workspace.write_file("conta.sh", "#!/bin/bash\n# Counts the lines of a file that contain a word.\nset -eu\nword=\"$1\"\nfile=\"$2\"\ngrep -c -- \"$word\" \"$file\" || true\n").unwrap();
+    workspace.write_file("tests/dati.txt", "mela\npera\nmela verde\n").unwrap();
+    workspace.write_file("tests/test_conta.sh", "#!/bin/bash\nset -eu\nout=$(bash conta.sh mela tests/dati.txt)\n[ \"$out\" = 2 ] || { echo \"expected 2, got $out\"; exit 1; }\necho ok\n").unwrap();
+    let ran = workspace.run_shell(Some("bash conta.sh pera tests/dati.txt"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim() == "1", "{ran:?}");
+    let checked = workspace.run("shell_check", "", None, 60.0).unwrap();
+    assert!(checked.ok, "{checked:?}");
+    let tested = workspace.run("shell_test", "", None, 60.0).unwrap();
+    assert!(tested.ok && tested.stdout.contains("ok"), "{tested:?}");
+    // A wrong expectation fails the test run; a syntax error fails the check.
+    workspace.write_file("tests/test_conta.sh", "#!/bin/bash\nout=$(bash conta.sh mela tests/dati.txt)\n[ \"$out\" = 3 ] || { echo \"expected 3, got $out\"; exit 1; }\n").unwrap();
+    let tested = workspace.run("shell_test", "", None, 60.0).unwrap();
+    assert!(!tested.ok && tested.stdout.contains("expected 3, got 2"), "{tested:?}");
+    workspace.write_file("rotto.sh", "#!/bin/bash\nif [ -n \"$1\" ]; then\n  echo x\n").unwrap();
+    let checked = workspace.run("shell_check", "", None, 60.0).unwrap();
+    assert!(!checked.ok && checked.stderr.contains("rotto.sh"), "{checked:?}");
+    // A zsh script is checked by zsh.
+    workspace.delete_file("rotto.sh").unwrap();
+    workspace.write_file("z.zsh", "#!/bin/zsh\ntypeset -A m\nm[a]=1\nprint ${(k)m}\n").unwrap();
+    let checked = workspace.run("shell_check", "", None, 60.0).unwrap();
+    assert!(checked.ok, "{checked:?}");
+    // No script: a plain reason, no run.
+    let empty = Temp::new();
+    let mut none = open(&empty.0.join("vuoto"));
+    none.write_file("a.txt", "x\n").unwrap();
+    assert_eq!(none.run("shell_check", "", None, 30.0).unwrap().reason.as_deref(), Some("missing_shell_source"));
+    assert_eq!(none.run("shell_test", "", None, 30.0).unwrap().reason.as_deref(), Some("missing_tests"));
 }

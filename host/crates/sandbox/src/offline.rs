@@ -146,18 +146,28 @@ pub fn shell_path_prefix(root: &str) -> String {
     format!("{root}/{VENV}/bin:{root}/{NODE_PREFIX}/node_modules/.bin:")
 }
 
-/// npm's command-line scripts beside a node binary (`<prefix>/bin/node` ->
-/// `<prefix>/lib/node_modules/npm/bin/npm-cli.js`), as Homebrew and the official tarball lay them out.
+/// npm's command-line scripts beside a node binary, in the first of these that has both:
+/// `<prefix>/lib/node_modules/npm` (nvm, the official tarball, the app's toolchain pack),
+/// `<prefix>/libexec/lib/node_modules/npm` (a Homebrew keg, `Cellar/node/V/bin/node`), and
+/// `<brew prefix>/lib/node_modules/npm` (the folder above `Cellar`). Homebrew's node has no npm under
+/// its own `lib` (collaudo-unica, 2026-11-25): npm was never on run_shell's PATH there.
 pub fn npm_scripts(node: &str) -> Vec<(&'static str, String)> {
-    let Some(prefix) = Path::new(node).parent().and_then(Path::parent) else { return Vec::new() };
-    let bin = prefix.join("lib/node_modules/npm/bin");
-    [("npm", "npm-cli.js"), ("npx", "npx-cli.js")]
+    let real = PathBuf::from(crate::sweep::py_realpath(node));
+    let Some(prefix) = real.parent().and_then(Path::parent) else { return Vec::new() };
+    let mut packages = vec![prefix.join("lib/node_modules/npm"), prefix.join("libexec/lib/node_modules/npm")];
+    if let Some(brew) = prefix.ancestors().find(|a| a.file_name().is_some_and(|n| n == "Cellar")).and_then(Path::parent) {
+        packages.push(brew.join("lib/node_modules/npm"));
+    }
+    let scripts = [("npm", "npm-cli.js"), ("npx", "npx-cli.js")];
+    packages
         .into_iter()
-        .filter_map(|(name, file)| {
-            let path = bin.join(file);
-            path.is_file().then(|| (name, crate::sweep::py_realpath(&path.to_string_lossy())))
+        .find(|package| scripts.iter().all(|(_, file)| package.join("bin").join(file).is_file()))
+        .map(|package| {
+            scripts.iter()
+                .map(|(name, file)| (*name, crate::sweep::py_realpath(&package.join("bin").join(file).to_string_lossy())))
+                .collect()
         })
-        .collect()
+        .unwrap_or_default()
 }
 
 /// Clone the read-only cache into `build/.npm-cache` once per project: an APFS clone (`cp -c`)
@@ -318,6 +328,41 @@ mod tests {
         assert_eq!(normalize_python("typing_extensions"), "typing-extensions");
         assert!(mentions_npm("cd build && npm install --prefix . express"));
         assert!(!mentions_npm("python3 npmish.py"));
+    }
+
+    /// collaudo-unica, 2026-11-25: Homebrew's node keg (`Cellar/node/V/bin/node`) has no
+    /// `lib/node_modules/npm`: npm is in the keg's `libexec/lib/node_modules/npm` and linked from
+    /// `<brew prefix>/lib/node_modules/npm`. npm was never offered in the sandbox.
+    #[test]
+    fn npm_is_found_beside_every_node_layout() {
+        let base = std::env::temp_dir().join(format!("earendel-npm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let npm = |dir: &Path| {
+            std::fs::create_dir_all(dir.join("bin")).unwrap();
+            for f in ["npm-cli.js", "npx-cli.js"] { std::fs::write(dir.join("bin").join(f), "//\n").unwrap(); }
+        };
+        let node = |p: &Path| { std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, "").unwrap(); };
+        // nvm / official tarball: <prefix>/lib/node_modules/npm.
+        node(&base.join("nvm/bin/node"));
+        npm(&base.join("nvm/lib/node_modules/npm"));
+        // Homebrew keg: libexec inside the keg.
+        node(&base.join("brew/Cellar/node/26.13.1_2/bin/node"));
+        npm(&base.join("brew/Cellar/node/26.13.1_2/libexec/lib/node_modules/npm"));
+        // Homebrew with npm only under the brew prefix.
+        node(&base.join("brew2/Cellar/node/26.13.1_2/bin/node"));
+        npm(&base.join("brew2/lib/node_modules/npm"));
+        for (bin, package) in [("nvm/bin/node", "nvm/lib/node_modules/npm"),
+                               ("brew/Cellar/node/26.13.1_2/bin/node", "brew/Cellar/node/26.13.1_2/libexec/lib/node_modules/npm"),
+                               ("brew2/Cellar/node/26.13.1_2/bin/node", "brew2/lib/node_modules/npm")] {
+            let found = npm_scripts(&base.join(bin).to_string_lossy());
+            let names: Vec<&str> = found.iter().map(|(n, _)| *n).collect();
+            assert_eq!(names, vec!["npm", "npx"], "{bin}");
+            let real = crate::sweep::py_realpath(&base.join(package).to_string_lossy());
+            assert_eq!(found[0].1, format!("{real}/bin/npm-cli.js"), "{bin}");
+        }
+        node(&base.join("bare/bin/node"));
+        assert!(npm_scripts(&base.join("bare/bin/node").to_string_lossy()).is_empty());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

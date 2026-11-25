@@ -544,7 +544,9 @@ mod tests {
     #[test]
     fn programs_that_overwrite_or_run_code_are_asked() {
         for script in ["cp a.txt b.txt", "cp -r src dst", "dd if=a of=b", "install -m 755 a b", "rsync -a src/ dst/", "perl -pi -e 's/a/b/' f",
-                       "/usr/bin/perl x.pl", "/opt/x/tool --go"] {
+                       "/usr/bin/perl x.pl", "/opt/x/tool --go",
+                       // bash and zsh are on run_shell's PATH for shell jobs (2026-11-25): still interpreters.
+                       "bash conta.sh a b", "zsh -c 'rm -rf build'", "bash -c ls"] {
             assert!(risky(script), "{script}: {:?}", classify_shell(script));
         }
     }

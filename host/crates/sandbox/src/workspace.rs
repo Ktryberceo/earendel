@@ -66,13 +66,13 @@ pub const MAX_COMMAND_ARGS: usize = 64;
 /// none reaches the network, the person's folders, the clipboard or another app; programs that
 /// exist only to act on the Mac (pbcopy, osascript, open, say) are not on the PATH at all.
 pub const SHELL_TOOLS: &[&str] = &[
-    "awk", "base64", "basename", "bc", "cat", "chmod", "cksum", "cmp", "column", "comm", "cp",
+    "awk", "base64", "basename", "bash", "bc", "cat", "chmod", "cksum", "cmp", "column", "comm", "cp",
     "cut", "date", "diff", "dirname", "du", "echo", "egrep", "env", "expand", "expr", "false",
     "fgrep", "file", "find", "fold", "grep", "gunzip", "gzip", "head", "hexdump", "iconv", "jq",
     "join", "ln", "ls", "mkdir", "mv", "nl", "od", "paste", "patch", "printf", "pwd", "readlink",
     "realpath", "rev", "rm", "rmdir", "sed", "seq", "sleep", "sort", "split", "sqlite3", "stat",
     "tail", "tar", "tee", "test", "time", "touch", "tr", "true", "tsort", "unexpand", "uniq",
-    "unzip", "wc", "xargs", "xxd", "yes", "zcat", "zip",
+    "unzip", "wc", "xargs", "xxd", "yes", "zcat", "zip", "zsh",
 ];
 /// `MAX_SHELL_CHARS = 8192`
 pub const MAX_SHELL_CHARS: usize = 8192;
@@ -879,6 +879,10 @@ impl Workspace {
                     programs.insert(name.to_owned(), script);
                 }
             }
+        }
+        // shellcheck, when Homebrew installed it: shell_check runs it at error severity (collaudo-unica).
+        if let Some(found) = ["/opt/homebrew/bin/shellcheck", "/usr/local/bin/shellcheck"].into_iter().find(|p| executable_file(p)) {
+            programs.insert("shellcheck".to_owned(), py_realpath(found));
         }
         // `sh` is the same shell: zsh started under that name emulates sh (run 1b: `sh -c "$c"` found no sh).
         programs.insert("sh".to_owned(), SHELL_COMMAND[0].to_owned());
