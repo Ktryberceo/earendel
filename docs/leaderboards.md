@@ -268,14 +268,15 @@ Build 20: `dist-lavori-veloci-20`, code commit 7a9e821d, run 2026-11-25 01:53–
 `output/leaderboards/runs/2026-11-25-01-53-38--earendel-pilot-qwen36-q8-mtp/` and
 `output/leaderboards/pilot-20261125-014552*.{log,txt}`.
 
-| Exercise | Build 20, Aider tests (try 1, try 2) | Build 20, Earendel label | Build 20, minutes per try | Build 21 |
+| Exercise | Build 20: Aider tests (try 1, try 2) | Build 20: min per try | Build 21: Aider tests | Build 21: min per try |
 |---|---|---|---|---|
-| javascript/complex-numbers | fail, **pass** | accepted, accepted | 3.3, 2.8 | pending |
-| javascript/phone-number | fail, fail | accepted, accepted | 4.7, 6.9 | pending |
-| python/scale-generator | fail, fail | accepted, accepted | 6.5, 9.2 | pending |
-| python/variable-length-quantity | **pass** | accepted | 6.9 | pending |
-| rust/word-count | **pass** | accepted | 5.8 | pending |
-| **pass_rate_1 / pass_rate_2** | **40 % / 60 %** (2 and 3 of 5) | | 552.6 s per exercise | pending |
+| javascript/complex-numbers | fail, **pass** | 3.3, 2.8 | fail, **pass** | 3.6, 3.0 |
+| javascript/phone-number | fail, fail | 4.7, 6.9 | **pass** | 2.3 |
+| python/scale-generator | fail, fail | 6.5, 9.2 | **pass** | 7.6 |
+| python/variable-length-quantity | **pass** | 6.9 | **pass** | 7.0 |
+| rust/word-count | **pass** | 5.8 | **pass** | 9.5 |
+| **pass_rate_1 / pass_rate_2** | **40 % / 60 %** | 552.6 s per exercise | **80 % / 100 %** | 395.2 s per exercise |
+| Earendel accepted, then Aider failed (exercise level) | 2 | | 0 | |
 
 Build 20 in detail:
 - **The label and the tests disagree.** Earendel accepted every try. Aider's tests failed 5 of
@@ -384,5 +385,60 @@ container, and the failures are real.
 The fourth (scale-generator try 2) is the model's own misreading. This is the behaviour build 21,
 which has no host judge, should show or not on the same exercises.
 
-Build 21: pending. Same 5 exercises, same setup, to run when `collaudo-app` hands back the GPU
-lock (about 04:15).
+### 9.2 Build 21: no host judge, same 5 exercises
+
+Build 21 is `/Volumes/M2 990 PRO/Earendel-builds/dist-lavori-veloci-21`, code commit f6920b7a,
+run 2026-11-25 03:40–04:13 with the same setup as build 20. Evidence:
+- the run folder `output/leaderboards/runs/2026-11-25-03-40-35--earendel-pilot-qwen36-q8-mtp/`;
+- the log and load files `output/leaderboards/pilot-20261125-033954*.{log,txt}`.
+
+**Result.** On Aider's hidden tests, build 21 scores 80 % on try 1 and 100 % with try 2 (5 of 5).
+Build 20 scored 40 % and 60 %. On these five exercises, removing the host judge did not lower
+quality. Both exercises that failed on build 20 passed on the first try. The three that passed on
+build 20 passed again: complex-numbers again needed try 2, the other two passed on try 1.
+
+How the two build 20 failures went on build 21:
+- **scale-generator.**
+  - The brief still invented `ScaleGenerator` and `diatonic`, so that host defect remains.
+  - This time the model kept the stub's `Scale(tonic)` interface, and nothing forced the brief's
+    version on it.
+  - The job ended with `verified: false`, and Aider's tests passed.
+- **phone-number.**
+  - The brief again asked for `node phone-number.js` runs.
+  - With no host acceptance to satisfy, the model added no command-line entry point.
+  - It used the canonical messages ("Incorrect number of digits", "Area code cannot start with
+    zero"), which the spec does not give. That part is the model recalling the usual exercise
+    text, and is luck as much as method.
+
+Time per phase on build 21:
+
+| Try | Rounds | Checks run / passed / failed | Preparing | Generation | Check |
+|---|---|---|---|---|---|
+| complex-numbers 1 | 19 | 3 / 3 / 0 | 39 s | 172 s | 1 s |
+| complex-numbers 2 | 16 | 3 / 2 / 1 | 30 s | 144 s | 0 s |
+| phone-number 1 | 14 | 5 / 3 / 2 | 38 s | 98 s | 0 s |
+| scale-generator 1 | 22 | 2 / 2 / 0 | 43 s | 410 s | 0 s |
+| variable-length-quantity 1 | 16 | 3 / 2 / 1 | 33 s | 384 s | 0 s |
+| word-count 1 | 45 | 15 / 7 / 8 | 17 s | 547 s | 2 s |
+
+No try has a review phase. The host's check phase is about 0 s, against 4–43 s on build 20.
+
+Time per exercise fell from 552.6 s to 395.2 s, but most of that is two retries fewer, not
+faster tries. The like-for-like first tries:
+- complex-numbers, variable-length-quantity and scale-generator took about the same;
+- word-count took longer, 9.5 against 5.8 minutes.
+
+**The load.** The 1-minute load was 12–46 for most of the run. It reached 73–213 from 03:52 to
+03:59, during phone-number and the start of scale-generator, while `lavori-veloci` was building.
+Build 20 had its own loaded stretch (02:30–02:40). The times on the two builds are therefore not
+a clean speed comparison.
+
+**What this does and does not show.**
+- It is one sample of 5 exercises per build, each run once, with sampling at the model's
+  temperature. A 40-point difference is two exercises.
+- The direction agrees with §9.1. The build 20 failures traced to the host's acceptance and its
+  invented brief, and build 21 removed the first.
+- It is not proof that the judge never helps. The fair check is the same comparison on a larger
+  sample.
+- **The brief still invents interfaces.** That defect remains on build 21 and is worth a fix of
+  its own.
