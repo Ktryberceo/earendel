@@ -8,17 +8,11 @@
 use earendel_i18n::trf;
 use crate::catalog::{entry_memory_gb, Entry, Role};
 
-/// The reserve is at least this many GB: the least macOS, Docker and the apps hold (this Mac idle,
-/// Docker on: 6.4-7.0 GB wired; output/classifica-modelli/RAPPORTO.md, «Regola della RAM»).
-pub const RESERVE_FLOOR_GB: f64 = 8.0;
-/// ...and at least this share of the Mac's memory: on 64 GiB 23.7 GB, a 45 GB budget (the founder's
-/// choice of 2026-11-24, `memory_reserve_gb` 23.719; before, 40 % and 16 GB: 41.2, where Heavy
-/// Qwen3.6 35B-A3B Q8_0 + MTP at 256K, 42.1 GB, did not fit even alone).
-pub const RESERVE_SHARE: f64 = 0.345;
-/// GB a model needs beyond its Metal cost (weights, KV and compute of target and MTP head): the
-/// measured gap between the Mac's wired memory and that cost on six loads at 256K, 0.3-1.5 GB
-/// (RAPPORTO.md). Light and the level loaded together only when both fit with it.
-pub const NEED_MARGIN_GB: f64 = 1.5;
+/// The reserve is at least this many GB.
+pub const RESERVE_FLOOR_GB: f64 = 16.0;
+/// ...and at least this share of the Mac's memory: on 64 GiB 27.5 GB, the reserve the 60 % budget
+/// already left (2026-10-31: Docker's VM held 22 GB with an 8 GB setting).
+pub const RESERVE_SHARE: f64 = 0.4;
 
 /// GB kept for everything but the models on a Mac with `ram_gb`.
 pub fn default_reserve_gb(ram_gb: f64) -> f64 {
@@ -56,9 +50,8 @@ pub struct Resident {
 /// 2026-11-23). Two: Light (the classifier) beside the level that works, each in Q4 on 64 GB. One:
 /// only the level that works, with the whole budget, so a lighter compression fits at 256K (Inkling
 /// 2 Mini Q8_0, 38.82 GB, passed 7 of 8 one-shot Arc Bench tasks where IQ4_NL passed 4); the classifier
-/// is that model, without thinking, after the fixed rules. Auto (the default since 2026-11-25): one
-/// when Light does not fit beside the largest level, each with [`NEED_MARGIN_GB`], two otherwise
-/// (64 GB with a Q8 level: one; 128 GB: two).
+/// is that model, without thinking, after the fixed rules. Auto: one when Light does not fit beside
+/// the largest level, two otherwise (64 GB with a Q8 level: one; 128 GB: two).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryMode {
     Two,
@@ -91,7 +84,7 @@ impl MemoryMode {
             MemoryMode::Two => false,
             MemoryMode::One => true,
             MemoryMode::Auto => {
-                let gb = |r: Role| entries.iter().find(|e| e.role == r && !e.embedding).map(|e| entry_memory_gb(e, 1) + NEED_MARGIN_GB).unwrap_or(0.0);
+                let gb = |r: Role| entries.iter().find(|e| e.role == r && !e.embedding).map(|e| entry_memory_gb(e, 1)).unwrap_or(0.0);
                 gb(Role::Light) + gb(Role::Medium).max(gb(Role::Heavy)) > budget_gb + 1e-9
             }
         }
@@ -111,18 +104,13 @@ impl Plan {
         Plan::with_mode(budget_gb, entries, false)
     }
 
-    /// [`Plan::new`]; with `one_model` Light is left out ([`MemoryMode`]). With two, Medium stays too
-    /// when it fits after the documents model (a Mac with more memory: the levels that fit stay loaded
-    /// together, 2026-11-25).
+    /// [`Plan::new`]; with `one_model` Light is left out ([`MemoryMode`]).
     pub fn with_mode(budget_gb: f64, entries: &[Entry], one_model: bool) -> Plan {
         let mut plan = Plan { budget_gb, resident: Vec::new() };
-        let roles: &[Role] = if one_model { &[Role::Heavy, Role::Embedding] } else { &[Role::Light, Role::Heavy, Role::Embedding, Role::Medium] };
+        let roles: &[Role] = if one_model { &[Role::Heavy, Role::Embedding] } else { &[Role::Light, Role::Heavy, Role::Embedding] };
         for &role in roles {
             let Some(e) = entries.iter().find(|e| e.role == role) else { continue };
             let room = budget_gb - plan.resident_gb();
-            // Medium joins only with room for its margin beside the others: never into swap.
-            let on_gpu = plan.resident.iter().filter(|r| r.role != Role::Embedding).count() as f64;
-            let room = if role == Role::Medium { room - NEED_MARGIN_GB * (on_gpu + 1.0) } else { room };
             let cap = if role == Role::Heavy { e.slots.max(1) } else { 1 };
             if let Some(slots) = (1..=cap).rev().find(|n| entry_memory_gb(e, *n) <= room + 1e-9) {
                 plan.resident.push(Resident { id: e.router_id(), role, slots, gb: entry_memory_gb(e, slots) });

@@ -83,9 +83,8 @@ pub struct Settings {
     pub ollama_models: Option<Value>,
     /// «Usa per»: a GGUF file in place of a level's model (role_files.rs).
     pub roles: Vec<(crate::catalog::Role, crate::role_files::RoleFile)>,
-    /// `memory_mode`: «auto» (the default since 2026-11-25: by the Mac's memory, plan.rs,
-    /// [`crate::plan::MemoryMode`]), «two» (Light beside the level that works) or «one» (only that
-    /// level, with the whole budget).
+    /// `memory_mode`: «two» (Light beside the level that works, the default), «one» (only that level,
+    /// with the whole budget) or «auto» (plan.rs, [`crate::plan::MemoryMode`]).
     pub memory_mode: crate::plan::MemoryMode,
 }
 
@@ -110,7 +109,7 @@ impl Default for Settings {
             models_dir: None,
             ollama_models: None,
             roles: Vec::new(),
-            memory_mode: crate::plan::MemoryMode::Auto,
+            memory_mode: crate::plan::MemoryMode::Two,
         }
     }
 }
@@ -142,7 +141,7 @@ impl Settings {
             models_dir: value["models_dir"].as_str().filter(|p| !p.is_empty()).map(PathBuf::from),
             ollama_models: Some(value["ollama_models"].clone()).filter(|v| v.is_string() || v.is_boolean()),
             roles: crate::role_files::read(&value),
-            memory_mode: value["memory_mode"].as_str().and_then(crate::plan::MemoryMode::parse).unwrap_or(crate::plan::MemoryMode::Auto),
+            memory_mode: value["memory_mode"].as_str().and_then(crate::plan::MemoryMode::parse).unwrap_or(crate::plan::MemoryMode::Two),
         }
     }
 

@@ -23,32 +23,23 @@ fn near(a: f64, b: f64) -> bool {
     (a - b).abs() < 0.01
 }
 
-/// A 64 GiB Mac with the reserve these tests were written for (40 %, 27.49 GB: a 41.23 GB budget);
-/// the default is 34.5 % since 2026-11-25 ([`the_budget_is_the_mac_less_a_reserve_that_is_a_setting`]).
-fn mac64() -> f64 {
-    budget_gb(gib(64), Some(27.49))
-}
-
 #[test]
 fn the_budget_is_the_mac_less_a_reserve_that_is_a_setting() {
-    // output/classifica-modelli/RAPPORTO.md, «Regola della RAM»: 34.5 % of the Mac, at least 8 GB.
-    assert!(near(default_reserve_gb(68.72), 23.71));
-    assert!(near(default_reserve_gb(17.18), 8.0));
-    assert!(near(budget_gb(gib(64), None), 45.01));
-    assert!(near(budget_gb(gib(32), None), 22.51));
-    assert!(near(budget_gb(gib(16), None), 9.18));
-    assert!(near(budget_gb(gib(128), None), 90.03));
+    assert!(near(default_reserve_gb(68.72), 27.49));
+    assert!(near(default_reserve_gb(34.36), 16.0));
+    assert!(near(budget_gb(gib(64), None), 41.23));
+    assert!(near(budget_gb(gib(32), None), 18.36));
     assert!(near(budget_gb(gib(64), Some(20.0)), 48.72));
     // Unreadable memory or a reserve larger than the Mac leaves nothing, never a negative budget.
     assert_eq!(budget_gb(0, None), 0.0);
     assert_eq!(budget_gb(gib(32), Some(99.0)), 0.0);
     // A nonsense setting falls back to the default.
-    assert!(near(budget_gb(gib(64), Some(-3.0)), 45.01));
+    assert!(near(budget_gb(gib(64), Some(-3.0)), 41.23));
 }
 
 #[test]
 fn on_64_gb_light_and_heavy_with_two_slots_are_resident_and_the_documents_model_is_not() {
-    let plan = Plan::new(mac64(), &pinned(3).entries);
+    let plan = Plan::new(budget_gb(gib(64), None), &pinned(3).entries);
     let resident: Vec<(Role, u32)> = plan.resident.iter().map(|r| (r.role, r.slots)).collect();
     assert_eq!(resident, vec![(Role::Light, 1), (Role::Heavy, 2)]);
     assert!(near(plan.resident_gb(), 40.05));
@@ -59,7 +50,7 @@ fn on_64_gb_light_and_heavy_with_two_slots_are_resident_and_the_documents_model_
 
 #[test]
 fn on_32_gb_light_and_documents_are_resident_and_heavy_is_not() {
-    let plan = Plan::new(budget_gb(gib(32), Some(16.0)), &pinned(3).entries);
+    let plan = Plan::new(budget_gb(gib(32), None), &pinned(3).entries);
     let resident: Vec<(Role, u32)> = plan.resident.iter().map(|r| (r.role, r.slots)).collect();
     // Heavy (25.35) does not fit the 18.36 GB budget even alone; documents (3.77) fit beside Light.
     assert_eq!(resident, vec![(Role::Light, 1), (Role::Embedding, 1)]);
@@ -68,14 +59,12 @@ fn on_32_gb_light_and_documents_are_resident_and_heavy_is_not() {
 
 #[test]
 fn on_128_gb_or_with_a_smaller_reserve_heavy_takes_three_slots_and_documents_stay_too() {
-    let plan = Plan::new(budget_gb(gib(64), Some(20.0)), &pinned(3).entries);
-    let resident: Vec<(Role, u32)> = plan.resident.iter().map(|r| (r.role, r.slots)).collect();
-    assert_eq!(resident, vec![(Role::Light, 1), (Role::Heavy, 3), (Role::Embedding, 1)]);
-    assert!(near(plan.resident_gb(), 47.43));
-    // 128 GB: Medium stays too, with its margin and the others' (the levels that fit stay together).
-    let plan = Plan::new(budget_gb(gib(128), None), &pinned(3).entries);
-    let resident: Vec<(Role, u32)> = plan.resident.iter().map(|r| (r.role, r.slots)).collect();
-    assert_eq!(resident, vec![(Role::Light, 1), (Role::Heavy, 3), (Role::Embedding, 1), (Role::Medium, 1)]);
+    for budget in [budget_gb(gib(128), None), budget_gb(gib(64), Some(20.0))] {
+        let plan = Plan::new(budget, &pinned(3).entries);
+        let resident: Vec<(Role, u32)> = plan.resident.iter().map(|r| (r.role, r.slots)).collect();
+        assert_eq!(resident, vec![(Role::Light, 1), (Role::Heavy, 3), (Role::Embedding, 1)], "{budget}");
+        assert!(near(plan.resident_gb(), 47.43));
+    }
 }
 
 #[test]
@@ -86,7 +75,7 @@ fn heavy_never_takes_more_slots_than_its_cap() {
 
 #[test]
 fn medium_fits_beside_light_alone_but_not_beside_the_residents() {
-    let plan = Plan::new(mac64(), &pinned(3).entries);
+    let plan = Plan::new(budget_gb(gib(64), None), &pinned(3).entries);
     // Light + Heavy at two slots loaded: 1.18 GB left of 41.23.
     assert!(near(plan.free_gb(40.05, 0.0), 1.18));
     assert!(!plan.fits(26.56, 40.05, 0.0));
@@ -98,7 +87,7 @@ fn medium_fits_beside_light_alone_but_not_beside_the_residents() {
 
 #[test]
 fn the_note_says_in_italian_what_did_not_fit_and_who_answers() {
-    let plan = Plan::new(mac64(), &pinned(3).entries);
+    let plan = Plan::new(budget_gb(gib(64), None), &pinned(3).entries);
     let note = plan.stand_in_note(Role::Medium, 26.56, 1.18, Role::Heavy);
     assert_eq!(
         note,
