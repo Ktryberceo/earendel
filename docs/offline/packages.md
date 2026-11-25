@@ -57,7 +57,7 @@ is on screen.
 | Project | Cold debug build | Result |
 |---|---|---|
 | bevy (default features) | 348 s, target 7.4 GB | window 1280x720 on screen, 159 frames in 8 s |
-| bevy, `default-features = false, features = ["2d"]` | 135 s, target 5.0 GB; 3 s after editing main.rs | window 1280x720 on screen, 449 frames in 8 s |
+| bevy, `default-features = false, features = ["2d"]` | 72–135 s (two runs), target 5.0 GB; 3 s after editing main.rs | window 1280x720 on screen, 449 frames in 8 s |
 | bevy, same deps, target cloned from a built one (`cp -cR`, 2 s) | 10 s | builds |
 | bevy, shared `CARGO_TARGET_DIR` | 19 s | builds |
 | eframe 0.37 | 103 s, 1.3 GB | window on screen |
