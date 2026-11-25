@@ -912,7 +912,7 @@
 // around it: a rail of providers that fills its search (Fuse searches id, tags and name; the host tags
 // each cloud model with its provider, provider_icons.rs), ⌘1…⌘9 beside the first nine models while the
 // menu is open (they type the model's id and press Enter, the menu's own path), and a last line with the
-// cloud's spend today. The icons are the models' own images (generic monograms, the cloud mark on the
+// cloud's spend today. The icons are the models' own images (official logos or monograms, the cloud mark on the
 // ones whose messages leave the Mac); Open WebUI draws them round, the rail and the rows keep them square.
 (function () {
   if (typeof window === "undefined" || typeof window.addEventListener !== "function" || typeof document === "undefined" ||
