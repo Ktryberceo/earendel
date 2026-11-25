@@ -203,6 +203,19 @@ struct World {
     _facade: Facade,
 }
 
+/// The Q4_K_M levels these tests were written with (Light 11.09, Medium 26.56, Heavy 25.35 + 3.61 a
+/// slot): their numbers test the memory policy, not the catalog's Q8_0 models of 2026-11-25.
+fn q4_figures(c: &mut Catalog) {
+    for e in &mut c.entries {
+        e.memory_gb = match e.role {
+            Role::Light => Some((11.09, 0.0)),
+            Role::Medium => Some((26.56, 0.0)),
+            Role::Heavy => Some((25.35, 3.61)),
+            _ => e.memory_gb,
+        };
+    }
+}
+
 fn world(loaded: Vec<&'static str>) -> World {
     world_with(loaded, |_| {})
 }
@@ -221,6 +234,8 @@ fn world_with(loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig)) 
         Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32)),
     ]);
     let (router, seen, slot_dir) = fake_router(loaded);
+    let mut catalog = catalog;
+    q4_figures(&mut catalog);
     let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
     cfg.listen_port = 0;
     cfg.reaper_interval = Duration::from_millis(100);
@@ -1929,6 +1944,7 @@ fn world_plan_with(available: Arc<Mutex<f64>>, tweak: impl FnOnce(&mut FacadeCon
         Entry::new("qwen3.8:27b", Role::Medium, "qwen3.8", "27b-q4_K_M", &medium.manifest),
     ]);
     catalog.entries[0].slots = 2;
+    q4_figures(&mut catalog);
     let (router, seen, _) = fake_router(vec![]);
     let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
     cfg.listen_port = 0;

@@ -99,11 +99,22 @@ pub const OFFERS: &[Offer] = &[
             license: "apache-2.0", params: "26,4 miliardi, 3,4 attivi", context: 262_144, recommended: false, arc: None, measured_gb: Some(38.82), ubatch: Some(128) },
 ];
 
+/// Bytes of Arc's own files for a level (catalog.rs, 2026-11-25): Qwen3.5 4B Q8_0 and its MTP head,
+/// Gemma 4 26B-A4B Q8_0 and its head, Qwen3.6 35B-A3B Q8_0 with MTP and its projector.
+pub fn arc_file_bytes(role: Role) -> Option<u64> {
+    match role {
+        Role::Light => Some(4_482_403_264 + 814_560_704),
+        Role::Medium => Some(26_859_860_992 + 461_766_784),
+        Role::Heavy => Some(37_802_973_248 + 902_821_728),
+        _ => None,
+    }
+}
+
 /// GB beside the file a level's model takes at the full context: the engine's measure of Arc's own
-/// model for that level ([`memory_gb`]) less its file on this Mac (`own_bytes`, from the store).
-/// Without the file, the smallest offer of the level stands in: a larger margin, never a smaller.
+/// model for that level ([`memory_gb`]) less its file on this Mac (`own_bytes`, from the store), or
+/// the catalog's file when it is not on disk.
 pub fn overhead_gb(role: Role, own_bytes: Option<u64>) -> f64 {
-    let file = own_bytes.unwrap_or_else(|| OFFERS.iter().filter(|o| o.role == role).map(|o| o.size_bytes).min().unwrap_or(0));
+    let file = own_bytes.or_else(|| arc_file_bytes(role)).unwrap_or_else(|| OFFERS.iter().filter(|o| o.role == role).map(|o| o.size_bytes).min().unwrap_or(0));
     (memory_gb(role, 1) - file as f64 / 1e9).max(0.0)
 }
 
@@ -197,7 +208,7 @@ mod tests {
     #[test]
     fn badges_follow_this_macs_budget() {
         let heavy = OFFERS.iter().find(|o| o.name == "Qwen3.6 35B-A3B").unwrap();
-        // 64 GiB: 41,2 GB for the models; Heavy beside Light fits.
+        // 64 GiB: 45,0 GB for the models; this Q4 Heavy beside Light fits.
         let big = heavy.row(Some(crate::catalog::models_budget_gb(64 * 1024 * 1024 * 1024)), None);
         assert_eq!(big["fits"], json!(true));
         assert_eq!(big["badges"], json!(["Ci sta sul tuo Mac", "Contesto 256K pieno", "Vede le immagini", "Consigliato"]));
@@ -209,15 +220,16 @@ mod tests {
         assert_eq!(light.row(Some(small), None)["badges"][1], "Contesto fino a 40K");
         assert_eq!(light.row(None, None)["fits"], Value::Null, "no budget known: no fit badge");
         assert!(catalog(Some(small), &|_| None)["offers"].as_array().unwrap().len() == OFFERS.len());
-        // Arc's own file on disk sets the margin: Medium's 26,56 GB measured less its 19 GB file.
-        assert!((overhead_gb(Role::Medium, Some(18_973_870_528)) - 7.59).abs() < 0.01);
-        assert!(overhead_gb(Role::Light, None) >= overhead_gb(Role::Light, Some(5_198_911_904)), "without the file, never a smaller margin");
+        // Arc's own file sets the margin: Medium's 32,67 GB measured less its 27,3 GB of files (Gemma 4
+        // 26B-A4B Q8_0 and its head), on disk or not.
+        assert!((overhead_gb(Role::Medium, None) - 5.35).abs() < 0.01, "{}", overhead_gb(Role::Medium, None));
+        assert_eq!(overhead_gb(Role::Medium, None), overhead_gb(Role::Medium, arc_file_bytes(Role::Medium)));
         // Inkling 2 Mini: llama-server's own measure, not the estimate; its context is what fits here.
         let inkling = OFFERS.iter().find(|o| o.name == "Inkling 2 Mini").unwrap();
         assert_eq!(inkling.need_gb(None), 38.82);
         let row = inkling.row(Some(crate::catalog::models_budget_gb(64 * 1024 * 1024 * 1024)), None);
         assert_eq!(row["badges"], json!(["Troppo grande per questo Mac", "Contesto 256K pieno", "Vede le immagini"]),
-                   "Q8 at 256K: 38.82 GB, beside Light Heavy's room on 64 GiB is 30.1");
+                   "Q8 at 256K: 38.82 GB, beside Light Heavy's room on 64 GiB is 33.6");
         assert_eq!(row["ubatch"], json!(128));
         assert_eq!(inkling.row(Some(small), None)["fits"], json!(false), "32 GiB: too big");
     }
