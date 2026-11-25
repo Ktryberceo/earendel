@@ -14,7 +14,10 @@
 - Impostazioni › Arc keeps the previous defaults as choices: Qwen3.5 9B (Light), Qwen3.8 27B (Medium), Qwen3.6
   35B-A3B Q4_K_M (Heavy), with Flint 40B and Inkling 2 Mini Q8_0 for Heavy; the new defaults are listed as
   Arc's own models. The coding Q4_K_M build was only on the Ollama registry and is not offered.
-- Light and Medium have no image projector of their own: images are read by the vision model.
+- Light and Medium have no image projector of their own: the chat's photo filter now passes a photo sent to
+  them to the vision model (qwen3-vl:8b) and only Heavy sees it directly. The chat budgets Light's prompt at
+  its 32K (27,648 tokens). A 256K Light offer's memory badge counts Light's 256K margin, and a level's card
+  reads «Q8_0» from a Hugging Face file name.
 
 - Offline packages for developer jobs: `scripts/offline-packages.sh` fills `offline-packages/` in the app data. It holds a crate mirror (bevy, macroquad, minifb, pixels/winit, egui/eframe, serde, clap, tokio, reqwest, rand, regex, chrono, rayon, image, csv and their dependencies, 828 crates), Python wheels for 3.12 and 3.15 (pygame, numpy, pandas, matplotlib, pillow, flask, requests, pytest) and an npm cache (express, jest, vitest). Everything is pinned with checksums and the licences are checked. The new skill `offline-packages` tells Arc which lines to write. Jobs can use these libraries once the sandbox opens them.
 
