@@ -35,7 +35,11 @@ docker run -d --name aider-bench -e AIDER_DOCKER=1 -v "$RUNS:$RUNS" aider-benchm
 # 3. Lock, settings, app.
 mkdir "$LOCK" || { echo "REFUSED: GPU lock held: $(cat "$LOCK"/owner 2>/dev/null)"; docker rm -f aider-bench >/dev/null; exit 2; }
 echo "classifiche-pubbliche, Aider polyglot pilot, started $(date), pid $$" > "$LOCK/owner"
+# The Mac's load beside the times: other sessions may compile (nice 15) during the run.
+(while true; do echo "$(date +%H:%M:%S) $(sysctl -n vm.loadavg) $(pgrep -fl 'cargo|rustc' | grep -c .)"; sleep 60; done) > "$L/pilot-$STAMP-load.txt" 2>&1 &
+LOADPID=$!
 cleanup() {
+  kill "$LOADPID" 2>/dev/null
   osascript -e 'tell application id "com.formray.earendel" to quit' 2>/dev/null
   for i in $(seq 1 60); do pgrep -f 'Earendel.app/Contents/(MacOS|Resources/earendel-)|llama-server( |$)' >/dev/null || break; sleep 2; done
   cp -p "$L/model-engine.json.before-$STAMP" "$SUP/model-engine.json" && cmp -s "$L/model-engine.json.before-$STAMP" "$SUP/model-engine.json" && echo "model-engine.json restored"
