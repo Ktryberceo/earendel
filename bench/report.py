@@ -17,6 +17,9 @@ False accept: a delivery labelled "Progetto verificato" (`labelled_verified`, wr
 from developer_checker.labelled_verified) that the hidden verifier rejected. false_accept_rate =
 false accepts / runs labelled verified, per model and overall, over the same runs as the pass rate;
 null when no run was labelled. Lines older than the field are unknown and never part of the rate.
+Since 2026-11-25 (founder decision: the host does not judge, it shows facts) the app labels nothing
+verified: `labelled_verified` is always false in new lines, so the false-accept rate describes only
+the runs recorded before that date. The pass rate, from the hidden verifiers, is unchanged.
 """
 import argparse
 import json
