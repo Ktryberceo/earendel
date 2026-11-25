@@ -154,10 +154,11 @@ class OpenWebUIPatch(unittest.TestCase):
             target.write_text('# head\n' + ''.join(o for n, o, _ in pw.PATCHES if n == name) + '# tail\n', encoding='utf-8')
         chunk = site / pw.FRONTEND / 'chunks' / 'Ab12Cd.js'
         chunk.parent.mkdir(parents=True, exist_ok=True)
-        chunk.write_text('const a=1;' + pw.STOP_OLD + 'await Ip(localStorage.token,g())}', encoding='utf-8')
+        chunk.write_text('const a=1;' + pw.STOP_OLD + 'await Ip(localStorage.token,g())}' + pw.QUEUE_OLD + 'x){}', encoding='utf-8')
         (site / pw.FRONTEND / 'chunks' / 'Other.js').write_text('const b=2;', encoding='utf-8')
         self.assertEqual(pw.apply(site), [])
         self.assertIn('if(q||Q||g()){if(g())', chunk.read_text(encoding='utf-8'))
+        self.assertIn('startsWith("earendel-project-")', chunk.read_text(encoding='utf-8'))
         self.assertIn('except HTTPException:', (site / pw.AUDIO).read_text(encoding='utf-8'))
         target = site / pw.MIDDLEWARE
         text = target.read_text(encoding='utf-8')
@@ -189,7 +190,27 @@ class OpenWebUIPatch(unittest.TestCase):
         if not (site / pw.FRONTEND).is_dir():
             self.skipTest('the pinned bundle is not on this Mac')
         self.assertEqual(pw.frontend_problems(site), [])
-        self.assertEqual(len(pw.FRONTEND_TEXTS), 1)
+        self.assertEqual(len(pw.FRONTEND_TEXTS), 1, 'both conditions are in Chat.svelte\'s chunk')
+        text = next(iter(pw.FRONTEND_TEXTS.values()))
+        self.assertIn(pw.STOP_NEW, text)
+        self.assertIn(pw.QUEUE_NEW, text)
+        # The page keeps the job's task ids in the same variable the patch reads.
+        self.assertIn('C.length>0&&c(Wr,[...r(Wr)??[],...C])', text)
+
+    def test_a_message_in_a_running_job_s_chat_is_sent_and_any_other_answer_still_queues(self):
+        """final2: a correction in a running job's chat waited in Open WebUI's queue until the job
+        ended. The condition, run as JavaScript."""
+        import shutil, subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node not installed')
+        prefix = 'const Pe=r(je).currentId?r(je).messages[r(je).currentId]:null;'
+        cond = lambda text: text[len(prefix) + 3:text.rindex(')if(')]
+        script = ('const r=x=>x;let out=[];for(const [done,tasks] of [[false,["earendel-project-ab12"]],[false,["t-1"]],[false,null],[true,["earendel-project-ab12"]]]){'
+                  'const Pe={role:"assistant",done};const Wr=tasks;out.push((COND)?"q":"s")}console.log(out.join(""))')
+        run = lambda text: subprocess.run([node, '-e', script.replace('COND', cond(text))], capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(run(pw.QUEUE_OLD), 'qqqs', 'before: queued while the job ran')
+        self.assertEqual(run(pw.QUEUE_NEW), 'sqqs', 'the job\'s chat sends; an ordinary answer in progress queues')
 
 
 if __name__ == '__main__':

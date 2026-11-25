@@ -113,6 +113,8 @@ pub const REWORK_MIN_WINDOW_S: f64 = 60.0;
 pub struct ToolState {
     /// Questions asked with ask_person in this job.
     pub questions_asked: usize,
+    /// What the person wrote in the job's chat while it runs, not yet given to the model.
+    pub corrections: Vec<String>,
     /// connector_write calls this job made (never reset: `connector_calls` keeps only the last 50).
     pub connector_writes: usize,
     /// Background commands not yet reported as ended, and the last id given.
@@ -3635,6 +3637,24 @@ impl Job {
         ])
     }
 
+    /// The person wrote in the job's chat while it runs (final2, 2026-11-25: the correction waited
+    /// until the job ended). It reaches the model at its next turn ([`Self::take_corrections`]).
+    pub fn add_correction(&self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        self.tl(|t| t.corrections.push(text.to_string()));
+        self.history_push(dict(vec![("phase", s("person_message")), ("chars", json!(text.chars().count()))]));
+    }
+
+    /// The person's messages not yet seen by the model, as their own words in its context.
+    fn take_corrections(&self) {
+        for text in self.tl(|t| std::mem::take(&mut t.corrections)) {
+            self.host_note(&format!("The person wrote in the chat while you work: «{text}». These are the person's own words: follow them from now on; where they differ from the request, they win."));
+        }
+    }
+
     /// A host note rides on the latest tool result, not yet sent to the model. As a user message
     /// it made Qwen's renderer drop every earlier reasoning block and re-read the whole prompt
     /// (M1.15); a user message is used only when the last exchange has no tool result.
@@ -4094,6 +4114,7 @@ impl Job {
             self.remaining(h)?;
             self.progress_event(h, Some("generation"), true, vec![("round", json!(turn))]);
             self.phase(h, if turn == 1 { "Progetto: genero le modifiche." } else { "Progetto: correggo e verifico." }).await?;
+            self.take_corrections();
             let mut view = self.view()?;
             self.live(h, "turn", &turn.to_string());
             let left = max_turns - turn + 1;

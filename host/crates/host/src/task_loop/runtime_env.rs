@@ -1552,6 +1552,12 @@ impl DeveloperRuntime for NativeRuntime {
         Some(self.env.get()?.job_of(turn)?.job.board())
     }
 
+    fn correct(&self, turn: &TurnRef, text: &str) -> bool {
+        let Some(job) = self.env.get().and_then(|env| env.job_of(turn)) else { return false };
+        job.job.add_correction(text);
+        true
+    }
+
     fn job_view(&self, turn: &TurnRef) -> Option<Value> {
         let env = self.env.get()?;
         let job = env.job_of(turn)?;

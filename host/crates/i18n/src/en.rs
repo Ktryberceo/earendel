@@ -99,6 +99,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Chat non disponibile.", "Chat not available."),
     ("Preparo il comando.", "Preparing the command."),
     // host/task_loop
+    ("Ricevuto: lo passo al lavoro in corso, che ne tiene conto dal prossimo passo.",
+     "Received: I pass it to the running job, which takes it into account from its next step."),
     ("Il progetto sta lavorando. Arrestalo o attendi prima di una nuova richiesta.",
      "The project is working. Stop it or wait before a new request."),
     ("Risultato precedente non verificato. Invia una nuova richiesta esplicita.",

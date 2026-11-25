@@ -486,6 +486,54 @@ fn write_check_finish_reaches_review_and_export() {
 
 
 
+/// The model's calls, with the person's message arriving while the first turn is generating.
+struct CorrectedDuringTurn<'a> {
+    inner: &'a Script,
+    job: &'a Job,
+    text: &'static str,
+}
+
+impl Callable for CorrectedDuringTurn<'_> {
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        if self.inner.seen.lock().unwrap().is_empty() {
+            self.job.add_correction(self.text);
+        }
+        self.inner.call(args, kwargs, scope)
+    }
+    fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+        self.inner.call_sync(args, kwargs)
+    }
+}
+
+/// final2 (2026-11-25): a correction typed in the job's chat while it ran waited until the job ended.
+/// The person's message now enters the model's context at the next turn, as the person's words.
+#[test]
+fn a_message_sent_while_the_job_runs_reaches_the_model_at_the_next_turn() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+    ]);
+    let job = tool_job(contract("rust"));
+    let text = "Le lancette devono essere rosse.";
+    let chat = CorrectedDuringTurn { inner: &script, job: &job, text };
+    let reviewer = Script::new(vec![verdict(true, "ok")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = script.seen.lock().unwrap();
+    assert!(seen.len() >= 2, "two turns: {}", seen.len());
+    assert!(!seen[0].to_string().contains(text), "not before it was sent");
+    assert!(seen[1].to_string().contains(text), "the next turn carries it: {}", seen[1]);
+    assert_eq!(seen[1].to_string().matches(text).count(), 1, "once");
+    assert!(job.history().iter().any(|r| r["phase"] == json!("person_message")), "the history records it");
+}
+
 /// Live job 2026-11-03 (47 min): six actor turns reasoned past the thinking budget, ≈ 140 s each, and the
 /// history showed none of that time. The lost turn now carries how long it ran.
 #[test]

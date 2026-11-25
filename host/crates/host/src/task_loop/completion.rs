@@ -731,6 +731,54 @@ pub async fn persist_skill_rejection(host: &Arc<Host>, body: &Value, headers: &H
     }
 }
 
+/// What the chat answers when the person's message went to the job running in it.
+pub const CORRECTION_SENT: &str = "Ricevuto: lo passo al lavoro in corso, che ne tiene conto dal prossimo passo.";
+
+/// How long a message waits for the job of its chat to exist (the request is still being admitted).
+const JOB_START_WAIT_S: f64 = 20.0;
+
+/// The job running in `chat_id`, other than the request `message_id` itself (a retry of the job's
+/// own message is that job, not a message to it).
+pub fn job_turn_of_chat(host: &Host, chat_id: &str, message_id: &str) -> Option<super::state::TurnRef> {
+    if chat_id.is_empty() {
+        return None;
+    }
+    host.active_values().into_iter().find(|t| {
+        turn_busy(Some(t)) && t.truthy("developer_contract") && t.get("chat_id") == json!(chat_id) && t.get("message_id") != json!(message_id)
+    })
+}
+
+/// final2 (2026-11-25): a correction in the job's chat waited until the job ended. A message in the
+/// chat of a running job goes to that job's next model turn, and the chat says so. Not handled (false):
+/// no job in this chat, a stopped one, no text, or the job never took it.
+async fn to_the_running_job(host: &Arc<Host>, writer: &Writer, headers: &Headers, raw: &[u8], trace: &TraceRef) -> Res<bool> {
+    let (message_id, chat_id, body) = ids_of(raw);
+    if message_id.is_empty() {
+        return Ok(false);
+    }
+    let Some(job) = job_turn_of_chat(host, &chat_id, &message_id) else { return Ok(false) };
+    if job.truthy("cancelled") {
+        return Ok(false);
+    }
+    let text = body.as_ref().map(super::learn_source::user_text).unwrap_or_default();
+    if text.trim().is_empty() {
+        return Ok(false);
+    }
+    let until = monotonic() + JOB_START_WAIT_S;
+    while !host.services.runtime.correct(&job, &text) {
+        if monotonic() >= until || job.truthy("cancelled") || !turn_busy(Some(&job)) {
+            return Ok(false);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    eprintln!("[earendel-host] message {message_id} went to the job running in chat {chat_id}");
+    declare_message(host, &chat_id, &message_id, headers, tr(CORRECTION_SENT), Declare::default()).await?;
+    trace.finish("succeeded");
+    let answer = String::from_utf8(dumps(&json!({"status": true, "chat_id": chat_id, "task_ids": []}))).unwrap_or_default();
+    writer.write(&reply_json(200, &answer)).await?;
+    Ok(true)
+}
+
 /// Whether a job refuses this chat's message: only in the job's own chat, never in another one.
 pub fn blocked_by_job(chat_id: &str, job_chats: &[String]) -> bool {
     !chat_id.is_empty() && job_chats.iter().any(|c| c == chat_id)
@@ -764,6 +812,9 @@ fn dget(v: &Value, key: &str) -> Res<Value> {
 pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, headers: &Headers, raw: Vec<u8>, trace: &TraceRef) -> Res<()> {
     if super::learn_source::handle(host, writer, headers, &raw, trace).await? {
         return Ok(()); // /learn, /guide, /approva, /dimentica: the host answers (skill_sources)
+    }
+    if to_the_running_job(host, writer, headers, &raw, trace).await? {
+        return Ok(()); // the person's message went to the job running in this chat
     }
     let raw = route_entry(host, &raw, headers, Some(trace)).await?;
     let (message_id, chat_id, initial) = ids_of(&raw);
