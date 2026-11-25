@@ -1037,7 +1037,8 @@ impl Job {
                 .map(|x| if py::is_dict(&x) { get(&x, "path").clone() } else { x })
                 .collect();
             let has = |p: &str| paths.iter().any(|x| x.as_str() == Some(p));
-            if has("main.rs") || !has("Cargo.toml") {
+            // A Cargo.toml decides: cargo builds it (with a root main.rs as its binary).
+            if !has("Cargo.toml") {
                 checks.push(json!({"profile": "rust_build", "path": "main.rs"}));
                 checks.push(json!({"profile": "rust_test", "path": "main.rs"}));
             } else {

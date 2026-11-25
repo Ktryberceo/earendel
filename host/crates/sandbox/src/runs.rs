@@ -956,6 +956,13 @@ except (SyntaxError, ValueError) as e:
         for (path, payload) in &files {
             let payload = if path == "Cargo.toml" {
                 let mut text = String::from_utf8_lossy(payload).into_owned();
+                // A package whose source is a root main.rs (no src/, no target named): that file is its binary.
+                let root_main = paths.contains(&"main.rs") && !paths.contains(&"src/main.rs") && !text.contains("[[bin]]");
+                if root_main {
+                    if let Some(name) = cargo_names(&text).into_iter().next() {
+                        text.push_str(&format!("\n[[bin]]\nname = {}\npath = \"main.rs\"\n", toml_string(&name)));
+                    }
+                }
                 text.push_str("\n[workspace]\n");
                 text.into_bytes()
             } else {

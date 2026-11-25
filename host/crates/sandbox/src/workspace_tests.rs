@@ -616,6 +616,20 @@ fn rust_build_finds_src_main_rs_and_cargo_builds_the_same_layout() {
     assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "5/4");
 }
 
+/// collaudo-app, build 23: a Cargo.toml beside a root main.rs (no src/) never went through cargo. Its
+/// root main.rs is the package's binary.
+#[test]
+fn cargo_builds_a_package_whose_source_is_a_root_main_rs() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("quadrato"));
+    workspace.write_file("Cargo.toml", "[package]\nname = \"quadrato\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    workspace.write_file("main.rs", "fn main() { println!(\"su\"); }\n").unwrap();
+    let built = workspace.run("cargo_build", "", None, 300.0).unwrap();
+    assert!(built.ok, "{built:?}");
+    let output = std::process::Command::new(temp.0.join("quadrato/build/app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "su");
+}
+
 #[test]
 fn a_cargo_manifest_with_any_dependency_or_build_code_is_refused() {
     use crate::runs::cargo_refusal;

@@ -1403,6 +1403,20 @@ impl Job {
         let mut cap = self.tcfg().output_excerpt_bytes;
         let profile = py::str_of(py::idx(check, "profile")?);
         if (profile.starts_with("rust_") || profile.starts_with("cargo_")) && !py::truthy(get(result, "ok")) {
+            // The errors before the warnings: a link error sat after 10 KB of warnings and the model
+            // tried seven pipelines blind (collaudo-app, build 23, progetto-35866f4c7b5f).
+            let stderr = clean(get(result, "stderr"));
+            let mut first: Vec<String> = Vec::new();
+            for line in stderr.lines() {
+                let l = line.trim_start();
+                if (l.starts_with("error") || l.starts_with("ld:") || l.contains("Undefined symbols") || l.contains("undefined reference") || l.starts_with("= note: ld:"))
+                    && !first.iter().any(|f| f == l) && first.len() < 30 {
+                    first.push(text::head(l, 300).to_string());
+                }
+            }
+            if !first.is_empty() {
+                py::set(&mut feedback, "error_lines", json!(first));
+            }
             let merged = py::merge(check, result);
             let summary = dj::rust_error_summary(&[merged], h.workspace.root()?.as_deref(), 4096)?;
             if py::truthy(&summary["errors"]) {
@@ -2509,8 +2523,9 @@ impl Job {
         if self.st().tl.app_state.as_deref() == Some(state.as_str()) {
             return Ok((None, None));
         }
-        // A Cargo package is rebuilt with cargo (build 22, m3: rust_build found no main.rs).
-        let cargo = h.workspace.read_file(&s("Cargo.toml")).is_ok() && h.workspace.read_file(&s("main.rs")).is_err();
+        // A Cargo package is rebuilt with cargo (build 22, m3: rust_build found no main.rs; build 23: a
+        // Cargo.toml naming macroquad beside a root main.rs never went through cargo).
+        let cargo = h.workspace.read_file(&s("Cargo.toml")).is_ok();
         let check = dict(vec![("profile", s(if cargo { "cargo_build" } else { "rust_build" })), ("path", s(""))]);
         let row = self.run_one_check(h, &check, turn, "rebuild").await?;
         if !py::truthy(get(&row, "ok")) {

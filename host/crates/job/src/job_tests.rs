@@ -3129,6 +3129,25 @@ fn check_web_says_what_changed_on_its_own_and_how_to_write_steps() {
     assert!(out["accepted"].as_str().unwrap().contains("{\"action\":\"press\",\"text\":\"Space\"}"), "{out}");
 }
 
+/// collaudo-app, build 23: a link error sat after 10 KB of warnings; the model saw only the warnings.
+/// A failed build's error and linker lines come first.
+#[test]
+fn a_failed_build_shows_its_errors_before_its_warnings() {
+    let warnings: String = (0..300).map(|i| format!("warning: function `f{i}` is never used\n")).collect();
+    let stderr = format!("{warnings}error: linking with `cc` failed: exit status: 1\n  = note: ld: framework 'AppKitt' not found\nerror: aborting due to 1 previous error\n");
+    let ws = MemWs::with(&[("main.rs", "fn main() {}\n")]);
+    let cancel = Flag::default();
+    let failed = Fixed { value: json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": stderr}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("check".into(), &failed);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let arguments = job.tool_arguments("run_check", &json!({"profile": "rust_build", "path": "main.rs"})).unwrap();
+    let out = block(job.call_tool(&h, "run_check", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(out["error_lines"], json!(["error: linking with `cc` failed: exit status: 1", "= note: ld: framework 'AppKitt' not found", "error: aborting due to 1 previous error"]), "{out}");
+}
+
 /// A later run of the same program replaces the earlier one among the facts; other files keep theirs.
 #[test]
 fn the_facts_keep_the_last_run_of_each_program() {
