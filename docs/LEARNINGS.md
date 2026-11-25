@@ -1316,6 +1316,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   the project's tests pass, the page runs without a JS error, and what the model ran with its exit code and output.
   Lesson: a host check earns a gate only when its failure is a fact (an error message), never a reading of what the
   output should be.
+- **2026-11-25 — Helpers share the job's tool dispatcher: a rule for Arc must not catch the parts.**
+  The «edit, don't rewrite an existing file» rule first lived in `call_tool`, which builder parts and
+  subagents also call; their rewrites of the files they were given were refused and two builder tests
+  failed. Arc's calls go through `call_tool`, helpers through `call_tool_for_helper` (6619dcd8).
+- **2026-11-25 — Deleting a module's dead code: let the compiler find it, and keep a backup.** Making a
+  module's items private and deleting what `cargo build` reports unused removed 3,157 → about 360 lines
+  of the checker in minutes; a `pub(crate)` the pattern missed left half a function behind in
+  developer_acceptance, caught at once by the build and redone from the backup (73a0bd7d). The frozen
+  Python bridge (`bridge.rs` arms) kept dead code alive: remove those arms first.
 - **2026-11-25 — The sandbox's refusal moved a program's data into build/.** (collaudo-app, build 20, to-do list.)
   The model first wrote tasks.json next to main.py; the job sandbox refused the write (`PermissionError …
   tasks.json.tmp`, journal seq 42), so it changed the program's default to build/tasks.json, which in a person's

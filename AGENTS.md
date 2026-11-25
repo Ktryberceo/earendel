@@ -157,6 +157,13 @@ release builds; cleaning artifacts your own sessions created.
 
 ## 9. Runtime facts
 
+- Founder decisions that shape every job: the host does not judge whether a delivery is right; it
+  shows the facts of what ran (2026-11-25), and the person decides and iterates in the chat.
+  Light, Medium and Heavy are three distinct slots the person chooses: name the model in each, never
+  the slot alone. On the 64 GB Mac one model (or two, only when the RAM allows) must suffice, and one
+  alone must be correct and fast (`memory_mode` «one»); the shipped defaults are in the engine's
+  role files, not here.
+
 - Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
   Open WebUI `47322` (run by the host from the bundle, or Docker with `EARENDEL_CHAT=docker`);
   Postgres, Qdrant and SearXNG run in Docker and hold real user data.

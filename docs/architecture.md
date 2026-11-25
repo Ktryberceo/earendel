@@ -225,8 +225,17 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    stays authoritative next to the brief for the developer and reviewer v2.
 4. **Job** — by default (M1.3) `developer_tools.py` `ToolLoopJob` with reviewer v2
    (`developer_review_v2.py`, Arc Heavy reviewing when installed): the model works in small
-   tool calls (list/read/write/edit files, `run_check`, `run_command`, `finish`); the host runs
-   the mandatory checks and the review at `finish`. `read_file` also returns the person's attached
+   tool calls (list/read/write/edit files, `run_check`, `run_command`, `check_web`, `finish`). At
+   `finish` the host only observes facts (founder decision 2026-11-25: the host does not judge
+   whether the work is right): the mandatory build or syntax check, the project's own tests, the page
+   in the browser and the tests the project already had. A real error message there sends the work
+   back once; then it is delivered at once. There is no acceptance contract, checker, model review
+   or «verificato / con riserve» label any more. The chat lists what ran — the host's checks and
+   the model's last run per file, with exit code and an output excerpt — or says «Non l'ho
+   eseguito»; checks that only guess a form (ASCII-only words, an unused helper, a window not
+   observed…) are notes «Da guardare quando lo provi». The person tries it and iterates in the chat;
+   a follow-up continues the same project, and a file it already had is changed with `apply_edit`,
+   not rewritten. A job that stops before delivery ships `progetto.zip` and says why and what ran. `read_file` also returns the person's attached
    documents in `build/in/` as text by page (PDF, .docx, .xlsx, .pptx, .ipynb; 12,000 characters per
    read), parsed offline by `host/crates/documents` in the helper process `earendel-documents`
    (beside `earendel-host`, CPU-limited, killed at 30 s); Rust host only. The previous engine, `developer_jobs.py`
@@ -272,8 +281,9 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    diagnose: plus checks and commands; experiment: plus writes, every changed source restored
    afterwards), at most 10 turns, a 64 KB context and 15 minutes, and returns at most 2000 characters.
    It cannot finish, ask or delegate; at most 6 delegations per job.
-6. **Review** — `developer_review.py`: a separate model call reads the full source against the
-   request; a missing explicit requirement is a defect. The host, not the model, decides PASS.
+6. **Review** — only the previous engine (`DeveloperJob`: migrations, read-only verification) still
+   reads its code once with `developer_review_v2`; its concerns are written as a note, never a label.
+   The tool-loop job has no review since 2026-11-25.
 7. **Learned skills** (M1.24) — `developer_skill_learning.py`: after a native-chat tool-loop job,
    `developer_runtime.learn_after_job` records the skills it read and the host's verdict
    (`skill_usage.py`) and queues it when the host verified it (delivered without concerns, after
@@ -336,7 +346,7 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    measurable offline; loopback bypasses it). Steps: click (accessible
    name), type (field label), press (Enter, Tab…). Result: page text, controls, console errors,
    missing files, blocked requests, `build/web-check/screenshot.png`. Arc gets the `check_web` tool in
-   web jobs (role `frontend` or contract kind `web`); the acceptance checker uses it for kind `web`.
+   web jobs (role `frontend` or a static HTML page); each step returns the page text after it.
    Not covered: a project server (`server.mjs`), binary assets (sources are UTF-8 only).
 9. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
    drawing, keys, and `ScreenSampler`/`capture_screen`, using only AppKit/CoreGraphics through

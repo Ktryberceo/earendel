@@ -100,10 +100,14 @@ the acceptance examples, the checker after finish, the model review, the «verif
 the tests the project already had), allows one edit for a real error message, and delivers at once. The chat lists
 what ran (the host's checks and the model's last run per file: command, exit code, output excerpt), or says «Non
 l'ho eseguito». An iteration on the same project («non funziona, cambia X») continues it, and a file the project
-already had is changed with apply_edit, not rewritten. Still open:
-- delete the code nothing reads any more (`developer_checker` contract/judge/verdict, `developer_review_v2`,
-  acceptance examples), in its own commit listing what goes; kept for now while bench/report.py reads
-  `labelled_verified`;
+already had is changed with apply_edit, not rewritten. Builds on the SSD
+(`/Volumes/M2 990 PRO/Earendel-builds/`): 21 = f6920b7a, 22 = 19ad1510, 23 = 73a0bd7d (next). Done since:
+- 73a0bd7d: the judge deleted (contract, checker run and verdict, acceptance examples and oracle, labels;
+  about 5,000 lines). `developer_review_v2` stays: the previous engine (migrations, read-only sources)
+  still reads its code with it, and it holds shared types; removing it means porting that engine first;
+- 6619dcd8: with existing files the brief is shown their signatures and drops items naming what is in
+  neither the request nor the files; a file the project had is refused a whole rewrite once, any size
+  (Aider pilot, scale-generator);
 - done in 69bca320: a failed job ships progetto.zip and says only why it stopped and the last result of each
   check; the finish gates that guess (ascii_words, data_helper, foreign_script, observe_required,
   working_directory, not run on the person's file) are notes «Da guardare quando lo provi», not refusals;
