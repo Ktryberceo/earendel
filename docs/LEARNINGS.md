@@ -3278,6 +3278,33 @@ restored from git at once. Assert a slice is non-empty (or `count == 1`) before 
 
 For Inkling 2 Mini Q8, the first single-page run reached `finish` in 36 min 27 s. Review was still running 47 minutes after the request. Record the time to first file, to `finish`, and to a terminal review separately. The observed 47 minutes is a lower bound on delivery time. Source: `output/inkling-2-mini/turbina-volo.md`, worktree suspicious-almeida-074e67, attempt 1.
 
+## 2026-11-25 — Stop does not interrupt the model's turn, and a follow-up sent while the job stops is refused
+
+Build 23, collaudo-app, project `progetto-35866f4c7b5f` (Rust, square moved with the arrow keys). Stop
+did not end the job within 60 s, and the follow-up sent next was lost.
+Evidence:
+- RuntimeDiagnostics/events.jsonl, job `16cba03b`: its journal's last model turn ran 53.75 s of output
+  and ended normally at 04:40:50, and the job was recorded `cancelled` only at 04:41:09.
+- The follow-up `0905f277` at 04:40:45 was routed `develop` and closed `partial` in 1 s.
+- The next message `ccdd8f97` went to the chat (`unavailable`).
+
+Causes:
+1. **The actor's model call ignores cancellation.** `host/crates/job/src/job_runner.rs`, `ChatFn::call`,
+   calls `chat_turn(&turn, &mut sink, std::future::pending::<()>())`. `chat_turn` accepts a cancel
+   future (`bounded(timeout, cancel, exchange…)`), but the one it gets never resolves. The job's cancel
+   event is already at hand in `observers.cancel`. So Stop waits for the whole generation, up to the
+   turn's timeout. The fix is to pass a future that resolves once `observers.cancel.is_set()` (poll it
+   every 200 ms with `tokio::time::sleep`). The same holds for the vision call at
+   `tool_loop.rs:422`.
+2. **A develop request is refused while any other turn is busy.**
+   `host/crates/host/src/developer_runtime/owned.rs`, the loop over `ACTIVE`: the request gets 409
+   `BUSY` («Una richiesta è già in corso…»), and that includes a turn that was cancelled but is still
+   ending. With cause 1 fixed, that window shrinks from about a minute to a few seconds. It is still
+   there: a follow-up of the same chat should wait for a cancelled turn to end (a few seconds), not be
+   refused.
+
+The files written before Stop stay: the journal records every write and nothing removes them. The next
+message reopens the same project through the ancestor receipt, once it is admitted.
 ## 2026-11-24 — First HTML write and completed chat delivery are separate measurements
 
 On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A later write_file turn used 815.25 s and generated 15,283 tokens, but wrote a working 24,484-byte standalone page. Tool arguments were buffered until the complete call. An empty directory during generation could not distinguish a pending write from a stalled job. Record first HTML, completed checks and downloadable delivery separately. The baseline was stopped before export. See [evidence and candidate](prompts/consegna-claude-pagine-statiche-2026-11-24.md).
