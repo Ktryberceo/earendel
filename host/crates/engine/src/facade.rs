@@ -799,6 +799,40 @@ fn settled_reading(inner: &Inner, models: &[(String, String)]) -> crate::policy:
     inner.settle.lock().unwrap_or_else(|e| e.into_inner()).reading(Instant::now(), now, engine_gb)
 }
 
+/// A call of the host's own (`options.earendel_internal`: the classifier, a warm-up), not the
+/// person's chat: it never chooses a level.
+pub fn internal_call(body: &Value) -> bool {
+    body["options"]["earendel_internal"] == json!(true)
+}
+
+/// One model in memory: `by`, a chat level not loaded, takes the place of the chat levels in `leave`.
+/// They unload, then `by` loads at once, and engine.log says how long each part took (the person
+/// waits for both). False when this is not a switch of levels: the request loads `by` as usual.
+fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[String]) -> bool {
+    let chat = |id: &str| v.model(id).is_some_and(|m| m.role.chat());
+    if !chat(by) || v.model(by).is_some_and(|m| m.loaded) || !leave.iter().any(|m| chat(m)) {
+        return false;
+    }
+    let started = Instant::now();
+    send_away(inner, v, by, leave);
+    let unloaded = started.elapsed().as_secs_f64();
+    choose_slots(inner, by);
+    let loading_from = Instant::now();
+    let outcome = load(inner, by);
+    let loaded = loading_from.elapsed().as_secs_f64();
+    let from = leave.iter().filter(|m| chat(m)).cloned().collect::<Vec<_>>().join(", ");
+    match outcome {
+        Ok(()) => {
+            eprintln!("[earendel-engine] level switch {from} -> {by}: unloaded in {unloaded:.1} s, loaded in {loaded:.1} s, {:.1} s in all", started.elapsed().as_secs_f64());
+            true
+        }
+        Err(err) => {
+            eprintln!("[earendel-engine] level switch {from} -> {by}: unloaded in {unloaded:.1} s, load failed after {loaded:.1} s ({err}); the request loads it");
+            false
+        }
+    }
+}
+
 /// Whether Light has yielded its room to Heavy ([`crate::policy`]): its requests go to Heavy.
 fn light_yields(inner: &Inner) -> bool {
     inner.policy.lock().unwrap_or_else(|e| e.into_inner()).light_yields()
@@ -1745,12 +1779,19 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
         let models = router_models(inner).unwrap_or_default();
         let v = view(inner, &models);
-        let decision = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).admit(&v, &id, explicit, empty, Instant::now());
+        // The person's own chat on a level, not a call of the host's own (the classifier, a warm-up:
+        // `options.earendel_internal`) nor a preload: with one model in memory it switches the level.
+        let chosen = inner.cfg.one_model && !empty && !internal_call(&body);
+        let decision = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).admit_level(&v, &id, chosen, explicit, empty, Instant::now());
         policy_log(inner);
         match decision {
             crate::policy::Decision::Use { id: by, unload: leave, note: why } => {
-                send_away(inner, &v, &by, &leave);
-                says_it_loads(&v, &by);
+                if inner.cfg.one_model && level_switch(inner, &v, &by, &leave) {
+                    // Loaded already: nothing left for the request to load.
+                } else {
+                    send_away(inner, &v, &by, &leave);
+                    says_it_loads(&v, &by);
+                }
                 if let Some(n) = &why {
                     if n.resident {
                         keep_forever(inner, &id);

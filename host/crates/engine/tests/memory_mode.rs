@@ -184,3 +184,75 @@ fn with_one_model_light_never_loads_even_when_heavy_does_not_fit_yet() {
     let mut two = Policy::with_mode(Duration::from_secs(600), false);
     assert!(matches!(two.admit(&v, "light", true, false, now), Decision::Use { ref id, .. } if id == "light"));
 }
+
+/// 2026-11-25, founder: the three levels are three models the person chooses, one at a time on 64 GB.
+/// In «one» the person's own chat on Light (`chosen`) takes the place of the idle level loaded, as
+/// Medium and Heavy do; the classifier's calls (not chosen) and a preload never load Light, and while a
+/// job holds Light out its requests go to the level loaded.
+#[test]
+fn with_one_model_a_chosen_light_replaces_the_idle_level_and_the_classifier_does_not() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(300), true);
+    let v = view(false, true);
+    let d = p.admit_level(&v, "light", true, true, false, now);
+    assert_eq!(d, Decision::Use { id: "light".into(), unload: vec!["heavy".into()], note: None });
+    assert!(p.take_log().iter().any(|l| l.contains("light chosen by the person: it takes the place of the level loaded")));
+    // The classifier's call: the loaded Heavy answers, nothing leaves.
+    match p.admit_level(&v, "light", false, true, false, now) {
+        Decision::Use { id, unload, .. } => assert_eq!((id.as_str(), unload.len()), ("heavy", 0)),
+        d => panic!("{d:?}"),
+    }
+    // A preload of Light waits for ever (collaudo-app build 8: Light at the start).
+    assert!(matches!(p.admit_level(&v, "light", true, true, true, now), Decision::Defer(None)));
+    // A job holds Light out: the person's message goes to the loaded Heavy.
+    let job = View { light_held: true, ..v.clone() };
+    assert!(matches!(p.admit_level(&job, "light", true, true, false, now), Decision::Use { ref id, .. } if id == "heavy"));
+    // A busy Heavy never leaves: the loaded level answers.
+    let mut busy = v.clone();
+    busy.models[1].busy = true;
+    assert!(matches!(p.admit_level(&busy, "light", true, true, false, now), Decision::Use { ref id, ref unload, .. } if id == "heavy" && unload.is_empty()));
+    // Nothing loaded: the chosen Light loads, not Heavy.
+    assert_eq!(p.admit_level(&view(false, false), "light", true, true, false, now), Decision::Use { id: "light".into(), unload: vec![], note: None });
+    // «two» is unchanged: `chosen` does not move a loaded Heavy for Light.
+    let mut two = Policy::with_mode(Duration::from_secs(300), false);
+    assert_eq!(two.admit_level(&v, "light", true, true, false, now), two.admit(&v, "light", true, false, now));
+}
+
+/// After the person switched to Medium or Light in «one», nothing brings Heavy (the resident) back
+/// beside it, even with room for both: one level at a time, no preload of the others.
+#[test]
+fn with_one_model_no_other_level_comes_back_beside_the_chosen_one() {
+    let later = Instant::now() + Duration::from_secs(7200);
+    for (id, role, gb) in [("medium", Role::Medium, 32.7), ("light", Role::Light, 6.5)] {
+        let v = View {
+            budget_gb: Some(200.0),
+            models: vec![model(id, role, gb, true, false), model("heavy", Role::Heavy, 42.1, false, true)],
+            reading: Reading { strict_gb: Some(150.0), macos_gb: Some(150.0), swap_growth_gb: None },
+            light_held: false,
+        };
+        let mut p = Policy::with_mode(Duration::from_secs(60), true);
+        assert_eq!(p.tick(&v, later), None, "{id} loaded: Heavy stays out");
+        // «two» on the same Mac: Heavy comes back beside it, as today.
+        let mut two = Policy::with_mode(Duration::from_secs(60), false);
+        assert!(matches!(two.tick(&v, later), Some(Action::Load { ref id, .. }) if id == "heavy"), "{id}: «two»");
+        // With no level loaded Heavy, the resident, loads again in «one».
+        let empty = View { models: vec![model(id, role, gb, false, false), model("heavy", Role::Heavy, 42.1, false, true)], ..v.clone() };
+        assert!(matches!(p.tick(&empty, later), Some(Action::Load { ref id, .. }) if id == "heavy"));
+    }
+}
+
+/// One level at a time also with room for two: a request for Medium in «one» sends the idle Heavy away
+/// even when both would fit (a 128 GB Mac set to «one»).
+#[test]
+fn with_one_model_a_level_that_loads_sends_the_idle_one_away_even_with_room() {
+    let v = View {
+        budget_gb: Some(90.0),
+        models: vec![model("heavy", Role::Heavy, 42.1, true, true), model("medium", Role::Medium, 32.7, false, false)],
+        reading: Reading { strict_gb: Some(80.0), macos_gb: Some(80.0), swap_growth_gb: None },
+        light_held: false,
+    };
+    let mut p = Policy::with_mode(Duration::from_secs(60), true);
+    assert_eq!(p.admit(&v, "medium", true, false, Instant::now()), Decision::Use { id: "medium".into(), unload: vec!["heavy".into()], note: None });
+    let mut two = Policy::with_mode(Duration::from_secs(60), false);
+    assert_eq!(two.admit(&v, "medium", true, false, Instant::now()), Decision::Use { id: "medium".into(), unload: vec![], note: None }, "«two»: beside it");
+}

@@ -368,7 +368,7 @@ impl Resident<'_> {
             "stream": false,
             "think": false,
             "keep_alive": -1,
-            "options": {"num_ctx": self.cfg.num_ctx_for(model), "temperature": 0, "num_predict": 16},
+            "options": {"num_ctx": self.cfg.num_ctx_for(model), "temperature": 0, "num_predict": 16, "earendel_internal": true},
         });
         let reply = io::value_to_val(&self.post(&body, 180.0)?);
         if let Some(error) = io::val_get(&reply, "error")? {

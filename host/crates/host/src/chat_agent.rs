@@ -433,7 +433,10 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     // Ollama emits a tool call only once it is complete: the cap must leave room
     // for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
     let cap = if think == &json!(true) { OUTPUT_TOKENS } else { ROUTER_OUTPUT_TOKENS };
-    let mut options = json!({"temperature": 0, "num_predict": cap});
+    // `earendel_internal`: the embedded engine never takes the classifier's call for the person's
+    // choice of a level (memory_mode «one»); llama-server never sees it (translate.rs keeps the
+    // sampling keys only).
+    let mut options = json!({"temperature": 0, "num_predict": cap, "earendel_internal": true});
     if think == &json!(true) {
         options["thinking_budget_tokens"] = json!(ROUTER_THINKING);
         options["reasoning_budget_message"] = json!(ROUTER_CLOSE);

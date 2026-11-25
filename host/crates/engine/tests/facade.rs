@@ -2503,3 +2503,29 @@ fn with_one_model_a_job_opening_does_not_reload_heavy() {
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(unloads(), 0);
 }
+
+/// 2026-11-25, founder: in «one» the person's level choice unloads the loaded level and loads the
+/// chosen one at once; the classifier's call on Light (`options.earendel_internal`) goes to the level
+/// loaded and moves nothing.
+#[test]
+fn with_one_model_choosing_light_unloads_heavy_then_loads_light_and_the_classifier_moves_nothing() {
+    let strict = Arc::new(Mutex::new(50.0));
+    let macos = Arc::new(Mutex::new(50.0));
+    let w = world_one(strict, macos);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let calls = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
+    let classifier = json!({"model": "qwen3.5:9b", "stream": false, "options": {"earendel_internal": true, "num_predict": 1},
+                            "messages": [{"role": "user", "content": "."}]});
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(classifier));
+    assert_eq!(status, 200);
+    assert_eq!((calls("/models/unload", "qwen3.6-35b-coding"), calls("/models/load", "qwen3.5-9b")), (0, 0), "the classifier moved a level");
+    let person = json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(person));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(calls("/models/unload", "qwen3.6-35b-coding"), 1, "Heavy unloads for the chosen Light");
+    let order: Vec<String> = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload" || p == "/models/load")
+        .map(|(_, p, b)| format!("{p} {}", b["model"].as_str().unwrap_or(""))).collect();
+    let unload_at = order.iter().position(|l| l == "/models/unload qwen3.6-35b-coding").unwrap();
+    let load_at = order.iter().rposition(|l| l == "/models/load qwen3.5-9b").expect("Light loaded by the switch itself");
+    assert!(unload_at < load_at, "unload, then load: {order:?}");
+}
