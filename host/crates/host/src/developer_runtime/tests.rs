@@ -257,14 +257,11 @@ fn continuation_openers_continue_and_creations_start_new_work() {
 #[test]
 fn test_a_delivery_with_review_concerns_never_says_verified() {
     let passed = json!({"state": "observed_pass", "reason": null, "detail": ""});
+    // No label at all since 2026-11-25: a review note is said as a note, never as a verdict.
     let text = delivery_headline(&json!("controlli sui sorgenti e test superati"), &json!("Not delivered. Verified problems:\n- totals"), &passed).unwrap();
-    assert!(text.contains("Consegnato con riserve"));
-    assert!(text.contains("totals"));
-    assert!(text.contains("scrivimelo qui"));
-    assert!(!text.contains("verificato"));
-    assert_eq!(delivery_headline(&json!("build e test superati"), &Value::Null, &passed).unwrap(), "Progetto verificato: build e test superati.");
-    // 0.3.1: without the checker's observed pass there is no "verificato" either.
-    assert!(delivery_headline(&json!("build e test superati"), &Value::Null, &Value::Null).unwrap().starts_with("Consegnato con riserve"));
+    assert_eq!(text, "Fatto. Rileggendo il codice ho notato: - totals.");
+    assert_eq!(delivery_headline(&json!("build e test superati"), &Value::Null, &passed).unwrap(), "Fatto.");
+    assert_eq!(delivery_headline(&json!("build e test superati"), &Value::Null, &Value::Null).unwrap(), "Fatto.");
 }
 
 #[test]
@@ -275,7 +272,7 @@ fn the_receipt_keeps_the_label_and_the_checkers_reason() {
     assert_eq!(receipt["acceptance"], json!({"state": "reserved", "reason": "input_ignored", "checks": 2, "ran": 4}));
     let passed: Map<String, Value> = acceptance_receipt(&json!({"ok": true, "acceptance": {"state": "observed_pass", "reason": null}}))
         .into_iter().map(|(k, v)| (k.to_string(), v)).collect();
-    assert_eq!(passed["labelled_verified"], json!(true));
+    assert_eq!(passed["labelled_verified"], json!(false), "no delivery is labelled verified since 2026-11-25");
 }
 
 /// Facts only (2026-11-25): why the job stopped and the last result of each check, never «verificato»,
@@ -592,7 +589,7 @@ fn a_published_page_points_to_the_actual_browser_file() {
 fn test_a_command_line_tool_is_run_where_it_is_with_a_real_run_quoted() {
     let cli = json!({"runtime": "rust", "needs_launch": false});
     let text = super::delivery_text(&cli, &json!("build e test superati"), &Value::Null, None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR), &passed()).unwrap();
-    assert_eq!(text, format!("Progetto verificato: build e test superati. È un programma da riga di comando in Rust. Per usarlo, apri il Terminale e scrivi:\n\n```\ncd {DIR}\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`.\n\nSe vuoi una copia, usa Scarica."));
+    assert_eq!(text, format!("Fatto. È un programma da riga di comando in Rust. Per usarlo, apri il Terminale e scrivi:\n\n```\ncd {DIR}\n./build/app 120\n```\n\nDurante le prove `./build/app 120` ha stampato `500.00`.\n\nSe vuoi una copia, usa Scarica."));
     let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py  a`b", "output": "ok `x`"}), Some(DIR), &Value::Null).unwrap();
     assert!(text.contains("È un programma da riga di comando in Python.") && text.contains(&format!("```\ncd {DIR}\npython3 main.py a'b\n```")) && text.contains("ha stampato `ok 'x'`."));
     assert!(super::delivery_text(&json!({"runtime": "node", "role": "backend"}), &json!("x"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap().contains("È un servizio in Node."));
@@ -614,7 +611,7 @@ fn test_no_output_is_claimed_when_no_run_was_recorded() {
 fn test_a_window_app_says_where_it_is() {
     let window = json!({"runtime": "rust", "needs_launch": true});
     let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, Some("orto"), &json!({"command": "build/app", "output": "x"}), Some(DIR), &passed()).unwrap();
-    assert_eq!(text, "Progetto verificato: build e test superati. È un’app con finestra in Rust. L’app è sulla Scrivania: orto. Aprila con doppio clic; i sorgenti sono anche in Scarica.");
+    assert_eq!(text, "Fatto. È un’app con finestra in Rust. L’app è sulla Scrivania: orto. Aprila con doppio clic; i sorgenti sono anche in Scarica.");
     let text = super::delivery_text(&window, &json!("build e test superati"), &Value::Null, None, &Value::Null, Some(DIR), &Value::Null).unwrap();
     assert!(text.contains("Non l’ho ancora vista aprirsi sul tuo Mac e non è sulla Scrivania") && text.contains(&format!("```\nopen {DIR}/build\n```")) && text.ends_with("Se vuoi una copia, usa Scarica."));
     for word in ["review statica", "accettazione", "Ecco cosa preparo", "ha stampato"] {
@@ -626,7 +623,7 @@ fn test_a_window_app_says_where_it_is() {
 fn test_real_reservations_stay_in_plain_words() {
     let text = super::delivery_text(&json!({"runtime": "rust", "needs_launch": false}), &json!("build e test superati"),
         &json!("Not delivered. Verified problems: 0 BPM prints inf."), None, &json!({"command": "build/app 120", "output": "500.00"}), Some(DIR), &passed()).unwrap();
-    assert!(text.starts_with("Consegnato con riserve: build e test superati") && text.contains("0 BPM prints inf.") && text.contains("./build/app 120"));
+    assert!(text.starts_with("Fatto. Rileggendo il codice ho notato: 0 BPM prints inf.") && text.contains("./build/app 120"), "{text}");
 }
 
 #[test]
@@ -743,8 +740,7 @@ fn a_delivery_nobody_saw_run_says_so_and_claims_nothing() {
     let missing = json!({"state": "reserved", "reason": "missing_command", "detail": "manca main.py; nel progetto ci sono: fiscal_code_validator.py, temp_converter.py"});
     let head = super::delivery_text(&json!({"runtime": "python", "needs_launch": false}), &json!("controlli sui sorgenti e test superati"),
         &Value::Null, None, &Value::Null, Some(DIR), &missing).unwrap();
-    assert!(head.starts_with("Consegnato con riserve: non l\u{2019}ho visto funzionare, perché il comando con cui lo useresti non c\u{2019}è nel progetto (manca main.py; nel progetto ci sono: fiscal_code_validator.py, temp_converter.py)."), "{head}");
-    assert!(head.contains("non bastano a dirlo verificato"), "{head}");
+    assert!(head.starts_with("Fatto. È un programma") && !head.contains("verificat") && !head.contains("riserve"), "{head}");
     let summary = json!("Creati tre strumenti con i loro test. Il validatore è verificato con le tabelle ufficiali. Tutti i 31 test passano.");
     let text = super::with_summary_checked("Consegnato con riserve.\n\nSe vuoi una copia, usa Scarica.", &summary, &missing);
     assert_eq!(text, "Consegnato con riserve.\n\nCosa ho fatto: Creati tre strumenti con i loro test. Tutti i 31 test passano.\n\nSe vuoi una copia, usa Scarica.");
@@ -1184,10 +1180,12 @@ fn a_run_only_job_answers_without_an_archive() {
 fn project_publication_reports_only_observed_acceptance_as_verified() {
     let observed = json!({"state":"observed_pass","checks":2,"ran":2});
     for (acceptance, concerns, expected) in [
-        (json!({"state":"reserved","checks":2,"ran":0}), Value::Null, ("reserved", "completed")),
-        (Value::Null, Value::Null, ("reserved", "completed")),
-        (observed.clone(), json!("Incorrect total"), ("reserved", "completed")),
-        (observed, Value::Null, ("verified", "verified")),
+        // No verdict since 2026-11-25: every delivery is «delivered».
+        (json!({"state":"reserved","checks":2,"ran":0}), Value::Null, ("delivered", "completed")),
+        (Value::Null, Value::Null, ("delivered", "completed")),
+        (observed.clone(), json!("Incorrect total"), ("delivered", "completed")),
+        (observed, Value::Null, ("delivered", "completed")),
+        (json!({"state":"facts","facts":[]}), Value::Null, ("delivered", "completed")),
     ] {
         let result = json!({"ok":true,"acceptance":acceptance,"review_concerns":concerns});
         assert_eq!(super::owned::publication_outcomes(&result), expected, "{result}");

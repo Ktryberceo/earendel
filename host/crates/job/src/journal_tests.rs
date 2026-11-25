@@ -176,40 +176,6 @@ fn every_intent_has_one_result_and_file_hashes_match_the_project() {
     assert!(journal::open_intents(&rows).is_empty());
 }
 
-#[test]
-fn a_journaled_app_job_and_its_checker_drive_the_bundled_web_browser() {
-    let temp = Temp::new("bundled-web");
-    let support = temp.0.join("Earendel.app/Contents/Resources/developer-support");
-    write(&support, "web_check.swift", include_str!("../../../../scripts/developer-support/web_check.swift"));
-    let root = temp.0.join("project");
-    let page = r#"<!doctype html><title>Ledger</title><button onclick="qty.textContent=Number(qty.textContent)+1">Add</button><p>Count: <span id="qty">0</span></p>"#;
-    write(&root, "index.html", page);
-    write(&root, "details.html", "<!doctype html><title>Details</title><p>Item details</p>");
-    let cancel = earendel_sandbox::exec::Event::new();
-    let config = earendel_sandbox::HostConfig { python: python(), support_dir: Some(support) };
-    let ws = RustWs::open(&root, &config, None, cancel.clone()).unwrap();
-    let opened = journal::begin(&ws, json!({"model": "fixture", "request": "web", "route": "developer"})).unwrap();
-    let journaled = journal::Journaled::new(&ws, opened);
-    let result = crate::bridge::block_on(journaled.check_web(s("details.html"), json!([]), Value::Null)).unwrap();
-    if result["reason"] == "no_frames" {
-        // A locked or sleeping screen renders no frame; the page cannot be seen (web_tests::frames_render).
-        eprintln!("SKIPPED: the screen is locked or asleep, WebKit renders no frame");
-        return;
-    }
-    assert_eq!(result["title"], "Details", "{result}");
-
-    let click = json!({"action":"click","target":"Add","text":""});
-    let contract = crate::developer_checker::validate_contract(&json!({"kind":"web","command":[],"output":"","checks":[
-        {"given":{"steps":[click]},"sees":"one item","shows":["Count: 1"]},
-        {"given":{"steps":[click,click]},"sees":"two items","shows":["Count: 2"]}
-    ]}));
-    let verdict = crate::bridge::block_on(crate::developer_checker::check(&journaled, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
-    assert_eq!(verdict["state"], "observed_pass", "{verdict}");
-
-    cancel.set();
-    let stopped = crate::bridge::block_on(journaled.check_web(s("index.html"), json!([]), json!(true))).unwrap();
-    assert_eq!(stopped["reason"], "cancelled", "{stopped}");
-}
 
 #[test]
 fn commands_record_cwd_exit_code_and_a_stream_with_the_same_exit() {
@@ -834,45 +800,7 @@ fn the_contract_the_rework_decisions_and_the_review_outcome_are_journaled() {
     assert!(read.records.iter().any(|r| r["evidence"].to_string().contains("data,categoria,importo")));
 }
 
-/// The http checker through the real sandbox (collaudo-app, build 8: a Node server checked as a page):
-/// a delivered server that reads PORT is started on a leased loopback port, called, and stopped.
-#[test]
-fn a_delivered_node_server_is_checked_through_the_sandbox() {
-    if earendel_sandbox::workspace::which("node").is_none() {
-        eprintln!("SKIPPED: node unavailable");
-        return;
-    }
-    let temp = Temp::new("http-server");
-    let root = temp.0.join("project");
-    write(&root, "main.js", "const http = require('http');\nhttp.createServer((req, res) => {\n  const u = new URL(req.url, 'http://x');\n  if (u.pathname !== '/somma') { res.writeHead(404); return res.end('{}'); }\n  const a = Number(u.searchParams.get('a')), b = Number(u.searchParams.get('b'));\n  if (Number.isNaN(a) || Number.isNaN(b)) { res.writeHead(400, {'Content-Type': 'application/json'}); return res.end(JSON.stringify({errore: 'numeri'})); }\n  res.writeHead(200, {'Content-Type': 'application/json'}); res.end(JSON.stringify({risultato: a + b}));\n}).listen(Number(process.env.PORT) || 3000, process.env.HOST || '127.0.0.1');\n");
-    let cancel = earendel_sandbox::exec::Event::new();
-    let ws = RustWs::open(&root, &config(), None, cancel).unwrap();
-    let call = |path: &str, shows: &str| json!({"given": {"args": [], "stdin": "", "files": [], "keys": "", "steps": [],
-        "requests": [{"method": "GET", "path": path, "body": ""}]}, "sees": shows, "shows": [shows]});
-    let contract = crate::developer_checker::validate_contract(&json!({"kind": "http", "command": ["node", "main.js"], "output": "",
-        "checks": [call("/somma?a=3&b=4", "{\"risultato\":7}"), call("/somma?a=x&b=4", "400")]}));
-    let verdict = crate::bridge::block_on(crate::developer_checker::check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
-    assert_eq!(verdict["state"], json!("observed_pass"), "{verdict}");
-}
 
-/// collaudo-app, build 12: a check ran «python3 main.py spese.csv» in build/checker-run, where the
-/// delivered spese.csv was missing; the program reported a column «spese.csv». The project's data
-/// files go with the program wherever the checker runs it.
-#[test]
-fn the_checker_runs_the_program_beside_the_projects_data_files() {
-    let temp = Temp::new("checker-data");
-    let root = temp.0.join("project");
-    write(&root, "main.py", "import os, sys\nprint('trovato' if os.path.isfile(sys.argv[1]) else 'manca ' + sys.argv[1] + ' in ' + os.getcwd() + ' ' + str(sorted(os.listdir('.'))))\nopen('riepilogo.txt', 'w').write('ok')\n");
-    write(&root, "spese.csv", "data,categoria,importo\n2026-11-01,casa,100\n");
-    let cancel = earendel_sandbox::exec::Event::new();
-    let ws = RustWs::open(&root, &config(), None, cancel).unwrap();
-    for output in ["", "riepilogo.txt"] {
-        let contract = crate::developer_checker::validate_contract(&json!({"kind": "cli", "command": ["python3", "main.py"], "output": output,
-            "checks": [{"given": {"args": ["spese.csv"], "stdin": "", "files": [], "keys": ""}, "sees": "trovato", "shows": ["trovato"]}]}));
-        let verdict = crate::bridge::block_on(crate::developer_checker::check(&ws, &contract, &[], None, None, &Value::Null, &s("state"))).unwrap();
-        assert_eq!(verdict["state"], json!("observed_pass"), "{output}: {verdict}");
-    }
-}
 
 /// collaudo-app, build 12: the model's node:test file started its server and never closed it; every test
 /// passed and `node --test` then hung until the 120 s timeout, four times (now --test-force-exit). The model read «timed out»

@@ -396,99 +396,11 @@ impl Generator for BriefGenerator<'_> {
     }
 }
 
-/// The acceptance spec generator: `generate(messages, SPEC_SCHEMA, validator, timeout, False,
-/// 'acceptance')`.
-struct SpecGenerator<'a> {
-    job: &'a Job,
-    h: &'a Host<'a>,
-    messages: Value,
-}
 
-impl Generator for SpecGenerator<'_> {
-    fn generate<'a>(&'a self, _model: Value, _view: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let limit = py_min(timeout, json!(crate::developer_acceptance::SPEC_LIMIT_S));
-            match self.h.acceptance_generate {
-                Some(generate) => {
-                    let (schema, validator) = crate::jobs_bridge::v2_schema_args("SPEC_SCHEMA", crate::developer_acceptance::spec_schema())?;
-                    generate.call(vec![self.messages.clone(), schema, validator, limit, json!(false), s("acceptance")], Map::new(), scope).await
-                }
-                None => {
-                    let model = if py::truthy(&self.job.a().review_v2_model) { self.job.a().review_v2_model.clone() } else { self.job.st().model.clone() };
-                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_default };
-                    let generate = crate::developer_review_v2::ollama_generate(model, json!(crate::developer_review_v2::THINK_CALL_LIMIT_S), json!(11434), &chat);
-                    let schema = crate::developer_acceptance::spec_schema();
-                    let validator = crate::developer_review_v2::validator_for(schema);
-                    use crate::developer_review_v2::Generate;
-                    let (value, metrics) = generate
-                        .generate(self.messages.clone(), schema, &validator, limit, json!(false), "acceptance")
-                        .await
-                        .map_err(JobError::from)?;
-                    Ok(py::tuple(vec![value, metrics]))
-                }
-            }
-        })
-    }
-}
 
-/// A structured call of the checker (`generate(messages, SCHEMA, validator, timeout, False,
-/// 'acceptance')`): the contract and the judge, on the reviewer's model, never on the code.
-struct CheckerGenerator<'a> {
-    job: &'a Job,
-    h: &'a Host<'a>,
-    messages: Value,
-    schema: &'static Value,
-    name: &'static str,
-    limit: i64,
-    callable: Option<&'a dyn crate::jobs_host::Callable>,
-    /// The output cap's step: "contract" has its own ([`crate::developer_review_v2::OUTPUT_TOKENS`]).
-    step: &'static str,
-}
 
-impl Generator for CheckerGenerator<'_> {
-    fn generate<'a>(&'a self, _model: Value, _view: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let limit = py_min(timeout, json!(self.limit));
-            match self.callable {
-                Some(generate) => {
-                    let (schema, validator) = crate::jobs_bridge::v2_schema_args(self.name, self.schema)?;
-                    generate.call(vec![self.messages.clone(), schema, validator, limit, json!(false), s(self.step)], Map::new(), scope).await
-                }
-                None => {
-                    let model = if py::truthy(&self.job.a().review_v2_model) { self.job.a().review_v2_model.clone() } else { self.job.st().model.clone() };
-                    let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_default };
-                    let generate = crate::developer_review_v2::ollama_generate(model, json!(crate::developer_review_v2::THINK_CALL_LIMIT_S), json!(11434), &chat);
-                    let validator = crate::developer_review_v2::validator_for(self.schema);
-                    use crate::developer_review_v2::Generate;
-                    let (value, metrics) = generate
-                        .generate(self.messages.clone(), self.schema, &validator, limit, json!(false), self.step)
-                        .await
-                        .map_err(JobError::from)?;
-                    Ok(py::tuple(vec![value, metrics]))
-                }
-            }
-        })
-    }
-}
 
-/// The checker's judge through the job's generation guard (deadline, engine retry).
-struct CheckerJudge<'a> {
-    job: &'a Job,
-    h: &'a Host<'a>,
-}
 
-impl crate::developer_checker::Judge for CheckerJudge<'_> {
-    fn judge<'a>(&'a self, messages: Value, schema: &'static Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move {
-            let generator = CheckerGenerator {
-                job: self.job, h: self.h, messages, schema, name: "JUDGE_SCHEMA",
-                limit: crate::developer_checker::JUDGE_LIMIT_S, callable: self.h.judge_generate, step: "acceptance",
-            };
-            let (value, _) = py::unpack2(self.job.generation(self.h, &generator, json!([])).await?)?;
-            Ok(value)
-        })
-    }
-}
 
 /// `developer_checker.ollama_vision(self.chat)`: the vision model reads an image the program wrote.
 struct CheckerVision<'a> {
@@ -2573,8 +2485,7 @@ impl Job {
     pub fn web_job(&self, h: &Host<'_>) -> bool {
         h.workspace.has("check_web")
             && (self.contract_get("static_format").as_str() == Some("html")
-                || self.contract_get("role").as_str() == Some("frontend")
-                || get(&self.st().tl.acceptance_contract, "kind").as_str() == Some("web"))
+                || self.contract_get("role").as_str() == Some("frontend"))
     }
 
     /// `check_web`: the host serves the project's page and drives it in its browser; Arc reads what
@@ -3149,131 +3060,6 @@ impl Job {
         Ok(feedback)
     }
 
-    /// Run the delivered program as its user would (developer_acceptance); blocking failures.
-    pub async fn acceptance(&self, h: &Host<'_>, turn: i64) -> JR<Vec<Value>> {
-        use crate::developer_acceptance as acc;
-        if !self.st().tl.acceptance_asked {
-            self.tl(|t| t.acceptance_asked = true);
-            let contract = self.contract();
-            let mut messages = acc::spec_messages(py::idx(&contract, "request")?, py::idx(&contract, "runtime")?);
-            // Examples of a program that reads the clock follow today's date (live 2026-10-30).
-            if let (Some(today), Some(user)) = (&h.today, messages.get_mut(1).and_then(|m| m.get_mut("content"))) {
-                *user = json!(format!("{}\n{today}", user.as_str().unwrap_or("")));
-            }
-            let generator = SpecGenerator { job: self, h, messages };
-            let outcome = async {
-                let (value, metrics) = py::unpack2(self.generation(h, &generator, json!([])).await?)?;
-                let spec = acc::validate_spec(&value).map_err(JobError::from)?;
-                // Only outputs the request itself states are compared literally (live test, final5).
-                let (spec, dropped) = if spec.is_null() { (spec, Vec::new()) } else { acc::stated_examples(&spec, py::idx(&contract, "request")?) };
-                Ok::<_, JobError>((value, metrics, spec, dropped))
-            }
-            .await;
-            match outcome {
-                Ok((value, metrics, spec, dropped)) => {
-                    self.tl(|t| t.acceptance_spec = spec.clone());
-                    let examples = get(&value, "examples");
-                    let listed = |v: &Value| -> JR<Value> {
-                        if py::truthy(v) { Ok(Value::Array(crate::developer_review_v2::pyv::iter(v).map_err(JobError::from)?)) } else { Ok(json!([])) }
-                    };
-                    let command = listed(get(&value, "command"))?;
-                    let mut example_args = Vec::new();
-                    if py::truthy(examples) {
-                        for e in crate::developer_review_v2::pyv::iter(examples).map_err(JobError::from)? {
-                            if py::is_dict(&e) {
-                                example_args.push(listed(get(&e, "args"))?);
-                            }
-                        }
-                    }
-                    example_args.truncate(10);
-                    self.history_push(dict(vec![
-                        ("step", json!(turn)),
-                        ("phase", s("acceptance_spec")),
-                        ("ok", json!(true)),
-                        ("applicable", json!(!spec.is_null())),
-                        ("metrics", metrics),
-                        ("examples", json!(if py::truthy(examples) { py::list(examples).len() } else { 0 })),
-                        ("oracle", json!(py::truthy(get(&value, "oracle")))),
-                        // Kept so a refusal can be replayed (session C: Medium ml-kmeans, 2026-10-26).
-                        ("command", command),
-                        ("example_args", Value::Array(example_args)),
-                        ("spec_examples", spec_examples(&value)?),
-                        ("examples_not_stated", json!(dropped.len())),
-                    ]));
-                }
-                Err(error) if error.is("ValueError") || error.is("OSError") => {
-                    if error.message() == "developer_deadline" {
-                        return Err(error);
-                    }
-                    let reason = py::or(error.message(), &error.type_name()).to_string();
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("acceptance_spec")), ("ok", json!(false)), ("reason", s(&reason))]));
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        let mut spec = self.st().tl.acceptance_spec.clone();
-        if spec.is_null() {
-            return Ok(Vec::new());
-        }
-        // The command was written before the code: it runs the program actually delivered.
-        if spec["command"].is_array() {
-            spec["command"] = crate::developer_checker::resolve_command(&spec["command"], &crate::developer_checker::source_paths(h.workspace));
-        }
-        self.phase(h, "Progetto: provo il programma come lo userebbe la persona.").await?;
-        let workspace = crate::jobs_bridge::AccWorkspace(h.workspace);
-        let factory = crate::jobs_bridge::AccFactory(h.workspace);
-        let request = self.contract_get("request");
-        let report = acc::check_for_request(&workspace, &spec, &h.cancel.as_value(), &factory, request.as_str().unwrap_or("")).await.map_err(JobError::from)?;
-        let snapshot = Value::Object(self.source_snapshot(h)?);
-        let fingerprint = acc::source_fingerprint(&snapshot).map_err(JobError::from)?;
-        let mut failures: Vec<Value> = py::list(&report["examples"]).to_vec();
-        let disagreements = py::list(&report["disagreements"]).to_vec();
-        let waived = !disagreements.is_empty() && !self.st().tl.acceptance_waived.is_empty();
-        if !disagreements.is_empty() && !waived {
-            failures.extend(disagreements.iter().cloned());
-            self.tl(|t| {
-                t.acceptance_waived.insert(fingerprint.clone());
-            });
-        }
-        let unvalidated = if py::has(&report, "unvalidated") { report["unvalidated"].clone() } else { json!([]) };
-        let mut row = vec![
-            ("step", json!(turn)),
-            ("phase", s("acceptance")),
-            ("ok", json!(failures.is_empty())),
-            ("ran", report["ran"].clone()),
-            ("oracle", report["oracle"].clone()),
-        ];
-        // Why an oracle was rejected, when it was (S2 analysis: 9 rejections, no reason kept).
-        if py::truthy(get(&report, "oracle_reason")) {
-            row.push(("oracle_reason", report["oracle_reason"].clone()));
-        }
-        row.extend([
-            ("example_failures", report["examples"].clone()),
-            ("disagreements", report["disagreements"].clone()),
-            ("waived", json!(waived)),
-            ("unvalidated_disagreements", unvalidated),
-        ]);
-        self.history_push(dict(row));
-        if !failures.is_empty() {
-            let blocks = self.tl(|t| {
-                t.acceptance_blocks += 1;
-                t.acceptance_blocks
-            });
-            if blocks > self.tcfg().acceptance_blocks_per_job {
-                // What the person reads with the delivery: plain Italian, not the host's English.
-                let concern = acc::acceptance_concern(&failures);
-                self.tl(|t| t.review_concerns = s(&concern));
-                self.history_push(dict(vec![
-                    ("step", json!(turn)),
-                    ("phase", s("acceptance_overridden")),
-                    ("blocks", json!(blocks)),
-                    ("concern", s(text::head(&concern, 500))),
-                ]));
-                return Ok(Vec::new());
-            }
-        }
-        Ok(failures)
-    }
 
     /// The project's own Python tests, run as they are: each file loaded from its folder with the
     /// project on the import path, as the `python_test` profile does (run_command runs in build/).
@@ -3591,7 +3377,7 @@ impl Job {
             ("desktop_saved", json!(false)),
             // What the Artefatti page lists: the ZIP's files and the output file the request names.
             ("delivered_files", json!(zip_names(&bytes))),
-            ("declared_output", s(&py::str_or_empty(get(&st.tl.acceptance_contract, "output")))),
+            ("declared_output", s("")),
         ]);
         drop(st);
         py::set(&mut final_, "acceptance", self.delivered_facts(h)?);
@@ -3802,203 +3588,13 @@ impl Job {
             out = self.with_summary(out);
             return Ok(Some(out));
         }
-        let mut line = crate::developer_brief::understood(&brief, 10).map_err(JobError::from)?;
-        if self.a().contract_first {
-            self.make_contract(h).await?;
-            let contract = self.st().tl.acceptance_contract.clone();
-            if py::truthy(&contract) {
-                line = format!("{line}\n{}", crate::developer_checker::contract_text(&contract));
-            }
-        }
+        let line = crate::developer_brief::understood(&brief, 10).map_err(JobError::from)?;
         self.phase(h, &line).await?;
         Ok(None)
     }
 
-    /// The acceptance contract: 2-4 checks "given this input, a person sees this", from the request
-    /// alone, before any code. A failed call never blocks: nobody then observes the contract, and the
-    /// delivery says so.
-    pub async fn make_contract(&self, h: &Host<'_>) -> JR<()> {
-        if self.st().tl.contract_asked {
-            return Ok(());
-        }
-        self.tl(|t| t.contract_asked = true);
-        // The program files the brief plans, so the contract runs what Arc will write (live test
-        // 2026-10-30, b2: three separate tools planned, a contract on a main.py nobody wrote).
-        let planned = crate::developer_brief::planned_programs(&self.st().tl.brief);
-        self.ask_contract(h, &planned, true).await
-    }
 
-    /// One ask for the contract on `planned` program files; `cover_parts` asks a second time when a
-    /// planned program has no check.
-    async fn ask_contract(&self, h: &Host<'_>, planned: &[String], cover_parts: bool) -> JR<()> {
-        use crate::developer_checker as checker;
-        let contract = self.contract();
-        let files: Vec<(String, String)> = self
-            .input_previews()
-            .into_iter()
-            .map(|(path, lines)| (path.rsplit('/').next().unwrap_or(&path).to_string(), lines))
-            .collect();
-        let request = py::str_of(py::idx(&contract, "request")?);
-        let messages = checker::contract_messages_on(&request, &py::str_of(py::idx(&contract, "runtime")?), &files, h.today.as_deref());
-        let web = contract["static_format"] == "html";
-        let planned = if web { &[][..] } else { planned };
-        let (messages, schema, name) = if web {
-            let paths = checker::source_paths(h.workspace);
-            let page = crate::static_delivery::entry("html", &paths, &request).filter(|p| paths.contains(p));
-            (checker::for_web_delivery(messages, page.as_deref()), checker::web_contract_schema(), "WEB_CONTRACT_SCHEMA")
-        } else {
-            (checker::with_planned(messages, planned), checker::contract_schema(), "CONTRACT_SCHEMA")
-        };
-        let generator = CheckerGenerator {
-            job: self, h, messages: messages.clone(), schema, name,
-            limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate, step: "contract",
-        };
-        let started = monotonic();
-        let outcome = async { py::unpack2(self.generation(h, &generator, json!([])).await?) }.await;
-        // Every part of the plan has a check, or the contract is asked for once more (final25 B&B: two
-        // checks on one module of three, and the wrong breakfast count was never run).
-        let outcome = match outcome {
-            Ok((value, metrics)) => {
-                let missing = checker::uncovered_parts(&checker::validate_contract(&value), planned);
-                if missing.is_empty() || !cover_parts {
-                    Ok((value, metrics))
-                } else {
-                    let again = CheckerGenerator {
-                        job: self, h, messages: checker::with_missing(messages, &missing), schema: checker::contract_schema(), name: "CONTRACT_SCHEMA",
-                        limit: checker::CONTRACT_LIMIT_S, callable: h.contract_generate, step: "contract",
-                    };
-                    let second = async { py::unpack2(self.generation(h, &again, json!([])).await?) }.await;
-                    let second_value = match &second {
-                        Ok((v, _)) => checker::validate_contract(v),
-                        Err(error) if error.message() == "developer_deadline" => return Err(second.unwrap_err()),
-                        Err(_) => Value::Null,
-                    };
-                    let chosen = checker::better_contract(checker::validate_contract(&value), second_value, planned);
-                    self.history_push(dict(vec![("phase", s("contract_retry")), ("missing", json!(missing)),
-                                                ("still_missing", json!(checker::uncovered_parts(&chosen, planned)))]));
-                    Ok((chosen, metrics))
-                }
-            }
-            other => other,
-        };
-        self.spent("contract", started);
-        match outcome {
-            Ok((value, metrics)) => {
-                // Only texts the request states are compared literally (live test final5, request 10).
-                let validated = checker::validate_contract(&value);
-                let wrong_web_target = web && (validated["kind"] != "web" || value["command"] != json!([]));
-                if wrong_web_target {
-                    self.tl(|t| t.acceptance_contract = Value::Null);
-                    self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(false)), ("reason", s("invalid_web_contract")), ("metrics", metrics)]));
-                    return Ok(());
-                }
-                let (valid, not_stated) = checker::stated_shows(&validated, &request);
-                // Check digits are the host's arithmetic, never the model's (live test 2026-10-30, b2).
-                let (valid, digits) = if valid.is_null() { (valid, Vec::new()) } else { crate::check_digits::fixed_contract(&valid) };
-                self.tl(|t| t.acceptance_contract = valid.clone());
-                // Which model wrote it (the engine substituted models on 2026-11-24).
-                let writer = if py::truthy(&self.a().review_v2_model) { self.a().review_v2_model.clone() } else { self.st().model.clone() };
-                let row = dict(vec![("phase", s("contract")), ("ok", json!(!valid.is_null())), ("model", writer),
-                                    ("contract", valid), ("shows_not_stated", json!(not_stated)),
-                                    ("check_digits_fixed", json!(digits.len())), ("metrics", metrics)]);
-                // Asked before any tool call, it would miss the per-call journaling: recorded here.
-                if let Some(journal) = self.journal().filter(|j| j.current_call().is_none()) {
-                    journal.check(None, &row);
-                }
-                self.history_push(row);
-            }
-            Err(error) if error.is("ValueError") || error.is("OSError") => {
-                if error.message() == "developer_deadline" {
-                    return Err(error);
-                }
-                let reason = py::or(error.message(), &error.type_name()).to_string();
-                // The time a failed contract took, which no metrics show (job-time 2026-11-02).
-                let elapsed = py::float(dt::round1(monotonic() - started));
-                self.history_push(dict(vec![("phase", s("contract")), ("ok", json!(false)), ("reason", s(&reason)), ("elapsed_s", elapsed)]));
-            }
-            Err(error) => return Err(error),
-        }
-        Ok(())
-    }
 
-    /// The independent checker on the current source: it sees neither the code nor Arc's tests.
-    /// Returns a finish refusal while the checker may still block, else None.
-    pub async fn run_checker(&self, h: &Host<'_>, turn: i64) -> JR<Option<Value>> {
-        use crate::developer_checker as checker;
-        self.phase(h, "Progetto: provo il programma come lo useresti tu.").await?;
-        // A contract asked before the code that came back with none (live test final27: the answer
-        // ran into the token cap, review_output_limit) is asked once more, now naming the programs
-        // Arc delivered; otherwise a working program goes out «Con riserve» as no_contract.
-        let again = {
-            let st = self.st();
-            st.tl.acceptance_contract.is_null() && st.tl.contract_asked && !st.tl.contract_again
-        };
-        if again {
-            self.tl(|t| t.contract_again = true);
-            let planned = checker::delivered_programs(&checker::source_paths(h.workspace));
-            self.ask_contract(h, &planned, false).await?;
-        }
-        let attachments: Vec<(String, Vec<u8>)> = self
-            .copied_inputs()
-            .iter()
-            .map(|item| (py::str_of(get(item, "name")), py::bytes_of(get(item, "data")).unwrap_or_default()))
-            .collect();
-        let mut contract = self.st().tl.acceptance_contract.clone();
-        if contract["command"].is_array() {
-            contract["command"] = checker::resolve_command(&contract["command"], &checker::source_paths(h.workspace));
-        }
-        if contract["kind"] == "web" {
-            contract["delivery_request"] = self.contract_get("request");
-        }
-        let state = self.source_state(h)?;
-        let web_contract_hash = (contract["kind"] == "web" && self.contract_get("static_format") == "html")
-            .then(|| py::sha256_hex(contract.to_string().as_bytes()));
-        if let Some(hash) = &web_contract_hash {
-            let cached = &self.st().tl.checker_verdict;
-            if cached["state"] == "observed_pass" && cached["source_state"] == state && cached["web_contract_sha256"] == hash.as_str() {
-                return Ok(None);
-            }
-        }
-        let judge = CheckerJudge { job: self, h };
-        let vision = CheckerVision { h };
-        let mut verdict = checker::check(h.workspace, &contract, &attachments, Some(&judge), Some(&vision), &h.cancel.as_value(), &s(&state)).await?;
-        if contract["kind"] == "cli" {
-            verdict["cli_contract_sha256"] = json!(py::sha256_hex(contract.to_string().as_bytes()));
-            if let Some(row) = self.st().history.iter().rev().find(|r| r["phase"] == "acceptance" && r["step"] == turn) {
-                let mut acceptance = row.clone();
-                acceptance.as_object_mut().unwrap().remove("step");
-                verdict["host_acceptance"] = acceptance;
-            }
-        }
-        if let Some(hash) = web_contract_hash { verdict["web_contract_sha256"] = json!(hash); }
-        if h.cancel.is_set() {
-            return Err(JobError::cancelled());
-        }
-        self.tl(|t| t.checker_verdict = verdict.clone());
-        self.history_push(dict(vec![
-            ("step", json!(turn)),
-            ("phase", s("checker")),
-            ("state", get(&verdict, "state").clone()),
-            ("reason", get(&verdict, "reason").clone()),
-            ("detail", s(text::head(&py::str_or_empty(get(&verdict, "detail")), 300))),
-            // Every problem Arc was told, not only the first (live job 2026-11-03: prova 3 unknown afterwards).
-            ("problems", get(&verdict, "problems").clone()),
-            ("checks", get(&verdict, "checks").clone()),
-            ("ran", get(&verdict, "ran").clone()),
-            ("observed", get(&verdict, "observed").clone()),
-        ]));
-        let reason = get(&verdict, "reason").as_str().unwrap_or("").to_string();
-        if get(&verdict, "state").as_str() != Some("observed_pass") && checker::blocking(&reason) {
-            let detail = py::str_or_empty(get(&verdict, "detail"));
-            // A mismatch only the model judge saw is its opinion, not an observed defect.
-            let actionable = checker::actionable(&reason) && verdict["judged"] != json!(true);
-            if self.rework_allowed(turn, "checker", &format!("{reason}: {detail}"), actionable) {
-                self.tl(|t| t.checker_blocks += 1);
-                return Ok(Some(checker::feedback(&verdict)));
-            }
-        }
-        Ok(None)
-    }
 
     /// The end-of-job rule (lavori-veloci 2026-11-24): a finish goes back to the model only for a
     /// defect the host observed in the delivered artifact and the model can act on (`actionable`),
@@ -4090,44 +3686,6 @@ impl Job {
         Ok(json!({"state": "facts", "facts": self.facts(), "notes": self.st().tl.delivery_notes.clone(), "source_state": state}))
     }
 
-    /// The checker's verdict for exactly the delivered source; a verdict on older code is stale.
-    pub fn acceptance_verdict(&self, h: &Host<'_>) -> JR<Value> {
-        let (verdict, contract) = {
-            let st = self.st();
-            (st.tl.checker_verdict.clone(), st.tl.acceptance_contract.clone())
-        };
-        let without_observed = |v: &Value| {
-            let mut v = v.clone();
-            if let Value::Object(m) = &mut v {
-                m.shift_remove("observed");
-            }
-            v
-        };
-        // A failure the rule delivered without rework: never verified, with its reason.
-        if let Some(failure) = self.st().tl.declined_failure.clone() {
-            let mut out = if verdict.is_null() { json!({"checks": py::list(get(&contract, "checks")).len(), "ran": 0}) } else { without_observed(&verdict) };
-            py::set(&mut out, "state", s("reserved"));
-            py::set(&mut out, "reason", s("check_failed"));
-            py::set(&mut out, "detail", s(text::head(&failure, 300)));
-            return Ok(out);
-        }
-        if verdict.is_null() {
-            return Ok(dict(vec![
-                ("state", s("reserved")),
-                ("reason", s(if contract.is_null() { "no_contract" } else { "not_executed" })),
-                ("detail", s("")),
-                ("checks", json!(py::list(get(&contract, "checks")).len())),
-                ("ran", json!(0)),
-            ]));
-        }
-        let mut out = without_observed(&verdict);
-        if get(&verdict, "source_state").as_str() != Some(self.source_state(h)?.as_str()) {
-            py::set(&mut out, "state", s("reserved"));
-            py::set(&mut out, "reason", s("stale"));
-            py::set(&mut out, "detail", s(""));
-        }
-        Ok(out)
-    }
 
     // Project memory and the person's preferences (M1.16) ------------------
 
@@ -4344,13 +3902,6 @@ impl Job {
                 }
             }
         }
-        if self.a().contract_first && !run_only && !self.st().tl.contract_asked {
-            self.make_contract(h).await?;
-            let contract = self.st().tl.acceptance_contract.clone();
-            if py::truthy(&contract) {
-                self.phase(h, &crate::developer_checker::contract_text(&contract)).await?;
-            }
-        }
         // The brief's independent parts: the host starts a builder for each in the first turn.
         if self.a().delegate && !run_only {
             let runtime = self.contract_get("runtime").as_str().unwrap_or("").to_string();
@@ -4399,7 +3950,7 @@ impl Job {
             if let Some(path) = &recovery {
                 view = json!([
                     {"role":"system","content":format!("Return the complete standalone HTML document as source text. Start with <!DOCTYPE html> and end with </html>. Implement the user's request and acceptance criteria within the output budget. {}", earendel_sandbox::offline_html::AUTHOR_NOTE)},
-                    {"role":"user","content":json!({"request":self.contract_get("request"),"filename":path,"acceptance":crate::developer_checker::contract_text(&self.st().tl.acceptance_contract)}).to_string()}
+                    {"role":"user","content":json!({"request":self.contract_get("request"),"filename":path}).to_string()}
                 ]);
             }
             let generator = ActorGenerator { job: self, h, thinks: thinks.clone(), direct_html: recovery.is_some() };
@@ -4632,31 +4183,6 @@ impl Job {
     }
 }
 
-/// The view: opening, the drop note, and every kept exchange (elided where marked).
-/// The spec's examples as the acceptance_spec history row keeps them, so a refusal can be replayed
-/// (S2 analysis, 2026-10-27: without the expected outputs no refusal could be): args and exit_code as
-/// given, stdin and stdout as `str(...)[:500]`, dict examples only, at most ten.
-fn spec_examples(value: &Value) -> JR<Value> {
-    use crate::developer_review_v2::pyv;
-    let examples = get(value, "examples");
-    let mut kept = Vec::new();
-    if py::truthy(examples) {
-        for e in pyv::iter(examples).map_err(JobError::from)? {
-            if !py::is_dict(&e) {
-                continue;
-            }
-            let mut row = Map::new();
-            for key in ["args", "stdin", "stdout", "exit_code"] {
-                let field = pyv::get_or_null(&e, key).map_err(JobError::from)?;
-                let field = if key == "stdin" || key == "stdout" { s(text::head(&pyv::fstr(field), 500)) } else { field.clone() };
-                row.insert(key.into(), field);
-            }
-            kept.push(Value::Object(row));
-        }
-    }
-    kept.truncate(10);
-    Ok(Value::Array(kept))
-}
 
 fn render_state(t: &ToolState) -> Vec<Value> {
     let mut view: Vec<Value> = t.opening.iter().take(2).cloned().collect();
@@ -5052,30 +4578,6 @@ mod helper_tests {
     }
 }
 
-#[cfg(test)]
-mod acceptance_history_tests {
-    use super::*;
-
-    /// tests/test_acceptance_evidence.py (main b55c24ad): the acceptance_spec row keeps the spec's examples,
-    /// stdin and stdout cut to 500 characters (str() of what is there), dicts only, at most ten.
-    #[test]
-    fn the_spec_row_keeps_the_examples_cut_to_500_characters() {
-        let long = "é".repeat(501);
-        let value = json!({"examples": [
-            {"args": ["build", "1"], "stdin": long, "stdout": "01 03", "exit_code": 0, "extra": 1},
-            "not a dict",
-            {"stdout": 5}
-        ]});
-        let kept = spec_examples(&value).unwrap();
-        assert_eq!(kept, json!([
-            {"args": ["build", "1"], "stdin": "é".repeat(500), "stdout": "01 03", "exit_code": 0},
-            {"args": null, "stdin": "None", "stdout": "5", "exit_code": null}
-        ]));
-        let many = json!({"examples": vec![json!({"args": []}); 12]});
-        assert_eq!(spec_examples(&many).unwrap().as_array().map(Vec::len), Some(10));
-        assert_eq!(spec_examples(&json!({"examples": null})).unwrap(), json!([]));
-    }
-}
 
 #[cfg(test)]
 mod delivered_tests {

@@ -25,14 +25,9 @@ fn brief_error(fail: earendel_job::developer_review_v2::PyFail) -> RtErr {
 }
 
 pub(super) fn publication_outcomes(result: &Value) -> (&'static str, &'static str) {
-    if earendel_job::developer_checker::labelled_verified(result) {
-        ("verified", "verified")
-    } else if result["acceptance"]["state"] == "facts" {
-        // No verdict (founder decision 2026-11-25): delivered, the person decides.
-        ("delivered", "completed")
-    } else {
-        ("reserved", "completed")
-    }
+    // No verdict (founder decision 2026-11-25): every delivery is delivered, the person decides.
+    let _ = result;
+    ("delivered", "completed")
 }
 
 pub(super) fn replay_headline(receipt: &Value) -> String {

@@ -57,7 +57,7 @@ mod tests {
         FORCED.with(|f| f.set(Some(true)));
         assert_eq!(cancelled(), "Request cancelled.");
         assert!(failed().starts_with("The command `ls` failed (exit 2, 1.2 s). No file was published."), "{}", failed());
-        assert_eq!(verified(), "Project verified: build e test superati.");
+        assert_eq!(verified(), "Done.");
         assert_eq!(schedule(), "Every Monday at 09:00");
         assert_eq!(cloud()["meta"]["description"], "In the cloud: this chat's messages go to Anthropic.", "{}", cloud());
         assert!(timeout().starts_with("The work stopped before delivery: the work's total time ran out."), "{}", timeout());
@@ -65,7 +65,7 @@ mod tests {
         FORCED.with(|f| f.set(Some(false)));
         assert_eq!(cancelled(), earendel_core::reasoning::CANCELLED);
         assert!(failed().starts_with("Il comando `ls` non è riuscito (uscita 2, 1.2 s). Nessun file è stato pubblicato."), "{}", failed());
-        assert_eq!(verified(), "Progetto verificato: build e test superati.");
+        assert_eq!(verified(), "Fatto.");
         assert_eq!(schedule(), "Ogni lunedì alle 09:00");
         assert_eq!(cloud()["meta"]["description"], "Nel cloud: i messaggi di questa chat vanno a Anthropic.");
         FORCED.with(|f| f.set(None));

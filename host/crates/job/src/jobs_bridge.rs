@@ -10,7 +10,6 @@
 //! with `_STREAM_PROGRESS`/`LIVE` set as the job sets them), and answers `{'ok': value}` or
 //! `{'error': {...}}` with the exception's classes, message, id and the attributes the job reads.
 
-use crate::developer_acceptance as acc;
 use crate::developer_job::{ClassAttrs, Host, Job, Kind, Transport};
 use crate::developer_jobs::JobsConfig;
 use crate::developer_review_v2::{self as v2, ChatCall, Fut, Generated, PyFail};
@@ -353,59 +352,12 @@ fn stage_object(stage: &Value) -> Value {
     stage.get(STAGE_REF).cloned().unwrap_or_else(|| stage.clone())
 }
 
-/// The acceptance module's view of the job's workspace.
-pub struct AccWorkspace<'w>(pub &'w dyn Workspace);
 
-fn acc_run<'a>(w: &'a dyn Workspace, argv: Vec<Value>, options: acc::RunOptions) -> Fut<'a, Result<Value, PyFail>> {
-    Box::pin(async move {
-        let stdin = options.stdin.map(|b| py::bytes_value(&b));
-        w.run_command(Value::Array(argv), options.cancel_event, options.timeout, stdin).await.map_err(JobError::into_fail)
-    })
-}
 
-impl acc::Workspace for AccWorkspace<'_> {
-    fn write_file<'a>(&'a self, path: &'a str, text: Value) -> Fut<'a, Result<Value, PyFail>> {
-        Box::pin(async move { self.0.write_file(&s(path), &text).map(|_| Value::Null).map_err(JobError::into_fail) })
-    }
-    fn run_command<'a>(&'a self, argv: Vec<Value>, options: acc::RunOptions) -> Fut<'a, Result<Value, PyFail>> {
-        acc_run(self.0, argv, options)
-    }
-    fn has_root(&self) -> Result<bool, PyFail> {
-        Ok(self.0.root().map_err(JobError::into_fail)?.is_some_and(|root| !root.is_empty()))
-    }
-    fn has(&self, name: &str) -> Result<bool, PyFail> {
-        Ok(self.0.has(name))
-    }
-    fn write_output(&self, path: &str, payload: &[u8]) -> Result<(), PyFail> {
-        self.0.write_output(path, &py::bytes_value(payload)).map_err(JobError::into_fail)
-    }
-    fn remove_output(&self, path: &str) -> Result<(), PyFail> {
-        self.0.remove_output(path).map_err(JobError::into_fail)
-    }
-}
 
-struct AccOwned<'w>(Box<dyn Workspace + 'w>);
 
-impl acc::Workspace for AccOwned<'_> {
-    fn write_file<'a>(&'a self, path: &'a str, text: Value) -> Fut<'a, Result<Value, PyFail>> {
-        Box::pin(async move { self.0.write_file(&s(path), &text).map(|_| Value::Null).map_err(JobError::into_fail) })
-    }
-    fn run_command<'a>(&'a self, argv: Vec<Value>, options: acc::RunOptions) -> Fut<'a, Result<Value, PyFail>> {
-        acc_run(self.0.as_ref(), argv, options)
-    }
-}
 
-/// `Workspace(root)` for the acceptance oracle.
-pub struct AccFactory<'w>(pub &'w dyn Workspace);
 
-impl acc::WorkspaceFactory for AccFactory<'_> {
-    fn open<'a>(&'a self, root: &'a std::path::Path) -> Fut<'a, Result<Box<dyn acc::Workspace + 'a>, PyFail>> {
-        Box::pin(async move {
-            let fresh = self.0.open_fresh(root).await.map_err(JobError::into_fail)?;
-            Ok(Box::new(AccOwned(fresh)) as Box<dyn acc::Workspace + 'a>)
-        })
-    }
-}
 
 /// The Python schema object and validator for a named schema (review v2 and acceptance), so an
 /// injected generator receives the objects it would receive from Python.
@@ -1218,7 +1170,6 @@ impl JobObject {
             "try_input_variants" => {
                 job.try_input_variants(h, &py::str_of(arg(p, "command")), arg(p, "path"), &py::str_of(arg(p, "how")), int_of(arg(p, "turn"), 0)).await?
             }
-            "acceptance" => Value::Array(job.acceptance(h, int_of(arg(p, "turn"), 0)).await?),
             "finish" => {
                 let (result, final_) = job.finish(h, arg(p, "summary"), int_of(arg(p, "turn"), 0)).await?;
                 py::tuple(vec![result.unwrap_or(Value::Null), final_.unwrap_or(Value::Null)])
