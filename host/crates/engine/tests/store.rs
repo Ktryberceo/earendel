@@ -326,3 +326,25 @@ fn a_hugging_face_level_resolves_with_its_mtp_head_and_the_preset_uses_it() {
     assert!(ini.contains("spec-type = draft-mtp"), "{ini}");
     assert_eq!(model.url("https://huggingface.co"), format!("https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/{}/Qwen3.5-4B-Q8_0.gguf", h.revision));
 }
+
+/// The Q8_0 levels load at the ubatch their memory was measured at (128), and a Hugging Face level
+/// carries the producer's sampling, as a registry model's Modelfile does.
+#[test]
+fn the_q8_levels_load_at_their_measured_ubatch_with_the_producers_sampling() {
+    let c = Catalog::pinned();
+    for name in ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding"] {
+        assert_eq!(c.find(name).unwrap().ubatch, Some(128), "{name}");
+    }
+    let gemma = c.find("qwen3.8:27b").unwrap();
+    assert!(gemma.defaults.contains(&("temperature".to_string(), 1.0)) && gemma.defaults.contains(&("top_k".to_string(), 64.0)));
+    let light = c.find("qwen3.5:9b").unwrap();
+    assert!(light.defaults.contains(&("temperature".to_string(), 0.6)) && light.defaults.contains(&("top_k".to_string(), 20.0)));
+    // A marker written with the file name after the hash still counts.
+    let dir = scratch("hf-marker");
+    let f = earendel_engine::catalog::HfFile::new("o/r", "c", "m.gguf", 2, &"ab".repeat(32));
+    let p = f.path(&dir);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, b"xy").unwrap();
+    std::fs::write(p.with_extension("gguf.sha256"), format!("{}  m.gguf  https://x\n", "ab".repeat(32))).unwrap();
+    assert!(f.present(&dir).is_some());
+}

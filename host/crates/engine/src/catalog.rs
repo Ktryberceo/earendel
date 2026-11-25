@@ -167,6 +167,8 @@ pub struct Entry {
     pub draft: Option<HfFile>,
     /// The name a person reads, when the source names it otherwise («Gemma 4 26B-A4B»).
     pub display: Option<String>,
+    /// Sampling defaults for a [`Self::hf`] level (a registry model has its Modelfile's params).
+    pub defaults: Vec<(String, f64)>,
 }
 
 /// One pinned file of a Hugging Face repository at a commit.
@@ -199,7 +201,8 @@ impl HfFile {
         let path = self.path(models);
         let size_ok = std::fs::metadata(&path).is_ok_and(|m| m.len() == self.size);
         let marker = path.with_extension("gguf.sha256");
-        (size_ok && std::fs::read_to_string(marker).is_ok_and(|s| s.trim() == self.sha256)).then_some(path)
+        // The marker starts with the hash (`<sha256>  <file>  <url>` on the offers' older copies).
+        (size_ok && std::fs::read_to_string(marker).is_ok_and(|s| s.split_whitespace().next() == Some(self.sha256.as_str()))).then_some(path)
     }
 }
 
@@ -225,6 +228,7 @@ impl Entry {
             hf: None,
             draft: None,
             display: None,
+            defaults: Vec::new(),
         }
     }
 
@@ -236,6 +240,12 @@ impl Entry {
         e.hf = Some(model);
         e.draft = draft;
         e.display = Some(display.into());
+        // The producer's sampling as the measures used it (memoria-modelli/finestre/campagna.py):
+        // Qwen temperature 0.6, top-k 20; Gemma temperature 1, top-k 64; top-p 0.95, min-p 0.
+        let (t, k) = if display.starts_with("Gemma") { (1.0, 64.0) } else { (0.6, 20.0) };
+        e.defaults = vec![("temperature".into(), t), ("top_k".into(), k), ("top_p".into(), 0.95), ("min_p".into(), 0.0)];
+        // Memory measured at ubatch 128 (42.11, 32.67 GB): at 512 the compute buffers grow with the context.
+        e.ubatch = Some(128);
         e
     }
 
@@ -302,7 +312,12 @@ impl Catalog {
                 Some(HfFile::new("ggml-org/gemma-4-26B-A4B-it-GGUF", "1ca99aae748b4b01f609fa51eb23682ee5f00b85", "mtp-gemma-4-26B-A4B-it-Q8_0.gguf", 461_766_784, "ea4f772ffb70e02127c5f142f9ed9af97add7ca0f2bcc7b277244a9771b436bd"))),
             // Qwen3.6 35B-A3B Q8_0 with its MTP layer (the registry's manifest, model layer e143bcc4…):
             // 6/8 Arc Bench, median 3 min 45 s, 55 tok/s; replaces the coding Q4_K_M.
-            Entry::new("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b-a3b-mtp-q8_0", "c61138a79add459de71c9227941af0a2aaa89597e4c1e81a611043d43cd6d023"),
+            {
+                let mut heavy = Entry::new("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b-a3b-mtp-q8_0", "c61138a79add459de71c9227941af0a2aaa89597e4c1e81a611043d43cd6d023");
+                // 42.11 GB is measured at ubatch 128.
+                heavy.ubatch = Some(128);
+                heavy
+            },
             // The registry's current qwen3-vl:8b keeps the projector apart (llama.cpp needs it as
             // a file); the older local tag (901cae73…) has vision tensors inside the weights.
             Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", "9cf69da2b16d097f7def535917c4b55a95d6c7ee5700eb69ab86b01b3cfca487"),
