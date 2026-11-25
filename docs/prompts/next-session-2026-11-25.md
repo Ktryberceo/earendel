@@ -86,3 +86,22 @@ request, and finish it with a test in the real sandbox and a live run in the app
 The item works in the app on a request nobody used to tune it, its test runs in check.sh, and
 ROADMAP Now, PROGRESS and LEARNINGS say what changed and what is next.
 </done_when>
+
+## Update 2026-11-25 12:10 (coordinator, end of session)
+
+Main f72833bb + merges is built as `/Volumes/M2 990 PRO/Earendel-builds/dist-unica-f72833bb/Earendel.app`
+(not tried live yet). It holds: new default models (Qwen3.5 4B, Gemma 4 26B-A4B, Qwen3.6 35B-A3B, Q8+MTP),
+official centred provider logos, t3code-style panel toggles, the chat/panel Stop fixes (5be009fb), offline
+Python/Node libraries with npm in the sandbox, a shell runtime, delivery commands that work outside the venv,
+chat while a job runs, corrections into a running job, loop guard. Live results of the previous build
+d3769b0d: `output/collaudo-unica/NOTE-lavoro.md`.
+
+Open, in order:
+1. Try f72833bb live in ENGLISH first (founder: the launch is in English), then Italian; any Italian left in
+   the English UI or answers is a defect.
+2. Visual output is never seen by the model in one-model mode (view_image unavailable): the football game drew
+   a quarter of the pitch unnoticed. Make check_web report what is drawn (blank canvas share, drawn bounds).
+3. Chat in another chat waits ~83 s while a job runs (one model, one slot).
+4. A small Python project was split into three sequential sub-agents: 36 min.
+5. Rust word count: hyphenated words merged; the delivered example file was deleted by the job.
+6. `crates/documents/tests/scanned.rs` fails under load in the full run, passes alone.
