@@ -426,6 +426,33 @@ def remind_last_user(body, text):
             parts[-1]["text"] = parts[-1].get("text", "") + text
 
 
+# Build 22 (b22c-H_m1-pycsv-segue): a follow-up answered in the chat imitated the job's progress view
+# that an earlier answer of the chat carried (plan, «Ha modificato 1 file», tool steps with diffs and
+# a command's traceback): no tool ran, the person's file did not change, and the answer said it had.
+JOB_VIEW = re.compile(
+    r'<details\b[^>]*\btype="tool_calls"[^>]*>.*?</details>'
+    r'|<details>\s*<summary>(?:Piano|Plan)\b.*?</details>'
+    r'|^(?:Ha |Legge |Modifica |Esegue |Has |Read |Changed |Ran )[^\n]*\u00b7 \d+(?::\d+)?(?: s| min)?$',
+    re.S | re.M)
+NO_TOOLS_NOTE = ("[In questa chat non hai strumenti che modificano o eseguono file. Non scrivere passi, piani, "
+                 "diff o risultati di comandi, e non dire di aver modificato, creato o eseguito qualcosa. Se la persona "
+                 "chiede di cambiare il programma, dille che lo faccio nel progetto.]")
+
+
+def drop_job_views(body):
+    """The earlier answers without the job's progress view (steps, plan, the summary line): the chat
+    model reads what was said, not a format to copy. True when one was taken out."""
+    dropped = False
+    for m in body.get("messages") or []:
+        if not isinstance(m, dict) or m.get("role") != "assistant" or not isinstance(m.get("content"), str):
+            continue
+        text = JOB_VIEW.sub("", m["content"])
+        if text != m["content"]:
+            m["content"] = re.sub(r"\n{3,}", "\n\n", text).strip()
+            dropped = True
+    return dropped
+
+
 def add_system_note(body, note):
     """`note` at the end of the first system message (one at the top when there is none): the chat
     templates refuse a system message anywhere but first."""
@@ -984,6 +1011,8 @@ class Filter:
                 __metadata__.pop(key, None)
         if isinstance(__metadata__, dict):
             __metadata__['earendel_file_contract'] = contract
+        if drop_job_views(body):
+            add_system_note(body, NO_TOOLS_NOTE)
         question = next((_text_of(m.get("content")) for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"), "")
         tables = []
         found = await choose_file_context(body, question=question, tables=tables, user=__user__)
