@@ -77,6 +77,9 @@ final class CloudSettingsView: NSView {
         r.orientation = .horizontal
         r.spacing = 8
         r.alignment = .centerY
+        // A wrapping description resists at 750 too: without this, «Salva» shown after «Altro…»
+        // was squeezed to a sliver at the row's right edge instead of the words narrowing.
+        for view in views { view.setContentCompressionResistancePriority(.required, for: .horizontal) }
         return r
     }
 
