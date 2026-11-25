@@ -14,7 +14,9 @@
 - On a project that already has files, the brief quotes their signatures and never names a class or function that is neither in the request nor in the files; a file the project already had is changed with apply_edit, not rewritten, from the first write.
 - A request to make a program, game, app, page, tool or script always becomes a project with files, whatever the wording; a correction in a chat that has a project continues that project.
 - With no language or technology named, a game, animation, visualization or simulation is delivered as one offline HTML page.
-- Rust projects may use crates from the offline mirror; `cargo build`, `cargo test` and `cargo run` work in a job.
+- Rust projects may use crates from the offline mirror; `cargo build`, `cargo test` and `cargo run` work in a job; a project with a Cargo.toml is always built with cargo, and a failed build shows its errors before its warnings.
+- Stop in the chat reaches a running project job and ends the model's turn in progress.
+- A page check accepts the step names models write (press a key without a target, wait) and reports which numbers on the page changed by themselves.
 - Removed the acceptance contract, the checker, the acceptance examples and their oracle, and the verdict labels (about 5,000 lines).
 - Rust projects may use Cargo when the package has no dependencies and no build.rs: `cargo build` and `cargo test` run offline in the sandbox with their own CARGO_HOME, and the program is `build/app`.
 - check_web returns the page text before the steps and after each step; a vision model that failed is not waited for again in the same job.

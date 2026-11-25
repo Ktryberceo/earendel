@@ -346,7 +346,9 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    measurable offline; loopback bypasses it). Steps: click (accessible
    name), type (field label), press (Enter, Tab…). Result: page text, controls, console errors,
    missing files, blocked requests, `build/web-check/screenshot.png`. Arc gets the `check_web` tool in
-   web jobs (role `frontend` or a static HTML page); each step returns the page text after it.
+   web jobs (role `frontend` or a static HTML page); each step returns the page text after it and
+   which numbers changed (a `wait` says «in N s without input»); press, hold, click and wait need no
+   target, and common step names (key, sleep, tap, fill) are accepted.
    Not covered: a project server (`server.mjs`), binary assets (sources are UTF-8 only).
 9. **Host SDK for native apps** — `scripts/developer-support/earendel_macos.rs`: window,
    drawing, keys, and `ScreenSampler`/`capture_screen`, using only AppKit/CoreGraphics through

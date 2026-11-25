@@ -1331,6 +1331,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   the project's tests pass, the page runs without a JS error, and what the model ran with its exit code and output.
   Lesson: a host check earns a gate only when its failure is a fact (an error message), never a reading of what the
   output should be.
+- **2026-11-25 — A page check the model cannot write is a check that never runs.** On build 23 the
+  football's `{"action":"press","text":"Space"}` was refused three times (every step needed a target)
+  and the tool schema offered only click/type/press: the model never saw its game run, and a score
+  rising on its own went out. Accept the names models write and say what changed over time (fd11fed1).
 - **2026-11-25 — A request to make something must not depend on the classifier.** On builds 21–22
   «preparami un gioco…» went to chat through the keyword shortcut (no work verb it knew, 311 ms) and
   «Scrivi uno script…» through the classifier (4.3 s): code to copy and «Il file si chiama …» with no

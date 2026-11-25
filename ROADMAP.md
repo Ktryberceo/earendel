@@ -103,16 +103,20 @@ the tests the project already had), allows one edit for a real error message, an
 what ran (the host's checks and the model's last run per file: command, exit code, output excerpt), or says «Non
 l'ho eseguito». An iteration on the same project («non funziona, cambia X») continues it, and a file the project
 already had is changed with apply_edit, not rewritten. Builds on the SSD
-(`/Volumes/M2 990 PRO/Earendel-builds/`): 21 = f6920b7a, 22 = 19ad1510, 23 = 540446f9; the final build
-follows. Next session: `docs/prompts/next-session-2026-11-25.md` (what is in, what is left out and why).
+(`/Volumes/M2 990 PRO/Earendel-builds/`): 21 = f6920b7a, 22 = 19ad1510, 23 = 540446f9, final =
+261bcf02 (`dist-lavori-veloci-final`). Next session: `docs/prompts/next-session-2026-11-25.md` (what is in, what is left out and why).
 Done since:
 - 31ca3525, 59301516: routing by rule (make requests → project, a correction reopens the project);
 - d86e4d93: no technology named → an offline HTML page for visual/interactive requests; a long file
   written in the same job is edited, not rewritten; «non compila: «errore»» in the facts;
 - the mirror commit and 540446f9: cargo with dependencies from the offline mirror only; cargo in
   run_command runs as the cargo checks; src/main.rs found;
-- merged motore-difetti (edaed610, f86f0617, 644d23fd, 6a55f57e), miglioramento (f5c74391),
-  ai/offline-packages (2fd95467);
+- merged motore-difetti (edaed610, f86f0617, 644d23fd, 6a55f57e, e5c21d9e), miglioramento (f5c74391),
+  ai/offline-packages (2fd95467, 897876ad: the skill offers only Rust crates tonight);
+- final build only: the Stop reaches the host (e5c21d9e), ends the model turn in progress (0d29d8e6) and
+  is logged with what it matched (96a6d3c4); check_web takes the step names models write and says which
+  numbers change on their own (fd11fed1); a Cargo.toml decides the build and errors come before warnings
+  (faeaf9dd);
 - left out: Python/Node from the mirror (venv fails at ensurepip in the job sandbox), install_package;
   the follow-up lost on 409 while a stopped job closes (the Stop itself: 0d29d8e6, 96a6d3c4);
 - 73a0bd7d: the judge deleted (contract, checker run and verdict, acceptance examples and oracle, labels;
