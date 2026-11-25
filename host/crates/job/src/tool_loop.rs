@@ -44,6 +44,21 @@ pub const REWORK_NOTE: &str = "Change only what failed, with apply_edit on the e
 /// During a rework, an existing file this long is changed with apply_edit, not rewritten.
 pub const EDIT_REQUIRED_LINES: usize = 40;
 
+/// The person's latest message (the last follow-up of a continued request, else the request) asks
+/// for a whole rewrite: «riscrivi», «rewrite», «start over», «from scratch», or «da capo»/«da zero»
+/// with a redo verb («rifai», «ricomincia», «riparti», «ricrea»). Generic words, Italian and English;
+/// a reason the model writes itself never counts.
+pub fn person_asked_rewrite(request: &str) -> bool {
+    let latest = match request.rfind(earendel_core::developer_intent::FOLLOW_LABEL) {
+        Some(at) => &request[at + earendel_core::developer_intent::FOLLOW_LABEL.len()..],
+        None => request,
+    };
+    let text = latest.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    has(&["riscriv", "rewrite", "re-write", "start over", "start again", "from scratch"])
+        || (has(&["da capo", "da zero"]) && has(&["rifa", "rifà", "ricomincia", "riparti", "ricrea"]))
+}
+
 /// `cargo build`, `cargo test`, `cargo run [-- args]` (with `cd` or flags before them): the verb and
 /// what follows `--` for run. None for anything else.
 pub fn cargo_verb(command: &str) -> Option<(&'static str, String)> {
@@ -3768,13 +3783,16 @@ impl Job {
         let current = h.workspace.read_file(&s(&path)).ok().map(|v| py::str_or_empty(&v))?;
         let lines = current.lines().count();
         let iteration = self.st().tl.start_files.contains(&path);
-        let reason = py::str_or_empty(get(arguments, "rewrite_reason"));
-        // A long existing file is never rewritten whole without a reason, however many times it is
-        // tried (football on the final build: an 11,195-token rewrite refused once after generation,
-        // then a 10,412-token one accepted, 10 of 17 minutes). The tool's description says so first.
+        // A long existing file is rewritten whole only when the person's latest message asks for a
+        // rewrite, however many times it is tried and whatever reason the model gives (football on the
+        // final build: an 11,195-token rewrite refused once, then accepted, 10 of 17 minutes; final2:
+        // refused after 228 s, then accepted with a rewrite_reason copied from the refusal, 237 s more).
+        // The tool's description says so first, so the model need not generate it at all.
         if lines >= EDIT_REQUIRED_LINES {
-            if !reason.trim().is_empty() {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_with_reason")), ("path", s(&path)), ("reason", s(text::head(&reason, 200)))]));
+            let request = self.contract_get("request");
+            if person_asked_rewrite(request.as_str().unwrap_or_default()) {
+                let reason = py::str_or_empty(get(arguments, "rewrite_reason"));
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_asked")), ("path", s(&path)), ("reason", s(text::head(&reason, 200)))]));
                 return None;
             }
         } else if !(iteration && !self.st().tl.rework_open && !current.trim().is_empty() && !self.st().tl.edit_refused.contains(&path)) {
@@ -3790,7 +3808,7 @@ impl Job {
         Some(dict(vec![
             ("ok", json!(false)),
             ("reason", s("edit_required")),
-            ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. A whole rewrite costs minutes of generation. Rewrite it whole only if that is really needed: call write_file with rewrite_reason saying why (for example «riscrittura richiesta dalla persona»)."))),
+            ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. A whole rewrite costs minutes of generation and is accepted only when the person asks for one."))),
         ]))
     }
 
