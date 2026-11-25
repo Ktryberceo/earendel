@@ -2547,3 +2547,21 @@ fn with_one_model_choosing_light_unloads_heavy_then_loads_light_and_the_classifi
     let load_at = order.iter().rposition(|l| l == "/models/load qwen3.5-9b").expect("Light loaded by the switch itself");
     assert!(unload_at < load_at, "unload, then load: {order:?}");
 }
+
+/// In «one» an open job holds Light out: a chat on Light during the job goes to the loaded Heavy and
+/// never sends it away mid-job; once the job closes, the person's Light switches the level again.
+#[test]
+fn with_one_model_a_chat_on_light_during_a_job_does_not_unload_heavy() {
+    let w = world_one(Arc::new(Mutex::new(50.0)), Arc::new(Mutex::new(50.0)));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let unloads = || w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    request(w.port, "POST", "/earendel/job/open", None);
+    let person = json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(person.clone()));
+    assert_eq!(status, 200);
+    assert_eq!(unloads(), 0, "Heavy unloaded mid-job");
+    request(w.port, "POST", "/earendel/job/close", None);
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(person));
+    assert_eq!(status, 200);
+    assert_eq!(unloads(), 1, "after the job the person's Light takes Heavy's place");
+}

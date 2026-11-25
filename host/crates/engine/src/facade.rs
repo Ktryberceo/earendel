@@ -770,7 +770,10 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
             })
         })
         .collect();
-    crate::policy::View { budget_gb: inner.cfg.memory_budget_gb, models, reading, light_held: inner.light_held.load(Ordering::SeqCst) }
+    // One model in memory: an open job holds Light out too (its level is the job's; a chat on Light
+    // then goes to it instead of sending it away mid-job), with nothing unloaded for it.
+    let job_open = inner.cfg.one_model && inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|opened| opened.elapsed() < JOB_HOLD_MAX);
+    crate::policy::View { budget_gb: inner.cfg.memory_budget_gb, models, reading, light_held: inner.light_held.load(Ordering::SeqCst) || job_open }
 }
 
 /// Whether `id` is in memory for the policy: listed by the router, and not unloaded by this engine in
