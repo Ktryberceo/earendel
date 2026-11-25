@@ -589,13 +589,18 @@ fn choose_slots(inner: &Inner, id: &str) {
 /// reading of the window ([`settled_reading`]): its strict figure when lower, and one slot while swap
 /// grows ([`crate::policy::heavy_slots`]); without it, the reading of now.
 fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)], settled: Option<crate::policy::Reading>) -> Option<(u32, f64, f64, f64)> {
+    planned_slots_freeing(inner, e, models, settled, 0.0)
+}
+
+/// [`planned_slots`] once `freed_gb` more are free: models about to unload, left out of `models`.
+fn planned_slots_freeing(inner: &Inner, e: &Entry, models: &[(String, String)], settled: Option<crate::policy::Reading>, freed_gb: f64) -> Option<(u32, f64, f64, f64)> {
     let id = &e.router_id();
     // The same figure as every other decision: the loaded models' weights are not free.
-    let read_now = available_now(inner)?;
-    let read_now = settled.and_then(|r| r.strict_gb).map_or(read_now, |s| read_now.min(s));
+    let read_now = available_now(inner)? + freed_gb;
+    let read_now = settled.and_then(|r| r.strict_gb).map_or(read_now, |s| read_now.min(s + freed_gb));
     // What macOS can give back without swap, beside the loaded models' weights: the slots fit in it too.
     let read_now = match inner.cfg.reclaimable_memory.as_ref().and_then(|read| read()) {
-        Some(r) => read_now.min(crate::memory::beside_loaded_weights(r, loaded_weights_gb(inner))),
+        Some(r) => read_now.min(crate::memory::beside_loaded_weights(r, loaded_weights_gb(inner)) + freed_gb),
         None => read_now,
     };
     let growth = settled.map_or_else(|| swap_growth(inner), |r| r.swap_growth_gb);
@@ -1101,9 +1106,22 @@ fn job_open(inner: &Inner) {
     }
     let heavy_id = heavy.router_id();
     if loaded(&heavy_id) && idle(&heavy_id) && slots < heavy.slots.max(1) {
-        eprintln!("[earendel-engine] {heavy_id} unloaded to load again with the room Light left ({slots} slots now)");
-        unload(inner, &heavy_id);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(heavy_id, Instant::now());
+        // Reload only for more slots: the room Light leaves may give none (final build, «two»: every
+        // job reloaded Heavy to come back with the one slot it had, «26.6 GB for kept models still to
+        // load»: the kept Medium, not Light, held the room). The slots are those the reload would
+        // choose: Light and Heavy itself gone, their memory free.
+        let freed = [&light_id, &heavy_id].iter().filter(|m| loaded(m)).filter_map(|m| memory_of(inner, m)).sum::<f64>();
+        let others: Vec<(String, String)> = models.iter().filter(|(m, _)| *m != light_id && *m != heavy_id).cloned().collect();
+        match planned_slots_freeing(inner, heavy, &others, None, freed) {
+            Some((n, ..)) if n <= slots => {
+                eprintln!("[earendel-engine] {heavy_id} keeps its {slots} slots: the room Light left gives no more (it would load with {n})");
+            }
+            _ => {
+                eprintln!("[earendel-engine] {heavy_id} unloaded to load again with the room Light left ({slots} slots now)");
+                unload(inner, &heavy_id);
+                inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(heavy_id, Instant::now());
+            }
+        }
     }
 }
 

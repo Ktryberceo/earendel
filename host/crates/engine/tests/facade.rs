@@ -2549,3 +2549,25 @@ fn with_one_model_a_chat_on_light_during_a_job_does_not_unload_heavy() {
     assert_eq!(status, 200);
     assert_eq!(unloads(), 1, "after the job the person's Light takes Heavy's place");
 }
+
+/// Final build (collaudo-app, 05:47, default setup «two», engine.log): at every job «qwen3.5-9b unloaded
+/// for the job» then «qwen3.6-35b-coding unloaded to load again with the room Light left (1 slots now)»,
+/// and the reload chose «1 slots for this load (25.4 GB read, … 26.6 GB for kept models still to load)»:
+/// the Medium the person had used, kept, held the room, not Light. Heavy paid a full reload for the
+/// slot it had. It loads again only when the room Light leaves gives it more slots.
+#[test]
+fn a_job_reloads_heavy_only_when_the_room_light_leaves_gives_it_more_slots() {
+    let available = Arc::new(Mutex::new(60.0));
+    let w = world_plan_with(available.clone(), |_| {});
+    let unloads = |m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == m).count();
+    // The person's Medium, kept; then Heavy replaces it (two levels never side by side) and Light loads.
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.8:27b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    *available.lock().unwrap() = 12.0;
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], json!(1), "{}", slots_reply(w.port));
+    *available.lock().unwrap() = 0.5;
+    let heavy_unloads = unloads("qwen3.6-35b-coding");
+    request(w.port, "POST", "/earendel/job/open", None);
+    assert_eq!(unloads("qwen3.6-35b-coding"), heavy_unloads, "the kept Medium holds the room: Heavy keeps its one slot");
+}
