@@ -63,9 +63,18 @@ do_python() {
 do_npm() {
   local work
   work="$(mktemp -d)"
-  cp "$HERE/npm/package.json" "$HERE/npm/package-lock.json" "$work/"
-  # npm ci fills the cache with exactly the locked tarballs (integrity checked); no install scripts.
-  (cd "$work" && npm ci --ignore-scripts --no-audit --no-fund --cache "$OP/npm/cache" >/dev/null)
+  cp "$HERE/npm/package.json" "$work/"
+  # A job's package.json has no lock: `npm install --offline` then needs each package's registry
+  # metadata in the cache, which `npm ci` does not store. So: resolve from package.json with no lock
+  # (that fetches every package's metadata into the cache),
+  # then npm ci from that lock (stores the tarballs, integrity checked; no install scripts). The
+  # metadata lists the versions current at fetch time, so the lock is re-resolved here and kept
+  # beside the cache; a difference from the committed lock is reported, not hidden.
+  (cd "$work" && npm install --package-lock-only --ignore-scripts --no-audit --no-fund --cache "$OP/npm/cache" >/dev/null \
+    && npm ci --ignore-scripts --no-audit --no-fund --cache "$OP/npm/cache" >/dev/null)
+  cp "$work/package-lock.json" "$OP/npm/package-lock.json"
+  cmp -s "$work/package-lock.json" "$HERE/npm/package-lock.json" \
+    || echo "npm: the registry moved since the committed lock; used lock saved as $OP/npm/package-lock.json (commit it after review)" >&2
   case "$work" in */tmp.*) rm -rf "$work" ;; esac  # only the mktemp folder made above
   echo "npm: cache in $OP/npm/cache ($(du -sh "$OP/npm/cache" | cut -f1))"
 }

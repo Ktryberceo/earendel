@@ -16,7 +16,7 @@ The model learns what is there from the skill `offline-packages`
 | `cargo/home/config.toml` | source replacement `crates-io -> earendel-offline` and `net.offline = true` | written by the script |
 | `python/cp312/` | 29 wheels for the app's bundled Python 3.12 (macOS arm64) | `scripts/offline-packages/python/wheels-cp312.txt` (sha256, `--require-hashes`) |
 | `python/cp315/` | 29 wheels for Homebrew's Python 3.15 | `wheels-cp315.txt` |
-| `npm/cache/` | npm cacache with every tarball of the set (233 MB) | `scripts/offline-packages/npm/package-lock.json` (integrity) |
+| `npm/cache/` | npm cacache with every tarball and the registry metadata of the set (231 MB) | `scripts/offline-packages/npm/package-lock.json` (integrity); re-resolved at fetch, a difference is reported |
 | `MANIFEST.md` | short list for the model: exact lines to write | generated |
 | `manifest.json` | every package, version, licence, policy result | generated |
 
@@ -57,6 +57,7 @@ is on screen.
 | Project | Cold debug build | Result |
 |---|---|---|
 | bevy (default features) | 348 s, target 7.4 GB | window 1280x720 on screen, 159 frames in 8 s |
+| bevy, `default-features = false, features = ["2d"]` | 135 s, target 5.0 GB; 3 s after editing main.rs | window 1280x720 on screen, 449 frames in 8 s |
 | bevy, same deps, target cloned from a built one (`cp -cR`, 2 s) | 10 s | builds |
 | bevy, shared `CARGO_TARGET_DIR` | 19 s | builds |
 | eframe 0.37 | 103 s, 1.3 GB | window on screen |
@@ -87,7 +88,10 @@ ENOTCACHED; an APFS clone of the cache (`cp -cR`, 2.4 s, no extra disk) works.
 3. Build time limits must allow a cold bevy build (about 6 min). The best speed-up is a prebuilt
    target per heavy crate, cloned into the run's target dir: 348 s becomes 10 s. It only helps if
    the prebuilt target was compiled with the same rustc, profile and `--config` flags the job uses.
-4. Python: `PIP_NO_INDEX=1`, `PIP_ONLY_BINARY=:all:`, `PIP_FIND_LINKS=<op>/python/cp312|cp315` by
-   interpreter, a venv in `build/`. A project with requirements.txt cannot run under `-S`.
+4. Python: `PIP_NO_INDEX=1`, `PIP_ONLY_BINARY=:all:`, `PIP_FIND_LINKS=file:///.../Application%20Support/.../python/cp312|cp315`
+   by interpreter, a venv in `build/`. Use a percent-encoded file URL here: pip splits PIP_FIND_LINKS on whitespace, so a
+   plain path with «Application Support» is read as two missing locations (tested). A project with requirements.txt cannot run under `-S`.
 5. npm: clone `<op>/npm/cache` into the run's npm cache before the step; `npm_config_offline=true`.
-6. `install_package` (stub `package_mirror_unavailable`) can now install from these folders.
+6. Set `EARENDEL_OFFLINE_PACKAGES=<op>` in the job's environment: the skill refers to it, because
+   the job's HOME is private and `~` does not point at the real folder.
+7. `install_package` (stub `package_mirror_unavailable`) can now install from these folders.

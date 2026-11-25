@@ -3260,6 +3260,7 @@ On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A l
 - pygame has no wheel for Python 3.15; pygame-ce does (same `import pygame`). Plain `pip download
   --platform` fails the whole set on one missing wheel, so pin per interpreter.
 - npm `--offline` with a read-only cache fails with ENOTCACHED even when every tarball is there.
-  It needs a writable cache; an APFS clone per run costs 2.4 s. npm 12 no longer runs install
-  scripts by default.
+  It needs a writable cache; an APFS clone per run costs 2.4 s. npm 11.17 here does not run install
+  scripts without approval. `npm ci` alone does not store the registry metadata that a lockfile-less
+  `npm install --offline` needs: resolve once without a lock into the same cache.
 - Evidence: docs/offline/packages.md, scripts/offline-packages/verify-*.sh.

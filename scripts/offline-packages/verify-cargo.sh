@@ -9,14 +9,15 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SUPPORT="${EARENDEL_SUPPORT_DIR:-$HOME/Library/Application Support/Earendel}"
-CARGO_HOME_OFFLINE="$SUPPORT/offline-packages/cargo/home"
+OP="${EARENDEL_OFFLINE_PACKAGES_DIR:-$SUPPORT/offline-packages}"
+CARGO_HOME_OFFLINE="$OP/cargo/home"
 WORK="${1:?usage: verify-cargo.sh <work-dir> [smoke ...]}"
 shift
 NAMES=("$@")
 if [ ${#NAMES[@]} -eq 0 ]; then
   for d in "$HERE"/cargo/smoke/*/; do NAMES+=("$(basename "$d")"); done
 fi
-WINDOWED=" bevy macroquad minifb pixels eframe "
+WINDOWED=" bevy bevy2d macroquad minifb pixels eframe "
 CARGO_BIN="$(command -v cargo)"
 PROFILE='(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))'
 

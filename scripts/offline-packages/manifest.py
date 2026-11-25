@@ -103,10 +103,14 @@ def smoke_lines(here):
             if isinstance(spec, str):
                 line = f'{name} = "{spec}"'
             else:
-                feats = ", ".join(f'"{x}"' for x in spec.get("features", []))
-                line = f'{name} = {{ version = "{spec["version"]}", features = [{feats}] }}'
-            key = name if name != "rand" or not spec.startswith("0.8") else "rand (0.8 API)"
-            lines.setdefault(key, line)
+                parts = [f'version = "{spec["version"]}"']
+                if spec.get("default-features") is False:
+                    parts.append("default-features = false")
+                if spec.get("features"):
+                    parts.append("features = [" + ", ".join(f'"{x}"' for x in spec["features"]) + "]")
+                line = f'{name} = {{ {", ".join(parts)} }}'
+            if line not in lines.values():
+                lines[name if name not in lines else f"{name} ({d})"] = line
     return lines
 
 
@@ -137,8 +141,8 @@ def main():
         "",
         f"{len(data['crates'])} crates in total (dependencies included). Source of any crate, to look up its API: "
         f"{op}/cargo/vendor/<name>-<version>/ (src/, examples/ when shipped, README.md).",
-        "2D games: macroquad is the quickest (small, stable API, builds in about a minute);",
-        "bevy 0.20 is a full engine (the first build takes several minutes; its API differs from older",
+        "2D games: macroquad is the quickest (small, stable API, builds in about ten seconds);",
+        "bevy 0.20 is a full engine (first build: about 2 min with the 2d-features line, 6 min with all; its API differs from older",
         "tutorials: events are Messages, `MessageWriter<AppExit>`). rand 0.10: `use rand::RngExt;` for",
         "`random_range`; rand 0.8 (`gen_range`, `thread_rng`) is also there.",
         "reqwest works only against localhost here: there is no internet.",
@@ -147,11 +151,11 @@ def main():
         f"Python 3.12 (the app's own Python), {op}/python/cp312: {py312}.",
         f"Python 3.15 (Homebrew), {op}/python/cp315: {py315}.",
         "pygame has no 3.15 build: on 3.15 use pygame-ce (`pip install pygame-ce`, then `import pygame`).",
-        "requirements.txt: one name per line (`numpy`, `pygame`), no versions needed.",
+        "requirements.txt: one name per line (`numpy`, `pygame`), no versions needed; install into build/venv.",
         "",
         "## Node (npm install --offline)",
         "package.json lines: " + ", ".join(f'"{k}": "^{v}"' for k, v in npm_top.items()) + ".",
-        "Install scripts do not run (npm 12 default).",
+        "Install scripts do not run (npm asks for approval; nobody approves them in a job).",
     ]
     with open(os.path.join(op, "MANIFEST.md"), "w") as f:
         f.write("\n".join(md) + "\n")

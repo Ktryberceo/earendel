@@ -10,7 +10,8 @@ set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SUPPORT="${EARENDEL_SUPPORT_DIR:-$HOME/Library/Application Support/Earendel}"
 WORK="${1:?work dir}"; PY="${2:?python3}"; TAG="${3:?cp312|cp315}"
-WHEELS="$SUPPORT/offline-packages/python/$TAG"
+OP="${EARENDEL_OFFLINE_PACKAGES_DIR:-$SUPPORT/offline-packages}"
+WHEELS="$OP/python/$TAG"
 PROFILE='(version 1)(allow default)(deny network-outbound)(allow network-outbound (remote ip "localhost:*"))(allow network-outbound (remote unix-socket))'
 GAME=pygame
 [ "$TAG" = cp315 ] && GAME=pygame-ce

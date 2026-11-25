@@ -7195,6 +7195,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "smoke-bevy2d"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+]
+
+[[package]]
 name = "smoke-cli"
 version = "0.1.0"
 dependencies = [
