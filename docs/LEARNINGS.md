@@ -3369,3 +3369,17 @@ On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A l
   (`run_unit_tests` returns the empty text, the caller checks `if errors:`). Our adapter records an exit
   status instead (`tests/test_leaderboard_aider_polyglot.py`).
 
+
+## 2026-11-25 — Settings rows: a control stack loses to a wrapping description
+
+- A row's control that is an `NSStackView` is set to required compression resistance as a whole, but
+  its arranged subviews keep 750, the same as a wrapping label whose `preferredMaxLayoutWidth` was
+  measured wide. Shown after «Altro…», the budget's popup and «Salva» were squeezed (Salva to a few
+  points, its title drawn past the card) instead of the words narrowing. Fix: required horizontal
+  compression resistance on each part of the line (`CloudSettingsView.line`); `SettingsCheck` checks
+  every part is whole inside the row. Evidence: `output/impostazioni-render/impostazioni-providers-scuro.png`
+  before, the check failing without the fix (popup at 95 pt).
+- Provider logos (founder decision 2026-11-25): OpenAI's and Anthropic's brand pages give direct
+  downloads (`cdn.openai.com/brand/openai-logos.zip`, the Anthropic press kit zip); xAI's
+  (`data.x.ai/logos/...zip`) answers 403 to scripts behind a bot check, so it stays a monogram until it
+  is downloaded by hand. Sources and hashes: `packaging/provider-icons/SOURCES.md`.

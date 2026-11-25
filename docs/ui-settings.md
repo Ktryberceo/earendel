@@ -28,7 +28,9 @@ section never sets a font, a colour or a spacing of its own. `SettingsCheck.swif
 ## Groups and rows
 
 - **Provider cards** (Fornitori, t3code proposal 2026-11-23): `SettingsProviderCard` in a card group,
-  one per provider: its icon (`ProviderIcon`, generic monograms, never a provider's logo), its name, a
+  one per provider: its icon (`ProviderIcon`: the official logos of OpenAI, also ChatGPT, and Anthropic, unmodified, since
+  2026-11-25 by founder decision, sources in `packaging/provider-icons/SOURCES.md`; xAI a monogram until an
+  official file is recorded there), its name, a
   chip for how it is reached (piano, chiave API), one line of state and one action (a switch or a
   button) beside a chevron; the chevron opens the provider's rows under its name. `SettingsRow`
   takes `image:` for such an icon.

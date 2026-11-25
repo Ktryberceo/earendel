@@ -599,6 +599,18 @@ enum SettingsCheck {
         cloud.budget.selectItem(at: 1)
         cloud.budgetChosen(nil)
         expect(cloudSent.last?.1?["daily_budget_usd"] as? Double == 5, "budget at a click")
+        // «Altro…» shows the field and «Salva»: both whole inside the row (Salva was squeezed to a sliver).
+        cloud.budget.selectItem(at: cloud.budget.numberOfItems - 1)
+        cloud.budgetChosen(nil)
+        cloud.budgetRow.window?.layoutIfNeeded()
+        let budgetLine = cloud.budgetRow.control as! NSStackView
+        for part in budgetLine.arrangedSubviews {
+            let frame = part.convert(part.bounds, to: cloud.budgetRow)
+            expect(!part.isHidden && frame.width >= part.intrinsicContentSize.width - 0.5 && frame.maxX <= cloud.budgetRow.bounds.width + 0.5,
+                   "budget «Altro…»: \(type(of: part)) whole, \(frame) in \(cloud.budgetRow.bounds.width)")
+        }
+        cloud.budget.selectItem(at: 1)
+        cloud.budgetChosen(nil)
 
         // Fornitori › Arc's catalog: Scarica, Annulla while it downloads, Usa per once verified, back to Arc's model.
         // The engine's answers follow what was sent: Qwen3.6 27B in use for Medium after «Usa per»,
