@@ -3357,3 +3357,15 @@ On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A l
   scripts without approval. `npm ci` alone does not store the registry metadata that a lockfile-less
   `npm install --offline` needs: resolve once without a lock into the same cache.
 - Evidence: docs/offline/packages.md, scripts/offline-packages/verify-*.sh.
+## 2026-11-24 — The developer job cannot work on a large existing repository
+
+- `Workspace` admits at most 128 files and 1 MB of source (`host/crates/sandbox/src/workspace.rs`,
+  `MAX_FILES`, `MAX_SOURCE_BYTES`); `run_command` starts only python3/python/node/rustc/ffmpeg/ffprobe.
+  ACP's staging copy stops at 2000 files without saying so (`external/acp.rs` `snapshot`). A SWE-bench
+  repository (thousands of files, needs git and pip) is therefore out of reach, whatever the model.
+  Public coding leaderboards (SWE-bench, Terminal-Bench) assume exactly that kind of work, so this limit,
+  not model quality, decides which board Earendel can enter. Evidence: `docs/leaderboards.md` §2.
+- A test command that fails with empty output is a failure. Aider's benchmark harness reads `''` as a pass
+  (`run_unit_tests` returns the empty text, the caller checks `if errors:`). Our adapter records an exit
+  status instead (`tests/test_leaderboard_aider_polyglot.py`).
+

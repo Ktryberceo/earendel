@@ -74,6 +74,17 @@ cambiato, risultato misurato, prossimo passo.
 - Poi: «Usa per», l'ispezione di un file e il controllo all'avvio usavano il budget predefinito (41,2 GB), non
   quello di `memory_reserve_gb` (45 GB su questo Mac): un Heavy da 42,1 GB era rifiutato. Ora tutti lo stesso.
 - Prossimo: integrazione nella build e check.sh completo dal coordinatore.
+## 2026-11-24 — Classifiche pubbliche: dove può entrare Earendel (sessione classifiche-pubbliche)
+- Ricerca in `docs/leaderboards.md`: Terminal-Bench 2.0/2.1 chiusi agli invii della comunità, 4.1 gestito dai
+  maintainer; SWE-bench Verified solo con articolo e autore accademico, Lite fermo (nessun merge dal 2025-09-11).
+- Limite del prodotto letto nel codice: lo spazio di lavoro accetta al massimo 128 file e 1 MB di sorgenti, quindi
+  niente SWE-bench; nessun contenitore Linux, quindi niente Terminal-Bench.
+- Scelta: Aider polyglot (225 esercizi piccoli; Earendel ne affronta 113 in Python, JS e Rust; tetto 50,2 %).
+  Stima a priori del 20–38 %, non misurata.
+- Nuovo adattatore `bench/leaderboards/aider_polyglot.py` con prova a secco (8 test, nessuna GPU). La prova ha
+  trovato un errore: un test fallito senza output contava come superato (lo fa anche l'harness di aider).
+- Prossimo: dopo le 00:40, con il lucchetto GPU, prova con Qwen3.6 35B Q8 + MTP entro 3 ore (4–6 esercizi); nessuna
+  classifica unisce oggi PR come la nostra (aider ferma dal 2025): riga pubblicata da noi, PR solo col sì di Giuseppe.
 
 ## 2026-11-24 — Notte e mattina con Codex: classifica Heavy e consegna veloce delle pagine HTML
 - final29 notarizzata e su main (3398f6c2). Consegna di Codex in `docs/prompts/handoff-codex-2026-11-24.md`.

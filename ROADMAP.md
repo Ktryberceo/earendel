@@ -422,6 +422,10 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
   Anthropic"; the Consumer Terms (Max plan) restrict it too (`docs/research/fine-tuning/anthropic-terms.md`).
   They stay excluded by code unless the founder obtains Anthropic's written authorization. Side flag:
   the EEA Consumer Terms also exclude "commercial or business purposes".
+- **Public leaderboards (session classifiche-pubbliche, 2026-11-24).** Everything outside this Mac waits
+  for the founder: a PR to Aider-AI/aider with Earendel's polyglot row and the public evidence; later a
+  Harbor Hub account for Terminal-Bench, and an sb-cli key, a public artifacts repo and a tech report for
+  SWE-bench. Research and plan: [docs/leaderboards.md](docs/leaderboards.md).
 - **128 GB Mac (founder action).** Follow `docs/research/model-refresh-2026-10/PROCEDURA-128GB.md`
   (no SSH needed; results come back as one zip).
 

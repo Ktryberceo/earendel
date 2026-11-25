@@ -67,6 +67,11 @@
   gave it, so a job's record can tell who answered.
 - With one model in memory, the level asked replaces an idle level that is loaded, and a level that answered in
   another's place does not keep its extra slots once idle.
+### Bench: Aider polyglot through Earendel's own job
+- `bench/leaderboards/aider_polyglot.py` runs aider's polyglot exercises through `earendel-job-runner`
+  (offline, hidden tests, aider's request text and two tries) and writes aider's result files and
+  leaderboard row, plus Earendel's accepted-only rate and false accepts. A dry run with a fake runner
+  is in `scripts/check.sh`. Research and run plan: `docs/leaderboards.md`.
 
 ### final29 · 0.3.1-rc1
 - The macOS candidate brings the chat approval cards, provider settings and model picker together with the final28r fixes, the updated llama.cpp engine and model memory modes in one build.
