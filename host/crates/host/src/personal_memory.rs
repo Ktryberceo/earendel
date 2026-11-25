@@ -56,7 +56,12 @@ pub const LEAD_INS: [&str; 11] = [
     "d'ora in poi", "d\u{2019}ora in poi", "da ora in poi", "da adesso in poi", "da oggi in poi", "da ora", "da adesso",
     "per favore", "per piacere", "from now on", "please",
 ];
-pub const CHAT_HEAD: &str = "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei):";
+/// The profile is for answering the person, never content of what they ask for: 2026-11-25 (collaudo-app)
+/// the name from Memoria went into a game's title («Calcio 8-Bit - Giuseppe Albrizio», «GIUSEPPE VS
+/// CPU») and signed an e-mail nobody asked to sign.
+pub const CHAT_HEAD: &str = "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei). Serve a risponderle: non scrivere il suo nome né questi dati in titoli, testi, file o firme, se la richiesta non lo chiede:";
+/// [`CHAT_HEAD`] for a job, in the job's language.
+pub const JOB_HEAD: &str = "What the person asked Arc to remember about them (their own words). It is for working with them: never put their name or these details into the files, titles, texts or signatures you make unless the request asks for it (for example \"sign it with my name\"):";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -211,7 +216,7 @@ pub fn job_line(memory: &Memory) -> String {
     if lines.is_empty() {
         return String::new();
     }
-    format!("<person>What the person asked Arc to remember about them (their own words):\n{}</person>", lines.join("\n"))
+    format!("<person>{JOB_HEAD}\n{}</person>", lines.join("\n"))
 }
 
 /// Whether a model gets the profile: a model on this Mac always, any other only when allowed.
@@ -784,7 +789,8 @@ mod tests {
         assert_eq!(memory.add(&"z".repeat(ENTRY_CHARS), "page", true, 1), Err("full"));
         let first = memory.entries[0].id.clone();
         assert_eq!(memory.edit(&first, &"w".repeat(ENTRY_CHARS)).map(|e| e.text.len()), Ok(ENTRY_CHARS), "an edit within the cap");
-        assert!(memory.used() <= MAX_CHARS && chars(&chat_text(&memory)) <= MAX_CHARS + 200);
+        // The entries within the cap; beside them only the head and the lines' «- ».
+        assert!(memory.used() <= MAX_CHARS && chars(&chat_text(&memory)) <= MAX_CHARS + chars(CHAT_HEAD) + 100);
     }
 
     #[test]
@@ -845,6 +851,19 @@ mod tests {
         let mut bare = json!({"messages": [{"role": "user", "content": "Ricorda che x"}]});
         add_proposed_note(&mut bare, "x");
         assert_eq!(bare["messages"][0]["role"], "system");
+    }
+
+
+    /// The name in Memoria answers the person; it is never written into what they ask for unless the
+    /// request says so: the chat's profile and the job's both say it.
+    #[test]
+    fn the_profile_says_the_name_stays_out_of_what_the_person_asks_for() {
+        let mut memory = Memory::default();
+        memory.add("Mi chiamo Giuseppe Albrizio", "chat", true, 0).unwrap();
+        let chat = chat_text(&memory);
+        assert!(chat.contains("non scrivere il suo nome") && chat.contains("se la richiesta non lo chiede") && chat.ends_with("- Mi chiamo Giuseppe Albrizio"), "{chat}");
+        let job = job_line(&memory);
+        assert!(job.contains("never put their name") && job.contains("unless the request asks for it") && job.ends_with("- Mi chiamo Giuseppe Albrizio</person>"), "{job}");
     }
 
 }

@@ -1463,7 +1463,7 @@ fn the_engine_describes_this_mac_for_the_models_page() {
     assert_eq!(status, 200);
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert!((v["memory_gb"].as_f64().unwrap() - 68.72).abs() < 0.01, "{v}");
-    assert!((v["budget_gb"].as_f64().unwrap() - 41.23).abs() < 0.01, "{v}");
+    assert!((v["budget_gb"].as_f64().unwrap() - 45.01).abs() < 0.01, "{v}");
     assert_eq!(v["available_gb"], json!(30.0));
     let roles: Vec<&str> = v["roles"].as_array().unwrap().iter().map(|r| r["role"].as_str().unwrap()).collect();
     assert_eq!(roles, ["light", "medium", "heavy"]);
@@ -1934,7 +1934,9 @@ fn world_plan_with(available: Arc<Mutex<f64>>, tweak: impl FnOnce(&mut FacadeCon
     cfg.listen_port = 0;
     cfg.reaper_interval = Duration::from_millis(100);
     cfg.registry = String::new();
-    cfg.memory_budget_gb = Some(earendel_engine::plan::budget_gb(64 * 1024 * 1024 * 1024, None));
+    // A 64 GiB Mac with the 40 % reserve these tests were written for (41.23 GB; the default is 45.01
+    // since 2026-11-25).
+    cfg.memory_budget_gb = Some(earendel_engine::plan::budget_gb(64 * 1024 * 1024 * 1024, Some(27.49)));
     cfg.available_memory = Some(Arc::new(move || Some(*available.lock().unwrap())));
     // These tests change the reading and expect the next decision to see it; the window of settled
     // room has its own test (`room_free_for_a_moment_during_a_restart_loads_nothing`).
@@ -2502,4 +2504,48 @@ fn with_one_model_a_job_opening_does_not_reload_heavy() {
     request(w.port, "POST", "/earendel/job/close", None);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(unloads(), 0);
+}
+
+/// 2026-11-25, founder: in «one» the person's level choice unloads the loaded level and loads the
+/// chosen one at once; the classifier's call on Light (`options.earendel_internal`) goes to the level
+/// loaded and moves nothing.
+#[test]
+fn with_one_model_choosing_light_unloads_heavy_then_loads_light_and_the_classifier_moves_nothing() {
+    let strict = Arc::new(Mutex::new(50.0));
+    let macos = Arc::new(Mutex::new(50.0));
+    let w = world_one(strict, macos);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let calls = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
+    let classifier = json!({"model": "qwen3.5:9b", "stream": false, "options": {"earendel_internal": true, "num_predict": 1},
+                            "messages": [{"role": "user", "content": "."}]});
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(classifier));
+    assert_eq!(status, 200);
+    assert_eq!((calls("/models/unload", "qwen3.6-35b-coding"), calls("/models/load", "qwen3.5-9b")), (0, 0), "the classifier moved a level");
+    let person = json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(person));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert_eq!(calls("/models/unload", "qwen3.6-35b-coding"), 1, "Heavy unloads for the chosen Light");
+    let order: Vec<String> = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload" || p == "/models/load")
+        .map(|(_, p, b)| format!("{p} {}", b["model"].as_str().unwrap_or(""))).collect();
+    let unload_at = order.iter().position(|l| l == "/models/unload qwen3.6-35b-coding").unwrap();
+    let load_at = order.iter().rposition(|l| l == "/models/load qwen3.5-9b").expect("Light loaded by the switch itself");
+    assert!(unload_at < load_at, "unload, then load: {order:?}");
+}
+
+/// In «one» an open job holds Light out: a chat on Light during the job goes to the loaded Heavy and
+/// never sends it away mid-job; once the job closes, the person's Light switches the level again.
+#[test]
+fn with_one_model_a_chat_on_light_during_a_job_does_not_unload_heavy() {
+    let w = world_one(Arc::new(Mutex::new(50.0)), Arc::new(Mutex::new(50.0)));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let unloads = || w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    request(w.port, "POST", "/earendel/job/open", None);
+    let person = json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(person.clone()));
+    assert_eq!(status, 200);
+    assert_eq!(unloads(), 0, "Heavy unloaded mid-job");
+    request(w.port, "POST", "/earendel/job/close", None);
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(person));
+    assert_eq!(status, 200);
+    assert_eq!(unloads(), 1, "after the job the person's Light takes Heavy's place");
 }

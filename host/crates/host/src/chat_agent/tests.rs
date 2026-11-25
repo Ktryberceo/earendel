@@ -64,9 +64,11 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
     assert_eq!(OUTPUT_TOKENS, 600);
     let body = payload(&json!([{"role": "user", "content": "ciao è"}]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
-    // With ROUTER_THINKING = 384 and ROUTER_CLOSE (hash from CPython json.dumps of the same body).
-    assert_eq!(dumps(&body), "d306a6f94386f4e23e2fd9409e963a11a21154963a8a0f8eb42c19d45301ec2c");
+    // With ROUTER_THINKING = 384, ROUTER_CLOSE and `earendel_internal` (2026-11-25: the engine never
+    // takes the classifier's call for the person's choice of a level in «one»).
+    assert_eq!(dumps(&body), "45cbe345b10bf644571677f2f6b074b4af80dee23fa93f48039f3c06391924f4");
     assert_eq!(body["options"]["num_predict"], json!(600));
+    assert_eq!(body["options"]["earendel_internal"], json!(true));
 }
 
 #[test]
