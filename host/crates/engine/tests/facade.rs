@@ -1340,12 +1340,11 @@ fn a_developer_job_keeps_light_out_so_heavy_gets_its_second_slot() {
     let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(opened["light_held"], json!(true), "{opened}");
     assert_eq!(opened["jobs"], json!(1));
-    assert_eq!(opened["models"]["qwen3.6:35b-coding"], json!(2), "the reply counts the slots Heavy will load with: {opened}");
-    assert_eq!(opened["memory_limited"], json!([]));
+    // Since the final build (2026-11-25) a loaded Heavy keeps its slots for the job: the reply says one.
+    assert_eq!(opened["models"]["qwen3.6:35b-coding"], json!(1), "{opened}");
     assert_eq!(count(&w, "/models/unload", "qwen3.5-9b"), 1, "Light unloaded for the job");
-    assert_eq!(count(&w, "/models/unload", "qwen3.6-35b-coding"), 1, "the idle Heavy unloaded to load again");
-    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
-    assert_eq!(set.lock().unwrap().last(), Some(&("qwen3.6-35b-coding".to_string(), 2)), "two slots without Light");
+    // A loaded Heavy runs the job as it is (final build, «two»): no reload for the second slot.
+    assert_eq!(count(&w, "/models/unload", "qwen3.6-35b-coding"), 0, "the loaded Heavy is not reloaded for room");
     let light_loads = count(&w, "/models/load", "qwen3.5-9b");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(count(&w, "/models/load", "qwen3.5-9b"), light_loads, "kept out: no rewarm while the job runs");
@@ -1598,7 +1597,8 @@ fn heavy_takes_its_second_slot_again_once_the_pressure_has_been_normal() {
 }
 
 /// final25: the job unloaded Light, and Heavy, capped at one slot, did not take the room. Opening a
-/// job lifts the cap and an idle Heavy loads again with two slots.
+/// job lifts the cap for Heavy's next load; since the final build (2026-11-25, «two»: a reload per job
+/// for the slot it had) a loaded Heavy is not unloaded for it.
 #[test]
 fn opening_a_job_lifts_the_one_slot_cap() {
     let (w, pressure, _) = capped_world(Duration::from_secs(3600));
@@ -1606,8 +1606,7 @@ fn opening_a_job_lifts_the_one_slot_cap() {
     let heavy_unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
     let before = heavy_unloads(&w);
     let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
-    assert_eq!(heavy_unloads(&w), before + 1, "the idle Heavy unloads to load again with the room: {opened}");
-    assert_eq!(opened["models"]["qwen3.6:35b-coding"], json!(2), "{opened}");
+    assert_eq!(heavy_unloads(&w), before, "the loaded Heavy runs the job as it is: {opened}");
     request(w.port, "POST", "/earendel/job/close", None);
 }
 
@@ -2376,7 +2375,7 @@ fn the_engine_s_own_unloads_count_at_once_and_heavy_loads_for_the_job() {
     std::thread::sleep(Duration::from_millis(600));
     let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(opened["light_held"], json!(true), "{opened}");
-    assert_eq!((unloads_of(&w, "qwen3.5-9b"), unloads_of(&w, "qwen3.6-35b-coding")), (1, 1), "Light kept out, Heavy to load again with two slots");
+    assert_eq!((unloads_of(&w, "qwen3.5-9b"), unloads_of(&w, "qwen3.6-35b-coding")), (1, 0), "Light kept out; the loaded Heavy runs the job as it is");
     read(34.6, 44.0);
     let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
     assert_eq!(status, 200, "Heavy loads for the job at once: {}", String::from_utf8_lossy(&body));
@@ -2551,23 +2550,24 @@ fn with_one_model_a_chat_on_light_during_a_job_does_not_unload_heavy() {
 }
 
 /// Final build (collaudo-app, 05:47, default setup «two», engine.log): at every job «qwen3.5-9b unloaded
-/// for the job» then «qwen3.6-35b-coding unloaded to load again with the room Light left (1 slots now)»,
-/// and the reload chose «1 slots for this load (25.4 GB read, … 26.6 GB for kept models still to load)»:
-/// the Medium the person had used, kept, held the room, not Light. Heavy paid a full reload for the
-/// slot it had. It loads again only when the room Light leaves gives it more slots.
+/// for the job (pressure 1, qwen3.6-35b-coding has 1 slots)» then «qwen3.6-35b-coding unloaded to load
+/// again with the room Light left (1 slots now)» and «qwen3.6-35b-coding loads for a request (25,4 GB …)».
+/// A loaded Heavy runs the job as it is: it is never unloaded only for slots or room.
 #[test]
-fn a_job_reloads_heavy_only_when_the_room_light_leaves_gives_it_more_slots() {
+fn a_job_never_unloads_a_loaded_heavy_for_slots_or_room() {
     let available = Arc::new(Mutex::new(60.0));
     let w = world_plan_with(available.clone(), |_| {});
     let unloads = |m: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == m).count();
-    // The person's Medium, kept; then Heavy replaces it (two levels never side by side) and Light loads.
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.8:27b", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     *available.lock().unwrap() = 12.0;
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], json!(1), "{}", slots_reply(w.port));
-    *available.lock().unwrap() = 0.5;
+    // Plenty of room once Light leaves: still no reload for a second slot.
+    *available.lock().unwrap() = 60.0;
     let heavy_unloads = unloads("qwen3.6-35b-coding");
     request(w.port, "POST", "/earendel/job/open", None);
-    assert_eq!(unloads("qwen3.6-35b-coding"), heavy_unloads, "the kept Medium holds the room: Heavy keeps its one slot");
+    assert_eq!(unloads("qwen3.6-35b-coding"), heavy_unloads, "a loaded Heavy is not reloaded for room");
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
+    assert_eq!((status, unloads("qwen3.6-35b-coding")), (200, heavy_unloads), "the job's request runs on it");
 }
