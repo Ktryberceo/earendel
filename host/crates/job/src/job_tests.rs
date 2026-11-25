@@ -3003,6 +3003,10 @@ fn a_write_the_sandbox_refused_says_where_commands_write_and_how_to_copy_a_binar
         let note = refused["host_note"].as_str().unwrap_or_else(|| panic!("no note for «{command}»: {refused}"));
         assert!(note.contains("write only in build/"), "{note}");
         assert!(note.contains("cp ") && note.contains("build/") && note.to_lowercase().contains("binary"), "{note}");
+        // collaudo-app, build 20: refused «tasks.json.tmp» in the project folder, the model moved the
+        // to-do list's default into build/, and in a fresh folder the program crashed. The note says
+        // where a program's own data stays and how to try it here.
+        assert!(note.contains("never under build/") && note.contains("cd build/try"), "{note}");
     }
 }
 
@@ -3405,5 +3409,81 @@ fn work_that_passed_every_observed_check_needs_no_model_review() {
     let delivered = delivered.unwrap_or_else(|| panic!("delivered: {tool:?}"));
     assert!(crate::developer_checker::labelled_verified(&delivered), "{delivered}");
     assert!(reviewer.seen.lock().unwrap().is_empty(), "no model review");
+    assert!(job.history().iter().any(|r| r["phase"] == "review_skipped"), "{:?}", job.history());
+}
+
+/// collaudo-app, build 20: after a passing check_web the model called it six more times typing other
+/// values, because only the final page came back. The result says what the page showed before any step
+/// and after each step.
+#[test]
+fn check_web_tells_the_model_what_each_step_did() {
+    let ws = MemWs::with(&[("index.html", "<input aria-label=Celsius><p id=o>—</p>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true, "reason": null, "text": "100 °C = 212.00 °F", "text_before": "—", "frames": 60, "console": [],
+        "steps": [{"step": 1, "action": "type", "target": "Celsius", "text": "100", "ok": true, "page_text": "100 °C = 212.00 °F"}]}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let request = "Crea una singola pagina HTML che converte Celsius in Fahrenheit.";
+    let mut c = contract_for(request);
+    c["request"] = json!(request);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.check_web(&h, &json!([{"action": "type", "target": "Celsius", "text": "100"}]), &json!("index.html"))).unwrap();
+    assert_eq!(result["page_before"], json!("—"), "{result}");
+    assert_eq!(result["after_each_step"][0]["page_after"], json!("100 °C = 212.00 °F"), "{result}");
+    assert_eq!(result["after_each_step"][0]["text"], json!("100"), "{result}");
+}
+
+/// collaudo-app, build 20: view_image waited 50 s for a vision model that could not load in «one». Once
+/// it failed in a job, later calls are refused at once and never reach the vision model again.
+#[test]
+fn a_vision_model_that_failed_once_is_not_waited_for_again() {
+    let ws = MemWs::with(&[("index.html", "<p>x</p>")]);
+    ws.outputs.lock().unwrap().insert("build/web-check/screenshot.png".into(), b"\x89PNG fake".to_vec());
+    let cancel = Flag::default();
+    let broken = SeeFake { calls: Mutex::new(vec![]), fail: true };
+    let h = host(&ws, &cancel, Some(&broken), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |turn: i64| {
+        let arguments = job.tool_arguments("view_image", &json!({"path": "build/web-check/screenshot.png"})).unwrap();
+        block(job.call_tool(&h, "view_image", &arguments, turn)).unwrap().0.unwrap()
+    };
+    assert_eq!(call(1)["reason"], json!("vision_unavailable"));
+    let second = call(2);
+    assert_eq!(second["reason"], json!("vision_unavailable"), "{second}");
+    assert!(second["detail"].as_str().unwrap().contains("check_web"), "{second}");
+    assert_eq!(broken.calls.lock().unwrap().len(), 1, "the second call never waited for the vision model");
+}
+
+/// collaudo-app, build 20: after finish, 55 s went to a review that ran out of its budget, on a page the
+/// checker had already left «non verificato» (no_expected_values). A review cannot make such a delivery
+/// verified, and tonight it never finished: when the checker decided on this very source, it is skipped.
+#[test]
+fn no_review_when_the_checker_already_decided_the_label() {
+    let ws = MemWs::with(&[("index.html", "<input aria-label=Celsius><p>—</p>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true, "reason": null, "text": "212.00 °F", "text_before": "—", "frames": 60,
+        "console": [], "steps": [{"step": 1, "action": "type", "ok": true, "page_text": "212.00 °F"}]}));
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let judge = Fixed { value: json!({"checks": [{"index": 0, "matches": true, "quote": "212.00 °F"}]}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.review_v2_generate = Some(&reviewer);
+    h.contract_generate = Some(&judge);
+    let request = "Crea una singola pagina HTML che converte Celsius in Fahrenheit.";
+    let mut c = contract_for(request);
+    c["request"] = json!(request);
+    let job = Job::new(Kind { tool_loop: true, review_v2: true }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, cfg(), c, s("fixture"), Value::Null);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before".into());
+    job.st().tl.contract_asked = true;
+    job.st().tl.acceptance_contract = json!({"kind": "web", "command": [], "output": "", "checks": [{"given": {"args": [], "stdin": "", "files": [], "keys": "",
+        "steps": [{"action": "type", "target": "Celsius", "text": "100"}]}, "sees": "la temperatura in Fahrenheit", "shows": []}]});
+    let (_, delivered) = block(job.finish(&h, &s("Fatto."), 1)).unwrap();
+    let delivered = delivered.expect("delivered");
+    assert!(!crate::developer_checker::labelled_verified(&delivered), "{delivered}");
+    assert!(reviewer.seen.lock().unwrap().is_empty(), "no review");
     assert!(job.history().iter().any(|r| r["phase"] == "review_skipped"), "{:?}", job.history());
 }

@@ -110,6 +110,9 @@ pub struct ToolState {
     /// edits; the files whose whole rewrite was already refused once.
     pub rework_open: bool,
     pub edit_refused: BTreeSet<String>,
+    /// The vision model could not answer once in this job (in «one» it cannot load beside the worker):
+    /// later view_image calls are refused at once instead of waiting again (collaudo-app, build 20: 50 s).
+    pub vision_down: bool,
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
@@ -2113,6 +2116,9 @@ impl Job {
         if image.len() > dt::VIEW_IMAGE_BYTES {
             return Ok(refused("image_too_large", "The image is over 10 MB: save a smaller copy and view that."));
         }
+        if self.st().tl.vision_down {
+            return Ok(refused("vision_unavailable", "The vision model could not answer earlier in this job and is still unavailable: use check_web's page text and controls instead."));
+        }
         let asked = if question.trim().is_empty() { dt::VIEW_IMAGE_DEFAULT_QUESTION } else { question.trim() };
         let prompt = dt::VIEW_IMAGE_PROMPT.replace("{question}", text::head(asked, 500));
         // The exact text, by macOS Vision's OCR (docs/design/file-readers.md): a vision model's copy
@@ -2128,6 +2134,7 @@ impl Job {
         match crate::developer_checker::Vision::see(&CheckerVision { h }, prompt, image).await {
             Ok(seen) => Ok(with_ocr(dict(vec![("ok", json!(true)), ("path", s(path)), ("saw", get(&seen, "saw").clone()), ("matches", get(&seen, "matches").clone())]))),
             Err(error) if error.is_exception() && !h.cancel.is_set() => {
+                self.tl(|t| t.vision_down = true);
                 Ok(with_ocr(refused("vision_unavailable", "The vision model could not look at the image now; continue with other checks.")))
             }
             Err(error) => Err(error),
@@ -2557,6 +2564,17 @@ impl Job {
         }
         py::set(&mut feedback, "steps_done", json!(py::list(get(&result, "steps")).iter().filter(|r| py::truthy(get(r, "ok"))).count()));
         py::set(&mut feedback, "text", s(text::head(&py::str_or_empty(get(&result, "text")), 1500)));
+        // What each step did, as the page showed it: one call tells the model what the page answers to
+        // each action (collaudo-app, build 20: six check_web calls typing different values, after the
+        // first had passed, because only the final page came back).
+        let done = py::list(get(&result, "steps"));
+        if !done.is_empty() {
+            py::set(&mut feedback, "page_before", s(text::head(&py::str_or_empty(get(&result, "text_before")), 300)));
+            let after: Vec<Value> = done.iter().map(|r| json!({
+                "step": get(r, "step"), "action": get(r, "action"), "target": get(r, "target"), "text": get(r, "text"),
+                "ok": get(r, "ok"), "page_after": text::head(&py::str_or_empty(get(r, "page_text")), 300)})).collect();
+            py::set(&mut feedback, "after_each_step", Value::Array(after));
+        }
         Ok(feedback)
     }
 
@@ -2909,7 +2927,7 @@ impl Job {
         {
             // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary
             // file, which write_file cannot hold: the job had base64-encoded a picture for 29 minutes.
-            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is."));
+            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is. A program that keeps its own data file (a list, a saved state) keeps it where the person runs it, never under build/: to try it here, run it from a folder under build/, for example mkdir -p build/try && cd build/try && python3 ../../main.py; the host's checks run it in a fresh folder the same way."));
         }
         for key in ["reason", "commands"] {
             if py::truthy(get(&result, key)) {
@@ -3482,9 +3500,12 @@ impl Job {
         // because the review quoted nothing, one because it ran out of budget).
         let verdict = self.st().tl.checker_verdict.clone();
         let declined = self.st().tl.declined_failure.is_some();
-        if self.a().contract_first && !unchanged && !declined && verdict["state"] == "observed_pass"
-            && verdict["source_state"] == json!(self.source_state(h)?) {
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("review_skipped")), ("reason", s("observed_pass")),
+        // And when the checker left this very source «non verificato», a review cannot make it verified; it
+        // could only add a sentence, and tonight it never finished in its budget (collaudo-app, build 20:
+        // 55 s after finish for nothing). Either way the checker's verdict decides the label.
+        if self.a().contract_first && !unchanged && verdict.is_object() && verdict["source_state"] == json!(self.source_state(h)?) {
+            let reason = if verdict["state"] == "observed_pass" && !declined { "observed_pass" } else { "label_decided_by_checker" };
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("review_skipped")), ("reason", s(reason)),
                                         ("checks", verdict["checks"].clone()), ("ran", verdict["ran"].clone())]));
             let state = self.source_state(h)?;
             self.tl(|t| t.review_unavailable = Some(state));
