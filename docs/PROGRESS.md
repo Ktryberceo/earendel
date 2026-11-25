@@ -954,3 +954,10 @@ cambiato, risultato misurato, prossimo passo.
 - Il pulsante rosso sospeso «Arresta il lavoro di Arc» è sostituito dallo Stop del composer (richiesta di Giuseppe).
 - Massimo raggiungibile senza Giuseppe ≈ 80 %: 165 righe hanno bisogno di lui, di account, chiavi o download.
 - Prossimo: percentuale vera dopo il rigiro, triage dei 31 FAIL e 19 BLOCKED, poi `check.sh`, notarizzazione, consegna.
+
+## 2026-11-25 mattina — build unica f72833bb (Claude, coordinatore)
+
+- In main: modelli predefiniti Qwen3.5 4B / Gemma 4 26B / Qwen3.6 35B (Q8+MTP); loghi ufficiali centrati; pulsanti dei pannelli come t3code; Stop della chat e «■ Stop» del pannello che fermano Arc; librerie Python e Node offline con npm nel sandbox; lavori shell; comando di consegna che funziona fuori dal venv; chat mentre gira un lavoro; correzioni dentro il lavoro in corso; guardia contro i cicli; rewrite solo su richiesta.
+- Collaudo dal vivo di d3769b0d (`output/collaudo-unica/NOTE-lavoro.md`): bash no (diventato Python), pandas e Express in parte, progetto Python sì ma 36 min, Rust in parte, calcio no (un quarto di campo, possesso bloccato, gol contati a ogni fotogramma); correzione nel lavoro in corso sì in 0,25 s; chat in un'altra chat 83 s.
+- Build `dist-unica-f72833bb` pronta, non provata dal vivo. Test Rust verdi tranne l'OCR sotto carico.
+- Prossimo: collaudo in inglese su f72833bb, poi i punti aperti in `docs/prompts/next-session-2026-11-25.md` (fine pagina).

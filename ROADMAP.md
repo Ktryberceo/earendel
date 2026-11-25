@@ -91,6 +91,8 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
+**2026-11-25 12:10 (coordinator):** build `dist-unica-f72833bb` (main) holds the night's and morning's fixes, not yet tried live. Next: live test in English first, then the open list at the end of `docs/prompts/next-session-2026-11-25.md` (visual output unseen in one-model mode, chat waiting 83 s during a job, 36 min small project, Rust edge cases, OCR test under load).
+
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 **Default models (2026-11-25, `claude/default-modelli-81206b`, code `done`, live check `todo`)**: the founder approved
