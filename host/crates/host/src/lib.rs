@@ -22,6 +22,7 @@ pub mod developer_settings;
 pub mod external;
 pub mod heavy_model;
 pub mod language;
+pub mod lessons;
 pub mod literal_input;
 pub mod log_rotation;
 pub mod mcp;
