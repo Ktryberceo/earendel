@@ -1463,7 +1463,7 @@ fn the_engine_describes_this_mac_for_the_models_page() {
     assert_eq!(status, 200);
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert!((v["memory_gb"].as_f64().unwrap() - 68.72).abs() < 0.01, "{v}");
-    assert!((v["budget_gb"].as_f64().unwrap() - 41.23).abs() < 0.01, "{v}");
+    assert!((v["budget_gb"].as_f64().unwrap() - 45.01).abs() < 0.01, "{v}");
     assert_eq!(v["available_gb"], json!(30.0));
     let roles: Vec<&str> = v["roles"].as_array().unwrap().iter().map(|r| r["role"].as_str().unwrap()).collect();
     assert_eq!(roles, ["light", "medium", "heavy"]);
@@ -1934,7 +1934,9 @@ fn world_plan_with(available: Arc<Mutex<f64>>, tweak: impl FnOnce(&mut FacadeCon
     cfg.listen_port = 0;
     cfg.reaper_interval = Duration::from_millis(100);
     cfg.registry = String::new();
-    cfg.memory_budget_gb = Some(earendel_engine::plan::budget_gb(64 * 1024 * 1024 * 1024, None));
+    // A 64 GiB Mac with the 40 % reserve these tests were written for (41.23 GB; the default is 45.01
+    // since 2026-11-25).
+    cfg.memory_budget_gb = Some(earendel_engine::plan::budget_gb(64 * 1024 * 1024 * 1024, Some(27.49)));
     cfg.available_memory = Some(Arc::new(move || Some(*available.lock().unwrap())));
     // These tests change the reading and expect the next decision to see it; the window of settled
     // room has its own test (`room_free_for_a_moment_during_a_restart_loads_nothing`).
