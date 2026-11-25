@@ -257,7 +257,7 @@ pub const TOOL_ARGUMENTS: [(&str, &[&str], &[&str]); 20] = [
     (crate::search_files::NAME, crate::search_files::ARGUMENTS.0, crate::search_files::ARGUMENTS.1),
     (VIEW_IMAGE, &["path"], &["question"]),
     (QUERY_TABLE, &["path"], &["sql", "limit"]),
-    ("write_file", &["path", "content"], &[]),
+    ("write_file", &["path", "content"], &["rewrite_reason"]),
     ("apply_edit", &["path", "old", "new"], &[]),
     (crate::notebook_edit::NAME, crate::notebook_edit::ARGUMENTS.0, crate::notebook_edit::ARGUMENTS.1),
     ("delete_file", &["path"], &[]),

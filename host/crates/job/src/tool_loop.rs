@@ -178,6 +178,8 @@ pub struct ToolState {
     /// Files Arc itself wrote in this job: a later whole rewrite of a long one is refused once
     /// (coordinator, 2026-11-25: a 12,066-token main.rs rewritten whole in the next turn, 5.5 min).
     pub written_files: BTreeSet<String>,
+    /// Second implementations refused once (a new program source beside the delivered page).
+    pub second_refused: BTreeSet<String>,
     /// The vision model could not answer once in this job (in «one» it cannot load beside the worker):
     /// later view_image calls are refused at once instead of waiting again (collaudo-app, build 20: 50 s).
     pub vision_down: bool,
@@ -1727,6 +1729,9 @@ impl Job {
     /// Returns (result, final_job_result_or_None).
     pub async fn call_tool(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
         if let Some(refusal) = self.rewrite_during_rework(h, name, arguments, turn) {
+            return Ok((Some(refusal), None));
+        }
+        if let Some(refusal) = self.second_implementation(h, name, arguments, turn) {
             return Ok((Some(refusal), None));
         }
         let out = self.call_tool_for_helper(h, name, arguments, turn).await?;
@@ -3748,36 +3753,36 @@ impl Job {
     /// more is refused once with a pointer to apply_edit (tempi-lavori: 22 jobs, 82 min rewriting a
     /// valid file to change a few lines). A second try on the same file goes through.
     fn rewrite_during_rework(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> Option<Value> {
+        if name != "write_file" {
+            return None;
+        }
         let path = py::str_or_empty(get(arguments, "path"));
-        let iteration = self.st().tl.start_files.contains(&path);
-        let rewritten = self.st().tl.written_files.contains(&path);
-        if name != "write_file" || !(self.st().tl.rework_open || iteration || rewritten) {
-            return None;
-        }
-        if self.st().tl.edit_refused.contains(&path) {
-            return None;
-        }
         let current = h.workspace.read_file(&s(&path)).ok().map(|v| py::str_or_empty(&v))?;
-        // A file the project already had is changed in place whatever its size (Aider pilot: a 9-line
-        // stub rewritten whole lost its signature); during a rework only long files are.
-        let short = if iteration && !self.st().tl.rework_open { current.trim().is_empty() } else { current.lines().count() < EDIT_REQUIRED_LINES };
-        if short {
+        let lines = current.lines().count();
+        let iteration = self.st().tl.start_files.contains(&path);
+        let reason = py::str_or_empty(get(arguments, "rewrite_reason"));
+        // A long existing file is never rewritten whole without a reason, however many times it is
+        // tried (football on the final build: an 11,195-token rewrite refused once after generation,
+        // then a 10,412-token one accepted, 10 of 17 minutes). The tool's description says so first.
+        if lines >= EDIT_REQUIRED_LINES {
+            if !reason.trim().is_empty() {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_with_reason")), ("path", s(&path)), ("reason", s(text::head(&reason, 200)))]));
+                return None;
+            }
+        } else if !(iteration && !self.st().tl.rework_open && !current.trim().is_empty() && !self.st().tl.edit_refused.contains(&path)) {
+            // A short file: only a stub the project already had is refused, once (Aider pilot: a 9-line
+            // stub rewritten whole lost its signature).
             return None;
         }
         self.tl(|t| {
             t.edit_refused.insert(path.clone());
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("edit_required")), ("path", s(&path))]));
+        let why = if self.st().tl.rework_open { "the work came back for a specific problem" } else if iteration { "the person asked for a change to it" } else { "you already wrote it" };
         Some(dict(vec![
             ("ok", json!(false)),
             ("reason", s("edit_required")),
-            ("detail", s(&if rewritten && !iteration && !self.st().tl.rework_open {
-                format!("You already wrote {path} in this job ({} lines): change only the lines that must change with apply_edit (old and new text); a whole rewrite of a long file costs minutes. If the whole file must change, call write_file again.", current.lines().count())
-            } else if self.st().tl.rework_open {
-                format!("{path} already exists ({} lines) and the work came back for a specific problem: change only those lines with apply_edit (old and new text), do not rewrite the file. If the whole file must change, call write_file again.", current.lines().count())
-            } else {
-                format!("{path} already exists ({} lines) and the person asked for a change to it: change only the lines involved with apply_edit (old and new text), do not rewrite the file. If the whole file must change, call write_file again.", current.lines().count())
-            })),
+            ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. A whole rewrite costs minutes of generation. Rewrite it whole only if that is really needed: call write_file with rewrite_reason saying why (for example «riscrittura richiesta dalla persona»)."))),
         ]))
     }
 
@@ -3824,6 +3829,51 @@ impl Job {
     /// person's file and its first output lines, the review verdict, Arc's optional note, earlier
     /// corrections. A fact this turn did not produce (no file run, no note) keeps its value from
     /// the earlier turn.
+    /// The one file the person is told to open: the page of a page delivery, else the file a previous
+    /// delivery of this project named (its ARC.md). None for a program run from the Terminal.
+    pub fn delivered_entry(&self, h: &Host<'_>) -> Option<String> {
+        let paths = crate::developer_checker::source_paths(h.workspace);
+        if let Some(format) = self.contract_get("static_format").as_str() {
+            let request = self.contract_get("request");
+            if let Some(page) = crate::static_delivery::entry(format, &paths, request.as_str().unwrap_or("")) {
+                return Some(page);
+            }
+        }
+        let memory = h.workspace.read_memory().ok()?;
+        let open = earendel_core::developer_memory::parse(&memory).ok()?.get("open").and_then(Value::as_str).map(str::to_string)?;
+        paths.iter().any(|p| *p == open).then_some(open)
+    }
+
+    /// A second implementation of the same request in another technology (collaudo-app, build 23: the
+    /// football job delivered index.html and a tkinter main.py, and the follow-up changed the one the
+    /// person does not open): a new program source beside the delivered page is refused once in favour
+    /// of the page; written again, it stays, with a note in the delivery.
+    fn second_implementation(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> Option<Value> {
+        if name != "write_file" {
+            return None;
+        }
+        let path = py::str_or_empty(get(arguments, "path"));
+        const OTHER: [&str; 9] = [".py", ".rs", ".swift", ".java", ".go", ".rb", ".c", ".cpp", ".kt"];
+        let lower = path.to_lowercase();
+        if path.contains('/') || !OTHER.iter().any(|x| lower.ends_with(x)) || h.workspace.read_file(&s(&path)).is_ok() {
+            return None;
+        }
+        let entry = self.delivered_entry(h).filter(|e| e.to_lowercase().ends_with(".html") || e.to_lowercase().ends_with(".htm"))?;
+        if self.st().tl.second_refused.contains(&path) {
+            self.delivery_note(trf!("il progetto contiene anche {}, un\u{2019}altra versione: quella da aprire è {}", path, entry));
+            return None;
+        }
+        self.tl(|t| {
+            t.second_refused.insert(path.clone());
+        });
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("second_implementation")), ("path", s(&path)), ("entry", s(&entry))]));
+        Some(dict(vec![
+            ("ok", json!(false)),
+            ("reason", s("second_implementation")),
+            ("detail", s(&format!("The person opens {entry}: the request is delivered there, as one page. Do not write a second version of it in another language; make the change in {entry} (apply_edit). If this file is really a separate part the request asks for, call write_file again."))),
+        ]))
+    }
+
     pub fn save_memory(&self, h: &Host<'_>, turn: i64) -> JR<()> {
         if !h.workspace.has("write_memory") {
             return Ok(());
@@ -3834,13 +3884,14 @@ impl Job {
             } else {
                 json!({})
             };
+            let open = self.delivered_entry(h).map(|p| s(&p)).unwrap_or(Value::Null);
             let (note, summary, run, output, review) = {
                 let st = self.st();
                 let run = st.tl.input_run.as_ref().map(|r| s(&dt::shown(py::list(get(r, "argv"))))).unwrap_or(Value::Null);
                 (st.tl.memory_note.clone(), st.tl.finish_summary.clone(), run, st.tl.input_output.clone(), get(&st.review_report, "summary").clone())
             };
             let mut fields = Map::new();
-            for (key, value) in [("note", note), ("summary", summary), ("run", run), ("output", output), ("review", review)] {
+            for (key, value) in [("open", open), ("note", note), ("summary", summary), ("run", run), ("output", output), ("review", review)] {
                 let value = if py::truthy(&value) { value } else { get(&previous, key).clone() };
                 fields.insert(key.into(), value);
             }

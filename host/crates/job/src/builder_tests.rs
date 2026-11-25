@@ -333,3 +333,38 @@ fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     let after = crate::bridge::block_on(ws.run_shell(s("echo again"), Value::Null, json!(10), Value::Null)).unwrap();
     assert_eq!(after["stdout"], json!("again\n"), "{after}");
 }
+
+/// collaudo-app, build 23 (progetto-3753cb058ab5): the football job delivered index.html and a tkinter
+/// main.py, and the follow-up changed main.py while the person opens index.html. The delivery records
+/// the file the person opens in ARC.md; in a later job a new program source in another language
+/// beside it is refused once in favour of that file, and written again it stays with a note.
+#[test]
+fn a_follow_up_stays_on_the_file_the_person_opens() {
+    let root = std::env::temp_dir().join(format!("earendel-open-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("index.html"), "<!DOCTYPE html><canvas></canvas>\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open(&root.0, &config, None, earendel_sandbox::exec::Event::new()).unwrap();
+    let memory = earendel_core::developer_memory::render(&json!({"open": "index.html", "summary": "Un gioco di calcio."}), &[]).unwrap();
+    crate::jobs_host::Workspace::write_memory(&ws, &memory).unwrap();
+    let parsed = earendel_core::developer_memory::parse(&json!(memory)).unwrap();
+    assert_eq!(parsed["open"], json!("index.html"));
+    let model = Model { arc: Mutex::new(vec![]), parts: Mutex::new(vec![]) };
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, &model);
+    let contract = json!({"request": "dopo il primo gol la palla resta nella porta: correggi", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600, "continues": true});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract, s("fixture-model"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    assert_eq!(job.delivered_entry(&h), Some("index.html".to_string()));
+    let write = |turn: i64| {
+        let arguments = job.tool_arguments("write_file", &json!({"path": "main.py", "content": "import tkinter\n"})).unwrap();
+        crate::bridge::block_on(job.call_tool(&h, "write_file", &arguments, turn)).unwrap().0.unwrap()
+    };
+    let refused = write(1);
+    assert_eq!(refused["reason"], json!("second_implementation"), "{refused}");
+    assert!(refused["detail"].as_str().unwrap().contains("index.html"), "{refused}");
+    assert_eq!(write(2)["ok"], json!(true), "written again, it stays");
+    assert!(job.st().tl.delivery_notes.iter().any(|n| n.contains("main.py") && n.contains("index.html")), "{:?}", job.st().tl.delivery_notes);
+}

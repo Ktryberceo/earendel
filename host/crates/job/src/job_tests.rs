@@ -3003,15 +3003,20 @@ fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
     };
     let rewritten = long.replace("const line7 = 7;", "const line7 = 70;");
-    // Before any refusal a rewrite is the model's choice.
-    assert_eq!(call("write_file", json!({"path": "app.js", "content": rewritten.clone()}), 1)["ok"], json!(true));
+    // Final build, football: a long existing file is refused a whole rewrite every time, not once.
+    assert_eq!(call("write_file", json!({"path": "app.js", "content": rewritten.clone()}), 1)["reason"], json!("edit_required"));
     job.st().tl.rework_open = true;
     let refused = call("write_file", json!({"path": "app.js", "content": long.clone()}), 2);
     assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
     assert!(refused["detail"].as_str().unwrap().contains("apply_edit"), "{refused}");
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 3)["ok"], json!(true));
     assert_eq!(call("write_file", json!({"path": "new.js", "content": long.clone()}), 4)["ok"], json!(true));
-    assert_eq!(call("write_file", json!({"path": "app.js", "content": long}), 5)["ok"], json!(true), "the second try goes through");
+    assert_eq!(call("write_file", json!({"path": "app.js", "content": long.clone()}), 5)["reason"], json!("edit_required"), "refused again");
+    let with_reason = call("write_file", json!({"path": "app.js", "content": long.replace("= 3;", "= 30;"), "rewrite_reason": "riscrittura richiesta dalla persona"}), 6);
+    assert_eq!(with_reason["ok"], json!(true), "with a reason it goes through: {with_reason}");
+    // The model knows before writing: the tool's description says so.
+    let write = crate::developer_tools::tools().as_array().unwrap().iter().find(|f| f["function"]["name"] == "write_file").cloned().unwrap();
+    assert!(write["function"]["description"].as_str().unwrap().contains("use apply_edit"), "{write}");
 }
 
 
@@ -3186,7 +3191,8 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     assert!(refused["detail"].as_str().unwrap().contains("the person asked for a change"), "{refused}");
     assert_eq!(call("write_file", json!({"path": "new.js", "content": long.clone()}), 2)["ok"], json!(true), "a new file is written");
     let second = call("write_file", json!({"path": "app.js", "content": long.replace("= 8;", "= 80;")}), 3);
-    assert_eq!(second["ok"], json!(true), "the second try goes through: {second}");
+    assert_eq!(second["reason"], json!("edit_required"), "a long file: refused again: {second}");
+    assert!(second["detail"].as_str().unwrap().contains("\"old\": \"<the exact lines to change>\""), "an example apply_edit: {second}");
     // Aider pilot, scale-generator: a 9-line stub the project had, rewritten whole, lost its signature.
     // A file that existed at the start is changed with apply_edit whatever its size, from the first write.
     let stub = "class Scale:\n    def __init__(self, tonic):\n        pass\n";
@@ -3213,7 +3219,7 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     assert_eq!(call("write_file", json!({"path": "game.js", "content": long.clone()}), 1)["ok"], json!(true));
     let again = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 90;")}), 2);
     assert_eq!(again["reason"], json!("edit_required"), "{again}");
-    assert!(again["detail"].as_str().unwrap().contains("already wrote game.js in this job"), "{again}");
+    assert!(again["detail"].as_str().unwrap().contains("you already wrote it"), "{again}");
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 1;\n"}), 3)["ok"], json!(true));
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 4)["ok"], json!(true), "a short file may be rewritten");
 }

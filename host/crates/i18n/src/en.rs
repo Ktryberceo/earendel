@@ -124,6 +124,7 @@ pub static EN: &[(&str, &str)] = &[
     ("pagina {}, aperta nel browser", "page {}, opened in the browser"),
     ("file {}", "file {}"),
     ("sì", "yes"),
+    ("il progetto contiene anche {}, un\u{2019}altra versione: quella da aprire è {}", "the project also has {}, another version: the one to open is {}"),
     ("compila: sì", "compiles: yes"),
     ("- non compila: «{}»", "- does not compile: “{}”"),
     (" Rileggendo il codice ho notato: {}.", " Rereading the code I noticed: {}."),

@@ -29,7 +29,10 @@ pub const MAX_PREFERENCES_BYTES: usize = 512;
 const TITLE: &str = "# ARC.md\nProject memory kept by Earendel from earlier turns. The current files and the request \
 are authoritative.\n";
 /// (key, heading, character limit, one line?) in file order; the limits keep the fixed part near 1.5 KB.
-pub const SECTIONS: [(&str, &str, usize, bool); 5] = [
+pub const SECTIONS: [(&str, &str, usize, bool); 6] = [
+    // The one file the person was told to open: a later change they ask for goes there (collaudo-app,
+    // build 23: a follow-up changed main.py while the person opens index.html).
+    ("open", "## The file the person opens (a change they ask for goes in it)", 160, true),
     ("note", "## Arc's note", 300, false),
     ("summary", "## Delivered (finish summary)", 300, false),
     ("run", "## Last run on the person's file (host copy)", 200, true),
@@ -427,4 +430,13 @@ mod tests {
         let text = render(&json!({"note": accents}), &[]).unwrap();
         assert_eq!(parse(&json!(text)).unwrap()["note"], json!(accents)); // accents are not a mixed script
     }
+
+    /// The file the person opens travels in ARC.md to the next job on the project (2026-11-25).
+    #[test]
+    fn the_file_the_person_opens_is_kept() {
+        let text = render(&json!({"open": "index.html", "note": "Un gioco."}), &[]).unwrap();
+        assert!(text.contains("## The file the person opens (a change they ask for goes in it)\nindex.html"), "{text}");
+        assert_eq!(parse(&json!(text)).unwrap()["open"], json!("index.html"));
+    }
+
 }
