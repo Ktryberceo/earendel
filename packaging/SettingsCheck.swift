@@ -903,22 +903,26 @@ enum SettingsCheck {
             return row
         }
         let catalog: [String: Any] = ["offers": [
-            offer("light", "Ministral 3 8B", "Di Mistral: veloce, vede le immagini, contesto lungo.", 6.1, fits: true, ctx: "Contesto 256K pieno", images: true, recommended: true),
-            offer("light", "Qwen3 8B", "Di Qwen: generazione precedente, testo soltanto.", 5.0, fits: true, ctx: "Contesto fino a 40K", images: false, installed: true),
-            offer("medium", "Qwen3.8 27B", "Il modello di Arc Medium: ragiona, vede le immagini.", 19.6, fits: true, ctx: "Contesto 256K pieno", images: true, recommended: true),
-            offer("heavy", "Qwen3.6 35B-A3B", "La base di Arc Heavy: esperti misti, veloce, vede le immagini.", 21.0, fits: true, ctx: "Contesto 256K pieno", images: true, recommended: true, installed: true, inUse: true),
+            offer("light", "Qwen3.5 4B", "Il modello di Arc Light: veloce, smista le richieste; usato a 32K con la sua testa MTP.", 4.5, fits: true, ctx: "Contesto fino a 32K", images: false, recommended: true, installed: true, inUse: true),
+            offer("light", "Qwen3.5 9B", "Il Light di prima: più lento del 4B e quasi il doppio della memoria.", 5.7, fits: true, ctx: "Contesto 256K pieno", images: false),
+            offer("light", "Ministral 3 8B", "Di Mistral: veloce, vede le immagini, contesto lungo.", 6.1, fits: true, ctx: "Contesto 256K pieno", images: true),
+            offer("medium", "Gemma 4 26B-A4B", "Il modello di Arc Medium: esperti misti, veloce, con la sua testa MTP.", 26.9, fits: true, ctx: "Contesto 256K pieno", images: false, recommended: true, installed: true, inUse: true),
+            offer("medium", "Qwen3.8 27B", "Il Medium di prima: ragiona, vede le immagini; denso, 5-7 parole al secondo.", 19.6, fits: true, ctx: "Contesto 256K pieno", images: true),
+            offer("heavy", "Qwen3.6 35B-A3B", "Il modello di Arc Heavy in Q4_K_M: meno memoria, meno compiti risolti del Q8_0.", 21.0, fits: true, ctx: "Contesto 256K pieno", images: true, recommended: true),
+            offer("heavy", "Flint 40B", "Di RecursiveSI: denso, testo soltanto; risolve meno compiti di Qwen3.6.", 36.3, fits: true, ctx: "Contesto 256K pieno", images: false),
             offer("heavy", "Qwen3-Coder 30B-A3B", "Di Qwen, fatto per il codice; testo soltanto.", 18.6, fits: true, ctx: "Contesto 256K pieno", images: false),
             offer("heavy", "Granite 4.2 30B", "Di IBM: denso, quindi più lento per parola delle versioni a esperti.", 91.9, fits: false, ctx: "Contesto fino a 128K", images: false),
         ]]
         let blob = "/Users/persona/Library/Application Support/Earendel/models/blobs/sha256-"
+        let offers = "/Users/persona/Library/Application Support/Earendel/models/offers/"
         let downloads: [String: Any] = ["downloads": ["downloads_on": true, "paused": false, "models": [
-            ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 6_550_813_952, "title": "Qwen3.5 9B", "path": blob + "02d45dc1"],
-            ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "downloaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 17_741_000_000, "title": "Qwen3.8 27B", "path": blob + "f5f1dd89"],
-            ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144, "slots": 1, "size_bytes": 22_620_000_000, "title": "Qwen3.6 35B-A3B", "path": blob + "d372de8e"],
+            ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "downloaded", "usable": true, "quant": "Q8_0", "ctx": 32_768, "slots": 1, "size_bytes": 5_296_963_968, "title": "Qwen3.5 4B", "path": offers + "ggml-org--Qwen3.5-4B-GGUF/Qwen3.5-4B-Q8_0.gguf"],
+            ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "downloaded", "usable": true, "quant": "Q8_0", "ctx": 262_144, "slots": 1, "size_bytes": 27_321_627_776, "title": "Gemma 4 26B-A4B", "path": offers + "ggml-org--gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-Q8_0.gguf"],
+            ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "loaded", "usable": true, "quant": "Q8_0", "ctx": 262_144, "slots": 1, "size_bytes": 38_705_794_976, "title": "Qwen3.6 35B-A3B", "path": blob + "e143bcc4"],
         ]]]
-        let machine: [String: Any] = ["memory_gb": 68.7, "budget_gb": 41.2, "available_gb": 30.4, "used_gb": 36.4, "runtime": "llama.cpp b11960", "disk_free_gb": 412.6,
-                                      "loaded": [["label": "Arc Light", "gb": 11.1], ["label": "Arc Heavy", "gb": 25.3]],
-                                      "roles": [["role": "light"], ["role": "medium"], ["role": "heavy", "file": "/m/qwen3.6-35b-a3b.gguf"]]]
+        let machine: [String: Any] = ["memory_gb": 68.7, "budget_gb": 45.0, "available_gb": 20.1, "used_gb": 48.6, "runtime": "llama.cpp b11960", "disk_free_gb": 412.6,
+                                      "loaded": [["label": "Arc Heavy", "gb": 42.1]],
+                                      "roles": [["role": "light"], ["role": "medium"], ["role": "heavy"]]]
         settings.fetch = { path, done in
             switch path {
             case "/earendel/models/catalog": done(200, catalog)

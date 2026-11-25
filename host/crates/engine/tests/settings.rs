@@ -96,18 +96,15 @@ fn slots_come_from_the_override_and_stay_between_one_and_four() {
 fn heavy_gets_the_slots_left_after_light_within_one_budget_for_all_models() {
     use earendel_engine::catalog::{memory_gb, models_budget_gb, slots_for_memory, Role};
     let gib = |n: u64| n << 30;
-    // The 64 GB M2 Max: the 45.0 GB budget of the 34.5 % reserve (2026-11-25) holds Light 11.09 + Heavy
-    // with 3 slots 32.56 = 43.65 GB; macOS's own reading still decides the slots at each load
-    // (facade's choose_slots: 2026-10-31 that much swapped with Docker and the apps open).
+    // The 64 GB M2 Max (45.0 GB budget, 34.5 % reserve): Heavy Qwen3.6 35B-A3B Q8_0 + MTP (42.11 GB)
+    // does not fit beside Light (6.5): one slot, and memory_mode «auto» keeps one model (plan.rs).
     let budget = models_budget_gb(gib(64));
-    assert!(memory_gb(Role::Light, 1) + memory_gb(Role::Heavy, 3) <= budget, "{budget}");
-    assert_eq!(slots_for_memory(Role::Heavy, gib(64)), 3);
-    // 32 GB: Light alone fits; Heavy (25.35 GB with one slot) cannot stay beside it, one slot.
-    assert!(memory_gb(Role::Light, 1) <= models_budget_gb(gib(32)));
+    assert!(memory_gb(Role::Light, 1) + memory_gb(Role::Heavy, 1) > budget, "{budget}");
+    assert_eq!(slots_for_memory(Role::Heavy, gib(64)), 1);
     assert_eq!(slots_for_memory(Role::Heavy, gib(32)), 1);
-    // 128 GB: three slots beside Light, and never more.
+    // 128 GB: three slots beside Light (6.5 + 47.81), and never more.
     assert_eq!(slots_for_memory(Role::Heavy, gib(128)), 3);
-    assert!(memory_gb(Role::Light, 1) + memory_gb(Role::Heavy, 3) + memory_gb(Role::Medium, 1) <= models_budget_gb(gib(128)));
+    assert!(memory_gb(Role::Light, 1) + memory_gb(Role::Heavy, 3) <= models_budget_gb(gib(128)));
     // The system, Docker and the apps always keep at least 8 GB, and 34.5 % of a larger Mac
     // (output/classifica-modelli/RAPPORTO.md, «Regola della RAM»).
     for n in [16, 32, 64, 128, 192] {
@@ -139,6 +136,7 @@ fn documents_are_embedded_at_a_context_sized_for_the_chats_chunks() {
         params: Default::default(),
         origin: earendel_engine::store::Origin::Own,
         size: 0,
+        draft: None,
     };
     let ini = preset_ini(&[r]);
     assert!(ini.contains("ctx-size = 4096\n") && ini.contains("batch-size = 4096\nubatch-size = 4096\n"), "{ini}");

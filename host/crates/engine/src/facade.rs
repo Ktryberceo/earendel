@@ -2371,6 +2371,48 @@ fn models_changed(inner: &Inner) {
 }
 
 /// Downloads `e` under its lock, keeping its state for `/earendel/downloads`.
+/// GB a download of a level's model leaves free at least on the models' disk: past it the download
+/// does not start, and says so (a 64 GB Mac with 70 GB free would otherwise fill its disk with the
+/// three Q8_0 levels).
+pub const DOWNLOAD_DISK_FLOOR_GB: f64 = 20.0;
+
+/// A Hugging Face level ([`Entry::hf`]): its GGUF and its MTP head, each resumed, hashed and marked
+/// as the offers' downloads are, with `/api/pull`'s events (`digest`, `total`, `completed`).
+fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
+    let models = &inner.cfg.store.own;
+    let files: Vec<&crate::catalog::HfFile> = e.hf.iter().chain(e.draft.iter()).collect();
+    let missing: Vec<&&crate::catalog::HfFile> = files.iter().filter(|f| f.present(models).is_none()).collect();
+    if missing.is_empty() {
+        progress(json!({"status": "success"}));
+        return Ok(());
+    }
+    if inner.cfg.registry.is_empty() {
+        return Err(format!("{} is not on this Mac and downloads are off", e.name));
+    }
+    let need = missing.iter().map(|f| f.size).sum::<u64>() as f64 / 1e9;
+    if let Some(free) = disk_free_gb(models) {
+        if free - need < DOWNLOAD_DISK_FLOOR_GB {
+            return Err(format!("{}: {need:.1} GB to download, {free:.1} GB free on the disk; at least {DOWNLOAD_DISK_FLOOR_GB:.0} GB must stay free", e.name));
+        }
+    }
+    for f in files {
+        let digest = format!("sha256:{}", f.sha256);
+        if f.present(models).is_some() {
+            progress(json!({"status": format!("pulling {}", &f.sha256[..12]), "digest": digest, "total": f.size, "completed": f.size}));
+            continue;
+        }
+        let url = f.url(crate::offer_downloads::HUGGING_FACE);
+        let result = crate::offer_downloads::fetch(&url, &f.path(models), f.size, &f.sha256, &mut |done| {
+            progress(json!({"status": format!("pulling {}", &f.sha256[..12]), "digest": digest, "total": f.size, "completed": done}));
+        }, stop);
+        if let Err(err) = result {
+            return Err(if stop.load(Ordering::SeqCst) { crate::pull::PAUSED.to_string() } else { format!("{}: {err}", f.file) });
+        }
+    }
+    progress(json!({"status": "success"}));
+    Ok(())
+}
+
 fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
     let lock = inner.cfg.downloads.lock_for(&e.name);
     let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
@@ -2378,6 +2420,23 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
         inner.cfg.downloads.set_state(&e.name, State::Downloading);
     }
     let d = inner.cfg.downloads.clone();
+    if e.hf.is_some() && e.file.is_none() {
+        let result = pull_hf(inner, e, &mut |ev| {
+            if !(stop.load(Ordering::SeqCst) && d.paused()) {
+                d.on_event(&e.name, &ev);
+            }
+            progress(ev);
+        }, stop);
+        match &result {
+            Ok(()) => {
+                inner.cfg.downloads.set_state(&e.name, State::Downloaded);
+                models_changed(inner);
+            }
+            Err(err) if err == crate::pull::PAUSED => inner.cfg.downloads.set_state(&e.name, State::Paused),
+            Err(err) => inner.cfg.downloads.fail(&e.name, err),
+        }
+        return result;
+    }
     let result = crate::pull::pull_until(
         e,
         &inner.cfg.store,
@@ -2698,6 +2757,8 @@ fn disk_free_gb(path: &std::path::Path) -> Option<f64> {
 
 /// The quantization in a catalog tag ("35b-a3b-coding-mtp-q4_K_M" → "Q4_K_M"), "" when none.
 pub fn quantization(tag: &str) -> String {
+    // A Hugging Face level's tag is its file name (`Qwen3.5-4B-Q8_0.gguf`).
+    let tag = tag.strip_suffix(".gguf").unwrap_or(tag);
     tag.rsplit('-').next().filter(|q| q.to_ascii_lowercase().starts_with('q') && q.len() > 1 && q[1..2].chars().all(|c| c.is_ascii_digit()))
         .map(str::to_ascii_uppercase)
         .unwrap_or_default()

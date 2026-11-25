@@ -203,6 +203,19 @@ struct World {
     _facade: Facade,
 }
 
+/// The Q4_K_M levels these tests were written with (Light 11.09, Medium 26.56, Heavy 25.35 + 3.61 a
+/// slot): their numbers test the memory policy, not the catalog's Q8_0 models of 2026-11-25.
+fn q4_figures(c: &mut Catalog) {
+    for e in &mut c.entries {
+        e.memory_gb = match e.role {
+            Role::Light => Some((11.09, 0.0)),
+            Role::Medium => Some((26.56, 0.0)),
+            Role::Heavy => Some((25.35, 3.61)),
+            _ => e.memory_gb,
+        };
+    }
+}
+
 fn world(loaded: Vec<&'static str>) -> World {
     world_with(loaded, |_| {})
 }
@@ -221,6 +234,8 @@ fn world_with(loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig)) 
         Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32)),
     ]);
     let (router, seen, slot_dir) = fake_router(loaded);
+    let mut catalog = catalog;
+    q4_figures(&mut catalog);
     let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
     cfg.listen_port = 0;
     cfg.reaper_interval = Duration::from_millis(100);
@@ -756,6 +771,9 @@ fn download_status_lists_every_model_for_the_bar() {
     let heavy = m("qwen3.6:35b-coding");
     assert_eq!((heavy["path"].clone(), heavy["size_bytes"].clone(), heavy["quant"].clone()), (Value::Null, Value::Null, json!("Q4_K_M")), "not on disk yet");
     assert_eq!(earendel_engine::facade::quantization("9b"), "");
+    // A Hugging Face level's tag is its file name.
+    assert_eq!(earendel_engine::facade::quantization("Qwen3.5-4B-Q8_0.gguf"), "Q8_0");
+    assert_eq!(earendel_engine::facade::quantization("gemma-4-26B-A4B-it-Q8_0.gguf"), "Q8_0");
 }
 
 #[test]
@@ -1643,9 +1661,13 @@ fn the_catalog_does_not_offer_the_model_an_arc_level_already_has() {
     });
     let v: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/models/catalog", None).1).unwrap();
     let offer = |name: &str| v["offers"].as_array().unwrap().iter().find(|o| o["name"] == name).cloned().unwrap();
-    let medium = offer("Qwen3.8 27B");
+    // Arc Medium's own model (Gemma 4 26B-A4B since 2026-11-25) stands for the level that has it.
+    let medium = offer("Gemma 4 26B-A4B");
     assert_eq!((medium["arc_level"].clone(), medium["in_use"].clone(), medium["installed"].clone()), (json!("medium"), json!(true), json!(false)), "{medium}");
-    // Arc Heavy's model is a coding build of this base: a different model, still offered.
+    // The Medium it replaced is a choice again, downloadable.
+    let before = offer("Qwen3.8 27B");
+    assert_eq!((before["arc_level"].clone(), before["in_use"].clone()), (Value::Null, json!(false)), "{before}");
+    // Arc Heavy's model is the registry's Q8_0 build: the Q4_K_M file is a different one, still offered.
     let heavy = offer("Qwen3.6 35B-A3B");
     assert_eq!((heavy["arc_level"].clone(), heavy["in_use"].clone()), (Value::Null, json!(false)), "{heavy}");
 }
@@ -1928,6 +1950,7 @@ fn world_plan_with(available: Arc<Mutex<f64>>, tweak: impl FnOnce(&mut FacadeCon
         Entry::new("qwen3.8:27b", Role::Medium, "qwen3.8", "27b-q4_K_M", &medium.manifest),
     ]);
     catalog.entries[0].slots = 2;
+    q4_figures(&mut catalog);
     let (router, seen, _) = fake_router(vec![]);
     let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
     cfg.listen_port = 0;

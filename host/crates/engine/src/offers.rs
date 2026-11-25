@@ -42,11 +42,23 @@ pub struct Offer {
 use Role::{Heavy as H, Light as L, Medium as M};
 
 pub const OFFERS: &[Offer] = &[
+    // 2026-11-25: Arc's own levels (catalog.rs) and the defaults they replaced, read again on Hugging Face's
+    // API (commit, file size and LFS SHA-256 equal to output/memoria-modelli/finestre/catalogo.json and to
+    // the test copies' hashes; licence apache-2.0 on each card). Arc's Heavy, Qwen3.6 35B-A3B Q8_0 with MTP,
+    // is the Ollama registry's manifest and has no row here; the coding Q4_K_M it replaced was only there.
+    Offer { role: L, name: "Qwen3.5 4B", about: "Il modello di Arc Light: veloce, smista le richieste; usato a 32K con la sua testa MTP.", repo: "ggml-org/Qwen3.5-4B-GGUF",
+            revision: "8d43d974efc48399cb58957ad49c8b26bf5a109c", file: "Qwen3.5-4B-Q8_0.gguf", size_bytes: 4_482_403_264,
+            sha256: "1b19cef95f45262988c3a82319cc0018022ef4a930ee11182425023587cd2ca5", mmproj: None,
+            license: "apache-2.0", params: "4 miliardi", context: 32_768, recommended: true, arc: Some("qwen3.5:9b"), measured_gb: Some(6.5), ubatch: Some(128) },
+    Offer { role: L, name: "Qwen3.5 9B", about: "Il Light di prima: più lento del 4B e quasi il doppio della memoria.", repo: "unsloth/Qwen3.5-9B-GGUF",
+            revision: "3885219b6810b007914f3a7950a8d1b469d598a5", file: "Qwen3.5-9B-Q4_K_M.gguf", size_bytes: 5_680_522_464,
+            sha256: "03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8", mmproj: None,
+            license: "apache-2.0", params: "9 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: L, name: "Ministral 3 8B", about: "Di Mistral: veloce, vede le immagini, contesto lungo.", repo: "mistralai/Ministral-3-8B-Instruct-2512-GGUF",
             revision: "0102285ad796bd99af90f58de616092e5630e970", file: "Ministral-3-8B-Instruct-2512-Q4_K_M.gguf", size_bytes: 5_198_911_904,
             sha256: "33e7a72cf5e6e2cfc2f2847075acc013d68bba023e35310cef86b5cf8fdca761",
             mmproj: Some(("Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf", 858_283_168, "e799380f596d152ff4026a72d409ecc89c96cd437676804bc3f2ab3bd6b486ec")),
-            license: "apache-2.0", params: "8,9 miliardi", context: 262_144, recommended: true, arc: None, measured_gb: None, ubatch: None },
+            license: "apache-2.0", params: "8,9 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: L, name: "Qwen3 8B", about: "Di Qwen: generazione precedente, testo soltanto.", repo: "Qwen/Qwen3-8B-GGUF",
             revision: "7c41481f57cb95916b40956ab2f0b139b296d974", file: "Qwen3-8B-Q4_K_M.gguf", size_bytes: 5_027_783_488,
             sha256: "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785", mmproj: None,
@@ -55,11 +67,15 @@ pub const OFFERS: &[Offer] = &[
             revision: "93f3f6a8938ee922b784cf4e5b4203cd3428df8f", file: "granite-4.2-8b-Q4_K_M.gguf", size_bytes: 5_347_917_952,
             sha256: "16a9369d0805f80b7377d25d87f937a90c05dc04ad79173a52001e42c9aab311", mmproj: None,
             license: "apache-2.0", params: "8,8 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None, ubatch: None },
-    Offer { role: M, name: "Qwen3.8 27B", about: "Il modello di Arc Medium: ragiona, vede le immagini.", repo: "ggml-org/Qwen3.8-27B-GGUF",
+    Offer { role: M, name: "Gemma 4 26B-A4B", about: "Il modello di Arc Medium: esperti misti, veloce, con la sua testa MTP.", repo: "ggml-org/gemma-4-26B-A4B-it-GGUF",
+            revision: "1ca99aae748b4b01f609fa51eb23682ee5f00b85", file: "gemma-4-26B-A4B-it-Q8_0.gguf", size_bytes: 26_859_860_992,
+            sha256: "b5108fd13147d1c866bb595295bc9d56f5fe744d7209f18421031d0cc47009c6", mmproj: None,
+            license: "apache-2.0", params: "26 miliardi, 4 attivi", context: 262_144, recommended: true, arc: Some("qwen3.8:27b"), measured_gb: Some(32.67), ubatch: Some(128) },
+    Offer { role: M, name: "Qwen3.8 27B", about: "Il Medium di prima: ragiona, vede le immagini; denso, 5-7 parole al secondo.", repo: "ggml-org/Qwen3.8-27B-GGUF",
             revision: "a316ea527fde32c12487be7574e2db5ac2ad2a7e", file: "Qwen3.8-27B-Q4_K_M.gguf", size_bytes: 18_973_870_528,
             sha256: "c600de0300ae8a0eb3a6c0b8b5561b8b96f16bd2c863c2a66c42de29d391a747",
             mmproj: Some(("mmproj-Qwen3.8-27B-Q8_0.gguf", 629_247_008, "2e968a6af97ce35d8971890b257b9b7edabf20ad91450501fa53162a19ee33eb")),
-            license: "apache-2.0", params: "27,8 miliardi", context: 262_144, recommended: true, arc: Some("qwen3.8:27b"), measured_gb: None, ubatch: None },
+            license: "apache-2.0", params: "27,8 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: None, ubatch: None },
     Offer { role: M, name: "Qwen3.6 27B", about: "Generazione precedente del Medium, stessa architettura.", repo: "ggml-org/Qwen3.6-27B-GGUF",
             revision: "1132d03976d88e30a09ab0ddbf1531d5e1b46e7c", file: "Qwen3.6-27B-Q4_K_M.gguf", size_bytes: 19_095_766_304,
             sha256: "65b753ea835627f7b511143c6ceb976525c7f21f5df8c664bc0a9c23d1c49921",
@@ -69,7 +85,7 @@ pub const OFFERS: &[Offer] = &[
             revision: "429b90d8a8f0037241db6fab46a20b0f90859b03", file: "Magistral-Small-2509-Q4_K_M.gguf", size_bytes: 14_334_432_256,
             sha256: "d3a024d29e0e8f35d9353f5d4f08fc3715406835c8ae1328ce2f3bd212a43434", mmproj: None,
             license: "apache-2.0", params: "24 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None, ubatch: None },
-    Offer { role: H, name: "Qwen3.6 35B-A3B", about: "La base di Arc Heavy: esperti misti, veloce, vede le immagini.", repo: "ggml-org/Qwen3.6-35B-A3B-GGUF",
+    Offer { role: H, name: "Qwen3.6 35B-A3B", about: "Il modello di Arc Heavy in Q4_K_M: meno memoria, meno compiti risolti del Q8_0.", repo: "ggml-org/Qwen3.6-35B-A3B-GGUF",
             revision: "7878dc9a905c7c9379e5e8d6a1aa9affdd6839c5", file: "Qwen3.6-35B-A3B-Q4_K_M.gguf", size_bytes: 20_419_565_568,
             sha256: "671e47e0ec53c665d048b98c3ecbfd5236b5ca9c3e02ed19fc8f81f7b85140c7",
             mmproj: Some(("mmproj-Qwen3.6-35B-A3B-Q8_0.gguf", 614_194_304, "904cbf8c8e876220066ab3bf676c7efa40f3da372276fdaf8b01d2fb2a37a51d")),
@@ -97,13 +113,37 @@ pub const OFFERS: &[Offer] = &[
             sha256: "d57542f8aea5d7639beba5fc4ae7f584754916f63ac5d5a69328c27f652f45da",
             mmproj: Some(("mmproj-Inkling-2-Mini-Q8_0.gguf", 345_910_944, "233287272ec5ac39b4168677aba54a4c024f202410f5629fac1830e1059f8abb")),
             license: "apache-2.0", params: "26,4 miliardi, 3,4 attivi", context: 262_144, recommended: false, arc: None, measured_gb: Some(38.82), ubatch: Some(128) },
+    // Flint 40B UD-Q6_K_XL: 5/8 Arc Bench, 40.64 GB with llama-server's measure at 256K (classifica 2026-11-25).
+    Offer { role: H, name: "Flint 40B", about: "Di RecursiveSI: denso, testo soltanto; risolve meno compiti di Qwen3.6.", repo: "unsloth/flint-GGUF",
+            revision: "20468edfc38ab43d6914cc88b08cbecb05d0fc62", file: "flint-UD-Q6_K_XL.gguf", size_bytes: 36_319_999_424,
+            sha256: "086231093581c67f8bf2964f8b49198889c4f0775b39857ba63b4c37041279c2", mmproj: None,
+            license: "apache-2.0", params: "40 miliardi", context: 262_144, recommended: false, arc: None, measured_gb: Some(40.64), ubatch: None },
 ];
 
+/// Bytes of Arc's own files for a level (catalog.rs, 2026-11-25): Qwen3.5 4B Q8_0 and its MTP head,
+/// Gemma 4 26B-A4B Q8_0 and its head, Qwen3.6 35B-A3B Q8_0 with MTP and its projector.
+pub fn arc_file_bytes(role: Role) -> Option<u64> {
+    match role {
+        Role::Light => Some(4_482_403_264 + 814_560_704),
+        Role::Medium => Some(26_859_860_992 + 461_766_784),
+        Role::Heavy => Some(37_802_973_248 + 902_821_728),
+        _ => None,
+    }
+}
+
+/// GB beside its file a Light model takes at 256K: Arc's earlier Light, Qwen3.5 9B Q4_K_M, measured 11.09
+/// GB with a 5.63 GB file (llama-server b11960, 2026-10-31). Arc's own Light runs at 32K since 2026-11-25,
+/// so its measure would make every 256K Light offer look about 4 GB smaller than it is.
+pub const LIGHT_OVERHEAD_256K_GB: f64 = 11.09 - 5.629;
+
 /// GB beside the file a level's model takes at the full context: the engine's measure of Arc's own
-/// model for that level ([`memory_gb`]) less its file on this Mac (`own_bytes`, from the store).
-/// Without the file, the smallest offer of the level stands in: a larger margin, never a smaller.
+/// model for that level ([`memory_gb`]) less its file on this Mac (`own_bytes`, from the store), or
+/// the catalog's file when it is not on disk; for Light, [`LIGHT_OVERHEAD_256K_GB`].
 pub fn overhead_gb(role: Role, own_bytes: Option<u64>) -> f64 {
-    let file = own_bytes.unwrap_or_else(|| OFFERS.iter().filter(|o| o.role == role).map(|o| o.size_bytes).min().unwrap_or(0));
+    if role == Role::Light {
+        return LIGHT_OVERHEAD_256K_GB;
+    }
+    let file = own_bytes.or_else(|| arc_file_bytes(role)).unwrap_or_else(|| OFFERS.iter().filter(|o| o.role == role).map(|o| o.size_bytes).min().unwrap_or(0));
     (memory_gb(role, 1) - file as f64 / 1e9).max(0.0)
 }
 
@@ -197,7 +237,7 @@ mod tests {
     #[test]
     fn badges_follow_this_macs_budget() {
         let heavy = OFFERS.iter().find(|o| o.name == "Qwen3.6 35B-A3B").unwrap();
-        // 64 GiB: 41,2 GB for the models; Heavy beside Light fits.
+        // 64 GiB: 45,0 GB for the models; this Q4 Heavy beside Light fits.
         let big = heavy.row(Some(crate::catalog::models_budget_gb(64 * 1024 * 1024 * 1024)), None);
         assert_eq!(big["fits"], json!(true));
         assert_eq!(big["badges"], json!(["Ci sta sul tuo Mac", "Contesto 256K pieno", "Vede le immagini", "Consigliato"]));
@@ -208,16 +248,23 @@ mod tests {
         assert_eq!(light.row(Some(small), None)["fits"], json!(true));
         assert_eq!(light.row(Some(small), None)["badges"][1], "Contesto fino a 40K");
         assert_eq!(light.row(None, None)["fits"], Value::Null, "no budget known: no fit badge");
+        // A 256K Light offer counts the margin Light takes at 256K, not Arc's own Light at 32K:
+        // Ministral 3 8B needs about 11.5 GB, too big for a 16 GiB Mac (9.2 GB budget).
+        let ministral = OFFERS.iter().find(|o| o.name == "Ministral 3 8B").unwrap();
+        assert!((ministral.need_gb(None) - 11.5).abs() < 0.1, "{}", ministral.need_gb(None));
+        assert_eq!(ministral.row(Some(crate::catalog::models_budget_gb(16 * 1024 * 1024 * 1024)), None)["fits"], json!(false));
+        assert_eq!(OFFERS.iter().find(|o| o.name == "Qwen3.5 4B").unwrap().need_gb(None), 6.5, "Arc's own Light, measured");
         assert!(catalog(Some(small), &|_| None)["offers"].as_array().unwrap().len() == OFFERS.len());
-        // Arc's own file on disk sets the margin: Medium's 26,56 GB measured less its 19 GB file.
-        assert!((overhead_gb(Role::Medium, Some(18_973_870_528)) - 7.59).abs() < 0.01);
-        assert!(overhead_gb(Role::Light, None) >= overhead_gb(Role::Light, Some(5_198_911_904)), "without the file, never a smaller margin");
+        // Arc's own file sets the margin: Medium's 32,67 GB measured less its 27,3 GB of files (Gemma 4
+        // 26B-A4B Q8_0 and its head), on disk or not.
+        assert!((overhead_gb(Role::Medium, None) - 5.35).abs() < 0.01, "{}", overhead_gb(Role::Medium, None));
+        assert_eq!(overhead_gb(Role::Medium, None), overhead_gb(Role::Medium, arc_file_bytes(Role::Medium)));
         // Inkling 2 Mini: llama-server's own measure, not the estimate; its context is what fits here.
         let inkling = OFFERS.iter().find(|o| o.name == "Inkling 2 Mini").unwrap();
         assert_eq!(inkling.need_gb(None), 38.82);
         let row = inkling.row(Some(crate::catalog::models_budget_gb(64 * 1024 * 1024 * 1024)), None);
         assert_eq!(row["badges"], json!(["Troppo grande per questo Mac", "Contesto 256K pieno", "Vede le immagini"]),
-                   "Q8 at 256K: 38.82 GB, beside Light Heavy's room on 64 GiB is 30.1");
+                   "Q8 at 256K: 38.82 GB, beside Light Heavy's room on 64 GiB is 33.6");
         assert_eq!(row["ubatch"], json!(128));
         assert_eq!(inkling.row(Some(small), None)["fits"], json!(false), "32 GiB: too big");
     }

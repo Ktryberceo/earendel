@@ -3,6 +3,22 @@
 ## Unreleased
 
 - Impostazioni › Fornitori and the chat's model selector show the official OpenAI (also ChatGPT) and Anthropic logos instead of monograms (founder decision 2026-11-25; sources and SHA-256 in `packaging/provider-icons/SOURCES.md`). xAI keeps its monogram: its logo download is behind a bot check. «Budget giornaliero» › «Altro…» no longer squeezes «Salva» to a sliver at the row's edge.
+### Default models: three Q8_0 levels with MTP (founder, 2026-11-25)
+- Arc's levels ship the ranking of docs/models/classifica-2026-11-25.md: Light Qwen3.5 4B Q8_0 with its MTP
+  head at 32K (in place of Qwen3.5 9B Q4_K_M), Medium Gemma 4 26B-A4B Q8_0 with its MTP head at 256K (in
+  place of Qwen3.8 27B Q4_K_M), Heavy Qwen3.6 35B-A3B Q8_0 with its built-in MTP at 256K (in place of the
+  coding Q4_K_M). Light and Medium come from Hugging Face at a pinned commit with their separate MTP head
+  (`spec-draft-model`), checked by size and SHA-256 and kept beside the offers' downloads; Heavy is the
+  registry's `qwen3.6:35b-a3b-mtp-q8_0` (manifest c61138a7). The Q8_0 levels load at ubatch 128, where their
+  memory was measured, with the producer's sampling. The names callers use (`qwen3.5:9b`, `qwen3.8:27b`,
+  `qwen3.6:35b-coding`) are unchanged, and the old sources still find their level.
+- Impostazioni › Arc keeps the previous defaults as choices: Qwen3.5 9B (Light), Qwen3.8 27B (Medium), Qwen3.6
+  35B-A3B Q4_K_M (Heavy), with Flint 40B and Inkling 2 Mini Q8_0 for Heavy; the new defaults are listed as
+  Arc's own models. The coding Q4_K_M build was only on the Ollama registry and is not offered.
+- Light and Medium have no image projector of their own: the chat's photo filter now passes a photo sent to
+  them to the vision model (qwen3-vl:8b) and only Heavy sees it directly. The chat budgets Light's prompt at
+  its 32K (27,648 tokens). A 256K Light offer's memory badge counts Light's 256K margin, and a level's card
+  reads «Q8_0» from a Hugging Face file name.
 
 - Offline packages for developer jobs: `scripts/offline-packages.sh` fills `offline-packages/` in the app data. It holds a crate mirror (bevy, macroquad, minifb, pixels/winit, egui/eframe, serde, clap, tokio, reqwest, rand, regex, chrono, rayon, image, csv and their dependencies, 828 crates), Python wheels for 3.12 and 3.15 (pygame, numpy, pandas, matplotlib, pillow, flask, requests, pytest) and an npm cache (express, jest, vitest). Everything is pinned with checksums and the licences are checked. The new skill `offline-packages` tells Arc which lines to write. Jobs can use these libraries once the sandbox opens them.
 

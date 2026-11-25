@@ -75,14 +75,16 @@ pub fn download_line(model: &str, label: &str, done: f64, total: f64, percent: V
     format!("EARENDEL_MODEL {}", py::dumps(&body, false, None))
 }
 
-/// Rounded-up sizes of the current weights, plus a separate working-space reserve.
+/// Rounded-up sizes of the current weights, plus a separate working-space reserve (2026-11-25: Light
+/// Qwen3.5 4B Q8_0 and its MTP head, Medium Gemma 4 26B-A4B Q8_0 and its head, Heavy Qwen3.6 35B-A3B
+/// Q8_0 with its projector; engine catalog.rs).
 pub fn size(model: &str) -> Option<f64> {
     Some(match model {
-        LIGHT => 6.7,
-        MEDIUM => 17.8,
+        LIGHT => 5.3,
+        MEDIUM => 27.4,
         "qwen3-embedding:4b" => 2.6,
         "qwen3-vl:8b" => 6.2,
-        HEAVY => 22.7,
+        HEAVY => 38.8,
         _ => return None,
     })
 }
@@ -93,11 +95,14 @@ pub fn size(model: &str) -> Option<f64> {
 /// Heavy too (M1.7, 2026-10-18): its MLX build panicked under long job sequences on Ollama
 /// 0.40.6; the GGUF build ran the measured hours of Heavy jobs without an engine error
 /// (docs/research/m1-7-heavy-engine/README.md).
+/// 2026-11-25: Heavy is the registry's Qwen3.6 35B-A3B Q8_0 with MTP. Light and Medium come from
+/// Hugging Face through the embedded engine, which still answers to their old source names
+/// (catalog.rs `LEGACY_SOURCES`), so these stay as the names the pull asks for.
 pub fn source(model: &str) -> Option<&'static str> {
     Some(match model {
         LIGHT => "qwen3.5:9b-q4_K_M",
         MEDIUM => "qwen3.8:27b-q4_K_M",
-        HEAVY => "qwen3.6:35b-a3b-coding-mtp-q4_K_M",
+        HEAVY => "qwen3.6:35b-a3b-mtp-q8_0",
         _ => return None,
     })
 }

@@ -459,7 +459,7 @@ fn test_startup_replaces_installed_mlx_heavy_but_never_installs_it() {
         let fake = run_preparation(true, &[LIGHT, MEDIUM], vec![], installed);
         assert!(!fake.pull_calls.borrow().iter().any(|m| m == HEAVY));
     }
-    assert_eq!(source(HEAVY), Some("qwen3.6:35b-a3b-coding-mtp-q4_K_M"));
+    assert_eq!(source(HEAVY), Some("qwen3.6:35b-a3b-mtp-q8_0"));
 }
 
 #[test]
@@ -835,7 +835,7 @@ fn test_a_disk_too_small_says_what_is_left() {
     let error = fake.pull(LIGHT).unwrap_err();
     assert_eq!(
         error.message,
-        "Spazio insufficiente per Arc Light: servono circa 12 GB liberi, sul disco ne restano 4. Libera spazio e premi Riprova: i dati già scaricati vengono riutilizzati."
+        "Spazio insufficiente per Arc Light: servono circa 10 GB liberi, sul disco ne restano 4. Libera spazio e premi Riprova: i dati già scaricati vengono riutilizzati."
     );
 }
 

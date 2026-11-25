@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 
 /// `MODEL = resident.CHAT_MODELS[2]`
 pub const MODEL: &str = CHAT_MODELS[2];
-pub const MANIFEST_URL: &str = "https://registry.ollama.ai/v2/library/qwen3.6/manifests/35b-coding";
+pub const MANIFEST_URL: &str = "https://registry.ollama.ai/v2/library/qwen3.6/manifests/35b-a3b-mtp-q8_0";
 /// Earendel's explicit disk safety margin, not a measured model requirement.
 pub const RESERVE_BYTES: i128 = 5_000_000_000;
 

@@ -9,12 +9,20 @@ fn gib(n: u64) -> u64 {
     n * 1024 * 1024 * 1024
 }
 
+/// The catalog with the Q4_K_M levels' measures these tests were written with (Light 11.09, Medium
+/// 26.56, Heavy 25.35 + 3.61 a slot); the Q8_0 levels of 2026-11-25 are in memory_mode.rs.
 fn pinned(heavy_cap: u32) -> Catalog {
     let mut c = Catalog::pinned();
     for e in &mut c.entries {
         if e.role == Role::Heavy {
             e.slots = heavy_cap;
         }
+        e.memory_gb = match e.role {
+            Role::Light => Some((11.09, 0.0)),
+            Role::Medium => Some((26.56, 0.0)),
+            Role::Heavy => Some((25.35, 3.61)),
+            _ => e.memory_gb,
+        };
     }
     c
 }
@@ -123,7 +131,7 @@ fn a_model_marked_for_mlock_keeps_its_weights_in_memory_and_only_that_one() {
     let resolved = |name: &str, role: Role, mlock: bool| {
         let mut entry = Entry::new(name, role, "r", "t", &"ab".repeat(32));
         entry.mlock = mlock;
-        Resolved { entry, model: format!("/m/{name}").into(), model_hex: String::new(), projector: None, params: Default::default(), origin: Origin::Own, size: 0 }
+        Resolved { entry, model: format!("/m/{name}").into(), model_hex: String::new(), projector: None, params: Default::default(), origin: Origin::Own, size: 0, draft: None }
     };
     let ini = earendel_engine::preset::preset_ini(&[resolved("qwen3.5:9b", Role::Light, true), resolved("qwen3.6:35b-coding", Role::Heavy, false)]);
     let light = ini.split("[qwen3.6-35b-coding]").next().unwrap();
