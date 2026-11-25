@@ -131,10 +131,18 @@ pub fn arc_file_bytes(role: Role) -> Option<u64> {
     }
 }
 
+/// GB beside its file a Light model takes at 256K: Arc's earlier Light, Qwen3.5 9B Q4_K_M, measured 11.09
+/// GB with a 5.63 GB file (llama-server b11960, 2026-10-31). Arc's own Light runs at 32K since 2026-11-25,
+/// so its measure would make every 256K Light offer look about 4 GB smaller than it is.
+pub const LIGHT_OVERHEAD_256K_GB: f64 = 11.09 - 5.629;
+
 /// GB beside the file a level's model takes at the full context: the engine's measure of Arc's own
 /// model for that level ([`memory_gb`]) less its file on this Mac (`own_bytes`, from the store), or
-/// the catalog's file when it is not on disk.
+/// the catalog's file when it is not on disk; for Light, [`LIGHT_OVERHEAD_256K_GB`].
 pub fn overhead_gb(role: Role, own_bytes: Option<u64>) -> f64 {
+    if role == Role::Light {
+        return LIGHT_OVERHEAD_256K_GB;
+    }
     let file = own_bytes.or_else(|| arc_file_bytes(role)).unwrap_or_else(|| OFFERS.iter().filter(|o| o.role == role).map(|o| o.size_bytes).min().unwrap_or(0));
     (memory_gb(role, 1) - file as f64 / 1e9).max(0.0)
 }
@@ -240,6 +248,12 @@ mod tests {
         assert_eq!(light.row(Some(small), None)["fits"], json!(true));
         assert_eq!(light.row(Some(small), None)["badges"][1], "Contesto fino a 40K");
         assert_eq!(light.row(None, None)["fits"], Value::Null, "no budget known: no fit badge");
+        // A 256K Light offer counts the margin Light takes at 256K, not Arc's own Light at 32K:
+        // Ministral 3 8B needs about 11.5 GB, too big for a 16 GiB Mac (9.2 GB budget).
+        let ministral = OFFERS.iter().find(|o| o.name == "Ministral 3 8B").unwrap();
+        assert!((ministral.need_gb(None) - 11.5).abs() < 0.1, "{}", ministral.need_gb(None));
+        assert_eq!(ministral.row(Some(crate::catalog::models_budget_gb(16 * 1024 * 1024 * 1024)), None)["fits"], json!(false));
+        assert_eq!(OFFERS.iter().find(|o| o.name == "Qwen3.5 4B").unwrap().need_gb(None), 6.5, "Arc's own Light, measured");
         assert!(catalog(Some(small), &|_| None)["offers"].as_array().unwrap().len() == OFFERS.len());
         // Arc's own file sets the margin: Medium's 32,67 GB measured less its 27,3 GB of files (Gemma 4
         // 26B-A4B Q8_0 and its head), on disk or not.

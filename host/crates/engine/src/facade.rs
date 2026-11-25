@@ -2757,6 +2757,8 @@ fn disk_free_gb(path: &std::path::Path) -> Option<f64> {
 
 /// The quantization in a catalog tag ("35b-a3b-coding-mtp-q4_K_M" → "Q4_K_M"), "" when none.
 pub fn quantization(tag: &str) -> String {
+    // A Hugging Face level's tag is its file name (`Qwen3.5-4B-Q8_0.gguf`).
+    let tag = tag.strip_suffix(".gguf").unwrap_or(tag);
     tag.rsplit('-').next().filter(|q| q.to_ascii_lowercase().starts_with('q') && q.len() > 1 && q[1..2].chars().all(|c| c.is_ascii_digit()))
         .map(str::to_ascii_uppercase)
         .unwrap_or_default()

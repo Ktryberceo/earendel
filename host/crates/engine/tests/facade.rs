@@ -771,6 +771,9 @@ fn download_status_lists_every_model_for_the_bar() {
     let heavy = m("qwen3.6:35b-coding");
     assert_eq!((heavy["path"].clone(), heavy["size_bytes"].clone(), heavy["quant"].clone()), (Value::Null, Value::Null, json!("Q4_K_M")), "not on disk yet");
     assert_eq!(earendel_engine::facade::quantization("9b"), "");
+    // A Hugging Face level's tag is its file name.
+    assert_eq!(earendel_engine::facade::quantization("Qwen3.5-4B-Q8_0.gguf"), "Q8_0");
+    assert_eq!(earendel_engine::facade::quantization("gemma-4-26B-A4B-it-Q8_0.gguf"), "Q8_0");
 }
 
 #[test]

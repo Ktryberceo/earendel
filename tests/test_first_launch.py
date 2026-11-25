@@ -226,6 +226,11 @@ class FirstLaunchTests(unittest.TestCase):
         for name, table in (('chat_context', chat_context.MODEL_NUM_CTX), ('context_budget', context_budget.MODEL_NUM_CTX),
                             ('developer_tools', developer_tools.MODEL_NUM_CTX)):
             for model in chat_context.CHAT_MODELS:
+                if name == 'context_budget' and model == 'qwen3.5:9b':
+                    # 2026-11-25, founder: Light is Qwen3.5 4B served at 32K (engine catalog.rs LIGHT_CTX);
+                    # the chat's prompt budget follows what the engine serves.
+                    self.assertEqual(table[model], 32768)
+                    continue
                 self.assertGreaterEqual(table.get(model, 0), 262144, f'{name}: {model}')
 
     def test_every_model_chats_at_256k(self):
@@ -235,8 +240,10 @@ class FirstLaunchTests(unittest.TestCase):
         namespace = {}
         exec(compile(pin.budget_source(), 'bundle-filter', 'exec'), namespace)
         long = [{'role': 'user', 'content': ' '.join(f'w{i}' for i in range(30000))}]
-        for model in ('qwen3.5:9b', 'qwen3.6:35b-coding'):
+        for model in ('qwen3.8:27b', 'qwen3.6:35b-coding'):
             self.assertEqual(namespace['fit_messages'](long, 0, namespace['prompt_budget'](model))[0], long, model)
+        # Light at 32K (2026-11-25): the same history is fitted to its 27648-token budget.
+        self.assertEqual(namespace['prompt_budget']('qwen3.5:9b'), 27648)
         too_long = [{'role': 'user', 'content': ' '.join(f'w{i}' for i in range(60000))}]
         with self.assertRaises(ValueError):
             namespace['fit_messages'](too_long, 0, namespace['prompt_budget']('qwen3.5:9b'))

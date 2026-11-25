@@ -324,6 +324,8 @@ fn a_hugging_face_level_resolves_with_its_mtp_head_and_the_preset_uses_it() {
     let ini = preset_ini(&[r]);
     assert!(ini.contains(&format!("spec-draft-model = {}", head.path(&dir.join("models")).display())), "{ini}");
     assert!(ini.contains("spec-type = draft-mtp"), "{ini}");
+    // Light is served at 32K (2026-11-25), where it was measured.
+    assert!(ini.contains("ctx-size = 32768\n") && !ini.contains("ctx-size = 262144"), "{ini}");
     assert_eq!(model.url("https://huggingface.co"), format!("https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/{}/Qwen3.5-4B-Q8_0.gguf", h.revision));
 }
 

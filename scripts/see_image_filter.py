@@ -45,8 +45,10 @@ import urllib.request
 OLLAMA_URL = "http://host.docker.internal:11434"
 VISION_MODEL = "qwen3-vl:8b"
 # These chat models already accept an image. The dedicated vision model
-# remains the fallback when the selected model cannot see.
-VISION_CHAT = {"qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding"}
+# remains the fallback when the selected model cannot see. Since 2026-11-25
+# Light (Qwen3.5 4B) and Medium (Gemma 4 26B-A4B) have no image projector:
+# only Heavy (Qwen3.6 35B-A3B) sees an image itself.
+VISION_CHAT = {"qwen3.6:35b-coding"}
 MARKER = "Foto allegata, letta sul Mac:"
 FAILURES = {
     "tempo": "La foto non si è potuta leggere: tempo scaduto.",
@@ -309,7 +311,7 @@ def _check():
     globals()["describe"] = blocked
     try:
         direct = {
-            "model": "qwen3.5:9b",
+            "model": "qwen3.6:35b-coding",
             "features": {"web_search": True},
             "messages": [
                 {
@@ -327,7 +329,7 @@ def _check():
         assert seen["features"]["web_search"] is False
 
         asked = {
-            "model": "qwen3.5:9b",
+            "model": "qwen3.6:35b-coding",
             "features": {"web_search": True},
             "messages": [
                 {
@@ -354,6 +356,15 @@ def _check():
         )
         assert calls["n"] == 0
         assert isinstance(again["messages"][0]["content"], list)
+
+        # Light and Medium have no projector of their own (2026-11-25): the vision model reads the photo.
+        for model in ("qwen3.5:9b", "qwen3.8:27b"):
+            read = asyncio.run(Filter().inlet({"model": model, "messages": [
+                {"role": "user", "content": [{"type": "text", "text": "che colore è?"},
+                                             {"type": "image_url", "image_url": {"url": "data:image/png;base64,QUJD"}}]}]}))
+            assert MARKER in text_of(read["messages"][0]), model
+            assert not collect_images(read["messages"][0]), model
+        assert calls["n"] == 2
     finally:
         globals()["describe"] = original
 
