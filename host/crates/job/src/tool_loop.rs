@@ -58,6 +58,29 @@ pub fn cargo_verb(command: &str) -> Option<(&'static str, String)> {
     Some((verb, rest))
 }
 
+/// check_web's steps as a refusal lists them, one line each (football on build 23: three refusals in a row).
+pub const WEB_STEPS_HELP: &str = "Steps (at most 10), target optional unless said: click {\"action\":\"click\",\"target\":\"GIOCA\"} (no target: the page's drawing); type {\"action\":\"type\",\"target\":\"Nome\",\"text\":\"Ada\"} (target required); press a key {\"action\":\"press\",\"text\":\"Space\"} (Enter, ArrowLeft…, a letter); hold a key {\"action\":\"hold\",\"text\":\"ArrowUp\",\"seconds\":2}; drag {\"action\":\"drag\",\"target\":\"\",\"text\":\"100,0\"}; wait {\"action\":\"wait\",\"seconds\":3} (up to 5 s; the answer says which numbers changed meanwhile).";
+
+/// The numbers a page shows before and after, in order, and those that differ («0-0 → 0-3»), or
+/// «nothing changed (0:04)» when a page with numbers shows the same ones. None without numbers.
+pub fn number_changes(before: &str, after: &str) -> Option<String> {
+    let numbers = |t: &str| -> Vec<String> {
+        pycompat::pyre!(r"\d+(?:[:.,\-]\d+)*").findall(t).iter().map(|m| m.one().to_string()).take(12).collect()
+    };
+    let (a, b) = (numbers(before), numbers(after));
+    if a.is_empty() && b.is_empty() {
+        return None;
+    }
+    if a == b {
+        return Some(format!("nothing changed ({})", text::head(&a.join(" "), 80)));
+    }
+    if a.len() == b.len() {
+        let moved: Vec<String> = a.iter().zip(&b).filter(|(x, y)| x != y).map(|(x, y)| format!("{x} → {y}")).collect();
+        return Some(moved.join(", "));
+    }
+    Some(format!("{} → {}", text::head(&a.join(" "), 80), text::head(&b.join(" "), 80)))
+}
+
 /// Runs of the model's own kept for the delivery's facts.
 pub const RAN_KEPT: usize = 6;
 
@@ -2569,6 +2592,26 @@ impl Job {
                 "step": get(r, "step"), "action": get(r, "action"), "target": get(r, "target"), "text": get(r, "text"),
                 "ok": get(r, "ok"), "page_after": text::head(&py::str_or_empty(get(r, "page_text")), 300)})).collect();
             py::set(&mut feedback, "after_each_step", Value::Array(after));
+            // What changed on its own and what did not: the numbers on the page before and after each
+            // step (football on build 23: a score rising with no input, a frozen timer).
+            let mut before = py::str_or_empty(get(&result, "text_before"));
+            let mut changes = Vec::new();
+            for r in done.iter() {
+                let after = py::str_or_empty(get(r, "page_text"));
+                let line = number_changes(&before, &after);
+                if let Some(line) = line.filter(|_| py::truthy(get(r, "ok"))) {
+                    let action = py::str_or_empty(get(r, "action"));
+                    let how = if action == "wait" { format!("in {} s without input", get(r, "seconds").as_f64().unwrap_or(1.0)) } else { format!("after {action}") };
+                    changes.push(json!(format!("step {}: {line} {how}", py::str_of(get(r, "step")))));
+                }
+                before = after;
+            }
+            if !changes.is_empty() {
+                py::set(&mut feedback, "changes", Value::Array(changes));
+            }
+        }
+        if get(&result, "reason").as_str() == Some("invalid_steps") {
+            py::set(&mut feedback, "accepted", s(WEB_STEPS_HELP));
         }
         Ok(feedback)
     }

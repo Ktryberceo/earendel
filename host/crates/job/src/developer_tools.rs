@@ -237,8 +237,8 @@ pub fn web_tool() -> Value {
     json!({"type": "function", "function": {"name": "check_web",
         "description": "For a delivered HTML page: the host serves the project's files and opens the page in a real browser (no network), does your steps as a person would, and returns the text the page shows, its controls, console errors and missing files; a screenshot goes to build/web-check/. Use it to check that the page works and changes when it should.",
         "parameters": {"type": "object", "properties": {
-            "steps": {"type": "array", "description": "In order, at most 10, e.g. [{\"action\": \"type\", \"target\": \"Nome\", \"text\": \"Ada\"}, {\"action\": \"click\", \"target\": \"Salva\"}]. action: click (target: a button's or link's visible name), type (target: the field's label, text: what to type), press (text: Enter).",
-                      "items": {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "type", "press"]}, "target": {"type": "string"}, "text": {"type": "string"}}, "required": ["action"]}},
+            "steps": {"type": "array", "description": "In order, at most 10, e.g. [{\"action\": \"click\", \"target\": \"GIOCA\"}, {\"action\": \"press\", \"text\": \"Space\"}, {\"action\": \"wait\", \"seconds\": 3}]. click (target: a visible name; none: the page's drawing), type (target: the field's label, text), press (text: a key, Space, Enter, ArrowLeft…), hold (text: a key, seconds), drag (text: dx,dy), wait (seconds, up to 5). Each step returns the page text after it and which numbers changed.",
+                      "items": {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "type", "press", "hold", "drag", "wait"]}, "target": {"type": "string"}, "text": {"type": "string"}, "seconds": {"type": "number"}}, "required": ["action"]}},
             "path": {"type": "string", "description": "Project-relative HTML path (optional for the only HTML page or index.html)."}}, "required": []}}})
 }
 

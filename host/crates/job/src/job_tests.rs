@@ -3102,6 +3102,33 @@ fn cargo_in_run_command_runs_as_the_cargo_check() {
     assert!(job.history().iter().any(|r| r["phase"] == "check" && r["profile"] == "cargo_build"), "{:?}", job.history());
 }
 
+/// Football on build 23: the score rose with no input and the timer stood still, and the model never saw
+/// it. check_web says which numbers changed in each step, and a refused step lists the accepted ones.
+#[test]
+fn check_web_says_what_changed_on_its_own_and_how_to_write_steps() {
+    use crate::tool_loop::number_changes;
+    assert_eq!(number_changes("CASA 0 - 0 OSPITI  0:04", "CASA 0 - 3 OSPITI  0:04"), Some("0 → 3".to_string()));
+    assert_eq!(number_changes("Tempo 0:04", "Tempo 0:04"), Some("nothing changed (0:04)".to_string()));
+    assert_eq!(number_changes("GIOCA", "GIOCA"), None);
+    let ws = MemWs::with(&[("index.html", "<canvas></canvas>")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true, "reason": null, "text": "CASA 0 - 3 OSPITI 0:04", "text_before": "CASA 0 - 0 OSPITI 0:04", "frames": 90, "console": [],
+        "steps": [{"step": 1, "action": "wait", "target": "", "text": "", "seconds": 3, "ok": true, "page_text": "CASA 0 - 3 OSPITI 0:04"}]}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let request = "Crea una singola pagina HTML con un gioco.";
+    let mut c = contract_for(request);
+    c["request"] = json!(request);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let arguments = job.tool_arguments("check_web", &json!({"steps": [{"action": "wait", "seconds": 3}]})).unwrap();
+    let out = block(job.call_tool(&h, "check_web", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(out["changes"], json!(["step 1: 0 → 3 in 3 s without input"]), "{out}");
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "invalid_steps"}));
+    let out = block(job.call_tool(&h, "check_web", &arguments, 2)).unwrap().0.unwrap();
+    assert!(out["accepted"].as_str().unwrap().contains("{\"action\":\"press\",\"text\":\"Space\"}"), "{out}");
+}
+
 /// A later run of the same program replaces the earlier one among the facts; other files keep theirs.
 #[test]
 fn the_facts_keep_the_last_run_of_each_program() {

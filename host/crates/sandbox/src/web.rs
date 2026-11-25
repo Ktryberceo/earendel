@@ -232,13 +232,32 @@ fn answer(mut stream: TcpStream, files: &HashMap<String, Vec<u8>>, names: &[Stri
 }
 
 /// The steps as the helper takes them, or None when one cannot be run as given.
+#[cfg(test)]
+pub fn valid_steps_for_test(steps: &Value) -> Option<Vec<Value>> {
+    valid_steps(steps)
+}
+
 fn valid_steps(steps: &Value) -> Option<Vec<Value>> {
     let list = steps.as_array().filter(|l| l.len() <= MAX_STEPS)?;
     list.iter()
         .map(|step| {
-            let action = step.get("action")?.as_str().filter(|a| ACTIONS.contains(a))?;
-            let target = step.get("target")?.as_str().filter(|t| t.chars().count() <= MAX_TARGET_CHARS)?;
-            let text = match step.get("text") {
+            // The names models write for the same actions (football on build 23: «press» without a
+            // target was refused three times and the game was never seen running).
+            let written = step.get("action")?.as_str()?.trim().to_lowercase();
+            let action = match written.as_str() {
+                "key" | "keypress" | "key_press" | "keydown" | "press_key" => "press",
+                "hold_key" | "keyhold" | "long_press" => "hold",
+                "sleep" | "pause" | "delay" | "idle" => "wait",
+                "tap" | "press_button" => "click",
+                "fill" | "input" | "write" => "type",
+                other => ACTIONS.iter().find(|a| **a == other).copied()?,
+            };
+            // A press, hold, click or wait without a target acts on the page itself.
+            let target = match step.get("target") {
+                None | Some(Value::Null) => "",
+                Some(value) => value.as_str().filter(|t| t.chars().count() <= MAX_TARGET_CHARS)?,
+            };
+            let text = match step.get("text").filter(|v| !v.is_null()).or_else(|| step.get("key")) {
                 None | Some(Value::Null) => "",
                 Some(value) => value.as_str().filter(|t| t.chars().count() <= MAX_STEP_TEXT_CHARS)?,
             };

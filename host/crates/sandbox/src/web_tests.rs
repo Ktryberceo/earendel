@@ -191,7 +191,7 @@ fn refuses_what_it_cannot_run() {
     let Some(mut ws) = open(&temp.0) else { return };
     assert_eq!(ws.check_web("", &json!([]), None).unwrap()["reason"], json!("no_page"));
     std::fs::write(temp.0.join("index.html"), "<p>x</p>").unwrap();
-    for steps in [json!("click"), json!([{"action": "swipe", "target": "x", "text": ""}]), json!([{"action": "click"}]),
+    for steps in [json!("click"), json!([{"action": "swipe", "target": "x", "text": ""}]), json!([{"action": "type", "text": "x"}]),
                   Value::Array(vec![step("click", "a", ""); 11])] {
         assert_eq!(ws.check_web("", &steps, None).unwrap()["reason"], json!("invalid_steps"), "{steps}");
     }
@@ -420,4 +420,17 @@ fn with_the_window_hidden_the_page_still_runs_its_frames_and_errors_are_caught()
     let before = number_in(result["text_before"].as_str().unwrap(), "Quota");
     let held = number_in(result["steps"][0]["page_text"].as_str().unwrap(), "Quota");
     assert!(held - before >= 5.0, "held 1 s hidden: {before} -> {held}: {result}");
+}
+
+/// Football on build 23: `{"action":"press","text":"Space"}` (no target) was refused three times. The
+/// names models write are accepted and a press, hold, click or wait may have no target.
+#[test]
+fn the_step_names_models_write_are_accepted() {
+    let steps = json!([{"action": "press", "text": "Space"}, {"action": "key", "key": "ArrowLeft"}, {"action": "sleep", "seconds": 2},
+                       {"action": "tap", "target": "GIOCA"}, {"action": "hold", "key": "ArrowUp", "seconds": 1.5}, {"action": "fill", "target": "Nome", "text": "Ada"}]);
+    let valid = crate::web::valid_steps_for_test(&steps).expect("valid");
+    let shape: Vec<(String, String, String)> = valid.iter().map(|s| (s["action"].as_str().unwrap().into(), s["target"].as_str().unwrap().into(), s["text"].as_str().unwrap().into())).collect();
+    assert_eq!(shape, vec![("press".into(), "".into(), "Space".into()), ("press".into(), "".into(), "ArrowLeft".into()), ("wait".into(), "".into(), "".into()),
+                           ("click".into(), "GIOCA".into(), "".into()), ("hold".into(), "".into(), "ArrowUp".into()), ("type".into(), "Nome".into(), "Ada".into())]);
+    assert_eq!(valid[2]["seconds"], json!(2.0));
 }
