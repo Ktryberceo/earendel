@@ -94,10 +94,6 @@ pub fn preset_ini(models: &[Resolved]) -> String {
             // Embeddings take a whole input in one batch.
             let _ = writeln!(out, "embeddings = true\nbatch-size = {0}\nubatch-size = {0}\ncontext-shift = false", e.ctx);
         }
-        if let (true, Some(d)) = (e.mtp, &r.draft) {
-            // The level's own MTP head in its own file (Qwen3.5 4B, Gemma 4 26B-A4B).
-            let _ = writeln!(out, "spec-draft-model = {}", value_path(d));
-        }
         if e.mtp {
             let depth = r.params.get("draft_num_predict").and_then(|v| v.as_u64()).unwrap_or(2);
             let _ = writeln!(out, "spec-type = draft-mtp\nspec-draft-n-max = {depth}\nspec-draft-backend-sampling = true");

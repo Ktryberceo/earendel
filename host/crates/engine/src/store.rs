@@ -59,8 +59,6 @@ pub struct Resolved {
     pub origin: Origin,
     /// Sum of the model and projector sizes.
     pub size: u64,
-    /// The separate MTP head (`spec-draft-model`), for a Hugging Face level that has one.
-    pub draft: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -181,20 +179,11 @@ impl Store {
     }
 
     pub fn resolve(&self, e: &Entry) -> Result<Resolved, String> {
-        if let (Some(h), None) = (&e.hf, &e.file) {
-            let model = h.present(&self.own).ok_or_else(|| format!("{} is not on this Mac ({} {} not found)", e.name, h.repo, h.file))?;
-            let draft = match &e.draft {
-                Some(d) => Some(d.present(&self.own).ok_or_else(|| format!("{}: MTP head {} not found", e.name, d.file))?),
-                None => None,
-            };
-            let size = h.size + e.draft.as_ref().map_or(0, |d| d.size);
-            return Ok(Resolved { entry: e.clone(), model, model_hex: h.sha256.clone(), projector: None, params: Map::new(), origin: Origin::Own, size, draft });
-        }
         if let Some(file) = &e.file {
             let len = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).map_err(|err| format!("{}: {} ({err})", e.name, p.display()));
             let size = len(&file.gguf)? + match &file.mmproj { Some(p) => len(p)?, None => 0 };
             return Ok(Resolved { entry: e.clone(), model: file.gguf.clone(), model_hex: format!("file-{size}"), projector: file.mmproj.clone(),
-                                 params: Map::new(), origin: Origin::File, size, draft: None });
+                                 params: Map::new(), origin: Origin::File, size });
         }
         let (bytes, _) = self.manifest(e)?;
         let layers = parse_manifest(&bytes)?;
@@ -219,7 +208,7 @@ impl Store {
             }
             None => Map::new(),
         };
-        Ok(Resolved { entry: e.clone(), model: model_path, model_hex: model.hex.clone(), projector, params, origin, size, draft: None })
+        Ok(Resolved { entry: e.clone(), model: model_path, model_hex: model.hex.clone(), projector, params, origin, size })
     }
 
     fn aliases_path(&self) -> PathBuf {

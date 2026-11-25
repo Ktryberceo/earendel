@@ -2,20 +2,6 @@
 
 ## Unreleased
 
-### Levels: three Q8_0 models the person chooses, by the Mac's memory
-
-- The levels are three models (founder, 2026-11-25): Light Qwen3.5 4B Q8_0, Medium Gemma 4 26B-A4B
-  Q8_0 (in place of Qwen3.8 27B), Heavy Qwen3.6 35B-A3B Q8_0 (in place of the coding Q4_K_M), each
-  with MTP. Light and Medium come from Hugging Face at a pinned commit with their separate MTP head
-  (`spec-draft-model`), checked by size and SHA-256; a download that would leave less than 20 GB
-  free on the disk does not start. The level names callers use are unchanged.
-- `memory_mode` is «auto» by default: on 64 GB one level at a time, with more memory the levels that
-  fit stay loaded together. The reserve is 34.5 % of the Mac, at least 8 GB (45.0 GB for the models
-  on 64 GiB); each model counts 1.5 GB beyond its Metal cost.
-- In «one» the person's choice of a level unloads the loaded level and loads the chosen one at once,
-  Light included; the classifier runs on the loaded level and never loads Light (its calls are
-  marked `earendel_internal`). engine.log gives the switch's unload and load times.
-
 ### Model engine: two fixes from the first live «one»
 - A short chat question about what a line of code prints or returns reasons at the deepest level: code is
   known by its shape too (a call, brackets beside an assignment), and predicting output counts as steps.

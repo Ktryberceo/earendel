@@ -32,18 +32,8 @@ fn the_setting_reads_two_one_and_auto_and_defaults_to_auto() {
 #[test]
 fn auto_is_one_only_when_light_does_not_fit_beside_the_largest_level() {
     let budget = budget_gb(gib(64), None);
-    // Arc's own Q8_0 levels (2026-11-25): Light 11.4 + Heavy 42.11, each with 1.5 GB, do not fit 45.01.
-    assert!(MemoryMode::Auto.one_model(budget, &Catalog::pinned().entries));
-    // The Q4_K_M levels of before: Light 11.09 + Heavy 25.35 (Medium 26.56), with margins 40.65, fit.
     let mut c = Catalog::pinned();
-    for e in &mut c.entries {
-        e.memory_gb = match e.role {
-            Role::Light => Some((11.09, 0.0)),
-            Role::Medium => Some((26.56, 0.0)),
-            Role::Heavy => Some((25.35, 3.61)),
-            _ => e.memory_gb,
-        };
-    }
+    // Arc's own Q4 models: Light 11.09 + Medium 26.56, each with 1.5 GB of margin, = 40.65 GB fit in 45.01.
     assert!(!MemoryMode::Auto.one_model(budget, &c.entries));
     // Inkling 2 Mini Q8_0 as Heavy: 38.82 + 11.09 do not fit.
     c.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap().memory_gb = Some((38.82, 0.0));
