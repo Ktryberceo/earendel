@@ -115,7 +115,7 @@ Not yet done, in order of value:
    binaries needs the founder's approval in this environment.
 2. **Readiness check in the app** (M2 task 2): show which build tools come from the pack, from the
    system, or are missing (CLT included), from `Workspace::prerequisites`.
-3. **Crate mirror** (M2 task 1): a `directory` source made with `cargo vendor` from a curated
+3. **Done 2026-11-25 as data, see [packages.md](packages.md)** (the sandbox side is still open). **Crate mirror** (M2 task 1): a `directory` source made with `cargo vendor` from a curated
    `Cargo.toml` (serde, serde_json, rand, regex, clap, anyhow, thiserror, chrono, image, …), stored
    in the pack as `crates/` with its `Cargo.lock` and checksums; the sandbox gives cargo a private
    `CARGO_HOME/config.toml` with `[source.crates-io] replace-with = "earendel"`, `--offline --locked`,

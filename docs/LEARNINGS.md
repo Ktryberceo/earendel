@@ -3268,3 +3268,23 @@ For Inkling 2 Mini Q8, the first single-page run reached `finish` in 36 min 27 s
 ## 2026-11-24 — First HTML write and completed chat delivery are separate measurements
 
 On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A later write_file turn used 815.25 s and generated 15,283 tokens, but wrote a working 24,484-byte standalone page. Tool arguments were buffered until the complete call. An empty directory during generation could not distinguish a pending write from a stalled job. Record first HTML, completed checks and downloadable delivery separately. The baseline was stopped before export. See [evidence and candidate](prompts/consegna-claude-pagine-statiche-2026-11-24.md).
+
+## 2026-11-25 — Offline libraries: what a mirror needs, and what local models will trip on
+- `cargo vendor --locked --versioned-dirs` over a workspace of small "smoke" projects gives a
+  directory source that resolves a *fresh* Cargo.toml offline (no Cargo.lock needed). The source is
+  828 crates and 1.1 GB, and it includes every target's dependencies (windows-*, wayland) even on
+  macOS. Optional features are vendored only if some smoke project turns them on.
+- Cold debug build with network denied, nice 10, M2 Max: bevy 0.20 takes 348 s and 7.4 GB of
+  target, eframe 103 s, macroquad 7 s. A target cloned with APFS (`cp -cR`, 2 s, no extra disk)
+  from a built project cuts bevy to 10 s. Prebuilt targets are the lever for heavy crates.
+- APIs moved after most training data: rand 0.10 needs `use rand::RngExt` for `random_range`
+  (0.8's `Rng::gen_range` is gone), eframe 0.37 replaced `App::update(&Context)` with
+  `App::ui(&mut Ui)`, and bevy 0.20 uses `MessageWriter<AppExit>`. Both of my first drafts failed on
+  these. The mirror therefore also carries rand 0.8, and the skill names the new signatures.
+- pygame has no wheel for Python 3.15; pygame-ce does (same `import pygame`). Plain `pip download
+  --platform` fails the whole set on one missing wheel, so pin per interpreter.
+- npm `--offline` with a read-only cache fails with ENOTCACHED even when every tarball is there.
+  It needs a writable cache; an APFS clone per run costs 2.4 s. npm 11.17 here does not run install
+  scripts without approval. `npm ci` alone does not store the registry metadata that a lockfile-less
+  `npm install --offline` needs: resolve once without a lock into the same cache.
+- Evidence: docs/offline/packages.md, scripts/offline-packages/verify-*.sh.

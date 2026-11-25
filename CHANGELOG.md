@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Offline packages for developer jobs: `scripts/offline-packages.sh` fills `offline-packages/` in the app data. It holds a crate mirror (bevy, macroquad, minifb, pixels/winit, egui/eframe, serde, clap, tokio, reqwest, rand, regex, chrono, rayon, image, csv and their dependencies, 828 crates), Python wheels for 3.12 and 3.15 (pygame, numpy, pandas, matplotlib, pillow, flask, requests, pytest) and an npm cache (express, jest, vitest). Everything is pinned with checksums and the licences are checked. The new skill `offline-packages` tells Arc which lines to write. Jobs can use these libraries once the sandbox opens them.
+
 - Local development branch: verified-job web previews and HTML exports can include the pinned Three.js r128 classic build and its matching OrbitControls. The authored page stays editable at its original size.
 
 ### Local development jobs

@@ -1,0 +1,6 @@
+# Curated crate set for Earendel's offline Rust mirror (scripts/offline-packages.sh).
+# Each member under smoke/ is a standalone project for one top-level crate, written the way a
+# person would write it; Cargo.lock pins every version and checksum that gets vendored.
+[workspace]
+resolver = "2"
+members = ["smoke/*"]
