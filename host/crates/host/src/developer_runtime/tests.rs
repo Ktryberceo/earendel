@@ -278,25 +278,30 @@ fn the_receipt_keeps_the_label_and_the_checkers_reason() {
     assert_eq!(passed["labelled_verified"], json!(true));
 }
 
+/// Facts only (2026-11-25): why the job stopped and the last result of each check, never «verificato»,
+/// «incompleto» or a review; the archive is the project as it is.
 #[test]
-fn failure_texts_are_distinct_and_truthful() {
+fn failure_texts_are_distinct_and_state_only_facts() {
     let none: Vec<Value> = vec![];
-    let concern = json!({"review_status": "concern"});
     let empty = json!({});
     let texts: Vec<String> = ["local_model_timeout", "developer_deadline", "project_context_too_large", "fixture_build_failed"]
         .iter()
-        .map(|r| failure_text(r, if *r == "fixture_build_failed" { &empty } else { &concern }, &none).unwrap())
+        .map(|r| failure_text(r, &empty, &none).unwrap())
         .collect();
     assert_eq!(texts.iter().collect::<std::collections::BTreeSet<_>>().len(), 4);
     let source = vec![json!({"phase": "source", "ok": false, "reason": "source_creation_required"})];
-    assert!(failure_text("correction_limit", &json!({}), &source).unwrap().contains("Build e test non sono stati avviati"));
-    let checks = vec![json!({"phase": "check", "ok": true}), json!({"phase": "check", "ok": true})];
-    assert!(failure_text("correction_limit", &json!({"review_status": "not_started"}), &checks).unwrap().contains("limite dei tentativi"));
-    assert!(failure_text("review_no_progress", &concern, &none).unwrap().contains("non ha aggiunto modifiche"));
-    assert!(failure_text("local_model_timeout", &json!({"review_status": "pending"}), &none).unwrap().ends_with("non è stata completata."));
+    assert!(failure_text("correction_limit", &empty, &source).unwrap().contains("build e test non sono partiti"));
+    let checks = vec![json!({"phase": "check", "profile": "python_test", "path": "", "ok": true, "exit_code": 0}),
+                      json!({"phase": "check", "profile": "python_test", "path": "", "ok": false, "exit_code": 1, "stderr": "AssertionError: 2 != 3"})];
+    let text = failure_text("correction_limit", &empty, &checks).unwrap();
+    assert!(text.contains("sono finiti i tentativi") && text.contains("test del progetto: uscita 1 — «AssertionError: 2 != 3»"), "{text}");
+    assert_eq!(text.matches("test del progetto").count(), 1, "the last run of each check only: {text}");
+    for t in texts.iter().chain([&text]) {
+        assert!(!t.contains("verificat") && !t.contains("incomplet") && !t.contains("review"), "{t}");
+    }
     assert!(failure_text("x", &json!([]), &none).is_err(), "result.get on a list raises");
-    let text = incomplete_text("nessun artefatto pubblicato.");
-    assert!(text.starts_with("nessun eseguibile verificato. Allego un archivio incompleto"));
+    let text = incomplete_text("Il lavoro si è fermato.");
+    assert!(text.contains("usa Scarica") && !text.contains("incomplet"), "{text}");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -714,7 +719,7 @@ fn a_failed_delivery_also_says_which_helpers_worked() {
         json!({"phase": "delegate", "kind": "build", "ok": true, "files": ["corsi.py"], "merged": ["corsi.py"], "check_ok": true, "started_at": 350.0, "ended_at": 600.0}),
     ];
     let text = super::failure_with_helpers("developer_deadline", &json!({}), &rows, "fai fare le parti a degli aiutanti").unwrap();
-    assert!(text.starts_with("Il lavoro sul progetto ha raggiunto il limite di tempo totale."), "{text}");
+    assert!(text.starts_with("Il lavoro si è fermato prima della consegna: è finito il tempo totale del lavoro."), "{text}");
     assert!(text.ends_with("\n\nSotto-agenti: 2, uno alla volta: costruzione di iscritti.py (verifica superata, unita al progetto), \
         costruzione di corsi.py (verifica superata, unita al progetto)."), "{text}");
     let failed = super::failure_with_helpers("correction_limit", &json!({}), &[json!({"phase": "check", "ok": false})], "usa dei sotto-agenti").unwrap();

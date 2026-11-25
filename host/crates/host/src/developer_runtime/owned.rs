@@ -1228,7 +1228,7 @@ impl<'e> Rt<'e> {
                 || c("type")? != json!("file")
                 || !py::is_str(&c("id")?)
                 || !py::truthy(&py::ditem(&card, "id")?)
-                || c("name")? != json!("sorgenti-incompleti.zip")
+                || !(c("name")? == json!("progetto.zip") || c("name")? == json!("sorgenti-incompleti.zip"))
                 || c("content_type")? != json!("application/zip")
                 || !py::is_int(&c("size")?)
                 || pyobj::int_i128(&py::ditem(&card, "size")?).is_none_or(|n| n <= 0)
@@ -1252,7 +1252,7 @@ impl<'e> Rt<'e> {
                     };
                     if matches {
                         self.cancelled_check(turn)?;
-                        let text = self.incomplete_text(tr("Il lavoro precedente resta incompleto; il fallimento è conservato."))?;
+                        let text = self.incomplete_text(tr("Il lavoro precedente si era fermato prima della consegna."))?;
                         let args = vec![py::ditem(&previous, "chat_id")?, message_id.clone(), auth.clone(), s(&text)];
                         let published = self.declare(lp, args, vec![("files", json!([card])), ("guard", turn.clone()), ("file_event", json!(true))])?;
                         self.deadline_check(finalization_deadline)?;

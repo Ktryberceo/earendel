@@ -1889,10 +1889,9 @@ pub fn headline(verification: &str, concerns: &Value, acceptance: &Value) -> JR<
     ))
 }
 
-/// A delivery's facts as the person reads them (founder decision 2026-11-25): what ran, its exit code
-/// and a short excerpt; no verdict word. Nothing ran: said plainly.
-pub fn facts_text(acceptance: &Value) -> String {
-    let facts = py::list(get(acceptance, "facts"));
+/// One line per fact: what ran, its exit code (or yes/no), and the output excerpt when it failed or the
+/// model ran it.
+pub fn facts_lines(facts: &[Value]) -> Vec<String> {
     let mut lines = Vec::new();
     for fact in facts {
         let what = py::str_or_empty(get(fact, "what"));
@@ -1924,10 +1923,23 @@ pub fn facts_text(acceptance: &Value) -> String {
         }
         lines.push(line);
     }
-    if lines.is_empty() {
-        return tr("Non l\u{2019}ho eseguito: durante il lavoro non è stato eseguito nessun comando, test o prova della pagina. Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.").to_string();
+    lines
+}
+
+/// A delivery's facts as the person reads them (founder decision 2026-11-25): what ran, its exit code
+/// and a short excerpt; no verdict word. Nothing ran: said plainly.
+pub fn facts_text(acceptance: &Value) -> String {
+    let lines = facts_lines(py::list(get(acceptance, "facts")));
+    let mut text = if lines.is_empty() {
+        tr("Non l\u{2019}ho eseguito: durante il lavoro non è stato eseguito nessun comando, test o prova della pagina. Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.").to_string()
+    } else {
+        trf!("Ecco cosa è stato eseguito e cosa è uscito:\n\n{}\n\nProvalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.", lines.join("\n"))
+    };
+    let notes: Vec<String> = py::list(get(acceptance, "notes")).iter().map(|n| format!("- {}", py::str_of(n))).collect();
+    if !notes.is_empty() {
+        text.push_str(&trf!("\n\nDa guardare quando lo provi:\n{}", notes.join("\n")));
     }
-    trf!("Ecco cosa è stato eseguito e cosa è uscito:\n\n{}\n\nProvalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.", lines.join("\n"))
+    text
 }
 
 /// `feedback(result)`: what the actor reads when the checker refuses a finish.

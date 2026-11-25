@@ -1042,44 +1042,37 @@ fn leading_results(messages: &Value) -> Vec<Value> {
 }
 
 /// The universal persistence check: a window app whose observed run saved into its own working
-/// directory keeps data no later run can read (the Finder starts it in "/"). Finish is refused
-/// with what was written, at most WORKING_DIRECTORY_BLOCKS_PER_JOB times, then the job goes on.
+/// directory keeps data no later run can read (the Finder starts it in "/"). The model is told when
+/// it observes; the delivery says it to the person.
 #[test]
-fn a_window_app_that_saves_into_its_working_directory_is_not_finished_unseen() {
+fn a_window_app_that_saves_into_its_working_directory_is_delivered_with_a_note() {
+    // Coordinator's rule, 2026-11-25: data written where the app starts is observed but is not an
+    // error, so finish is not refused for it; the person reads it in the delivery.
     let ws = MemWs::with(&[]);
     *ws.observed.lock().unwrap() = Some(json!({"ok": true, "frames": [{"t": 0.2, "width": 400.0, "height": 300.0, "items": []}],
         "captures": [], "exit_code": 0, "timed_out": false, "stderr": "", "working_directory_writes": ["spese.dat"]}));
     let cancel = Flag::default();
-    let limit = crate::developer_tools::WORKING_DIRECTORY_BLOCKS_PER_JOB as usize;
-    let mut turns = vec![
+    let turns = vec![
         turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
         turn(vec![call("run_check", json!({"profile": "rust_build", "path": "main.rs"}))]),
         turn(vec![call("observe_app", json!({"seconds": "3"}))]),
+        turn(vec![call("finish", json!({"summary": "Expenses window app."}))]),
     ];
-    for _ in 0..=limit {
-        turns.push(turn(vec![call("finish", json!({"summary": "Expenses window app."}))]));
-    }
     let chat = Script::new(turns);
-    let reviewer = Script::new(vec![verdict(true, "Checked.")]);
-    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
     let mut window = contract("rust");
     window["needs_launch"] = json!(true);
     let job = tool_job(window);
     block(job.init(&h, Value::Null)).unwrap();
-    job.init_tool_loop(3 + limit as i64 + 2);
+    job.init_tool_loop(6);
     let result = block(job.run_tool_loop(&h)).unwrap();
     let seen = chat.seen.lock().unwrap();
     let observed = leading_results(&seen[3]).last().unwrap().clone();
     assert_eq!(observed["working_directory_writes"], json!(["spese.dat"]), "{observed}");
     assert_eq!(observed["detail"], json!(crate::developer_tools::WORKING_DIRECTORY_NOTE));
-    for refused in 0..limit {
-        let answer = leading_results(&seen[4 + refused]).last().unwrap().clone();
-        assert_eq!(answer["stage"], json!("working_directory"), "{answer}");
-        assert_eq!(answer["working_directory_writes"], json!(["spese.dat"]));
-    }
-    let phases: Vec<Value> = py::list(&result["history"]).iter().map(|row| row["phase"].clone()).collect();
-    assert!(phases.contains(&json!("working_directory_overridden")), "{phases:?}");
-    assert_ne!(result["stage"], json!("working_directory"), "{result}");
+    assert_eq!(result["ok"], json!(true), "the first finish delivers: {result}");
+    let notes = result["acceptance"]["notes"].as_array().cloned().unwrap_or_default();
+    assert!(notes.iter().any(|n| n.as_str().unwrap_or("").contains("spese.dat")), "{result}");
 }
 
 /// One local HTTP server answering every request with `body` as HTML (a search page or a page).
@@ -3169,6 +3162,30 @@ fn finish_delivers_at_once_with_the_facts_of_what_ran() {
     // Nothing ran: said plainly.
     let none = crate::developer_checker::facts_text(&json!({"state": "facts", "facts": []}));
     assert!(none.starts_with("Non l\u{2019}ho eseguito"), "{none}");
+}
+
+/// Coordinator's rule, 2026-11-25: a gate that guesses a form never refuses finish. Tonight ascii_words
+/// then data_helper refused four correct jobs back to back (334 s); now what they find is a note in
+/// the delivery, and the first finish delivers.
+#[test]
+fn a_guessing_gate_is_a_note_in_the_delivery_not_a_refusal() {
+    let ws = MemWs::with(&[("main.py", "import re, sys\n# 跳过\nprint(len(re.findall(r'[a-z]+', sys.argv[1])))\n")]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": ""}]) };
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passed);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before".into());
+    let (tool, done) = block(job.finish(&h, &s("Conta le parole."), 1)).unwrap();
+    let done = done.unwrap_or_else(|| panic!("refused: {tool:?}"));
+    let notes: Vec<String> = done["acceptance"]["notes"].as_array().unwrap().iter().map(py::str_of).collect();
+    assert!(notes.iter().any(|n| n.contains("ASCII")) && notes.iter().any(|n| n.contains("cinese")), "{notes:?}");
+    let text = crate::developer_checker::facts_text(&done["acceptance"]);
+    assert!(text.contains("Da guardare quando lo provi:\n- main.py"), "{text}");
 }
 
 /// A later run of the same program replaces the earlier one among the facts; other files keep theirs.

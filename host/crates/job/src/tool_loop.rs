@@ -6,6 +6,7 @@
 //! review, packaging and export. The conversation keeps a stable prefix (system prompt and
 //! opening never change) and is shortened by sticky elision of whole old exchanges.
 
+use earendel_i18n::{tr, trf};
 use crate::developer_job::{py_min, Generator, Host, Job};
 use crate::developer_jobs::{self as dj, Apply};
 use crate::developer_review_v2::Fut;
@@ -145,6 +146,9 @@ pub struct ToolState {
     pub ran: Vec<Value>,
     /// The project's own earlier tests run at finish: (passed, output head).
     pub existing_tests_outcome: Option<(bool, String)>,
+    /// What a finish gate that only guesses (a form, an intention) found: written in the delivery for
+    /// the person, never a refusal (coordinator's rule, 2026-11-25).
+    pub delivery_notes: Vec<String>,
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
@@ -3406,35 +3410,20 @@ impl Job {
         // Qwen sometimes writes a comment in Chinese (rc1 trial row 37: "# Se il nuovo nome è uguale
         // al vecchio,跳过"): the person's language is the request's.
         let request = py::str_of(&self.contract_get("request"));
-        if self.st().tl.script_blocks < 1 {
-            let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
-            let foreign = foreign_script_files(&sources, &request);
-            if !foreign.is_empty() {
-                self.tl(|t| t.script_blocks += 1);
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("foreign_script")), ("ok", json!(false)), ("files", json!(foreign))]));
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("verified", json!(false)),
-                    ("stage", s("foreign_script")),
-                    ("files", json!(foreign)),
-                    ("note", s("These files contain Chinese, Japanese or Korean text the request does not have. Write comments and messages in the request's language, then finish.")),
-                ])), None));
-            }
+        // Gates that guess a form or an intention never refuse finish (coordinator's rule, 2026-11-25:
+        // a refusal must rest on an observed fact the model can fix). What they found is a note for the
+        // person. Tonight's journals: ascii_words then data_helper refused 4 correct jobs back to back
+        // (10ce4e3e55b4 seq 81/105, c729e596cd57 47/52, 8c326c24a51c 49/54, 2303bd6c684b 71/94), 334 s.
+        let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
+        let foreign = foreign_script_files(&sources, &request);
+        if !foreign.is_empty() {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("foreign_script")), ("ok", json!(false)), ("files", json!(foreign)), ("noted", json!(true))]));
+            self.delivery_note(trf!("{} contiene testo in cinese, giapponese o coreano che la richiesta non ha", foreign.join(", ")));
         }
-        if self.st().tl.ascii_word_blocks < 1 {
-            let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
-            let ascii = ascii_word_files(&sources);
-            if !ascii.is_empty() {
-                self.tl(|t| t.ascii_word_blocks += 1);
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("ascii_words")), ("ok", json!(false)), ("files", json!(ascii))]));
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("verified", json!(false)),
-                    ("stage", s("ascii_words")),
-                    ("files", json!(ascii)),
-                    ("note", s("These files match words with ASCII letters only ([a-z]+ or [A-Za-z]+). If they read people's text, accented letters are cut off: «città» becomes «citt», «è» is lost. Use [^\\W\\d_]+ in Python or /\\p{L}+/gu in JavaScript, add a test with accented words, then finish. If the pattern reads codes or identifiers, not words, leave it and finish.")),
-                ])), None));
-            }
+        let ascii = ascii_word_files(&sources);
+        if !ascii.is_empty() {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("ascii_words")), ("ok", json!(false)), ("files", json!(ascii)), ("noted", json!(true))]));
+            self.delivery_note(trf!("{} riconosce le parole con sole lettere ASCII: se legge testo di persone, le lettere accentate («città») possono essere tagliate", ascii.join(", ")));
         }
         // The data helper (rc1 trial rows 34-35): "5,5" was dropped by a hand-written float(), and
         // the unused leggi_dati.py was delivered anyway.
@@ -3446,13 +3435,8 @@ impl Job {
                 HelperVerdict::Keep => {}
                 HelperVerdict::Block => {
                     self.tl(|t| t.helper_blocks += 1);
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("data_helper")), ("ok", json!(false))]));
-                    return Ok((Some(dict(vec![
-                        ("ok", json!(false)),
-                        ("verified", json!(false)),
-                        ("stage", s("data_helper")),
-                        ("note", s(&format!("{name} is in the project and unused, while the program converts numbers itself: people write decimals with a comma (5,5) and thousands with a dot. Read numbers with parse_number (and the files with load_table), then finish."))),
-                    ])), None));
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("data_helper")), ("ok", json!(false)), ("noted", json!(true))]));
+                    self.delivery_note(trf!("{} è nel progetto ma non è usato: il programma converte i numeri da sé, e un decimale con la virgola (5,5) potrebbe non essere letto", name));
                 }
                 HelperVerdict::Remove => {
                     if h.workspace.delete_file(&s(&name)).is_ok() {
@@ -3463,42 +3447,40 @@ impl Job {
         }
         let observed = self.st().tl.observed_state.clone();
         if py::truthy(&self.contract_get("needs_launch")) && h.workspace.has("observe_app") && observed.as_deref() != Some(self.source_state(h)?.as_str()) {
-            // A window app is seen running before it is delivered (2026-10-20: two colour apps
-            // were delivered showing a constant or unstable count nobody had looked at).
-            return Ok((Some(dict(vec![
-                ("ok", json!(false)),
-                ("verified", json!(false)),
-                ("stage", s("observe_required")),
-                ("note", s("Before finish, run observe_app on the current code and check what the window shows against the request: every number and element, and the keys it names. If the app reads its input from the desktop, give it an input you know and check the answer.")),
-            ])), None));
+            // Not seeing the window is not an observed defect: said to the person, not refused.
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("observe_required")), ("ok", json!(false)), ("noted", json!(true))]));
+            self.delivery_note(tr("non ho visto aprirsi la finestra dell\u{2019}app su questo codice").to_string());
         }
         // Data the observed app saved into its working directory is lost for every later run.
         let written = self.st().tl.working_directory_writes.clone();
         if let Some((_, names)) = written.filter(|(state, _)| self.source_state(h).is_ok_and(|now| &now == state)) {
-            let blocks = self.tl(|t| {
-                t.working_directory_blocks += 1;
-                t.working_directory_blocks
-            });
-            if blocks <= dt::WORKING_DIRECTORY_BLOCKS_PER_JOB {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("working_directory")), ("ok", json!(false)), ("working_directory_writes", names.clone())]));
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("verified", json!(false)),
-                    ("stage", s("working_directory")),
-                    ("working_directory_writes", names),
-                    ("note", s(dt::WORKING_DIRECTORY_NOTE)),
-                ])), None));
-            }
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("working_directory_overridden")), ("ok", json!(false)), ("working_directory_writes", names)]));
+            // Observed, but not an error: the person reads it (data saved where the app starts is lost elsewhere).
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("working_directory")), ("ok", json!(false)), ("working_directory_writes", names.clone()), ("noted", json!(true))]));
+            let listed: Vec<String> = py::list(&names).iter().map(py::str_of).collect();
+            self.delivery_note(trf!("l\u{2019}app ha scritto {} nella cartella da cui parte: avviata da un\u{2019}altra cartella non li ritrova", listed.join(", ")));
             self.tl(|t| t.working_directory_writes = None);
         }
         // The person's own file (M1.13): the program ran on it, and runs on it once more here.
-        let refusal = match self.real_input_gate(h)? {
-            Some(r) => Some(r),
-            None => self.real_input_check(h, turn).await?,
-        };
-        if let Some(refusal) = refusal.filter(py::truthy) {
-            return Ok((Some(refusal), None));
+        // Only a run on it that failed with an error refuses finish, and once; not having run on it, no
+        // output or a changed output is a note.
+        if let Some(gate) = self.real_input_gate(h)? {
+            let files: Vec<String> = py::list(&gate["files"]).iter().map(|f| py::str_of(f).rsplit('/').next().unwrap_or("").to_string()).collect();
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("real_input_required")), ("ok", json!(false)), ("noted", json!(true))]));
+            self.delivery_note(trf!("non ho eseguito il programma sul tuo file ({})", files.join(", ")));
+        } else if let Some(refusal) = self.real_input_check(h, turn).await?.filter(py::truthy) {
+            let failed = refusal["stage"] == "real_input" && refusal["reason"] != "no_output";
+            let detail = text::head(&format!("{} {}", py::str_or_empty(&refusal["reason"]), py::str_or_empty(&refusal["stderr"])), 300).to_string();
+            if failed && self.rework_allowed(turn, "real_input", &detail, true) {
+                return Ok((Some(refusal), None));
+            }
+            if failed {
+                self.tl(|t| t.declined_failure = Some(format!("real_input: {detail}")));
+                self.delivery_note(trf!("sul tuo file il programma si è fermato con un errore: {}", text::head(&py::str_or_empty(&refusal["stderr"]), 200)));
+            } else if refusal["stage"] == "output_changed" {
+                self.delivery_note(tr("sul tuo file il risultato è cambiato rispetto a prima del lavoro: alcune righe di prima non ci sono più").to_string());
+            } else {
+                self.delivery_note(tr("sul tuo file il programma non ha stampato niente").to_string());
+            }
         }
         // A job that changed nothing delivers no program of its own: an answer about the project
         // is not held to a program's checks (live test final17: a correct answer without changes
@@ -3517,7 +3499,8 @@ impl Job {
         if !unchanged {
             let facts = self.facts();
             let state = self.source_state(h)?;
-            self.tl(|t| t.checker_verdict = json!({"state": "facts", "facts": facts, "source_state": state}));
+            let notes = self.st().tl.delivery_notes.clone();
+            self.tl(|t| t.checker_verdict = json!({"state": "facts", "facts": facts, "notes": notes, "source_state": state}));
         }
         self.deliver(h, turn).await
     }
@@ -3535,6 +3518,15 @@ impl Job {
         }
         out.extend(st.tl.ran.iter().cloned());
         out
+    }
+
+    /// A note for the person in the delivery (each once).
+    pub fn delivery_note(&self, note: String) {
+        self.tl(|t| {
+            if !t.delivery_notes.contains(&note) {
+                t.delivery_notes.push(note);
+            }
+        });
     }
 
     /// Records the model's own run as the latest for its key (a script file, a page, a profile).
@@ -4080,7 +4072,7 @@ impl Job {
         if matches!(verdict["state"].as_str(), Some("no_changes" | "run_only" | "facts")) && verdict["source_state"] == json!(state) {
             return Ok(verdict);
         }
-        Ok(json!({"state": "facts", "facts": self.facts(), "source_state": state}))
+        Ok(json!({"state": "facts", "facts": self.facts(), "notes": self.st().tl.delivery_notes.clone(), "source_state": state}))
     }
 
     /// The checker's verdict for exactly the delivered source; a verdict on older code is stale.

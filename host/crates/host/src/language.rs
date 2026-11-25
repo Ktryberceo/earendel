@@ -60,7 +60,7 @@ mod tests {
         assert_eq!(verified(), "Project verified: build e test superati.");
         assert_eq!(schedule(), "Every Monday at 09:00");
         assert_eq!(cloud()["meta"]["description"], "In the cloud: this chat's messages go to Anthropic.", "{}", cloud());
-        assert!(timeout().starts_with("The work on the project reached its total time limit."), "{}", timeout());
+        assert!(timeout().starts_with("The work stopped before delivery: the work's total time ran out."), "{}", timeout());
 
         FORCED.with(|f| f.set(Some(false)));
         assert_eq!(cancelled(), earendel_core::reasoning::CANCELLED);
