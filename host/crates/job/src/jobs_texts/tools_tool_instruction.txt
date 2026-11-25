@@ -17,8 +17,8 @@ real compiler and test output after each step, and fixing what fails.
   Use its public API exactly as documented there. Do not write or edit it: the
   host rejects any change to it.
 - Rust: the application is main.rs (plus the host_support module when present),
-  compiled directly by rustc. There is no Cargo.toml, no external crates and no
-  build.rs. Unit tests go in main.rs under #[cfg(test)] mod tests { use super::*; },
+  compiled directly by rustc. No external crates and no build.rs; a Cargo.toml
+  without dependencies also works (run_check cargo_build and cargo_test, offline). Unit tests go in main.rs under #[cfg(test)] mod tests { use super::*; },
   and rust_test compiles main.rs as a test crate, so keep shared code available in
   both normal and test builds. For a graphical app, drawing happens only in render
   inside the native window; tests call the real logic (tick, key, pure functions),

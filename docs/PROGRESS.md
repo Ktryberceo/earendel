@@ -9,7 +9,8 @@ cambiato, risultato misurato, prossimo passo.
 - Un'iterazione sullo stesso progetto modifica i file esistenti con apply_edit invece di riscriverli.
 - Prima, sullo stesso ramo: dati del programma fuori da build/, check_web passo per passo, visione non riattesa (cbaecad6, 6ea2a94e).
 - Test Rust di job, host, core e i18n verdi; controlli Swift verdi. Build 21 in attesa di spazio su disco.
-- Prossimo: build 21, collaudo dei 13 su build 21, poi cancellare il codice morto e cargo sicuro.
+- Build 21 (f6920b7a) sul disco esterno per il collaudo. Poi 69bca320: i controlli che indovinano diventano note, il lavoro fermato consegna progetto.zip con i soli fatti; cargo sicuro offline per pacchetti senza dipendenze né build.rs (provato con cargo vero).
+- Prossimo: build 22, poi cancellare il codice morto quando bench/report.py non legge più labelled_verified.
 
 ## 2026-11-24 (sera) — lavori-veloci: regola di fine lavoro e collaudo nell'app (Claude)
 - Il browser dell'host non eseguiva frame di animazione: ogni pagina 3D passava. Ora i frame girano anche a schermo bloccato; tasti tenuti, trascinamento e verso dei valori sono confrontati.

@@ -118,7 +118,7 @@ pub const READ_LIMIT_BYTES: usize = 32 * 1024;
 pub const GENERATION_RETRIES: usize = 1;
 pub const OUTPUT_EXCERPT_BYTES: usize = 3072;
 pub const NO_TOOL_STREAK_LIMIT: i64 = 3;
-pub const TOOL_PROFILES: [&str; 6] = ["node_check", "node_test", "python_check", "python_test", "rust_build", "rust_test"];
+pub const TOOL_PROFILES: [&str; 8] = ["node_check", "node_test", "python_check", "python_test", "rust_build", "rust_test", "cargo_build", "cargo_test"];
 pub const FAILURE_FOCUS_BYTES: usize = 6144;
 /// A continued turn (0.2.18 native round): the program's earlier output on the person's file,
 /// and what an edit changed in it. A correction must not lose lines the person did not ask to

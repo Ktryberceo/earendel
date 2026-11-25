@@ -545,18 +545,52 @@ fn test_probe_cache_is_bound_to_all_actual_lease_fds_and_identity() {
 // ------------------------------------------------------------------------------ HostExecution
 
 #[test]
-fn test_compiler_setcontrol_does_not_block_setsid_and_cargo_is_closed() {
-    // The setsid half is tests/exec.rs::compiler_setcontrol_does_not_block_setsid.
+fn cargo_builds_and_tests_a_std_only_package_and_refuses_one_that_runs_other_code() {
+    // Coordinator, 2026-11-25: cargo offline, its own CARGO_HOME, only for a package with no
+    // dependencies and no build.rs. The setsid half is tests/exec.rs::compiler_setcontrol_does_not_block_setsid.
     let temp = Temp::new();
     let mut workspace = open(&temp.0.join("project"));
-    for profile in ["cargo_build", "cargo_test"] {
-        let result = workspace.run(profile, "", None, 120.0).unwrap();
-        assert!(!result.ok);
-        assert_eq!(
-            result.reason.as_deref(),
-            Some("cargo_disabled_untrusted_build_scripts")
-        );
+    // No Cargo.toml: refused.
+    let result = workspace.run("cargo_build", "", None, 120.0).unwrap();
+    assert_eq!(result.reason.as_deref(), Some("cargo_disabled_untrusted_build_scripts"), "{result:?}");
+    workspace.write_file("Cargo.toml", "[package]\nname = \"conta\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n").unwrap();
+    workspace.write_file("src/main.rs", "fn double(x: i32) -> i32 { x * 2 }\nfn main() { println!(\"{}\", double(21)); }\n#[cfg(test)]\nmod tests { use super::*; #[test] fn doubles() { assert_eq!(double(2), 4); } }\n").unwrap();
+    workspace.write_file("tests/cli.rs", "#[test]\nfn runs() { assert_eq!(1 + 1, 2); }\n").unwrap();
+    let built = workspace.run("cargo_build", "", None, 300.0).unwrap();
+    assert!(built.ok, "{built:?}");
+    let output = std::process::Command::new(temp.0.join("project/build/app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "42");
+    let tested = workspace.run("cargo_test", "", None, 300.0).unwrap();
+    assert!(tested.ok, "{tested:?}");
+    assert!(!temp.0.join("project/Cargo.lock").exists(), "the project folder is not changed");
+    // A dependency, a build script or a .cargo config: refused, nothing runs.
+    for (path, text) in [("Cargo.toml", "[package]\nname = \"conta\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n"),
+                         ("build.rs", "fn main() {}\n")] {
+        let mut other = open(&temp.0.join(format!("other-{}", path.replace('.', "-"))));
+        other.write_file("Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n").unwrap();
+        other.write_file("src/main.rs", "fn main() {}\n").unwrap();
+        other.write_file(path, text).unwrap();
+        for profile in ["cargo_build", "cargo_test"] {
+            let result = other.run(profile, "", None, 120.0).unwrap();
+            assert_eq!(result.reason.as_deref(), Some("cargo_disabled_untrusted_build_scripts"), "{path} {profile}: {result:?}");
+        }
     }
+}
+
+#[test]
+fn a_cargo_manifest_with_any_dependency_or_build_code_is_refused() {
+    use crate::runs::cargo_refusal;
+    let ok = "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\n[dev-dependencies]\n[[bin]]\nname = \"a\"\n";
+    assert_eq!(cargo_refusal(&["Cargo.toml", "src/main.rs"], Some(ok)), None);
+    for manifest in ["[dependencies]\nrand = \"0.8\"\n", "[dev-dependencies]\nx = { path = \"../x\" }\n", "[build-dependencies]\ncc = \"1\"\n",
+                     "[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n", "[dependencies.serde]\nversion = \"1\"\n",
+                     "[package]\nname = \"a\"\nbuild = \"gen.rs\"\n", "[lib]\nproc-macro = true\n", "[workspace]\nmembers = [\"b\"]\n",
+                     "[patch.crates-io]\nx = { path = \"x\" }\n", "[package]\nlinks = \"z\"\n"] {
+        assert!(cargo_refusal(&["Cargo.toml"], Some(manifest)).is_some(), "{manifest}");
+    }
+    assert_eq!(cargo_refusal(&["Cargo.toml", "build.rs"], Some(ok)), Some("build_script"));
+    assert_eq!(cargo_refusal(&["Cargo.toml", ".cargo/config.toml"], Some(ok)), Some("cargo_config"));
+    assert_eq!(cargo_refusal(&["src/main.rs"], None), Some("no_cargo_toml"));
 }
 
 fn built(workspace: &mut Workspace, source: &str) -> Report {

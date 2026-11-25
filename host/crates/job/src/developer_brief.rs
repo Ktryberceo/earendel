@@ -973,10 +973,10 @@ mod tests {
     }
 
     #[test]
-    fn test_the_environment_says_there_is_no_cargo() {
-        // test_environment_gaps.BriefFaithful.
+    fn test_the_environment_says_when_cargo_works() {
+        // test_environment_gaps.BriefFaithful; since 2026-11-25 cargo runs, offline, for a std-only package.
         let rust = ENVIRONMENT.iter().find(|(k, _)| *k == "rust").map(|(_, v)| *v).unwrap();
-        assert!(rust.contains("no Cargo"), "{rust}");
+        assert!(rust.contains("Cargo works only for a package with no dependencies and no build.rs"), "{rust}");
         assert!(rust.contains("build/app"), "{rust}");
         let instruction = BRIEF_INSTRUCTION.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
         assert!(instruction.contains("copy"));

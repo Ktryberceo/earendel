@@ -104,15 +104,17 @@ already had is changed with apply_edit, not rewritten. Still open:
 - delete the code nothing reads any more (`developer_checker` contract/judge/verdict, `developer_review_v2`,
   acceptance examples), in its own commit listing what goes; kept for now while bench/report.py reads
   `labelled_verified`;
-- the failure path still publishes `sorgenti-incompleti.zip` with «nessun eseguibile verificato»: give it the
-  full package and plain words;
-- the finish gates nobody listed (foreign_script, ascii_words, data_helper, observe_required, working_directory,
-  real input) stay until the founder or the coordinator decides;
+- done in 69bca320: a failed job ships progetto.zip and says only why it stopped and the last result of each
+  check; the finish gates that guess (ascii_words, data_helper, foreign_script, observe_required,
+  working_directory, not run on the person's file) are notes «Da guardare quando lo provi», not refusals;
 - a check wrong on its own, one more case behind the decision: the memory game's contract looked for
   «Ricomincia» before the victory, when that button appears only after it (collaudo-app, build 20,
   `progetto-5fc01322c015` seq 41); also «topo» and `test_string`;
-- safe cargo (after build 21): `cargo build/test/run --offline` in the sandbox with its own CARGO_HOME, only for
-  projects without dependencies or build.rs; then remove «no Cargo» from RUST_RULES and the brief.
+- done: safe cargo. cargo_build/cargo_test run offline on a copy in build/cargo with the run's own CARGO_HOME,
+  only for a package with no dependencies, build.rs, proc macro, .cargo config or workspace; the binary is
+  build/app. RUST_RULES and the brief say so. Left: the brief still drops items that name cargo, and the plan
+  engine's jobs_instruction still says «no Cargo.toml» (that engine has no cargo profile);
+- build 21 (f6920b7a) on the SSD for collaudo-app; build 22 (b, c, d) next.
 
 **`ai/lavori-veloci` (integration branch, 2026-11-24 night, `in_progress`)** — final build
 `output/dist-lavori-veloci-18` (a34ada70, worktree `lavori-veloci-notte`; 16 was interrupted): lavori-veloci + `ai/motore-difetti-memoria-slot`

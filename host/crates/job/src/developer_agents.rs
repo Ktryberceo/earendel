@@ -78,8 +78,10 @@ short summary of how the code meets each part of the request.
 </finishing>";
 
 /// `RUST_RULES` with its `{{`/`}}` escapes already applied; `{support_note}` is the one field.
-pub const RUST_RULES: &str = "Runtime: Rust, compiled directly by rustc (no Cargo.toml, no external crates,
-no build.rs). The whole application is main.rs{support_note}. Unit tests go in
+pub const RUST_RULES: &str = "Runtime: Rust, standard library only (no external crates, no build.rs). By default
+the whole application is main.rs{support_note}, compiled directly by rustc. A Cargo package (Cargo.toml with
+no dependencies, src/main.rs, tests/) also works: run_check cargo_build and cargo_test build and test it
+offline, and the program is build/app. Unit tests go in
 main.rs under #[cfg(test)] mod tests { use super::*; ... }.
 Build: mkdir -p build && rustc --edition=2021 main.rs -o build/app
 Tests: mkdir -p build && rustc --edition=2021 --test main.rs -o build/tests && ./build/tests

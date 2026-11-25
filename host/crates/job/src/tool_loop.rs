@@ -1434,6 +1434,10 @@ impl Job {
             if get(result, "reason").as_str().is_some_and(|r| ["no_test_summary", "no_tests_executed", "tests_failed_despite_exit_0"].contains(&r)) {
                 py::set(&mut feedback, "detail", s(dj::TEST_EVIDENCE_NOTE));
             }
+            if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") {
+                // A refusal that names a way that works (coordinator, 2026-11-25).
+                py::set(&mut feedback, "detail", s("Cargo runs here only for a package with a Cargo.toml and no external code at compile time: no dependencies of any kind, no build.rs or build key, no proc-macro, no .cargo folder, no workspace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
+            }
         }
         if py::truthy(get(result, "working_directory_writes")) {
             py::set(&mut feedback, "working_directory_writes", get(result, "working_directory_writes").clone());
@@ -1441,7 +1445,7 @@ impl Job {
         }
         let mut cap = self.tcfg().output_excerpt_bytes;
         let profile = py::str_of(py::idx(check, "profile")?);
-        if profile.starts_with("rust_") && !py::truthy(get(result, "ok")) {
+        if (profile.starts_with("rust_") || profile.starts_with("cargo_")) && !py::truthy(get(result, "ok")) {
             let merged = py::merge(check, result);
             let summary = dj::rust_error_summary(&[merged], h.workspace.root()?.as_deref(), 4096)?;
             if py::truthy(&summary["errors"]) {

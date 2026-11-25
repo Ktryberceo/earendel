@@ -935,7 +935,6 @@ impl Prerequisites {
             "sdk": self.sdk,
             "runtime_child_processes": true,
             "node_test_isolation_none": self.node_test_isolation_none,
-            "disabled_profiles": {"cargo_build": "untrusted_build_script_lifecycle", "cargo_test": "untrusted_build_script_lifecycle"},
             "compiler_children": "trusted_rustc_clang_only",
         })
     }
