@@ -805,7 +805,13 @@ pub fn asks_to_make(text: &str) -> bool {
     let words = plain_words(text);
     let lead: Vec<&String> = words.iter().take(12).collect();
     let verb = lead.iter().any(|w| MAKE_VERBS.contains(&w.as_str())) || has_phrase(&words, &["mi fai", "mi crei", "mi scrivi", "mi prepari", "mi serve", "mi servirebbe", "ho bisogno di", "i need", "i want"]);
-    let thing = words.iter().take(16).any(|w| MADE_THINGS.contains(&w.as_str()));
+    // «programma di allenamento», «pagina di diario»: these nouns name software only when not followed
+    // by «di/del/della…» something else (unless that is a language or the web).
+    let thing = words.iter().take(16).enumerate().any(|(i, w)| {
+        MADE_THINGS.contains(&w.as_str()) && !(matches!(w.as_str(), "programma" | "pagina" | "programmi" | "page" | "program")
+            && words.get(i + 1).is_some_and(|n| matches!(n.as_str(), "di" | "del" | "della" | "dei" | "delle" | "dello" | "of"))
+            && !words.get(i + 2).is_some_and(|n| matches!(n.as_str(), "calcolo" | "python" | "rust" | "javascript" | "node")))
+    });
     let answer_only = lead.iter().take(3).any(|w| ANSWER_ONLY.contains(&w.as_str())) || words.iter().any(|w| matches!(w.as_str(), "snippet" | "frammento"));
     // A document asked for (a PDF, a spreadsheet) is a file, not a program.
     let document = words.iter().any(|w| matches!(w.as_str(), "pdf" | "xlsx" | "excel" | "docx" | "word" | "pptx" | "csv" | "foglio"))

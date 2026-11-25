@@ -604,6 +604,10 @@ fn a_request_to_make_something_is_a_project_and_the_classifier_cannot_override_i
         "Qual è la differenza tra un'app nativa e una web app?",
         "Dammi uno snippet per leggere un JSON in Rust",
         "Che tempo fa domani a Milano?",
+        // From motore-difetti's set (coordinator, 2026-11-25).
+        "prepara un programma di allenamento",
+        "come si scrive uno script?",
+        "scrivi una pagina di diario",
     ] {
         let route = route_of(text);
         assert_ne!(route["route"], json!("develop"), "{text}: {route}");
