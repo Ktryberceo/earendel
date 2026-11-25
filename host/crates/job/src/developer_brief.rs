@@ -25,7 +25,7 @@ use pycompat::json::Dumps;
 use pycompat::text;
 use serde_json::{json, Map, Value};
 
-use crate::developer_review_v2::{handle, pyv, Chat, ChatCall, PyChat, PyFail};
+use crate::pyshared::{handle, pyv, Chat, ChatCall, PyChat, PyFail};
 
 /// Medium writes about 8 tokens/s (LEARNINGS 2026-10-16). Its briefs measured 2,000-2,600 tokens and one hit
 /// the old fixed 240 s (session C, bench 2026-10-26), so the limit is the token cap at 8 tokens/s plus prompt time.
@@ -903,7 +903,7 @@ struct BriefChat {
 }
 
 impl Chat for BriefChat {
-    fn chat<'a>(&'a self, model: &'a Value, messages: Value, tools: Value, call: ChatCall) -> crate::developer_review_v2::Fut<'a, crate::developer_review_v2::Generated> {
+    fn chat<'a>(&'a self, model: &'a Value, messages: Value, tools: Value, call: ChatCall) -> crate::pyshared::Fut<'a, crate::pyshared::Generated> {
         if call.format_schema == *check_schema() {
             self.check.chat(model, messages, tools, call)
         } else {
@@ -997,7 +997,7 @@ mod tests {
     struct Scripted(std::sync::Mutex<Vec<Value>>, std::sync::Mutex<Vec<Value>>);
 
     impl Chat for Scripted {
-        fn chat<'a>(&'a self, _model: &'a Value, messages: Value, _tools: Value, _call: ChatCall) -> crate::developer_review_v2::Fut<'a, crate::developer_review_v2::Generated> {
+        fn chat<'a>(&'a self, _model: &'a Value, messages: Value, _tools: Value, _call: ChatCall) -> crate::pyshared::Fut<'a, crate::pyshared::Generated> {
             self.1.lock().unwrap().push(messages);
             let reply = self.0.lock().unwrap().remove(0);
             Box::pin(async move { Ok((json!({"content": reply.to_string()}), json!({}))) })

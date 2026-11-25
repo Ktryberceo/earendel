@@ -31,7 +31,7 @@ use earendel_core::developer_intent as di;
 use earendel_job::developer_job::{Host as JobHost, Job};
 use earendel_job::jobs_host::{Callable, JobError, Scope, JR};
 use earendel_job::job_runner::{configs, ChatFn, Observers, PortTransport, RunnerCancel, RustWs};
-use earendel_job::developer_review_v2::Fut;
+use earendel_job::pyshared::Fut;
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -793,6 +793,11 @@ impl NativeEnv {
             "live_sink" if tool => lock(&job.live_sink).clone(),
             "brief" if tool => st.tl.brief.clone(),
             "review_v2_model" if tool => job.job.a().review_v2_model.clone(),
+            // The id lessons.rs keeps for the job: the learned skill waits under the same one.
+            "journal_id" if tool => {
+                drop(st);
+                return Some(job.job.journal().map_or(Value::Null, |j| json!(j.job_id())));
+            }
             "preferences_path" if tool => st.tl.preferences_path.clone(),
             "MAX_INPUT_FILES" if tool => json!(job.job.a().max_input_files),
             "add_inputs" if tool => {

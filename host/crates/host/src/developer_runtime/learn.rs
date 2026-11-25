@@ -1,7 +1,8 @@
 //! `developer_runtime.learn_after_job` and `yield_learning` (M1.24, "the person always comes first").
 //!
-//! After a native tool-loop job the runtime records its skill reads and verdict and, when the host
-//! verified it, queues it (`developer_skill_learning.after_job`, no model call). Unless a drain is
+//! After a native tool-loop job the runtime records its skill reads and keeps the job in awaiting/
+//! until the person's next message decides it (`developer_skill_learning.after_job`, no model call;
+//! lessons.rs `person_spoke` calls `person_outcome`, which queues the jobs the person let stand). Unless a drain is
 //! already running it then starts `drain(idle, lease=ADMISSION)`: the writer call runs later, only
 //! while the person has nothing active (`idle`: the admission lock is free and no active turn is
 //! busy), only on a model Ollama already holds, under the developer job's own lease. Every chat
@@ -35,7 +36,10 @@ impl Rt<'_> {
         let runtime = self.get_or(&contract, "runtime", json!(""))?;
         let brief = self.attr_or_none(job, "brief")?;
         let result = if py::is_ref(result) { self.sync(result, Some("copy"), vec![])? } else { result.clone() };
-        let args = vec![job_id.clone(), result, history.clone(), request, runtime, model];
+        // The person's outcome reaches the job by its journal's id (lessons.rs), not the record's name.
+        let journal_id = self.attr_or_none(job, "journal_id")?;
+        let job_id = if journal_id.is_string() { journal_id } else { job_id.clone() };
+        let args = vec![job_id, result, history.clone(), request, runtime, model];
         self.env.learning_after_job(args, brief)?;
         self.env.learning_drain(lp)
     }

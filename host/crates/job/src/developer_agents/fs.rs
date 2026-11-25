@@ -3,7 +3,7 @@
 //! normalisation ([`pure`]), `Path.resolve()` ([`resolve`]: `posixpath.realpath` plus the
 //! symlink-loop `RuntimeError`), `Path.home()`, and `OSError` as Python builds it ([`os_error`]).
 
-use crate::developer_review_v2::PyFail;
+use crate::pyshared::PyFail;
 use crate::jobs_host::{JobError, JR};
 use earendel_core::developer_context::pyobj;
 use serde_json::Value;

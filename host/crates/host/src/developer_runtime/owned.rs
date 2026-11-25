@@ -30,8 +30,8 @@ pub fn busy_detail(chat: &Value, other_chat: &Value) -> &'static str {
 }
 const NEEDS_WINDOW: &str = "Accesso e finestra Earendel richiesti per lavorare sul progetto.";
 
-fn brief_error(fail: earendel_job::developer_review_v2::PyFail) -> RtErr {
-    use earendel_job::developer_review_v2::PyFail;
+fn brief_error(fail: earendel_job::pyshared::PyFail) -> RtErr {
+    use earendel_job::pyshared::PyFail;
     match fail {
         PyFail::Raise { kind, message } => RtErr::raise(&kind, message),
         PyFail::Callback { kinds, message, id } => RtErr::Exc(super::Exc { kinds, message, id }),

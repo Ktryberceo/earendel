@@ -101,6 +101,10 @@ pub fn preset_ini(models: &[Resolved]) -> String {
         if e.mtp {
             let depth = r.params.get("draft_num_predict").and_then(|v| v.as_u64()).unwrap_or(2);
             let _ = writeln!(out, "spec-type = draft-mtp\nspec-draft-n-max = {depth}\nspec-draft-backend-sampling = true");
+            // A separate head (a role file's `draft`); without one the model's own MTP layer drafts.
+            if let Some(head) = e.file.as_ref().and_then(|f| f.draft.as_deref()) {
+                let _ = writeln!(out, "spec-draft-model = {}", value_path(head));
+            }
         }
     }
     out

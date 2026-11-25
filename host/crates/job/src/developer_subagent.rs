@@ -9,7 +9,7 @@
 //! again. Off by default (`ToolLoopJob.delegate`), as in Python.
 
 use crate::developer_job::{Generator, Host, Job};
-use crate::developer_review_v2::Fut;
+use crate::pyshared::Fut;
 use crate::developer_tools as dt;
 use crate::jobs_host::{monotonic, JobError, Scope, JR};
 use crate::jobs_py::{self as py, dict, get, s};

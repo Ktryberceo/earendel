@@ -50,7 +50,7 @@ fn model(path: &Path, ctx: u64) {
 #[test]
 fn a_gguf_is_checked_measured_and_given_to_its_level() {
     let dir = scratch("check");
-    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None, mtp: false };
+    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None, mtp: false, draft: None };
     model(&file.gguf, 131_072);
     let checked = role_files::check(&file, "q8_0", 1, 262_144).unwrap();
     assert_eq!((checked.architecture.as_str(), checked.ctx), ("llama", 131_072), "its own context, at most Earendel's");
@@ -72,9 +72,9 @@ fn a_gguf_is_checked_measured_and_given_to_its_level() {
 fn what_is_not_gguf_or_too_big_is_refused() {
     let dir = scratch("refuse");
     std::fs::write(dir.join("x.gguf"), b"not a model").unwrap();
-    let not = RoleFile { gguf: dir.join("x.gguf"), mmproj: None, mtp: false };
+    let not = RoleFile { gguf: dir.join("x.gguf"), mmproj: None, mtp: false, draft: None };
     assert!(role_files::check(&not, "q8_0", 1, 262_144).unwrap_err().contains("GGUF"));
-    let real = RoleFile { gguf: dir.join("m.gguf"), mmproj: Some(dir.join("p.gguf")), mtp: false };
+    let real = RoleFile { gguf: dir.join("m.gguf"), mmproj: Some(dir.join("p.gguf")), mtp: false, draft: None };
     model(&real.gguf, 262_144);
     gguf(real.mmproj.as_ref().unwrap(), &[("general.architecture", json!("llama"))], 0);
     assert!(role_files::check(&real, "q8_0", 1, 262_144).unwrap_err().contains("proiettore"), "a projector must be one");
@@ -89,7 +89,7 @@ fn the_choice_is_saved_beside_the_engines_other_settings_and_read_back() {
     let dir = scratch("save");
     let settings = dir.join("model-engine.json");
     std::fs::write(&settings, r#"{"engine": "embedded", "kv_cache": "q8_0"}"#).unwrap();
-    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None, mtp: false };
+    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None, mtp: false, draft: None };
     role_files::save(&settings, Role::Medium, Some(&file)).unwrap();
     let saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
     assert_eq!((saved["engine"].clone(), saved["roles"]["medium"]["gguf"].clone()), (json!("embedded"), json!(file.gguf)));
@@ -117,7 +117,7 @@ fn the_choice_is_saved_beside_the_engines_other_settings_and_read_back() {
 #[test]
 fn a_measured_file_keeps_the_full_context_with_a_smaller_ubatch() {
     let dir = scratch("measured");
-    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None, mtp: false };
+    let file = RoleFile { gguf: dir.join("m.gguf"), mmproj: None, mtp: false, draft: None };
     gguf(&file.gguf, &[("general.architecture", json!("inkling2_loop")), ("inkling2_loop.context_length", json!(1_048_576))], 4096);
     let asked = std::sync::Mutex::new(Vec::new());
     // The measures of 2026-11-23: weights 17.12 GB, cache 4.7 GB at 256K, compute 27.3 GB at 256K and ubatch 512.
@@ -152,7 +152,7 @@ fn a_measured_file_keeps_the_full_context_with_a_smaller_ubatch() {
     let none = role_files::check_measured(&file, "q8_0", 262_144, Some(10.0), Some(&measure)).unwrap();
     assert!(none.ctx == 32_768 && none.ubatch == Some(128) && none.gb > 10.0, "{none:?}");
     // A model trained for less is measured at its own context first.
-    let small = RoleFile { gguf: dir.join("s.gguf"), mmproj: None, mtp: false };
+    let small = RoleFile { gguf: dir.join("s.gguf"), mmproj: None, mtp: false, draft: None };
     model(&small.gguf, 40_960);
     asked.lock().unwrap().clear();
     assert_eq!(role_files::check_measured(&small, "q8_0", 262_144, Some(room), Some(&measure)).unwrap().ctx, 40_960);
@@ -169,7 +169,7 @@ fn a_measured_file_keeps_the_full_context_with_a_smaller_ubatch() {
 fn live_measure() {
     let Ok(spec) = std::env::var("EARENDEL_LIVE_MEASURE") else { return };
     let parts: Vec<&str> = spec.split('|').collect();
-    let file = RoleFile { gguf: PathBuf::from(parts[1]), mmproj: parts.get(2).map(PathBuf::from), mtp: false };
+    let file = RoleFile { gguf: PathBuf::from(parts[1]), mmproj: parts.get(2).map(PathBuf::from), mtp: false, draft: None };
     let tried: Vec<(u32, u32)> = role_files::CONTEXTS.iter().flat_map(|&c| role_files::UBATCHES.iter().map(move |&u| (c, u))).collect();
     let measured = role_files::measure_with_server(Path::new(parts[0]), &file, "q8_0", &tried).unwrap();
     for m in &measured {
@@ -210,5 +210,57 @@ fn a_role_file_keeps_mtp_only_when_asked_and_the_file_has_it() {
     let settings = dir.join("model-engine.json");
     role_files::save(&settings, Role::Heavy, Some(&file(Role::Heavy))).unwrap();
     assert_eq!(earendel_engine::settings::Settings::read(&settings).roles[0].1.mtp, true, "saved and read back");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Light and Medium have no MTP layer of their own: their heads are separate GGUF files (ggml-org's
+/// `mtp-<model>.gguf`, one `nextn` block). A role file names one with `"draft"`; the engine checks it
+/// (GGUF, same architecture as the model, declares its MTP layer), counts its size in the level's
+/// memory, and the router's preset passes it the way the measured runs did (output/memoria-modelli,
+/// `--spec-type draft-mtp --spec-draft-model <head>`). A head that does not match is refused.
+#[test]
+fn a_role_file_runs_with_its_separate_mtp_head() {
+    let dir = scratch("draft");
+    let main = dir.join("light.gguf");
+    gguf(&main, &[("general.architecture", json!("qwen35")), ("qwen35.context_length", json!(262_144)), ("qwen35.block_count", json!(32)),
+                  ("qwen35.attention.head_count_kv", json!(4)), ("qwen35.attention.key_length", json!(256))], 4096);
+    let head = dir.join("mtp-light.gguf");
+    gguf(&head, &[("general.architecture", json!("qwen35")), ("qwen35.block_count", json!(1)), ("qwen35.nextn_predict_layers", json!(1))], 2048);
+    // Gemma 4's heads name an assistant architecture of the model's own.
+    let gemma = dir.join("gemma.gguf");
+    gguf(&gemma, &[("general.architecture", json!("gemma4")), ("gemma4.context_length", json!(262_144)), ("gemma4.block_count", json!(30)),
+                   ("gemma4.attention.head_count_kv", json!(8)), ("gemma4.attention.key_length", json!(256))], 4096);
+    let gemma_head = dir.join("mtp-gemma.gguf");
+    gguf(&gemma_head, &[("general.architecture", json!("gemma4-assistant")), ("gemma4-assistant.block_count", json!(4)), ("gemma4-assistant.nextn_predict_layers", json!(4))], 1024);
+    let gemma_file = RoleFile { gguf: gemma.clone(), mmproj: None, mtp: false, draft: Some(gemma_head.clone()) };
+    assert!(role_files::check(&gemma_file, "q8_0", 1, 262_144).is_ok());
+    let other = dir.join("mtp-other.gguf");
+    gguf(&other, &[("general.architecture", json!("gemma4")), ("gemma4.nextn_predict_layers", json!(1))], 64);
+    let no_head = dir.join("not-a-head.gguf");
+    model(&no_head, 4096);
+    let read = role_files::read(&json!({"roles": {"light": {"gguf": main, "draft": head}, "medium": {"gguf": main, "draft": "relative.gguf"}}}));
+    let file = |role: Role| read.iter().find(|(r, _)| *r == role).unwrap().1.clone();
+    assert_eq!(file(Role::Light).draft.as_deref(), Some(head.as_path()));
+    assert_eq!(file(Role::Medium).draft, None, "only an absolute .gguf path");
+    let light = file(Role::Light);
+    let plain = role_files::check(&RoleFile { draft: None, ..light.clone() }, "q8_0", 1, 262_144).unwrap();
+    let checked = role_files::check(&light, "q8_0", 1, 262_144).unwrap();
+    let head_bytes = std::fs::metadata(&head).unwrap().len();
+    assert_eq!(checked.bytes, plain.bytes + head_bytes, "the head is in the level's memory");
+    for (bad, why) in [(&other, "architettura"), (&no_head, "MTP")] {
+        let err = role_files::check(&RoleFile { draft: Some(bad.clone()), ..light.clone() }, "q8_0", 1, 262_144).unwrap_err();
+        assert!(err.contains(why), "{err}");
+    }
+    let mut catalog = Catalog::pinned();
+    let entry = catalog.entries.iter_mut().find(|e| e.role == Role::Light).unwrap();
+    role_files::apply(entry, &light, &checked);
+    assert!(entry.mtp, "a head is an MTP draft");
+    let store = Store::new(dir.join("models"), None);
+    let ini = earendel_engine::preset::preset_ini(&[store.resolve(entry).unwrap()]);
+    assert!(ini.contains("spec-type = draft-mtp\n"), "{ini}");
+    assert!(ini.contains(&format!("spec-draft-model = {}\n", head.display())), "{ini}");
+    let settings = dir.join("model-engine.json");
+    role_files::save(&settings, Role::Light, Some(&light)).unwrap();
+    assert_eq!(earendel_engine::settings::Settings::read(&settings).roles[0].1.draft.as_deref(), Some(head.as_path()), "saved and read back");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -534,10 +534,11 @@ mod tests {
         drain(&c, &mut Writer { draft: draft("sensor-registers"), sent: vec![] }, IDLE_WAIT_S, IDLE_POLL_S, None).unwrap();
         approve(&c, "sensor-registers").unwrap();
         promote(&c, &Py::s("sensor-registers"), &Py::int(2), &Py::int(2), &Py::int(1)).unwrap();
-        // A verified job that read it drafts a patch of it.
-        let history = json!([{"step": 1, "phase": "skill_read", "name": "sensor-registers"}, {"step": 5, "phase": "acceptance", "ok": true}]);
+        // A job the person confirmed, which read it, drafts a patch of it.
+        let history = json!([{"step": 1, "phase": "skill_read", "name": "sensor-registers"}]);
         let history = Py::from_value(&history).unwrap();
         after_job(&c, &json!("j/2"), &Py::from_value(&json!({"ok": true})).unwrap(), &history, &Py::s("x"), &Py::s("c"), &json!("medium"), &Py::None).unwrap();
+        person_outcome(&c, "j/2", true).unwrap();
         let patch = json!({"action": "patch", "name": "sensor-registers", "description": "Programs that drive the sensor.", "body": BODY, "why": "w"});
         let mut writer = Writer { draft: patch, sent: vec![] };
         let records = drain(&c, &mut writer, IDLE_WAIT_S, IDLE_POLL_S, None).unwrap();

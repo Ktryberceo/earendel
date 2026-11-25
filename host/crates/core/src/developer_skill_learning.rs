@@ -1,11 +1,13 @@
 //! Port of `scripts/developer_skill_learning.py`.
 //!
-//! Skills learned from verified successes (Hermes Agent analysis, P1 and P2, 2026-10-26).
+//! Skills learned from the person's successes (Hermes Agent analysis, P1 and P2, 2026-10-26; the
+//! signal changed on 2026-11-25).
 //!
 //! Hermes Agent (Nous Research, MIT) writes skills after any long session, judged by the model alone.
-//! Earendel has what Hermes lacks, a host verdict, so a skill is learned only from a native-chat job
-//! the host itself verified: delivered without concerns, after a run on the person's file or acceptance
-//! by execution. Bench runs never reach this module (only developer_runtime calls it), and the setting
+//! Earendel has what Hermes lacks, the person's own reaction: since the founder's decision of
+//! 2026-11-25 the host gives no verdict, so a native-chat job waits in awaiting/ until the person's
+//! next message in that chat (or a thumb) says how it went (lessons.rs): a correction declines it,
+//! anything else queues it ([`person_outcome`]). Bench runs never reach this module (only developer_runtime calls it), and the setting
 //! `skill_learning: false` in developer-settings.json (or EARENDEL_SKILL_LEARNING=0) turns it off, for
 //! the human test gate: a skill learned there would carry sealed requests into Arc's prompt.
 //!
@@ -16,7 +18,7 @@
 //!    of a bench task, a patch of a skill the job did not read);
 //! 3. the draft lands in candidates/; promote() moves it to promoted/, where Arc's skill index reads it,
 //!    only when the bench with it does not score lower than without it (the ratchet, AGENTS.md section 3);
-//! 4. every native job's skill reads and verified outcome go to skill_usage (session E's module, after
+//! 4. every native job's skill reads and the person's outcome go to skill_usage (session E's module, after
 //!    Hermes's telemetry); curate() moves to archived/ the learned skills its suggestions name as
 //!    unhelpful or idle. Nothing is ever deleted.
 //!
@@ -516,22 +518,7 @@ pub fn promoted(ctx: &Ctx) -> PyResult<Vec<(String, PathBuf)>> {
     Ok(found)
 }
 
-// Digest of a verified job -------------------------------------------------
-
-/// The host's own verdict: delivered without concerns, and the program ran on the person's file
-/// or passed acceptance by execution. A review alone is a model's opinion, not a verification.
-pub fn verified(result: &Py, history: &Py) -> PyResult<bool> {
-    if !get(result, "ok")?.truthy() || get(result, "review_concerns")?.truthy() {
-        return Ok(false);
-    }
-    for row in history.iterate()? {
-        let phase = get(&row, "phase")?;
-        if (is_str(&phase, "acceptance") || is_str(&phase, "real_input")) && matches!(get(&row, "ok")?, Py::Bool(true)) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
+// Digest of a finished job -------------------------------------------------
 
 /// sorted names of the `skill_read` rows (str names only).
 pub fn skills_read(history: &Py) -> PyResult<Vec<Py>> {
@@ -852,7 +839,7 @@ pub fn bench_from(ctx: &Ctx) -> impl FnMut() -> PyResult<HashSet<String>> + '_ {
 
 // After a job --------------------------------------------------------------
 // The person always comes first (main session, 2026-10-26, on the Rust session's finding): after a job the
-// host only records usage and queues the verified job; the writer runs later, under the same lease as a
+// host only records usage and keeps the job for the person's outcome; the writer runs later, under the same lease as a
 // developer job, only while the person has nothing active, only on a model that is already resident, and is
 // cancelled the moment the person starts anything (developer_runtime.yield_learning). A cancelled or
 // postponed job stays queued and is retried; after MAX_ATTEMPTS it moves to abandoned/, never deleted.
@@ -943,14 +930,15 @@ fn queue_name(job_id: &str) -> String {
     }
 }
 
-/// Right after a native job: record its skill reads and verdict; queue it when the host verified it.
-/// No model call here. Returns what happened (also in learned-skills/log.jsonl); never raises
-/// (bridge limits aside).
+/// Right after a native job: record its skill reads and keep it in awaiting/ until the person's next
+/// message decides it ([`person_outcome`]). The host gives no verdict (founder, 2026-11-25): the job's
+/// own `ok` and its checks are facts the digest carries, not a gate. No model call here. Returns what
+/// happened (also in learned-skills/log.jsonl); never raises (bridge limits aside).
 #[allow(clippy::too_many_arguments)]
 pub fn after_job(
     ctx: &Ctx,
     job_id: &Value,
-    result: &Py,
+    _result: &Py,
     history: &Py,
     request: &Py,
     runtime: &Py,
@@ -966,13 +954,10 @@ pub fn after_job(
     let outcome: PyResult<()> = (|| {
         if !enabled(ctx)? {
             record.insert("reason".into(), json!("disabled"));
-        } else if !verified(result, history)? {
-            record.insert("reason".into(), json!("not_verified"));
-            record_usage(ctx, job_id, history, false)?;
         } else {
-            record_usage(ctx, job_id, history, true)?;
+            record_reads(ctx, job_id, history)?;
             let job_text = py_str(&Py::from_value(&job)?)?;
-            let path = folder(ctx, "pending")?.join(format!("{}.json", queue_name(&job_text)));
+            let path = folder(ctx, "awaiting")?.join(format!("{}.json", queue_name(&job_text)));
             let mut hashes: Vec<String> = hashed(&shingles(&py_str(request)?)).into_iter().collect();
             hashes.sort();
             let item = Py::Dict(vec![
@@ -987,7 +972,7 @@ pub fn after_job(
                 (Py::s("request_hashes"), Py::List(hashes.into_iter().map(Py::Str).collect())),
             ]);
             write(&path, &crate::skill_usage::pyval::dumps(&item, Some(1))?)?;
-            record.insert("outcome".into(), json!("queued"));
+            record.insert("outcome".into(), json!("awaiting_person"));
         }
         Ok(())
     })();
@@ -999,6 +984,37 @@ pub fn after_job(
             record.insert("reason".into(), Value::String(error_reason(&Failure::Py(e))));
         }
     }
+    log(ctx, &record);
+    Ok(Value::Object(record))
+}
+
+/// The person's outcome for a job [`after_job`] kept (lessons.rs reads it from their next message
+/// or a thumb): a success moves it from awaiting/ to pending/, where [`drain`] drafts it; a failure
+/// moves it, from awaiting/ or a pending/ not drafted yet, to declined/ (kept, never deleted). Its
+/// skill reads get the outcome in skill_usage. `unchanged` when the job is not waiting (already
+/// decided, learning was off when it ended, or not a native job).
+pub fn person_outcome(ctx: &Ctx, job_id: &str, success: bool) -> PyResult<Value> {
+    let mut record = Map::new();
+    record.insert("date".into(), Value::String(ctx.today.clone()));
+    record.insert("job".into(), json!(job_id));
+    record.insert("person".into(), json!(if success { "success" } else { "failure" }));
+    record.insert("outcome".into(), json!("unchanged"));
+    if !enabled(ctx)? {
+        record.insert("reason".into(), json!("disabled"));
+        return Ok(Value::Object(record));
+    }
+    let name = format!("{}.json", queue_name(job_id));
+    let awaiting = base(ctx)?.join("awaiting").join(&name);
+    let pending = base(ctx)?.join("pending").join(&name);
+    let moved = if success {
+        is_file(&awaiting).then(|| (awaiting, "pending", "queued"))
+    } else {
+        [awaiting, pending].into_iter().find(|p| is_file(p)).map(|p| (p, "declined", "declined"))
+    };
+    let Some((from, to, outcome)) = moved else { return Ok(Value::Object(record)) };
+    rename(&from, &folder(ctx, to)?.join(&name))?;
+    skill_usage::record_outcome(&json!(job_id), &json!(success), &usage_file(ctx)?, &Value::Null, skill_usage::MAX_JOBS)?;
+    record.insert("outcome".into(), json!(outcome));
     log(ctx, &record);
     Ok(Value::Object(record))
 }
@@ -1089,7 +1105,7 @@ fn write_one(ctx: &Ctx, host: &mut dyn Host, model: &Value, item: &Py, hand_writ
             return Ok((None, "patch_of_source_skill"));
         }
     }
-    // A source is a document the person chose, not a run the host verified: no commands from it.
+    // A source is a document the person chose, not a run the person confirmed: no commands from it.
     if let Some(found) = skill.as_ref().filter(|_| sources::is_source(item).unwrap_or(false)) {
         if [&found.body, &found.description, &found.why, &found.name].iter().any(|t| sources::directive(t)) {
             return Ok((None, "source_directive"));
@@ -1098,7 +1114,7 @@ fn write_one(ctx: &Ctx, host: &mut dyn Host, model: &Value, item: &Py, hand_writ
     Ok((skill, reason))
 }
 
-/// Draft skills for queued verified jobs, oldest first, one writer call at a time. Returns the records.
+/// Draft skills for queued jobs (the person's successes), oldest first, one writer call at a time. Returns the records.
 pub fn drain(ctx: &Ctx, host: &mut dyn Host, wait_s: f64, poll_s: f64, hand_written: Option<&Py>) -> Result<Vec<Value>, Failure> {
     let mut records = Vec::new();
     let pending = base(ctx)?.join("pending");
@@ -1260,11 +1276,12 @@ pub fn usage_file(ctx: &Ctx) -> PyResult<PathBuf> {
 }
 
 /// The skills a native job read and the host's verdict on it (skill_usage, P2).
-pub fn record_usage(ctx: &Ctx, job_id: &Value, history: &Py, ok: bool) -> PyResult<()> {
+/// The skills a job read, in skill_usage; its outcome comes later, from the person ([`person_outcome`]).
+pub fn record_reads(ctx: &Ctx, job_id: &Value, history: &Py) -> PyResult<()> {
     for name in skills_read(history)? {
         skill_usage::record_read(job_id, &name.to_value(), &usage_file(ctx)?, &Value::Null, skill_usage::MAX_JOBS)?;
     }
-    skill_usage::record_outcome(job_id, &json!(ok), &usage_file(ctx)?, &Value::Null, skill_usage::MAX_JOBS)
+    Ok(())
 }
 
 fn promoted_names(ctx: &Ctx) -> PyResult<Value> {
@@ -1388,7 +1405,7 @@ fn fromisoformat(value: &Py) -> PyResult<i64> {
 }
 
 /// Move to archived/ the promoted learned skills that skill_usage suggests archiving: read by finished
-/// jobs none of which the host verified, or idle. A skill promoted less than ARCHIVE_UNUSED_DAYS ago is not
+/// jobs none of which the person confirmed, or idle. A skill promoted less than ARCHIVE_UNUSED_DAYS ago is not
 /// archived for being unread. Moved with its metadata, never deleted.
 pub fn curate(ctx: &Ctx, now: &Value) -> PyResult<Vec<String>> {
     let mut moved = Vec::new();
@@ -1485,7 +1502,6 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
             "enabled" => Ok(json!(enabled(&ctx)?)),
             "skill_text" => Ok(json!(skill_text(plain(&arg(p, "description")?)?, plain(&arg(p, "body")?)?))),
             "promoted" => Ok(Value::Object(promoted(&ctx)?.into_iter().map(|(n, path)| (n, path_value(&path))).collect())),
-            "verified" => Ok(json!(verified(&arg(p, "result")?, &arg(p, "history")?)?)),
             "skills_read" => Ok(Py::List(skills_read(&arg(p, "history")?)?).to_value()),
             "digest" => Ok(json!(digest(&arg(p, "history")?, &arg(p, "brief")?, &arg(p, "runtime")?)?)),
             "writer_messages" => writer_messages(&arg(p, "job_digest")?, &arg(p, "read_learned")?, &arg(p, "index")?),
@@ -1565,9 +1581,8 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
                     Err(Failure::Raised(r)) => Ok(json!({pyobj::RAISE: r.kind, "msg": r.message})),
                 }
             }
-            "record_usage" => {
-                record_usage(&ctx, &p["job_id"], &arg(p, "history")?, Py::from_value(&p["ok"])?.truthy()).map(|_| Value::Null)
-            }
+            "record_reads" => record_reads(&ctx, &p["job_id"], &arg(p, "history")?).map(|_| Value::Null),
+            "person_outcome" => person_outcome(&ctx, p["job_id"].as_str().unwrap_or(""), p["success"].as_bool().unwrap_or(false)),
             "usage_report" => usage_report(&ctx),
             "promote" => Ok(json!(promote(&ctx, &arg(p, "name")?, &arg(p, "passes_with")?, &arg(p, "passes_without")?, &arg(p, "runs")?)?)),
             "curate" => Ok(json!(curate(&ctx, &p["now"])?)),
@@ -1747,9 +1762,10 @@ mod tests {
         let c = ctx(&dir);
         let body = "1. Read the exact output rules first and write them as tests before the parser.\n2. Build, then run the program on every example with run_command and compare character by character; a mismatch means the program is wrong.\n- Pitfall: decode the whole input as UTF-8 first.";
         let draft = json!({"action": "create", "name": "strict-format-reports", "description": "Programs whose output format is fixed.", "body": body, "why": "w"});
-        let history = py(json!([{"step": 5, "phase": "acceptance", "ok": true}]));
+        let history = py(json!([{"step": 5, "phase": "run", "ok": true}]));
         let record = after_job(&c, &json!("j/1"), &py(json!({"ok": true})), &history, &py(json!("x")), &py(json!("rust")), &json!("heavy"), &Py::None).unwrap();
-        assert_eq!(record["outcome"], "queued");
+        assert_eq!(record["outcome"], "awaiting_person");
+        assert_eq!(person_outcome(&c, "j/1", true).unwrap()["outcome"], "queued");
         assert!(dir.join("learned/pending/j_1.json").is_file());
         let mut fake = Fake { cancel: false, idle: true, resident: false, draft: draft.clone() };
         let records = drain(&c, &mut fake, IDLE_WAIT_S, IDLE_POLL_S, None).unwrap();
@@ -1763,6 +1779,37 @@ mod tests {
         assert_eq!(records[0]["outcome"], "candidate", "{records:?}");
         assert!(dir.join("learned/candidates/strict-format-reports.md").is_file());
         assert!(dir.join("learned/done/j_1.json").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_persons_outcome_decides_what_is_queued() {
+        // Founder 2026-11-25: no host verdict. A job with no acceptance run waits for the person; a
+        // correction declines it (kept, never deleted), anything else queues it, once.
+        let dir = tmp("outcome");
+        let c = ctx(&dir);
+        let history = py(json!([{"step": 1, "phase": "skill_read", "name": "rust-cli"}]));
+        for job in ["a", "b"] {
+            let record = after_job(&c, &json!(job), &py(json!({"ok": false})), &history, &py(json!("x")), &py(json!("rust")), &json!("heavy"), &Py::None).unwrap();
+            assert_eq!(record["outcome"], "awaiting_person", "{record:?}");
+            assert!(dir.join(format!("learned/awaiting/{job}.json")).is_file());
+        }
+        assert!(!dir.join("learned/pending").join("a.json").exists(), "nothing is drafted before the person speaks");
+        assert_eq!(person_outcome(&c, "a", false).unwrap()["outcome"], "declined");
+        assert!(dir.join("learned/declined/a.json").is_file());
+        assert_eq!(person_outcome(&c, "a", true).unwrap()["outcome"], "unchanged", "a declined job stays declined");
+        assert_eq!(person_outcome(&c, "b", true).unwrap()["outcome"], "queued");
+        assert!(dir.join("learned/pending/b.json").is_file());
+        // A thumb down after the message: the queued job is declined before it is drafted.
+        assert_eq!(person_outcome(&c, "b", false).unwrap()["outcome"], "declined");
+        assert!(dir.join("learned/declined/b.json").is_file() && !dir.join("learned/pending/b.json").exists());
+        assert_eq!(person_outcome(&c, "never-seen", true).unwrap()["outcome"], "unchanged");
+        // A job the person never answered: reads without an outcome, which the report and curation take.
+        after_job(&c, &json!("silent"), &py(json!({"ok": true})), &history, &py(json!("x")), &py(json!("rust")), &json!("heavy"), &Py::None).unwrap();
+        usage_report(&c).unwrap();
+        curate(&c, &Value::Null).unwrap();
+        let usage = std::fs::read_to_string(usage_file(&c).unwrap()).unwrap();
+        assert!(usage.contains("rust-cli") && !usage.contains("never-seen"), "{usage}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

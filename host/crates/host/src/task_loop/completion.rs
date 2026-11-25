@@ -957,6 +957,8 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
         let (host2, scripts) = (host.clone(), host.scripts.clone());
         let idle = Box::new(move || host2.admission.try_lock().is_ok() && !host2.active_values().iter().any(|t| turn_busy(Some(t))));
         let lease = Some(host.admission.clone());
+        // A job the person let stand is queued for a learned skill (lessons.rs); it is drafted by the
+        // drain the next job's end starts, never ahead of the request that queued it.
         let _ = tokio::task::spawn_blocking(move || crate::lessons::person_spoke(&scripts, &chat_id, &text, idle, lease)).await;
     }
     if let Some(requested) = &requested {

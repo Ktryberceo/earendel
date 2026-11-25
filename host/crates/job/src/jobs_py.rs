@@ -174,7 +174,7 @@ pub fn unpack2(v: Value) -> JR<(Value, Value)> {
 
 /// `a == b` with Python's numeric equality.
 pub fn eq(a: &Value, b: &Value) -> bool {
-    crate::developer_review_v2::pyv::eq(a, b)
+    crate::pyshared::pyv::eq(a, b)
 }
 
 /// UTF-8 bytes of a str value (`str.encode()`); UnicodeEncodeError for lone surrogates.
@@ -477,15 +477,15 @@ pub fn list(v: &Value) -> &[Value] {
 
 /// `v[key]` for a plain dict, KeyError otherwise.
 pub fn idx<'a>(v: &'a Value, key: &str) -> JR<&'a Value> {
-    crate::developer_review_v2::pyv::idx(v, key).map_err(JobError::from)
+    crate::pyshared::pyv::idx(v, key).map_err(JobError::from)
 }
 
 /// `str(v)` for an f-string field.
 pub fn fstr(v: &Value) -> String {
-    crate::developer_review_v2::pyv::fstr(v)
+    crate::pyshared::pyv::fstr(v)
 }
 
 /// `repr(v)`.
 pub fn repr(v: &Value) -> String {
-    crate::developer_review_v2::pyv::repr(v)
+    crate::pyshared::pyv::repr(v)
 }

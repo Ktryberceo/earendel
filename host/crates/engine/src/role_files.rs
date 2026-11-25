@@ -1,6 +1,6 @@
 //! «Usa per Light/Medium/Heavy» (Impostazioni › Fornitori › Arc, final26 point 46): a GGUF file on
 //! this Mac takes a level's place. `model-engine.json` keeps the choice (`"roles": {"heavy":
-//! {"gguf": path, "mmproj": path?}}`); the engine changes the level at once when it is free
+//! {"gguf": path, "mmproj": path?, "mtp": true?, "draft": path?}}`, `draft` a separate MTP head); the engine changes the level at once when it is free
 //! (facade.rs `use_for`), and applies the saved choice again at each start: the level's name stays
 //! (`qwen3.6:35b-coding`), so the chat, the jobs and the helpers reach it as before; its file, its
 //! context and the memory it takes come from the file itself, not from the measures of Arc's own
@@ -17,6 +17,9 @@ pub struct RoleFile {
     pub mmproj: Option<PathBuf>,
     /// `"mtp": true`: decode with the file's own MTP layer, when it declares one ([`Checked::mtp_layers`]).
     pub mtp: bool,
+    /// `"draft": path`: a separate MTP head for the model (ggml-org's `mtp-<model>.gguf`, one `nextn`
+    /// block), for the models whose own file has none (Light, Medium); checked by [`check_draft`].
+    pub draft: Option<PathBuf>,
 }
 
 /// What the engine learns from a GGUF before using it.
@@ -55,12 +58,30 @@ pub fn check(file: &RoleFile, kv_cache: &str, slots: u32, max_ctx: u32) -> Resul
         }
         bytes += std::fs::metadata(p).map_err(|e| e.to_string())?.len();
     }
+    bytes += check_draft(file, &architecture)?;
     let kv = crate::gguf::kv_bytes(&meta, ctx, kv_cache).ok_or("il file GGUF non dice la forma della sua attenzione")?;
     let _ = slots;
     let gb_per_slot = kv as f64 / 1e9;
     let gb = bytes as f64 / 1e9 + gb_per_slot + BUFFERS_GB;
     let mtp_layers = meta.get(&format!("{architecture}.nextn_predict_layers")).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
     Ok(Checked { architecture, ctx, bytes, gb, gb_per_slot, ubatch: None, mtp_layers })
+}
+
+/// The separate MTP head of `file`, when it names one: a GGUF of the model's own `architecture` (or
+/// `<architecture>-assistant`) that declares its MTP layers (`<its arch>.nextn_predict_layers`). Its size, 0 without a head.
+pub fn check_draft(file: &RoleFile, architecture: &str) -> Result<u64, String> {
+    let Some(head) = &file.draft else { return Ok(0) };
+    let meta = crate::gguf::metadata(head).map_err(|e| format!("{}: la testa MTP non si legge come GGUF ({e})", head.display()))?;
+    let own = meta.get("general.architecture").and_then(Value::as_str).unwrap_or("");
+    // ggml-org's heads: Qwen3.5's say the model's own architecture (`qwen35`), Gemma 4's say
+    // `gemma4-assistant` for a `gemma4` model (both ran with accepted drafts, MTP-AB 2026-11-24).
+    if own != architecture && own != format!("{architecture}-assistant") {
+        return Err(format!("la testa MTP è per l'architettura «{own}», il modello è «{architecture}»"));
+    }
+    if meta.get(&format!("{own}.nextn_predict_layers")).and_then(Value::as_u64).unwrap_or(0) == 0 {
+        return Err(format!("{}: il file non dichiara uno strato MTP (nextn_predict_layers)", head.display()));
+    }
+    std::fs::metadata(head).map(|m| m.len()).map_err(|e| e.to_string())
 }
 
 /// Whether `need_gb` fits a level beside what it keeps loaded on a Mac of `memory_bytes`.
@@ -135,6 +156,7 @@ pub fn check_measured(file: &RoleFile, kv_cache: &str, max_ctx: u32, room_gb: Op
     if let Some(p) = &file.mmproj {
         bytes += std::fs::metadata(p).map_err(|e| e.to_string())?.len();
     }
+    bytes += check_draft(file, &architecture)?;
     // One context at a time, largest first, each at every ubatch: the first that fits is taken, so
     // a model that fits at 256K with the preset's ubatch is measured once per ubatch and no more.
     let mut smallest: Option<Measured> = None;
@@ -171,6 +193,10 @@ pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, conte
         }
         if kv_cache != "f16" {
             let _ = writeln!(ini, "cache-type-k = {kv_cache}\ncache-type-v = {kv_cache}");
+        }
+        // With its head, as it will run: the dry measure then counts the draft's context too.
+        if let Some(p) = file.draft.as_deref().and_then(path_ok) {
+            let _ = writeln!(ini, "spec-type = draft-mtp\nspec-draft-model = {p}");
         }
     }
     let preset = dir.join("measure.ini");
@@ -247,17 +273,18 @@ pub fn read(settings: &Value) -> Vec<(Role, RoleFile)> {
             let v = roles.get(r.as_str())?;
             let gguf = v["gguf"].as_str().filter(|p| p.ends_with(".gguf") && Path::new(p).is_absolute())?;
             let mmproj = v["mmproj"].as_str().filter(|p| p.ends_with(".gguf") && Path::new(p).is_absolute()).map(PathBuf::from);
-            Some((r, RoleFile { gguf: PathBuf::from(gguf), mmproj, mtp: v["mtp"] == json!(true) }))
+            let draft = v["draft"].as_str().filter(|p| p.ends_with(".gguf") && Path::new(p).is_absolute()).map(PathBuf::from);
+            Some((r, RoleFile { gguf: PathBuf::from(gguf), mmproj, mtp: v["mtp"] == json!(true), draft }))
         })
         .collect()
 }
 
-/// Gives `e` its own file: no MTP head unless the choice asks for it and the file declares one (Arc's
-/// own model has it, another may not), its context and its memory from the file; a projector only when
-/// one is given.
+/// Gives `e` its own file: MTP when the choice names a separate head ([`check_draft`] checked it), or
+/// asks for the file's own layer and the file declares one (Arc's own model has it, another may not);
+/// its context and its memory from the file; a projector only when one is given.
 pub fn apply(e: &mut Entry, file: &RoleFile, checked: &Checked) {
     e.file = Some(file.clone());
-    e.mtp = file.mtp && checked.mtp_layers > 0;
+    e.mtp = file.draft.is_some() || (file.mtp && checked.mtp_layers > 0);
     e.needs_projector = file.mmproj.is_some();
     e.ctx = checked.ctx;
     e.memory_gb = Some((checked.gb, checked.gb_per_slot));
@@ -274,6 +301,9 @@ pub fn save(path: &Path, role: Role, file: Option<&RoleFile>) -> std::io::Result
             let mut choice = json!({"gguf": f.gguf, "mmproj": f.mmproj});
             if f.mtp {
                 choice["mtp"] = json!(true);
+            }
+            if let Some(head) = &f.draft {
+                choice["draft"] = json!(head);
             }
             roles.insert(role.as_str().into(), choice);
         }

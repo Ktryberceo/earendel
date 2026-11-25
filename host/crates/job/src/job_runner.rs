@@ -27,7 +27,7 @@
 
 use crate::developer_job::{ClassAttrs, Host, Job, Kind, Transport};
 use crate::developer_jobs::JobsConfig;
-use crate::developer_review_v2::Fut;
+use crate::pyshared::Fut;
 use crate::developer_tools::ToolsConfig;
 use crate::jobs_host::{monotonic, Callable, Cancel, JobError, Scope, Workspace, JR};
 use crate::jobs_py::{self as py, s};

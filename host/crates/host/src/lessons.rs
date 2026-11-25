@@ -418,6 +418,19 @@ pub fn on_message(store: &mut Value, chat_id: &str, text: &str, now: i64) -> Opt
     apply_signal(store, chat_id, signal, "chat", text, now, None)
 }
 
+/// What a learned skill takes from the person's next message in a chat (before [`on_message`]
+/// records it): the chat's latest job still `pending`, and whether the person let it stand. A
+/// correction is a failure; a confirmation, a follow-up or a new request is a success (they went on
+/// without correcting it). Later messages do not change it again.
+pub fn skill_outcome(store: &Value, chat_id: &str, text: &str) -> Option<(String, bool)> {
+    if chat_id.is_empty() || text.trim().is_empty() {
+        return None;
+    }
+    let jobs = store["jobs"].as_array()?;
+    let job = jobs.iter().rev().find(|j| str_of(j, "chat_id") == chat_id)?;
+    (str_of(job, "outcome") == "pending").then(|| (str_of(job, "job_id").to_string(), classify(text) != Signal::Correction))
+}
+
 fn latest_pending(store: &Value, chat_id: &str, after: Option<i64>) -> Option<usize> {
     let jobs = store["jobs"].as_array()?;
     let last = jobs.iter().rposition(|j| str_of(j, "chat_id") == chat_id)?;
@@ -1013,22 +1026,42 @@ pub fn webui_db() -> PathBuf {
 
 /// The person wrote in a chat (or rated in it): the outcome of that chat's last job, and the
 /// writer started for what it created. `idle` says the person has nothing active.
-pub fn person_spoke(scripts: &Path, chat_id: &str, text: &str, idle: Box<dyn Fn() -> bool + Send>, lease: Option<std::sync::Arc<tokio::sync::Mutex<()>>>) -> Vec<Changed> {
+pub fn person_spoke(scripts: &Path, chat_id: &str, text: &str, idle: Box<dyn Fn() -> bool + Send>, lease: Option<std::sync::Arc<tokio::sync::Mutex<()>>>) -> Spoke {
     if chat_id.is_empty() || !enabled(scripts) {
-        return Vec::new();
+        return Spoke::default();
     }
-    let Some(path) = path_for_chat(chat_id) else { return Vec::new() };
-    let now = now_s();
-    let db = webui_db();
-    let changed = update(&path, |s| {
-        let mut changed = apply_ratings(s, &db, now);
-        changed.extend(on_message(s, chat_id, text, now));
-        changed
-    });
-    if changed.iter().any(|c| !c.created.is_empty() || !c.updated.is_empty()) {
+    let Some(path) = path_for_chat(chat_id) else { return Spoke::default() };
+    let ctx = crate::developer_runtime::learn::native::ctx(scripts);
+    let spoke = spoke_at(&path, &ctx, &webui_db(), chat_id, text, now_s());
+    if spoke.changed.iter().any(|c| !c.created.is_empty() || !c.updated.is_empty()) {
         spawn_writer(path, idle, lease);
     }
-    changed
+    spoke
+}
+
+/// [`person_spoke`] on the person's file `path` and the learned skills of `ctx`: the outcomes, and
+/// each job the person decided passed to `developer_skill_learning::person_outcome`.
+pub fn spoke_at(path: &Path, ctx: &earendel_core::developer_skill_learning::Ctx, webui_db: &Path, chat_id: &str, text: &str, now: i64) -> Spoke {
+    let (changed, skills) = update(path, |s| {
+        let mut changed = apply_ratings(s, webui_db, now);
+        let mut skills: Vec<(String, bool)> = changed.iter().filter(|c| matches!(c.outcome.as_str(), "success" | "failure")).map(|c| (c.job_id.clone(), c.outcome == "success")).collect();
+        skills.extend(skill_outcome(s, chat_id, text));
+        changed.extend(on_message(s, chat_id, text, now));
+        (changed, skills)
+    });
+    let skills_queued = skills
+        .iter()
+        .filter(|(job, ok)| earendel_core::developer_skill_learning::person_outcome(ctx, job, *ok).is_ok_and(|r| r["outcome"] == "queued"))
+        .count();
+    Spoke { changed, skills_queued }
+}
+
+/// What [`person_spoke`] did: the outcomes recorded, and how many jobs it queued for a learned skill
+/// (the caller starts the skill drain for them).
+#[derive(Debug, Default)]
+pub struct Spoke {
+    pub changed: Vec<Changed>,
+    pub skills_queued: usize,
 }
 
 /// The page's answer, after reading the thumbs given since the last look.

@@ -10,7 +10,7 @@
 //! JSON cannot carry (bytes, tuples, lone surrogates), so Python's dict order, ints and floats
 //! survive unchanged.
 
-use crate::developer_review_v2::{Fut, PyFail};
+use crate::pyshared::{Fut, PyFail};
 use earendel_core::developer_context::pyobj;
 use serde_json::{json, Map, Value};
 
