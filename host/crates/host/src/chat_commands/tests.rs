@@ -595,3 +595,25 @@ fn a_failed_command_without_attachments_is_still_answered() {
     assert_eq!(turn.get("outcome").unwrap(), json!("risposta"));
     std::fs::remove_dir_all(&base).unwrap();
 }
+
+
+/// Build 22: the chat's command edited a copy of the person's file and the answer said it had changed a
+/// file. A command's changes to the copies in in/ and progetto/ are found, and the answer says the real
+/// files did not change; new files in out/ are outputs, not changes.
+#[test]
+fn a_command_that_changes_only_copies_says_the_real_files_did_not_change() {
+    let dir = std::env::temp_dir().join(format!("earendel-copies-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("progetto/src")).unwrap();
+    std::fs::write(dir.join("progetto/src/main.py"), "print(1)\n").unwrap();
+    std::fs::write(dir.join("progetto/README.md"), "uso\n").unwrap();
+    let before = super::sandbox::file_digests(&dir.join("progetto"), "progetto");
+    std::fs::write(dir.join("progetto/src/main.py"), "print(2)\n").unwrap();
+    std::fs::write(dir.join("progetto/nuovo.txt"), "x").unwrap();
+    let changed = super::sandbox::changed_copies(&before, &super::sandbox::file_digests(&dir.join("progetto"), "progetto"));
+    assert_eq!(changed, vec!["progetto/src/main.py".to_string()]);
+    let note = copies_note(&changed);
+    assert!(note.contains("solo la copia di `progetto/src/main.py`") && note.contains("I tuoi file veri non sono cambiati"), "{note}");
+    assert_eq!(copies_note(&[]), "", "nothing changed: nothing said");
+    let _ = std::fs::remove_dir_all(&dir);
+}

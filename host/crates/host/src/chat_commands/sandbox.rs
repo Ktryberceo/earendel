@@ -166,6 +166,41 @@ pub fn delivered_sources(root: &Path) -> Vec<String> {
     found
 }
 
+/// Every regular file under `dir` (links not followed, at most [`COPY_DIGESTS_MAX`]) with its SHA-256,
+/// by its path under `prefix/`.
+pub fn file_digests(dir: &Path, prefix: &str) -> std::collections::BTreeMap<String, String> {
+    use sha2::{Digest, Sha256};
+    fn walk(dir: &Path, rel: &str, depth: usize, out: &mut std::collections::BTreeMap<String, String>) {
+        let Ok(items) = std::fs::read_dir(dir) else { return };
+        for item in items.flatten() {
+            if out.len() >= COPY_DIGESTS_MAX {
+                return;
+            }
+            let Ok(kind) = item.file_type() else { continue };
+            let name = format!("{rel}/{}", item.file_name().to_string_lossy());
+            if kind.is_dir() && depth < 8 {
+                walk(&item.path(), &name, depth + 1, out);
+            } else if kind.is_file() {
+                if let Ok(bytes) = std::fs::read(item.path()) {
+                    out.insert(name, format!("{:x}", Sha256::digest(&bytes)));
+                }
+            }
+        }
+    }
+    let mut out = std::collections::BTreeMap::new();
+    walk(dir, prefix, 0, &mut out);
+    out
+}
+
+/// At most this many files are compared before and after a chat command.
+pub const COPY_DIGESTS_MAX: usize = 2000;
+
+/// The copies a command changed or removed (`before` → `after`, [`file_digests`]); new files are its
+/// outputs, not changes.
+pub fn changed_copies(before: &std::collections::BTreeMap<String, String>, after: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    before.iter().filter(|(path, digest)| after.get(*path) != Some(*digest)).map(|(path, _)| path.clone()).collect()
+}
+
 /// Per-chat folder: inputs in build/in, outputs in build/out, commands run in build/.
 pub struct ChatSandbox<W> {
     pub workspace: W,
@@ -223,6 +258,14 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
             real_dir(folder)?;
         }
         Ok(())
+    }
+
+    /// The copies of the person's files a command may change: attachments in `in/`, the delivered
+    /// program in `progetto/` ([`file_digests`]).
+    pub fn copies(&self) -> std::collections::BTreeMap<String, String> {
+        let mut all = file_digests(&self.inputs, "in");
+        all.extend(file_digests(&self.delivered(), DELIVERED_DIR));
+        all
     }
 
     fn delivered(&self) -> PathBuf {
