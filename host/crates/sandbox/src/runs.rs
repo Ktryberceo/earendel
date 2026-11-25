@@ -450,6 +450,15 @@ impl Workspace {
                     "--config".into(), format!("build.rustc={}", toml_string(&rustc)),
                     "--config".into(), format!("target.aarch64-apple-darwin.linker={}", toml_string(&clang)),
                 ];
+                // Dependencies come only from the curated mirror, a directory source cargo checks file by
+                // file against its pinned checksums; a crate not there is cargo's «no matching package».
+                if let Some(packages) = crate::toolchains::offline_packages() {
+                    let vendor = packages.join("cargo/vendor").to_string_lossy().into_owned();
+                    command.push("--config".into());
+                    command.push("source.crates-io.replace-with=\"earendel-offline\"".into());
+                    command.push("--config".into());
+                    command.push(format!("source.earendel-offline.directory={}", toml_string(&vendor)));
+                }
                 if profile == "cargo_build" {
                     command.push("--bins".into());
                 }
@@ -1433,9 +1442,11 @@ fn toml_string(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// Why cargo may not build this package here, or None: anything that would run code other than the
-/// package's own at compile time (a dependency of any kind, build.rs or `build =`, a proc macro,
-/// `links`, a `.cargo` config with its own rustc, wrapper or linker, a workspace of other packages).
+/// Why cargo may not build this package here, or None. Dependencies and dev-dependencies are plain
+/// registry requirements only (a version, or a table of version, features, default-features,
+/// optional, package), resolved from the curated offline mirror, whose crates alone may run build
+/// scripts or proc macros. Refused: path, git or registry sources, build-dependencies, the package's
+/// own build.rs, `build =`, `links`, proc-macro, a `.cargo` config, a workspace, patch or replace.
 pub fn cargo_refusal(paths: &[&str], manifest: Option<&str>) -> Option<&'static str> {
     let Some(manifest) = manifest else { return Some("no_cargo_toml") };
     if paths.iter().any(|p| *p == "build.rs" || p.starts_with(".cargo/") || *p == ".cargo") {
@@ -1459,8 +1470,24 @@ pub fn cargo_refusal(paths: &[&str], manifest: Option<&str>) -> Option<&'static 
             continue;
         }
         let key = line.split('=').next().unwrap_or("").trim().trim_matches('"').to_lowercase();
-        if section.ends_with("dependencies") || key.ends_with("dependencies") || key.contains("dependencies.") {
+        let value = line.split_once('=').map(|(_, v)| v.trim()).unwrap_or("");
+        let plain = |section: &str| matches!(section, "dependencies" | "dev-dependencies");
+        if section.ends_with("build-dependencies") || key.contains("build-dependencies") {
             return Some("dependencies");
+        }
+        if section.ends_with("dependencies") || key.ends_with("dependencies") || key.contains("dependencies.") {
+            // `name = "1.2"` or `name = { version = "…", features = […] }` under [dependencies].
+            let table_ok = |v: &str| {
+                let inner = v.trim_start_matches('{').trim_end_matches('}');
+                inner.split(',').filter(|p| p.contains('=')).all(|p| {
+                    matches!(p.split('=').next().unwrap_or("").trim(), "version" | "features" | "default-features" | "default_features" | "optional" | "package")
+                }) && !inner.is_empty()
+            };
+            let registry = plain(&section) && (value.starts_with('"') || (value.starts_with('{') && value.ends_with('}') && table_ok(value)));
+            if !registry {
+                return Some("dependencies");
+            }
+            continue;
         }
         if (section == "package" && (key == "build" || key == "links" || key == "workspace")) || key == "proc-macro" || key == "proc_macro" || key == "cargo-features" {
             return Some("build_script");

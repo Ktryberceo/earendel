@@ -378,6 +378,10 @@ impl Sandbox {
             ("OPENSSL_CONF".into(), "/dev/null".into()),
             ("CARGO_HOME".into(), home.join(".cargo").as_string()),
         ];
+        // Where the curated offline libraries are, for reading their APIs (the job's HOME is private).
+        if let Some(packages) = crate::toolchains::offline_packages() {
+            environment.push(("EARENDEL_OFFLINE_PACKAGES".into(), packages.to_string_lossy().into_owned()));
+        }
         if let Some(path) = path.filter(|p| !p.is_empty()) {
             set(&mut environment, "PATH", path.to_owned());
             set(

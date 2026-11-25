@@ -26,6 +26,18 @@ pub const SCHEMA: u64 = 1;
 pub const PACK_TOOLS: &[&str] = &["rustc", "cargo", "node", "ffmpeg", "ffprobe"];
 
 /// The pack folder: `$EARENDEL_TOOLCHAINS`, else `~/Library/Application Support/Earendel/toolchains`.
+/// The curated offline libraries (ambiente-offline, 2026-11-25): `EARENDEL_OFFLINE_PACKAGES`, else
+/// `$EARENDEL_SUPPORT_DIR/offline-packages`, else the support folder's; only when its crate mirror is
+/// there. Read only for jobs: the sandbox never writes in it.
+pub fn offline_packages() -> Option<PathBuf> {
+    let from_env = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = from_env("EARENDEL_OFFLINE_PACKAGES")
+        .or_else(|| from_env("EARENDEL_SUPPORT_DIR").map(|d| d.join("offline-packages")))
+        .unwrap_or_else(|| PathBuf::from(PyPath::new(&home()).join("Library/Application Support/Earendel/offline-packages").as_string()));
+    let dir = std::fs::canonicalize(&dir).ok()?;
+    dir.join("cargo/vendor").is_dir().then_some(dir)
+}
+
 pub fn pack_dir() -> PathBuf {
     match std::env::var_os(ENV).filter(|value| !value.is_empty()) {
         Some(value) => PathBuf::from(value),

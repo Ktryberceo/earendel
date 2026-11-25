@@ -564,7 +564,7 @@ fn cargo_builds_and_tests_a_std_only_package_and_refuses_one_that_runs_other_cod
     assert!(tested.ok, "{tested:?}");
     assert!(!temp.0.join("project/Cargo.lock").exists(), "the project folder is not changed");
     // A dependency, a build script or a .cargo config: refused, nothing runs.
-    for (path, text) in [("Cargo.toml", "[package]\nname = \"conta\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n"),
+    for (path, text) in [("Cargo.toml", "[package]\nname = \"conta\"\nversion = \"0.1.0\"\n\n[dependencies]\nlocale = { path = \"../locale\" }\n"),
                          ("build.rs", "fn main() {}\n")] {
         let mut other = open(&temp.0.join(format!("other-{}", path.replace('.', "-"))));
         other.write_file("Cargo.toml", "[package]\nname = \"x\"\nversion = \"0.1.0\"\n").unwrap();
@@ -577,12 +577,39 @@ fn cargo_builds_and_tests_a_std_only_package_and_refuses_one_that_runs_other_cod
     }
 }
 
+/// ambiente-offline, 2026-11-25: dependencies come from the curated mirror only. macroquad and rand
+/// from it build with the network denied; a crate it lacks fails with cargo's own «no matching
+/// package». Skipped where the mirror is not installed.
+#[test]
+fn cargo_takes_dependencies_from_the_offline_mirror_only() {
+    if crate::toolchains::offline_packages().is_none() {
+        eprintln!("no offline mirror here: skipped");
+        return;
+    }
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("gioco"));
+    workspace.write_file("Cargo.toml", "[package]\nname = \"gioco\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nmacroquad = \"0.4.16\"\nrand = \"0.8\"\n").unwrap();
+    workspace.write_file("src/main.rs", "use macroquad::prelude::*;\n#[macroquad::main(\"Gioco\")]\nasync fn main() {\n    let _r: u8 = ::rand::random();\n    if std::env::args().any(|a| a == \"--check\") { println!(\"ok\"); return; }\n    loop { clear_background(BLACK); next_frame().await }\n}\n").unwrap();
+    let built = workspace.run("cargo_build", "", None, 600.0).unwrap();
+    assert!(built.ok, "{built:?}");
+    assert!(temp.0.join("gioco/build/app").is_file());
+    let mut other = open(&temp.0.join("altro"));
+    other.write_file("Cargo.toml", "[package]\nname = \"altro\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nggez = \"0.9\"\n").unwrap();
+    other.write_file("src/main.rs", "fn main() {}\n").unwrap();
+    let failed = other.run("cargo_build", "", None, 300.0).unwrap();
+    assert!(!failed.ok && failed.stderr.contains("no matching package named `ggez`"), "{failed:?}");
+}
+
 #[test]
 fn a_cargo_manifest_with_any_dependency_or_build_code_is_refused() {
     use crate::runs::cargo_refusal;
     let ok = "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\n[dev-dependencies]\n[[bin]]\nname = \"a\"\n";
     assert_eq!(cargo_refusal(&["Cargo.toml", "src/main.rs"], Some(ok)), None);
-    for manifest in ["[dependencies]\nrand = \"0.8\"\n", "[dev-dependencies]\nx = { path = \"../x\" }\n", "[build-dependencies]\ncc = \"1\"\n",
+    // Registry requirements are allowed (resolved from the mirror).
+    for manifest in ["[dependencies]\nrand = \"0.8\"\n", "[dependencies]\nbevy = { version = \"0.15\", default-features = false, features = [\"2d\"] }\n", "[dev-dependencies]\napprox = \"0.5\"\n"] {
+        assert_eq!(cargo_refusal(&["Cargo.toml"], Some(manifest)), None, "{manifest}");
+    }
+    for manifest in ["[dependencies]\nx = { git = \"https://example.org/x\" }\n", "[dev-dependencies]\nx = { path = \"../x\" }\n", "[build-dependencies]\ncc = \"1\"\n",
                      "[target.'cfg(unix)'.dependencies]\nlibc = \"0.2\"\n", "[dependencies.serde]\nversion = \"1\"\n",
                      "[package]\nname = \"a\"\nbuild = \"gen.rs\"\n", "[lib]\nproc-macro = true\n", "[workspace]\nmembers = [\"b\"]\n",
                      "[patch.crates-io]\nx = { path = \"x\" }\n", "[package]\nlinks = \"z\"\n"] {

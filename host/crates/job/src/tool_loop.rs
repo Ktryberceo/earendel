@@ -1350,8 +1350,11 @@ impl Job {
             }
             if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") {
                 // A refusal that names a way that works (coordinator, 2026-11-25).
-                py::set(&mut feedback, "detail", s("Cargo runs here only for a package with a Cargo.toml and no external code at compile time: no dependencies of any kind, no build.rs or build key, no proc-macro, no .cargo folder, no workspace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
+                py::set(&mut feedback, "detail", s("Cargo runs here offline, for a package with a Cargo.toml whose [dependencies] and [dev-dependencies] are plain versions of crates in the offline mirror (read the skill offline-packages for the list). Refused: path, git or registry dependencies, [build-dependencies], the package's own build.rs or build key, proc-macro, links, a .cargo folder, a workspace, patch or replace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
             }
+        }
+        if let Some(name) = pycompat::pyre!(r"no matching package named `([^`]+)` found").search(&py::str_or_empty(get(result, "stderr"))).and_then(|m| m.group(1).map(str::to_string)) {
+            py::set(&mut feedback, "detail", s(&format!("{name} is not among the offline libraries: read the skill offline-packages for those that are, and use one of them or the standard library.")));
         }
         if py::truthy(get(result, "working_directory_writes")) {
             py::set(&mut feedback, "working_directory_writes", get(result, "working_directory_writes").clone());
