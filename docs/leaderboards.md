@@ -248,3 +248,76 @@ Order that would open the most at the least risk: (1) fix the ACP silent truncat
 C++ profile (the trusted compiler path exists); (3) Go and Java runtimes with bench tasks; (4) the
 read-only reference tree, which is what SWE-bench needs; (5) a container backend, only if the
 founder wants Terminal-Bench.
+
+## 9. Pilot results: build 20 against build 21 (5 exercises)
+
+The question: does build 21, which drops the host judge and keeps only observed facts, score
+lower than build 20 on an external judge? The judge is Aider's hidden tests, run in Aider's own
+grading container (`aider-benchmark` image, built locally on arm64). Earendel's own label is
+recorded next to it, but the score does not depend on it.
+
+Setup, the same on both builds:
+- Qwen3.6 35B-A3B Q8_0 + MTP from
+  `/Volumes/M2 990 PRO/Earendel-bench-2026-11-24/offers/ollama--qwen3.6/qwen3.6-35b-a3b-mtp-q8_0.gguf`;
+- context 262144, `memory_mode` one, budget 45.0 GB (`memory_reserve_gb` 23.719 on 68.7 GB);
+- GPU lock held for the whole run;
+- `model-engine.json` restored byte for byte afterwards (checked with `cmp`);
+- the job runner compiled from each build's own code commit.
+
+Build 20: `dist-lavori-veloci-20`, code commit 7a9e821d, run 2026-11-25 01:53–02:40. Evidence:
+`output/leaderboards/runs/2026-11-25-01-53-38--earendel-pilot-qwen36-q8-mtp/` and
+`output/leaderboards/pilot-20261125-014552*.{log,txt}`.
+
+| Exercise | Build 20, Aider tests (try 1, try 2) | Build 20, Earendel label | Build 20, minutes per try | Build 21 |
+|---|---|---|---|---|
+| javascript/complex-numbers | fail, **pass** | accepted, accepted | 3.3, 2.8 | pending |
+| javascript/phone-number | fail, fail | accepted, accepted | 4.7, 6.9 | pending |
+| python/scale-generator | fail, fail | accepted, accepted | 6.5, 9.2 | pending |
+| python/variable-length-quantity | **pass** | accepted | 6.9 | pending |
+| rust/word-count | **pass** | accepted | 5.8 | pending |
+| **pass_rate_1 / pass_rate_2** | **40 % / 60 %** (2 and 3 of 5) | | 552.6 s per exercise | pending |
+
+Build 20 in detail:
+- **The label and the tests disagree.** Earendel accepted every try. Aider's tests failed 5 of
+  the 8 tries.
+- **False accepts.** At the exercise level, two exercises (phone-number, scale-generator) were
+  accepted and failed. The adapter's `false_accepts` count is 2.
+- **No harness errors.**
+
+Time per phase in each try (from the runner's `progress` events; "rounds" is the job's model
+rounds, limit 80):
+
+| Try | Rounds | Checks run / passed / failed | Preparing | Generation | Check | Review |
+|---|---|---|---|---|---|---|
+| complex-numbers 1 | 12 | 4 / 4 / 0 | 63 s | 70 s | 27 s | 34 s |
+| complex-numbers 2 | 15 | 4 / 2 / 2 | 25 s | 74 s | 6 s | 62 s |
+| phone-number 1 | 21 | 8 / 7 / 1 | 37 s | 180 s | 23 s | 36 s |
+| phone-number 2 | 34 | 5 / 3 / 2 | 42 s | 365 s | 5 s | — |
+| scale-generator 1 | 17 | 3 / 2 / 1 | 48 s | 258 s | 43 s | 36 s |
+| scale-generator 2 | 26 | 4 / 4 / 0 | 46 s | 459 s | 4 s | 40 s |
+| variable-length-quantity 1 | 15 | 3 / 3 / 0 | 51 s | 310 s | 5 s | 42 s |
+| word-count 1 | 37 | 14 / 11 / 3 | 25 s | 284 s | 29 s | — |
+
+Generation is most of the time, 70–459 s per try.
+
+Some tries were accepted while one of the job's own checks had failed: phone-number 1 and 2,
+word-count 1. That is the label question build 21 is meant to answer.
+
+The Mac's load during the run (`sysctl vm.loadavg`, each minute; `lavori-veloci` was compiling at
+nice 15):
+- The 1-minute load was 4–17 from 01:56 to 02:29, which covers exercises 1–3 and most of 4.
+- It rose to 42–162 from 02:30 to 02:40, which covers the end of variable-length-quantity and
+  all of word-count. The last two times were taken on a loaded Mac.
+
+Gaps found by the pilot (no fix tonight):
+- **No journal copied.** The adapter copies `.earendel/journal` from the job's project, and this
+  runner wrote none there. The per-turn breakdown above therefore comes from the `progress`
+  events, not from a journal.
+- **Stray files graded.** The job left files outside the exercise's own (`main.rs`, `build/` in
+  word-count). The adapter copied them back. They do not change the grade, because Aider's test
+  command builds only the crate.
+- **Five exercises are a signal, not a score.** One exercise more or less moves the rate by
+  20 points.
+
+Build 21: pending. Same 5 exercises, same setup, to run when `collaudo-app` hands back the GPU
+lock (about 04:15).
