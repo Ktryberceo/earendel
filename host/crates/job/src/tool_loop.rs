@@ -2763,6 +2763,12 @@ impl Job {
         }
         py::set(&mut feedback, "steps_done", json!(py::list(get(&result, "steps")).iter().filter(|r| py::truthy(get(r, "ok"))).count()));
         py::set(&mut feedback, "text", s(text::head(&py::str_or_empty(get(&result, "text")), 1500)));
+        // What the page draws, in words: with one model loaded there is no vision model to look at
+        // the screenshot (collaudo-unica 2026-11-25: a quarter of the pitch, unnoticed).
+        let seen = get(&result, "seen");
+        if seen.as_array().is_some_and(|rows| !rows.is_empty()) {
+            py::set(&mut feedback, "drawing", seen.clone());
+        }
         // What each step did, as the page showed it: one call tells the model what the page answers to
         // each action (collaudo-app, build 20: six check_web calls typing different values, after the
         // first had passed, because only the final page came back).

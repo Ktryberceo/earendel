@@ -2066,6 +2066,8 @@ fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
         "text": "Contatore\nClic: 0", "controls": [{"role": "button", "name": "Azzera"}],
         "console": [{"kind": "exception", "text": "ReferenceError: Can't find variable: resetCounter (line 10)"}],
         "missing": [], "blocked": [], "screenshot": "build/web-check/screenshot.png",
+        "drawing": [{"canvas": 1, "size": [800, 500], "drawn_bounds": [0, 0, 1600, 1000]}],
+        "seen": ["canvas 1 (800x500): drawing calls reach x 0..1600, y 0..1000: what falls beyond the canvas edges is not visible"],
         "steps": [{"step": 1, "action": "click", "target": "Azzera", "text": "", "ok": true}]}));
     let cancel = Flag::default();
     let chat = Script::new(vec![
@@ -2088,6 +2090,9 @@ fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
     assert!(page["console"].to_string().contains("resetCounter"), "{page}");
     assert_eq!(page["text"], json!("Contatore\nClic: 0"));
     assert_eq!(page["steps_done"], json!(1));
+    // What the page draws reaches the model as words (no vision model is loaded in one-model mode).
+    assert!(page["drawing"].to_string().contains("x 0..1600") && page["drawing"].to_string().contains("not visible"), "{page}");
+    assert!(crate::developer_tools::web_tool().to_string().contains("canvas"), "the tool says it reports the drawing");
 
     // A command-line job on the same workspace: the table the model has always seen.
     let chat = Script::new(vec![turn(vec![call("check_web", json!({}))])]);

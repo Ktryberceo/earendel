@@ -6,7 +6,8 @@
 //! `developer-support/web_check.swift`, compiled once like the screen fixture, which loads the
 //! page with every request outside that origin blocked, runs the scripted steps (click a control
 //! by its accessible name, type into a field, press a key), and returns the page text, the
-//! controls, the console errors and a screenshot. Network denial is measured in `web_tests`:
+//! controls, the console errors, a screenshot and what each canvas draws (`drawing`, and `seen`:
+//! the same facts as sentences, for a model that cannot look at the screenshot). Network denial is measured in `web_tests`:
 //! links, forms, scripts, sockets and frames toward another port never reach it.
 
 use std::collections::HashMap;
@@ -419,7 +420,7 @@ impl Workspace {
         answer.insert("ok".into(), json!(ok));
         answer.insert("reason".into(), reason);
         answer.insert("page".into(), json!(page));
-        for key in ["status", "title", "steps", "controls", "blocked", "text_before", "frames", "frames_source"] {
+        for key in ["status", "title", "steps", "controls", "blocked", "text_before", "frames", "frames_source", "drawing", "seen"] {
             answer.insert(key.into(), helper.remove(key).unwrap_or(Value::Null));
         }
         answer.insert("text".into(), json!(text));
