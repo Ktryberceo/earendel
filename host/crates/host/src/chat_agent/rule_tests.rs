@@ -64,15 +64,22 @@ fn a_clear_chat_question_is_settled_by_the_rules_without_the_classifier() {
 /// chat with a delivered project, and the Progetto switch.
 #[test]
 fn a_request_the_rules_cannot_settle_still_reaches_the_classifier() {
+    // A request to make a program is settled by rule now, and always as a project (2026-11-25).
     for text in [
         "costruiscimi un gioco snake in rust",
-        "Fammi un PDF con il menù della cena",
         "Puoi scrivermi uno script che rinomina le foto?",
         "Mi fai un'app per le bollette?",
         "Can you write a program that counts words?",
+        "Scrivi un programma in Rust. Come lo chiamiamo?",
+    ] {
+        let mut routes = Routes::new();
+        let (route, asked) = routed(&mut user(text), false, &mut routes);
+        assert_eq!((asked, route.unwrap()["route"].clone()), (0, json!("develop")), "{text}");
+    }
+    for text in [
+        "Fammi un PDF con il menù della cena",
         "Come converto video.mov in mp4?",
         "Cosa c'è in ~/Desktop/note.txt?",
-        "Scrivi un programma in Rust. Come lo chiamiamo?",
         "Converti",
         "Spiegami il codice del progetto ricette",
     ] {
@@ -102,7 +109,7 @@ fn a_request_the_rules_cannot_settle_still_reaches_the_classifier() {
 #[test]
 fn the_classifier_is_light_without_thinking_inside_a_tight_cap() {
     for model in CHAT_MODELS {
-        let mut body = json!({"model": model, "messages": [{"role": "user", "content": "fammi un gioco snake in rust"}]});
+        let mut body = json!({"model": model, "messages": [{"role": "user", "content": "un gioco snake in rust, ci pensi tu?"}]});
         let mut stream = Recorder { sent: Vec::new() };
         let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut stream);
         if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
@@ -314,7 +321,7 @@ fn a_quick_choice_stands_only_for_the_chat_without_attachments() {
     // A quick «project» is checked with thinking, which decides.
     let mut maybe = user("Vorrei imparare a programmare, da dove comincio secondo te e perché proprio da lì");
     assert_eq!(run(&mut maybe, vec![develop.clone(), answer.clone()]), ("chat".to_string(), vec![false, true]));
-    let mut build = user("Costruiscimi un programma che rinomina le foto per data");
+    let mut build = user("Un programma che rinomina le foto per data, si può?");
     assert_eq!(run(&mut build, vec![develop.clone(), develop.clone()]).1, vec![false, true]);
     // With an attachment other than a text document even a quick «chat» is decided with thinking;
     // on a text document it stands when the message asks for no work.
@@ -513,8 +520,10 @@ fn a_cloud_turn_with_signs_of_work_asks_the_classifier_once_without_thinking() {
         let route = route_request(body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
         (route["route"].as_str().unwrap_or("").to_string(), stream.thinks)
     };
+    // A request to make a program is a project by rule, in the cloud too (2026-11-25).
     let mut build = cloud("Costruiscimi un programma che rinomina le foto per data");
-    assert_eq!(run(&mut build, vec![develop.clone(), answer.clone()]), ("develop".to_string(), vec![false]));
+    assert_eq!(run(&mut build, vec![develop.clone(), answer.clone()]), ("develop".to_string(), vec![]));
+    let _ = develop;
     let mut attached = cloud("che cosa c'è qui dentro, a grandi linee, secondo te");
     attached["files"] = json!([{"type": "file", "id": "f1", "name": "note.pdf"}]);
     assert_eq!(run(&mut attached, vec![answer.clone(), answer]).1, vec![false]);
@@ -774,7 +783,7 @@ fn a_chat_question_never_takes_the_chat_slot_of_the_model_standing_in_for_the_ro
     assert!(stream.sent.is_empty());
     assert_eq!(route["source"], json!("keyword"));
 
-    for work in ["Scrivimi un programma Python che conta le parole di un file", "Salva le risposte in un file Excel"] {
+    for work in ["Un programma Python che conta le parole di un file: si può fare?", "Salva le risposte in un file Excel"] {
         let mut build = json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": work}]});
         let mut stream = StandIn { sent: Vec::new() };
         let route = route_request(&mut build, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
@@ -1001,12 +1010,12 @@ fn with_one_model_in_memory_the_quick_choice_stands_without_thinking() {
     let answer = json!({"name": "reply", "arguments": {"kind": "answer"}});
     // Two models: a quick «project» is checked again with thinking.
     let mut two = Answers { replies: vec![develop.clone(), develop.clone()], thinks: Vec::new() };
-    let mut body = user("Costruiscimi un programma che rinomina le foto per data");
+    let mut body = user("Un programma che rinomina le foto per data, si può?");
     route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut two).unwrap();
     assert_eq!(two.thinks, vec![false, true]);
     // One model: one call, no thinking, the route is the quick one.
     let mut one = OneModel { inner: Answers { replies: vec![develop, answer], thinks: Vec::new() } };
-    let mut body = user("Costruiscimi un programma che rinomina le foto per data");
+    let mut body = user("Un programma che rinomina le foto per data, si può?");
     let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut one).unwrap().unwrap();
     assert_eq!(one.inner.thinks, vec![false]);
     assert_eq!(route["route"], json!("develop"));

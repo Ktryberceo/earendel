@@ -118,7 +118,7 @@ fn chat_agent_route_memo_and_routes_file() {
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("routes.json");
     let mut routes = Routes::new();
-    let original = "Mi scrivi un programma in Node che conti i confermati per tavolo?";
+    let original = "Un programma in Node che conti i confermati per tavolo, si può?";
     let mut body = json!({"user_message": original, "model": "qwen3.8:27b", ROUTE_KEY: {"route": "develop"}});
     let started = action_from_call(&call("start_project", json!({"task": "x", "runtime": "node"}))[0]["message"]["tool_calls"][0]).unwrap().unwrap();
     let mut decide = |_: Value, _: bool| Ok(started.clone());
@@ -328,6 +328,11 @@ fn a_chat_without_attachments_routes_in_one_quick_call() {
             let mut stream = Script::new(vec![call("reply", json!({"kind": "answer"}))]);
             route_request(&mut body, false, None, None, &mut routes, None, &mut stream).unwrap().unwrap();
             let attached = body.get("files").is_some();
+            // A correction in a chat with a project reopens it by rule (2026-11-25): no classifier.
+            if body[ROUTE_KEY]["rescued"] == "project_followup" {
+                assert!(stream.sent.is_empty(), "{body}");
+                continue;
+            }
             assert_eq!(stream.sent.len(), if attached { 2 } else { 1 }, "{body}");
             assert_eq!((stream.sent[0]["model"].clone(), stream.sent[0]["think"].clone()), (json!(ROUTER_MODEL), json!(false)), "{body}");
             if attached {
@@ -564,4 +569,64 @@ fn an_html_page_chosen_as_a_file_goes_to_the_project_job() {
     let mut chat = empty_action("chat");
     rescue_page_to_project(&mut chat, "Cos'è un file HTML?");
     assert_eq!(chat["route"], json!("chat"));
+}
+
+/// Coordinator, 2026-11-25 (top blocker): a request to make something goes to the project path by
+/// rule, whatever the verb and with or without a language, and the classifier cannot turn it into
+/// chat; questions, explanations and snippets stay in chat. Phrasings written for this test only.
+#[test]
+fn a_request_to_make_something_is_a_project_and_the_classifier_cannot_override_it() {
+    let chat_only = json!({"route": "chat", "reply": "answer", "runtime": null, "graphical": false, "desktop": false, "file_format": "", "task": ""});
+    let route_of = |text: &str| {
+        let mut routes = Routes::new();
+        let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+        let mut decide = |_: Value, _: bool| Ok(chat_only.clone());
+        let mut idle = Script::new(vec![]);
+        route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()
+    };
+    for text in [
+        "Fammi un'app per tenere traccia delle spese di casa",
+        "Mi serve un timer da cucina con allarme sonoro",
+        "Costruiscimi un piccolo gioco di carte per due giocatori",
+        "Voglio una pagina con un orologio analogico che ticchetta",
+        "Build me a tool that renames photos by the date they were taken",
+        "Scrivi uno script che conta le parole di un file di testo",
+        "Scrivimi uno script per unire due CSV sulla colonna id",
+    ] {
+        let route = route_of(text);
+        assert_eq!((route["route"].clone(), route["source"].clone(), route["rescued"].clone()), (json!("develop"), json!("rule"), json!("make_request")), "{text}: {route}");
+    }
+    for text in [
+        "Come si scrive un ciclo for in Python?",
+        "Spiegami cosa fa un garbage collector",
+        "Qual è la differenza tra un'app nativa e una web app?",
+        "Dammi uno snippet per leggere un JSON in Rust",
+        "Che tempo fa domani a Milano?",
+    ] {
+        let route = route_of(text);
+        assert_ne!(route["route"], json!("develop"), "{text}: {route}");
+    }
+}
+
+/// Build 22, m1: «non funziona bene: …fai che dica solo…» in a chat that had a project went to chat,
+/// and the chat changed a copy the person never saw. A correction reopens the chat's project.
+#[test]
+fn a_correction_in_a_chat_with_a_project_reopens_that_project() {
+    let chat_only = json!({"route": "chat", "reply": "answer", "runtime": null, "graphical": false, "desktop": false, "file_format": "", "task": ""});
+    let mut routes = Routes::new();
+    let first = "Scrivimi uno script Python che riassume un file di log per livello";
+    let mut body = json!({"user_message": first, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": first}]});
+    let mut decide = |_: Value, _: bool| Ok(chat_only.clone());
+    let mut idle = Script::new(vec![]);
+    assert_eq!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["route"], "develop");
+    let next = "non funziona: con un file vuoto si blocca, fai che dica che il file è vuoto";
+    let mut body = json!({"user_message": next, "model": "qwen3.6:35b-coding", "messages": [
+        {"role": "user", "content": first}, {"role": "assistant", "content": "Fatto."}, {"role": "user", "content": next}]});
+    let route = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap();
+    assert_eq!((route["route"].clone(), route["rescued"].clone()), (json!("develop"), json!("project_followup")), "{route}");
+    // A plain question about it stays the classifier's.
+    let ask = "che cosa stampa se il file non esiste?";
+    let mut body = json!({"user_message": ask, "model": "qwen3.6:35b-coding", "messages": [
+        {"role": "user", "content": first}, {"role": "assistant", "content": "Fatto."}, {"role": "user", "content": ask}]});
+    assert_ne!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["rescued"], json!("project_followup"));
 }
