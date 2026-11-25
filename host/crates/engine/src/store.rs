@@ -188,8 +188,7 @@ impl Store {
                 None => None,
             };
             let size = h.size + e.draft.as_ref().map_or(0, |d| d.size);
-            let params = e.defaults.iter().map(|(k, v)| (k.clone(), serde_json::json!(v))).collect();
-            return Ok(Resolved { entry: e.clone(), model, model_hex: h.sha256.clone(), projector: None, params, origin: Origin::Own, size, draft });
+            return Ok(Resolved { entry: e.clone(), model, model_hex: h.sha256.clone(), projector: None, params: Map::new(), origin: Origin::Own, size, draft });
         }
         if let Some(file) = &e.file {
             let len = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).map_err(|err| format!("{}: {} ({err})", e.name, p.display()));
