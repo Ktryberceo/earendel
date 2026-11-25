@@ -339,6 +339,11 @@ impl ActorGenerator<'_> {
         }
         let attrs = self.job.a();
         let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+        if !attrs.vision {
+            if let Value::Array(list) = &mut tools {
+                list.retain(|t| t["function"]["name"] != dt::VIEW_IMAGE);
+            }
+        }
         if attrs.delegate {
             if let Value::Array(list) = &mut tools {
                 list.push(crate::developer_subagent::tool().clone());
@@ -2152,6 +2157,9 @@ impl Job {
         };
         if image.len() > dt::VIEW_IMAGE_BYTES {
             return Ok(refused("image_too_large", "The image is over 10 MB: save a smaller copy and view that."));
+        }
+        if !self.a().vision {
+            return Ok(refused("vision_unavailable", "No vision model is installed on this Mac: use check_web's page text and controls, or read_file, instead."));
         }
         if self.st().tl.vision_down {
             return Ok(refused("vision_unavailable", "The vision model could not answer earlier in this job and is still unavailable: use check_web's page text and controls instead."));

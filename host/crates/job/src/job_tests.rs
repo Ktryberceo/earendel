@@ -3269,3 +3269,25 @@ fn a_vision_model_that_failed_once_is_not_waited_for_again() {
     assert_eq!(broken.calls.lock().unwrap().len(), 1, "the second call never waited for the vision model");
 }
 
+
+/// final2 (2026-11-25): view_image was offered and called twice with no vision model installed.
+/// Without the vision model the tool is not offered, and a call is refused at once.
+#[test]
+fn a_job_without_the_vision_model_is_not_offered_view_image() {
+    let ws = MemWs::with(&[]);
+    ws.outputs.lock().unwrap().insert("build/shot.png".into(), b"\x89PNG fake".to_vec());
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![call("view_image", json!({"path": "build/shot.png"}))])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("rust"));
+    job.attrs.lock().unwrap().vision = false;
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let _ = block(job.run_tool_loop(&h));
+    let offered = tool_names_offered(&chat.tools.lock().unwrap()[0]);
+    assert!(!offered.iter().any(|n| n == "view_image"), "{offered:?}");
+    assert!(offered.iter().any(|n| n == "read_file"), "{offered:?}");
+    let seen = chat.seen.lock().unwrap();
+    let refused = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("vision_unavailable"), "{refused}");
+}

@@ -734,6 +734,11 @@ impl NativeEnv {
         if let Ok(settings) = crate::developer_settings::current_path() {
             configure_job(&job, &settings);
         }
+        if job.kind.tool_loop {
+            // view_image is offered only with the vision model installed (final2, 2026-11-25).
+            let ollama = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+            job.attrs.lock().unwrap_or_else(|e| e.into_inner()).vision = crate::capabilities::vision_installed(crate::capabilities::ollama_models(&ollama).as_deref());
+        }
         // Impostazioni › Avanzate › Limiti di Arc (today's values when nothing was chosen).
         let arc = crate::arc_settings::ArcSettings::current();
         apply_limits(&mut job.st().tl.cfg, &arc);

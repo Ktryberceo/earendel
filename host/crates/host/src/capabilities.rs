@@ -300,17 +300,28 @@ fn write_settings(path: &Path, settings: &Map<String, Value>) -> std::io::Result
     std::fs::rename(&temporary, path)
 }
 
+/// The models Ollama lists at `ollama` (`/api/tags`), or None when it does not answer.
+pub fn ollama_models(ollama: &str) -> Option<Vec<String>> {
+    let request = crate::resident_model::io::HttpRequest::get(format!("{ollama}/api/tags"), 3.0);
+    crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .and_then(|v| v.get("models").and_then(Value::as_array).cloned())
+        .map(|list| list.iter().filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string)).collect())
+}
+
+/// Whether the vision model view_image needs is installed (final2, 2026-11-25: offered and
+/// called twice without it). No answer from Ollama: not installed.
+pub fn vision_installed(models: Option<&[String]>) -> bool {
+    models.is_some_and(|list| list.iter().any(|m| m == VISION_MODEL))
+}
+
 /// The probe of this Mac: programs where the sandbox looks, Ollama's list, the support folder.
 pub fn this_mac() -> Probe {
     let home = PathBuf::from(earendel_sandbox::workspace::home());
     let config = crate::resident_model::Config::from_env().ok();
     let ollama = config.as_ref().map(|c| c.ollama_url.clone()).unwrap_or_else(|| "http://127.0.0.1:11434".into());
-    let request = crate::resident_model::io::HttpRequest::get(format!("{ollama}/api/tags"), 3.0);
-    let models = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .and_then(|v| v.get("models").and_then(Value::as_array).cloned())
-        .map(|list| list.iter().filter_map(|m| m.get("name").and_then(Value::as_str).map(str::to_string)).collect());
+    let models = ollama_models(&ollama);
     let contexts: Vec<(String, i128)> = config.map(|c| c.model_num_ctx).unwrap_or_default();
     let program_home = home.clone();
     Probe {
@@ -347,6 +358,14 @@ fn is_executable(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn view_image_needs_the_vision_model_listed() {
+        let listed = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert!(super::vision_installed(Some(&listed(&["qwen3.5:9b", super::VISION_MODEL]))));
+        assert!(!super::vision_installed(Some(&listed(&["qwen3.5:9b", "qwen3-embedding:4b"]))));
+        assert!(!super::vision_installed(None));
+    }
+
     use super::*;
     use std::collections::BTreeSet;
 
