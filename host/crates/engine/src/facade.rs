@@ -2433,6 +2433,17 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
         }
         return result;
     }
+    // A level's registry model too: the catalog knows its size before the manifest arrives.
+    if !inner.cfg.registry.is_empty() && inner.cfg.store.resolve(e).is_err() {
+        if let (Some(bytes), Some(free)) = (crate::offers::arc_file_bytes(e.role).filter(|_| e.role.chat()), disk_free_gb(&inner.cfg.store.own)) {
+            let need = bytes as f64 / 1e9;
+            if free - need < DOWNLOAD_DISK_FLOOR_GB {
+                let err = format!("{}: {need:.1} GB to download, {free:.1} GB free on the disk; at least {DOWNLOAD_DISK_FLOOR_GB:.0} GB must stay free", e.name);
+                inner.cfg.downloads.fail(&e.name, &err);
+                return Err(err);
+            }
+        }
+    }
     let result = crate::pull::pull_until(
         e,
         &inner.cfg.store,
