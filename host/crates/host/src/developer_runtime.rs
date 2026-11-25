@@ -29,6 +29,7 @@ pub mod jobs;
 pub mod learn;
 pub mod live;
 pub mod py;
+pub mod queue;
 pub mod webui;
 #[cfg(test)]
 mod tests;

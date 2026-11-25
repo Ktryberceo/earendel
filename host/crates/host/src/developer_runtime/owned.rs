@@ -198,7 +198,8 @@ impl<'e> Rt<'e> {
         self.deadline_of(turn)?;
         let job = std::cell::RefCell::new(Value::Null);
         let cell = self.env.new_dict()?;
-        let outcome = self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell);
+        let key = py::str_of(&self.item(turn, "message_id")?);
+        let outcome = self.wait_in_line(lp, turn, &key).and_then(|_| self.run_owned_body(lp, body, turn, workspace, record, identity, &job, &cell));
         // The live view refreshes from the job's start; whatever ended the body, it stops before the
         // terminal message so a late refresh never covers it.
         let live = self.get(turn, "developer_live")?;
@@ -265,7 +266,39 @@ impl<'e> Rt<'e> {
             }
             self.finish_lifecycle(lp, turn, clean)
         })();
+        super::queue::leave(&key);
         finally(handled, cleanup)
+    }
+
+    /// Waits until this job is first in line (`queue`): its chat says its place whenever it changes,
+    /// a Stop ends the wait, and the time waited is added to the turn's deadline, which counts the
+    /// job's own work, not the line.
+    fn wait_in_line(&self, lp: &Value, turn: &Value, key: &str) -> R<()> {
+        let since = monotonic();
+        let mut shown = None;
+        super::queue::join(key);
+        while let Some(place) = super::queue::place(key).filter(|p| *p > 0) {
+            if let Err(e) = self.cancelled_check(turn) {
+                super::queue::leave(key);
+                return Err(e);
+            }
+            if shown != Some(place) {
+                shown = Some(place);
+                self.event(lp, turn, &s(&super::queue::waiting_text(place)))?;
+            }
+            if let Err(e) = self.sleep(&json!(0.5)) {
+                super::queue::leave(key);
+                return Err(e);
+            }
+        }
+        let waited = monotonic() - since;
+        if shown.is_some() && waited > 0.0 {
+            let deadline = self.get(turn, "deadline")?;
+            if let Ok(at) = py::number(&deadline) {
+                self.set(turn, "deadline", pycompat::json::float(at + waited))?;
+            }
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -704,6 +737,10 @@ impl<'e> Rt<'e> {
                     && py::eq(&self.get(&other, "auth")?, &auth)
                     && py::eq(&self.get(&other, "window_id")?, &window)
                     && (!py::truthy(&chat) || py::eq(&py::ditem(body, "chat_id")?, &self.get(&other, "chat_id")?));
+                if !same && super::queue::waits_beside(&chat, &self.get(&other, "chat_id")?) {
+                    // Another chat's job: this one is admitted and waits in line (`run_owned`).
+                    continue;
+                }
                 if same && py::eq(&self.get(&other, "developer_contract")?, &contract) {
                     let response = self.item(&other, "developer_response")?;
                     let text = py::dumps(&response, &Dumps::default())?;

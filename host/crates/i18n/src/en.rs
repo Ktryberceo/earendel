@@ -93,6 +93,8 @@ pub static EN: &[(&str, &str)] = &[
      "A job is already running in another chat: wait for it to finish, or stop it from that chat."),
     ("Una richiesta è già in corso. Arrestala o attendi il risultato.",
      "A request is already running. Stop it or wait for the result."),
+    ("In coda: posizione {} tra i lavori in attesa. Parto appena finisce il lavoro in corso in un'altra chat; puoi fermarmi anche adesso.",
+     "Queued: position {} among the waiting jobs. I start as soon as the job running in another chat ends; you can stop me now too."),
     ("Messaggio non valido.", "Invalid message."),
     ("Chat non disponibile.", "Chat not available."),
     ("Preparo il comando.", "Preparing the command."),
