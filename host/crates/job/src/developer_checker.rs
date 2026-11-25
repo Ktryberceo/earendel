@@ -1837,6 +1837,11 @@ pub fn reservation(acceptance: &Value) -> String {
 
 /// `headline(verification, concerns, acceptance)`: the first sentence of a delivery.
 pub fn headline(verification: &str, concerns: &Value, acceptance: &Value) -> JR<String> {
+    // No verdict (founder decision 2026-11-25): the first sentence says only that it is done; what ran
+    // follows as facts ([`facts_text`]) before the download line.
+    if get(acceptance, "state").as_str() == Some("facts") {
+        return Ok(tr("Fatto.").to_string());
+    }
     // The job changed no file: neither a success nor verified, and said plainly (founder's check of
     // 2076f7a7: a request to change or build something that changed nothing must not look done).
     if get(acceptance, "state").as_str() == Some("no_changes") {
@@ -1882,6 +1887,47 @@ pub fn headline(verification: &str, concerns: &Value, acceptance: &Value) -> JR<
         verification,
         text::rstrip_chars(&joined, ".")
     ))
+}
+
+/// A delivery's facts as the person reads them (founder decision 2026-11-25): what ran, its exit code
+/// and a short excerpt; no verdict word. Nothing ran: said plainly.
+pub fn facts_text(acceptance: &Value) -> String {
+    let facts = py::list(get(acceptance, "facts"));
+    let mut lines = Vec::new();
+    for fact in facts {
+        let what = py::str_or_empty(get(fact, "what"));
+        let ok = py::truthy(get(fact, "ok"));
+        let excerpt = py::str_or_empty(get(fact, "excerpt")).replace('`', "'");
+        let profile = what.split_whitespace().next().unwrap_or("");
+        let target = what.split_whitespace().nth(1).unwrap_or("");
+        let label = if get(fact, "by").as_str() == Some("host") {
+            match profile {
+                "existing_tests" => tr("i test che il progetto aveva già").to_string(),
+                p if p.ends_with("_build") => tr("compila").to_string(),
+                p if p.ends_with("_test") => tr("test del progetto").to_string(),
+                p if p.ends_with("_check") => tr("controllo della sintassi").to_string(),
+                "check_web" => trf!("pagina {}, aperta nel browser", target),
+                "check_static_file" => trf!("file {}", target),
+                _ => what.clone(),
+            }
+        } else {
+            format!("`{}`", what.replace('`', "'"))
+        };
+        let outcome = match get(fact, "exit_code").as_i64() {
+            Some(code) => trf!("uscita {}", code),
+            None if ok => tr("sì").to_string(),
+            None => tr("no").to_string(),
+        };
+        let mut line = format!("- {label}: {outcome}");
+        if !excerpt.is_empty() && (!ok || get(fact, "by").as_str() == Some("model")) {
+            line.push_str(&trf!(" — «{}»", text::head(&excerpt, 160)));
+        }
+        lines.push(line);
+    }
+    if lines.is_empty() {
+        return tr("Non l\u{2019}ho eseguito: durante il lavoro non è stato eseguito nessun comando, test o prova della pagina. Provalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.").to_string();
+    }
+    trf!("Ecco cosa è stato eseguito e cosa è uscito:\n\n{}\n\nProvalo e, se qualcosa non va, scrivimelo qui: continuo dallo stesso progetto.", lines.join("\n"))
 }
 
 /// `feedback(result)`: what the actor reads when the checker refuses a finish.

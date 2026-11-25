@@ -124,6 +124,9 @@ fn verification(receipt: &Value) -> Value {
         let detail = if checks > 0 { trf!("Le prove dell’host sono passate ({} su {}).", ran, checks) } else { tr("Le prove dell’host sono passate.").to_string() };
         return json!({"verified": true, "label": tr("Verificato"), "detail": detail});
     }
+    if get(acceptance, "state").as_str() == Some("facts") {
+        return json!({"verified": false, "label": tr("Consegnato"), "detail": tr("Nessun giudizio dell’host: cosa è stato eseguito è nella chat.")});
+    }
     let detail = if get(acceptance, "state").as_str() == Some("observed_pass") {
         tr("la revisione del codice ha segnalato dei problemi").to_string()
     } else {

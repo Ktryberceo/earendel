@@ -146,6 +146,7 @@ enum RoutineText {
         case "running": return "In corso"
         case "verified": return "Verificato"
         case "reserved": return "Consegnato con riserve"
+        case "delivered": return "Consegnato"
         case "answered": return "Risposto in chat"
         case "failed": return "Non riuscito"
         case "stopped": return "Arrestato"
@@ -159,7 +160,7 @@ enum RoutineText {
         switch code {
         case "running": return "clock.arrow.circlepath"
         case "verified": return "checkmark.seal"
-        case "reserved", "answered": return "checkmark.circle"
+        case "reserved", "answered", "delivered": return "checkmark.circle"
         case "stopped": return "stop.circle"
         case "unchanged": return "equal.circle"
         default: return "exclamationmark.triangle"

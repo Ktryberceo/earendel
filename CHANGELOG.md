@@ -5,6 +5,10 @@
 - Local development branch: verified-job web previews and HTML exports can include the pinned Three.js r128 classic build and its matching OrbitControls. The authored page stays editable at its original size.
 
 ### Local development jobs
+- No verdict (founder decision 2026-11-25): the host no longer writes an acceptance contract, runs a checker or a model review, or labels a delivery «verificato» or «con riserve». `finish` runs the build, syntax check, the project's tests and the page check, allows one edit for a real error, and delivers at once. The chat lists what ran (the host's checks and Arc's last run per file, with exit code and an output excerpt), or says that nothing was run. Notifications, Routines and Artefatti say «Consegnato».
+- An iteration on the same project changes the files it already had with apply_edit instead of rewriting them whole.
+- check_web returns the page text before the steps and after each step; a vision model that failed is not waited for again in the same job.
+- A program's own data file stays where the person runs it, and the sandbox note says how to try it from build/try.
 - End of every job (one rule for checks, acceptance, tests and review): the work goes back to the model only for a defect the host observed and the model can fix, once, never with a detail already given, within the time it took to reach its first finish, and answered with an edit, not a rewrite. Anything else is delivered at once as «non verificato» with the reason, including a review that runs out of time. Every refusal is recorded in the job journal with its stage and reason.
 - Work whose checks all passed when the host ran them at finish is delivered verified without a model review. A mismatch only the model judge saw no longer sends work back.
 - The acceptance check runs the program actually delivered when its command names a guessed script (`<file>.py`, `script.js`), and never takes a data file the job delivered for the program's output.

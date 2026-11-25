@@ -1307,6 +1307,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-25 — A judge of expected results cost more than it caught: facts only, the person decides.**
+  On the night of 24–25 Nov (collaudo-app, builds 18–20) 2 of 10 deliveries came out «verificato» while 7 were
+  right and 3 partly right. The checks were wrong on their own as often as the programs: «Ricomincia» looked for
+  before the victory that shows it (memory game, `progetto-5fc01322c015` seq 41), «topo», `test_string`, values the
+  contract computed itself dropped or wrong, and review minutes that ended out of budget. The founder removed the
+  verdict (ROADMAP «Founder decisions», 2026-11-25). What stays useful is observed and unambiguous: it compiles,
+  the project's tests pass, the page runs without a JS error, and what the model ran with its exit code and output.
+  Lesson: a host check earns a gate only when its failure is a fact (an error message), never a reading of what the
+  output should be.
+- **2026-11-25 — The sandbox's refusal moved a program's data into build/.** (collaudo-app, build 20, to-do list.)
+  The model first wrote tasks.json next to main.py; the job sandbox refused the write (`PermissionError …
+  tasks.json.tmp`, journal seq 42), so it changed the program's default to build/tasks.json, which in a person's
+  fresh folder crashed with FileNotFoundError. The refusal note now says a program's own data stays where the
+  person runs it and how to try it from build/try (cbaecad6).
+
 - **2026-11-03 — Under swap only the rules route fast; one question per message was too narrow.**
   final28d (b7684292 in, swap 21.5 → 25.4 GB): «Nel documento allegato cronaca-….txt: …? …? …?
   Rispondi in tre righe.» (247 characters, 120 KB .txt) took 14.3 s with `route_source: model`

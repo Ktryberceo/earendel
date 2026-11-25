@@ -58,6 +58,7 @@ enum ArcActivityCheck {
 
         expect(arcJobNotice("verified", italian: true)?.title == "Progetto verificato", "verified")
         expect(arcJobNotice("reserved", italian: true)?.title == "Consegnato con riserve", "reserved")
+        expect(arcJobNotice("delivered", italian: true)?.title == "Progetto consegnato", "delivered")
         expect(arcJobNotice("failed", italian: true)?.title == "Lavoro non riuscito", "failed")
         expect(arcJobNotice("answered", italian: false)?.title == "Arc answered", "answered")
         expect(arcJobNotice("cancelled", italian: true) == nil, "a stop the person made is not announced")

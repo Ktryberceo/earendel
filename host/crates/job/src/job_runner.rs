@@ -204,9 +204,9 @@ impl JobClass {
         if engine != "tools" || py::get(contract, "needs_migration") == &json!(true) || py::get(contract, "source_readonly") == &json!(true) {
             return JobClass { kind: Kind::default(), attrs: ClassAttrs::default(), name: "DeveloperJob" };
         }
-        // with_review_v2(ToolLoopJob, model=review_model()); brief_first = acceptance_first = True
-        // contract_first: the acceptance contract and independent checker (0.3.1).
-        let mut attrs = ClassAttrs { brief_first: true, acceptance_first: true, contract_first: true, ..ClassAttrs::default() };
+        // with_review_v2(ToolLoopJob, model=review_model()); brief_first = True. No acceptance
+        // examples, contract or checker since the founder decision of 2026-11-25: facts, no verdict.
+        let mut attrs = ClassAttrs { brief_first: true, acceptance_first: false, contract_first: false, ..ClassAttrs::default() };
         attrs.review_v2_model = review_model.map(s).unwrap_or(Value::Null);
         attrs.review_v2_thinking = json!(true);
         attrs.brief_first &= brief;
@@ -1345,7 +1345,7 @@ mod tests {
         let contract = json!({"runtime": "python"});
         let class = JobClass::select(&contract, "tool", Some(HEAVY_MODEL), true, true, true);
         assert_eq!(class.name, "ToolLoopJobReviewV2");
-        assert!(class.attrs.brief_first && class.attrs.acceptance_first && class.attrs.shell);
+        assert!(class.attrs.brief_first && !class.attrs.acceptance_first && !class.attrs.contract_first && class.attrs.shell);
         assert_eq!(class.review_v2_model().as_deref(), Some(HEAVY_MODEL));
         let off = JobClass::select(&contract, "tool", None, false, false, false);
         assert!(!off.attrs.brief_first && !off.attrs.acceptance_first && !off.attrs.shell);

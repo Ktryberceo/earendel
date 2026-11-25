@@ -3,6 +3,14 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-25 — Niente verdetto: solo i fatti di cosa è stato eseguito (Claude)
+- Decisione di Giuseppe: l'host non giudica più se il lavoro è giusto. Spenti contratto iniziale, esempi di accettazione, checker, revisione ed etichette «verificato / con riserve».
+- `finish` esegue solo build, sintassi, test del progetto e pagina; al massimo una correzione per un errore vero; poi consegna subito. La chat elenca cosa è stato eseguito (comando, codice d'uscita, estratto) o dice «Non l'ho eseguito».
+- Un'iterazione sullo stesso progetto modifica i file esistenti con apply_edit invece di riscriverli.
+- Prima, sullo stesso ramo: dati del programma fuori da build/, check_web passo per passo, visione non riattesa (cbaecad6, 6ea2a94e).
+- Test Rust di job, host, core e i18n verdi; controlli Swift verdi. Build 21 in attesa di spazio su disco.
+- Prossimo: build 21, collaudo dei 13 su build 21, poi cancellare il codice morto e cargo sicuro.
+
 ## 2026-11-24 (sera) — lavori-veloci: regola di fine lavoro e collaudo nell'app (Claude)
 - Il browser dell'host non eseguiva frame di animazione: ogni pagina 3D passava. Ora i frame girano anche a schermo bloccato; tasti tenuti, trascinamento e verso dei valori sono confrontati.
 - Regola di fine lavoro: si rifà solo per un difetto osservato, una volta, con una modifica; altrimenti «non verificato» con il motivo. Trottola: 10,5 min di lavoro diventati 57 per un «topo» inventato dal contratto.

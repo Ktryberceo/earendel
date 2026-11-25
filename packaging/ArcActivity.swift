@@ -92,6 +92,10 @@ func arcJobNotice(_ result: String, italian: Bool) -> (title: String, body: Stri
         return italian
             ? (L("Consegnato con riserve"), L("Arc ha consegnato, ma qualcosa non è stato confermato. Apri la chat per i dettagli."))
             : (L("Delivered with reservations"), "Arc delivered, but something was not confirmed. Open the chat for details.")
+    case "delivered":
+        return italian
+            ? (L("Progetto consegnato"), L("Arc ha finito. Apri la chat per vedere cosa ha eseguito e provarlo."))
+            : ("Project delivered", "Arc finished. Open the chat to see what it ran and try it.")
     case "failed":
         return italian
             ? (L("Lavoro non riuscito"), L("Arc si è fermato senza consegnare. Apri la chat per vedere perché."))
@@ -130,7 +134,7 @@ enum ArcNotice: String, CaseIterable {
     /// a job that only answered is a reply; nil when nothing is told (cancelled, unknown).
     static func of(result: String) -> ArcNotice? {
         switch result {
-        case "verified", "reserved": return .background
+        case "verified", "reserved", "delivered": return .background
         case "answered": return .replyReady
         case "failed": return .failed
         default: return nil

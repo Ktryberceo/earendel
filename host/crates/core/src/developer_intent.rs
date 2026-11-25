@@ -1115,6 +1115,24 @@ mod tests {
         assert!(c["request"].as_str().unwrap().contains(first));
     }
 
+    /// Founder decision 2026-11-25: the person judges the work and iterates in the chat, so a
+    /// complaint after a delivery («non funziona, cambia X») continues that project, never a new one.
+    #[test]
+    fn a_complaint_after_a_delivery_continues_the_same_project() {
+        let first = "Crea una pagina HTML con un gioco di memoria a carte";
+        let mut routes = Routes::new();
+        let next = "non funziona, cambia il colore delle carte girate";
+        routes.remember(first, develop(Value::Null, false));
+        routes.remember(next, develop(Value::Null, false));
+        let body = json!({"messages": [{"role": "user", "content": first},
+                                       {"role": "assistant", "content": "Fatto. Ecco cosa è stato eseguito e cosa è uscito."},
+                                       {"role": "user", "content": next}]});
+        let c = developer_request(&body, true, &routes).unwrap();
+        assert_eq!(c["continues"], json!(true), "{c}");
+        let request = c["request"].as_str().unwrap();
+        assert!(request.contains(first) && request.contains(next), "{c}");
+    }
+
     #[test]
     fn a_project_name_copied_from_local_projects_selects_that_project() {
         // S4 row 23 (2026-10-29): "Copia nome per la chat" gives the bare id; the request that

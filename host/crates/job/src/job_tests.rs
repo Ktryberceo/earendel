@@ -480,206 +480,7 @@ fn write_check_finish_reaches_review_and_export() {
     assert_eq!(tool_results(&seen[1])[0]["changed"], json!(true));
 }
 
-#[test]
-fn compact_cli_review_preserves_observed_results_and_reservations() {
-    struct EvidenceReviewer(Script);
-    impl Callable for EvidenceReviewer {
-        fn identity(&self) -> u64 {
-            self.0.identity()
-        }
-        fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
-            assert_eq!(args[5], "cli_review");
-            assert_eq!(args[4], false);
-            let prompt = args[0][1]["content"].as_str().unwrap();
-            let evidence = prompt
-                .split_once("<cli_observations>")
-                .unwrap()
-                .1
-                .split_once("</cli_observations>")
-                .unwrap()
-                .0;
-            let cases: Value = serde_json::from_str(evidence).unwrap();
-            assert_eq!(cases["primary"].as_array().unwrap().len(), 1);
-            assert_eq!(cases["primary"][0]["given"]["stdin"], "brick");
-            assert_eq!(cases["primary"][0]["observed"], "BRICK");
-            assert_eq!(cases["supplemental"][0]["origin"], "perturbation");
-            assert_eq!(cases["command"], json!(["python3", "main.py"]));
-            self.0.call(args, kwargs, scope)
-        }
-        fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
-            self.0.call_sync(args, kwargs)
-        }
-    }
 
-    let source = "import sys\nprint(sys.stdin.read().strip().upper())\n";
-    let c = json!({"request":"Build a Python CLI that uppercases a word from stdin.","runtime":"python","role":"development","needs_launch":false,"limit_s":3600});
-    for (checker, budget_error, expected) in [
-        ("observed_pass", false, true),
-        ("reserved", false, false),
-        ("observed_pass", true, false),
-    ] {
-        let ws = MemWs {
-            zip_exports: true,
-            ..MemWs::with(&[("main.py", source)])
-        };
-        let cancel = Flag::default();
-        let answer = if budget_error {
-            json!({"raise":"review_token_budget_exhausted"})
-        } else {
-            json!({"status":"met","summary":"Prints an uppercase word.","source_quote":"sys.stdin.read().strip().upper()",
-                "observed_quote":"BRICK","requirement_quote":"","consequence":""})
-        };
-        let reviewer = EvidenceReviewer(Script::new(vec![answer]));
-        let mut h = host(&ws, &cancel, None, None, None);
-        h.review_v2_generate = Some(&reviewer);
-        let job = Job::new(
-            Kind {
-                tool_loop: true,
-                review_v2: true,
-            },
-            ClassAttrs::default(),
-            cfg(),
-            c.clone(),
-            s("fixture"),
-            Value::Null,
-        );
-        block(job.init(&h, Value::Null)).unwrap();
-        job.init_tool_loop(8);
-        let state = job.source_state(&h).unwrap();
-        job.st().tl.start_state = Some("before-writing".into());
-        job.st().tl.acceptance_contract = json!({"kind":"cli","command":["python3","main.py"],"checks":[
-            {"given":{"stdin":"brick"},"sees":"An uppercase word","shows":[]}]});
-        job.st().tl.checker_verdict = json!({"state":checker,"reason":if checker=="reserved" {json!("not_judged")} else {Value::Null},
-            "source_state":state,"checks":1,"ran":2,"observed":[
-                {"origin":"check","index":0,"ran":true,"timed_out":false,"exit_code":0,"observed":"BRICK"},
-                {"origin":"perturbation","index":0,"how":"case","ran":true,"timed_out":false,"exit_code":0,"observed":"BRICK"}]});
-        let hash = py::sha256_hex(job.st().tl.acceptance_contract.to_string().as_bytes());
-        job.st().tl.checker_verdict["cli_contract_sha256"] = json!(hash);
-        let (tool, result) = block(job.finish(&h, &s("Converted the word."), 1)).unwrap();
-        let delivered = result.expect("the program with real execution evidence remains downloadable");
-        assert_eq!(delivered["ok"], true, "{delivered}");
-        assert_eq!(delivered["delivered_files"], json!(["main.py"]));
-        let bytes = py::bytes_of(&delivered["payload"]).unwrap();
-        assert_eq!(delivered["sha256"], py::sha256_hex(&bytes));
-        assert_eq!(tool.unwrap()["verified"], expected);
-        assert_eq!(delivered["model_review"]["finish"], expected);
-        assert_eq!(delivered["review_concerns"].is_string(), !expected);
-        assert_eq!(*ws.exports.lock().unwrap(), 1);
-        let seen = reviewer.0.seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert!(seen[0]["properties"].get("observed_quote").is_some());
-        if budget_error {
-            assert_eq!(delivered["model_review"]["state"], "model_review_incomplete");
-        }
-        if expected {
-            let original = job.st().tl.checker_verdict.clone();
-            let wrong_command = job.st().tl.acceptance_contract.clone();
-            for mode in ["stale", "absent_primary", "other_contract", "extra_source", "failed", "waived"] {
-                job.st().tl.checker_verdict = original.clone();
-                job.st().tl.acceptance_contract = wrong_command.clone();
-                ws.files.lock().unwrap().remove("second.py");
-                match mode {
-                    "stale" => job.st().tl.checker_verdict["source_state"] = json!("stale"),
-                    "absent_primary" => job.st().tl.checker_verdict["observed"][0]["origin"] = json!("perturbation"),
-                    "other_contract" => job.st().tl.acceptance_contract["checks"][0]["sees"] = json!("Something different"),
-                    "extra_source" => {
-                        ws.files.lock().unwrap().insert("second.py".into(), "print('x')".into());
-                    }
-                    "failed" => job.st().tl.checker_verdict["observed"][0]["exit_code"] = json!(1),
-                    "waived" => job.st().tl.checker_verdict["host_acceptance"] = json!({"ok":true,"waived":true}),
-                    _ => unreachable!(),
-                }
-                job.st().review_report = delivered["model_review"].clone();
-                assert!(job.current_review_v2(&h).unwrap().is_null(), "{mode}");
-                let fallback = Script::new(vec![json!({"raise":"review_token_budget_exhausted"})]);
-                let mut normal = host(&ws, &cancel, None, None, None);
-                normal.review_v2_generate = Some(&fallback);
-                assert_eq!(
-                    block(job.review_v2(&normal, json!(2))).unwrap_err().message(),
-                    "review_token_budget_exhausted",
-                    "{mode}"
-                );
-                assert!(
-                    fallback.seen.lock().unwrap()[0]["properties"].get("requirements").is_some(),
-                    "{mode}"
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn observed_single_page_uses_one_grounded_final_review() {
-    struct Reviewer(Script);
-    impl Callable for Reviewer {
-        fn identity(&self) -> u64 { self.0.identity() }
-        fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
-            assert_eq!(args[5], "web_review");
-            assert_eq!(args[4], false);
-            let prompt = args[0][1]["content"].as_str().unwrap();
-            for evidence in ["Build a single HTML page", "<button>Open</button>", "Result appears", "Result ready", "browser_observations"] {
-                assert!(prompt.contains(evidence), "missing {evidence}");
-            }
-            self.0.call(args, kwargs, scope)
-        }
-        fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> { self.0.call_sync(args, kwargs) }
-    }
-    let page = "<button>Open</button><p>Result ready</p>";
-    let request = "Build a single HTML page that opens the result. A second click must clear it.";
-    for (status, quote, requirement, probe_text, resolution) in [
-        ("met", "Result ready", "", "", "met"),
-        ("met", "never observed", "", "", "insufficient"),
-        ("insufficient", "Result ready", "", "", "insufficient"),
-        ("material_problem", "Result ready", "display an icon", "Result ready", "insufficient"),
-        ("material_problem", "Result ready", "A second click must clear it", "Cleared", "insufficient"),
-        ("material_problem", "Result ready", "A second click must clear it", "Result ready", "material_problem"),
-    ] {
-        let ws = MemWs::with(&[("result.html", page)]);
-        *ws.web.lock().unwrap() = Some(json!({"ok":true,"text":probe_text,"console":[],"steps":[]}));
-        let cancel = Flag::default();
-        let probe = if status == "material_problem" {
-            json!([{"action":"click","target":"Open","text":"","seconds":0,"watch":"","change":"none"},
-                   {"action":"click","target":"Open","text":"","seconds":0,"watch":"","change":"none"}])
-        } else { json!([]) };
-        let reviewer = Reviewer(Script::new(vec![json!({"status":status,"summary":"Checked the requested page and result.",
-            "source_quote":"<button>Open</button>","observed_quote":quote,"requirement_quote":requirement,
-            "reproduction":probe,"wrong_output":if status == "material_problem" { "Result ready" } else { "" },
-            "consequence":if status == "material_problem" { "The previous result is still visible." } else { "" }})]));
-        let mut h = host(&ws,&cancel,None,None,None);
-        h.review_v2_generate = Some(&reviewer);
-        let mut c = contract("python");
-        c["request"] = json!(request);
-        let job = Job::new(Kind { tool_loop:true, review_v2:true }, ClassAttrs::default(), cfg(), c, s("fixture"), Value::Null);
-        block(job.init(&h, Value::Null)).unwrap();
-        job.init_tool_loop(8);
-        let state = job.source_state(&h).unwrap();
-        job.st().tl.acceptance_contract = json!({"kind":"web","checks":[{"given":{"steps":[{"action":"click","target":"Open"}]},"sees":"Result appears"}]});
-        job.st().tl.checker_verdict = json!({"state":"observed_pass","source_state":state,"checks":1,"ran":1,
-            "observed":[{"origin":"check","index":0,"ran":true,"timed_out":false,"observed":"Result ready"}]});
-        let pass = resolution == "met";
-        assert_eq!(block(job.review_v2(&h,json!(1))).unwrap(), pass);
-        assert_eq!(job.current_review_v2(&h).unwrap()["web_review_outcome"], resolution);
-        assert_eq!(block(job.review_v2(&h,json!(2))).unwrap(), pass);
-        assert_eq!(reviewer.0.seen.lock().unwrap().len(), 1);
-        let probes = ws.log.lock().unwrap().iter().filter(|line| line.as_str() == "web:result.html").count();
-        let expected_probes = usize::from(status == "material_problem" && request.contains(requirement));
-        assert_eq!(probes, expected_probes);
-        if resolution == "insufficient" {
-            job.st().tl.start_state = Some("before_the_page".into());
-            let (tool, delivered) = block(job.finish(&h, &s("Built the requested page."), 3)).unwrap();
-            let delivered = delivered.expect("deliver the independently checked page with an explicit reservation");
-            assert_eq!(tool.unwrap()["verified"], false);
-            assert!(delivered["review_concerns"].as_str().is_some_and(|s| !s.is_empty()));
-            assert_eq!(delivered["model_review"]["finish"], false);
-            assert_eq!(reviewer.0.seen.lock().unwrap().len(), 1);
-        }
-        if pass {
-            assert_eq!(job.current_review_v2(&h).unwrap()["finish"], true);
-            job.st().tl.checker_verdict["observed"][0]["timed_out"] = json!(true);
-            assert!(job.current_review_v2(&h).unwrap().is_null());
-        }
-    }
-}
 
 #[test]
 fn observed_single_page_reuses_only_the_same_positive_browser_contract() {
@@ -708,34 +509,6 @@ fn observed_single_page_reuses_only_the_same_positive_browser_contract() {
     assert_eq!(calls(), 3);
 }
 
-#[test]
-fn final_review_exhaustion_delivers_the_source_without_retrying_finish_or_marking_it_verified() {
-    for reason in ["review_time_budget_exhausted", "review_token_budget_exhausted"] {
-        let ws = MemWs::with(&[]);
-        let cancel = Flag::default();
-        let source = "fn main() {}\n#[cfg(test)] mod tests { #[test] fn example() {} }";
-        let actor = Script::new(vec![
-            turn(vec![call("write_file", json!({"path": "main.rs", "content": source}))]),
-            turn(vec![call("finish", json!({"summary": "Completed counter."}))]),
-        ]);
-        let reviewer = Script::new(vec![json!({"raise": reason})]);
-        let mut h = host(&ws, &cancel, Some(&actor), None, None);
-        h.review_v2_generate = Some(&reviewer);
-        let job = Job::new(Kind { tool_loop: true, review_v2: true }, ClassAttrs::default(), cfg(), contract("rust"), s("fixture"), Value::Null);
-        block(job.init(&h, Value::Null)).unwrap();
-        job.init_tool_loop(8);
-        let result = block(job.run_tool_loop(&h)).unwrap();
-        // The end-of-job rule (2026-11-24): delivered at once, never verified, with the reason.
-        assert_eq!(result["ok"], true, "{result}");
-        assert!(!crate::developer_checker::labelled_verified(&result), "{result}");
-        assert!(result["review_concerns"].as_str().is_some_and(|c| c.contains("revisione")), "{result}");
-        assert!(result["history"].as_array().unwrap().iter().any(|r| r["phase"] == "review_unavailable" && r["reason"] == reason), "{result}");
-        assert_eq!(result["finish_attempts"], 1);
-        assert!(result["model_review"].is_null());
-        assert_eq!(reviewer.seen.lock().unwrap().len(), 1);
-        assert_eq!(ws.files.lock().unwrap()["main.rs"], source);
-    }
-}
 
 /// Live job 2026-11-03 (47 min): six actor turns reasoned past the thinking budget, ≈ 140 s each, and the
 /// history showed none of that time. The lost turn now carries how long it ran.
@@ -3329,28 +3102,6 @@ impl Callable for Exhausted {
     }
 }
 
-/// Live, both runs of the spinning top: the review ran out of its budget and the job ended
-/// «sorgenti incompleti», failed. A review that did not finish is not a defect of the work: it is
-/// delivered, «non verificato», with the reason.
-#[test]
-fn a_review_that_ran_out_of_budget_delivers_the_work_unverified() {
-    let ws = MemWs::with(&[("index.html", "<button>Open</button><p>Result ready</p>")]);
-    *ws.web.lock().unwrap() = Some(json!({"ok": true, "text": "Result ready", "console": [], "steps": [], "frames": 60}));
-    let cancel = Flag::default();
-    let mut h = host(&ws, &cancel, None, None, None);
-    let reviewer = Exhausted;
-    h.review_v2_generate = Some(&reviewer);
-    let mut c = contract("python");
-    c["request"] = json!("Build a single HTML page that opens the result.");
-    let job = Job::new(Kind { tool_loop: true, review_v2: true }, ClassAttrs::default(), cfg(), c, s("fixture"), Value::Null);
-    block(job.init(&h, Value::Null)).unwrap();
-    job.init_tool_loop(8);
-    job.st().tl.start_state = Some("before_the_page".into());
-    assert_eq!(finish_stage(&job, &h, 1), json!("delivered"));
-    assert!(!crate::developer_checker::labelled_verified(&json!({"ok": true, "acceptance": job.acceptance_verdict(&h).unwrap(),
-        "review_concerns": job.st().tl.review_concerns.clone()})));
-    assert!(py::str_or_empty(&job.st().tl.review_concerns).contains("revisione"), "{}", job.st().tl.review_concerns);
-}
 
 /// tempi-lavori: 22 jobs, 82 min rewriting a whole valid file to change a few lines (the live
 /// spinning top: 4,521 tokens in 863 s after a refusal). While a rework is open, rewriting an existing
@@ -3381,35 +3132,84 @@ fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
     assert_eq!(call("write_file", json!({"path": "app.js", "content": long}), 5)["ok"], json!(true), "the second try goes through");
 }
 
-/// collaudo-app, build 6: a Celsius page whose browser check passed 2/2 went out «con riserve»
-/// because the review quoted nothing, and a Node CLI whose checks passed 2/2 failed when the review ran
-/// out of budget. Work the host has observed passing every planned check, on exactly this source, is
-/// delivered verified without a model review.
+
+/// Founder decision 2026-11-25: no verdict. finish runs the host's checks (here the syntax check)
+/// and delivers at once, with what ran as facts: the host's checks and the model's own last run, its
+/// exit code and output. No contract, checker or review runs, and nothing is called verified.
 #[test]
-fn work_that_passed_every_observed_check_needs_no_model_review() {
-    let ws = MemWs::with(&[("index.html", "<input aria-label=Celsius><p>0 °F</p>")]);
-    *ws.web.lock().unwrap() = Some(json!({"ok": true, "reason": null, "text": "212.00 °F", "text_before": "32.00 °F", "frames": 60,
-        "console": [], "steps": [{"step": 1, "action": "type", "ok": true, "page_text": "212.00 °F"}]}));
+fn finish_delivers_at_once_with_the_facts_of_what_ran() {
+    let ws = MemWs::with(&[("main.py", "import sys\nprint('Ciao', sys.argv[1])\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "Ciao 3\n", "stderr": ""}));
     let cancel = Flag::default();
-    let reviewer = Script::new(vec![]);
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": ""}]) };
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
     let mut h = host(&ws, &cancel, None, None, None);
-    h.review_v2_generate = Some(&reviewer);
-    let request = "Crea una singola pagina HTML che converte Celsius in Fahrenheit.";
-    let mut c = contract_for(request);
-    c["request"] = json!(request);
-    let job = Job::new(Kind { tool_loop: true, review_v2: true }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, cfg(), c, s("fixture"), Value::Null);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passed);
+    let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(8);
     job.st().tl.start_state = Some("before".into());
-    let typed = |n: &str, out: &str| json!({"given": {"args": [], "stdin": "", "files": [], "keys": "",
-        "steps": [{"action": "type", "target": "Celsius", "text": n}]}, "sees": out, "shows": ["212.00"]});
-    job.st().tl.acceptance_contract = json!({"kind": "web", "command": [], "output": "", "checks": [typed("100", "212 °F"), typed("100", "212 °F")]});
-    job.st().tl.contract_asked = true;
-    let (tool, delivered) = block(job.finish(&h, &s("Fatto."), 1)).unwrap();
-    let delivered = delivered.unwrap_or_else(|| panic!("delivered: {tool:?}"));
-    assert!(crate::developer_checker::labelled_verified(&delivered), "{delivered}");
-    assert!(reviewer.seen.lock().unwrap().is_empty(), "no model review");
-    assert!(job.history().iter().any(|r| r["phase"] == "review_skipped"), "{:?}", job.history());
+    let arguments = job.tool_arguments("run_command", &json!({"command": "python3 main.py 3"})).unwrap();
+    block(job.call_tool(&h, "run_command", &arguments, 1)).unwrap();
+    let (tool, done) = block(job.finish(&h, &s("Saluta."), 2)).unwrap();
+    let done = done.unwrap_or_else(|| panic!("finish did not deliver: {tool:?}"));
+    assert_eq!((done["ok"].clone(), tool.unwrap()["verified"].clone()), (json!(true), json!(false)));
+    let acceptance = &done["acceptance"];
+    assert_eq!(acceptance["state"], json!("facts"), "{acceptance}");
+    let facts = acceptance["facts"].as_array().unwrap();
+    assert!(facts.iter().any(|f| f["by"] == "host" && f["what"] == "python_check" && f["ok"] == true), "{acceptance}");
+    assert!(facts.iter().any(|f| f["by"] == "model" && f["what"] == "python3 main.py 3" && f["exit_code"] == 0 && f["excerpt"] == "Ciao 3"), "{acceptance}");
+    assert!(!job.history().iter().any(|r| ["checker", "review_skipped", "review_unavailable", "acceptance_spec"].contains(&r["phase"].as_str().unwrap_or(""))), "{:?}", job.history());
+    assert_eq!(crate::developer_checker::headline("", &Value::Null, acceptance).unwrap(), "Fatto.");
+    let text = crate::developer_checker::facts_text(acceptance);
+    assert!(text.contains("`python3 main.py 3`: uscita 0 — «Ciao 3»") && text.contains("controllo della sintassi: uscita 0"), "{text}");
+    assert!(!text.contains("verificat") && !text.contains("riserve"), "{text}");
+    assert!(!crate::developer_checker::labelled_verified(&done));
+    // Nothing ran: said plainly.
+    let none = crate::developer_checker::facts_text(&json!({"state": "facts", "facts": []}));
+    assert!(none.starts_with("Non l\u{2019}ho eseguito"), "{none}");
+}
+
+/// A later run of the same program replaces the earlier one among the facts; other files keep theirs.
+#[test]
+fn the_facts_keep_the_last_run_of_each_program() {
+    assert_eq!(crate::tool_loop::ran_key("cd build/try && python3 ../../main.py aggiungi \"latte\""), "../../main.py");
+    assert_eq!(crate::tool_loop::ran_key("ls -la"), "ls -la");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.note_ran("main.py", "python3 main.py a", &json!({"ok": false, "exit_code": 1, "stderr": "Traceback"}));
+    job.note_ran("other.py", "python3 other.py", &json!({"ok": true, "exit_code": 0, "stdout": "x"}));
+    job.note_ran("main.py", "python3 main.py b", &json!({"ok": true, "exit_code": 0, "stdout": "ok"}));
+    let whats: Vec<Value> = job.facts().iter().map(|f| f["what"].clone()).collect();
+    assert_eq!(whats, vec![json!("python3 other.py"), json!("python3 main.py b")]);
+}
+
+/// The person iterates in the chat («non funziona, cambia X»): a file the project already had when the
+/// job started is changed with apply_edit, not rewritten whole; a second try goes through.
+#[test]
+fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
+    let long: String = (1..=60).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[("app.js", long.as_str())]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_files.insert("app.js".into());
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    let refused = call("write_file", json!({"path": "app.js", "content": long.replace("= 7;", "= 70;")}), 1);
+    assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
+    assert!(refused["detail"].as_str().unwrap().contains("the person asked for a change"), "{refused}");
+    assert_eq!(call("write_file", json!({"path": "new.js", "content": long.clone()}), 2)["ok"], json!(true), "a new file is written");
+    let second = call("write_file", json!({"path": "app.js", "content": long.replace("= 8;", "= 80;")}), 3);
+    assert_eq!(second["ok"], json!(true), "the second try goes through: {second}");
 }
 
 /// collaudo-app, build 20: after a passing check_web the model called it six more times typing other
@@ -3457,33 +3257,3 @@ fn a_vision_model_that_failed_once_is_not_waited_for_again() {
     assert_eq!(broken.calls.lock().unwrap().len(), 1, "the second call never waited for the vision model");
 }
 
-/// collaudo-app, build 20: after finish, 55 s went to a review that ran out of its budget, on a page the
-/// checker had already left «non verificato» (no_expected_values). A review cannot make such a delivery
-/// verified, and tonight it never finished: when the checker decided on this very source, it is skipped.
-#[test]
-fn no_review_when_the_checker_already_decided_the_label() {
-    let ws = MemWs::with(&[("index.html", "<input aria-label=Celsius><p>—</p>")]);
-    *ws.web.lock().unwrap() = Some(json!({"ok": true, "reason": null, "text": "212.00 °F", "text_before": "—", "frames": 60,
-        "console": [], "steps": [{"step": 1, "action": "type", "ok": true, "page_text": "212.00 °F"}]}));
-    let cancel = Flag::default();
-    let reviewer = Script::new(vec![]);
-    let judge = Fixed { value: json!({"checks": [{"index": 0, "matches": true, "quote": "212.00 °F"}]}) };
-    let mut h = host(&ws, &cancel, None, None, None);
-    h.review_v2_generate = Some(&reviewer);
-    h.contract_generate = Some(&judge);
-    let request = "Crea una singola pagina HTML che converte Celsius in Fahrenheit.";
-    let mut c = contract_for(request);
-    c["request"] = json!(request);
-    let job = Job::new(Kind { tool_loop: true, review_v2: true }, ClassAttrs { contract_first: true, ..ClassAttrs::default() }, cfg(), c, s("fixture"), Value::Null);
-    block(job.init(&h, Value::Null)).unwrap();
-    job.init_tool_loop(8);
-    job.st().tl.start_state = Some("before".into());
-    job.st().tl.contract_asked = true;
-    job.st().tl.acceptance_contract = json!({"kind": "web", "command": [], "output": "", "checks": [{"given": {"args": [], "stdin": "", "files": [], "keys": "",
-        "steps": [{"action": "type", "target": "Celsius", "text": "100"}]}, "sees": "la temperatura in Fahrenheit", "shows": []}]});
-    let (_, delivered) = block(job.finish(&h, &s("Fatto."), 1)).unwrap();
-    let delivered = delivered.expect("delivered");
-    assert!(!crate::developer_checker::labelled_verified(&delivered), "{delivered}");
-    assert!(reviewer.seen.lock().unwrap().is_empty(), "no review");
-    assert!(job.history().iter().any(|r| r["phase"] == "review_skipped"), "{:?}", job.history());
-}

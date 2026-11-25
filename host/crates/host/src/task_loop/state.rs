@@ -440,6 +440,7 @@ pub fn job_result(outcome: &str, delivery: &str) -> &'static str {
     match (outcome, delivery) {
         ("risposta", "verified") => "verified",
         ("risposta", "reserved") => "reserved",
+        ("risposta", "delivered") => "delivered",
         ("risposta", _) => "answered",
         ("annullata", _) => "cancelled",
         _ => "failed",

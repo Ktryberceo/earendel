@@ -923,7 +923,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
         "read_web_page" => format!("legge la pagina {}", code(&arg("url"), 80)),
         "connector_read" => crate::connector_tool::step_text(arguments),
         "connector_write" => crate::connector_tool::write_step_text(arguments),
-        "finish" => "chiede la verifica finale".to_string(),
+        "finish" => "consegna il lavoro".to_string(),
         other => other.to_string(),
     };
     let reason = get(result, "reason");

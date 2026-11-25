@@ -36,6 +36,8 @@
 "Progetto verificato" = "Project verified";
 "Arc ha finito e le prove indipendenti sono passate. Apri la chat per usarlo." = "Arc has finished and the independent checks passed. Open the chat to use it.";
 "Consegnato con riserve" = "Delivered with reservations";
+"Progetto consegnato" = "Project delivered";
+"Arc ha finito. Apri la chat per vedere cosa ha eseguito e provarlo." = "Arc finished. Open the chat to see what it ran and try it.";
 "Arc ha consegnato, ma qualcosa non è stato confermato. Apri la chat per i dettagli." = "Arc delivered, but something was not confirmed. Open the chat for the details.";
 "Delivered with reservations" = "Delivered with reservations";
 "Lavoro non riuscito" = "Job not completed";

@@ -27,6 +27,9 @@ fn brief_error(fail: earendel_job::developer_review_v2::PyFail) -> RtErr {
 pub(super) fn publication_outcomes(result: &Value) -> (&'static str, &'static str) {
     if earendel_job::developer_checker::labelled_verified(result) {
         ("verified", "verified")
+    } else if result["acceptance"]["state"] == "facts" {
+        // No verdict (founder decision 2026-11-25): delivered, the person decides.
+        ("delivered", "completed")
     } else {
         ("reserved", "completed")
     }
@@ -37,6 +40,8 @@ pub(super) fn replay_headline(receipt: &Value) -> String {
         tr("Analisi statica già verificata. Usa Scarica per salvare il rapporto.").to_string()
     } else if receipt["labelled_verified"] == true {
         tr("Progetto già verificato. Usa Scarica per salvarlo.").to_string()
+    } else if receipt["acceptance"]["state"] == "facts" {
+        tr("Progetto già consegnato. Usa Scarica per salvarlo.").to_string()
     } else {
         trf!("{}\n\nSe vuoi una copia, usa Scarica.", tr("Con riserve"))
     }
@@ -466,6 +471,9 @@ impl<'e> Rt<'e> {
             };
             super::with_summary_checked(&text, &self.get(&result_ref, "finish_summary")?, &acceptance)
         };
+        if !run_only && acceptance["state"] == "facts" {
+            text = super::with_target_notes(&text, &[earendel_job::developer_checker::facts_text(&acceptance)]);
+        }
         let request = py::str_of(&py::dget(&contract, "request")?);
         text = super::with_helpers(&text, &request, &rows);
         text.push_str(&self.migration_notice(turn)?);

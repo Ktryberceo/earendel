@@ -43,6 +43,30 @@ pub const REWORK_NOTE: &str = "Change only what failed, with apply_edit on the e
 /// During a rework, an existing file this long is changed with apply_edit, not rewritten.
 pub const EDIT_REQUIRED_LINES: usize = 40;
 
+/// Runs of the model's own kept for the delivery's facts.
+pub const RAN_KEPT: usize = 6;
+
+/// The key of a command among the model's runs: the first file it names (main.py, index.html), else
+/// the command itself, so a later run of the same program replaces the earlier one.
+pub fn ran_key(command: &str) -> String {
+    command.split_whitespace().map(|w| w.trim_matches(|c| c == '"' || c == '\'')).find(|w| {
+        let lower = w.to_lowercase();
+        [".py", ".js", ".mjs", ".html", ".htm", ".rs", ".sh", ".rb"].iter().any(|x| lower.ends_with(x)) && !w.starts_with('-')
+    }).map(str::to_string).unwrap_or_else(|| text::head(command.trim(), 120).to_string())
+}
+
+/// One fact: what ran, by whom, its exit code and a short excerpt of what came out.
+pub fn ran_entry(what: &str, row: &Value, by: &str) -> Value {
+    let pick = |k: &str| text::strip(&py::str_or_empty(get(row, k))).to_string();
+    let mut excerpt = [pick("stdout"), pick("stderr"), pick("detail"), pick("text"), pick("reason")].into_iter().find(|t| !t.is_empty()).unwrap_or_default();
+    if let Some(errors) = get(row, "errors").as_array().filter(|e| !e.is_empty()) {
+        excerpt = errors.iter().map(py::str_of).collect::<Vec<_>>().join("; ");
+    }
+    let excerpt: String = text::split_ws(&excerpt).join(" ");
+    json!({"what": text::head(what, 160), "by": by, "ok": py::truthy(get(row, "ok")), "exit_code": get(row, "exit_code").clone(),
+           "excerpt": text::head(&excerpt, 200)})
+}
+
 /// Reworks the end-of-job rule allows per job, and the shortest window for one (seconds).
 pub const REWORKS_PER_JOB: i64 = 1;
 pub const REWORK_MIN_WINDOW_S: f64 = 60.0;
@@ -110,9 +134,17 @@ pub struct ToolState {
     /// edits; the files whose whole rewrite was already refused once.
     pub rework_open: bool,
     pub edit_refused: BTreeSet<String>,
+    /// The project's files when this job started: on an iteration («non funziona, cambia X») they are
+    /// changed with apply_edit, not rewritten (founder decision 2026-11-25: the person iterates in the chat).
+    pub start_files: BTreeSet<String>,
     /// The vision model could not answer once in this job (in «one» it cannot load beside the worker):
     /// later view_image calls are refused at once instead of waiting again (collaudo-app, build 20: 50 s).
     pub vision_down: bool,
+    /// What the model ran itself (run_command, run_check, check_web), the last run per file or
+    /// command: the facts the delivery lists (founder decision 2026-11-25: no verdict, only facts).
+    pub ran: Vec<Value>,
+    /// The project's own earlier tests run at finish: (passed, output head).
+    pub existing_tests_outcome: Option<(bool, String)>,
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
@@ -1952,6 +1984,8 @@ impl Job {
                 }
                 self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
                 let row = self.run_one_check(h, &check, turn, "actor").await?;
+                let what = format!("{} {}", py::str_of(&check["profile"]), py::str_of(&check["path"])).trim().to_string();
+                self.note_ran(&what, &what, &row);
                 Ok((Some(self.check_feedback(h, &check, &row)?), None))
             }
             "run_command" => {
@@ -1971,7 +2005,9 @@ impl Job {
                     let shown = self.on_previous(h, turn, || self.run_command_with(h, &command, turn, &stdin, false), Ok).await?;
                     return Ok((Some(shown), None));
                 }
-                Ok((Some(self.run_command(h, &command, turn, &stdin).await?), None))
+                let shown = self.run_command(h, &command, turn, &stdin).await?;
+                self.note_ran(&ran_key(&command), &command, &shown);
+                Ok((Some(shown), None))
             }
             "try_input_variants" => {
                 let how = if py::has(arguments, "how") { py::str_of(&arg("how")) } else { "file".into() };
@@ -1980,7 +2016,10 @@ impl Job {
             "check_web" => {
                 let steps = if py::has(arguments, "steps") { arg("steps") } else { json!([]) };
                 let path = if py::has(arguments, "path") { arg("path") } else { s("") };
-                Ok((Some(self.check_web(h, &steps, &path).await?), None))
+                let shown = self.check_web(h, &steps, &path).await?;
+                let page = if py::truthy(&path) { py::str_of(&path) } else { py::str_or_empty(get(&shown, "path")) };
+                self.note_ran(&format!("check_web {page}"), &format!("check_web {page}").trim().to_string(), &shown);
+                Ok((Some(shown), None))
             }
             "observe_app" => {
                 let opt = |k: &str| if py::has(arguments, k) { arg(k) } else { s("") };
@@ -2927,7 +2966,7 @@ impl Job {
         {
             // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary
             // file, which write_file cannot hold: the job had base64-encoded a picture for 29 minutes.
-            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is. A program that keeps its own data file (a list, a saved state) keeps it where the person runs it, never under build/: to try it here, run it from a folder under build/, for example mkdir -p build/try && cd build/try && python3 ../../main.py; the host's checks run it in a fresh folder the same way."));
+            py::set(&mut feedback, "host_note", s("The sandbox refused that: commands read the project, write only in build/ and reach only the loopback ports in $EARENDEL_TEST_PORTS. Create or change project text files and folders with write_file or apply_edit. A binary file (an image, an archive) is copied inside build/ with cp, for example cp build/in/photo.png build/1234.png; say in your answer where it is. A program that keeps its own data file (a list, a saved state) keeps it where the person runs it, never under build/: to try it here, run it from a folder under build/, for example mkdir -p build/try && cd build/try && python3 ../../main.py."));
         }
         for key in ["reason", "commands"] {
             if py::truthy(get(&result, key)) {
@@ -3266,6 +3305,8 @@ impl Job {
             Some((ok, _, output)) => (ok && still.len() == self.st().tl.existing_tests.as_ref().map_or(0, |e| e.0.len()), output),
             None => (false, "the existing tests could not be run".to_string()),
         };
+        let head = text::head(&output, 300).to_string();
+        self.tl(|t| t.existing_tests_outcome = Some((passed, head)));
         if passed {
             return Ok(None);
         }
@@ -3469,161 +3510,44 @@ impl Job {
             // Never verified, and said first: if the request asked for a change, it was not made.
             self.tl(|t| t.checker_verdict = json!({"state": "no_changes", "reason": "no_changes", "detail": "", "checks": 0, "ran": 0, "source_state": now_state}));
         }
-        if self.a().acceptance_first && !unchanged {
-            let accepting = monotonic();
-            let failures = self.acceptance(h, turn).await;
-            self.spent("acceptance", accepting);
-            let failures = failures?;
-            let detail = text::head(&Value::Array(failures.clone()).to_string(), 400).to_string();
-            if !failures.is_empty() && !self.rework_allowed(turn, "acceptance", &detail, true) {
-                self.tl(|t| t.declined_failure = Some(format!("acceptance: {detail}")));
-            } else if !failures.is_empty() {
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("verified", json!(false)),
-                    ("stage", s("acceptance")),
-                    ("failures", Value::Array(failures)),
-                    ("note", s(dt::ACCEPTANCE_NOTE)),
-                ])), None));
-            }
-        }
-        if self.a().contract_first && !unchanged {
-            let checking = monotonic();
-            let refusal = self.run_checker(h, turn).await;
-            self.spent("checker", checking);
-            if let Some(refusal) = refusal? {
-                return Ok((Some(refusal), None));
-            }
-        }
-        // Work the host observed passing every planned check, on exactly this source, needs no model
-        // review (collaudo-app, build 6: two programs whose checks passed 2/2 went out unverified, one
-        // because the review quoted nothing, one because it ran out of budget).
-        let verdict = self.st().tl.checker_verdict.clone();
-        let declined = self.st().tl.declined_failure.is_some();
-        // And when the checker left this very source «non verificato», a review cannot make it verified; it
-        // could only add a sentence, and tonight it never finished in its budget (collaudo-app, build 20:
-        // 55 s after finish for nothing). Either way the checker's verdict decides the label.
-        if self.a().contract_first && !unchanged && verdict.is_object() && verdict["source_state"] == json!(self.source_state(h)?) {
-            let reason = if verdict["state"] == "observed_pass" && !declined { "observed_pass" } else { "label_decided_by_checker" };
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("review_skipped")), ("reason", s(reason)),
-                                        ("checks", verdict["checks"].clone()), ("ran", verdict["ran"].clone())]));
+        // Founder decision 2026-11-25: the host no longer judges whether the work is right (no contract
+        // written up front, no expected values, no model judge, no review, no verdict label). The person
+        // decides in the chat. What the host observed (compile, the project's tests, the page) and what
+        // the model itself ran are delivered as facts, at once.
+        if !unchanged {
+            let facts = self.facts();
             let state = self.source_state(h)?;
-            self.tl(|t| t.review_unavailable = Some(state));
-            return self.deliver(h, turn).await;
-        }
-        let mut reconsideration = Value::Null;
-        if self.review_no_progress(h)? {
-            reconsideration = self.reconsideration(summary);
-            self.history_push(dict(vec![
-                ("step", json!(turn)),
-                ("phase", s("review_progress")),
-                ("scope", s("model_static_review")),
-                ("ok", json!(false)),
-                ("reason", s("review_no_progress")),
-                ("reconsideration_requested", json!(!reconsideration.is_null())),
-            ]));
-            if reconsideration.is_null() {
-                let concern = py::idx(&self.st().review_report, "summary")?.clone();
-                return Ok((Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("verified", json!(false)),
-                    ("stage", s("static_review")),
-                    ("reason", s("review_no_progress")),
-                    ("concern", concern),
-                    ("next", s("The source is unchanged since this concern was confirmed. Change the source to resolve it; finishing again on the same source cannot pass.")),
-                ])), None));
-            }
-        }
-        let reviewing = monotonic();
-        let reviewed = self.review(h, json!(turn), summary.clone(), reconsideration).await;
-        if reviewed.as_ref().is_ok() || reviewed.as_ref().is_err_and(|e| e.is("ValueError")) {
-            self.spent("review", reviewing);
-        }
-        let passed = match reviewed {
-            Ok(passed) => passed,
-            Err(error) if matches!(error.message(), "review_time_budget_exhausted" | "review_token_budget_exhausted") => {
-                // The end-of-job rule: a review that did not finish in its budget is not a defect of
-                // the work. It is delivered, not verified, with the reason (live spinning top, both
-                // models: the job ended «sorgenti incompleti» and the download did not open).
-                let concerns = "La revisione automatica non si \u{e8} completata nel suo tempo: il lavoro \u{e8} consegnato cos\u{ec} com\u{2019}\u{e8}, senza revisione.";
-                self.tl(|t| t.review_concerns = s(concerns));
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("review_unavailable")), ("reason", s(error.message()))]));
-                let state = self.source_state(h)?;
-                self.tl(|t| t.review_unavailable = Some(state));
-                return self.deliver(h, turn).await;
-            }
-            Err(error) if error.is("ValueError") && dt::REVIEW_BREAKDOWNS.contains(&error.message()) => {
-                // The review model broke down (Ollama: "token repeat limit reached"), not the program,
-                // which built and passed its checks and acceptance: it is delivered with that fact
-                // written in the message (Claude inside Earendel, run 1: a program the hidden verifier
-                // passed was lost).
-                let metrics = error.metrics();
-                let metrics = if py::truthy(&metrics) { metrics } else { json!({}) };
-                let upstream = get(&metrics, "upstream_error").clone();
-                let detail = if py::truthy(&upstream) {
-                    match upstream.as_str() {
-                        Some(text) => text.to_string(),
-                        None => return Err(JobError::raise("TypeError", "can only concatenate str to str")),
-                    }
-                } else {
-                    error.message().to_string()
-                };
-                let concerns = format!(
-                    "La revisione automatica del codice non si \u{e8} completata ({}): il programma ha superato build, controlli e prove, ma nessuno ne ha riletto il codice.",
-                    text::head(&detail, 160)
-                );
-                self.tl(|t| t.review_concerns = s(&concerns));
-                self.history_push(dict(vec![
-                    ("step", json!(turn)),
-                    ("phase", s("review_unavailable")),
-                    ("reason", s(error.message())),
-                    ("detail", s(text::head(&detail, 300))),
-                ]));
-                let state = self.source_state(h)?;
-                self.tl(|t| t.review_unavailable = Some(state));
-                return self.deliver(h, turn).await;
-            }
-            Err(error) => return Err(error),
-        };
-        if !passed && Self::insufficient_review(&self.st().review_report) {
-            let concern = self.st().review_report["summary"].clone();
-            self.tl(|t| t.review_concerns = concern);
-            self.history_push(json!({"phase":"review_insufficient","step":turn}));
-            return self.deliver(h, turn).await;
-        }
-        if !passed {
-            let blocks = self.tl(|t| {
-                t.review_blocks += 1;
-                t.review_blocks
-            });
-            let concern = py::idx(&self.st().review_report, "summary")?.clone();
-            // A static reading is not an observation: only a defect the host reproduced (the web
-            // review's browser counterexample) may send the work back, through the end-of-job rule.
-            let observed = self.st().review_report["web_review_outcome"] == "material_problem";
-            if blocks > self.tcfg().review_blocks_per_job || !self.rework_allowed(turn, "static_review", &py::str_or_empty(&concern), observed) {
-                // The static review reads code without running it. Twice its concerns went back to
-                // the actor; now the program, which built, passed its checks and ran on the
-                // person's file, is delivered with the concerns written in the message (repair
-                // runs 2026-10-24: correct programs rejected 6 and 5 times, each time for another
-                // reading, and lost).
-                self.tl(|t| t.review_concerns = concern.clone());
-                self.history_push(dict(vec![
-                    ("step", json!(turn)),
-                    ("phase", s("review_overridden")),
-                    ("blocks", json!(blocks)),
-                    ("concern", s(text::head(&py::str_of(&concern), 500))),
-                ]));
-                return self.deliver(h, turn).await;
-            }
-            return Ok((Some(dict(vec![
-                ("ok", json!(false)),
-                ("verified", json!(false)),
-                ("stage", s("static_review")),
-                ("concern", concern),
-                ("note", s(&format!("The host reproduced this in the browser. Compare the concern with the actual code and the request. {REWORK_NOTE}"))),
-            ])), None));
+            self.tl(|t| t.checker_verdict = json!({"state": "facts", "facts": facts, "source_state": state}));
         }
         self.deliver(h, turn).await
+    }
+
+    /// The facts a delivery lists: the host's finish checks (compile, tests, the page), the project's
+    /// earlier tests, then the model's own last run per file or command. Never a verdict.
+    pub fn facts(&self) -> Vec<Value> {
+        let st = self.st();
+        let mut out: Vec<Value> = st.feedback.iter().map(|row| {
+            let what = format!("{} {}", py::str_or_empty(get(row, "profile")), py::str_or_empty(get(row, "path"))).trim().to_string();
+            ran_entry(&what, row, "host")
+        }).collect();
+        if let Some((passed, output)) = &st.tl.existing_tests_outcome {
+            out.push(json!({"what": "existing_tests", "by": "host", "ok": passed, "exit_code": Value::Null, "excerpt": text::head(output, 200)}));
+        }
+        out.extend(st.tl.ran.iter().cloned());
+        out
+    }
+
+    /// Records the model's own run as the latest for its key (a script file, a page, a profile).
+    pub fn note_ran(&self, key: &str, what: &str, feedback: &Value) {
+        let mut entry = ran_entry(what, feedback, "model");
+        py::set(&mut entry, "key", s(key));
+        self.tl(|t| {
+            t.ran.retain(|r| r["key"] != json!(key));
+            t.ran.push(entry);
+            if t.ran.len() > RAN_KEPT {
+                t.ran.remove(0);
+            }
+        });
     }
 
     /// A run-only request's end: what ran is the model's report, delivered without a change check or a
@@ -3646,22 +3570,7 @@ impl Job {
         }
         self.progress_event(h, Some("export"), true, vec![]);
         self.phase(h, "Progetto: verifico gli artefatti.").await?;
-        // Delivery needs the review of exactly this source, or its recorded breakdown on exactly this source.
-        let unreviewed = || -> JR<bool> {
-            if self.run_only() || !self.current_review(h)?.is_null() {
-                return Ok(false);
-            }
-            let unavailable = self.st().tl.review_unavailable.clone();
-            let state = self.source_state(h)?;
-            Ok(unavailable.as_deref() != Some(state.as_str()))
-        };
-        if unreviewed()? {
-            return Err(JobError::value("review_source_changed"));
-        }
         let payload = h.workspace.export_zip()?;
-        if unreviewed()? {
-            return Err(JobError::value("review_source_changed"));
-        }
         self.save_memory(h, turn)?;
         let bytes = py::bytes_of(&payload).ok_or_else(|| JobError::raise("TypeError", "export_zip must return bytes"))?;
         let st = self.st();
@@ -3681,9 +3590,7 @@ impl Job {
             ("declared_output", s(&py::str_or_empty(get(&st.tl.acceptance_contract, "output")))),
         ]);
         drop(st);
-        if self.a().contract_first || self.run_only() {
-            py::set(&mut final_, "acceptance", self.acceptance_verdict(h)?);
-        }
+        py::set(&mut final_, "acceptance", self.delivered_facts(h)?);
         let st = self.st();
         if py::truthy(&st.tl.review_concerns) {
             py::set(&mut final_, "review_concerns", st.tl.review_concerns.clone());
@@ -3692,8 +3599,8 @@ impl Job {
         if py::truthy(&st.tl.finish_summary) {
             py::set(&mut final_, "finish_summary", st.tl.finish_summary.clone());
         }
-        let verified = !Self::insufficient_review(&st.review_report);
-        Ok((Some(dict(vec![("ok", json!(true)), ("verified", json!(verified))])), Some(final_)))
+        // No verdict: `verified` stays in the shape the loop reads, always false (nobody judged it).
+        Ok((Some(dict(vec![("ok", json!(true)), ("verified", json!(false))])), Some(final_)))
     }
 
     /// The request only runs or checks the project and reports (developer_intent::run_only_requested):
@@ -4133,14 +4040,16 @@ impl Job {
         }
     }
 
-    /// While a rework is open, a whole rewrite of an existing file of [`EDIT_REQUIRED_LINES`] lines or
+    /// While a rework is open, or on a file the project already had when this job started (an
+    /// iteration on the same project), a whole rewrite of a file of [`EDIT_REQUIRED_LINES`] lines or
     /// more is refused once with a pointer to apply_edit (tempi-lavori: 22 jobs, 82 min rewriting a
     /// valid file to change a few lines). A second try on the same file goes through.
     fn rewrite_during_rework(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> Option<Value> {
-        if name != "write_file" || !self.st().tl.rework_open {
+        let path = py::str_or_empty(get(arguments, "path"));
+        let iteration = self.st().tl.start_files.contains(&path);
+        if name != "write_file" || !(self.st().tl.rework_open || iteration) {
             return None;
         }
-        let path = py::str_or_empty(get(arguments, "path"));
         if self.st().tl.edit_refused.contains(&path) {
             return None;
         }
@@ -4155,8 +4064,23 @@ impl Job {
         Some(dict(vec![
             ("ok", json!(false)),
             ("reason", s("edit_required")),
-            ("detail", s(&format!("{path} already exists ({} lines) and the work came back for a specific problem: change only those lines with apply_edit (old and new text), do not rewrite the file. If the whole file must change, call write_file again.", current.lines().count()))),
+            ("detail", s(&if self.st().tl.rework_open {
+                format!("{path} already exists ({} lines) and the work came back for a specific problem: change only those lines with apply_edit (old and new text), do not rewrite the file. If the whole file must change, call write_file again.", current.lines().count())
+            } else {
+                format!("{path} already exists ({} lines) and the person asked for a change to it: change only the lines involved with apply_edit (old and new text), do not rewrite the file. If the whole file must change, call write_file again.", current.lines().count())
+            })),
         ]))
+    }
+
+    /// What the delivery carries in `acceptance`: «no_changes» and «run_only» as they are, otherwise the
+    /// facts (computed again when the source changed after finish, or when finish did not set them).
+    pub fn delivered_facts(&self, h: &Host<'_>) -> JR<Value> {
+        let verdict = self.st().tl.checker_verdict.clone();
+        let state = self.source_state(h)?;
+        if matches!(verdict["state"].as_str(), Some("no_changes" | "run_only" | "facts")) && verdict["source_state"] == json!(state) {
+            return Ok(verdict);
+        }
+        Ok(json!({"state": "facts", "facts": self.facts(), "source_state": state}))
     }
 
     /// The checker's verdict for exactly the delivered source; a verdict on older code is stale.
@@ -4396,14 +4320,18 @@ impl Job {
         self.capture_previous_output(h).await?;
         if self.st().tl.start_state.is_none() {
             let state = self.source_state(h)?;
-            self.tl(|t| t.start_state = Some(state));
+            let files: BTreeSet<String> = py::list(&h.workspace.list_files()?).iter().filter_map(|r| r["path"].as_str().map(str::to_string)).collect();
+            self.tl(|t| {
+                t.start_state = Some(state);
+                t.start_files = files;
+            });
         }
         self.measure_existing_tests(h).await;
         let run_only = self.run_only();
         if self.a().brief_first && !run_only && self.st().tl.brief.is_null() {
-            // For a new standalone page the user's request and the independent browser
-            // contract already specify the work. Existing projects and inputs still need a brief.
-            if !self.a().contract_first || !self.fresh_single_html(h) {
+            // For a new standalone page the user's request already specifies the work. Existing
+            // projects and inputs still need a brief.
+            if !self.fresh_single_html(h) {
                 if let Some(stopped) = self.make_brief(h).await? {
                     return Ok(stopped);
                 }

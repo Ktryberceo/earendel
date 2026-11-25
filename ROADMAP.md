@@ -93,6 +93,27 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+**No verdict, facts only (2026-11-25, `ai/lavori-veloci`, `in_progress`)** — founder decision of 25 Nov: the
+host stops judging correctness. Switched off on the job path: the acceptance contract written before the code,
+the acceptance examples, the checker after finish, the model review, the «verificato / con riserve» labels.
+`finish` runs only the host's facts (compile or syntax check, the project's own tests, the page in the browser,
+the tests the project already had), allows one edit for a real error message, and delivers at once. The chat lists
+what ran (the host's checks and the model's last run per file: command, exit code, output excerpt), or says «Non
+l'ho eseguito». An iteration on the same project («non funziona, cambia X») continues it, and a file the project
+already had is changed with apply_edit, not rewritten. Still open:
+- delete the code nothing reads any more (`developer_checker` contract/judge/verdict, `developer_review_v2`,
+  acceptance examples), in its own commit listing what goes; kept for now while bench/report.py reads
+  `labelled_verified`;
+- the failure path still publishes `sorgenti-incompleti.zip` with «nessun eseguibile verificato»: give it the
+  full package and plain words;
+- the finish gates nobody listed (foreign_script, ascii_words, data_helper, observe_required, working_directory,
+  real input) stay until the founder or the coordinator decides;
+- a check wrong on its own, one more case behind the decision: the memory game's contract looked for
+  «Ricomincia» before the victory, when that button appears only after it (collaudo-app, build 20,
+  `progetto-5fc01322c015` seq 41); also «topo» and `test_string`;
+- safe cargo (after build 21): `cargo build/test/run --offline` in the sandbox with its own CARGO_HOME, only for
+  projects without dependencies or build.rs; then remove «no Cargo» from RUST_RULES and the brief.
+
 **`ai/lavori-veloci` (integration branch, 2026-11-24 night, `in_progress`)** — final build
 `output/dist-lavori-veloci-18` (a34ada70, worktree `lavori-veloci-notte`; 16 was interrupted): lavori-veloci + `ai/motore-difetti-memoria-slot`
 up to 1a3f6387. In it:
@@ -387,6 +408,15 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
 Switch = S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %.
 
 ## Founder decisions (newest first)
+
+- 2026-11-25 (~02:00, in chat): the host stops judging correctness; only the person decides whether something is
+  right, and iterates in the chat. Removed from the job path: acceptance contract, expected values, model judge,
+  final review, verdict labels. Kept: the model's own tools (run_command, run_check, check_web with step results,
+  tests, compile and syntax checks, apply_edit), host safety (sandbox, offline pages, the download that always
+  opens, the HTTP server for the model's checks), and a host step after finish that only observes facts (compiles,
+  the page runs without a JS error, the project's tests), with at most one edit for a real error. Why: that night
+  2 of 10 deliveries were «verificato» while 7 were right and 3 partly right; the judge was wrong on its own in
+  «topo», «Ricomincia» and `test_string`.
 
 - 2026-11-23: every level at 256K, Q8 where it fits; `memory_mode` one/two/auto with the default chosen after the
   per-level ranking; Inkling 2 Mini a candidate for Medium and Heavy; chat cards for questions/approvals and the
