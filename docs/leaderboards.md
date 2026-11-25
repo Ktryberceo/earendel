@@ -319,5 +319,70 @@ Gaps found by the pilot (no fix tonight):
 - **Five exercises are a signal, not a score.** One exercise more or less moves the rate by
   20 points.
 
+### 9.1 Why the two build 20 failures failed (read in the transcripts)
+
+The runner kept no journal, so the cause was read in each try's `transcript.json`, `request.txt`
+and `tests.txt` under the run folder.
+
+Aider's request reached the model whole in all four tries, including the rule "Don't change the
+names of existing functions or classes". No part of the spec was lost to the context: the
+requests are 6.7–11.3 kB and the job has 262144 tokens. Aider's tests ran correctly in its
+container, and the failures are real.
+
+**python/scale-generator: the host's brief invented the interface, and the model followed it.**
+- **Try 1.** The model read the stub first. The stub is `class Scale` with `__init__(self, tonic)`,
+  `chromatic(self)` and `interval(self, intervals)`.
+  - The job's `<brief>`, the host's "structured reading" of the request placed beside it, then
+    listed interfaces that exist nowhere in the request or the stub: `ScaleGenerator`,
+    `ScaleGenerator.chromatic`, `ScaleGenerator.diatonic(self, intervals)`.
+  - The model wrote `ScaleGenerator` with `diatonic` and checked it against its own probes.
+  - The host's `python_test` returned `missing_tests` (the hidden tests are not in the
+    workspace), and the job was accepted anyway.
+  - Aider's tests: `ImportError: cannot import name 'Scale'`.
+  - **Cause: the brief, not the model's reading of the exercise.**
+- **Try 2.** The workspace starts from try 1's file, as in Aider's own harness. The stub's
+  signature is therefore gone, and the only feedback is the import error.
+  - The model renamed the class to `Scale(tonic)`, which was right.
+  - It then probed `Scale()` with no argument, got its own `TypeError`, and concluded "the test
+    expects `Scale()` with no constructor argument".
+  - It moved the tonic into every method. All 17 tests failed with `Scale.__init__() takes 1
+    positional argument but 2 were given`.
+  - The host's checker first refused the finish (`no_output` on four probes), then accepted the
+    second finish.
+  - **Cause: the model misread an error from its own probe.** It could not see the hidden test,
+    and the stub that held the right signature was already overwritten in try 1.
+
+**javascript/phone-number: the host's acceptance turned a library into a program.**
+- **Try 1.** The brief's acceptance read "Run `node phone-number.js` with a test script that
+  calls `clean(...)`". The host's check ran `node phone-number.js` with no arguments, printed
+  nothing, and refused: "the request's example ... printed ''".
+  - To satisfy that check, the model added a command-line entry point to the module:
+    `if (process.argv.length > 2) { console.log(clean(process.argv[2])) ... process.exit(1) }`.
+    The host then said `verified: true`.
+  - Under jest, `process.argv` has more than two entries. The module ran `clean` on a jest
+    argument at import, threw "Letters not permitted" and called `process.exit(1)`, so no test
+    ran.
+  - **Cause: the host's acceptance contract treated an exported function as a command.** It was
+    not the model's misreading.
+- **Try 2.** With the exit removed, 7 of 18 tests pass. The 11 failures are all error messages:
+  - 8 differ only in the first letter (`area code cannot start with zero` against
+    `Area code cannot start with zero`);
+  - 2 are differently worded (`must not be fewer than 10 digits` against
+    `Incorrect number of digits`).
+  - The exact messages are in neither `.docs/instructions.md` nor the request. Try 1's test
+    output, which aborted at import, showed none of them either.
+  - **Cause: a spec gap of the exercise for any harness, made worse here because try 1's crash
+    gave try 2 no message to copy.** The validation logic itself passed every case it was
+    checked on.
+
+**Pattern.** Three of the four failed tries trace to Earendel's host, not to the model:
+- the invented brief interfaces (scale-generator try 1);
+- the program-style acceptance that inserted a CLI (phone-number try 1, which also left try 2
+  blind);
+- acceptance with `missing_tests` (scale-generator try 1).
+
+The fourth (scale-generator try 2) is the model's own misreading. This is the behaviour build 21,
+which has no host judge, should show or not on the same exercises.
+
 Build 21: pending. Same 5 exercises, same setup, to run when `collaudo-app` hands back the GPU
 lock (about 04:15).
