@@ -1254,4 +1254,6 @@ fn a_stop_says_what_ran_on_the_files_written_so_far() {
     assert!(stop_facts_text(Some(&json!({"written": false, "facts": []}))).contains("nessun file"));
     assert!(stop_facts_text(Some(&json!({"written": true, "facts": []}))).contains("niente da compilare"));
     assert!(stop_facts_text(None).contains("non sono finiti in tempo"));
+    let noted = stop_facts_text(Some(&json!({"written": true, "facts": [], "notes": ["mi hai scritto «rosso» quando avevo già finito"]})));
+    assert!(noted.contains("Da guardare quando lo provi:\n- mi hai scritto «rosso»"), "{noted}");
 }

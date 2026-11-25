@@ -290,6 +290,7 @@ impl<'e> Rt<'e> {
         match outcome {
             Ok(facts) => Some(stop_facts_text(Some(&facts))),
             Err(RtErr::Expired(_)) => Some(stop_facts_text(None)),
+            Err(e) if e.is("TimeoutError") => Some(stop_facts_text(None)),
             // Stopped before the project was open (admission): there is nothing to say about files.
             Err(_) => None,
         }
@@ -300,30 +301,20 @@ impl<'e> Rt<'e> {
     /// job's own work, not the line.
     fn wait_in_line(&self, lp: &Value, turn: &Value, key: &str) -> R<()> {
         let since = monotonic();
-        let mut shown = None;
-        super::queue::join(key);
-        while let Some(place) = super::queue::place(key).filter(|p| *p > 0) {
-            if let Err(e) = self.cancelled_check(turn) {
-                super::queue::leave(key);
-                return Err(e);
+        let stopped = || Ok(py::truthy(&self.get(turn, "cancelled")?));
+        let show = |place: usize| self.event(lp, turn, &s(&super::queue::waiting_text(place)));
+        match super::queue::wait(key, stopped, show, || self.sleep(&json!(0.5))) {
+            Ok(true) => {
+                let deadline = self.get(turn, "deadline")?;
+                if let Ok(at) = py::number(&deadline) {
+                    self.set(turn, "deadline", pycompat::json::float(at + (monotonic() - since)))?;
+                }
+                Ok(())
             }
-            if shown != Some(place) {
-                shown = Some(place);
-                self.event(lp, turn, &s(&super::queue::waiting_text(place)))?;
-            }
-            if let Err(e) = self.sleep(&json!(0.5)) {
-                super::queue::leave(key);
-                return Err(e);
-            }
+            Ok(false) => Ok(()),
+            Err(None) => Err(RtErr::Cancelled),
+            Err(Some(e)) => Err(e),
         }
-        let waited = monotonic() - since;
-        if shown.is_some() && waited > 0.0 {
-            let deadline = self.get(turn, "deadline")?;
-            if let Ok(at) = py::number(&deadline) {
-                self.set(turn, "deadline", pycompat::json::float(at + waited))?;
-            }
-        }
-        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -762,8 +753,12 @@ impl<'e> Rt<'e> {
                     && py::eq(&self.get(&other, "auth")?, &auth)
                     && py::eq(&self.get(&other, "window_id")?, &window)
                     && (!py::truthy(&chat) || py::eq(&py::ditem(body, "chat_id")?, &self.get(&other, "chat_id")?));
-                if !same && super::queue::waits_beside(&chat, &self.get(&other, "chat_id")?) {
-                    // Another chat's job: this one is admitted and waits in line (`run_owned`).
+                let beside = !same && super::queue::waits_beside(&chat, &self.get(&other, "chat_id")?)
+                    && py::truthy(&self.get(&other, "developer_contract")?)
+                    && !self.is_rea(&self.get(&other, "developer_contract")?)?;
+                if beside {
+                    // Another chat's project job: this one is admitted and waits in line (`run_owned`).
+                    // An analysis (REA) never joins the line, so beside it the request is refused as before.
                     continue;
                 }
                 if same && py::eq(&self.get(&other, "developer_contract")?, &contract) {
@@ -1375,10 +1370,16 @@ pub fn stop_facts_text(facts: Option<&Value>) -> String {
         return tr("Prima dello Stop non avevo ancora scritto nessun file.").to_string();
     }
     let lines = earendel_job::developer_checker::facts_lines(py::items(&facts["facts"]).as_deref().unwrap_or(&[]));
-    if lines.is_empty() {
-        return tr("Sui file scritti finora non c\u{2019}era niente da compilare o provare. Scrivimi cosa fare e continuo dallo stesso progetto.").to_string();
+    let mut text = if lines.is_empty() {
+        tr("Sui file scritti finora non c\u{2019}era niente da compilare o provare. Scrivimi cosa fare e continuo dallo stesso progetto.").to_string()
+    } else {
+        trf!("Sui file scritti finora ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.", lines.join("\n"))
+    };
+    let notes: Vec<String> = py::items(&facts["notes"]).unwrap_or_default().iter().map(|n| format!("- {}", py::str_of(n))).collect();
+    if !notes.is_empty() {
+        text.push_str(&trf!("\n\nDa guardare quando lo provi:\n{}", notes.join("\n")));
     }
-    trf!("Sui file scritti finora ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.", lines.join("\n"))
+    text
 }
 
 fn unpack_turn(value: &Value) -> R<(Value, Value)> {

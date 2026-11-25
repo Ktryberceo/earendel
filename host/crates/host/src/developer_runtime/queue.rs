@@ -33,6 +33,39 @@ pub fn leave(key: &str) {
     line().retain(|k| k != key);
 }
 
+/// Waits until `key` is first in line: `show` gets its place among the waiting jobs whenever it
+/// changes, `pause` waits a little; a true `stopped` (or an error of `show` or `pause`) takes it out
+/// of the line and ends the wait. `Ok(true)`: it waited behind another job.
+pub fn wait<E>(key: &str, stopped: impl Fn() -> Result<bool, E>, mut show: impl FnMut(usize) -> Result<(), E>, mut pause: impl FnMut() -> Result<(), E>) -> Result<bool, Option<E>> {
+    join(key);
+    let mut shown = None;
+    while let Some(at) = place(key).filter(|p| *p > 0) {
+        let step = (|| -> Result<bool, E> {
+            if stopped()? {
+                return Ok(false);
+            }
+            if shown != Some(at) {
+                shown = Some(at);
+                show(at)?;
+            }
+            pause()?;
+            Ok(true)
+        })();
+        match step {
+            Ok(true) => {}
+            Ok(false) => {
+                leave(key);
+                return Err(None);
+            }
+            Err(e) => {
+                leave(key);
+                return Err(Some(e));
+            }
+        }
+    }
+    Ok(shown.is_some())
+}
+
 /// What the waiting job's chat says: its place among the waiting jobs (1 = next).
 pub fn waiting_text(place: usize) -> String {
     trf!("In coda: posizione {} tra i lavori in attesa. Parto appena finisce il lavoro in corso in un'altra chat; puoi fermarmi anche adesso.", place)
@@ -50,8 +83,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The line is one per process: its tests take turns.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
     #[test]
     fn jobs_run_in_the_order_they_came_and_a_leaving_one_lets_the_next_run() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let (a, b, c) = ("queue-test-a", "queue-test-b", "queue-test-c");
         for k in [a, b, c] {
             leave(k);
@@ -67,6 +104,38 @@ mod tests {
         assert_eq!(place(c), None, "a stopped job leaves the line");
         leave(b);
         assert_eq!(place(b), None);
+    }
+
+    #[test]
+    fn a_queued_job_shows_its_place_runs_when_the_one_ahead_ends_and_a_stop_takes_it_out() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+        line().clear();
+        let (ahead, me) = ("queue-wait-ahead", "queue-wait-me");
+        leave(ahead);
+        leave(me);
+        join(ahead);
+        let shown = std::cell::RefCell::new(Vec::new());
+        let pauses = std::cell::Cell::new(0);
+        let waited = wait::<()>(me, || Ok(false), |at| Ok(shown.borrow_mut().push(at)), || {
+            pauses.set(pauses.get() + 1);
+            if pauses.get() == 3 {
+                leave(ahead); // the running job ended
+            }
+            Ok(())
+        });
+        assert_eq!(waited, Ok(true));
+        assert_eq!(place(me), Some(0), "it runs now");
+        assert_eq!(shown.borrow().first().copied(), shown.borrow().last().copied(), "the place is said once while it does not change");
+        leave(me);
+
+        join(ahead);
+        let stops = std::cell::Cell::new(0);
+        let stopped = wait::<()>(me, || { stops.set(stops.get() + 1); Ok(stops.get() > 2) }, |_| Ok(()), || Ok(()));
+        assert_eq!(stopped, Err(None), "a Stop ends the wait");
+        assert_eq!(place(me), None, "and takes it out of the line");
+        leave(ahead);
+        assert_eq!(wait::<()>(me, || Ok(true), |_| Ok(()), || Ok(())), Ok(false), "first in line: it runs at once");
+        leave(me);
     }
 
     #[test]

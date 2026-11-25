@@ -132,3 +132,51 @@ fn a_correction_right_after_a_stop_waits_for_the_stopped_job_to_end() {
     assert!(corrections.lock().unwrap().is_empty(), "a stopped job takes no message: the request goes on as a new one");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The saved chat as Open WebUI keeps it when the page sent a message the server never saw: the
+/// pair is not there. Every POST of the chat is kept and read back.
+fn saved_chat(saved: Arc<Mutex<Value>>) -> impl Fn(&super::testing::Call) -> Res<Exchanged> + Send + Sync + 'static {
+    move |call| {
+        if call.path == "/api/v1/chats/chat-a" {
+            if call.method == "POST" {
+                let body: Value = serde_json::from_slice(call.body.as_deref().unwrap_or(b"{}")).unwrap();
+                *saved.lock().unwrap() = body["chat"].clone();
+                return ok(200, b"{}");
+            }
+            return ok(200, &super::view::dumps(&json!({"chat": saved.lock().unwrap().clone()})));
+        }
+        ok(200, b"true")
+    }
+}
+
+/// The page does not save the person's message (Open WebUI's server does, and this one never reaches
+/// it): the host saves the pair, fills the answer and tells the page.
+#[test]
+fn a_message_to_the_job_is_saved_with_its_answer_when_the_chat_lacks_it() {
+    let dir = scratch("job-chat-saved-pair");
+    let mut services = quiet_services();
+    services.runtime = Box::new(Taking::default());
+    let saved = Arc::new(Mutex::new(json!({"title": "Orologio", "models": ["qwen3.6:35b-coding"], "history": {"currentId": "a1", "messages": {
+        "u1": {"id": "u1", "role": "user", "content": "Un orologio.", "childrenIds": ["a1"]},
+        "a1": {"id": "a1", "parentId": "u1", "role": "assistant", "content": "Preparo il progetto locale.", "done": false, "childrenIds": []}}}})));
+    let (host, calls) = host_with(&dir, services, Box::new(saved_chat(saved.clone())));
+    let (_job, _task) = running_job(&host);
+    run(&host, async {
+        let writer = Writer::buffer();
+        handle_completion(&host, &writer, "/api/chat/completions", &Headers::new(), follow_up("a2", "chat-a", "Le lancette rosse.")).await.unwrap();
+        assert!(writer.written().await.starts_with(b"HTTP/1.1 200"));
+    });
+    let chat = saved.lock().unwrap().clone();
+    let messages = &chat["history"]["messages"];
+    assert_eq!(messages["u2"]["content"], json!("Le lancette rosse."), "{chat}");
+    assert_eq!(messages["u2"]["parentId"], json!("a1"));
+    assert!(messages["a1"]["childrenIds"].as_array().unwrap().contains(&json!("u2")));
+    assert_eq!((messages["a2"]["parentId"].clone(), messages["a2"]["done"].clone()), (json!("u2"), json!(true)));
+    assert!(messages["a2"]["content"].as_str().unwrap().contains("lo passo al lavoro in corso"));
+    assert_eq!(chat["history"]["currentId"], json!("a2"));
+    assert_eq!(messages["a1"]["content"], json!("Preparo il progetto locale."), "the job's own message is untouched");
+    let event = calls.lock().unwrap().iter().any(|c| c.path == "/api/v1/chats/chat-a/messages/a2/event"
+        && String::from_utf8_lossy(c.body.as_deref().unwrap_or_default()).contains("chat:completion"));
+    assert!(event, "the page is told");
+    let _ = std::fs::remove_dir_all(&dir);
+}

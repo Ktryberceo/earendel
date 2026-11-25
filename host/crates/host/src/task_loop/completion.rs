@@ -782,11 +782,73 @@ async fn to_the_running_job(host: &Arc<Host>, writer: &Writer, headers: &Headers
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
     }
     eprintln!("[earendel-host] message {message_id} went to the job running in chat {chat_id}");
-    declare_message(host, &chat_id, &message_id, headers, tr(CORRECTION_SENT), Declare::default()).await?;
+    let text = tr(CORRECTION_SENT);
+    if save_pair(host, &chat_id, &message_id, headers, body.as_ref().unwrap_or(&Value::Null)).await?
+        && declare_message(host, &chat_id, &message_id, headers, text, Declare::default()).await?
+    {
+        let mut json_headers = headers.clone();
+        json_headers.insert("content-type".into(), json!("application/json"));
+        let event = dumps(&json!({"type": "chat:completion", "data": {"content": text, "done": true}}));
+        let path = format!("/api/v1/chats/{}/messages/{}/event", web::quote(&chat_id), web::quote(&message_id));
+        let _ = host.exchange("POST", &path, &json_headers, Some(&event), 5.0).await;
+    }
     trace.finish("succeeded");
     let answer = String::from_utf8(dumps(&json!({"status": true, "chat_id": chat_id, "task_ids": []}))).unwrap_or_default();
     writer.write(&reply_json(200, &answer)).await?;
     Ok(true)
+}
+
+/// Puts the person's message and its (empty) answer in the saved chat when they are not there: the
+/// page leaves that to Open WebUI's server, which this message never reaches (`_admit` does the same
+/// for a job). False: the chat could not be read or saved.
+async fn save_pair(host: &Host, chat_id: &str, message_id: &str, headers: &Headers, body: &Value) -> Res<bool> {
+    let path = format!("/api/v1/chats/{}", web::quote(chat_id));
+    let ex = host.exchange("GET", &path, headers, None, 10.0).await?;
+    let Ok(mut parsed) = loads_utf8(&ex.payload) else { return Ok(false) };
+    if ex.status != 200 || !is_dict(get(&parsed, "chat")) {
+        return Ok(false);
+    }
+    let chat = &mut parsed["chat"];
+    if !is_dict(get(chat, "history")) {
+        chat["history"] = json!({"messages": {}});
+    }
+    if !is_dict(get(&chat["history"], "messages")) {
+        chat["history"]["messages"] = json!({});
+    }
+    if is_dict(get(&chat["history"]["messages"], message_id)) {
+        return Ok(true);
+    }
+    let user = get(body, "user_message");
+    let Some(user_id) = get(user, "id").as_str().filter(|id| !id.is_empty() && *id != message_id).map(str::to_string) else { return Ok(false) };
+    let messages = &mut chat["history"]["messages"];
+    let parent = get(user, "parentId").clone();
+    if let Some(parent_id) = parent.as_str() {
+        if let Some(children) = messages.get_mut(parent_id).and_then(|m| m.as_object_mut()) {
+            let list = children.entry("childrenIds").or_insert(json!([]));
+            if let Some(list) = list.as_array_mut().filter(|l| !l.contains(&json!(user_id))) {
+                list.push(json!(user_id));
+            }
+        }
+    }
+    let mut saved_user = get(messages, &user_id).as_object().cloned().unwrap_or_default();
+    for key in ["id", "role", "content", "parentId", "files", "timestamp"] {
+        if let Some(v) = user.get(key) {
+            saved_user.insert(key.into(), v.clone());
+        }
+    }
+    saved_user.entry("role").or_insert(json!("user"));
+    let children = saved_user.entry("childrenIds").or_insert(json!([]));
+    if let Some(list) = children.as_array_mut().filter(|l| !l.contains(&json!(message_id))) {
+        list.push(json!(message_id));
+    }
+    messages[user_id.as_str()] = Value::Object(saved_user);
+    messages[message_id] = json!({"id": message_id, "parentId": user_id, "childrenIds": [], "role": "assistant",
+                                  "model": get(body, "model"), "content": "", "done": false});
+    chat["history"]["currentId"] = json!(message_id);
+    let mut json_headers = headers.clone();
+    json_headers.insert("content-type".into(), json!("application/json"));
+    let ex = host.exchange("POST", &path, &json_headers, Some(&dumps(&json!({"chat": parsed["chat"]}))), 10.0).await?;
+    Ok(ex.status == 200)
 }
 
 /// Whether a job refuses this chat's message: only in the job's own chat, never in another one.

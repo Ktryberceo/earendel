@@ -3336,14 +3336,19 @@ Next step: reproduce a Stop in the real app with the browser's network panel ope
 moment. Then pass the job's cancel to the model call (cause 1).
 ## 2026-11-25 — The correction «lost» after the Stop at 5 s was held by the page, not lost
 
-On final2 (07:19, `bF2S5-H_x3-stop5`) the tester's Stop was a native «Ferma» button: no POST /stop
-and no «matched» line, so the job never stopped. open-webui.log shows the job's message events every
-second until it delivered at 07:20:46. The correction was typed at 07:19:43. Open WebUI's
-`submitPrompt` (Chat.svelte, around source line 3188) queues every message while the last assistant
-message has `done: false`, and the host's job message stays not done until delivery. The queued
-correction left the page when the job ended: `GET /api/tasks` at 07:20:47.150 is the next
-admission. That is 64 s after the send, 4 s after the driver's 60 s window closed. The 30 s run
-"worked" only because that job ended sooner.
+On final2 the tester's Stop was a native «Ferma» button. There was no POST /stop and no «matched»
+line, so neither job stopped at its Stop. Read in RuntimeDiagnostics/events.jsonl and open-webui.log:
+- Stop at 5 s (`bF2S5`): job `8d8be9fd` started at 07:19:09. Its message events went on every second.
+  It ended `cancelled` at 07:20:45.3 (95.9 s), when the driver gave up at 07:20:43 and closed the app.
+  The correction typed at 07:19:43 reached the host 1.5 s later as request `03d601eb` (07:20:46.8,
+  routed develop). The app was quitting, and it ended in an `upstream` error at 07:20:53.
+- Stop at 30 s (`bF2S30`): job `b25b90b2` was not stopped either. It delivered at 07:23:02.1
+  (89.4 s). The correction arrived as `3f737886` at 07:23:01.9 and was delivered in 34.2 s. It
+  "worked" only because the job ended.
+
+In both runs the page held the correction until the job ended. Open WebUI's `submitPrompt`
+(Chat.svelte, around source line 3188) queues every message while the last assistant message has
+`done: false`, and the host's job message stays not done until the job ends.
 
 The host side the logs did not reach: with a Stop that does arrive, the correction comes while the
 stopped job is still ending. A developer turn counts as busy while its task runs, even when it is

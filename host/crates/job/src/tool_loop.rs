@@ -3490,7 +3490,9 @@ impl Job {
             ("declared_output", s("")),
         ]);
         drop(st);
-        py::set(&mut final_, "acceptance", self.delivered_facts(h)?);
+        let mut acceptance = self.delivered_facts(h)?;
+        self.unread_corrections(&mut acceptance);
+        py::set(&mut final_, "acceptance", acceptance);
         let st = self.st();
         if py::truthy(&st.tl.review_concerns) {
             py::set(&mut final_, "review_concerns", st.tl.review_concerns.clone());
@@ -3542,7 +3544,9 @@ impl Job {
             self.st().feedback.push(row);
         }
         let notes = self.st().tl.delivery_notes.clone();
-        Ok(json!({"state": "facts", "facts": self.facts(), "notes": notes, "stopped": true, "written": true, "source_state": self.source_state(h)?}))
+        let mut facts = json!({"state": "facts", "facts": self.facts(), "notes": notes, "stopped": true, "written": true, "source_state": self.source_state(h)?});
+        self.unread_corrections(&mut facts);
+        Ok(facts)
     }
 
     /// The turns ran out: the host asks for the final verification once on the current source
@@ -3668,6 +3672,21 @@ impl Job {
         }
         self.tl(|t| t.corrections.push(text.to_string()));
         self.history_push(dict(vec![("phase", s("person_message")), ("chars", json!(text.chars().count()))]));
+    }
+
+    /// The person's messages the model never saw (they came during its last turn, or at a Stop): named
+    /// in the delivery as not applied, so the chat's «lo passo al lavoro» is not left unkept.
+    fn unread_corrections(&self, acceptance: &mut Value) {
+        for text in self.tl(|t| std::mem::take(&mut t.corrections)) {
+            let note = trf!("mi hai scritto «{}» quando avevo già finito: non l\u{2019}ho applicato. Rimandamelo e continuo dallo stesso progetto", text);
+            self.delivery_note(note.clone());
+            if !acceptance["notes"].is_array() {
+                acceptance["notes"] = json!([]);
+            }
+            if let Some(notes) = acceptance["notes"].as_array_mut().filter(|n| !n.contains(&json!(note))) {
+                notes.push(json!(note));
+            }
+        }
     }
 
     /// The person's messages not yet seen by the model, as their own words in its context.

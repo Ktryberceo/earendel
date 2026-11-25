@@ -102,6 +102,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Sui file scritti finora i controlli non sono finiti in tempo: provali tu, o scrivimi cosa fare e continuo dallo stesso progetto.",
      "The checks on the files written so far did not finish in time: try them yourself, or tell me what to do and I continue from the same project."),
     ("Prima dello Stop non avevo ancora scritto nessun file.", "I had not written any file before the Stop."),
+    ("mi hai scritto «{}» quando avevo già finito: non l\u{2019}ho applicato. Rimandamelo e continuo dallo stesso progetto",
+     "you wrote «{}» when I had already finished: I did not apply it. Send it again and I continue from the same project"),
     ("Sui file scritti finora non c\u{2019}era niente da compilare o provare. Scrivimi cosa fare e continuo dallo stesso progetto.",
      "There was nothing to build or try in the files written so far. Tell me what to do and I continue from the same project."),
     ("Sui file scritti finora ho eseguito:\n\n{}\n\nScrivimi cosa fare e continuo dallo stesso progetto.",

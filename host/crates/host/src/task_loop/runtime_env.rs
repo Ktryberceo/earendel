@@ -607,17 +607,30 @@ impl NativeEnv {
             "add_inputs" => self.with_job_host(job, |h| job.job.add_inputs(h, &args.first().cloned().unwrap_or(Value::Null)).map(|_| Value::Null)).map_err(rt_job),
             "progress_snapshot" => Ok(job.job.progress_snapshot(None)),
             "facts_at_stop" => {
-                // The job's cancel is set by the Stop: the checks run with one nobody set, unwatched
-                // by the workspace, and end with `scope` (developer_runtime::STOP_FACTS_S).
+                // The job's cancel is set by the Stop: the checks watch a fresh event, set when `scope`
+                // (developer_runtime::STOP_FACTS_S) runs out, so the sandbox ends a build still running.
                 let job2 = job.clone();
                 let port = self.0.port;
+                let limit = scope.unwrap_or(crate::developer_runtime::STOP_FACTS_S);
                 self.await_job(
                     async move {
+                        let stop = earendel_sandbox::exec::Event::new();
+                        let ws = job2.workspace.rust.with_cancel(stop.clone());
+                        let cancel = RunnerCancel(stop.clone());
                         let transport = PortTransport::new(port);
-                        let host = bare_host(&job2.workspace.rust, &Unset, &transport);
-                        job2.job.facts_at_stop(&host).await
+                        let host = bare_host(&ws, &cancel, &transport);
+                        let run = job2.job.facts_at_stop(&host);
+                        tokio::pin!(run);
+                        match tokio::time::timeout(std::time::Duration::from_secs_f64(limit), &mut run).await {
+                            Ok(facts) => facts,
+                            Err(_) => {
+                                stop.set();
+                                let _ = run.await;
+                                Err(JobError::timeout("stop_facts_timeout"))
+                            }
+                        }
                     },
-                    scope,
+                    None,
                 )
             }
             other => Err(attribute_error("Job", other)),
@@ -899,20 +912,7 @@ fn static_name(name: &str) -> &'static str {
 }
 
 /// A job host without model or callbacks (synchronous job methods).
-/// A cancel nobody sets: the workspace runs its commands unwatched (`RustWs::event` of a null value).
-struct Unset;
-
-impl earendel_job::jobs_host::Cancel for Unset {
-    fn is_set(&self) -> bool {
-        false
-    }
-    fn set(&self) {}
-    fn as_value(&self) -> Value {
-        Value::Null
-    }
-}
-
-fn bare_host<'a>(ws: &'a RustWs, cancel: &'a dyn earendel_job::jobs_host::Cancel, transport: &'a PortTransport) -> JobHost<'a> {
+fn bare_host<'a>(ws: &'a RustWs, cancel: &'a RunnerCancel, transport: &'a PortTransport) -> JobHost<'a> {
     JobHost {
         workspace: ws,
         cancel,

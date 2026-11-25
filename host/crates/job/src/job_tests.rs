@@ -534,6 +534,50 @@ fn a_message_sent_while_the_job_runs_reaches_the_model_at_the_next_turn() {
     assert!(job.history().iter().any(|r| r["phase"] == json!("person_message")), "the history records it");
 }
 
+/// The person's message arriving while the second (last) turn is generating.
+struct LateCorrection<'a> {
+    inner: &'a Script,
+    job: &'a Job,
+    text: &'static str,
+}
+
+impl Callable for LateCorrection<'_> {
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        if self.inner.seen.lock().unwrap().len() == 1 {
+            self.job.add_correction(self.text);
+        }
+        self.inner.call(args, kwargs, scope)
+    }
+    fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+        self.inner.call_sync(args, kwargs)
+    }
+}
+
+/// A message that arrives while the model's last turn is generating (it calls finish) has no next
+/// turn: the delivery names it as not applied, instead of the chat's «lo passo al lavoro» staying unkept.
+#[test]
+fn a_message_sent_during_the_last_turn_is_named_in_the_delivery() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+    ]);
+    let job = tool_job(contract("rust"));
+    let text = "Aggiungi anche la data.";
+    let chat = LateCorrection { inner: &script, job: &job, text };
+    let reviewer = Script::new(vec![verdict(true, "ok")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let notes = result["acceptance"]["notes"].to_string();
+    assert!(notes.contains(text) && notes.contains("non l"), "{result}");
+}
+
 /// final2 (2026-11-25): a stopped job was neither built nor checked, so the person did not know what
 /// state the files were in. At a Stop the host's own checks run once on what was written (no rework,
 /// no model), and their facts come back; with nothing written, nothing runs.
