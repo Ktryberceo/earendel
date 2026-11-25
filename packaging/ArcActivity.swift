@@ -95,7 +95,7 @@ func arcJobNotice(_ result: String, italian: Bool) -> (title: String, body: Stri
     case "delivered":
         return italian
             ? (L("Progetto consegnato"), L("Arc ha finito. Apri la chat per vedere cosa ha eseguito e provarlo."))
-            : ("Project delivered", "Arc finished. Open the chat to see what it ran and try it.")
+            : ("Project delivered", "Arc finished. Open the chat to see what it ran and try it.") // i18n: keep (the English half of this pair)
     case "failed":
         return italian
             ? (L("Lavoro non riuscito"), L("Arc si è fermato senza consegnare. Apri la chat per vedere perché."))
