@@ -1205,3 +1205,23 @@ fn project_publication_replay_preserves_the_saved_verdict() {
     assert_eq!(super::owned::replay_headline(&json!({"state":"verified_build","labelled_verified":true})),
                tr("Progetto già verificato. Usa Scarica per salvarlo."));
 }
+
+/// Build 22: a job that only wrote a new index.html (+145 −0) read «Ha modificato 1 file». A file the
+/// journal marks as added is created, not modified; a file that existed is modified.
+#[test]
+fn the_summary_says_created_for_a_new_file_and_modified_for_one_that_existed() {
+    let mut state = live::LiveState::new();
+    let call = |tool: &str, path: &str, id: &str| json!({"name": tool, "arguments": {"path": path}, "output": "", "tool": tool, "ok": true, "seconds": 0.1, "call_id": id});
+    state.take(&json!("call"), &call("write_file", "index.html", "c1")).unwrap();
+    state.take(&json!("diff"), &json!({"call_id": "c1", "files": [{"path": "index.html", "op": "added", "plus": 145, "minus": 0, "diff": "+<html>"}]})).unwrap();
+    assert_eq!(state.summary_line(false), "Crea 1 file");
+    assert!(state.summary_line(true).starts_with("Ha creato 1 file · "), "{}", state.summary_line(true));
+    state.take(&json!("call"), &call("apply_edit", "main.py", "c2")).unwrap();
+    state.take(&json!("diff"), &json!({"call_id": "c2", "files": [{"path": "main.py", "op": "modified", "plus": 2, "minus": 1, "diff": "-a\n+b"}]})).unwrap();
+    assert!(state.summary_line(true).starts_with("Ha creato 1 file, ha modificato 1 file · "), "{}", state.summary_line(true));
+    // The job's whole diff at the end can say it too.
+    let mut late = live::LiveState::new();
+    late.take(&json!("call"), &call("write_file", "app/main.rs", "c3")).unwrap();
+    late.take(&json!("changes"), &json!({"files": [{"path": "app/main.rs", "op": "added", "plus": 40, "minus": 0, "diff": "+fn main() {}"}]})).unwrap();
+    assert_eq!(late.summary_line(false), "Crea 1 file");
+}
