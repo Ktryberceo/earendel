@@ -9,6 +9,28 @@ use crate::resident_model::io::{self, PyExc, PyResult};
 use serde_json::{json, Value};
 
 pub const PREFIX: &str = "/earendel/ui/literal-v1";
+/// Where every UI asset path starts; [`prefix`] adds this build's identity.
+pub const UI: &str = "/earendel/ui/";
+
+/// The prefix of this build's UI assets: `/earendel/ui/literal-<id>`, `<id>` from the host executable
+/// (its path, size and modification time). The chunks keep their names across Earendel builds while
+/// their content changes (patch_open_webui.py): under one fixed prefix the app's WebView kept serving
+/// a chunk from an earlier build (final build, 2026-11-25: the cache held only the unpatched Stop, and
+/// no Stop reached the host). A new build is a new URL.
+pub fn prefix() -> &'static str {
+    static ONE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ONE.get_or_init(|| {
+        let identity = std::env::current_exe().ok().and_then(|exe| {
+            let meta = std::fs::metadata(&exe).ok()?;
+            let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
+            Some(format!("{}|{}|{modified}", exe.display(), meta.len()))
+        });
+        match identity {
+            Some(id) => format!("{UI}literal-{}", &pycompat::text::sha256_hex(id.as_bytes())[..12]),
+            None => PREFIX.to_string(),
+        }
+    })
+}
 pub const CHUNK: &str = "/_app/immutable/chunks/BCYN5LlE.js";
 pub const SHA256: &str = "9cda4840053aa3c7284725f4b18dcbe6b07bc22bce16d376d6534961dfa21696";
 
@@ -82,7 +104,15 @@ pub fn asset_path_with(route: &str, prefix: &str) -> String {
 }
 
 pub fn asset_path(route: &str) -> String {
-    asset_path_with(route, PREFIX)
+    // Any build's prefix (`/earendel/ui/<one segment>`): a page an earlier build served still loads.
+    if let Some(rest) = route.strip_prefix(UI) {
+        if let Some((segment, _)) = rest.split_once('/') {
+            if !segment.is_empty() {
+                return asset_path_with(route, &format!("{UI}{segment}"));
+            }
+        }
+    }
+    route.to_string()
 }
 
 /// `bytes.replace(old, new)`: every non-overlapping occurrence, left to right.
@@ -107,7 +137,7 @@ pub fn html_with(payload: &[u8], prefix: &str) -> Vec<u8> {
 }
 
 pub fn html(payload: &[u8]) -> Vec<u8> {
-    html_with(payload, PREFIX)
+    html_with(payload, prefix())
 }
 
 pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
@@ -150,11 +180,26 @@ mod tests {
     #[test]
     fn versioned_graph_and_only_static_routes() {
         let changed = html(b"<script>import(\"/_app/immutable/entry/app.js\")</script>");
-        assert!(String::from_utf8(changed).unwrap().contains(PREFIX));
+        assert!(String::from_utf8(changed).unwrap().contains(&format!("{}/_app/immutable/entry/app.js", prefix())));
         assert_eq!(asset_path(&format!("{PREFIX}{CHUNK}")), CHUNK);
         assert_eq!(asset_path(&format!("{PREFIX}/static/loader.js")), "/static/loader.js");
         for route in ["/api/chat/completions", "/c/a", &format!("{PREFIX}/api/config")] {
             assert_eq!(asset_path(route), route);
         }
     }
+
+    /// Final build (2026-11-25): the WebView's cache held the earlier build's chunk under the fixed
+    /// prefix, so the patched Stop never ran. The prefix carries this build's identity, stays the
+    /// same within a run, and the asset paths of an earlier prefix still map.
+    #[test]
+    fn each_build_serves_its_ui_under_its_own_prefix() {
+        assert!(prefix().starts_with("/earendel/ui/literal-") && prefix() != PREFIX, "{}", prefix());
+        assert_eq!(prefix(), prefix());
+        assert_eq!(asset_path(&format!("{}{CHUNK}", prefix())), CHUNK);
+        assert_eq!(asset_path(&format!("{PREFIX}{CHUNK}")), CHUNK, "a page of an earlier build still loads");
+        assert_eq!(asset_path("/earendel/ui/literal-abc/static/loader.js"), "/static/loader.js");
+        assert_eq!(asset_path("/earendel/ui/literal-abc/api/config"), "/earendel/ui/literal-abc/api/config");
+        assert_eq!(asset_path("/earendel/ui//_app/immutable/x.js"), "/earendel/ui//_app/immutable/x.js");
+    }
+
 }
