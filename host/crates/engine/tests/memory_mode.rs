@@ -16,23 +16,24 @@ fn gib(n: u64) -> u64 {
 }
 
 #[test]
-fn the_setting_reads_two_one_and_auto_and_defaults_to_two() {
+fn the_setting_reads_two_one_and_auto_and_defaults_to_auto() {
     let dir = std::env::temp_dir().join(format!("earendel-memory-mode-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("model-engine.json");
     for (text, mode) in [(r#"{"memory_mode": "one"}"#, MemoryMode::One), (r#"{"memory_mode": "auto"}"#, MemoryMode::Auto),
-                         (r#"{"memory_mode": "two"}"#, MemoryMode::Two), (r#"{"memory_mode": "tre"}"#, MemoryMode::Two), ("{}", MemoryMode::Two)] {
+                         (r#"{"memory_mode": "two"}"#, MemoryMode::Two), (r#"{"memory_mode": "tre"}"#, MemoryMode::Auto), ("{}", MemoryMode::Auto)] {
         std::fs::write(&file, text).unwrap();
         assert_eq!(Settings::read(&file).memory_mode, mode, "{text}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(Settings::default().memory_mode, MemoryMode::Auto, "by the Mac's memory (2026-11-25)");
 }
 
 #[test]
 fn auto_is_one_only_when_light_does_not_fit_beside_the_largest_level() {
     let budget = budget_gb(gib(64), None);
     let mut c = Catalog::pinned();
-    // Arc's own models: Light 11.09 + Medium 26.56 = 37.65 GB fit in 41.23.
+    // Arc's own Q4 models: Light 11.09 + Medium 26.56, each with 1.5 GB of margin, = 40.65 GB fit in 45.01.
     assert!(!MemoryMode::Auto.one_model(budget, &c.entries));
     // Inkling 2 Mini Q8_0 as Heavy: 38.82 + 11.09 do not fit.
     c.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap().memory_gb = Some((38.82, 0.0));
@@ -50,7 +51,7 @@ fn with_one_model_light_is_not_resident_and_heavy_has_the_whole_budget() {
     c.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap().memory_gb = Some((38.82, 0.0));
     let plan = Plan::with_mode(budget, &c.entries, true);
     let roles: Vec<Role> = plan.resident.iter().map(|r| r.role).collect();
-    assert_eq!(roles, vec![Role::Heavy], "no Light; the documents model does not fit beside 38.8 GB");
+    assert_eq!(roles, vec![Role::Heavy, Role::Embedding], "no Light; the documents model (3.77) fits beside 38.8 GB in 45.0");
     let two = Plan::with_mode(budget, &c.entries, false);
     assert_eq!(two.resident.first().map(|r| r.role), Some(Role::Light), "two keeps today's plan");
 }
@@ -101,7 +102,8 @@ fn with_one_model_light_s_requests_go_to_the_loaded_level_and_light_never_comes_
 }
 
 /// 2026-11-24: this Mac's `memory_reserve_gb` 23.719 gives a 45 GB budget. A 42.1 GB Heavy file plans with
-/// one slot in «one» and fits «Usa per» within that budget, not within the default 41.2.
+/// one slot in «one» and fits «Usa per» within that budget; since 2026-11-25 the default reserve (34.5 %)
+/// gives the same budget, where the old 40 % (41.2) refused it.
 #[test]
 fn a_configured_reserve_plans_a_heavy_file_the_default_would_refuse() {
     let budget = budget_gb(gib(64), Some(23.719));
@@ -112,7 +114,8 @@ fn a_configured_reserve_plans_a_heavy_file_the_default_would_refuse() {
     let heavy = plan.resident.iter().find(|r| r.role == Role::Heavy).expect("Heavy resident");
     assert_eq!((heavy.slots, (heavy.gb * 10.0).round() / 10.0), (1, 42.1));
     assert!(role_files::fits_in(Role::Heavy, 42.1, budget, true));
-    assert!(!role_files::fits_in(Role::Heavy, 42.1, budget_gb(gib(64), None), true), "the default 41.2 refuses it");
+    assert!(role_files::fits_in(Role::Heavy, 42.1, budget_gb(gib(64), None), true), "the default 45.0 holds it");
+    assert!(!role_files::fits_in(Role::Heavy, 42.1, budget_gb(gib(64), Some(27.49)), true), "the old 41.2 refused it");
 }
 
 /// 2026-11-24, lavori-veloci «trottola» (output/lavori-veloci-live/qwen38-trottola-engine.log): in
@@ -255,4 +258,35 @@ fn with_one_model_a_level_that_loads_sends_the_idle_one_away_even_with_room() {
     assert_eq!(p.admit(&v, "medium", true, false, Instant::now()), Decision::Use { id: "medium".into(), unload: vec!["heavy".into()], note: None });
     let mut two = Policy::with_mode(Duration::from_secs(60), false);
     assert_eq!(two.admit(&v, "medium", true, false, Instant::now()), Decision::Use { id: "medium".into(), unload: vec![], note: None }, "«two»: beside it");
+}
+
+/// The RAM rule measured by classifica-modelli (output/classifica-modelli/RAPPORTO.md, «Regola della
+/// RAM»): need = Metal cost with MTP + 1.5 GB, budget = RAM − 34.5 % (at least 8 GB); two models only
+/// when Light and the largest level fit together. Measured on this Mac at 256K, q8_0 KV: Heavy Qwen3.6
+/// 35B-A3B Q8_0 + MTP 42.11 GB, Medium Gemma 4 26B-A4B Q8_0 + MTP 32.67; Light Qwen3.5 4B Q8_0 + MTP
+/// 6.5 at 32K (the context it is measured at).
+#[test]
+fn auto_follows_the_measured_ram_rule_from_16_to_128_gb() {
+    let mut c = Catalog::pinned();
+    for e in &mut c.entries {
+        e.memory_gb = match e.role {
+            Role::Light => Some((6.5, 0.0)),
+            Role::Medium => Some((32.67, 0.0)),
+            Role::Heavy => Some((42.11, 2.9)),
+            _ => e.memory_gb,
+        };
+    }
+    for (gib_ram, budget, one) in [(16, 9.18, true), (32, 22.51, true), (64, 45.01, true), (128, 90.03, false)] {
+        let b = budget_gb(gib(gib_ram), None);
+        assert!((b - budget).abs() < 0.01, "{gib_ram} GB: budget {b}");
+        assert_eq!(MemoryMode::Auto.one_model(b, &c.entries), one, "{gib_ram} GB");
+    }
+    // 64 GB: Heavy alone (43.6 with its margin) fits the budget; with Light (8.0) it does not.
+    let b = budget_gb(gib(64), None);
+    let plan = Plan::with_mode(b, &c.entries, true);
+    assert_eq!(plan.resident.iter().find(|r| r.role == Role::Heavy).map(|r| r.slots), Some(1));
+    // 128 GB: Light, Heavy and Medium stay loaded together, each with its margin.
+    let plan = Plan::with_mode(budget_gb(gib(128), None), &c.entries, false);
+    let roles: Vec<Role> = plan.resident.iter().map(|r| r.role).collect();
+    assert!(roles.contains(&Role::Light) && roles.contains(&Role::Heavy) && roles.contains(&Role::Medium), "{roles:?}");
 }
