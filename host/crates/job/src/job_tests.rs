@@ -3012,11 +3012,49 @@ fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 3)["ok"], json!(true));
     assert_eq!(call("write_file", json!({"path": "new.js", "content": long.clone()}), 4)["ok"], json!(true));
     assert_eq!(call("write_file", json!({"path": "app.js", "content": long.clone()}), 5)["reason"], json!("edit_required"), "refused again");
+    // final2: a reason the model writes itself (copied from the refusal) does not unlock it.
     let with_reason = call("write_file", json!({"path": "app.js", "content": long.replace("= 3;", "= 30;"), "rewrite_reason": "riscrittura richiesta dalla persona"}), 6);
-    assert_eq!(with_reason["ok"], json!(true), "with a reason it goes through: {with_reason}");
+    assert_eq!(with_reason["reason"], json!("edit_required"), "a model's own reason is refused: {with_reason}");
+    let detail = with_reason["detail"].as_str().unwrap();
+    assert!(detail.contains("apply_edit") && !detail.contains("rewrite_reason"), "no way out offered: {detail}");
     // The model knows before writing: the tool's description says so.
     let write = crate::developer_tools::tools().as_array().unwrap().iter().find(|f| f["function"]["name"] == "write_file").cloned().unwrap();
-    assert!(write["function"]["description"].as_str().unwrap().contains("use apply_edit"), "{write}");
+    let description = write["function"]["description"].as_str().unwrap();
+    assert!(description.contains("use apply_edit") && description.contains("person asked"), "{write}");
+}
+
+/// final2 (progetto-465069ed0c5c): a whole write_file refused after 228 s, then the same rewrite
+/// with a rewrite_reason accepted after 237 s more. A long existing file is rewritten whole only
+/// when the person's latest message asks for a rewrite, in Italian or English.
+#[test]
+fn a_long_file_is_rewritten_whole_only_when_the_person_asked() {
+    use crate::tool_loop::person_asked_rewrite as asked;
+    for yes in ["Riscrivi app.js da capo", "rifai il gioco da zero", "riscrivilo tutto", "Ricomincia da capo, non mi piace",
+                "Please rewrite the parser", "start over with a cleaner design", "redo it from scratch", "Rifallo da capo"] {
+        assert!(asked(yes), "{yes}");
+    }
+    for no in ["Cambia il colore del pulsante", "fix the score counter", "aggiungi una riga al README",
+               "la scrittura del file è lenta", "write a test for the parser", "riscontro un errore",
+               "il contatore parte da zero", "va a capo dopo ogni riga"] {
+        assert!(!asked(no), "{no}");
+    }
+    // A continued request: only the latest reply counts, not an earlier «riscrivi».
+    let label = earendel_core::developer_intent::FOLLOW_LABEL;
+    assert!(!asked(&format!("Riscrivi app.js da capo{label}ora cambia il colore")));
+    assert!(asked(&format!("Fai un gioco{label}riscrivilo da zero")));
+
+    let long: String = (1..=60).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[("app.js", long.as_str())]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("node");
+    c["request"] = json!(format!("Fai un contatore{label}riscrivi app.js da capo, è troppo confuso"));
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let arguments = job.tool_arguments("write_file", &json!({"path": "app.js", "content": long.replace("= 3;", "= 30;")})).unwrap();
+    let written = block(job.call_tool(&h, "write_file", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(written["ok"], json!(true), "the person asked: {written}");
 }
 
 
