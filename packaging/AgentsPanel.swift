@@ -1,4 +1,5 @@
 import Cocoa
+import WebKit
 
 /// The "Agenti" panel: Arc's running job and its subagents as a small tree that follows the host
 /// (`GET /earendel/agents`), with a Stop per row (`POST /earendel/agents/{id}/stop`). The host
@@ -19,6 +20,8 @@ struct AgentRowModel: Equatable {
     let lastStep: String
     let summary: String
     let stoppable: Bool
+    /// The chat whose turn runs this job (the host's `chat_id`, on a job's own row only).
+    var chatID: String? = nil
 
     init?(_ row: [String: Any]) {
         guard let id = row["id"] as? String, !id.isEmpty, let status = row["status"] as? String else { return nil }
@@ -32,6 +35,7 @@ struct AgentRowModel: Equatable {
         lastStep = (row["last_step"] as? [String: Any])?["text"] as? String ?? ""
         summary = row["summary"] as? String ?? ""
         stoppable = row["stoppable"] as? Bool ?? false
+        chatID = (row["chat_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 
@@ -61,6 +65,38 @@ struct AgentsState: Equatable {
         return AgentsState(active: value["active"] as? Bool ?? false, trees: trees,
                            emptyText: value["empty_text"] as? String ?? AgentsState.idle.emptyText,
                            chat: (value["chat"] as? [[String: Any]] ?? []).compactMap(AgentRowModel.init))
+    }
+}
+
+/// The chat a job's own Ferma stops, when the host names it: the job's row (not a subagent's)
+/// with a chat id the web Stop would send. final2: the native Ferma's `POST /earendel/agents/{id}/stop`
+/// stopped nothing and logged nothing, while the chat's Stop goes through
+/// `POST /api/tasks/chat/{id}/stop`, which the host logs («stop chat …: N running job(s) matched»).
+func agentJobStopChat(_ id: String, trees: [AgentTree]) -> String? {
+    guard let job = trees.first(where: { $0.job.id == id })?.job, let chat = job.chatID,
+          (1...64).contains(chat.count), chat.allSatisfy({ ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "-" }) else { return nil }
+    return chat
+}
+
+/// The web Stop's own request, run in the chat's page: the same `fetch` the page's Stop button
+/// sends, so it carries the page's token, cookies and window header (the host stops a job only for
+/// the request that matches its turn's). `done` gets the HTTP status, 0 when it did not run.
+func runChatStop(in webView: WKWebView?, chat: String, done: @escaping (Int) -> Void) {
+    guard let webView else { return done(0) }
+    let script = """
+    const reply = await window.fetch('/api/tasks/chat/' + encodeURIComponent(chat) + '/stop', {method: 'POST', headers: {
+      'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
+    }, body: '{}'});
+    return reply.status;
+    """
+    webView.callAsyncJavaScript(script, arguments: ["chat": chat], in: nil, in: .page) { result in
+        let code: Int
+        switch result {
+        case .success(let value): code = (value as? NSNumber)?.intValue ?? 0
+        case .failure: code = 0
+        }
+        NSLog("Earendel: Ferma sent the chat Stop for \(chat): HTTP \(code)")
+        done(code)
     }
 }
 
@@ -333,6 +369,10 @@ final class AgentsPanel: NSObject, NSWindowDelegate {
     private let client = WorkspaceClient()
     private var timer: Timer?
     private var polling = false
+    /// The trees of the last answer (what Ferma looks a job's chat up in).
+    var trees: [AgentTree] = []
+    /// Sends the chat Stop for a job's own row (the window wires it to the chat's page).
+    var stopChat: ((String, @escaping (Int) -> Void) -> Void)?
 
     override init() {
         super.init()
@@ -366,7 +406,9 @@ final class AgentsPanel: NSObject, NSWindowDelegate {
         client.request("GET", "/earendel/agents") { [weak self] code, value in
             guard let self else { return }
             self.polling = false
-            self.view.show(code == 200 ? AgentsState.parse(value) : nil)
+            let state = code == 200 ? AgentsState.parse(value) : nil
+            self.trees = state?.trees ?? []
+            self.view.show(state)
         }
     }
 
@@ -377,7 +419,18 @@ final class AgentsPanel: NSObject, NSWindowDelegate {
 
     /// The host's stop; checks replace it.
     lazy var sendStop: (String) -> Void = { [weak self] id in
-        guard let self, let path = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-"))) else { return }
-        self.client.request("POST", "/earendel/agents/\(path)/stop") { [weak self] _, _ in self?.refresh() }
+        guard let self else { return }
+        // A job's own row: the chat's Stop, as the page sends it; a subagent's: the panel's route.
+        if let chat = agentJobStopChat(id, trees: self.trees), let stopChat = self.stopChat {
+            return stopChat(chat) { [weak self] code in
+                if code == 200 { self?.refresh() } else { self?.stopByAgents(id) }
+            }
+        }
+        self.stopByAgents(id)
+    }
+
+    private func stopByAgents(_ id: String) {
+        guard let path = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-"))) else { return }
+        client.request("POST", "/earendel/agents/\(path)/stop") { [weak self] _, _ in self?.refresh() }
     }
 }

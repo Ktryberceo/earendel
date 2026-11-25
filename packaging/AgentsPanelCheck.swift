@@ -131,6 +131,25 @@ enum AgentsPanelCheck {
         panel.stop("a2")
         ConfirmAction.answer = nil
         expect(sent == ["a2"], "Ferma: stopped after the yes")
+        // final2: a job's own Ferma sends the chat's Stop (the page's request), a subagent's the panel's route.
+        var withChat = working
+        var chatJob = (withChat["jobs"] as! [[String: Any]])[0]
+        chatJob["chat_id"] = "chat-7f3a"
+        withChat["jobs"] = [chatJob]
+        let chatTrees = AgentsState.parse(withChat)!.trees
+        expect(chatTrees[0].job.chatID == "chat-7f3a" && chatTrees[0].agents.allSatisfy { $0.chatID == nil }, "the job's chat is read")
+        expect(agentJobStopChat("j1", trees: chatTrees) == "chat-7f3a", "a job's Ferma stops its chat")
+        expect(agentJobStopChat("a1", trees: chatTrees) == nil, "a subagent's Ferma is not the chat Stop")
+        expect(agentJobStopChat("j1", trees: AgentsState.parse(working)!.trees) == nil, "no chat id: no chat Stop")
+        chatJob["chat_id"] = "x/../y"
+        withChat["jobs"] = [chatJob]
+        expect(agentJobStopChat("j1", trees: AgentsState.parse(withChat)!.trees) == nil, "a malformed chat id is not sent")
+        let wired = AgentsPanel()
+        wired.trees = chatTrees
+        var chats: [String] = []
+        wired.stopChat = { chat, done in chats.append(chat); done(200) }
+        wired.sendStop("j1")
+        expect(chats == ["chat-7f3a"], "job Ferma: the chat Stop is sent \(chats)")
         expect(second.stopButton?.isEnabled == false, "pressed once")
         expect(view.empty(isHidden: true), "no empty state with work")
 

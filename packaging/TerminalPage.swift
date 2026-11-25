@@ -671,8 +671,21 @@ final class TerminalPresenter {
     /// The host's stop; checks replace it.
     lazy var sendStop: (String) -> Void = { [weak self] id in
         guard let self else { return }
+        // A job's own row: the chat's Stop, as the page sends it (AgentsPanel.swift).
+        if let chat = agentJobStopChat(id, trees: self.agents?.trees ?? []), let stopChat = self.stopChat {
+            return stopChat(chat) { [weak self] code in
+                if code == 200 { self?.refresh() } else { self?.stopByAgents(id) }
+            }
+        }
+        self.stopByAgents(id)
+    }
+
+    /// Sends the chat Stop for a job's own row (the window wires it to the chat's page).
+    var stopChat: ((String, @escaping (Int) -> Void) -> Void)?
+
+    private func stopByAgents(_ id: String) {
         let path = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
-        self.client.request("POST", "/earendel/agents/\(path)/stop") { [weak self] _, _ in self?.refresh() }
+        client.request("POST", "/earendel/agents/\(path)/stop") { [weak self] _, _ in self?.refresh() }
     }
 }
 
