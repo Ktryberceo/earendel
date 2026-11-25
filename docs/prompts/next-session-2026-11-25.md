@@ -46,6 +46,11 @@ is on branch `ai/lavori-veloci`, merged into main once the final build was tried
   and is lost (developer_runtime/owned.rs, begin_turn). Wait for the previous job to end (up to 30 s),
   then start it, or say plainly that the previous job is still stopping. The Stop now ends the model
   turn in progress (0d29d8e6) and logs what it matched (96a6d3c4): read that log line from a live Stop.
+- One delivery, one implementation: on build 23 the football job delivered index.html AND a tkinter
+  main.py of the same game, and the follow-up then changed main.py while the person opens index.html
+  (collaudo-app, progetto-3753cb058ab5, request 4a84fd8971db4d1892a241b353d58cb6). Make the facts name the
+  file the person is told to open, keep a follow-up on that file, and refuse or note a second
+  implementation of the same request.
 - The `draft` key for role files (MTP heads for Light/Medium from role files).
 - Learned skills (`developer_skill_learning`) queue only «verified» jobs, which no longer exist:
   decide with miglioramento's outcomes (the person's next message) what replaces that signal.
