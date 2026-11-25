@@ -84,11 +84,12 @@ pub fn vision_schema() -> &'static Value {
 }
 
 /// The delivery's reasons, written by the host (Italian, like every chat text), in priority order.
-pub const REASONS: [(&str, &str); 18] = [
+pub const REASONS: [(&str, &str); 19] = [
     ("no_contract", "non ho potuto preparare le prove per usarlo come lo useresti tu, quindi nessuno l’ha visto funzionare"),
     ("not_runnable", "non c’è niente da eseguire che io possa provare come lo useresti"),
     ("missing_command", "il comando con cui lo useresti non c’è nel progetto"),
     ("not_executed", "non sono riuscito a eseguire il programma come lo useresti"),
+    ("derived_mismatch", "un valore che la prova aveva ricavato dalla richiesta non compare nel risultato: non so se sbaglia la prova o il programma"),
     ("no_expected_values", "le prove sono andate a buon fine ma nessuna aveva un valore atteso da confrontare, quindi nessuno ha verificato che i risultati siano giusti"),
     ("check_failed", "una prova dell’host non è passata e il lavoro è stato consegnato così com’è, senza rifarlo"),
     ("target_not_found", "un controllo che la prova doveva usare non c’è nella pagina: la prova, scritta prima della pagina, non si è potuta fare"),
@@ -313,9 +314,15 @@ pub fn stated_shows(contract: &Value, request: &str) -> (Value, usize) {
     if let Some(checks) = out.get_mut("checks").and_then(Value::as_array_mut) {
         for check in checks {
             let shows: Vec<Value> = py::list(get(check, "shows")).to_vec();
-            let kept: Vec<Value> = shows.iter().filter(|t| said.contains(&crate::developer_acceptance::squashed(&py::str_of(t)).to_lowercase())).cloned().collect();
+            let stated = |t: &&Value| said.contains(&crate::developer_acceptance::squashed(&py::str_of(t)).to_lowercase());
+            let kept: Vec<Value> = shows.iter().filter(stated).cloned().collect();
+            let derived: Vec<Value> = shows.iter().filter(|t| !stated(t)).cloned().collect();
             dropped += shows.len() - kept.len();
             check["shows"] = Value::Array(kept);
+            // Not in the request's words: the contract model's own reading, compared but never blocking.
+            if !derived.is_empty() {
+                check["derived"] = Value::Array(derived);
+            }
         }
     }
     (out, dropped)
@@ -600,6 +607,27 @@ pub fn shows_found(fragment: &str, observed: &str) -> bool {
     hay.contains(&needle)
 }
 
+/// A value the contract derived: as [`shows_found`], and a number also by value, decimals at the coarser
+/// of the two precisions (212 is 212.00; 37.78 is 37.7778), since its arithmetic and the program's formatting differ.
+fn derived_found(fragment: &str, observed: &str) -> bool {
+    if shows_found(fragment, observed) {
+        return true;
+    }
+    let number = |t: &str| -> Option<(f64, usize)> {
+        let t = t.replace(',', ".");
+        Some((t.parse::<f64>().ok()?, t.split_once('.').map_or(0, |(_, d)| d.len())))
+    };
+    let Some((want, want_digits)) = number(squash(fragment).trim()).filter(|_| pycompat::pyre!(r"[-+]?[0-9]+([.,][0-9]+)?").is_fullmatch(squash(fragment).trim())) else {
+        return false;
+    };
+    let round = |x: f64, d: usize| (x * 10f64.powi(d as i32)).round();
+    pycompat::pyre!(r"[-+]?[0-9]+(?:[.,][0-9]+)?").findall(&squash(observed)).iter().filter_map(|m| number(m.one())).any(|(seen, seen_digits)| {
+        // An integer on either side is compared exactly (212 is not 211.5); decimals at the coarser precision.
+        let d = want_digits.min(seen_digits);
+        if d == 0 { want == seen } else { round(want, d) == round(seen, d) }
+    })
+}
+
 /// Identity of a run's input (equality only; never compared across hosts).
 pub fn input_key(given: &Value) -> String {
     let mut parts = json!([get(given, "args"), get(given, "stdin"), get(given, "files"), get(given, "keys"),
@@ -864,8 +892,25 @@ pub fn verdict(contract: &Value, observations: &[Value], judged: &Map<String, Va
         !py::list(get(c, "shows")).is_empty()
             || py::list(get(get(c, "given"), "steps")).iter().any(|step| get(step, "change").as_str().is_some_and(|ch| ch != "none"))
     });
+    // With nothing the request states, values the contract derived (its own reading, possibly wrong
+    // arithmetic) decide: all agreeing with the program is a comparison; one missing leaves the
+    // delivery «non verificato» naming it, never sent back. With stated values they are not used.
     if !compares {
-        return reserved(out, "no_expected_values", String::new());
+        let mut agreed = false;
+        for row in &rows {
+            let derived = strs(get(checks.get(index_of(row)).unwrap_or(&Value::Null), "derived"));
+            if derived.is_empty() || py::truthy(get(row, "timed_out")) {
+                continue;
+            }
+            let seen = text_of_row(row);
+            match derived.iter().find(|d| !derived_found(d, &seen)) {
+                Some(missing) => return reserved(out, "derived_mismatch", trf!("prova {}: atteso «{}» (calcolato dalla richiesta), non trovato", index_of(row) + 1, missing)),
+                None => agreed = true,
+            }
+        }
+        if !agreed {
+            return reserved(out, "no_expected_values", String::new());
+        }
     }
     // A page only opened and watched was not used as the person would (founder's rule, 2026-11-24:
     // a browser check that performed no interaction is not a verification).
@@ -1407,9 +1452,14 @@ fn output_of_in(contract: &Value, given: &Value, sources: &[String]) -> String {
         .unwrap_or_default()
 }
 
-/// A check whose program writes a named file ([`output_of`]).
+/// A check whose program writes a named file ([`output_of`]), or any script an interpreter runs: each
+/// in a fresh folder with a copy of the sources, as a person runs it in theirs. collaudo-app, build 20:
+/// a to-do list's checks shared the tasks.json earlier runs left (ids began at 3), and a default
+/// data path under build/ worked only because the host's build/ existed.
 fn runs_in_folder(contract: &Value, output: &str) -> bool {
-    matches!(get(contract, "kind").as_str(), Some("cli" | "file" | "image")) && !output.is_empty()
+    const INTERPRETERS: [&str; 7] = ["python3", "python", "node", "ruby", "perl", "bash", "sh"];
+    matches!(get(contract, "kind").as_str(), Some("cli" | "file" | "image"))
+        && (!output.is_empty() || get(contract, "command")[0].as_str().is_some_and(|p| INTERPRETERS.contains(&p)))
 }
 
 /// Text files the program wrote in [`RUN_DIR`] other than its sources, its inputs and `output`.
@@ -2980,6 +3030,52 @@ mod tests {
         assert_ne!(verdict["state"], json!("observed_pass"), "{verdict}");
         // With a concrete expected value the same programs are caught as before (missing_text, not_matched).
         assert_eq!(run_web(wrong_way, &flight_contract())["reason"], json!("not_matched"));
+    }
+
+    /// collaudo-app, build 20: each check of a script runs in a fresh folder of its own (the to-do
+    /// list's second check found the first one's tasks.json), and the folder is emptied after.
+    #[test]
+    fn every_script_check_runs_in_a_fresh_folder() {
+        let cli = json!({"kind": "cli", "command": ["python3", "main.py"]});
+        assert!(runs_in_folder(&cli, ""));
+        assert!(!runs_in_folder(&json!({"kind": "cli", "command": ["{program}"]}), ""));
+        assert!(!runs_in_folder(&json!({"kind": "web", "command": []}), ""));
+        assert!(runs_in_folder(&json!({"kind": "cli", "command": ["{program}"]}), "out.csv"));
+    }
+
+    /// collaudo-app, build 20: a Celsius converter's contract wrote «212» for 100 °C, but values the
+    /// request does not literally contain were dropped (shows_not_stated) and the correct page went out
+    /// «nessun valore atteso». They are kept as `derived`: the contract model's own reading. When the
+    /// program shows the same value, two independent readings agree (verified); when it does not, the
+    /// delivery is «non verificato» with the value named, never sent back (who is wrong is not known).
+    #[test]
+    fn values_the_contract_derived_count_when_the_program_agrees() {
+        let request = "Un programma che converte i gradi Celsius.";
+        let contract = json!({"kind": "cli", "command": ["python3", "main.py"], "checks": [
+            {"given": {"args": ["100"], "stdin": "", "files": []}, "sees": "212 gradi Fahrenheit", "shows": ["212", "Fahrenheit"]}]});
+        let (stated, dropped) = stated_shows(&contract, request);
+        assert_eq!(dropped, 2);
+        assert_eq!((stated["checks"][0]["shows"].clone(), stated["checks"][0]["derived"].clone()), (json!([]), json!(["212", "Fahrenheit"])));
+        // The judge read «sees» and agreed; the derived values are compared on top of it.
+        let yes: Map<String, Value> = [("0".to_string(), json!({"matches": true}))].into_iter().collect();
+        let row = |out: &str| [json!({"origin": "check", "index": 0, "ran": true, "timed_out": false, "exit_code": 0, "observed": out, "text": out})];
+        let right = verdict(&stated, &row("100 °C = 212.00 °F (Fahrenheit)"), &yes, &s("x"));
+        assert_eq!(right["state"], json!("observed_pass"), "{right}");
+        let wrong = verdict(&stated, &row("100 °C = 180.00 °F (Fahrenheit)"), &yes, &s("x"));
+        assert_eq!((wrong["state"].clone(), wrong["reason"].clone()), (json!("reserved"), json!("derived_mismatch")), "{wrong}");
+        assert!(wrong["detail"].as_str().unwrap().contains("212"), "{wrong}");
+        assert!(!blocking("derived_mismatch"));
+        assert!(derived_found("212", "212.00 °F") && derived_found("37.7778", "= 37.78") && derived_found("37,78", "37.7778"));
+        assert!(!derived_found("212", "2120 °F") && !derived_found("212", "211.5"));
+        // With a value the request states, a derived one is not used (it may be the contract's wrong
+        // arithmetic: «Mancano 0 giorni» beside the stated «manca 1 GIORNO»).
+        let both = json!({"kind": "cli", "command": ["python3", "main.py"], "checks": [
+            {"given": {"args": ["100"], "stdin": "", "files": []}, "sees": "x", "shows": ["°F"], "derived": ["999"]}]});
+        assert_eq!(verdict(&both, &row("212.00 °F"), &yes, &s("x"))["state"], json!("observed_pass"));
+        // Only derived values, all agreeing: that is a comparison too (no longer «nessun valore atteso»).
+        let only = json!({"kind": "cli", "command": ["python3", "main.py"], "checks": [
+            {"given": {"args": ["100"], "stdin": "", "files": []}, "sees": "x", "shows": [], "derived": ["212"]}]});
+        assert_eq!(verdict(&only, &row("212.00"), &yes, &s("x"))["state"], json!("observed_pass"));
     }
 
     /// collaudo-app, build 8: «il gatto nero salta sul muro alto» has two longest words; the program
