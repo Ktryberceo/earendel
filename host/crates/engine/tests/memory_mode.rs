@@ -132,9 +132,9 @@ fn with_one_model_the_asked_level_replaces_an_idle_kept_level() {
     let mut p = Policy::with_mode(Duration::from_secs(60), true);
     let d = p.admit(&v, "heavy", false, false, Instant::now());
     assert_eq!(d, Decision::Use { id: "heavy".into(), unload: vec!["medium".into()], note: None });
-    // «two» keeps today's rule: a big kept model leaves only for a larger one or the person's choice.
+    // «two» too since collaudo-app build 20: the level asked gets its model, the idle previous one leaves.
     let d = Policy::with_mode(Duration::from_secs(60), false).admit(&v, "heavy", false, false, Instant::now());
-    assert!(matches!(d, Decision::Use { ref id, .. } if id == "medium"), "{d:?}");
+    assert_eq!(d, Decision::Use { id: "heavy".into(), unload: vec!["medium".into()], note: None });
 }
 
 /// The trottola's own case: Heavy resident with 3 slots (32.6 GB), loaded and idle, and the job names
@@ -255,4 +255,44 @@ fn with_one_model_a_level_that_loads_sends_the_idle_one_away_even_with_room() {
     assert_eq!(p.admit(&v, "medium", true, false, Instant::now()), Decision::Use { id: "medium".into(), unload: vec!["heavy".into()], note: None });
     let mut two = Policy::with_mode(Duration::from_secs(60), false);
     assert_eq!(two.admit(&v, "medium", true, false, Instant::now()), Decision::Use { id: "medium".into(), unload: vec![], note: None }, "«two»: beside it");
+}
+
+/// collaudo-app build 20, default setup («two», roles {}), 02:45 (output/collaudo-app/out/b20a-0241-engine.log):
+/// the person chatted on Medium (Heavy «unloaded explicitly to make room for qwen3.8-27b»), then asked
+/// Heavy for a job. The job held Light out; Medium (26.6 GB, kept) stayed loaded and Heavy «is waiting
+/// for the Mac to free memory (it needs 30.4 GB including the margin, macOS has 20.0 free);
+/// qwen3.8-27b answers», five times, and the job ended local_model_invalid in 46 s. The level asked gets
+/// its model: the idle previous level leaves for it.
+#[test]
+fn the_level_asked_replaces_the_idle_previous_level_in_two_as_in_one() {
+    let mut medium = model("qwen3.8-27b", Role::Medium, 26.6, true, false);
+    medium.kept = true;
+    let v = View {
+        budget_gb: Some(45.0),
+        models: vec![model("qwen3.5-9b", Role::Light, 11.1, false, true), model("qwen3.6-35b-coding", Role::Heavy, 25.4, false, true), medium],
+        reading: Reading { strict_gb: Some(0.0), macos_gb: Some(20.0), swap_growth_gb: None },
+        light_held: true,
+    };
+    let mut two = Policy::with_mode(Duration::from_secs(600), false);
+    let d = two.admit(&v, "qwen3.6-35b-coding", false, false, Instant::now());
+    assert_eq!(d, Decision::Use { id: "qwen3.6-35b-coding".into(), unload: vec!["qwen3.8-27b".into()], note: None });
+}
+
+/// A job's level that cannot load even once the idle levels left is refused with the reason, never
+/// answered by another level: a job run by a model it did not ask for fails without saying why.
+#[test]
+fn a_job_s_level_that_cannot_load_is_refused_not_answered_by_another_level() {
+    let mut medium = model("qwen3.8-27b", Role::Medium, 26.6, true, false);
+    medium.busy = true;
+    let v = View {
+        budget_gb: Some(45.0),
+        models: vec![model("qwen3.5-9b", Role::Light, 11.1, false, true), model("qwen3.6-35b-coding", Role::Heavy, 25.4, false, true), medium],
+        reading: Reading { strict_gb: Some(0.0), macos_gb: Some(20.0), swap_growth_gb: None },
+        light_held: true,
+    };
+    let mut two = Policy::with_mode(Duration::from_secs(600), false);
+    match two.admit(&v, "qwen3.6-35b-coding", false, false, Instant::now()) {
+        Decision::Refuse(n) => assert_eq!(n.asked, Role::Heavy),
+        d => panic!("another level answered the job: {d:?}"),
+    }
 }

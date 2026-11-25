@@ -367,6 +367,13 @@ impl Policy {
             if one && want.role.chat() && m.role.chat() {
                 return true;
             }
+            // The working levels replace each other in «two» too: the level asked gets its model, the
+            // idle previous one leaves (collaudo-app build 20: Medium, kept and larger, stayed loaded
+            // and answered Heavy's job, which failed in 46 s).
+            let working = |r: Role| matches!(r, Role::Medium | Role::Heavy);
+            if working(want.role) && working(m.role) {
+                return true;
+            }
             if m.resident {
                 (explicit && m.role != Role::Light) || (yields && want.role == Role::Heavy && m.role == Role::Light)
             } else {
@@ -435,6 +442,13 @@ impl Policy {
     /// that fits now, answers for `asked` with `note`; else the request is refused.
     fn stand_in(&mut self, v: &View, asked: &Model, note: Note, now: Instant) -> Decision {
         if !asked.role.chat() && asked.role != Role::Vision {
+            return Decision::Refuse(note);
+        }
+        // A job holds Light out: Heavy, its level (the host sends the person's Heavy chats to Light
+        // during a job), is refused with the reason, never answered by another level (a job run by a
+        // model it did not ask for fails without saying why).
+        if v.light_held && asked.role == Role::Heavy {
+            self.log.push(format!("{} not loaded for a job: refused with the reason, no other level answers it", asked.id));
             return Decision::Refuse(note);
         }
         let can = |m: &&Model| m.id != asked.id && m.role.chat() && (asked.role != Role::Vision || m.projector);
