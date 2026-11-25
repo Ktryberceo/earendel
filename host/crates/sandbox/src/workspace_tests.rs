@@ -1671,6 +1671,29 @@ fn express_installs_offline_and_requires() {
     assert!(missing["close"].as_array().unwrap().iter().any(|n| n == "express (npm)"), "{missing}");
 }
 
+/// collaudo-unica, 2026-11-25: the app finds Homebrew's node (`Cellar/node/V/bin/node`), whose npm
+/// lives in the keg's libexec: npm must be on run_shell's PATH and `npm install --offline express`
+/// must work in the real sandbox. Skipped without the mirror or without Homebrew node.
+#[test]
+fn npm_installs_express_offline_with_homebrew_node() {
+    let Some(packages) = crate::toolchains::offline_packages() else {
+        eprintln!("no offline mirror here: skipped");
+        return;
+    };
+    let brew = crate::sweep::py_realpath("/opt/homebrew/bin/node");
+    if !Path::new(&brew).is_file() || !packages.join("npm/cache").is_dir() {
+        eprintln!("no Homebrew node or npm cache here: skipped");
+        return;
+    }
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("brewnode"));
+    workspace.tools.node = Some(brew.clone());
+    assert!(workspace.shell_programs().contains_key("npm"), "npm beside {brew}");
+    workspace.write_file("server.js", "const express = require('express');\nconsole.log(typeof express());\n").unwrap();
+    let ran = workspace.run_shell(Some("npm install --offline --prefix build --no-audit --no-fund express && node server.js"), None, 300.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim_end().ends_with("function"), "{ran:?}");
+}
+
 /// librerie-offline, 2026-11-25: every library the skill offline-packages names, installed together
 /// and used once in the real sandbox. Slow (about a minute per interpreter): run with --ignored when
 /// the mirror changes.

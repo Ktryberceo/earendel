@@ -3471,3 +3471,16 @@ On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A l
   downloads (`cdn.openai.com/brand/openai-logos.zip`, the Anthropic press kit zip); xAI's
   (`data.x.ai/logos/...zip`) answers 403 to scripts behind a bot check, so it stays a monogram until it
   is downloaded by hand. Sources and hashes: `packaging/provider-icons/SOURCES.md`.
+
+## 2026-11-25 — Homebrew's node keeps npm outside its own prefix
+
+The sandbox looked for `npm-cli.js` only at `<node prefix>/lib/node_modules/npm/bin`, the nvm and
+official-tarball layout. The host resolves `/opt/homebrew/bin/node` to the keg
+`/opt/homebrew/Cellar/node/26.13.1_2/bin/node`, whose `lib` holds only `libnode.dylib`: npm is in the keg's
+`libexec/lib/node_modules/npm` (and linked from `/opt/homebrew/lib/node_modules/npm`). So npm and npx were never
+on run_shell's PATH, and Express, jest and vitest from the mirror could not be installed (collaudo-unica on build
+d3769b0d). The existing `express_installs_offline_and_requires` test passed by skipping: under `cargo test` the
+PATH found nvm's node first. `offline::npm_scripts` now tries `lib/`, the keg's `libexec/lib/` and the folder
+above `Cellar`; `npm_installs_express_offline_with_homebrew_node` forces the Homebrew node and runs
+`npm install --offline express` in the real sandbox. A test that skips when a tool is missing must be checked
+with the tool the app actually finds, not the one the developer's shell finds first.
