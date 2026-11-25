@@ -1,0 +1,12 @@
+{
+  "name": "earendel-offline-npm-set",
+  "private": true,
+  "description": "Curated npm set for Earendel's offline cache (scripts/offline-packages.sh). package-lock.json pins versions and integrity hashes.",
+  "dependencies": {
+    "express": "5.3.0"
+  },
+  "devDependencies": {
+    "jest": "30.5.2",
+    "vitest": "5.1.1"
+  }
+}

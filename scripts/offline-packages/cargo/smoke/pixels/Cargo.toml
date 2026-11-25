@@ -1,0 +1,10 @@
+[package]
+name = "smoke-pixels"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+pixels = "0.17.2"
+winit = "0.30"
+pollster = "0.4"
