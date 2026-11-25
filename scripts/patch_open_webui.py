@@ -101,10 +101,44 @@ def apply(site):
             problems.append(f'{name}: expected one match, found {found}: {old.splitlines()[0].strip()}')
             continue
         texts[name] = text.replace(old, new)
+    problems += frontend_problems(site)
     if not problems:
         for name, text in texts.items():
             (Path(site) / name).write_text(text, encoding='utf-8')
+        for path, text in FRONTEND_TEXTS.items():
+            path.write_text(text, encoding='utf-8')
     return problems
+
+
+# Build 23 (collaudo-app, 04:38): Stop on a running project job sent nothing. Open WebUI's stopResponse
+# (src/lib/components/chat/Chat.svelte) asks the server to stop the chat only when it holds task ids or
+# the last answer is not done; otherwise it only ends its own stream. The job ran six more turns and
+# the follow-up waited in the queue. In a saved chat Stop now always asks the server to stop it by chat
+# id; the host stops every job of that chat. The compiled chunk's name changes with each build, so the
+# file is found by its content.
+FRONTEND = 'open_webui/frontend/_app/immutable'
+STOP_OLD = 'Q=!!g()&&(q||(C==null?void 0:C.role)==="assistant"&&(C==null?void 0:C.done)!==!0);if(q||Q){if(g())'
+STOP_NEW = 'Q=!!g()&&(q||(C==null?void 0:C.role)==="assistant"&&(C==null?void 0:C.done)!==!0);if(q||Q||g()){if(g())'
+FRONTEND_TEXTS = {}
+
+
+def frontend_problems(site):
+    """Finds the one compiled file with stopResponse's condition and prepares its change."""
+    FRONTEND_TEXTS.clear()
+    folder = Path(site) / FRONTEND
+    if not folder.is_dir():
+        return [f'{FRONTEND}: not found']
+    found = []
+    for path in sorted(folder.rglob('*.js')):
+        text = path.read_text(encoding='utf-8', errors='replace')
+        count = text.count(STOP_OLD)
+        if count:
+            found.append((path, text, count))
+    if len(found) != 1 or found[0][2] != 1:
+        return [f'{FRONTEND}: expected one stopResponse condition, found {sum(c for _, _, c in found)} in {len(found)} files']
+    path, text, _ = found[0]
+    FRONTEND_TEXTS[path] = text.replace(STOP_OLD, STOP_NEW)
+    return []
 
 
 if __name__ == '__main__':

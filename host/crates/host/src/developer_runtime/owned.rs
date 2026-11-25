@@ -14,6 +14,20 @@ use serde_json::{json, Map, Value};
 
 const RUNTIMES: [(&str, &[&str]); 3] = [("rust", &["rustc", "clang"]), ("python", &["python"]), ("node", &["node"])];
 const BUSY: &str = "Una richiesta è già in corso. Arrestala o attendi il risultato.";
+/// The 409 when the job running is another chat's (build 23: a new chat got [`BUSY`] in 0.4 s while
+/// the earlier job, stopped, still ran elsewhere, and nothing said where).
+pub const BUSY_OTHER_CHAT: &str = "C'è già un lavoro in corso in un'altra chat: aspetta che finisca o fermalo da quella chat.";
+
+/// The 409's sentence, translated: [`BUSY_OTHER_CHAT`] when the running job belongs to another chat
+/// than `chat`, else [`BUSY`].
+pub fn busy_detail(chat: &Value, other_chat: &Value) -> &'static str {
+    let named = |v: &Value| v.as_str().is_some_and(|s| !s.is_empty());
+    if named(chat) && named(other_chat) && chat != other_chat {
+        tr(BUSY_OTHER_CHAT)
+    } else {
+        tr(BUSY)
+    }
+}
 const NEEDS_WINDOW: &str = "Accesso e finestra Earendel richiesti per lavorare sul progetto.";
 
 fn brief_error(fail: earendel_job::developer_review_v2::PyFail) -> RtErr {
@@ -696,7 +710,8 @@ impl<'e> Rt<'e> {
                     let reply = self.sync(lp, Some("reply"), vec![json!(200), json!(text)])?;
                     self.sync(writer, Some("write"), vec![reply])?;
                 } else {
-                    let text = py::dumps(&json!({"detail": tr(BUSY)}), &Dumps::default())?;
+                    let detail = busy_detail(&chat, &self.get(&other, "chat_id")?);
+                    let text = py::dumps(&json!({"detail": detail}), &Dumps::default())?;
                     let reply = self.sync(lp, Some("reply"), vec![json!(409), json!(text)])?;
                     self.sync(writer, Some("write"), vec![reply])?;
                 }

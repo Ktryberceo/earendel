@@ -152,7 +152,12 @@ class OpenWebUIPatch(unittest.TestCase):
             target = site / name
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('# head\n' + ''.join(o for n, o, _ in pw.PATCHES if n == name) + '# tail\n', encoding='utf-8')
+        chunk = site / pw.FRONTEND / 'chunks' / 'Ab12Cd.js'
+        chunk.parent.mkdir(parents=True, exist_ok=True)
+        chunk.write_text('const a=1;' + pw.STOP_OLD + 'await Ip(localStorage.token,g())}', encoding='utf-8')
+        (site / pw.FRONTEND / 'chunks' / 'Other.js').write_text('const b=2;', encoding='utf-8')
         self.assertEqual(pw.apply(site), [])
+        self.assertIn('if(q||Q||g()){if(g())', chunk.read_text(encoding='utf-8'))
         self.assertIn('except HTTPException:', (site / pw.AUDIO).read_text(encoding='utf-8'))
         target = site / pw.MIDDLEWARE
         text = target.read_text(encoding='utf-8')
@@ -160,6 +165,31 @@ class OpenWebUIPatch(unittest.TestCase):
         self.assertIn("'data': title,", text)
         self.assertNotEqual(pw.apply(site), [], 'applied twice: the anchors are gone, the build stops')
         self.assertIn('patch_open_webui.py', (ROOT / 'scripts/bundle-open-webui.sh').read_text(encoding='utf-8'))
+
+
+    def test_stop_always_asks_the_server_to_stop_a_saved_chat(self):
+        """Build 23: Stop on a project job sent nothing, because Open WebUI asked the server only with
+        task ids or an answer not done. The condition, run as JavaScript: a saved chat always stops."""
+        import shutil, subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node not installed')
+        cond = lambda text: text[text.index('if(') + 3:text.index('){if(g())')]
+        script = ('const g=()=>CHAT;let r=[];for(const [q,done] of [[false,true],[true,true],[false,false]]){'
+                  'const C={role:"assistant",done};const Q=!!g()&&(q||(C==null?void 0:C.role)==="assistant"&&(C==null?void 0:C.done)!==!0);'
+                  'r.push((COND)?1:0)}console.log(r.join(""))')
+        run = lambda text, chat: subprocess.run([node, '-e', script.replace('COND', cond(text)).replace('CHAT', chat)],
+                                                capture_output=True, text=True, check=True).stdout.strip()
+        self.assertEqual(run(pw.STOP_OLD, '"c1"'), '011', 'before: a done answer without task ids sent no stop')
+        self.assertEqual(run(pw.STOP_NEW, '"c1"'), '111')
+        self.assertEqual(run(pw.STOP_NEW, '""'), '010', 'no saved chat: as before')
+
+    def test_the_stop_patch_matches_the_pinned_bundle_when_it_is_on_this_mac(self):
+        site = Path('/Volumes/M2 990 PRO/Earendel-builds/dist-lavori-veloci-23/Earendel.app/Contents/Resources/open-webui/site-packages')
+        if not (site / pw.FRONTEND).is_dir():
+            self.skipTest('the pinned bundle is not on this Mac')
+        self.assertEqual(pw.frontend_problems(site), [])
+        self.assertEqual(len(pw.FRONTEND_TEXTS), 1)
 
 
 if __name__ == '__main__':

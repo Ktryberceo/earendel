@@ -1225,3 +1225,13 @@ fn the_summary_says_created_for_a_new_file_and_modified_for_one_that_existed() {
     late.take(&json!("changes"), &json!({"files": [{"path": "app/main.rs", "op": "added", "plus": 40, "minus": 0, "diff": "+fn main() {}"}]})).unwrap();
     assert_eq!(late.summary_line(false), "Crea 1 file");
 }
+
+/// Build 23: a new chat got «Una richiesta è già in corso» while a stopped job still ran in another
+/// chat. The 409 says the job is in another chat; within the same chat the sentence stays.
+#[test]
+fn a_job_running_in_another_chat_is_named_in_the_busy_answer() {
+    use super::owned::{busy_detail, BUSY_OTHER_CHAT};
+    assert_eq!(busy_detail(&json!("chat-b"), &json!("chat-a")), BUSY_OTHER_CHAT);
+    assert!(busy_detail(&json!("chat-a"), &json!("chat-a")).starts_with("Una richiesta è già in corso"));
+    assert!(busy_detail(&json!(""), &json!("chat-a")).starts_with("Una richiesta è già in corso"), "no chat named: as before");
+}
