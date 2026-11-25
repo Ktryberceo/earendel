@@ -52,6 +52,13 @@ is on branch `ai/lavori-veloci`, merged into main once the final build was tried
   and the model turn in progress ends on it (0d29d8e6). Press Stop with a real click and read that line.
 - A running job blocks a request in another chat («Una richiesta è già in corso», now naming the other
   chat), and a follow-up in the same chat waits in the queue until the job ends.
+- `rewrite_reason` is too easy to give: on final2 (progetto-465069ed0c5c) a whole write_file was refused
+  after 228 s of generation, and the next turn rewrote it whole again with a reason, accepted (237 s).
+  Accept it only when the person asked for a rewrite (the request or the follow-up says so).
+- `view_image` is still offered when no vision model is there (2 calls on final2): offer it only when
+  the vision model is installed, or say so in the tool's description.
+- `check_web` still answered `invalid_steps` twice on final2: read those steps in the journal and accept
+  what the model wrote, or make the accepted list part of the tool description.
 - The `draft` key for role files (MTP heads for Light/Medium from role files).
 - Learned skills (`developer_skill_learning`) queue only «verified» jobs, which no longer exist:
   decide with miglioramento's outcomes (the person's next message) what replaces that signal.

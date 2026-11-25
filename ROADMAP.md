@@ -118,6 +118,8 @@ Done since:
   is logged with what it matched (96a6d3c4); check_web takes the step names models write and says which
   numbers change on their own (fd11fed1); a Cargo.toml decides the build and errors come before warnings
   (faeaf9dd);
+- open on final2 (progetto-465069ed0c5c): rewrite_reason given freely (a refused whole rewrite redone with
+  a reason, 237 s); view_image offered with no vision model; check_web invalid_steps twice;
 - left out: Python/Node from the mirror (venv fails at ensurepip in the job sandbox), install_package;
   a running job blocks other chats and a follow-up waits for it; the Stop is in (e5c21d9e, 96a6d3c4,
   0d29d8e6) but untested live (the night's presses did not reach the page);
