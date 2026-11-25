@@ -84,12 +84,24 @@ pub fn number_changes(before: &str, after: &str) -> Option<String> {
 /// Runs of the model's own kept for the delivery's facts.
 pub const RAN_KEPT: usize = 6;
 
-/// A failed run's output with its numbers (times, ports, counts) blanked and empty lines dropped,
-/// hashed: two runs failing the same way have the same signature. Lines beside an excerpt's cut are
-/// left out, since where a cut falls depends on the output's length. Empty for an empty output.
+/// A failed run's output with the numbers that change from run to run blanked (durations, a
+/// file's line and column, ports, addresses) and empty lines dropped, hashed: two runs failing the
+/// same way have the same signature, while «expected 212, got 211» and «got 213» do not. Lines
+/// beside an excerpt's cut are left out, since where a cut falls depends on the output's length.
+/// Empty for an empty output.
 pub fn failure_signature(output: &str) -> String {
-    let digits = pycompat::pyre!(r"\d+");
-    let lines: Vec<String> = output.lines().map(|l| digits.sub("#", l.trim(), 0)).collect();
+    let duration = pycompat::pyre!(r"(?i)\b\d+(?:\.\d+)?\s?(?:ms|µs|us|ns|s|sec|secs|seconds|secondi)\b");
+    let timing = pycompat::pyre!(r"(?i)\b(duration_ms|duration|elapsed|took|time)([\s:=]+)\d+(?:\.\d+)?");
+    let place = pycompat::pyre!(r"([A-Za-z0-9_.)\]]):\d+(?::\d+)?");
+    let address = pycompat::pyre!(r"\b0x[0-9a-fA-F]+\b");
+    let blank = |l: &str| {
+        let l = duration.sub("#", l, 0);
+        let l = timing.sub("\\1\\2#", &l, 0);
+        let l = place.sub("\\1:#", &l, 0);
+        address.sub("0x#", &l, 0)
+    };
+    let omitted = pycompat::pyre!(r"^\[\.\.\. \d+ bytes omitted");
+    let lines: Vec<String> = output.lines().map(|l| if omitted.is_search(l.trim()) { "[... # bytes omitted".to_string() } else { blank(l.trim()) }).collect();
     let cut = |i: usize| lines.get(i).is_some_and(|l| l.starts_with("[... # bytes omitted"));
     let kept: Vec<&str> = (0..lines.len())
         .filter(|&i| !lines[i].is_empty() && !cut(i) && !(i > 0 && cut(i - 1)) && !cut(i + 1))
@@ -1745,14 +1757,17 @@ impl Job {
             if let Some((seen_state, seen_turn, short)) = &seen {
                 if *seen_state == state {
                     self.history_push(dict(vec![("step", json!(turn)), ("phase", s("repeat")), ("tool", s(name)), ("of_turn", json!(seen_turn))]));
+                    // Collaudo 2026-11-25: the refusal carried only {ok, exit_code}; two of its three
+                    // refusals in the server job came after 44-51 s of generation each.
+                    let earlier = self.st().tl.earlier_results.get(&key).cloned();
+                    let shown = earlier.as_ref().is_some_and(|e| py::has(e, "stdout") || py::has(e, "stderr"));
+                    let where_ = if shown { ", its output is in `earlier`" } else { "" };
                     let mut refusal = dict(vec![
                         ("ok", json!(false)),
                         ("reason", s("repeated_call")),
-                        ("detail", s(&format!("Identical to your call in turn {seen_turn}, and no file changed since: it would give the same result ({short}), shown in `earlier`. Change the code or do something different."))),
+                        ("detail", s(&format!("Identical to your call in turn {seen_turn}, and no file changed since: it would give the same result ({short}){where_}. Change the code or do something different."))),
                     ]);
-                    // Collaudo 2026-11-25: the refusal carried only {ok, exit_code}, so the model
-                    // asked again for what it had already been shown (three refusals, 222 s of turns).
-                    if let Some(earlier) = self.st().tl.earlier_results.get(&key).cloned() {
+                    if let (Some(earlier), true) = (earlier, shown) {
                         py::set(&mut refusal, "earlier", earlier);
                     }
                     return Ok((refusal, None));

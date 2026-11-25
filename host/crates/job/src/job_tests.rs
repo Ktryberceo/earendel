@@ -707,6 +707,10 @@ fn two_recorded_runs_that_differ_only_in_their_times_have_one_failure_signature(
     let b = crate::tool_loop::failure_signature(SERVER_TIMEOUT_RUN_3);
     assert_eq!(a, b);
     assert_ne!(a, crate::tool_loop::failure_signature("✖ GET /somma → 200 (12.1ms)\n  AssertionError: 7 !== 8\n"));
+    // A value the program computes is not blanked: a model that moves 211 to 213 is changing something.
+    let got = |n: i32| crate::tool_loop::failure_signature(&format!("✖ converts 100 (3.2ms)\n  AssertionError: expected 212, got {n}\n    at test.js:{n}:7\n"));
+    assert_ne!(got(211), got(213));
+    assert_eq!(crate::tool_loop::failure_signature("FAIL in 0.31s at 127.0.0.1:49302"), crate::tool_loop::failure_signature("FAIL in 1.07s at 127.0.0.1:51877"));
     let waited = crate::tool_loop::waited_note(SERVER_TIMEOUT_RUN_1).unwrap();
     assert!(waited.contains("Error: Timeout avvio server"), "{waited}");
     assert!(waited.contains("10 failing tests") && waited.contains("5.0 s"), "{waited}");

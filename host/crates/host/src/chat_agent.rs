@@ -1375,23 +1375,7 @@ pub fn clear_chat_text(text: &str) -> bool {
     if has_phrase(&words, &ASKS_FOR_WORK) {
         return false;
     }
-    question_form(trimmed) || (one_question(without_tag(trimmed)) && !asks_for_work(trimmed) && !names_something_to_make(&words))
-}
-
-/// A verb of making or a thing one makes («vorrei», «gioco», «app»): «un gioco snake in rust, ci pensi
-/// tu?» is a request, though it ends in '?'.
-fn names_something_to_make(words: &[String]) -> bool {
-    words.iter().any(|w| MAKE_VERBS.contains(&w.as_str()) || MADE_THINGS.contains(&w.as_str()))
-}
-
-/// One sentence ending in '?', whatever its first word («Mi dai la ricetta…?», «Ti risulta che…?»).
-/// Collaudo final build, 2026-11-25: such a question waited 1.7 s for the classifier, which chose the
-/// chat. Without a question word it stands only when it asks for no work ([`asks_for_work`]) and
-/// names nothing to make ([`names_something_to_make`]).
-fn one_question(trimmed: &str) -> bool {
-    let Some(inner) = trimmed.strip_suffix('?') else { return false };
-    !inner.trim().is_empty()
-        && !inner.char_indices().any(|(i, c)| matches!(c, '.' | '!' | ';' | '?' | ':') && inner[i + c.len_utf8()..].starts_with(char::is_whitespace))
+    question_form(trimmed)
 }
 
 /// The message without a short leading tag in brackets («[urgente] Quando…?», «[nota] Chi…?»): the
@@ -1859,6 +1843,27 @@ pub fn adaptive_thinking_level(text: &str) -> &'static str {
     }
 }
 
+/// [`adaptive_thinking_level`] for the chat's body: a short plain question keeps «minimo» when the
+/// chat carries attachments, images or a delivered project, since its answer reads them (a follow-up
+/// on a read document has its own 128-token budget, LEARNINGS 2026-10-30). Only a chat with nothing
+/// but words answers it without reasoning.
+pub fn adaptive_thinking_level_for(body: &Value) -> &'static str {
+    let text = di::current(body);
+    let level = adaptive_thinking_level(&text);
+    let reads = carries_media(body, None) || crate::chat_commands::delivered_note(body).map_or(true, |n| !n.is_empty());
+    if level == "spento" && reads && !greeting(&plain_words(text.trim())) {
+        return "minimo";
+    }
+    level
+}
+
+/// A greeting or a thank-you of at most six words.
+fn greeting(words: &[String]) -> bool {
+    words.len() <= 6
+        && words.iter().all(|w| GREETING_WORDS.contains(&w.as_str()))
+        && words.iter().any(|w| GREETING_WORDS[..11].contains(&w.as_str()))
+}
+
 fn level_for(text: &str) -> &'static str {
     let trimmed = text.trim();
     let words = plain_words(trimmed);
@@ -1868,10 +1873,7 @@ fn level_for(text: &str) -> &'static str {
     if has_phrase(&words, &DEEP_ASKS) {
         return "alto";
     }
-    if words.len() <= 6
-        && words.iter().all(|w| GREETING_WORDS.contains(&w.as_str()))
-        && words.iter().any(|w| GREETING_WORDS[..11].contains(&w.as_str()))
-    {
+    if greeting(&words) {
         return "spento";
     }
     let brief = has_phrase(&words, &BRIEF_ASKS) || brief_by_count(&words);

@@ -192,26 +192,6 @@ fn the_rules_settle_no_bench_routing_case_on_a_wrong_path() {
     assert!(by["command"][1] <= 3, "{by:?}");
 }
 
-/// Collaudo final build, 2026-11-25: «Mi dai la ricetta…?» opened with no question word and waited
-/// 1.7 s for the classifier, which chose the chat. A one-sentence question that asks for no work is
-/// the chat by rule, whatever its first word; one that asks for a program, a file or a change is not.
-/// The sentences are new, none of the tester's.
-#[test]
-fn a_question_without_a_question_word_that_asks_for_no_work_is_the_chat() {
-    let route = |text: &str| rule_route(&json!({"messages": [{"role": "user", "content": text}]}), None, &Routes::new()).unwrap();
-    for text in ["Mi consigli un buon libro di fantascienza per l'estate?", "Ti risulta che il Monte Bianco sia la vetta più alta d'Europa?",
-                 "Hai un'idea per una cena veloce con zucchine e uova?", "Any tips for sleeping better on a long flight?",
-                 "[curiosità] Esiste un animale che non dorme mai?"] {
-        assert_eq!(route(text), Some("chat"), "{text}");
-    }
-    for text in ["Mi dai uno script che rinomina le foto per data?", "Mi prepari un'app per tenere i conti di casa?",
-                 "Mi salvi questa lista in un foglio Excel?", "Hai voglia di scrivere un programma che conta le parole?",
-                 "Puoi aprire report.txt e dirmi quante righe ha?", "Ho tre domande. La prima: dormire poco fa male?",
-                 "un gioco snake in rust, ci pensi tu?", "Vorrei un timer per il tè, me lo fai?"] {
-        assert_eq!(route(text), None, "{text}");
-    }
-}
-
 /// The chat's thinking when the person has not chosen a level: none for a greeting or a short plain
 /// or brief question, more for code, maths or several steps, the deepest when asked for. Until
 /// 2026-11-25 a plain question got «minimo» (128 tokens): 3.0 s before every first word on Light.
@@ -511,7 +491,7 @@ fn cloud(text: &str) -> Value {
 /// body may still name the local model).
 #[test]
 fn a_cloud_turn_without_signs_of_work_is_chat_without_the_classifier() {
-    for mut body in [cloud("Continua pure con la spiegazione di prima"), cloud("Ok, e per lo streaming video? Dimmi la tua."), {
+    for mut body in [cloud("Continua pure con la spiegazione di prima"), cloud("Ok, e per lo streaming video quale conviene?"), {
         let mut flagged = user("Riassumimi in due righe quello che hai detto");
         flagged[CLOUD_KEY] = json!(true);
         flagged

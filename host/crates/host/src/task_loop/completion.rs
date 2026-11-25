@@ -492,7 +492,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
             // reasoning before them).
             "spento".to_string()
         } else if level == crate::chat_agent::AUTO_THINKING {
-            crate::chat_agent::adaptive_thinking_level(&di::current(&body)).to_string()
+            crate::chat_agent::adaptive_thinking_level_for(&body).to_string()
         } else {
             level
         }

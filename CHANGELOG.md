@@ -2,14 +2,14 @@
 
 ## Unreleased
 
-- Chat: a short plain question (no code, maths or several steps) answers without hidden reasoning when the person has not chosen a level; until now it reasoned 128 tokens first, 3.0 s before every first word on Light. A one-sentence question that asks for no work is answered without waiting for the classifier, whatever its first word.
+- Chat: a short plain question (no code, maths or several steps) in a chat without attachments, images or a delivered project answers without hidden reasoning when the person has not chosen a level; until now it reasoned 128 tokens first, 3.0 s before every first word on Light.
 
 - Offline packages for developer jobs: `scripts/offline-packages.sh` fills `offline-packages/` in the app data. It holds a crate mirror (bevy, macroquad, minifb, pixels/winit, egui/eframe, serde, clap, tokio, reqwest, rand, regex, chrono, rayon, image, csv and their dependencies, 828 crates), Python wheels for 3.12 and 3.15 (pygame, numpy, pandas, matplotlib, pillow, flask, requests, pytest) and an npm cache (express, jest, vitest). Everything is pinned with checksums and the licences are checked. The new skill `offline-packages` tells Arc which lines to write. Jobs can use these libraries once the sandbox opens them.
 
 - Local development branch: verified-job web previews and HTML exports can include the pinned Three.js r128 classic build and its matching OrbitControls. The authored page stays editable at its original size.
 
 ### Local development jobs
-- A check or command that fails again with the same output apart from its numbers (times, ports) says which earlier turn failed that way, so edits that did not reach the cause stop there; when the output shows a wait (a timeout line, failing tests that each last as long as one another) it says what did not come. A refused repeated call now shows the earlier output instead of only its exit code.
+- A check or command that fails again with the same output apart from the numbers that change from run to run (times, line numbers, ports) says which earlier turn failed that way, so edits that did not reach the cause stop there; when the output shows a wait (a timeout line, failing tests that each last as long as one another) it says what did not come. A refused repeated call now shows the earlier output instead of only its exit code.
 - Cosa ho imparato: what the person says after a delivery (or a thumb in the chat) becomes that job's outcome. A correction becomes a lesson, a confirmed delivery a recipe, each with the job's journal lines; similar later jobs (same runtime and type) get at most three of them in their context, and the Memoria page lists them with Elimina.
 - No verdict (founder decision 2026-11-25): the host no longer writes an acceptance contract, runs a checker or a model review, or labels a delivery «verificato» or «con riserve». `finish` runs the build, syntax check, the project's tests and the page check, allows one edit for a real error, and delivers at once. The chat lists what ran (the host's checks and Arc's last run per file, with exit code and an output excerpt), or says that nothing was run. Notifications, Routines and Artefatti say «Consegnato».
 - An iteration on the same project changes the files it already had with apply_edit instead of rewriting them whole.
