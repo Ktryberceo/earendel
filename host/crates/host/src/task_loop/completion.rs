@@ -957,11 +957,9 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
         let (host2, scripts) = (host.clone(), host.scripts.clone());
         let idle = Box::new(move || host2.admission.try_lock().is_ok() && !host2.active_values().iter().any(|t| turn_busy(Some(t))));
         let lease = Some(host.admission.clone());
-        let spoke = tokio::task::spawn_blocking(move || crate::lessons::person_spoke(&scripts, &chat_id, &text, idle, lease)).await;
-        // A job the person let stand is queued for a learned skill: drafted once they are idle again.
-        if spoke.is_ok_and(|s| s.skills_queued > 0) {
-            super::learn_source::start_drain(host);
-        }
+        // A job the person let stand is queued for a learned skill (lessons.rs); it is drafted by the
+        // drain the next job's end starts, never ahead of the request that queued it.
+        let _ = tokio::task::spawn_blocking(move || crate::lessons::person_spoke(&scripts, &chat_id, &text, idle, lease)).await;
     }
     if let Some(requested) = &requested {
         if get(requested, "model").as_str() == Some(super::services::heavy_model_name()) {

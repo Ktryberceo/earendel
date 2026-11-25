@@ -36,7 +36,10 @@ impl Rt<'_> {
         let runtime = self.get_or(&contract, "runtime", json!(""))?;
         let brief = self.attr_or_none(job, "brief")?;
         let result = if py::is_ref(result) { self.sync(result, Some("copy"), vec![])? } else { result.clone() };
-        let args = vec![job_id.clone(), result, history.clone(), request, runtime, model];
+        // The person's outcome reaches the job by its journal's id (lessons.rs), not the record's name.
+        let journal_id = self.attr_or_none(job, "journal_id")?;
+        let job_id = if journal_id.is_string() { journal_id } else { job_id.clone() };
+        let args = vec![job_id, result, history.clone(), request, runtime, model];
         self.env.learning_after_job(args, brief)?;
         self.env.learning_drain(lp)
     }

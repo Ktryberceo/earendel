@@ -226,6 +226,14 @@ fn a_role_file_runs_with_its_separate_mtp_head() {
                   ("qwen35.attention.head_count_kv", json!(4)), ("qwen35.attention.key_length", json!(256))], 4096);
     let head = dir.join("mtp-light.gguf");
     gguf(&head, &[("general.architecture", json!("qwen35")), ("qwen35.block_count", json!(1)), ("qwen35.nextn_predict_layers", json!(1))], 2048);
+    // Gemma 4's heads name an assistant architecture of the model's own.
+    let gemma = dir.join("gemma.gguf");
+    gguf(&gemma, &[("general.architecture", json!("gemma4")), ("gemma4.context_length", json!(262_144)), ("gemma4.block_count", json!(30)),
+                   ("gemma4.attention.head_count_kv", json!(8)), ("gemma4.attention.key_length", json!(256))], 4096);
+    let gemma_head = dir.join("mtp-gemma.gguf");
+    gguf(&gemma_head, &[("general.architecture", json!("gemma4-assistant")), ("gemma4-assistant.block_count", json!(4)), ("gemma4-assistant.nextn_predict_layers", json!(4))], 1024);
+    let gemma_file = RoleFile { gguf: gemma.clone(), mmproj: None, mtp: false, draft: Some(gemma_head.clone()) };
+    assert!(role_files::check(&gemma_file, "q8_0", 1, 262_144).is_ok());
     let other = dir.join("mtp-other.gguf");
     gguf(&other, &[("general.architecture", json!("gemma4")), ("gemma4.nextn_predict_layers", json!(1))], 64);
     let no_head = dir.join("not-a-head.gguf");

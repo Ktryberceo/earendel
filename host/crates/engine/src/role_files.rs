@@ -67,16 +67,18 @@ pub fn check(file: &RoleFile, kv_cache: &str, slots: u32, max_ctx: u32) -> Resul
     Ok(Checked { architecture, ctx, bytes, gb, gb_per_slot, ubatch: None, mtp_layers })
 }
 
-/// The separate MTP head of `file`, when it names one: a GGUF of the model's own `architecture` that
-/// declares its MTP layer (`<arch>.nextn_predict_layers`). Its size, 0 without a head.
+/// The separate MTP head of `file`, when it names one: a GGUF of the model's own `architecture` (or
+/// `<architecture>-assistant`) that declares its MTP layers (`<its arch>.nextn_predict_layers`). Its size, 0 without a head.
 pub fn check_draft(file: &RoleFile, architecture: &str) -> Result<u64, String> {
     let Some(head) = &file.draft else { return Ok(0) };
     let meta = crate::gguf::metadata(head).map_err(|e| format!("{}: la testa MTP non si legge come GGUF ({e})", head.display()))?;
     let own = meta.get("general.architecture").and_then(Value::as_str).unwrap_or("");
-    if own != architecture {
+    // ggml-org's heads: Qwen3.5's say the model's own architecture (`qwen35`), Gemma 4's say
+    // `gemma4-assistant` for a `gemma4` model (both ran with accepted drafts, MTP-AB 2026-11-24).
+    if own != architecture && own != format!("{architecture}-assistant") {
         return Err(format!("la testa MTP è per l'architettura «{own}», il modello è «{architecture}»"));
     }
-    if meta.get(&format!("{architecture}.nextn_predict_layers")).and_then(Value::as_u64).unwrap_or(0) == 0 {
+    if meta.get(&format!("{own}.nextn_predict_layers")).and_then(Value::as_u64).unwrap_or(0) == 0 {
         return Err(format!("{}: il file non dichiara uno strato MTP (nextn_predict_layers)", head.display()));
     }
     std::fs::metadata(head).map(|m| m.len()).map_err(|e| e.to_string())

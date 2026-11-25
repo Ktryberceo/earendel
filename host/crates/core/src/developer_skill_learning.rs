@@ -1804,6 +1804,10 @@ mod tests {
         assert_eq!(person_outcome(&c, "b", false).unwrap()["outcome"], "declined");
         assert!(dir.join("learned/declined/b.json").is_file() && !dir.join("learned/pending/b.json").exists());
         assert_eq!(person_outcome(&c, "never-seen", true).unwrap()["outcome"], "unchanged");
+        // A job the person never answered: reads without an outcome, which the report and curation take.
+        after_job(&c, &json!("silent"), &py(json!({"ok": true})), &history, &py(json!("x")), &py(json!("rust")), &json!("heavy"), &Py::None).unwrap();
+        usage_report(&c).unwrap();
+        curate(&c, &Value::Null).unwrap();
         let usage = std::fs::read_to_string(usage_file(&c).unwrap()).unwrap();
         assert!(usage.contains("rust-cli") && !usage.contains("never-seen"), "{usage}");
         let _ = std::fs::remove_dir_all(&dir);

@@ -308,3 +308,27 @@ fn the_next_message_is_the_learned_skills_outcome() {
     on_message(&mut store, "c1", "perfetto", 150);
     assert_eq!(skill_outcome(&store, "c1", "non funziona più"), None, "decided once");
 }
+
+#[test]
+fn a_job_the_person_let_stand_is_queued_for_a_learned_skill() {
+    // The two stores meet on one id: the skill learner keeps the job under the journal's id, the one
+    // lessons.rs records (runtime_env.rs `journal_id`, learn.rs). The person's message moves it.
+    use earendel_core::developer_skill_learning::{self as dsl, Ctx};
+    use earendel_core::skill_usage::pyval::Py;
+    let root = scratch("skills");
+    let ctx = Ctx { learned_dir: Some(root.join("learned-skills").display().to_string()), home: root.join("home"), today: "2026-11-25".into(), ..Ctx::default() };
+    let file = root.join("person.json");
+    let py = |v: Value| Py::from_value(&v).unwrap();
+    let id = earendel_job::journal::new_job_id();
+    for (job, chat) in [(id.as_str(), "c1"), ("other-job", "c2")] {
+        let queued = dsl::after_job(&ctx, &json!(job), &py(json!({"ok": true})), &py(json!([])), &py(json!(GAME)), &py(json!("html")), &json!("m"), &Py::None).unwrap();
+        assert_eq!(queued["outcome"], "awaiting_person", "{queued:?}");
+        update(&file, |s| after_job(s, &finished(job, chat, GAME, "html", 100), json!({})));
+    }
+    let db = root.join("no-webui.db");
+    assert_eq!(spoke_at(&file, &ctx, &db, "c1", "perfetto, grazie", 200).skills_queued, 1);
+    assert!(root.join(format!("learned-skills/pending/{id}.json")).is_file());
+    assert_eq!(spoke_at(&file, &ctx, &db, "c2", "non funziona, la pagina è bianca", 200).skills_queued, 0);
+    assert!(root.join("learned-skills/declined/other-job.json").is_file());
+    let _ = std::fs::remove_dir_all(&root);
+}

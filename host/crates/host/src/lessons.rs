@@ -1031,23 +1031,28 @@ pub fn person_spoke(scripts: &Path, chat_id: &str, text: &str, idle: Box<dyn Fn(
         return Spoke::default();
     }
     let Some(path) = path_for_chat(chat_id) else { return Spoke::default() };
-    let now = now_s();
-    let db = webui_db();
-    let (changed, skills) = update(&path, |s| {
-        let mut changed = apply_ratings(s, &db, now);
+    let ctx = crate::developer_runtime::learn::native::ctx(scripts);
+    let spoke = spoke_at(&path, &ctx, &webui_db(), chat_id, text, now_s());
+    if spoke.changed.iter().any(|c| !c.created.is_empty() || !c.updated.is_empty()) {
+        spawn_writer(path, idle, lease);
+    }
+    spoke
+}
+
+/// [`person_spoke`] on the person's file `path` and the learned skills of `ctx`: the outcomes, and
+/// each job the person decided passed to `developer_skill_learning::person_outcome`.
+pub fn spoke_at(path: &Path, ctx: &earendel_core::developer_skill_learning::Ctx, webui_db: &Path, chat_id: &str, text: &str, now: i64) -> Spoke {
+    let (changed, skills) = update(path, |s| {
+        let mut changed = apply_ratings(s, webui_db, now);
         let mut skills: Vec<(String, bool)> = changed.iter().filter(|c| matches!(c.outcome.as_str(), "success" | "failure")).map(|c| (c.job_id.clone(), c.outcome == "success")).collect();
         skills.extend(skill_outcome(s, chat_id, text));
         changed.extend(on_message(s, chat_id, text, now));
         (changed, skills)
     });
-    let ctx = crate::developer_runtime::learn::native::ctx(scripts);
     let skills_queued = skills
         .iter()
-        .filter(|(job, ok)| earendel_core::developer_skill_learning::person_outcome(&ctx, job, *ok).is_ok_and(|r| r["outcome"] == "queued"))
+        .filter(|(job, ok)| earendel_core::developer_skill_learning::person_outcome(ctx, job, *ok).is_ok_and(|r| r["outcome"] == "queued"))
         .count();
-    if changed.iter().any(|c| !c.created.is_empty() || !c.updated.is_empty()) {
-        spawn_writer(path, idle, lease);
-    }
     Spoke { changed, skills_queued }
 }
 
