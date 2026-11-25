@@ -167,10 +167,11 @@ release builds; cleaning artifacts your own sessions created.
 - Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
   Open WebUI `47322` (run by the host from the bundle, or Docker with `EARENDEL_CHAT=docker`);
   Postgres, Qdrant and SearXNG run in Docker and hold real user data.
-- Models: Light `qwen3.5:9b` and Medium `qwen3.8:27b` as GGUF q4_K_M (MLX builds of these
-  crash or stall on M1/M2, see LEARNINGS); Heavy `qwen3.6:35b-coding` as GGUF q4_K_M from the
-  next app start (MoE; ≈40–70 tokens/s short, ≈20 tokens/s at 20k tokens; its MLX build
-  panicked, M1.7); embedding `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
+- Models (founder, 2026-11-25; docs/models/classifica-2026-11-25.md), all GGUF Q8_0 with MTP (MLX builds
+  crash or stall on M1/M2, see LEARNINGS): Light Qwen3.5 4B at 32K, Medium Gemma 4 26B-A4B at 256K, Heavy
+  Qwen3.6 35B-A3B at 256K (MoE; ≈55 tokens/s short, 100K read in ≈5 min). Their caller names stay
+  `qwen3.5:9b`, `qwen3.8:27b` and `qwen3.6:35b-coding` (engine `catalog.rs`). Embedding
+  `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
 - Development Mac: MacBook Pro M2 Max, 64 GB, macOS 27. Signing identity
   `Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)`, notary profile `aegis-notary`.
 - Release: `bash scripts/build-mac-app.sh` then `bash scripts/notarize-mac-app.sh <dist-dir>`
