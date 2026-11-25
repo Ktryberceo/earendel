@@ -1,0 +1,312 @@
+//! Offline Python and Node libraries for jobs (librerie-offline, 2026-11-25).
+//!
+//! The curated folder ([`crate::toolchains::offline_packages`], filled by
+//! `scripts/offline-packages.sh`) holds a wheelhouse per interpreter (`python/cp312`, `python/cp315`)
+//! and an npm cache (`npm/cache`), pinned by hashes recorded in the repository. A job reads them and
+//! never writes in them:
+//! - pip finds wheels only there (`PIP_NO_INDEX`, `PIP_FIND_LINKS` as a percent-encoded file URL,
+//!   because pip splits the variable on whitespace and the folder is in «Application Support»);
+//!   the venv lives in `build/venv`, where the sandbox may write;
+//! - npm runs `--offline` on a clone of the cache in `build/.npm-cache` (a read-only cache fails
+//!   with ENOTCACHED); packages go to `build/node_modules` (`npm install --prefix build`), which
+//!   `NODE_PATH` lets `require` find from the project root;
+//! - `install_package` installs a listed package with the same commands, in the job's sandbox, and
+//!   answers plainly for a name that is not there, with the closest names that are.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+/// Where a job's venv and node packages live (inside `build/`, the only folder a run may write).
+pub const VENV: &str = "build/venv";
+pub const NODE_PREFIX: &str = "build";
+pub const NPM_CACHE: &str = "build/.npm-cache";
+
+/// `cp312` for `/…/bin/python3.12` (the resolved interpreter), else from its `lib/python3.N`.
+pub fn python_tag(python: &str) -> Option<String> {
+    let minor = |name: &str| -> Option<String> {
+        let rest = name.strip_prefix("python3.")?;
+        (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).then(|| format!("cp3{rest}"))
+    };
+    let path = Path::new(python);
+    if let Some(tag) = path.file_name().and_then(|n| n.to_str()).and_then(minor) {
+        return Some(tag);
+    }
+    let lib = path.parent()?.parent()?.join("lib");
+    let mut tags: Vec<String> = std::fs::read_dir(lib).ok()?.flatten()
+        .filter_map(|e| e.file_name().to_str().and_then(minor)).collect();
+    tags.sort();
+    (tags.len() == 1).then(|| tags.remove(0))
+}
+
+/// A `file://` URL with every byte outside the unreserved set and `/` percent-encoded.
+pub fn file_url(path: &Path) -> String {
+    let mut url = String::from("file://");
+    for byte in path.to_string_lossy().bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            url.push(byte as char);
+        } else {
+            url.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    url
+}
+
+/// The wheelhouse of this interpreter, when the folder has one.
+pub fn wheelhouse(packages: &Path, python: &str) -> Option<PathBuf> {
+    let dir = packages.join("python").join(python_tag(python)?);
+    dir.is_dir().then_some(dir)
+}
+
+/// The job's venv interpreter (`build/venv/bin/python`) when it is a venv of the host's own Python
+/// (same resolved file): run_command and python_test then see the libraries installed in it.
+pub fn venv_python(root: &str, python: &str) -> Option<String> {
+    let venv = format!("{root}/{VENV}/bin/python");
+    let real = |p: &str| crate::sweep::py_realpath(p);
+    (Path::new(&venv).is_file() && real(&venv) == real(python)).then_some(venv)
+}
+
+/// A venv made in run_shell by `python3 -m venv build/<name>` records the run's private PATH folder
+/// (`.earendel/bin-<id>`, removed after the run) as its home when the interpreter is not a framework
+/// build (the app's bundled 3.12): its `bin/python3.12` then points nowhere. After each shell run the
+/// host repoints such venvs (one level under build/) at the real interpreter. Returns how many.
+pub fn repair_venvs(root: &str, python: &str) -> usize {
+    let dead = format!("{root}/.earendel/bin-");
+    let real = crate::sweep::py_realpath(python);
+    let Some(home) = Path::new(&real).parent().map(|p| p.to_string_lossy().into_owned()) else { return 0 };
+    let Ok(entries) = std::fs::read_dir(format!("{root}/build")) else { return 0 };
+    let mut repaired = 0;
+    for entry in entries.flatten() {
+        let venv = entry.path();
+        let cfg = venv.join("pyvenv.cfg");
+        let Ok(text) = std::fs::read_to_string(&cfg) else { continue };
+        if !text.lines().any(|l| l.split_once('=').is_some_and(|(k, v)| k.trim() == "home" && v.trim().starts_with(&dead))) {
+            continue;
+        }
+        let fixed: String = text.lines().map(|l| match l.split_once('=') {
+            Some((k, _)) if k.trim() == "home" => format!("home = {home}\n"),
+            _ => format!("{l}\n"),
+        }).collect();
+        let Ok(links) = std::fs::read_dir(venv.join("bin")) else { continue };
+        for link in links.flatten() {
+            let path = link.path();
+            if std::fs::read_link(&path).is_ok_and(|t| t.to_string_lossy().starts_with(&dead)) {
+                let _ = std::fs::remove_file(&path);
+                let _ = std::os::unix::fs::symlink(&real, &path);
+            }
+        }
+        if std::fs::write(&cfg, fixed).is_ok() {
+            repaired += 1;
+        }
+    }
+    repaired
+}
+
+/// The variables a job run gets beside `EARENDEL_OFFLINE_PACKAGES`.
+pub fn environment(packages: &Path, root: &str, python: &str) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = Vec::new();
+    if let Some(wheels) = wheelhouse(packages, python) {
+        env.extend([
+            ("PIP_NO_INDEX".into(), "1".into()),
+            ("PIP_ONLY_BINARY".into(), ":all:".into()),
+            ("PIP_FIND_LINKS".into(), file_url(&wheels)),
+            ("PIP_DISABLE_PIP_VERSION_CHECK".into(), "1".into()),
+            ("PIP_NO_CACHE_DIR".into(), "1".into()),
+        ]);
+    }
+    if packages.join("npm/cache").is_dir() {
+        env.extend([
+            ("npm_config_offline".into(), "true".into()),
+            ("npm_config_cache".into(), format!("{root}/{NPM_CACHE}")),
+            ("npm_config_update_notifier".into(), "false".into()),
+            ("npm_config_audit".into(), "false".into()),
+            ("npm_config_fund".into(), "false".into()),
+            ("NODE_PATH".into(), format!("{root}/{NODE_PREFIX}/node_modules")),
+        ]);
+    }
+    env
+}
+
+/// The folders put first on run_shell's PATH: the venv's and the node packages' programs
+/// (`pip`, `pytest`, `vitest`, `tsc`), once they exist. Both are inside `build/`.
+pub fn shell_path_prefix(root: &str) -> String {
+    format!("{root}/{VENV}/bin:{root}/{NODE_PREFIX}/node_modules/.bin:")
+}
+
+/// npm's command-line scripts beside a node binary (`<prefix>/bin/node` ->
+/// `<prefix>/lib/node_modules/npm/bin/npm-cli.js`), as Homebrew and the official tarball lay them out.
+pub fn npm_scripts(node: &str) -> Vec<(&'static str, String)> {
+    let Some(prefix) = Path::new(node).parent().and_then(Path::parent) else { return Vec::new() };
+    let bin = prefix.join("lib/node_modules/npm/bin");
+    [("npm", "npm-cli.js"), ("npx", "npx-cli.js")]
+        .into_iter()
+        .filter_map(|(name, file)| {
+            let path = bin.join(file);
+            path.is_file().then(|| (name, crate::sweep::py_realpath(&path.to_string_lossy())))
+        })
+        .collect()
+}
+
+/// Clone the read-only cache into `build/.npm-cache` once per project: an APFS clone (`cp -c`)
+/// costs about 2 s and no disk; on another volume it is a plain copy.
+pub fn ensure_npm_cache(packages: &Path, root: &str) -> std::io::Result<bool> {
+    let source = packages.join("npm/cache");
+    let target = PathBuf::from(format!("{root}/{NPM_CACHE}"));
+    if !source.is_dir() {
+        return Ok(false);
+    }
+    if target.is_dir() {
+        return Ok(true);
+    }
+    std::fs::create_dir_all(target.parent().unwrap_or(Path::new(root)))?;
+    let partial = target.with_extension("partial");
+    let _ = std::fs::remove_dir_all(&partial);
+    for flags in [&["-cR"][..], &["-R"][..]] {
+        let status = std::process::Command::new("/bin/cp").args(flags).arg(&source).arg(&partial).status()?;
+        if status.success() {
+            std::fs::rename(&partial, &target)?;
+            return Ok(true);
+        }
+        let _ = std::fs::remove_dir_all(&partial);
+    }
+    Err(std::io::Error::other("npm cache copy failed"))
+}
+
+/// A command line that will run npm or npx (the cache must exist before it starts).
+pub fn mentions_npm(script: &str) -> bool {
+    script.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).any(|w| w == "npm" || w == "npx")
+}
+
+/// PEP 503 name: lower case, runs of `-_.` as one `-`.
+pub fn normalize_python(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().to_lowercase().chars() {
+        if matches!(c, '-' | '_' | '.') {
+            if !out.ends_with('-') {
+                out.push('-');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The package name without a version requirement or extras (`pandas==3.1`, `fastapi[all]`,
+/// `express@5`, `@types/node@1` keeps its scope).
+pub fn bare_name(name: &str) -> String {
+    let name = name.trim();
+    let (scope, rest) = match name.strip_prefix('@') {
+        Some(rest) => ("@", rest),
+        None => ("", name),
+    };
+    let end = rest.find(|c: char| matches!(c, '=' | '<' | '>' | '!' | '~' | '[' | ' ' | ';' | '@')).unwrap_or(rest.len());
+    format!("{scope}{}", &rest[..end])
+}
+
+/// The listed names of one ecosystem in the folder's manifest: `pip` (for this interpreter),
+/// `npm`, `cargo`.
+pub fn listed(packages: &Path, python: &str, ecosystem: &str) -> Vec<(String, String)> {
+    let Ok(text) = std::fs::read(packages.join("manifest.json")) else { return Vec::new() };
+    let Ok(manifest) = serde_json::from_slice::<Value>(&text) else { return Vec::new() };
+    let rows = match ecosystem {
+        "pip" => python_tag(python).and_then(|tag| manifest.get("python")?.get(tag).cloned()),
+        "npm" => manifest.get("npm").cloned(),
+        "cargo" => manifest.get("crates").cloned(),
+        _ => None,
+    };
+    rows.and_then(|r| r.as_array().cloned()).unwrap_or_default().iter()
+        .filter_map(|row| Some((row.get("name")?.as_str()?.to_owned(), row.get("version")?.as_str()?.to_owned())))
+        .collect()
+}
+
+fn same(ecosystem: &str, a: &str, b: &str) -> bool {
+    match ecosystem {
+        "pip" => normalize_python(a) == normalize_python(b),
+        "cargo" => a.replace('-', "_").eq_ignore_ascii_case(&b.replace('-', "_")),
+        _ => a == b,
+    }
+}
+
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut previous = row[0];
+        row[0] = i + 1;
+        for j in 0..b.len() {
+            let current = row[j + 1];
+            row[j + 1] = (row[j + 1] + 1).min(row[j] + 1).min(previous + usize::from(ca != b[j]));
+            previous = current;
+        }
+    }
+    row[b.len()]
+}
+
+/// Up to five listed names close to `name`: containing it or contained in it, or within a third
+/// of its length in edit distance; nearest first.
+pub fn close_names(name: &str, names: &[String]) -> Vec<String> {
+    let wanted = name.to_lowercase();
+    let mut scored: Vec<(usize, &String)> = names.iter().filter_map(|candidate| {
+        let lower = candidate.to_lowercase();
+        let d = distance(&wanted, &lower);
+        let near = lower.contains(&wanted) || (wanted.contains(&lower) && lower.len() >= 3) || d <= (wanted.len() / 3).max(1);
+        near.then_some((d, candidate))
+    }).collect();
+    scored.sort();
+    scored.dedup_by(|a, b| a.1 == b.1);
+    scored.into_iter().take(5).map(|(_, n)| n.clone()).collect()
+}
+
+/// Which ecosystem a name belongs to when the caller did not say: the first that lists it.
+pub fn find(packages: &Path, python: &str, name: &str, ecosystem: &str) -> Result<(String, String, String), Value> {
+    let ecosystems: Vec<&str> = match ecosystem {
+        "pip" | "python" | "pypi" => vec!["pip"],
+        "npm" | "node" | "js" => vec!["npm"],
+        "cargo" | "rust" | "crates" => vec!["cargo"],
+        _ => vec!["pip", "npm", "cargo"],
+    };
+    let bare = bare_name(name);
+    let mut close = Vec::new();
+    for eco in &ecosystems {
+        let rows = listed(packages, python, eco);
+        if let Some((found, version)) = rows.iter().find(|(n, _)| same(eco, n, &bare)) {
+            return Ok(((*eco).to_owned(), found.clone(), version.clone()));
+        }
+        let names: Vec<String> = rows.into_iter().map(|(n, _)| n).collect();
+        close.extend(close_names(&bare, &names).into_iter().map(|n| format!("{n} ({eco})")));
+    }
+    close.truncate(5);
+    Err(json!({"ok": false, "reason": "not_available_offline", "package": pycompat::text::head(&bare, 100),
+        "close": close,
+        "detail": format!("{} is not in the offline mirror: nothing can be downloaded here. Use one of the close names, another listed library (skill offline-packages), or the standard library.", pycompat::text::head(&bare, 100))}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_names_and_urls() {
+        assert_eq!(python_tag("/opt/homebrew/Cellar/python@3.15/3.15.2/bin/python3.15").as_deref(), Some("cp315"));
+        assert_eq!(python_tag("/Applications/Earendel.app/Contents/Resources/python/bin/python3.12").as_deref(), Some("cp312"));
+        assert_eq!(file_url(Path::new("/Users/a/Library/Application Support/E/cp312")), "file:///Users/a/Library/Application%20Support/E/cp312");
+        assert_eq!(bare_name("pandas==3.1.1"), "pandas");
+        assert_eq!(bare_name("fastapi[standard]"), "fastapi");
+        assert_eq!(bare_name("express@5"), "express");
+        assert_eq!(bare_name("@types/node@22"), "@types/node");
+        assert_eq!(normalize_python("PyYAML"), "pyyaml");
+        assert_eq!(normalize_python("typing_extensions"), "typing-extensions");
+        assert!(mentions_npm("cd build && npm install --prefix . express"));
+        assert!(!mentions_npm("python3 npmish.py"));
+    }
+
+    #[test]
+    fn close_names_find_the_listed_variant() {
+        let names: Vec<String> = ["pygame-ce", "pandas", "numpy", "requests", "pillow"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(close_names("pygame", &names), vec!["pygame-ce"]);
+        assert_eq!(close_names("request", &names), vec!["requests"]);
+        assert_eq!(close_names("pandsa", &names), vec!["pandas"]);
+        assert!(close_names("tensorflow", &names).is_empty());
+    }
+}

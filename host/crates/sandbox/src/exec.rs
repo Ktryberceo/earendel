@@ -381,9 +381,13 @@ impl Sandbox {
         // Where the curated offline libraries are, for reading their APIs (the job's HOME is private).
         if let Some(packages) = crate::toolchains::offline_packages() {
             environment.push(("EARENDEL_OFFLINE_PACKAGES".into(), packages.to_string_lossy().into_owned()));
+            // pip and npm read only the wheelhouse and a clone of the npm cache (crate::offline).
+            environment.extend(crate::offline::environment(&packages, &self.host.root, &self.host.tools.python));
         }
         if let Some(path) = path.filter(|p| !p.is_empty()) {
-            set(&mut environment, "PATH", path.to_owned());
+            // A venv or node packages the job installed in build/ come first (`pip`, `pytest`, `tsc`).
+            let prefix = if crate::toolchains::offline_packages().is_some() { crate::offline::shell_path_prefix(&self.host.root) } else { String::new() };
+            set(&mut environment, "PATH", format!("{prefix}{path}"));
             set(
                 &mut environment,
                 "TMPPREFIX",

@@ -58,8 +58,11 @@ def crates(op):
 
 
 def wheels(op, tag):
+    return wheel_rows(os.path.join(op, "python", tag))
+
+
+def wheel_rows(folder):
     out = []
-    folder = os.path.join(op, "python", tag)
     for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if not f.endswith(".whl"):
             continue

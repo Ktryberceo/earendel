@@ -182,6 +182,19 @@ const READS: &[&str] = &[
     "/opt/homebrew/Frameworks",
     "/private/etc/ssl",
 ];
+
+/// Reads the Rust host adds to every policy, each as a line of its own after the read rule (the
+/// SBPL goldens remove exactly these): mime.types, because pip (ensurepip, `pip install`) runs
+/// mimetypes.init(), which sees the file (metadata is readable) and then may not read it, an OSError
+/// that aborted every install (librerie-offline, 2026-11-25); and the curated offline libraries,
+/// read and never written (outside every write rule).
+pub fn read_additions() -> Vec<String> {
+    let mut lines = vec!["(allow file-read* (literal \"/private/etc/apache2/mime.types\"))".to_owned()];
+    if let Some(packages) = crate::toolchains::offline_packages() {
+        lines.push(format!("(allow file-read* (subpath {}))", quote(&packages.to_string_lossy())));
+    }
+    lines
+}
 const EXTRA_EXECUTABLES: &[&str] = &[
     "/usr/bin/clang",
     "/usr/bin/cc",
@@ -297,10 +310,6 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
             }
         }
     }
-    // The curated offline libraries are read, never written (outside every write rule).
-    if let Some(packages) = crate::toolchains::offline_packages() {
-        reads.push(packages.to_string_lossy().into_owned());
-    }
     // M2: a tool of the offline toolchain pack lives outside READS. Only a tool inside the pack
     // widens reads, and only to its own top folder in the pack (never a home found on PATH);
     // without a pack the text stays equal to Python's.
@@ -353,6 +362,9 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
             "(allow file-read* {} (literal \"/\") (literal \"/dev/null\") (literal \"/dev/random\") (literal \"/dev/urandom\"))",
             subpaths(&reads)
         ),
+    ];
+    lines.extend(read_additions());
+    lines.extend([
         match options.writes {
             Writes::Workspace => format!("(allow file-write* (subpath {}) (literal \"/dev/null\"))", quote(&root.as_string())),
             Writes::Private => format!("(allow file-write* (subpath {}) (literal \"/dev/null\"))", quote(&private)),
@@ -365,7 +377,7 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
         format!("(deny file-write* (subpath {}))", quote(&root.join(".earendel").as_string())),
         format!("(deny file-read* (subpath {}))", quote(&root.join(".earendel/data").as_string())),
         format!("(deny file-read* (subpath {}))", quote(&root.join(".earendel-tmp/data-stages").as_string())),
-    ];
+    ]);
     lines.extend(d10_lines(&host.root, &private));
     if options.compiler || options.children {
         lines.push("(allow process-fork)".into());
@@ -430,9 +442,20 @@ pub fn shell_policy<S: AsRef<str>>(
     allowed.push(SHELL_INTERPRETER);
     allowed.sort_unstable();
     allowed.dedup();
+    // npm and npx are scripts of npm's own package beside node (nvm, the official tarball): that one
+    // package folder is read, nothing else of node's prefix (librerie-offline, 2026-11-25).
+    let npm_reads: String = allowed
+        .iter()
+        .filter_map(|path| {
+            let package = path.strip_suffix("/bin/npm-cli.js").or_else(|| path.strip_suffix("/bin/npx-cli.js"))?;
+            package.ends_with("/node_modules/npm").then(|| format!(" (subpath {})", quote(package)))
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     Ok([
         policy(host, private, &options)?,
-        "(allow file-read* (subpath \"/bin\"))".to_owned(),
+        format!("(allow file-read* (subpath \"/bin\"){npm_reads})"),
         format!(
             "(allow process-exec {})",
             allowed

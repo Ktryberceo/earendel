@@ -768,21 +768,28 @@ fn child_gets_session_rlimits_environment_and_directory() {
         .map(|v| v.as_str().unwrap())
         .filter(|n| !n.starts_with("__CF"))
         .collect();
-    assert_eq!(
-        names,
-        [
-            "CARGO_HOME",
-            "CARGO_NET_OFFLINE",
-            "HOME",
-            "LANG",
-            "LC_ALL",
-            "OPENSSL_CONF",
-            "PATH",
-            "PYTHONDONTWRITEBYTECODE",
-            "PYTHONNOUSERSITE",
-            "TMPDIR"
-        ]
-    );
+    let mut expected: Vec<String> = [
+        "CARGO_HOME",
+        "CARGO_NET_OFFLINE",
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "OPENSSL_CONF",
+        "PATH",
+        "PYTHONDONTWRITEBYTECODE",
+        "PYTHONNOUSERSITE",
+        "TMPDIR",
+    ]
+    .map(String::from)
+    .to_vec();
+    // With the offline libraries installed on this Mac a run also gets their variables.
+    if let Some(packages) = earendel_sandbox::toolchains::offline_packages() {
+        expected.push("EARENDEL_OFFLINE_PACKAGES".into());
+        let python = project.sandbox.host.tools.python.clone();
+        expected.extend(earendel_sandbox::offline::environment(&packages, "", &python).into_iter().map(|(k, _)| k));
+    }
+    expected.sort();
+    assert_eq!(names, expected);
 }
 
 /// Exit codes as `process.returncode`: the status, or minus the signal; the file-size limit

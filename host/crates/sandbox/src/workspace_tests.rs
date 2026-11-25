@@ -1591,3 +1591,82 @@ fn node_test_on_a_folder_runs_its_test_files() {
         other => panic!("{other:?}"),
     }
 }
+
+/// librerie-offline, 2026-11-25: `python3 -m venv build/venv` failed at ensurepip in run_shell. pip
+/// runs mimetypes.init(), which finds /etc/apache2/mime.types (its metadata is readable) and then
+/// may not read it: the OSError aborted every install. With that one file readable the venv has pip.
+#[test]
+fn a_venv_with_pip_can_be_made_in_run_shell() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("venv"));
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    let made = workspace.run_shell(Some("python3 -m venv build/venv && build/venv/bin/python -m pip --version"), None, 120.0, &crate::runs::Input::None).unwrap();
+    assert!(made.ok && made.stdout.contains("pip "), "{made:?}");
+}
+
+fn interpreters() -> Vec<String> {
+    let mut found = vec![python()];
+    let bundled = "/Applications/Earendel.app/Contents/Resources/python/bin/python3.12";
+    if Path::new(bundled).exists() {
+        found.push(bundled.to_owned());
+    }
+    found
+}
+
+/// librerie-offline, 2026-11-25: pandas from the wheelhouse, in the real sandbox (no network, writes
+/// only in build/), with each interpreter here (Homebrew's and the app's bundled 3.12 when installed);
+/// a name not in the mirror is answered plainly with the close ones. Skipped without the mirror.
+#[test]
+fn pandas_installs_offline_into_a_venv_and_imports() {
+    let Some(packages) = crate::toolchains::offline_packages() else {
+        eprintln!("no offline mirror here: skipped");
+        return;
+    };
+    for python in interpreters() {
+        if crate::offline::wheelhouse(&packages, &crate::sweep::py_realpath(&python)).is_none() {
+            eprintln!("no wheelhouse for {python}: skipped");
+            continue;
+        }
+        let temp = Temp::new();
+        let mut workspace = Workspace::new(&temp.0.join("dati"), &HostConfig { python: python.clone(), support_dir: None }).unwrap();
+        workspace.write_file("main.py", "import pandas as pd\nprint(pd.DataFrame({'a': [1, 2, 39]}).a.sum())\n").unwrap();
+        let installed = workspace.install_offline("pandas==99", "", None, 300.0).unwrap();
+        assert_eq!(installed["ok"], true, "{python}: {installed}");
+        assert_eq!(installed["ecosystem"], "pip");
+        let ran = workspace.run_shell(Some("python3 main.py && pip --version"), None, 60.0, &crate::runs::Input::None).unwrap();
+        assert!(ran.ok && ran.stdout.starts_with("42\n") && ran.stdout.contains("build/venv"), "{python}: {ran:?}");
+        let command = workspace.run_command(&crate::runs::Argv::Strings(vec!["python3".into(), "main.py".into()]), None, 60.0, "", Some(crate::MAX_ARCHIVE_BYTES as i128), &crate::runs::Input::None).unwrap();
+        assert!(command.ok && command.stdout.trim() == "42", "{python}: {command:?}");
+        let missing = workspace.install_offline("tensorflow", "pip", None, 60.0).unwrap();
+        assert_eq!(missing["reason"], "not_available_offline", "{missing}");
+        if crate::offline::python_tag(&crate::sweep::py_realpath(&python)).as_deref() == Some("cp315") {
+            let pygame = workspace.install_offline("pygame", "pip", None, 60.0).unwrap();
+            assert!(pygame["close"].as_array().unwrap().iter().any(|n| n == "pygame-ce (pip)"), "{pygame}");
+        }
+    }
+}
+
+/// librerie-offline, 2026-11-25: express from the npm cache, `npm install --offline` in the real
+/// sandbox into build/node_modules, then required from the project root. Skipped without the mirror
+/// or without npm beside node.
+#[test]
+fn express_installs_offline_and_requires() {
+    let Some(packages) = crate::toolchains::offline_packages() else {
+        eprintln!("no offline mirror here: skipped");
+        return;
+    };
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("server"));
+    if !workspace.shell_programs().contains_key("npm") || !packages.join("npm/cache").is_dir() {
+        eprintln!("no npm or npm cache here: skipped");
+        return;
+    }
+    workspace.write_file("server.js", "const express = require('express');\nconst app = express();\napp.get('/', (q, r) => r.send('ok'));\nconsole.log(typeof app.listen);\n").unwrap();
+    let installed = workspace.install_offline("express", "npm", None, 300.0).unwrap();
+    assert_eq!(installed["ok"], true, "{installed}");
+    let ran = workspace.run_shell(Some("node server.js"), None, 60.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim() == "function", "{ran:?}");
+    let missing = workspace.install_offline("expres", "npm", None, 60.0).unwrap();
+    assert_eq!(missing["reason"], "not_available_offline", "{missing}");
+    assert!(missing["close"].as_array().unwrap().iter().any(|n| n == "express (npm)"), "{missing}");
+}

@@ -500,9 +500,10 @@ impl Workspace {
                 let code = "import sys,unittest; sys.path.insert(0,sys.argv[1]); suite=unittest.defaultTestLoader.discover(sys.argv[2]); \
 count=suite.countTestCases(); result=unittest.TextTestRunner(verbosity=2).run(suite); \
 sys.exit(0 if count and result.wasSuccessful() else 1)";
+                let python = crate::offline::venv_python(&self.root_text, &self.tools.python).unwrap_or_else(|| self.tools.python.clone());
                 Ok((
                     vec![vec![
-                        self.tools.python.clone(),
+                        python,
                         "-I".into(),
                         "-B".into(),
                         "-c".into(),
@@ -1009,6 +1010,7 @@ except (SyntaxError, ValueError) as e:
                 return Err(WorkspaceError::CommandNotAllowed.into());
             };
             match self.tool_path(kind) {
+                Some(tool) if *kind == "python" => crate::offline::venv_python(&self.root_text, &tool).unwrap_or(tool),
                 Some(tool) => tool,
                 None => {
                     return Err(match *kind {
@@ -1333,6 +1335,13 @@ except (SyntaxError, ValueError) as e:
         else {
             return Ok(Report::base(true).with_reason("invalid_command"));
         };
+        // npm --offline needs a writable cache: the curated one is cloned into build/ first. A
+        // failed clone shows as npm's own ENOTCACHED.
+        if crate::offline::mentions_npm(script) {
+            if let Some(packages) = crate::toolchains::offline_packages() {
+                let _ = crate::offline::ensure_npm_cache(&packages, &self.root_text);
+            }
+        }
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
         argv.push(script.to_owned());
         let result = self.run_command_as(
@@ -1345,6 +1354,9 @@ except (SyntaxError, ValueError) as e:
             true,
             &BTreeMap::new(),
         )?;
+        if crate::toolchains::offline_packages().is_some() {
+            crate::offline::repair_venvs(&self.root_text, &self.tools.python);
+        }
         // The shell's own report of a program it could not find (127) or was not allowed to start (126).
         let refused = !pycompat::pyre!(
             r"^zsh:\d+: (?:command not found|operation not permitted): (.+)$",
@@ -1364,6 +1376,44 @@ except (SyntaxError, ValueError) as e:
             });
         }
         Ok(result)
+    }
+
+    /// `install_package(name, ecosystem)` with the offline mirror: a listed Python package goes into
+    /// the job's venv (`build/venv`, made first), a listed npm package into `build/node_modules`, both
+    /// through run_shell (same sandbox, no network); a crate needs no install, the answer is the
+    /// Cargo.toml line. A name not listed: `not_available_offline` with the closest listed names.
+    pub fn install_offline(&mut self, name: &str, ecosystem: &str, cancel: Option<&Event>, timeout: f64) -> Result<Value> {
+        let Some(packages) = crate::toolchains::offline_packages() else {
+            return Ok(Workspace::install_package(name));
+        };
+        let (ecosystem, found, version) = match crate::offline::find(&packages, &self.tools.python, name, ecosystem) {
+            Ok(found) => found,
+            Err(answer) => return Ok(answer),
+        };
+        let quoted = |s: &str| format!("'{}'", s.replace('\'', ""));
+        let (line, use_hint) = match ecosystem.as_str() {
+            "pip" => {
+                let make = if Path::new(&self.path_of(&format!("{}/bin/python", crate::offline::VENV))).exists() {
+                    String::new()
+                } else {
+                    format!("python3 -m venv {} && ", crate::offline::VENV)
+                };
+                (format!("{make}{}/bin/python -m pip install --quiet {}", crate::offline::VENV, quoted(&found)),
+                 format!("{v}/bin/python main.py (run_command and run_check use {v} when it exists; list it in requirements.txt)", v = crate::offline::VENV))
+            }
+            "npm" => (format!("npm install --prefix {} --no-audit --no-fund {}", crate::offline::NODE_PREFIX, quoted(&format!("{found}@{version}"))),
+                      format!("require('{found}') works from the project (NODE_PATH={}/node_modules); its programs are in build/node_modules/.bin", crate::offline::NODE_PREFIX)),
+            _ => {
+                return Ok(json!({"ok": true, "ecosystem": "cargo", "package": found, "version": version,
+                    "line": format!("{found} = \"{version}\""),
+                    "detail": "Crates need no install: add this line to Cargo.toml [dependencies]; cargo_build takes it from the offline mirror."}));
+            }
+        };
+        let result = self.run_shell(Some(&line), cancel, timeout, &Input::None)?;
+        let tail = |text: &str| pycompat::text::tail(text, 1500).to_owned();
+        Ok(json!({"ok": result.ok, "ecosystem": ecosystem, "package": found, "version": version,
+            "command": line, "exit_code": result.exit_code, "reason": result.reason,
+            "stdout": tail(&result.stdout), "stderr": tail(&result.stderr), "use": use_hint}))
     }
 
     /// `async admission()`: prove deny-read/write/external policies before admitting model

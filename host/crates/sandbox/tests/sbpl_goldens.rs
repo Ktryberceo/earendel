@@ -81,6 +81,9 @@ fn without_d10(produced: &str, private: &str, migration: bool) -> Result<String,
         policy::d10_lines(ROOT, private)
     };
     let mut lines: Vec<&str> = produced.split('\n').collect();
+    let mut expected = expected;
+    // Rust-only reads (policy::read_additions): pip's mime.types and the offline libraries.
+    expected.extend(policy::read_additions());
     for line in &expected {
         let count = lines.iter().filter(|l| **l == line.as_str()).count();
         if count != 1 {

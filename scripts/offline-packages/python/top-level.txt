@@ -1,0 +1,19 @@
+# The libraries a person most asks for; pin.py resolves their dependencies per interpreter.
+# "name ; cpXYZ" limits a line to one interpreter.
+numpy
+pandas
+matplotlib
+pillow
+requests
+flask
+fastapi
+uvicorn
+pydantic
+pytest
+rich
+click
+beautifulsoup4
+pyyaml
+httpx
+pygame ; cp312
+pygame-ce ; cp315
