@@ -50,6 +50,12 @@ is on branch `ai/lavori-veloci`, merged into main once the final build was tried
   the page's handler (no POST /stop in open-webui.log). In place: the front end always sends the stop
   for a saved chat (e5c21d9e), the host logs «stop <kind> <id>: N running job(s) matched» (96a6d3c4)
   and the model turn in progress ends on it (0d29d8e6). Press Stop with a real click and read that line.
+  On final2 (07:19 at 5 s, 07:22 at 30 s) the tester's driver reached only a native «Ferma» button,
+  outside the web view, and the web «Arresta il lavoro di Arc» (#earendel-arc-stop) was not reachable
+  by accessibility: (a) find what the native «Ferma» calls, since it sent no POST /stop and produced no
+  «matched» line, and make it stop a project job; (b) after the Stop at 5 s the correction in the same
+  chat did not reach the host in 60 s, while after the Stop at 30 s it went to the same project and was
+  delivered in 34.2 s.
 - A running job blocks a request in another chat («Una richiesta è già in corso», now naming the other
   chat), and a follow-up in the same chat waits in the queue until the job ends.
 - `rewrite_reason` is too easy to give: on final2 (progetto-465069ed0c5c) a whole write_file was refused

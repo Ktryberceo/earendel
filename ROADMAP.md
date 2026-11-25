@@ -122,7 +122,8 @@ Done since:
   a reason, 237 s); view_image offered with no vision model; check_web invalid_steps twice;
 - left out: Python/Node from the mirror (venv fails at ensurepip in the job sandbox), install_package;
   a running job blocks other chats and a follow-up waits for it; the Stop is in (e5c21d9e, 96a6d3c4,
-  0d29d8e6) but untested live (the night's presses did not reach the page);
+  0d29d8e6) but untested live (the night's presses did not reach the page; on final2 the native «Ferma»
+  button sent no stop at all, and after a Stop 5 s in the correction did not reach the host in 60 s);
 - final2 (33a62f20): ARC.md keeps «the file the person opens» and the next job stays on it; a second
   implementation in another language beside it is refused once, then noted; a long existing file is
   never rewritten whole without rewrite_reason; the app's WebView loads each build's UI (aa40ae40);
