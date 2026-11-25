@@ -24,10 +24,21 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use earendel_engine::catalog::{memory_gb, Role, AVAILABLE_MARGIN_GB};
+use earendel_engine::catalog::{Role, AVAILABLE_MARGIN_GB};
+
+/// The Q4_K_M levels the recorded timelines were taken with (2026-10-31 measures): the simulator tests
+/// the policy on them, not the catalog's Q8_0 models of 2026-11-25.
+fn memory_gb(role: Role, slots: u32) -> f64 {
+    match role {
+        Role::Light => 11.09,
+        Role::Medium => 26.56,
+        Role::Heavy => 25.35 + 3.61 * f64::from(slots.max(1) - 1),
+        other => earendel_engine::catalog::memory_gb(other, slots),
+    }
+}
 use earendel_engine::memory::room_for;
 use earendel_engine::plan::budget_gb;
-use earendel_engine::policy::{heavy_slots, Action, Decision, Model, Note, Policy, Reading, Settle, View, ENGINE_SETTLE, ROOM_WINDOW, WAIT_MAX};
+use earendel_engine::policy::{heavy_slots_for, Action, Decision, Model, Note, Policy, Reading, Settle, View, ENGINE_SETTLE, ROOM_WINDOW, WAIT_MAX};
 
 /// The founder's M2 Max: 64 GiB.
 const RAM: f64 = 68.72;
@@ -203,7 +214,7 @@ impl Sim {
             if m.role == Role::Heavy && !m.loaded {
                 let pending = if light_pending { memory_gb(Role::Light, 1) } else { 0.0 };
                 let available = strict.min(reading.strict_gb.unwrap()).min(budget - loaded + AVAILABLE_MARGIN_GB);
-                m.gb = memory_gb(Role::Heavy, heavy_slots(2, available, pending, reading.swap_growth_gb));
+                m.gb = memory_gb(Role::Heavy, heavy_slots_for(|n| memory_gb(Role::Heavy, n), 2, available, pending, reading.swap_growth_gb));
             }
         }
         View {

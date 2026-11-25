@@ -159,7 +159,9 @@ fn pinned_catalog_has_the_four_roles_and_embedding() {
         assert_eq!(e.role, role);
         assert_eq!(e.manifest_digest.len(), 64);
     }
-    assert_eq!(c.find("qwen3.6:35b-a3b-coding-mtp-q4_K_M").unwrap().name, "qwen3.6:35b-coding");
+    assert_eq!(c.find("qwen3.6:35b-a3b-coding-mtp-q4_K_M").unwrap().name, "qwen3.6:35b-coding", "the old Q4 source is still Heavy");
+    assert_eq!(c.find("qwen3.6:35b-a3b-mtp-q8_0").unwrap().name, "qwen3.6:35b-coding");
+    assert_eq!(c.find("qwen3.8:27b-q4_K_M").unwrap().title(), "Gemma 4 26B-A4B");
     assert_eq!(c.find("qwen3.6:35b-coding").unwrap().ctx, 262144);
     // llama.cpp rewrites the tag after a colon in preset names (`:9b` → `:9B`): ids have none.
     assert_eq!(c.find("qwen3.6:35b-coding").unwrap().router_id(), "qwen3.6-35b-coding");
@@ -287,4 +289,62 @@ fn a_model_with_two_slots_asks_for_256k_per_slot() {
     assert!(h.contains("parallel = 2") && h.contains("ctx-size = 524288"), "{h}");
     let l = &ini[ini.find("[qwen3.5-9b]").unwrap()..];
     assert!(!l.contains("parallel =") && l.contains("ctx-size = 262144"), "one slot: the global parallel = 1 holds:\n{l}");
+}
+
+/// 2026-11-25: Light and Medium are Hugging Face GGUFs with a separate MTP head, kept where the offers'
+/// downloads keep them (`<models>/offers/<repo>/`), each counted once its size and SHA-256 marker match;
+/// the preset gives the head to llama-server (`spec-draft-model`) with MTP decoding.
+#[test]
+fn a_hugging_face_level_resolves_with_its_mtp_head_and_the_preset_uses_it() {
+    let dir = scratch("hf-level");
+    let c = Catalog::pinned();
+    let light = c.find("qwen3.5:9b").unwrap().clone();
+    assert_eq!((light.title(), light.mtp), ("Qwen3.5 4B".to_string(), true));
+    let h = light.hf.clone().unwrap();
+    let d = light.draft.clone().unwrap();
+    let store = Store::new(dir.join("models"), None);
+    assert!(store.resolve(&light).unwrap_err().contains("not on this Mac"));
+    // Small stand-ins with the pinned sizes' place taken by a test entry of their own sizes.
+    let mut e = light.clone();
+    let model = earendel_engine::catalog::HfFile::new(&h.repo, &h.revision, &h.file, 5, "aa".repeat(32).as_str());
+    let head = earendel_engine::catalog::HfFile::new(&d.repo, &d.revision, &d.file, 3, "bb".repeat(32).as_str());
+    for (f, bytes) in [(&model, b"model".as_slice()), (&head, b"mtp".as_slice())] {
+        let p = f.path(&dir.join("models"));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, bytes).unwrap();
+    }
+    e.hf = Some(model.clone());
+    e.draft = Some(head.clone());
+    assert!(store.resolve(&e).is_err(), "no SHA-256 marker yet: not counted");
+    for f in [&model, &head] {
+        std::fs::write(f.path(&dir.join("models")).with_extension("gguf.sha256"), &f.sha256).unwrap();
+    }
+    let r = store.resolve(&e).unwrap();
+    assert_eq!(r.draft.as_deref(), Some(head.path(&dir.join("models")).as_path()));
+    let ini = preset_ini(&[r]);
+    assert!(ini.contains(&format!("spec-draft-model = {}", head.path(&dir.join("models")).display())), "{ini}");
+    assert!(ini.contains("spec-type = draft-mtp"), "{ini}");
+    assert_eq!(model.url("https://huggingface.co"), format!("https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/{}/Qwen3.5-4B-Q8_0.gguf", h.revision));
+}
+
+/// The Q8_0 levels load at the ubatch their memory was measured at (128), and a Hugging Face level
+/// carries the producer's sampling, as a registry model's Modelfile does.
+#[test]
+fn the_q8_levels_load_at_their_measured_ubatch_with_the_producers_sampling() {
+    let c = Catalog::pinned();
+    for name in ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-coding"] {
+        assert_eq!(c.find(name).unwrap().ubatch, Some(128), "{name}");
+    }
+    let gemma = c.find("qwen3.8:27b").unwrap();
+    assert!(gemma.defaults.contains(&("temperature".to_string(), 1.0)) && gemma.defaults.contains(&("top_k".to_string(), 64.0)));
+    let light = c.find("qwen3.5:9b").unwrap();
+    assert!(light.defaults.contains(&("temperature".to_string(), 0.6)) && light.defaults.contains(&("top_k".to_string(), 20.0)));
+    // A marker written with the file name after the hash still counts.
+    let dir = scratch("hf-marker");
+    let f = earendel_engine::catalog::HfFile::new("o/r", "c", "m.gguf", 2, &"ab".repeat(32));
+    let p = f.path(&dir);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, b"xy").unwrap();
+    std::fs::write(p.with_extension("gguf.sha256"), format!("{}  m.gguf  https://x\n", "ab".repeat(32))).unwrap();
+    assert!(f.present(&dir).is_some());
 }
