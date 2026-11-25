@@ -948,6 +948,7 @@ pub async fn complete_traced(host: &Arc<Host>, writer: &Writer, path: &str, head
 pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, headers: &Headers, raw: Vec<u8>) -> Res<()> {
     // A skill being drafted after the last job yields to any new request: one model job at a time (M1.24).
     crate::developer_runtime::learn::native::yield_learning();
+    crate::lessons::yield_writer();
     let (_, chat_id, requested) = ids_of(&raw);
     // What the person says after a delivery is that job's outcome (lessons.rs): before anything
     // else, so a correction is recorded before the job it starts.
@@ -955,7 +956,8 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
         let text = super::learn_source::user_text(body);
         let (host2, scripts) = (host.clone(), host.scripts.clone());
         let idle = Box::new(move || host2.admission.try_lock().is_ok() && !host2.active_values().iter().any(|t| turn_busy(Some(t))));
-        let _ = tokio::task::spawn_blocking(move || crate::lessons::person_spoke(&scripts, &chat_id, &text, idle)).await;
+        let lease = Some(host.admission.clone());
+        let _ = tokio::task::spawn_blocking(move || crate::lessons::person_spoke(&scripts, &chat_id, &text, idle, lease)).await;
     }
     if let Some(requested) = &requested {
         if get(requested, "model").as_str() == Some(super::services::heavy_model_name()) {

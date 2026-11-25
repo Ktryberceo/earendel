@@ -709,7 +709,7 @@ impl NativeEnv {
             scope,
         );
         close_dropped_board(&job.job.board(), &ran);
-        record_lesson_job(&self.0.host.scripts, job, &ran);
+        record_lesson_job(&self.0.host, job, &ran);
         ran
     }
 
@@ -1821,7 +1821,7 @@ fn learned_block(job: &NativeJob) -> String {
 }
 
 /// The job's record for lessons.rs, once it ended (a native chat job only; never fails the job).
-fn record_lesson_job(scripts: &std::path::Path, job: &NativeJob, ran: &R<Value>) {
+fn record_lesson_job(host: &Arc<Host>, job: &NativeJob, ran: &R<Value>) {
     let Some(root) = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten() else { return };
     let chat_id = job.job.st().tl.chat_id.clone();
     if chat_id.is_empty() {
@@ -1844,7 +1844,9 @@ fn record_lesson_job(scripts: &std::path::Path, job: &NativeJob, ran: &R<Value>)
         journal: journal.as_ref().map(|j| j.path().to_path_buf()),
         ended_at: crate::lessons::now_s(),
     };
-    crate::lessons::record_finished(scripts, std::path::Path::new(&root), finished);
+    let host2 = host.clone();
+    let idle = Box::new(move || host2.admission.try_lock().is_ok() && !host2.active_values().iter().any(|t| turn_busy(Some(t))));
+    crate::lessons::record_finished(&host.scripts, std::path::Path::new(&root), finished, idle, Some(host.admission.clone()));
 }
 
 /// Today's line, the owner's profile, then the personality: the last line of the job's context.

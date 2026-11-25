@@ -18,13 +18,14 @@
 //!    checks that passed.
 //! 4. **Use.** A native job's context lines get at most [`BRIEF_ITEMS`] lessons and recipes
 //!    ([`brief_block`]): same runtime and, when the item has domains, a shared domain (a hard
-//!    gate), then similarity (embeddings when the embedding model answers, words otherwise),
+//!    gate), then similarity (embeddings when on, [`ENV_EMBED`], and the model answers; words otherwise),
 //!    times a weight that falls when a job that was shown the item is corrected and rises when it
 //!    is confirmed. Nothing task-specific enters a fixed prompt: the block is data, with sources.
 //! 5. **Visibility.** The Memoria page lists them and deletes one ([`answer`], [`ROUTE`]).
 //!
-//! Only native chat jobs (a chat id) with learning on (`developer_skill_learning::enabled`: the
-//! human test gate and the bench turn it off) are recorded or shown anything. One file per person,
+//! Only native chat jobs (a chat id: bench cases have none) with learning on
+//! (`developer_skill_learning::enabled`, which the human test gate turns off, since it runs through
+//! real chats) are recorded or shown anything, and only jobs that delivered something to judge. One file per person,
 //! `learned/<key>.json` (0600) in the support folder, the key of their Projects folder.
 
 use serde_json::{json, Value};
@@ -35,7 +36,7 @@ use std::sync::Mutex;
 pub const DIR: &str = "learned";
 /// The folder of the files, when set (tests).
 pub const ENV: &str = "EARENDEL_LEARNED_DIR";
-/// `0` keeps retrieval on words only (no embedding call).
+/// `1` turns embeddings on (off by default: not tried live yet, and a second model to load).
 pub const ENV_EMBED: &str = "EARENDEL_LESSON_EMBED";
 /// The Memoria page's routes: `GET` lists, `DELETE <ROUTE>/<id>` removes one.
 pub const ROUTE: &str = "/earendel/memory/learned";
@@ -52,7 +53,7 @@ const MAX_ITEMS: usize = 120;
 const MIN_SCORE: f64 = 0.34;
 /// Writer call: tokens and seconds (a short rule on a loaded model).
 const WRITER_TOKENS: i64 = 160;
-const WRITER_TIMEOUT_S: f64 = 60.0;
+const WRITER_TIMEOUT_S: f64 = 30.0;
 
 /// One writer of the files at a time (the job's end, the chat, the page, the writer thread).
 static LOCK: Mutex<()> = Mutex::new(());
@@ -87,19 +88,18 @@ pub fn path_for_workspace(root: &Path) -> Option<PathBuf> {
 
 /// Generic classes of request (never a task's content): a lesson learned in one is offered only
 /// to requests of a class it shares.
-const DOMAINS: [(&str, &[&str]); 12] = [
+const DOMAINS: [(&str, &[&str]); 11] = [
     ("game", &["gioco", "giochi", "game", "giocatore", "player", "punteggio", "score", "livello", "level", "nemici", "enemy"]),
     ("audio", &["suono", "suoni", "sonori", "sonoro", "audio", "musica", "music", "sound", "sounds", "beep", "melodia"]),
     ("graphics", &["grafica", "canvas", "disegna", "disegno", "animazione", "animation", "webgl", "sprite", "3d", "shader", "grafico", "chart"]),
     ("page", &["pagina", "html", "sito", "browser", "page", "website", "css"]),
     ("cli", &["terminale", "riga", "cli", "command", "argomenti", "arguments", "stdin", "stdout"]),
-    ("data", &["csv", "json", "tabella", "excel", "dati", "data", "database", "sqlite", "xlsx", "report"]),
+    ("data", &["csv", "json", "tabella", "excel", "dati", "database", "sqlite", "xlsx", "spreadsheet"]),
     ("network", &["http", "server", "api", "rete", "socket", "tcp", "udp", "network", "endpoint", "rest"]),
     ("systems", &["kernel", "driver", "firmware", "thread", "concorrenza", "concurrency", "allocatore", "allocator", "syscall"]),
     ("ml", &["neurale", "neural", "training", "addestra", "addestramento", "dataset", "classificatore", "classifier", "tensor"]),
     ("hardware", &["seriale", "serial", "gpio", "i2c", "spi", "usb", "sensore", "sensor", "arduino", "microcontrollore"]),
     ("gui", &["finestra", "window", "interfaccia", "swiftui", "bottone", "button", "desktop", "macos"]),
-    ("test", &["test", "tests", "unittest", "pytest", "collaudo"]),
 ];
 
 /// What a request is: its runtime, the person's language and its domains.
@@ -142,9 +142,19 @@ const STOP: [&str; 48] = [
     "the", "an", "and", "or", "of", "to", "with", "for", "me", "make", "write", "create",
 ];
 
-/// Content words, cut to their first six letters (gioco/giochi, suono/suoni meet).
+/// Words every request of a runtime shares: they say nothing about what it is for.
+const BOILERPLATE: [&str; 24] = [
+    "script", "programma", "program", "file", "codice", "code", "python", "html", "javascript", "rust", "swift", "pagina",
+    "page", "app", "applicazione", "progetto", "project", "funzione", "function", "che", "legge", "stampa", "usa", "uso",
+];
+
+/// Content words, cut to their first six letters (gioco/giochi meet).
 fn terms(text: &str) -> HashSet<String> {
-    words(text).into_iter().filter(|w| !STOP.contains(&w.as_str()) && w.chars().count() >= 3).map(|w| w.chars().take(6).collect()).collect()
+    words(text)
+        .into_iter()
+        .filter(|w| !STOP.contains(&w.as_str()) && !BOILERPLATE.contains(&w.as_str()) && w.chars().count() >= 3)
+        .map(|w| w.chars().take(6).collect())
+        .collect()
 }
 
 pub fn kind_of(request: &str, runtime: &str) -> Kind {
@@ -171,39 +181,59 @@ pub enum Signal {
     Unknown,
 }
 
-const NEGATIVE: [&str; 40] = [
-    "non funziona", "non va", "non parte", "non si apre", "non compila", "non si vede", "non sento", "non fa ", "non c'è", "non c è",
-    "non succede", "non risponde", "non carica", "non mostra", "non suona", "manca", "mancano", "errore", "errori", "bug", "sbagliat",
-    "rotto", "rotta", "si blocca", "si chiude", "crash", "schermo nero", "pagina bianca", "ancora non", "dovrebbe", "invece",
-    "doesn't work", "does not work", "not working", "broken", "missing", "wrong", "error", "nothing happens", "should ",
+/// Whole words (or, ending in `*`, word starts) and phrases that say something is wrong.
+const NEGATIVE: [&str; 30] = [
+    "manca", "mancano", "errore", "errori", "bug", "sbagliat*", "rotto", "rotta", "crash", "invece", "dovrebbe", "blocca",
+    "broken", "missing", "wrong", "error", "errors", "should", "fails", "failed", "crashes",
+    "si chiude", "schermo nero", "pagina bianca", "ancora niente", "nothing happens", "still not",
+    "non va", "non funziona", "doesn't work",
 ];
-const POSITIVE: [&str; 18] = [
-    "funziona", "perfetto", "perfetta", "ottimo", "ottima", "va bene", "benissimo", "grazie", "bravo", "esatto", "proprio quello",
-    "works", "perfect", "great", "thanks", "thank you", "looks good", "exactly",
+const POSITIVE: [&str; 20] = [
+    "funziona", "funzionano", "funzionante", "perfetto", "perfetta", "ottimo", "ottima", "benissimo", "grazie", "bravo",
+    "esatto", "works", "perfect", "great", "thanks", "va bene", "proprio quello", "thank you", "looks good", "exactly",
 ];
-const ITERATION: [&str; 10] = ["aggiungi", "anche", "adesso", "ora ", "poi ", "add ", "also", "now ", "cambia", "modifica"];
+const ITERATION: [&str; 11] = ["aggiungi", "anche", "adesso", "ora", "poi", "add", "also", "now", "cambia", "modifica", "inoltre"];
+/// Negations: in a short reply about a delivery they are a complaint.
+const NEGATIONS: [&str; 11] = ["non", "not", "doesn't", "isn't", "don't", "can't", "cannot", "won't", "nothing", "niente", "nulla"];
+const POLITE: [&str; 5] = ["non c'è problema", "non c'è di che", "non male", "no problem", "not bad"];
+
+/// Lower-case tokens, apostrophes kept inside a word («doesn't», «c'è»).
+fn tokens(text: &str) -> Vec<String> {
+    let text = text.to_lowercase().replace(['’', '`'], "'");
+    text.split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .map(|w| w.trim_matches('\''))
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A marker in the tokens: a phrase as consecutive words, a word whole, `x*` as a word start.
+fn has(tokens: &[String], marker: &str) -> bool {
+    let parts: Vec<&str> = marker.split(' ').collect();
+    if parts.len() > 1 {
+        return tokens.windows(parts.len()).any(|w| w.iter().zip(&parts).all(|(a, b)| a == b));
+    }
+    match marker.strip_suffix('*') {
+        Some(start) => tokens.iter().any(|t| t.starts_with(start)),
+        None => tokens.iter().any(|t| t == marker),
+    }
+}
 
 /// What a message after a delivery says about it, by its words alone (no model call).
 pub fn classify(text: &str) -> Signal {
-    let t = format!(" {} ", text.to_lowercase().replace(['’', '`'], "'"));
-    let t = t.as_str();
-    let short_ok = {
-        let w = words(t);
-        w.len() <= 3 && w.iter().any(|x| ["ok", "okay", "si", "sì", "yes", "top"].contains(&x.as_str()))
-    };
-    // A negation about the delivery is a complaint, unless it is a polite formula.
-    let polite = ["non c'è problema", "non c'è di che", "non male", "no problem", "not bad"].iter().any(|p| t.contains(p));
-    let negated = words(t).iter().any(|w| ["non", "not", "doesn", "isn", "nothing", "niente", "nulla"].contains(&w.as_str()))
-        || t.contains("can't") || t.contains("cannot") || t.contains("won't");
-    // A long message with a «non» is more often a new request than a complaint.
-    let short = words(t).len() <= 30;
-    if NEGATIVE.iter().any(|n| t.contains(n)) || (negated && !polite && short) {
+    let t = tokens(text);
+    let any = |list: &[&str]| list.iter().any(|m| has(&t, m));
+    // A long message is more often a new request than a reaction: only its explicit markers count.
+    let short = t.len() <= 30;
+    let negated = short && any(&NEGATIONS) && !any(&POLITE);
+    if any(&NEGATIVE) || negated {
         return Signal::Correction;
     }
-    if POSITIVE.iter().any(|p| t.contains(p)) || short_ok {
+    let short_ok = t.len() <= 3 && t.iter().any(|x| ["ok", "okay", "si", "sì", "yes", "top"].contains(&x.as_str()));
+    if any(&POSITIVE) || short_ok {
         return Signal::Confirm;
     }
-    if ITERATION.iter().any(|i| t.contains(&format!(" {}", i.trim_end())) || t.contains(i)) {
+    if any(&ITERATION) {
         return Signal::Iteration;
     }
     Signal::Unknown
@@ -597,7 +627,8 @@ fn post_json(url: String, body: &Value, timeout: f64) -> Option<Value> {
 
 impl Embed for OllamaEmbed {
     fn embed(&self, text: &str) -> Option<Vec<f32>> {
-        if std::env::var(ENV_EMBED).is_ok_and(|v| v.trim() == "0") {
+        // Opt-in until tried live: the embedding model is a second model next to the job's.
+        if !std::env::var(ENV_EMBED).is_ok_and(|v| v.trim() == "1") {
             return None;
         }
         let reply = post_json(format!("{}/api/embed", self.url), &json!({"model": EMBED_MODEL, "input": cut(text, 2000), "keep_alive": "2m"}), self.timeout_s)?;
@@ -652,7 +683,15 @@ pub fn score(item: &Value, kind: &Kind, request_terms: &HashSet<String>, request
         _ => None,
     }
     .unwrap_or_else(|| (jaccard(request_terms, &terms(str_of(item, "request"))) * 2.5).min(1.0));
-    Some((0.6 * domain + 0.4 * similarity) * weight(item))
+    // Without a domain the requests themselves must be alike; one generic domain needs some likeness too.
+    let fit = if class.domains.is_empty() {
+        if similarity < 0.35 { 0.0 } else { similarity }
+    } else if shared == 1 && class.domains.len() == 1 && similarity < 0.15 {
+        0.0
+    } else {
+        0.6 * domain + 0.4 * similarity
+    };
+    Some(fit * weight(item))
 }
 
 /// The `<learned>` block for a job's context (at most [`BRIEF_ITEMS`]) and the ids it shows.
@@ -757,13 +796,19 @@ pub fn refused(rule: &str, request: &str) -> bool {
     !shingles(rule).is_disjoint(&shingles(request))
 }
 
-/// Rewrite the items that wait for it, one model call each, while `idle()` holds.
-pub fn write_pending(path: &Path, writer: &dyn Writer, embed: &dyn Embed, idle: &dyn Fn() -> bool) -> usize {
+/// Rewrite the items that wait for it, one model call each, while `idle()` holds. Each call holds
+/// `lease` (the developer job's admission, as the skill drafts do): no job starts under it.
+pub fn write_pending(path: &Path, writer: &dyn Writer, embed: &dyn Embed, idle: &dyn Fn() -> bool, lease: Option<&std::sync::Arc<tokio::sync::Mutex<()>>>) -> usize {
     let mut written = 0;
     loop {
         if !idle() {
             return written;
         }
+        let _held = match lease.map(|l| l.clone().try_lock_owned()) {
+            Some(Ok(guard)) => Some(guard),
+            Some(Err(_)) => return written,
+            None => None,
+        };
         let next = {
             let _guard = locked();
             let store = load(path);
@@ -812,25 +857,34 @@ impl Writer for LoadedModel {
 
 /// One writer thread at a time.
 static WRITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set by a new chat request or job ([`yield_writer`]): the writer stops before its next call.
+static YIELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The person is back: the writer makes no further call (one in flight ends within its timeout).
+pub fn yield_writer() {
+    YIELD.store(true, std::sync::atomic::Ordering::SeqCst);
+}
 
 /// Start the writer on its own thread: waits up to ten minutes for the person to have nothing
 /// active, then writes what waits. Never blocks the caller.
-pub fn spawn_writer(path: PathBuf, idle: Box<dyn Fn() -> bool + Send>) {
+pub fn spawn_writer(path: PathBuf, idle: Box<dyn Fn() -> bool + Send>, lease: Option<std::sync::Arc<tokio::sync::Mutex<()>>>) {
     use std::sync::atomic::Ordering;
     if WRITING.swap(true, Ordering::SeqCst) {
         return;
     }
+    let idle = move || !YIELD.load(Ordering::SeqCst) && idle();
     std::thread::spawn(move || {
         let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
         let writer = LoadedModel { url };
         let embed = OllamaEmbed::from_env();
         let start = std::time::Instant::now();
+        YIELD.store(false, Ordering::SeqCst);
         while start.elapsed().as_secs() < 600 {
             if idle() {
                 // Settle a little: the person may send the next message right away.
                 std::thread::sleep(std::time::Duration::from_secs(20));
                 if idle() {
-                    write_pending(&path, &writer, &embed, &*idle);
+                    write_pending(&path, &writer, &embed, &idle, lease.as_ref());
                     break;
                 }
             }
@@ -921,13 +975,26 @@ pub fn path_for_chat(chat_id: &str) -> Option<PathBuf> {
 }
 
 /// At a native job's end: its record, with the facts of its journal. Never fails the job.
-pub fn record_finished(scripts: &Path, root: &Path, job: Finished) {
-    if job.chat_id.is_empty() || !enabled(scripts) {
+pub fn record_finished(scripts: &Path, root: &Path, job: Finished, idle: Box<dyn Fn() -> bool + Send>, lease: Option<std::sync::Arc<tokio::sync::Mutex<()>>>) {
+    if job.chat_id.is_empty() || !delivered(&job) || !enabled(scripts) {
         return;
     }
     let Some(path) = path_for_workspace(root) else { return };
     let facts = job.journal.as_deref().map(facts_of_journal).unwrap_or_else(|| json!({}));
-    update(&path, |s| after_job(s, &job, facts));
+    let waiting = update(&path, |s| {
+        after_job(s, &job, facts);
+        s["items"].as_array().is_some_and(|items| items.iter().any(|i| i["needs_writing"] == json!(true)))
+    });
+    // Rules the person's last signal left to write: now, while nothing of theirs runs.
+    if waiting {
+        spawn_writer(path, idle, lease);
+    }
+}
+
+/// A job that delivered something the person can judge: not a clarifying question, not cancelled,
+/// not an internal error (the person's answer to those is about something else).
+pub fn delivered(job: &Finished) -> bool {
+    !matches!(job.reason.as_str(), "needs_clarification" | "cancelled" | "error")
 }
 
 /// The job's `<learned>` context block ("" when nothing fits or learning is off).
@@ -946,7 +1013,7 @@ pub fn webui_db() -> PathBuf {
 
 /// The person wrote in a chat (or rated in it): the outcome of that chat's last job, and the
 /// writer started for what it created. `idle` says the person has nothing active.
-pub fn person_spoke(scripts: &Path, chat_id: &str, text: &str, idle: Box<dyn Fn() -> bool + Send>) -> Vec<Changed> {
+pub fn person_spoke(scripts: &Path, chat_id: &str, text: &str, idle: Box<dyn Fn() -> bool + Send>, lease: Option<std::sync::Arc<tokio::sync::Mutex<()>>>) -> Vec<Changed> {
     if chat_id.is_empty() || !enabled(scripts) {
         return Vec::new();
     }
@@ -959,7 +1026,7 @@ pub fn person_spoke(scripts: &Path, chat_id: &str, text: &str, idle: Box<dyn Fn(
         changed
     });
     if changed.iter().any(|c| !c.created.is_empty() || !c.updated.is_empty()) {
-        spawn_writer(path, idle);
+        spawn_writer(path, idle, lease);
     }
     changed
 }

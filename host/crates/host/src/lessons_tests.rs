@@ -49,6 +49,15 @@ fn the_persons_words_classify_the_delivery() {
     assert_eq!(classify("It doesn't work when I click"), Signal::Correction);
     assert_eq!(classify("aggiungi anche un livello più difficile"), Signal::Iteration);
     assert_eq!(classify("che ore sono a Tokyo?"), Signal::Unknown);
+    // Whole words, not pieces of words.
+    assert_eq!(classify("aggiungi una funzionalità di esportazione"), Signal::Iteration);
+    assert_eq!(classify("aggiungi un pannello di debug"), Signal::Iteration);
+    assert_eq!(classify("which frameworks did you use?"), Signal::Unknown);
+    assert_eq!(classify("non c'è problema, va bene così"), Signal::Confirm);
+    // A long new request with a «non» inside is not a complaint.
+    let long = "Ora fammi una seconda versione del programma che legge tutti i file della cartella indicata, li ordina per data, \
+                scrive un riepilogo in un file di testo e non usa librerie esterne di nessun tipo, solo quelle standard";
+    assert_eq!(classify(long), Signal::Iteration);
 }
 
 #[test]
@@ -118,6 +127,12 @@ fn a_similar_request_finds_the_lesson_and_a_different_one_does_not() {
     assert!(block.contains("non si sentono i suoni"), "{block}");
     // Another runtime, another domain: nothing.
     assert_eq!(select(&store, CSV, "python", &NoEmbed), (String::new(), Vec::new()));
+    // Two unrelated scripts of the same runtime, no domain words: neither sees the other's note.
+    let mut store = store;
+    after_job(&mut store, &finished("j3", "c3", "Scrivi uno script Python che rinomina le foto di una cartella", "python", 300), json!({}));
+    on_message(&mut store, "c3", "non rinomina niente", 310).unwrap();
+    assert!(select(&store, "Scrivi uno script Python che manda un promemoria ogni mattina", "python", &NoEmbed).1.is_empty());
+    assert_eq!(select(&store, "Uno script Python per rinominare le foto della cartella Vacanze", "python", &NoEmbed).1.len(), 1, "a like request does");
     // Same runtime but no shared domain: nothing either.
     assert!(select(&store, "Una pagina HTML con un modulo di contatto e tre campi", "html", &NoEmbed).1.is_empty());
 }
@@ -146,6 +161,31 @@ fn the_brief_block_remembers_what_it_showed_and_the_outcome_weighs_it() {
     let mut again = store.clone();
     again["items"][0]["contradictions"] = json!(3);
     assert!(select(&again, GAME_LIKE, "html", &NoEmbed).1.iter().all(|id| id != "L1"));
+}
+
+#[test]
+fn a_job_that_delivered_nothing_is_not_judged() {
+    for reason in ["needs_clarification", "cancelled", "error"] {
+        assert!(!delivered(&Finished { reason: reason.into(), ..finished("j", "c", GAME, "html", 1) }), "{reason}");
+    }
+    assert!(delivered(&Finished { ok: false, reason: "tests_failed".into(), ..finished("j", "c", GAME, "html", 1) }), "a failed delivery is judged");
+}
+
+#[test]
+fn a_lease_held_by_a_job_stops_the_writer() {
+    let dir = scratch("lease");
+    let path = dir.join("k.json");
+    update(&path, |s| {
+        after_job(s, &finished("j1", "c1", GAME, "html", 100), json!({}));
+        on_message(s, "c1", "manca il suono", 110);
+    });
+    let lease = std::sync::Arc::new(tokio::sync::Mutex::new(()));
+    let held = lease.clone().try_lock_owned().unwrap();
+    let writer = FakeWriter(RefCell::default(), "Per un gioco HTML: usare WebAudio.");
+    assert_eq!(write_pending(&path, &writer, &NoEmbed, &|| true, Some(&lease)), 0);
+    assert!(writer.0.borrow().is_empty());
+    drop(held);
+    assert_eq!(write_pending(&path, &writer, &NoEmbed, &|| true, Some(&lease)), 1);
 }
 
 #[test]
@@ -223,9 +263,9 @@ fn the_loaded_model_rewrites_pending_items_while_idle_and_bad_rules_are_refused(
         after_job(s, &finished("j1", "c1", GAME, "html", 100), json!({}));
         on_message(s, "c1", "non si sentono i suoni", 110);
     });
-    assert_eq!(write_pending(&path, &FakeWriter(RefCell::default(), "x"), &NoEmbed, &|| false), 0, "never while the person is active");
+    assert_eq!(write_pending(&path, &FakeWriter(RefCell::default(), "x"), &NoEmbed, &|| false, None), 0, "never while the person is active");
     let writer = FakeWriter(RefCell::default(), "Per un gioco HTML con suoni: generare i suoni con WebAudio, non con file audio esterni.");
-    assert_eq!(write_pending(&path, &writer, &NoEmbed, &|| true), 1);
+    assert_eq!(write_pending(&path, &writer, &NoEmbed, &|| true, None), 1);
     assert!(writer.0.borrow()[0].contains("The person corrected the delivery: non si sentono i suoni"));
     let store = load(&path);
     assert_eq!(store["items"][0]["written_by"], json!("model"));

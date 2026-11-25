@@ -471,13 +471,14 @@ Since the host no longer judges a delivery, the person's reaction in the chat is
   fixes. Outcome: `pending`.
 - **Outcome.** `task_loop/completion.rs::handle_completion` first passes the person's next message in
   that chat to `lessons::person_spoke`: «funziona», «ok» → success; «non funziona», «manca X», any short
-  negated reply → failure with its words; «aggiungi anche…» → iterated. A thumb in Open WebUI is read
+  negated reply → failure with its words (whole words: «funzionalità» is not «funziona»); «aggiungi anche…» → iterated. A thumb in Open WebUI is read
   from its `feedback` table (read-only, `rating` ±1 with its comment, given after the job ended).
 - **Lesson / recipe.** A failure creates a lesson at once (host text from the person's words); when a
   later job of the same chat that iterates it is confirmed, the lesson gains what worked. A confirmed
   job becomes a recipe (files, commands and checks that passed). The model Ollama already holds
   rewrites each into a short general rule on a thread of its own (`spawn_writer`): only while the
-  admission lock is free and no turn is busy, 160 tokens, no thinking; a rule with a path or six words
+  admission lock is free and no turn is busy, holding that lock for each call (30 s at most, 160 tokens,
+  no thinking), stopping at the person's next request; a rule with a path or six words
   in a row of the request is refused and the host text stays. The embedding (`qwen3-embedding:4b`) is
   computed there too.
 - **Use.** `today_and_person` adds a `<learned>` block to the job's context lines (with the Memoria
@@ -485,8 +486,13 @@ Since the host no longer judges a delivery, the person's reaction in the chat is
   and a shared domain when the item has domains. Score: domain share and request similarity (cosine of
   embeddings when both exist, word overlap otherwise) times a weight `(1+c)/(1+c+2x)`, where c and x
   count confirmations and corrections of jobs that were shown the item. Below 0.34 nothing is shown.
-- **Off** with the learned skills' switch (`skill_learning: false`, `EARENDEL_SKILL_LEARNING=0`), and
-  for any job without a chat id (bench, gate). `EARENDEL_LESSON_EMBED=0` keeps similarity on words.
+- **Off** with the learned skills' switch (`skill_learning: false`, `EARENDEL_SKILL_LEARNING=0`): the human
+  test gate runs through real chats, so this switch is what keeps it clean. Bench cases enter the job
+  outside a chat (no chat id) and are never recorded or shown anything. Jobs that delivered nothing to
+  judge (a clarifying question, cancelled, an internal error) are not recorded.
+- **Embeddings are opt-in** (`EARENDEL_LESSON_EMBED=1`) until tried live: the embedding model is a second
+  model next to the job's. Without it similarity is word overlap, with runtime nouns left out; an item
+  without domains needs a close request (0.35), one with a single domain a little likeness (0.15).
 - **Page.** Memoria › COSA HO IMPARATO (`packaging/MemoryPage.swift`): `GET /earendel/memory/learned`,
   `DELETE /earendel/memory/learned/<id>`, the signed-in person only, as the Memoria routes.
 
