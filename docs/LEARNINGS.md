@@ -3305,6 +3305,31 @@ Causes:
 
 The files written before Stop stay: the journal records every write and nothing removes them. The next
 message reopens the same project through the ancestor receipt, once it is admitted.
+
+**Correction, the same night, with the tester's times.** Stop was clicked at 04:38:21; the 04:41:09
+`cancelled` is when the driver closed the app, not the Stop.
+- After the click the job ran six more whole model turns (turns 38-43, until 04:40:50). The tool loop
+  checks `h.cancel` between turns, so the cancellation **never reached the job**: cause 1 above makes
+  a Stop slow, but it is not why this one failed.
+- No stop request reached the host. A `POST /api/tasks/chat/<id>/stop` that the host owns runs
+  `stop_provider`, which emits a `stop` trace event and posts the same stop to Open WebUI; one it does
+  not own is forwarded. Neither the trace event (events.jsonl, request `16cba03b`) nor a POST to
+  `/api/tasks/…/stop` (open-webui.log, 04:38-04:41) is there.
+- Open WebUI's `stopResponse` (src/lib/components/chat/Chat.svelte, in the build 23 bundle) sends
+  `stopTasksByChatId` only when it holds `taskIds` or the last assistant message has `done !== true`.
+  Otherwise it only aborts its own stream and runs `processNextInQueue`. The host's live posts send
+  `done: false` (developer_runtime.rs, `chat:completion`). Which condition failed in the app is not
+  verified: it needs the browser console of a live Stop.
+- The follow-up typed in the same chat at 04:39:27 emptied the composer and no request reached the
+  host in 60 s. That matches Open WebUI queueing a message while it believes a response is still
+  generating: the queue drains only after a finished stop.
+- A new chat at 04:40:46 got 409 «Una richiesta è già in corso» in 0.4 s. `owned.rs` refuses a develop
+  request while **any** turn is busy, in any chat (one job at a time, by design). The person is not
+  told that the earlier job is still running.
+
+Next step: reproduce a Stop in the real app with the browser's network panel open. Check whether
+`/api/tasks/chat/<id>/stop` leaves the page; if not, read `taskIds` and the message's `done` at that
+moment. Then pass the job's cancel to the model call (cause 1).
 ## 2026-11-24 — First HTML write and completed chat delivery are separate measurements
 
 On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A later write_file turn used 815.25 s and generated 15,283 tokens, but wrote a working 24,484-byte standalone page. Tool arguments were buffered until the complete call. An empty directory during generation could not distinguish a pending write from a stalled job. Record first HTML, completed checks and downloadable delivery separately. The baseline was stopped before export. See [evidence and candidate](prompts/consegna-claude-pagine-statiche-2026-11-24.md).
