@@ -483,8 +483,9 @@ impl crate::developer_checker::Vision for CheckerVision<'_> {
                         max_plan_bytes: dj::MAX_PLAN_BYTES,
                     };
                     let mut sink = earendel_core::ollama_stream::NoSink;
-                    match crate::ollama::chat_turn(&turn, &mut sink, std::future::pending::<()>()).await {
+                    match crate::ollama::chat_turn(&turn, &mut sink, crate::job_runner::on_cancel(Some(self.h.cancel))).await {
                         Ok((reply, _)) => reply,
+                        Err(_) if self.h.cancel.is_set() => return Err(JobError::cancelled()),
                         Err(_) => return Err(JobError::value("vision_unavailable")),
                     }
                 }

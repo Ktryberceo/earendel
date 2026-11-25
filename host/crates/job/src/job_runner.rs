@@ -910,6 +910,16 @@ fn raised_error(raised: &Value) -> JobError {
 }
 
 /// The pieces of a Host that stream progress needs (`job.stream_progress`, the live sink).
+/// Resolves once the job's cancel is set, looking every 200 ms; never without one.
+pub async fn on_cancel(stop: Option<&dyn Cancel>) {
+    loop {
+        if stop.is_some_and(|c| c.is_set()) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Observers<'a> {
     pub job: &'a Job,
@@ -1029,7 +1039,10 @@ impl Callable for ChatFn<'_> {
             let observers = *self.observers.lock().unwrap_or_else(|e| e.into_inner());
             let mut sink = StreamSink { observers, stream: scope.stream, live: scope.live };
             let budget = kwargs.get("thinking_budget_tokens").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok());
-            match crate::ollama::chat_turn_with_budget(&turn, &mut sink, std::future::pending::<()>(), budget).await {
+            // The person's Stop ends the model turn in progress, not only the next one (motore-difetti,
+            // 2026-11-25: job 16cba03b generated 53 s after the Stop before it saw the cancel).
+            let cancelled = on_cancel(observers.map(|o| o.cancel));
+            match crate::ollama::chat_turn_with_budget(&turn, &mut sink, cancelled, budget).await {
                 Ok((reply, metrics)) => Ok(py::tuple(vec![reply, Value::Object(metrics)])),
                 Err(crate::ollama::Raised(raised)) => Err(raised_error(&raised)),
             }
@@ -1366,5 +1379,25 @@ mod tests {
     #[test]
     fn dechunk_reads_chunked_bodies() {
         assert_eq!(dechunk(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n").unwrap(), b"abcde");
+    }
+
+    /// motore-difetti, 2026-11-25: the model turn in progress ignored the Stop for 53 s. The turn's
+    /// cancel future now ends within a second of the Stop (chat_turn already stops on it).
+    #[test]
+    fn a_stop_ends_the_turn_in_progress_within_a_second() {
+        struct Later(std::time::Instant);
+        impl Cancel for Later {
+            fn is_set(&self) -> bool { self.0.elapsed() >= std::time::Duration::from_millis(300) }
+            fn set(&self) {}
+            fn as_value(&self) -> Value { Value::Null }
+        }
+        let started = std::time::Instant::now();
+        let stop = Later(started);
+        crate::bridge::block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(1), on_cancel(Some(&stop))).await.expect("cancelled within 1 s");
+        });
+        assert!(started.elapsed() < std::time::Duration::from_secs(1));
+        let never = crate::bridge::block_on(async { tokio::time::timeout(std::time::Duration::from_millis(500), on_cancel(None)).await });
+        assert!(never.is_err(), "no cancel: the turn is never cut");
     }
 }
