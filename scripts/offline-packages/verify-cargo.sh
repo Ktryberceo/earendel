@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds every smoke project of the curated crate set the way a job would: a fresh copy with no
 # Cargo.lock, CARGO_HOME pointing at the offline mirror, `cargo build --offline`, network denied
-# by sandbox-exec (localhost only), nice 10. Window programs are run and their window is looked up
+# by sandbox-exec (localhost only), nice 15, -j 4 (CARGO_JOBS). Window programs are run and their window is looked up
 # on screen by pid. One line per project goes to <work>/results.jsonl.
 #
 # Usage: scripts/offline-packages/verify-cargo.sh <work-dir> [smoke-name ...]
@@ -33,8 +33,8 @@ for name in "${NAMES[@]}"; do
   log="$WORK/$name.build.log"
   start=$(date +%s)
   status=ok
-  ( cd "$proj" && CARGO_HOME="$CARGO_HOME_OFFLINE" nice -n 10 sandbox-exec -p "$PROFILE" \
-      "$CARGO_BIN" build --offline ) >"$log" 2>&1 || status=build_failed
+  ( cd "$proj" && CARGO_HOME="$CARGO_HOME_OFFLINE" nice -n 15 sandbox-exec -p "$PROFILE" \
+      "$CARGO_BIN" build --offline -j "${CARGO_JOBS:-4}" ) >"$log" 2>&1 || status=build_failed
   build_s=$(( $(date +%s) - start ))
   run_out=""
   window=""
