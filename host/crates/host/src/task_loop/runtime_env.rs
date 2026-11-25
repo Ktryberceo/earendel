@@ -709,6 +709,7 @@ impl NativeEnv {
             scope,
         );
         close_dropped_board(&job.job.board(), &ran);
+        record_lesson_job(&self.0.host, job, &ran);
         ran
     }
 
@@ -1803,7 +1804,49 @@ fn today_and_person(job: &NativeJob) -> String {
     let person = file.map(|f| crate::personal_memory::job_line_at(&f, true)).unwrap_or_default();
     // Impostazioni › Chat: the chosen time zone and personality (arc_settings.rs), the personality last.
     let arc = crate::arc_settings::ArcSettings::current();
+    // What earlier jobs taught (lessons.rs) goes with the profile, before the personality.
+    let learned = learned_block(job);
+    let person = [person, learned].into_iter().filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
     personality_last(&arc.today_line(), &person, arc.personality_line())
+}
+
+/// What the job's chat taught earlier jobs of its owner (lessons.rs): its `<learned>` block, or "".
+fn learned_block(job: &NativeJob) -> String {
+    let root = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten();
+    let chat = job.job.st().tl.chat_id.clone();
+    let contract = job.job.contract();
+    let text = |k: &str| contract.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let scripts = crate::task_loop::app::scripts_dir();
+    root.map(|r| crate::lessons::job_context(&scripts, std::path::Path::new(&r), &chat, &text("request"), &text("runtime"))).unwrap_or_default()
+}
+
+/// The job's record for lessons.rs, once it ended (a native chat job only; never fails the job).
+fn record_lesson_job(host: &Arc<Host>, job: &NativeJob, ran: &R<Value>) {
+    let Some(root) = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten() else { return };
+    let chat_id = job.job.st().tl.chat_id.clone();
+    if chat_id.is_empty() {
+        return;
+    }
+    let contract = job.job.contract();
+    let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let journal = job.job.journal();
+    let (ok, reason) = match ran {
+        Ok(result) => (result.get("ok") == Some(&json!(true)), text(result, "reason")),
+        Err(_) => (false, "error".to_string()),
+    };
+    let finished = crate::lessons::Finished {
+        job_id: journal.as_ref().map(|j| j.job_id().to_string()).unwrap_or_default(),
+        chat_id,
+        request: text(&contract, "request"),
+        runtime: text(&contract, "runtime"),
+        ok,
+        reason,
+        journal: journal.as_ref().map(|j| j.path().to_path_buf()),
+        ended_at: crate::lessons::now_s(),
+    };
+    let host2 = host.clone();
+    let idle = Box::new(move || host2.admission.try_lock().is_ok() && !host2.active_values().iter().any(|t| turn_busy(Some(t))));
+    crate::lessons::record_finished(&host.scripts, std::path::Path::new(&root), finished, idle, Some(host.admission.clone()));
 }
 
 /// Today's line, the owner's profile, then the personality: the last line of the job's context.

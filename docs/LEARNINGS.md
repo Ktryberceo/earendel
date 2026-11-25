@@ -558,6 +558,21 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Harness and agent loop
 
+- **2026-11-25 — The learned-skill path waits for a host verdict; lessons wait for the person.**
+  `developer_skill_learning::verified` needs an `acceptance` or `real_input` row with `ok: true` (rows that
+  only some jobs write, e.g. a program run on the person's file); not checked whether any job still reaches it
+  after f6920b7a. Lessons and recipes (`lessons.rs`) use the person's reaction instead.
+  Open WebUI's thumbs are stored in `webui.db`'s `feedback` table (`type 'rating'`, `data.rating` ±1,
+  `data.comment`, `meta.chat_id`/`meta.message_id`, seconds), nothing pushes them to the host, so the
+  host reads them when the person next writes or opens the page. A job's context lines (`Host::today`)
+  reach the opening, the builder subagents and the acceptance spec: the `<learned>` block goes there
+  with no change to the job crate. Words alone classify most replies, but only as whole words: as
+  substrings «funzionalità» confirmed a job and «debug» corrected one. A long message with a «non» is
+  more often a new request than a complaint, so the generic negation rule applies to short replies
+  only. Word overlap between two requests of one runtime is mostly its nouns («script», «python»): they
+  are left out before comparing (`lessons.rs`, tests `lessons_tests.rs`). Not tried live yet: the writer
+  call and the embedding (opt-in, `EARENDEL_LESSON_EMBED=1`).
+
 - **2026-11-24 — Real-app testing of the end-of-job rule found host defects, not model ones.** collaudo-app on
   builds 6–14, Qwen3.6 35B Q4 and Q8 + MTP: correct programs went out unverified or failed because of the
   host. Examples:
