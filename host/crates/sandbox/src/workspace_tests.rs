@@ -600,6 +600,22 @@ fn cargo_takes_dependencies_from_the_offline_mirror_only() {
     assert!(!failed.ok && failed.stderr.contains("no matching package named `ggez`"), "{failed:?}");
 }
 
+/// Build 22, m3: the model wrote src/main.rs and rust_build (no path) said file_not_found. The entry of
+/// a Cargo-style layout is found; cargo_build in the real sandbox builds the same project.
+#[test]
+fn rust_build_finds_src_main_rs_and_cargo_builds_the_same_layout() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("vocali"));
+    workspace.write_file("Cargo.toml", "[package]\nname = \"vocali\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    workspace.write_file("src/main.rs", "fn main() { println!(\"5/4\"); }\n").unwrap();
+    let built = workspace.run("rust_build", "", None, 300.0).unwrap();
+    assert!(built.ok, "{built:?}");
+    let cargo = workspace.run("cargo_build", "", None, 300.0).unwrap();
+    assert!(cargo.ok, "{cargo:?}");
+    let output = std::process::Command::new(temp.0.join("vocali/build/app")).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "5/4");
+}
+
 #[test]
 fn a_cargo_manifest_with_any_dependency_or_build_code_is_refused() {
     use crate::runs::cargo_refusal;

@@ -3077,6 +3077,31 @@ fn a_guessing_gate_is_a_note_in_the_delivery_not_a_refusal() {
     assert!(text.contains("Da guardare quando lo provi:\n- main.py"), "{text}");
 }
 
+/// Build 22, m3: `cargo build` in run_command got exit 127 (cargo is not a program the sandbox starts).
+/// It runs as the cargo check; `cargo run -- x` builds, then runs build/app with its arguments.
+#[test]
+fn cargo_in_run_command_runs_as_the_cargo_check() {
+    use crate::tool_loop::cargo_verb;
+    assert_eq!(cargo_verb("cargo build 2>&1"), Some(("build", String::new())));
+    assert_eq!(cargo_verb("cd . && cargo run --release -- Ciao Mondo"), Some(("run", "Ciao Mondo".to_string())));
+    assert_eq!(cargo_verb("cargo test"), Some(("test", String::new())));
+    assert_eq!(cargo_verb("cargo add rand"), None);
+    assert_eq!(cargo_verb("python3 main.py"), None);
+    let ws = MemWs::with(&[("Cargo.toml", "[package]\nname = \"x\"\n"), ("src/main.rs", "fn main() {}\n")]);
+    let cancel = Flag::default();
+    let passed = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("check".into(), &passed);
+    let job = tool_job(contract("rust"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let arguments = job.tool_arguments("run_command", &json!({"command": "cargo build 2>&1"})).unwrap();
+    let out = block(job.call_tool(&h, "run_command", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(out["profile"], json!("cargo_build"), "{out}");
+    assert!(out["host_note"].as_str().unwrap().contains("run_check cargo_build"), "{out}");
+    assert!(job.history().iter().any(|r| r["phase"] == "check" && r["profile"] == "cargo_build"), "{:?}", job.history());
+}
+
 /// A later run of the same program replaces the earlier one among the facts; other files keep theirs.
 #[test]
 fn the_facts_keep_the_last_run_of_each_program() {

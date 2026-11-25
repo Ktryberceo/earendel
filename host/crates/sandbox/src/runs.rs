@@ -405,7 +405,9 @@ impl Workspace {
                     (Some(clang), Some(_)) => clang,
                     _ => return Err(WorkspaceError::MissingMacosSdk.into()),
                 };
-                let source = self.input(path, "main.rs")?;
+                // A Cargo-style layout keeps its entry in src/main.rs (build 22, m3: «file_not_found»).
+                let default = if path.is_empty() && self.root.read("main.rs", false).is_err() && self.root.read("src/main.rs", false).is_ok() { "src/main.rs" } else { "main.rs" };
+                let source = self.input(path, default)?;
                 let binary = format!(
                     "{build}/{}",
                     if profile == "rust_test" {

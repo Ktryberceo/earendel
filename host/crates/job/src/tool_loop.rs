@@ -44,6 +44,20 @@ pub const REWORK_NOTE: &str = "Change only what failed, with apply_edit on the e
 /// During a rework, an existing file this long is changed with apply_edit, not rewritten.
 pub const EDIT_REQUIRED_LINES: usize = 40;
 
+/// `cargo build`, `cargo test`, `cargo run [-- args]` (with `cd` or flags before them): the verb and
+/// what follows `--` for run. None for anything else.
+pub fn cargo_verb(command: &str) -> Option<(&'static str, String)> {
+    let tail = command.trim().rsplit("&&").next()?.trim();
+    let mut words = tail.split_whitespace();
+    if words.next()? != "cargo" {
+        return None;
+    }
+    let verb = words.find(|w| !w.starts_with('-'))?;
+    let verb = match verb { "build" | "b" => "build", "test" | "t" => "test", "run" | "r" => "run", "check" => "build", _ => return None };
+    let rest = tail.split_once(" -- ").map(|(_, r)| r.trim().to_string()).unwrap_or_default();
+    Some((verb, rest))
+}
+
 /// Runs of the model's own kept for the delivery's facts.
 pub const RAN_KEPT: usize = 6;
 
@@ -2472,7 +2486,9 @@ impl Job {
         if self.st().tl.app_state.as_deref() == Some(state.as_str()) {
             return Ok((None, None));
         }
-        let check = dict(vec![("profile", s("rust_build")), ("path", s(""))]);
+        // A Cargo package is rebuilt with cargo (build 22, m3: rust_build found no main.rs).
+        let cargo = h.workspace.read_file(&s("Cargo.toml")).is_ok() && h.workspace.read_file(&s("main.rs")).is_err();
+        let check = dict(vec![("profile", s(if cargo { "cargo_build" } else { "rust_build" })), ("path", s(""))]);
         let row = self.run_one_check(h, &check, turn, "rebuild").await?;
         if !py::truthy(get(&row, "ok")) {
             let feedback = self.check_feedback(h, &check, &row)?;
@@ -2703,6 +2719,21 @@ impl Job {
     }
 
     pub async fn run_command(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value) -> JR<Value> {
+        // `cargo build|test|run` is not a program the sandbox starts by name (build 22, m3: exit 127):
+        // it runs as the cargo checks, offline on the mirror, and `cargo run` then runs build/app.
+        if let Some((verb, rest)) = cargo_verb(command) {
+            let profile = if verb == "test" { "cargo_test" } else { "cargo_build" };
+            let check = dict(vec![("profile", s(profile)), ("path", s(""))]);
+            self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
+            let row = self.run_one_check(h, &check, turn, "actor").await?;
+            let mut feedback = self.check_feedback(h, &check, &row)?;
+            py::set(&mut feedback, "host_note", s(&format!("The host ran `{}` as run_check {profile} (offline, crates from the mirror).", command.trim())));
+            if verb == "run" && py::truthy(get(&row, "ok")) {
+                let ran = self.run_command_with(h, &format!("./build/app {rest}").trim().to_string(), turn, stdin, true).await?;
+                py::set(&mut feedback, "run", ran);
+            }
+            return Ok(feedback);
+        }
         self.run_command_with(h, command, turn, stdin, true).await
     }
 
