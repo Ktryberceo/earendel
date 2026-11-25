@@ -9,7 +9,7 @@
 //! generation is awaited (the Python job is read the same way from the event loop).
 
 use crate::developer_jobs::{self as dj, JobsConfig};
-use crate::developer_review_v2::Fut;
+use crate::pyshared::Fut;
 use crate::jobs_host::{monotonic, Callable, Cancel, JobError, Scope, Workspace, JR};
 use crate::jobs_py::{self as py, dict, get, s};
 use earendel_core::developer_context::{self as dc, pyobj};

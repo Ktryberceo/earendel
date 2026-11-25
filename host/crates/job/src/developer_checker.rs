@@ -17,7 +17,7 @@ use std::sync::OnceLock;
 use pycompat::text;
 use serde_json::Value;
 
-use crate::developer_review_v2::Fut;
+use crate::pyshared::Fut;
 use crate::jobs_host::{JobError, Workspace, JR};
 use crate::jobs_py::{self as py, get};
 

@@ -4,7 +4,7 @@
 
 use crate::developer_job::{ClassAttrs, Host, Job, Kind, Transport};
 use crate::developer_jobs::JobsConfig;
-use crate::developer_review_v2::Fut;
+use crate::pyshared::Fut;
 use crate::job_runner::RustWs;
 use crate::jobs_host::{Cancel, Workspace, JR};
 use crate::jobs_py::s;

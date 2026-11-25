@@ -9,7 +9,7 @@
 use earendel_i18n::{tr, trf};
 use crate::developer_job::{py_min, Generator, Host, Job};
 use crate::developer_jobs::{self as dj, Apply};
-use crate::developer_review_v2::Fut;
+use crate::pyshared::Fut;
 use crate::developer_tools::{self as dt, ToolsConfig};
 use crate::write_diagnostics as wd;
 use crate::jobs_host::{monotonic, JobError, Scope, JR};
@@ -2716,7 +2716,7 @@ impl Job {
                 let t = dt::py_float(&t)?;
                 let mut colors = Vec::new();
                 for pair in py::list(get(c, "colors")).iter().take(8) {
-                    let items = crate::developer_review_v2::pyv::iter(pair).map_err(JobError::from)?;
+                    let items = crate::pyshared::pyv::iter(pair).map_err(JobError::from)?;
                     if items.len() != 2 {
                         let n = items.len();
                         return Err(JobError::value(if n > 2 { "too many values to unpack (expected 2)".to_string() } else { format!("not enough values to unpack (expected 2, got {n})") }));

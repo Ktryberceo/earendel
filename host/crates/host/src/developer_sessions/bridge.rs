@@ -11,7 +11,7 @@ use super::{paths, ProjectSessions, Res, ResourceId, Resources, SessError};
 use earendel_core::developer_context::pyobj;
 use earendel_core::objects::BridgeObject;
 use earendel_core::rpc::PyObject;
-use earendel_job::developer_review_v2::PyFail;
+use earendel_job::pyshared::PyFail;
 use earendel_job::jobs_bridge::Adapter;
 use earendel_job::jobs_host::JobError;
 use earendel_sandbox::HostConfig;

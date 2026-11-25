@@ -8,7 +8,8 @@
 //! cached rejection again (u05, 2026-10-19: 60 finishes on one unchanged source).
 
 use crate::developer_job::{Generator, Host, Job};
-use crate::developer_review_v2::{self as v2, Fut, Generate, Generated, PyFail, Validator};
+use crate::developer_review_v2::{self as v2, Generate, Validator};
+use crate::pyshared::{Fut, Generated, PyFail};
 use crate::jobs_host::{Callable, JobError, Scope, JR};
 use crate::jobs_py::{self as py, get, s};
 use serde_json::{json, Map, Value};

@@ -9,7 +9,7 @@
 //! caller's Python objects (`__objects__`, `__state__`, `__class__`, `__cancel__`).
 
 use super::{fs, AgentHost, Command, ExternalAgent, ExternalAgentJob, ModelProxy};
-use crate::developer_review_v2::PyFail;
+use crate::pyshared::PyFail;
 use crate::jobs_bridge::Adapter;
 use crate::jobs_host::{JobError, JR};
 use crate::jobs_py as py;

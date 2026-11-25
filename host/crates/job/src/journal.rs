@@ -16,7 +16,7 @@
 //! was before any job can be shown and restored. Journal failures never fail the job: the first
 //! one is reported on stderr and the journal stops writing.
 
-use crate::developer_review_v2::Fut;
+use crate::pyshared::Fut;
 use crate::jobs_host::{JobError, Workspace, JR};
 use crate::jobs_py as py;
 use earendel_sandbox::fsops::{FsError, Root};

@@ -31,7 +31,7 @@ use earendel_core::developer_intent as di;
 use earendel_job::developer_job::{Host as JobHost, Job};
 use earendel_job::jobs_host::{Callable, JobError, Scope, JR};
 use earendel_job::job_runner::{configs, ChatFn, Observers, PortTransport, RunnerCancel, RustWs};
-use earendel_job::developer_review_v2::Fut;
+use earendel_job::pyshared::Fut;
 use serde_json::{json, Map, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;

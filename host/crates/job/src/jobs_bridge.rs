@@ -12,7 +12,8 @@
 
 use crate::developer_job::{ClassAttrs, Host, Job, Kind, Transport};
 use crate::developer_jobs::JobsConfig;
-use crate::developer_review_v2::{self as v2, ChatCall, Fut, Generated, PyFail};
+use crate::developer_review_v2 as v2;
+use crate::pyshared::{ChatCall, Fut, Generated, PyFail};
 use crate::developer_tools::ToolsConfig;
 use crate::jobs_host::{Callable, Cancel, JobError, Scope, Workspace, JR};
 use crate::jobs_py::{self as py, get, s};

@@ -646,11 +646,11 @@ pub fn py_float(v: &Value) -> JR<f64> {
     }
     if let Some(raw) = v.as_str() {
         return crate::tool_loop::parse_float(raw)
-            .ok_or_else(|| crate::jobs_host::JobError::value(format!("could not convert string to float: {}", crate::developer_review_v2::pyv::repr_str(raw))));
+            .ok_or_else(|| crate::jobs_host::JobError::value(format!("could not convert string to float: {}", crate::pyshared::pyv::repr_str(raw))));
     }
     Err(crate::jobs_host::JobError::raise(
         "TypeError",
-        format!("float() argument must be a string or a real number, not '{}'", crate::developer_review_v2::pyv::type_name(v)),
+        format!("float() argument must be a string or a real number, not '{}'", crate::pyshared::pyv::type_name(v)),
     ))
 }
 
@@ -663,7 +663,7 @@ pub fn py_round(v: &Value) -> JR<Value> {
             Some(x) if x.is_finite() => Ok(json!(x.round_ties_even() as i64)),
             Some(x) if x.is_nan() => Err(crate::jobs_host::JobError::value("cannot convert float NaN to integer")),
             Some(_) => Err(crate::jobs_host::JobError::raise("OverflowError", "cannot convert float infinity to integer")),
-            None => Err(crate::jobs_host::JobError::raise("TypeError", format!("type {} doesn't define __round__ method", crate::developer_review_v2::pyv::type_name(v)))),
+            None => Err(crate::jobs_host::JobError::raise("TypeError", format!("type {} doesn't define __round__ method", crate::pyshared::pyv::type_name(v)))),
         },
     }
 }
@@ -673,7 +673,7 @@ pub fn format_g(v: &Value) -> JR<String> {
     let x = match v {
         Value::Bool(b) => f64::from(u8::from(*b)),
         _ => py::num(v).ok_or_else(|| {
-            crate::jobs_host::JobError::value(format!("Unknown format code 'g' for object of type '{}'", crate::developer_review_v2::pyv::type_name(v)))
+            crate::jobs_host::JobError::value(format!("Unknown format code 'g' for object of type '{}'", crate::pyshared::pyv::type_name(v)))
         })?,
     };
     Ok(g_format(x))

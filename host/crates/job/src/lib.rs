@@ -18,6 +18,7 @@ pub mod developer_job;
 pub mod developer_jobs;
 pub mod developer_tools;
 pub mod developer_review_v2;
+pub mod pyshared;
 pub mod developer_subagent;
 pub mod jobs_bridge;
 pub mod jobs_host;
