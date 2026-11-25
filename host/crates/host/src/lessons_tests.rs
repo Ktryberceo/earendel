@@ -292,3 +292,19 @@ fn embeddings_rank_when_they_exist() {
     store["items"][0]["embedding"] = json!([1.0, 0.0]);
     assert_eq!(select(&store, GAME_LIKE, "html", &FakeEmbed).1, vec!["L1"]);
 }
+
+#[test]
+fn the_next_message_is_the_learned_skills_outcome() {
+    // Learned skills (developer_skill_learning) take the person's outcome, not a host verdict: the
+    // first message after a job decides it; a correction fails it, anything else lets it stand.
+    let mut store = empty();
+    after_job(&mut store, &finished("j1", "c1", GAME, "html", 100), json!({}));
+    assert_eq!(skill_outcome(&store, "c1", "non funziona, la pagina è bianca"), Some(("j1".into(), false)));
+    assert_eq!(skill_outcome(&store, "c1", "perfetto"), Some(("j1".into(), true)));
+    assert_eq!(skill_outcome(&store, "c1", "aggiungi anche un livello"), Some(("j1".into(), true)));
+    assert_eq!(skill_outcome(&store, "c1", "che ore sono a Tokyo?"), Some(("j1".into(), true)), "no correction");
+    assert_eq!(skill_outcome(&store, "c1", "  "), None);
+    assert_eq!(skill_outcome(&store, "c2", "perfetto"), None, "another chat");
+    on_message(&mut store, "c1", "perfetto", 150);
+    assert_eq!(skill_outcome(&store, "c1", "non funziona più"), None, "decided once");
+}

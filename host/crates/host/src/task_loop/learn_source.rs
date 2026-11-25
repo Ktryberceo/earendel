@@ -162,9 +162,9 @@ pub fn answer(ctx: &dsl::Ctx, home: &Path, command: Command, request: &str, mode
     }
 }
 
-/// The drain a verified job starts (`learning_drain` in runtime_env.rs): idle-gated, under
-/// ADMISSION, cancelled by the next request's `yield_learning`.
-fn start_drain(host: &Arc<Host>) {
+/// The skill drain (`learning_drain` in runtime_env.rs): idle-gated, under ADMISSION, cancelled
+/// by the next request's `yield_learning`. Started after a `/learn` source or a job the person let stand.
+pub(super) fn start_drain(host: &Arc<Host>) {
     use crate::developer_runtime::learn::native;
     use earendel_core::developer_skill_learning::{IDLE_POLL_S, IDLE_WAIT_S};
     let watched = host.clone();
