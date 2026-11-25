@@ -93,6 +93,8 @@ may be re-based once, with the reason written here, after their first baseline r
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
+**Offline libraries for jobs (2026-11-25, `ai/offline-packages`, data `done`, sandbox side `todo`)**: `scripts/offline-packages.sh` fills `<support>/offline-packages`. It holds 828 vendored crates (bevy, macroquad, minifb, pixels/winit, egui/eframe, serde, clap, tokio, reqwest, rand 0.8/0.10, regex, chrono, rayon, image, csv), wheels for Python 3.12 and 3.15 (pygame, numpy, pandas, matplotlib, pillow, flask, requests, pytest) and an npm cache (express, jest, vitest). Everything is pinned with checksums and the licences are checked. The skill `offline-packages` tells the model the lines to write. Each top-level crate builds offline with the network denied, and the window programs show their window ([docs/offline/packages.md](docs/offline/packages.md)). Next, owned by `ai/lavori-veloci`: cargo with registry dependencies from the mirror (source replacement via `--config`), PIP_* plus a venv in build/, a cloned npm cache, `EARENDEL_OFFLINE_PACKAGES` in the job environment, `install_package` made real, the brief line; the skill merges with that change, not before.
+
 **No verdict, facts only (2026-11-25, `ai/lavori-veloci`, `in_progress`)** — founder decision of 25 Nov: the
 host stops judging correctness. Switched off on the job path: the acceptance contract written before the code,
 the acceptance examples, the checker after finish, the model review, the «verificato / con riserve» labels.

@@ -3,6 +3,13 @@
 Una voce per sessione, la più recente in alto, al massimo dieci righe: data, task, cosa è
 cambiato, risultato misurato, prossimo passo.
 
+## 2026-11-25 (notte) — Librerie offline per i lavori (Claude, ai/offline-packages)
+- `scripts/offline-packages.sh` prepara in Application Support un mirror di 828 crate, le wheel per Python 3.12 e 3.15 e una cache npm. Tutto è fissato con checksum e le licenze sono controllate (0 problemi; LGPL/MPL/CC-BY rivisti e annotati).
+- Provato senza rete (sandbox-exec), da copie nuove senza lock. Bevy apre la finestra: 348 s a freddo con tutte le feature, 135 s con «2d», 10 s con un target clonato. eframe 103 s, macroquad 7 s, minifb 4 s, pixels 32 s. Tutte le finestre risultano a schermo.
+- Python: pygame apre la finestra su 3.12 e su 3.15 (pygame-ce); numpy, pandas, matplotlib, flask, requests e pytest sono usati davvero. npm: express+vitest+jest offline in 3 s.
+- Errori trovati e corretti: PIP_FIND_LINKS si spezza sullo spazio di «Application Support» (serve un URL file://), npm ci da solo non basta offline, rand 0.10 ed eframe 0.37 hanno API nuove.
+- Skill `offline-packages` con le righe esatte da scrivere. Prossimo: il sandbox (lavori-veloci) apre cargo con dipendenze dal mirror, pip e npm; poi una prova nell'app.
+
 ## 2026-11-25 — Niente verdetto: solo i fatti di cosa è stato eseguito (Claude)
 - Decisione di Giuseppe: l'host non giudica più se il lavoro è giusto. Spenti contratto iniziale, esempi di accettazione, checker, revisione ed etichette «verificato / con riserve».
 - `finish` esegue solo build, sintassi, test del progetto e pagina; al massimo una correzione per un errore vero; poi consegna subito. La chat elenca cosa è stato eseguito (comando, codice d'uscita, estratto) o dice «Non l'ho eseguito».
