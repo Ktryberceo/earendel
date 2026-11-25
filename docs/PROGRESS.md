@@ -18,7 +18,8 @@ cambiato, risultato misurato, prossimo passo.
 - Test Rust di job, host, core e i18n verdi; controlli Swift verdi. Build 21 in attesa di spazio su disco.
 - Build 21 (f6920b7a) sul disco esterno per il collaudo. Poi 69bca320: i controlli che indovinano diventano note, il lavoro fermato consegna progetto.zip con i soli fatti; cargo sicuro offline per pacchetti senza dipendenze né build.rs (provato con cargo vero).
 - Build 22 (19ad1510). Poi: il brief non inventa nomi quando il progetto ha già file e ne cita le firme; un file già presente non si riscrive intero (6619dcd8); cancellato il giudice, circa 5.000 righe (73a0bd7d). Resta developer_review_v2 per il motore precedente.
-- Prossimo: build 23 sul disco esterno, i difetti del collaudo, check.sh e build finale alle 06:15.
+- Build 23 (540446f9): smistamento per regola (le richieste di fare qualcosa vanno al progetto, una correzione riapre il progetto), pagina HTML offline quando non si nomina una tecnologia, cargo con le librerie del mirror offline, cargo in run_command, src/main.rs; uniti motore-difetti, miglioramento e ambiente-offline.
+- Fuori: Python e Node dal mirror (nel sandbox `venv` si ferma a ensurepip), install_package. Prossimo: build finale, check.sh, unione in main.
 
 ## 2026-11-24 (sera) — lavori-veloci: regola di fine lavoro e collaudo nell'app (Claude)
 - Il browser dell'host non eseguiva frame di animazione: ogni pagina 3D passava. Ora i frame girano anche a schermo bloccato; tasti tenuti, trascinamento e verso dei valori sono confrontati.

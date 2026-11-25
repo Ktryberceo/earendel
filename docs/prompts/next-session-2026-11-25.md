@@ -1,0 +1,65 @@
+# Next session after the night of 2026-11-25
+
+Paste into an AI coding agent opened in the Earendel repository, after AGENTS.md §1.
+
+---
+
+<context>
+On 2026-11-25 (~02:00) the founder decided that the host no longer judges whether a delivery is
+right. A job delivers the facts of what ran (the host's build, syntax, test and page checks, and
+the model's last run per file, with exit code and an output excerpt); the person tries it and
+iterates in the chat. The acceptance contract, the checker, the acceptance examples and their
+oracle, and the «verificato / con riserve» labels were deleted (73a0bd7d). The work of that night
+is on branch `ai/lavori-veloci`, merged into main once the final build was tried live.
+</context>
+
+<what_is_in>
+- Facts instead of a verdict at the end of a job; one edit for a real error message; checks that
+  only guess a form are notes «Da guardare quando lo provi» (69bca320).
+- Routing by rule: a request to make a program, game, app, page, tool or script goes to the
+  project path whatever the verb; a correction in a chat with a project reopens that project;
+  questions, explanations, snippets, documents and requests with attachments do not (31ca3525,
+  59301516).
+- No language named: something visual or interactive becomes one offline HTML page; data work a
+  script (d86e4d93).
+- Edits instead of rewrites: a file the project had, or a long file written earlier in the same job,
+  is refused a whole rewrite once (6619dcd8, d86e4d93). The brief quotes existing signatures and
+  names nothing the request and the files lack (6619dcd8).
+- Rust: cargo offline in the sandbox, dependencies only from the curated mirror (source
+  replacement, read-only); `cargo build|test|run` in run_command run as the cargo checks;
+  src/main.rs found (19ad1510, the mirror commit, 540446f9).
+- Merged: motore-difetti up to edaed610 plus f86f0617, 644d23fd, 6a55f57e; miglioramento f5c74391;
+  ai/offline-packages 2fd95467.
+</what_is_in>
+
+<what_is_left_out>
+- Python and Node libraries from the mirror (P2/P3 of ambiente-offline): in the job sandbox
+  `python3 -m venv build/venv` fails at ensurepip even without the PIP_* variables. Find which
+  sandbox rule blocks pip's subprocess (read the real error: run ensurepip's inner command with
+  output shown), then add the PIP_* variables, a venv in build/ run without -S, and the npm cache
+  clone. Test in `Workspace::run_shell`, the sandbox the app uses.
+- `install_package` still answers «arrives with M2».
+- `developer_review_v2` stays: the previous engine (migrations, read-only sources) reads its code
+  with it, and it holds shared types (Fut, PyFail, pyv). Port that engine to the facts model first.
+- A job the person stops is not built at the stop; only the turn cap runs the final checks.
+- The `draft` key for role files (MTP heads for Light/Medium from role files).
+- Learned skills (`developer_skill_learning`) queue only «verified» jobs, which no longer exist:
+  decide with miglioramento's outcomes (the person's next message) what replaces that signal.
+</what_is_left_out>
+
+<task>
+Take the first item of <what_is_left_out> that the latest live test shows blocking a person's
+request, and finish it with a test in the real sandbox and a live run in the app. Then the next.
+</task>
+
+<rules>
+- Never reintroduce a verdict on correctness: facts only, the person decides.
+- Every change is tried live in the app with unseen requests (AGENTS.md §4) before it counts.
+- Builds go to the external SSD (`EARENDEL_DIST_DIR=/Volumes/M2 990 PRO/Earendel-builds/…`); keep
+  the internal disk above 60 GB. Compile with `nice -n 15` and `-j 4` while live tests run.
+</rules>
+
+<done_when>
+The item works in the app on a request nobody used to tune it, its test runs in check.sh, and
+ROADMAP Now, PROGRESS and LEARNINGS say what changed and what is next.
+</done_when>

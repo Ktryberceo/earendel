@@ -1331,6 +1331,19 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   the project's tests pass, the page runs without a JS error, and what the model ran with its exit code and output.
   Lesson: a host check earns a gate only when its failure is a fact (an error message), never a reading of what the
   output should be.
+- **2026-11-25 — A request to make something must not depend on the classifier.** On builds 21–22
+  «preparami un gioco…» went to chat through the keyword shortcut (no work verb it knew, 311 ms) and
+  «Scrivi uno script…» through the classifier (4.3 s): code to copy and «Il file si chiama …» with no
+  file. A rule now settles «verb of making + a thing that is made» before the classifier, and a
+  correction in a chat with a project reopens it (31ca3525); nouns that are also not software need a
+  guard («programma di allenamento», «pagina di diario», 59301516).
+- **2026-11-25 — «Safe cargo» passed its tests and failed in the app.** The tests called the cargo
+  profile directly; the model on build 22 typed `cargo build` in run_command (exit 127: not a program
+  the sandbox starts), wrote src/main.rs that rust_build did not look for, and moved main.rs to the
+  root. Test the path the model takes, not only the profile (540446f9).
+- **2026-11-25 — pip cannot create a venv in the job sandbox yet.** `python3 -m venv build/venv`
+  fails at ensurepip even with no PIP_* variables (Workspace::run_shell); the wheelhouse is not the
+  cause. Left out of the night's build; the inner pip error must be read first.
 - **2026-11-25 — Helpers share the job's tool dispatcher: a rule for Arc must not catch the parts.**
   The «edit, don't rewrite an existing file» rule first lived in `call_tool`, which builder parts and
   subagents also call; their rewrites of the files they were given were refused and two builder tests

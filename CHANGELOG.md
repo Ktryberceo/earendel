@@ -12,6 +12,9 @@
 - An iteration on the same project changes the files it already had with apply_edit instead of rewriting them whole.
 - Finish checks that guess a form or an intention (ASCII-only word patterns, an unused data helper, foreign script in comments, a window not observed, data written in the working folder, a program not run on the person's file) no longer refuse the work: the delivery lists them under «Da guardare quando lo provi». A job that stops before delivery ships the project as `progetto.zip` and says why it stopped and what the last checks gave.
 - On a project that already has files, the brief quotes their signatures and never names a class or function that is neither in the request nor in the files; a file the project already had is changed with apply_edit, not rewritten, from the first write.
+- A request to make a program, game, app, page, tool or script always becomes a project with files, whatever the wording; a correction in a chat that has a project continues that project.
+- With no language or technology named, a game, animation, visualization or simulation is delivered as one offline HTML page.
+- Rust projects may use crates from the offline mirror; `cargo build`, `cargo test` and `cargo run` work in a job.
 - Removed the acceptance contract, the checker, the acceptance examples and their oracle, and the verdict labels (about 5,000 lines).
 - Rust projects may use Cargo when the package has no dependencies and no build.rs: `cargo build` and `cargo test` run offline in the sandbox with their own CARGO_HOME, and the program is `build/app`.
 - check_web returns the page text before the steps and after each step; a vision model that failed is not waited for again in the same job.

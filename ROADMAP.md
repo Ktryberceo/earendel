@@ -103,7 +103,17 @@ the tests the project already had), allows one edit for a real error message, an
 what ran (the host's checks and the model's last run per file: command, exit code, output excerpt), or says «Non
 l'ho eseguito». An iteration on the same project («non funziona, cambia X») continues it, and a file the project
 already had is changed with apply_edit, not rewritten. Builds on the SSD
-(`/Volumes/M2 990 PRO/Earendel-builds/`): 21 = f6920b7a, 22 = 19ad1510, 23 = 73a0bd7d (next). Done since:
+(`/Volumes/M2 990 PRO/Earendel-builds/`): 21 = f6920b7a, 22 = 19ad1510, 23 = 540446f9; the final build
+follows. Next session: `docs/prompts/next-session-2026-11-25.md` (what is in, what is left out and why).
+Done since:
+- 31ca3525, 59301516: routing by rule (make requests → project, a correction reopens the project);
+- d86e4d93: no technology named → an offline HTML page for visual/interactive requests; a long file
+  written in the same job is edited, not rewritten; «non compila: «errore»» in the facts;
+- the mirror commit and 540446f9: cargo with dependencies from the offline mirror only; cargo in
+  run_command runs as the cargo checks; src/main.rs found;
+- merged motore-difetti (edaed610, f86f0617, 644d23fd, 6a55f57e), miglioramento (f5c74391),
+  ai/offline-packages (2fd95467);
+- left out: Python/Node from the mirror (venv fails at ensurepip in the job sandbox), install_package;
 - 73a0bd7d: the judge deleted (contract, checker run and verdict, acceptance examples and oracle, labels;
   about 5,000 lines). `developer_review_v2` stays: the previous engine (migrations, read-only sources)
   still reads its code with it, and it holds shared types; removing it means porting that engine first;
