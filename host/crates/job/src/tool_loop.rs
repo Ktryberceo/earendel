@@ -383,8 +383,10 @@ impl Generator for BriefGenerator<'_> {
                     let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_module };
                     let files = if previews.is_empty() { Value::Null } else { files };
                     let written = std::env::var("EARENDEL_BRIEF_LANGUAGE").ok();
+                    // The project's existing files: the brief quotes their names and invents none.
+                    let sources: Vec<(String, String)> = self.job.source_snapshot(self.h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
                     let (brief, metrics) =
-                        crate::developer_brief::make_brief(&model, &request, &runtime, &limit, &chat, &files, written.as_deref(), true)
+                        crate::developer_brief::make_brief_in(&model, &request, &runtime, &limit, &chat, &files, written.as_deref(), true, &sources)
                             .await
                             .map_err(JobError::from)?;
                     Ok(py::tuple(vec![brief, metrics]))
@@ -1757,6 +1759,12 @@ impl Job {
         if let Some(refusal) = self.rewrite_during_rework(h, name, arguments, turn) {
             return Ok((Some(refusal), None));
         }
+        self.call_tool_for_helper(h, name, arguments, turn).await
+    }
+
+    /// [`Self::call_tool`] for a helper (a builder part, a subagent): a part rewrites the files it was
+    /// given, so only Arc's own calls get the rewrite rule.
+    pub async fn call_tool_for_helper(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
         if dt::is_web_tool(name) {
             return Ok((Some(self.web_tool(h, name, arguments).await?), None));
         }
@@ -4050,7 +4058,10 @@ impl Job {
             return None;
         }
         let current = h.workspace.read_file(&s(&path)).ok().map(|v| py::str_or_empty(&v))?;
-        if current.lines().count() < EDIT_REQUIRED_LINES {
+        // A file the project already had is changed in place whatever its size (Aider pilot: a 9-line
+        // stub rewritten whole lost its signature); during a rework only long files are.
+        let short = if iteration && !self.st().tl.rework_open { current.trim().is_empty() } else { current.lines().count() < EDIT_REQUIRED_LINES };
+        if short {
             return None;
         }
         self.tl(|t| {

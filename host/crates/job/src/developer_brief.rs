@@ -563,7 +563,87 @@ pub async fn check_brief(model: &Value, request: &Value, brief: &Value, chat: &d
 /// sanitized and, when check is on, without the items a second call found contradicting the request; a
 /// failed check keeps the sanitized brief.
 #[allow(clippy::too_many_arguments)]
+/// Code names a brief item uses: CamelCase words (ScaleGenerator), snake_case words (parse_number),
+/// names called as `name(`, and single words in backticks.
+pub fn code_names(item: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |w: &str| {
+        let w = w.trim_matches(|c: char| !(c.is_alphanumeric() || c == '_'));
+        if !w.is_empty() && !out.iter().any(|o| o == w) {
+            out.push(w.to_string());
+        }
+    };
+    const COMMON: [&str; 24] = ["main", "print", "stdin", "stdout", "stderr", "true", "false", "null", "None", "self", "args", "argv",
+        "json", "csv", "html", "len", "str", "int", "float", "list", "dict", "test", "tests", "build"];
+    for m in pycompat::pyre!(r"`([A-Za-z_][A-Za-z0-9_]*)`").finditer(item) {
+        if let Some(name) = m.group(1).filter(|n| !COMMON.contains(n)) {
+            push(name);
+        }
+    }
+    for m in pycompat::pyre!(r"(?<![\w./-])([a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+)(?![\w./-])").finditer(item) {
+        if let Some(name) = m.group(1) {
+            push(name);
+        }
+    }
+    out
+}
+
+/// Names the project's existing source files declare (def, class, fn, function, struct, enum, trait,
+/// const and let/var functions), one signature line each, for the brief to quote exactly.
+pub fn project_signatures(sources: &[(String, String)], limit: usize) -> String {
+    let declares = pycompat::pyre!(r"^\s*(?:pub(?:\([a-z]+\))?\s+)?(?:export\s+)?(?:default\s+)?(?:async\s+)?(def|class|fn|function|struct|enum|trait|interface|const\s+\w+\s*=\s*(?:async\s*)?\(|module\.exports)\b");
+    let mut lines = Vec::new();
+    for (path, text) in sources {
+        for line in text.lines() {
+            if declares.is_search(line) {
+                lines.push(format!("{path}: {}", text::head(line.trim(), 160)));
+                if lines.len() >= limit {
+                    return lines.join("\n");
+                }
+            }
+        }
+    }
+    lines.join("\n")
+}
+
+/// Drops brief items that name a class, function or command neither the request nor the project's
+/// files contain (Aider pilot, scale-generator: the brief named ScaleGenerator and `diatonic`, the
+/// stub had other names, and the model followed the brief). Every drop is recorded.
+pub fn drop_invented_names(brief: &mut Value, dropped: &mut Vec<Value>, request: &str, project: &str) {
+    for (field, _) in FIELDS {
+        let Some(items) = brief.get(field).and_then(Value::as_array).cloned() else { continue };
+        let mut kept = Vec::new();
+        for item in items {
+            let Some(t) = item.as_str() else {
+                kept.push(item);
+                continue;
+            };
+            let invented: Vec<String> = code_names(t).into_iter().filter(|n| !request.contains(n.as_str()) && !project.contains(n.as_str())).collect();
+            if invented.is_empty() {
+                kept.push(item);
+            } else {
+                dropped.push(json!({"field": field, "item": t, "why": "invented_name", "names": invented}));
+            }
+        }
+        brief[field] = Value::Array(kept);
+    }
+}
+
+/// The project's existing sources as the brief is shown them, or nothing for a new project.
+pub fn project_block(signatures: &str) -> String {
+    if signatures.trim().is_empty() {
+        return String::new();
+    }
+    format!("\n<project_files note=\"Files the project already has: use their names and signatures exactly. Name no class, function or command that is neither here nor in the request.\">\n{signatures}\n</project_files>")
+}
+
 pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout: &Value, chat: &dyn Chat, files: &Value, written: Option<&str>, check: bool) -> Result<(Value, Value), PyFail> {
+    make_brief_in(model, request, runtime, timeout, chat, files, written, check, &[]).await
+}
+
+/// [`make_brief`] for a project that already has `sources` (path, text).
+#[allow(clippy::too_many_arguments)]
+pub async fn make_brief_in(model: &Value, request: &Value, runtime: &Value, timeout: &Value, chat: &dyn Chat, files: &Value, written: Option<&str>, check: bool, sources: &[(String, String)]) -> Result<(Value, Value), PyFail> {
     let call = ChatCall {
         timeout: timeout.clone(),
         timeout_keyword: false,
@@ -573,7 +653,13 @@ pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout
         num_predict: json!(BRIEF_TOKENS),
         think_budget: None,
     };
-    let messages = brief_messages_with(request, runtime, files, written)?;
+    let mut messages = brief_messages_with(request, runtime, files, written)?;
+    let block = project_block(&project_signatures(sources, 40));
+    if !block.is_empty() {
+        if let Some(user) = messages.get_mut(1).and_then(|m| m.get_mut("content")) {
+            *user = json!(format!("{}{block}", user.as_str().unwrap_or("")));
+        }
+    }
     let (reply, metrics) = chat.chat(model, messages.clone(), json!([]), call).await?;
     let content = pyv::get_or_null(&reply, "content")?;
     let content = if truthy(content) { content.clone() } else { json!("") };
@@ -613,6 +699,12 @@ pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout
             }
             Err(error) => return Err(error),
         }
+    }
+    // Only where the project already has files: there its names are the interface to follow; a new
+    // project's brief may name what it designs.
+    if !sources.is_empty() {
+        let project: String = sources.iter().map(|(p, t)| format!("{p}\n{t}\n")).collect();
+        drop_invented_names(&mut brief, &mut dropped, request.as_str().unwrap_or(""), &project);
     }
     if !dropped.is_empty() {
         brief["dropped"] = Value::Array(dropped);
@@ -910,6 +1002,33 @@ mod tests {
             let reply = self.0.lock().unwrap().remove(0);
             Box::pin(async move { Ok((json!({"content": reply.to_string()}), json!({}))) })
         }
+    }
+
+    /// Aider pilot, scale-generator (classifiche-pubbliche, docs/leaderboards.md §9.1): the brief named
+    /// ScaleGenerator and `diatonic`, in neither the request nor the stub, and the model followed it.
+    /// With existing files the brief is shown their signatures, and an item naming what is in neither is
+    /// dropped and recorded; a new project's brief may name what it designs.
+    #[test]
+    fn a_brief_on_existing_files_quotes_their_names_and_invents_none() {
+        let stub = "class Scale:\n    def __init__(self, tonic):\n        pass\n\n    def chromatic(self):\n        pass\n\n    def interval(self, intervals):\n        pass\n";
+        let request = "Completa scale_generator.py: scale cromatiche e per intervalli a partire dalla tonica.";
+        let reply = json!({"goal": "Scale", "summary": "s", "interfaces": ["class ScaleGenerator with diatonic()", "Scale(tonic).chromatic() returns 12 notes"],
+                           "requirements": ["`diatonic` returns 7 notes", "interval(intervals) follows the steps M and m"], "constraints": [],
+                           "acceptance": [], "open_questions": [], "targets": [], "parts": []});
+        let sources = vec![("scale_generator.py".to_string(), stub.to_string())];
+        let chat = Scripted(std::sync::Mutex::new(vec![reply.clone()]), std::sync::Mutex::new(vec![]));
+        let (brief, _) = crate::bridge::block_on(make_brief_in(&json!("m"), &json!(request), &json!("python"), &json!(60), &chat, &Value::Null, None, false, &sources)).unwrap();
+        let shown = chat.1.into_inner().unwrap()[0][1]["content"].as_str().unwrap().to_string();
+        assert!(shown.contains("<project_files") && shown.contains("scale_generator.py: def chromatic(self):") && shown.contains("scale_generator.py: class Scale:"), "{shown}");
+        assert_eq!(brief["interfaces"], json!(["Scale(tonic).chromatic() returns 12 notes"]), "{brief}");
+        assert_eq!(brief["requirements"], json!(["interval(intervals) follows the steps M and m"]), "{brief}");
+        let why: Vec<Value> = brief["dropped"].as_array().unwrap().iter().map(|d| d["names"].clone()).collect();
+        assert_eq!(why, vec![json!(["diatonic"]), json!(["ScaleGenerator"])], "{brief}");
+        // A new project: nothing dropped for names it designs.
+        let chat = Scripted(std::sync::Mutex::new(vec![reply]), std::sync::Mutex::new(vec![]));
+        let (brief, _) = crate::bridge::block_on(make_brief(&json!("m"), &json!(request), &json!("python"), &json!(60), &chat, &Value::Null, None, false)).unwrap();
+        assert_eq!(brief["interfaces"].as_array().unwrap().len(), 2, "{brief}");
+        assert_eq!(code_names("uses parse_number and `load_table`, never main() or `print`"), vec!["load_table".to_string(), "parse_number".to_string()]);
     }
 
     #[test]

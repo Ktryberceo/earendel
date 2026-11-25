@@ -3227,6 +3227,18 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     assert_eq!(call("write_file", json!({"path": "new.js", "content": long.clone()}), 2)["ok"], json!(true), "a new file is written");
     let second = call("write_file", json!({"path": "app.js", "content": long.replace("= 8;", "= 80;")}), 3);
     assert_eq!(second["ok"], json!(true), "the second try goes through: {second}");
+    // Aider pilot, scale-generator: a 9-line stub the project had, rewritten whole, lost its signature.
+    // A file that existed at the start is changed with apply_edit whatever its size, from the first write.
+    let stub = "class Scale:\n    def __init__(self, tonic):\n        pass\n";
+    let ws = MemWs::with(&[("scale_generator.py", stub)]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_files.insert("scale_generator.py".into());
+    let arguments = job.tool_arguments("write_file", &json!({"path": "scale_generator.py", "content": "class ScaleGenerator:\n    pass\n"})).unwrap();
+    let refused = block(job.call_tool(&h, "write_file", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
 }
 
 /// collaudo-app, build 20: after a passing check_web the model called it six more times typing other

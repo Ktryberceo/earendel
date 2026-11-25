@@ -199,7 +199,8 @@ fn tests_the_project_already_had_must_still_pass_at_finish() {
     let finish = call("finish", json!({"summary": "Fatto."}));
     let model = Model {
         arc: Mutex::new(vec![
-            turn(vec![call("write_file", json!({"path": "main.py", "content": "print(365)\n"})), finish.clone()]),
+            // The first whole rewrite of a file the project had is refused once (apply_edit); the second goes through.
+            turn(vec![call("write_file", json!({"path": "main.py", "content": "print(365)\n"})), call("write_file", json!({"path": "main.py", "content": "print(365)  # giorni\n"})), finish.clone()]),
             turn(vec![call("write_file", json!({"path": "main.py", "content": format!("{main}\nprint(365)\n")})), finish]),
         ]),
         parts: Mutex::new(vec![]),
