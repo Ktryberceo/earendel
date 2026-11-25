@@ -1375,7 +1375,23 @@ pub fn clear_chat_text(text: &str) -> bool {
     if has_phrase(&words, &ASKS_FOR_WORK) {
         return false;
     }
-    question_form(trimmed)
+    question_form(trimmed) || (one_question(without_tag(trimmed)) && !asks_for_work(trimmed) && !names_something_to_make(&words))
+}
+
+/// A verb of making or a thing one makes («vorrei», «gioco», «app»): «un gioco snake in rust, ci pensi
+/// tu?» is a request, though it ends in '?'.
+fn names_something_to_make(words: &[String]) -> bool {
+    words.iter().any(|w| MAKE_VERBS.contains(&w.as_str()) || MADE_THINGS.contains(&w.as_str()))
+}
+
+/// One sentence ending in '?', whatever its first word («Mi dai la ricetta…?», «Ti risulta che…?»).
+/// Collaudo final build, 2026-11-25: such a question waited 1.7 s for the classifier, which chose the
+/// chat. Without a question word it stands only when it asks for no work ([`asks_for_work`]) and
+/// names nothing to make ([`names_something_to_make`]).
+fn one_question(trimmed: &str) -> bool {
+    let Some(inner) = trimmed.strip_suffix('?') else { return false };
+    !inner.trim().is_empty()
+        && !inner.char_indices().any(|(i, c)| matches!(c, '.' | '!' | ';' | '?' | ':') && inner[i + c.len_utf8()..].starts_with(char::is_whitespace))
 }
 
 /// The message without a short leading tag in brackets («[urgente] Quando…?», «[nota] Chi…?»): the
@@ -1825,8 +1841,9 @@ const STEP_WORDS: [&str; 18] = [
     "strategy", "progetta", "design", "ottimizza", "optimize", "valuta", "evaluate", "architettura",
 ];
 
-/// The chat's thinking level for a message when the person has not chosen one: none for a greeting,
-/// short for a plain or brief question, more for code, maths or several steps (and for a long
+/// The chat's thinking level for a message when the person has not chosen one: none for a greeting
+/// or a short plain or brief question (short for a brief one on code, maths or several steps), more
+/// for code, maths or several steps (and for a long
 /// message), the deepest when the person asks for careful reasoning or two of those kinds meet. A
 /// level only caps thinking: the chat filter never turns thinking on for a request that does not
 /// think (context_budget.cap_chat_thinking). Live final26: «Profondo» by default reasoned 20 s
@@ -1857,9 +1874,7 @@ fn level_for(text: &str) -> &'static str {
     {
         return "spento";
     }
-    if has_phrase(&words, &BRIEF_ASKS) || brief_by_count(&words) {
-        return "minimo";
-    }
+    let brief = has_phrase(&words, &BRIEF_ASKS) || brief_by_count(&words);
     let maths = has_phrase(&words, &MATH_WORDS) || has_formula(trimmed);
     // A formula's `sin(x)` is not a call: the shape counts as code only outside maths.
     let code = has_phrase(&words, &CODE_WORDS)
@@ -1869,9 +1884,15 @@ fn level_for(text: &str) -> &'static str {
         || trimmed.contains("();");
     let steps = has_phrase(&words, &STEP_WORDS) || has_phrase(&words, &TRACE_ASKS) || trimmed.matches('?').count() >= 3;
     let kinds = [code, maths, steps].iter().filter(|k| **k).count();
+    if brief {
+        return if kinds == 0 { "spento" } else { "minimo" };
+    }
     let length = text::len(trimmed);
     match kinds {
-        0 if length <= 200 => "minimo",
+        // A short plain question answers without reasoning: «minimo» spent its 128 tokens in full
+        // before every such first word, 3.0 s on Light (collaudo final build, 2026-11-25:
+        // events.jsonl «thinking» 0.86 -> 3.86 s, llama-server 229 tokens for a 100-word answer).
+        0 if length <= 200 => "spento",
         0 if length <= 1500 => "basso",
         0 | 1 => "medio",
         _ => "alto",

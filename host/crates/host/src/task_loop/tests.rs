@@ -820,7 +820,9 @@ fn an_automatic_thinking_level_is_chosen_from_the_message() {
             async move { serde_json::from_slice::<Value>(&route_entry(&host, &raw, &h, None).await.unwrap()).unwrap() }
         };
         let simple = sent("In tre righe: che differenza pratica c'è tra un mutex e un semaforo?", "auto").await;
-        assert_eq!(simple[crate::chat_agent::THINKING_KEY], json!("minimo"));
+        assert_eq!(simple[crate::chat_agent::THINKING_KEY], json!("spento"));
+        let code = sent("Perché questo codice va in panic? ```let v = vec![1]; v[3];```", "auto").await;
+        assert_eq!(code[crate::chat_agent::THINKING_KEY], json!("medio"));
         let greeting = sent("Ciao", "auto").await;
         assert_eq!(greeting[crate::chat_agent::THINKING_KEY], json!("spento"));
         let deep = sent("Pensaci bene: conviene il mutuo fisso o variabile?", "auto").await;

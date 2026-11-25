@@ -192,20 +192,41 @@ fn the_rules_settle_no_bench_routing_case_on_a_wrong_path() {
     assert!(by["command"][1] <= 3, "{by:?}");
 }
 
-/// The chat's thinking when the person has not chosen a level: none for a greeting, short for a
-/// plain or brief question, more for code, maths or several steps, the deepest when asked for.
+/// Collaudo final build, 2026-11-25: «Mi dai la ricetta…?» opened with no question word and waited
+/// 1.7 s for the classifier, which chose the chat. A one-sentence question that asks for no work is
+/// the chat by rule, whatever its first word; one that asks for a program, a file or a change is not.
+/// The sentences are new, none of the tester's.
+#[test]
+fn a_question_without_a_question_word_that_asks_for_no_work_is_the_chat() {
+    let route = |text: &str| rule_route(&json!({"messages": [{"role": "user", "content": text}]}), None, &Routes::new()).unwrap();
+    for text in ["Mi consigli un buon libro di fantascienza per l'estate?", "Ti risulta che il Monte Bianco sia la vetta più alta d'Europa?",
+                 "Hai un'idea per una cena veloce con zucchine e uova?", "Any tips for sleeping better on a long flight?",
+                 "[curiosità] Esiste un animale che non dorme mai?"] {
+        assert_eq!(route(text), Some("chat"), "{text}");
+    }
+    for text in ["Mi dai uno script che rinomina le foto per data?", "Mi prepari un'app per tenere i conti di casa?",
+                 "Mi salvi questa lista in un foglio Excel?", "Hai voglia di scrivere un programma che conta le parole?",
+                 "Puoi aprire report.txt e dirmi quante righe ha?", "Ho tre domande. La prima: dormire poco fa male?",
+                 "un gioco snake in rust, ci pensi tu?", "Vorrei un timer per il tè, me lo fai?"] {
+        assert_eq!(route(text), None, "{text}");
+    }
+}
+
+/// The chat's thinking when the person has not chosen a level: none for a greeting or a short plain
+/// or brief question, more for code, maths or several steps, the deepest when asked for. Until
+/// 2026-11-25 a plain question got «minimo» (128 tokens): 3.0 s before every first word on Light.
 #[test]
 fn the_adaptive_thinking_level_follows_the_question() {
     let cases: &[(&str, &str)] = &[
         ("Ciao", "spento"),
         ("Grazie mille!", "spento"),
         ("thanks!", "spento"),
-        ("In tre righe: che differenza pratica c'è tra un mutex e un semaforo?", "minimo"),
-        ("Qual è la capitale del Canada?", "minimo"),
-        ("What is a hash map?", "minimo"),
-        ("In breve: cos'è Kubernetes?", "minimo"),
-        ("Briefly, what's the difference between TCP and UDP?", "minimo"),
-        ("Rispondi in una parola: Roma è in Italia?", "minimo"),
+        ("In tre righe: che differenza pratica c'è tra un mutex e un semaforo?", "spento"),
+        ("Qual è la capitale del Canada?", "spento"),
+        ("What is a hash map?", "spento"),
+        ("In breve: cos'è Kubernetes?", "spento"),
+        ("Briefly, what's the difference between TCP and UDP?", "spento"),
+        ("Rispondi in una parola: Roma è in Italia?", "spento"),
         ("Perché questo codice va in panic? ```let v = vec![1]; v[3];```", "medio"),
         ("Why does my Rust code say \"borrowed value does not live long enough\"?", "medio"),
         ("Calcola la derivata di x^2 * sin(x)", "medio"),
@@ -218,6 +239,9 @@ fn the_adaptive_thinking_level_follows_the_question() {
         ("Spiegami passo passo come funziona l'handshake TCP", "alto"),
         ("Analizza questo algoritmo e calcola la sua complessità", "alto"),
         ("Pensaci bene, ma rispondi in breve: quale linguaggio per un'app desktop?", "alto"),
+        // Brief, but on code or on what a program prints: a short reasoning still.
+        ("In una riga: cosa stampa print(3 // 2)?", "minimo"),
+        ("Briefly, why does this SQL query return duplicates?", "minimo"),
         // A web search never drops to «minimo»: 128 tokens then «Ora rispondo.» end the turn before
         // a tool round (131-280 tokens each on final26) and Heavy answers from memory (final27).
         ("Controlla online l'orario del prossimo treno per Bologna, in una riga.", "basso"),
@@ -487,7 +511,7 @@ fn cloud(text: &str) -> Value {
 /// body may still name the local model).
 #[test]
 fn a_cloud_turn_without_signs_of_work_is_chat_without_the_classifier() {
-    for mut body in [cloud("Continua pure con la spiegazione di prima"), cloud("Ok, e per lo streaming video quale conviene?"), {
+    for mut body in [cloud("Continua pure con la spiegazione di prima"), cloud("Ok, e per lo streaming video? Dimmi la tua."), {
         let mut flagged = user("Riassumimi in due righe quello che hai detto");
         flagged[CLOUD_KEY] = json!(true);
         flagged
@@ -1076,5 +1100,5 @@ fn a_short_question_on_what_a_line_of_code_prints_reasons_fully() {
     // A code line without a question on its result still reasons more than a plain question.
     assert_eq!(adaptive_thinking_level("Spiegami str.join(lista)"), "medio");
     // Prose with a parenthesis is not code.
-    assert_eq!(adaptive_thinking_level("Qual è la capitale (amministrativa) del Sudafrica?"), "minimo");
+    assert_eq!(adaptive_thinking_level("Qual è la capitale (amministrativa) del Sudafrica?"), "spento");
 }
