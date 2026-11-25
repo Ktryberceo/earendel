@@ -1,1 +1,1 @@
-Python 3 standard library only (no numpy, pandas, requests, flask; no pip). The user runs it as python3 main.py ARGS.
+Python 3 standard library first; numpy, pandas, requests, flask and the other libraries of the offline mirror (skill offline-packages) go into build/venv and requirements.txt. The user runs it as python3 main.py ARGS.

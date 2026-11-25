@@ -1,11 +1,12 @@
-description: Libraries available offline in a job: Rust crates from a local mirror, with the exact Cargo.toml lines that build without internet. Python and Node: standard library only.
+description: Libraries available offline in a job: Rust crates, Python wheels and npm packages from a local mirror, with the exact lines and commands that work without internet.
 
 # Offline libraries
 
-There is no internet. A local mirror holds a fixed set of Rust crates; nothing else can be installed.
+There is no internet. A local mirror holds a fixed set of Rust crates, Python wheels and npm packages; nothing else can be installed.
 The full list, with versions and licences, is in `MANIFEST.md` of the offline packages folder
 (its path is in the environment variable `EARENDEL_OFFLINE_PACKAGES`). A crate not listed fails with
-«no matching package»: write the code with the standard library instead, or with a crate from this list.
+«no matching package», a wheel or npm package not listed fails to install: use a listed one or the standard library.
+`install_package` (name, ecosystem pip, npm or cargo) installs a listed package and names the close ones when it is not there.
 
 ## Rust: Cargo.toml lines that build with `cargo build --offline`
 
@@ -51,10 +52,30 @@ Choosing:
 - To look up an API, read the crate's own source:
   `$EARENDEL_OFFLINE_PACKAGES/cargo/vendor/<name>-<version>/` (src/, README.md).
 
-## Python and Node: standard library only
+## Python: pip from the local wheelhouse, into build/venv
 
-In a job, Python and Node have no third-party packages: `pip install`, `python3 -m venv` and
-`npm install` do not work (the job sandbox cannot create a venv). Do not write a requirements.txt
-or dependencies in package.json. Use the standard library: Python `tkinter` for a window,
-`http.server`, `json`, `csv`, `sqlite3`, `unittest`; Node `node:http`, `node:fs`, `node:test`.
-For a game, a chart or anything that needs a library, write it in Rust with a crate from the list above.
+Libraries (with their dependencies): numpy, pandas, matplotlib, pillow, requests, httpx, flask, fastapi,
+uvicorn, pydantic, pytest, rich, click, beautifulsoup4, pyyaml, pygame (on Python 3.15: pygame-ce, same
+`import pygame`).
+
+```sh
+python3 -m venv build/venv && pip install pandas matplotlib   # or install_package
+python3 main.py            # build/venv/bin is first on the PATH once it exists
+```
+
+The project folder is read-only for commands: the venv must be in build/. Write the names in
+requirements.txt (one per line, no versions). run_check python_test uses build/venv. uvicorn and flask
+serve only on 127.0.0.1 and the ports in $EARENDEL_TEST_PORTS. For matplotlib in a test, `matplotlib.use("Agg")`.
+
+## Node: npm --offline, into build/node_modules
+
+Packages: express, ws, commander, chalk, yargs, lodash, dayjs, csv-parse, typescript (tsc), jest, vitest.
+
+```sh
+npm install --prefix build express ws   # or install_package with ecosystem npm
+node server.js                          # require('express') finds build/node_modules
+```
+
+Use `require(...)` (CommonJS): ES `import` from the project does not look in build/. `tsc`, `vitest` and
+`jest` are on the PATH after the install; jest needs a package.json in the project, and vitest tests
+that `import` must sit under build/ (`vitest run --root build`). For SQLite use the built-in `node:sqlite`.

@@ -58,8 +58,11 @@ def crates(op):
 
 
 def wheels(op, tag):
+    return wheel_rows(os.path.join(op, "python", tag))
+
+
+def wheel_rows(folder):
     out = []
-    folder = os.path.join(op, "python", tag)
     for f in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
         if not f.endswith(".whl"):
             continue
@@ -147,14 +150,21 @@ def main():
         "`random_range`; rand 0.8 (`gen_range`, `thread_rng`) is also there.",
         "reqwest works only against localhost here: there is no internet.",
         "",
-        "## Python (pip install --no-index --find-links <wheelhouse>)",
+        "## Python (pip from the wheelhouse, into build/venv)",
+        "In a job: `install_package` (name), or `python3 -m venv build/venv && pip install <names>`: pip reads only",
+        "the wheelhouse (PIP_NO_INDEX, PIP_FIND_LINKS are set). build/venv/bin comes first on run_command's PATH,",
+        "and run_check python_test uses it. requirements.txt: one name per line, no versions needed.",
         f"Python 3.12 (the app's own Python), {op}/python/cp312: {py312}.",
         f"Python 3.15 (Homebrew), {op}/python/cp315: {py315}.",
         "pygame has no 3.15 build: on 3.15 use pygame-ce (`pip install pygame-ce`, then `import pygame`).",
-        "requirements.txt: one name per line (`numpy`, `pygame`), no versions needed; install into build/venv.",
         "",
-        "## Node (npm install --offline)",
-        "package.json lines: " + ", ".join(f'"{k}": "^{v}"' for k, v in npm_top.items()) + ".",
+        "## Node (npm install --offline, into build/node_modules)",
+        "In a job: `install_package` (name, ecosystem npm), or `npm install --prefix build <names>`: the project",
+        "folder is read-only, packages go to build/node_modules. `require('express')` works from the project",
+        "(NODE_PATH); ES `import` does not search build/, so use require (or createRequire in an .mjs file).",
+        "Programs of the packages (tsc, vitest, jest) are on run_command's PATH.",
+        "Packages: " + ", ".join(f"{k} {v}" for k, v in npm_top.items()) + ".",
+        "SQLite: use the built-in `node:sqlite` (better-sqlite3 needs a native download, not available offline).",
         "Install scripts do not run (npm asks for approval; nobody approves them in a job).",
     ]
     with open(os.path.join(op, "MANIFEST.md"), "w") as f:

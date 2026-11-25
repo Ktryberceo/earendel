@@ -438,7 +438,7 @@ fn call(
         "prerequisites" => ws.prerequisites().to_json(),
         "commands" => ws.commands(),
         "shell_programs" => json!(ws.shell_programs()),
-        "install_package" => Workspace::install_package(&text("name")),
+        "install_package" => ws.install_offline(&text("name"), args["ecosystem"].as_str().unwrap_or(""), None, 180.0).map_err(e)?,
         "write_output" => {
             ws.write_output(&text("relative"), bytes_arg(&args["payload"]).as_deref())
                 .map_err(e)?;

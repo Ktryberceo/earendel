@@ -22,6 +22,8 @@
 
 - Offline packages for developer jobs: `scripts/offline-packages.sh` fills `offline-packages/` in the app data. It holds a crate mirror (bevy, macroquad, minifb, pixels/winit, egui/eframe, serde, clap, tokio, reqwest, rand, regex, chrono, rayon, image, csv and their dependencies, 828 crates), Python wheels for 3.12 and 3.15 (pygame, numpy, pandas, matplotlib, pillow, flask, requests, pytest) and an npm cache (express, jest, vitest). Everything is pinned with checksums and the licences are checked. The new skill `offline-packages` tells Arc which lines to write. Jobs can use these libraries once the sandbox opens them.
 
+- Python and Node libraries now work in developer jobs without internet. `python3 -m venv build/venv && pip install pandas` and `npm install --prefix build express` install from the local mirror inside the sandbox, and `install_package` does the same. A name that is not in the mirror gets a plain answer with the closest names. The wheelhouse adds fastapi, uvicorn, pydantic, httpx, rich, beautifulsoup4 and PyYAML. The npm set adds ws, commander, chalk, yargs, typescript, lodash, dayjs and csv-parse. Creating a venv in a job failed at ensurepip; it now works.
+
 - Local development branch: verified-job web previews and HTML exports can include the pinned Three.js r128 classic build and its matching OrbitControls. The authored page stays editable at its original size.
 
 ### Local development jobs

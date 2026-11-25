@@ -16,7 +16,7 @@
 //! python or node (`-c`, `-e`, `-p`, `-`), awk programs that run commands or write, sqlite3, the
 //! substitutions inside double quotes (each read as a command of its own).
 
-use crate::workspace::{COMMAND_TOOLS, SHELL_TOOLS};
+use crate::workspace::{COMMAND_TOOLS, NODE_SCRIPTS, SHELL_TOOLS};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Risk {
@@ -167,7 +167,7 @@ fn simple(words: &[String]) -> Risk {
     if ["dd", "install", "rsync", "perl", "ruby", "php", "osascript"].contains(&program) {
         return Risk::Risky("sovrascrive file o esegue codice".into());
     }
-    let known = SHELL_TOOLS.contains(&program) || COMMAND_TOOLS.iter().any(|(name, _)| *name == program);
+    let known = SHELL_TOOLS.contains(&program) || NODE_SCRIPTS.contains(&program) || COMMAND_TOOLS.iter().any(|(name, _)| *name == program);
     if !known {
         // A program named by its path (the project's build/app, another tool): what it does cannot
         // be read from here, so it is asked.

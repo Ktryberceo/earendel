@@ -57,6 +57,8 @@ pub const COMMAND_TOOLS: &[(&str, &str)] = &[
     ("ffmpeg", "ffmpeg"),
     ("ffprobe", "ffprobe"),
 ];
+/// npm's own scripts, on run_shell's PATH beside node when the offline npm cache is installed.
+pub const NODE_SCRIPTS: &[&str] = &["npm", "npx"];
 /// `MAX_COMMAND_ARGS = 64`
 pub const MAX_COMMAND_ARGS: usize = 64;
 /// `SHELL_TOOLS`: the Unix tools a model reaches for in a terminal (28 refused in 32 saved jobs,
@@ -78,7 +80,9 @@ pub const MAX_SHELL_CHARS: usize = 8192;
 /// whatever TMPDIR says, and /tmp is not writable in the sandbox (2026-10-25 bench); zsh takes
 /// their folder from TMPPREFIX and also accepts [[ ]]. --no-rcs: no startup files (not -f: after
 /// --emulate sh, -f is sh's noglob, and no glob expanded, Claude inside Earendel run 1b).
-pub const SHELL_COMMAND: &[&str] = &["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c"];
+/// +o hashcmds: a program is looked up on PATH each time, so `python3 -m venv build/venv && pip install x
+/// && python3 main.py` runs the venv's python3 the second time (librerie-offline, 2026-11-25).
+pub const SHELL_COMMAND: &[&str] = &["/bin/zsh", "--emulate", "sh", "--no-rcs", "+o", "hashcmds", "-c"];
 /// `MAX_COMMAND_ARG_CHARS = 4096`
 pub const MAX_COMMAND_ARG_CHARS: usize = 4096;
 /// `developer_memory.FILE`
@@ -855,7 +859,8 @@ impl Workspace {
             .into_iter()
             .map(|(k, v)| (k, Value::Bool(v)))
             .collect();
-        json!({"commands": commands, "package_install": "unavailable_until_local_mirror"})
+        let install = if crate::toolchains::offline_packages().is_some() { "offline_mirror" } else { "unavailable_until_local_mirror" };
+        json!({"commands": commands, "package_install": install})
     }
 
     /// `shell_programs()`: name -> path of every program run_shell's PATH offers: the run_command
@@ -865,6 +870,14 @@ impl Workspace {
         for (name, tool) in COMMAND_TOOLS {
             if let Some(path) = self.tool_path(tool) {
                 programs.insert((*name).to_owned(), path);
+            }
+        }
+        // npm and npx (scripts run by node) only with the offline cache: without it they cannot install.
+        if crate::toolchains::offline_packages().is_some_and(|p| p.join("npm/cache").is_dir()) {
+            if let Some(node) = self.tool_path("node") {
+                for (name, script) in crate::offline::npm_scripts(&node) {
+                    programs.insert(name.to_owned(), script);
+                }
             }
         }
         // `sh` is the same shell: zsh started under that name emulates sh (run 1b: `sh -c "$c"` found no sh).
@@ -880,11 +893,11 @@ impl Workspace {
         programs
     }
 
-    /// `install_package(name, ecosystem)`: stub until the local mirror (M2): installing is never
-    /// possible offline today. `name` is Python's `str(name)`.
+    /// `install_package(name, ecosystem)` when no offline mirror is installed on this Mac (the answer
+    /// of [`Workspace::install_offline`] then, and of the helper's handle-less call).
     pub fn install_package(name: &str) -> Value {
         json!({"ok": false, "reason": "package_mirror_unavailable", "package": pycompat::text::head(name, 100),
-               "detail": "Package installation needs the local mirror, which arrives with M2. Use the standard library and the installed tools listed by the host."})
+               "detail": "The offline package mirror is not installed on this Mac (scripts/offline-packages.sh). Use the standard library and the installed tools listed by the host."})
     }
 
     /// Python cancels a task awaiting `run`, `run_command`, `run_shell`, `admission`,
