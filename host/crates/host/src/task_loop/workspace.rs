@@ -583,7 +583,9 @@ fn chat_rows(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
                 "status_text": pick("Al lavoro", "Working"),
                 "elapsed_ms": get(&live, "elapsed_ms"),
                 "last_step": {"text": status_line(&live)},
-                "stoppable": false,
+                // Its Ferma sends the chat Stop (`POST /api/tasks/chat/{chat_id}/stop`), the only
+                // way a chat answer stops: no board, so `/earendel/agents/{id}/stop` cannot.
+                "stoppable": true,
             })
         })
         .collect()
@@ -1146,6 +1148,7 @@ mod tests {
         assert_eq!((row["chat_id"].clone(), row["status"].clone(), row["role_text"].clone(), row["model_text"].clone()),
                    (json!("c1"), json!("working"), json!("Arc"), json!("Heavy")));
         assert_eq!(row["last_step"]["text"], json!("In attesa della risposta."));
+        assert_eq!(row["stoppable"], json!(true), "a chat answer has its Ferma (the chat Stop)");
         assert_eq!(agents["active"], json!(false), "a chat turn is not a subagent: the Agenti panel stays as it was");
 
         // The answer ends; the engine may keep working (a slot save, a primer): neither view counts it.

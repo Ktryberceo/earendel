@@ -1527,6 +1527,14 @@ extension ChatWindow: NSMenuItemValidation {
             }
         }
         rightColumn.terminals.arcView = panelArc.embed(token: client.token)
+        // The «■ Stop» on Arc's tab stops Arc's work, by the chat Stop the page sends (d3769b0d: it
+        // only interrupted shells and, on Arc's tab, was off while a job ran).
+        panelArc.openChat = { [weak self] in self?.shownChat }
+        panelArc.onArcStopChat = { [weak self] chat in self?.rightColumn.terminals.arcChat = chat }
+        rightColumn.terminals.onArcStop = { [weak self] chat, started, done in
+            guard let self else { return done(false) }
+            self.panelArc.stopArc(chat: chat, window: self.window, started: started, done: done)
+        }
         terminal.view.onOpenChat = { [weak self] chat in self?.navigate(to: "/c/" + chat) }
         statusBar.onDetails = { [weak self] in self?.showStatusDetails() }
         statusBar.onProject = { [weak self] view in self?.showProjectMenu(view) }
@@ -2304,12 +2312,16 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             '<path fill-rule="evenodd" d="M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12zm6-2.438c0-.724.588-1.312 1.313-1.312h4.874c.725 0 1.313.588 1.313 1.313v4.874c0 .725-.588 1.313-1.313 1.313H9.564a1.312 1.312 0 01-1.313-1.313V9.564z" clip-rule="evenodd"/></svg>';
           made.addEventListener('click', function(event) {
             event.preventDefault();
-            if (!chat || stopping) return;
-            stopping = chat;
+            // Per chat: a Stop still pending in another chat never silences this one (d3769b0d).
+            if (!chat || stopping === chat) return;
+            const target = chat;
+            stopping = target;
             show(true);
-            window.fetch('/api/tasks/chat/' + encodeURIComponent(chat) + '/stop', {method: 'POST', headers: {
+            window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', headers: {
               'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
-            }, body: '{}'}).catch(() => {}).finally(() => setTimeout(poll, 500));
+            }, body: '{}'}).then(r => { if (!r.ok && stopping === target) stopping = null; })
+              .catch(() => { if (stopping === target) stopping = null; })
+              .finally(() => setTimeout(poll, 500));
           });
           return made;
         };
@@ -2340,6 +2352,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             .then(v => {
               const running = Array.isArray(v.chats) && v.chats.indexOf(id) >= 0;
               chat = running ? id : null;
+              if (stopping !== null && stopping !== id) stopping = null;
               if (!running && stopping === id) stopping = null;
               show(running);
             })

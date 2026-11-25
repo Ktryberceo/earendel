@@ -804,12 +804,13 @@ def c033(ctx):
     cm.shell_run(ctx, f"sleep 300.{n}")
     time.sleep(1.5)
     cm.select_term_tab(ctx, ctx.L("Comandi di Arc"))
-    ctx.d.press("AXButton", "=" + ctx.L("Interrompi il comando del terminale"), window=WORK, required=False)
+    ctx.d.press("AXButton", "=" + ctx.L("Ferma il lavoro di Arc"), window=WORK, required=False)
     time.sleep(1.5)
     alive = ctx.d.dry or subprocess.run(["pgrep", "-f", f"sleep 300.{n}"], capture_output=True).returncode == 0
     cm.select_term_tab(ctx, shell)
     ctx.d.key(KEY_C, "ctrl")
-    ok = first and no_close and plus_in_bar and no_label and tip == ctx.L("Per fermare Arc usa Ferma accanto al suo comando") and alive
+    # Arc idle: Arc's Stop is off and says why; it stops Arc's work, never a shell (d3769b0d).
+    ok = first and no_close and plus_in_bar and no_label and tip == ctx.L("Arc non sta lavorando.") and alive
     return verdict(ctx, ok, f"first-time tabs {tabs}, shown «{active}», no × on it {no_close}, «+» in the bar {plus_in_bar}, no «TERMINALE» "
                             f"label {no_label}; Stop tooltip «{tip}»; Stop on Arc's tab left the shell's sleep running {alive}")
 
@@ -969,13 +970,13 @@ def c043(ctx):
     time.sleep(1.5)
     cm.select_term_tab(ctx, ctx.L("Comandi di Arc"))
     tip = cm.stop_button(ctx).get("help", "")
-    ctx.d.press("AXButton", "=" + ctx.L("Interrompi il comando del terminale"), window=WORK, required=False)
+    ctx.d.press("AXButton", "=" + ctx.L("Ferma il lavoro di Arc"), window=WORK, required=False)
     time.sleep(1.5)
     alive = ctx.d.dry or subprocess.run(["pgrep", "-f", f"sleep 300.{n}"], capture_output=True).returncode == 0
     cm.select_term_tab(ctx, shell)
     ctx.d.key(KEY_C, "ctrl")
-    return verdict(ctx, alive and tip == ctx.L("Per fermare Arc usa Ferma accanto al suo comando"),
-                   f"on Comandi di Arc: Stop pressed, the shell's sleep 300.{n} still runs {alive} (Stop does nothing there); "
+    return verdict(ctx, alive and tip == ctx.L("Arc non sta lavorando."),
+                   f"on Comandi di Arc, Arc idle: Stop pressed, the shell's sleep 300.{n} still runs {alive} (it stops Arc, not shells); "
                    f"tooltip «{tip}»; {cm.NO_ENABLED}")
 
 
