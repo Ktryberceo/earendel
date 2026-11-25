@@ -21,8 +21,14 @@ impl DeveloperRuntime for Taking {
     fn pending_clarification<'a>(&'a self, _h: &'a Arc<Host>, _b: &'a Value, _hd: &'a Headers) -> LocalFuture<'a, Res<Option<Value>>> {
         Box::pin(async { Ok(None) })
     }
-    fn dispatch<'a>(&'a self, _h: &'a Arc<Host>, w: &'a Writer, b: &'a Value, _hd: &'a Headers, _t: &'a TraceRef) -> LocalFuture<'a, Res<bool>> {
+    fn dispatch<'a>(&'a self, h: &'a Arc<Host>, w: &'a Writer, b: &'a Value, _hd: &'a Headers, _t: &'a TraceRef) -> LocalFuture<'a, Res<bool>> {
         Box::pin(async move {
+            // As `dispatch_inner`: a busy job of the same chat refuses the request.
+            let chat = b["chat_id"].clone();
+            if h.active_values().iter().any(|t| super::state::turn_busy(Some(t)) && t.truthy("developer_contract") && t.get("chat_id") == chat) {
+                w.write(&super::http::reply_json(409, "{\"detail\": \"Una richiesta è già in corso.\"}")).await?;
+                return Ok(true);
+            }
             self.dispatched.lock().unwrap().push(b["id"].as_str().unwrap_or("").to_string());
             w.write(&super::http::reply_json(200, "{\"status\": true}")).await?;
             Ok(true)
@@ -92,5 +98,37 @@ fn a_message_in_the_chat_of_a_running_job_goes_to_that_job() {
         let _ = handle_completion(&host, &writer, "/api/chat/completions", &Headers::new(), follow_up("a3", "chat-b", "Un altro progetto.")).await;
     });
     assert_eq!(corrections.lock().unwrap().len(), 1, "another chat's request is not the job's");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// final2 (Stop at 5 s, 07:19): the Stop never reached the host, the job ran on, and the page held
+/// the correction until the job ended (07:20:46, 64 s later). With a Stop that does reach the host,
+/// the correction arrives while the stopped job is still ending (its final checks, its last message)
+/// and was refused with «Il progetto sta lavorando». It now waits for that job to end, then goes on.
+#[test]
+fn a_correction_right_after_a_stop_waits_for_the_stopped_job_to_end() {
+    let dir = scratch("job-chat-after-stop");
+    let runtime = Taking::default();
+    let corrections = runtime.corrections.clone();
+    let mut services = quiet_services();
+    services.runtime = Box::new(runtime);
+    let (host, _calls) = host_with(&dir, services, Box::new(chat_answer));
+    let (job, task) = running_job(&host);
+    job.set("cancelled", json!(true));
+    let (answer, waited) = run(&host, async {
+        let ending = task.clone();
+        tokio::task::spawn_local(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            ending.finish(true);
+        });
+        let started = monotonic();
+        let writer = Writer::buffer();
+        let _ = handle_completion(&host, &writer, "/api/chat/completions", &Headers::new(), follow_up("a2", "chat-a", "Ora fai le lancette rosse.")).await;
+        (writer.written().await, monotonic() - started)
+    });
+    let text = String::from_utf8_lossy(&answer).to_string();
+    assert!(!text.contains("HTTP/1.1 409"), "refused while the stopped job ended ({waited:.1} s): {text}");
+    assert!(waited >= 4.5, "it waited for the stopped job: {waited}");
+    assert!(corrections.lock().unwrap().is_empty(), "a stopped job takes no message: the request goes on as a new one");
     let _ = std::fs::remove_dir_all(&dir);
 }

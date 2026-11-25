@@ -737,6 +737,10 @@ pub const CORRECTION_SENT: &str = "Ricevuto: lo passo al lavoro in corso, che ne
 /// How long a message waits for the job of its chat to exist (the request is still being admitted).
 const JOB_START_WAIT_S: f64 = 20.0;
 
+/// How long a message waits for a stopped job of its chat to end: the Stop's own wait (10 s), the
+/// final facts on the files written so far ([`crate::developer_runtime::STOP_FACTS_S`]) and the last message.
+pub const STOPPED_JOB_WAIT_S: f64 = 60.0;
+
 /// The job running in `chat_id`, other than the request `message_id` itself (a retry of the job's
 /// own message is that job, not a message to it).
 pub fn job_turn_of_chat(host: &Host, chat_id: &str, message_id: &str) -> Option<super::state::TurnRef> {
@@ -758,6 +762,12 @@ async fn to_the_running_job(host: &Arc<Host>, writer: &Writer, headers: &Headers
     }
     let Some(job) = job_turn_of_chat(host, &chat_id, &message_id) else { return Ok(false) };
     if job.truthy("cancelled") {
+        // Stopped, still ending (its final checks, its last message): the message is a new request
+        // once it ended, not a refusal (final2: a correction right after a Stop never got through).
+        let until = monotonic() + STOPPED_JOB_WAIT_S;
+        while turn_busy(Some(&job)) && monotonic() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
         return Ok(false);
     }
     let text = body.as_ref().map(super::learn_source::user_text).unwrap_or_default();

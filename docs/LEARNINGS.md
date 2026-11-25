@@ -3334,6 +3334,29 @@ message reopens the same project through the ancestor receipt, once it is admitt
 Next step: reproduce a Stop in the real app with the browser's network panel open. Check whether
 `/api/tasks/chat/<id>/stop` leaves the page; if not, read `taskIds` and the message's `done` at that
 moment. Then pass the job's cancel to the model call (cause 1).
+## 2026-11-25 — The correction «lost» after the Stop at 5 s was held by the page, not lost
+
+On final2 (07:19, `bF2S5-H_x3-stop5`) the tester's Stop was a native «Ferma» button: no POST /stop
+and no «matched» line, so the job never stopped. open-webui.log shows the job's message events every
+second until it delivered at 07:20:46. The correction was typed at 07:19:43. Open WebUI's
+`submitPrompt` (Chat.svelte, around source line 3188) queues every message while the last assistant
+message has `done: false`, and the host's job message stays not done until delivery. The queued
+correction left the page when the job ended: `GET /api/tasks` at 07:20:47.150 is the next
+admission. That is 64 s after the send, 4 s after the driver's 60 s window closed. The 30 s run
+"worked" only because that job ended sooner.
+
+The host side the logs did not reach: with a Stop that does arrive, the correction comes while the
+stopped job is still ending. A developer turn counts as busy while its task runs, even when it is
+cancelled (`state::turn_busy`). So `dispatch_inner` refused the correction with 409, and so did
+`blocked_by_job` («Il progetto sta lavorando»). Fixed: the message waits for the stopped job to end
+(at most `STOPPED_JOB_WAIT_S`, 60 s), then goes on as a new request. Test:
+`task_loop::job_chat_tests::a_correction_right_after_a_stop_waits_for_the_stopped_job_to_end`
+(409 after 1.6 s before the fix). The page queue is lifted for a running job's chat by
+`patch_open_webui.py` (QUEUE_OLD/QUEUE_NEW).
+
+Lesson: a driver's timeout is not the system's. Before calling a message lost, find the next
+request in open-webui.log after the window, not only inside it.
+
 ## 2026-11-24 — First HTML write and completed chat delivery are separate measurements
 
 On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A later write_file turn used 815.25 s and generated 15,283 tokens, but wrote a working 24,484-byte standalone page. Tool arguments were buffered until the complete call. An empty directory during generation could not distinguish a pending write from a stalled job. Record first HTML, completed checks and downloadable delivery separately. The baseline was stopped before export. See [evidence and candidate](prompts/consegna-claude-pagine-statiche-2026-11-24.md).
