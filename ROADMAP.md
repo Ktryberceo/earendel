@@ -118,7 +118,8 @@ Done since:
   numbers change on their own (fd11fed1); a Cargo.toml decides the build and errors come before warnings
   (faeaf9dd);
 - left out: Python/Node from the mirror (venv fails at ensurepip in the job sandbox), install_package;
-  the follow-up lost on 409 while a stopped job closes (the Stop itself: 0d29d8e6, 96a6d3c4);
+  a running job blocks other chats and a follow-up waits for it; the Stop is in (e5c21d9e, 96a6d3c4,
+  0d29d8e6) but untested live (the night's presses did not reach the page);
   two implementations of one request (index.html and a tkinter main.py) and a follow-up that edits the
   one the person does not open (build 23, progetto-3753cb058ab5);
 - 73a0bd7d: the judge deleted (contract, checker run and verdict, acceptance examples and oracle, labels;

@@ -42,10 +42,12 @@ is on branch `ai/lavori-veloci`, merged into main once the final build was tried
 - `developer_review_v2` stays: the previous engine (migrations, read-only sources) reads its code
   with it, and it holds shared types (Fut, PyFail, pyv). Port that engine to the facts model first.
 - A job the person stops is not built at the stop; only the turn cap runs the final checks.
-- A follow-up that arrives while a stopped job is still closing gets 409 «Una richiesta è già in corso»
-  and is lost (developer_runtime/owned.rs, begin_turn). Wait for the previous job to end (up to 30 s),
-  then start it, or say plainly that the previous job is still stopping. The Stop now ends the model
-  turn in progress (0d29d8e6) and logs what it matched (96a6d3c4): read that log line from a live Stop.
+- The Stop is untested live: the night's tests pressed it through accessibility, which did not fire
+  the page's handler (no POST /stop in open-webui.log). In place: the front end always sends the stop
+  for a saved chat (e5c21d9e), the host logs «stop <kind> <id>: N running job(s) matched» (96a6d3c4)
+  and the model turn in progress ends on it (0d29d8e6). Press Stop with a real click and read that line.
+- A running job blocks a request in another chat («Una richiesta è già in corso», now naming the other
+  chat), and a follow-up in the same chat waits in the queue until the job ends.
 - One delivery, one implementation: on build 23 the football job delivered index.html AND a tkinter
   main.py of the same game, and the follow-up then changed main.py while the person opens index.html
   (collaudo-app, progetto-3753cb058ab5, request 4a84fd8971db4d1892a241b353d58cb6). Make the facts name the
