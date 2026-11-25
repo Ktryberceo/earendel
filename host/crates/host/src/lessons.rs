@@ -195,7 +195,9 @@ pub fn classify(text: &str) -> Signal {
     let polite = ["non c'è problema", "non c'è di che", "non male", "no problem", "not bad"].iter().any(|p| t.contains(p));
     let negated = words(t).iter().any(|w| ["non", "not", "doesn", "isn", "nothing", "niente", "nulla"].contains(&w.as_str()))
         || t.contains("can't") || t.contains("cannot") || t.contains("won't");
-    if NEGATIVE.iter().any(|n| t.contains(n)) || (negated && !polite) {
+    // A long message with a «non» is more often a new request than a complaint.
+    let short = words(t).len() <= 30;
+    if NEGATIVE.iter().any(|n| t.contains(n)) || (negated && !polite && short) {
         return Signal::Correction;
     }
     if POSITIVE.iter().any(|p| t.contains(p)) || short_ok {
@@ -895,6 +897,80 @@ pub fn answer(path: &Path, method: &str, route: &str) -> (i64, Value) {
 /// Whether a route is this page's.
 pub fn is_route(route: &str) -> bool {
     route == ROUTE || route.starts_with(&format!("{ROUTE}/"))
+}
+
+// The host's hooks ------------------------------------------------------------
+
+/// Learning is on unless the person or the human test gate turned it off (the same switch as the
+/// learned skills: `skill_learning: false`, `EARENDEL_SKILL_LEARNING=0`).
+pub fn enabled(scripts: &Path) -> bool {
+    let ctx = crate::developer_runtime::learn::native::ctx(scripts);
+    earendel_core::developer_skill_learning::enabled(&ctx).unwrap_or(false)
+}
+
+/// The file that holds a chat's jobs (each person's file names the chats of their jobs).
+pub fn path_for_chat(chat_id: &str) -> Option<PathBuf> {
+    if chat_id.is_empty() {
+        return None;
+    }
+    let _guard = locked();
+    let entries = std::fs::read_dir(dir()).ok()?;
+    entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).find(|p| {
+        load(p)["jobs"].as_array().is_some_and(|jobs| jobs.iter().any(|j| str_of(j, "chat_id") == chat_id))
+    })
+}
+
+/// At a native job's end: its record, with the facts of its journal. Never fails the job.
+pub fn record_finished(scripts: &Path, root: &Path, job: Finished) {
+    if job.chat_id.is_empty() || !enabled(scripts) {
+        return;
+    }
+    let Some(path) = path_for_workspace(root) else { return };
+    let facts = job.journal.as_deref().map(facts_of_journal).unwrap_or_else(|| json!({}));
+    update(&path, |s| after_job(s, &job, facts));
+}
+
+/// The job's `<learned>` context block ("" when nothing fits or learning is off).
+pub fn job_context(scripts: &Path, root: &Path, chat_id: &str, request: &str, runtime: &str) -> String {
+    if chat_id.is_empty() || !enabled(scripts) {
+        return String::new();
+    }
+    let Some(path) = path_for_workspace(root) else { return String::new() };
+    brief_block(&path, chat_id, request, runtime, &OllamaEmbed::from_env())
+}
+
+/// The Open WebUI database the host reads (read-only), as session search does.
+pub fn webui_db() -> PathBuf {
+    crate::session_search::Sources::from_env().webui_db
+}
+
+/// The person wrote in a chat (or rated in it): the outcome of that chat's last job, and the
+/// writer started for what it created. `idle` says the person has nothing active.
+pub fn person_spoke(scripts: &Path, chat_id: &str, text: &str, idle: Box<dyn Fn() -> bool + Send>) -> Vec<Changed> {
+    if chat_id.is_empty() || !enabled(scripts) {
+        return Vec::new();
+    }
+    let Some(path) = path_for_chat(chat_id) else { return Vec::new() };
+    let now = now_s();
+    let db = webui_db();
+    let changed = update(&path, |s| {
+        let mut changed = apply_ratings(s, &db, now);
+        changed.extend(on_message(s, chat_id, text, now));
+        changed
+    });
+    if changed.iter().any(|c| !c.created.is_empty() || !c.updated.is_empty()) {
+        spawn_writer(path, idle);
+    }
+    changed
+}
+
+/// The page's answer, after reading the thumbs given since the last look.
+pub fn page_answer(path: &Path, method: &str, route: &str) -> (i64, Value) {
+    if method == "GET" && path.exists() {
+        let db = webui_db();
+        update(path, |s| apply_ratings(s, &db, now_s()));
+    }
+    answer(path, method, route)
 }
 
 #[cfg(test)]

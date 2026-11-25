@@ -5,6 +5,7 @@
 - Local development branch: verified-job web previews and HTML exports can include the pinned Three.js r128 classic build and its matching OrbitControls. The authored page stays editable at its original size.
 
 ### Local development jobs
+- Cosa ho imparato: what the person says after a delivery (or a thumb in the chat) becomes that job's outcome. A correction becomes a lesson, a confirmed delivery a recipe, each with the job's journal lines; similar later jobs (same runtime and type) get at most three of them in their context, and the Memoria page lists them with Elimina.
 - No verdict (founder decision 2026-11-25): the host no longer writes an acceptance contract, runs a checker or a model review, or labels a delivery «verificato» or «con riserve». `finish` runs the build, syntax check, the project's tests and the page check, allows one edit for a real error, and delivers at once. The chat lists what ran (the host's checks and Arc's last run per file, with exit code and an output excerpt), or says that nothing was run. Notifications, Routines and Artefatti say «Consegnato».
 - An iteration on the same project changes the files it already had with apply_edit instead of rewriting them whole.
 - check_web returns the page text before the steps and after each step; a vision model that failed is not waited for again in the same job.

@@ -838,6 +838,29 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(code, &text(&value))).await?;
         return Ok(());
     }
+    if crate::lessons::is_route(&route) && (method == "GET" || method == "DELETE") {
+        // Memoria › Cosa ho imparato (lessons.rs): the signed-in person's own lessons and recipes.
+        let request = crate::web_search::Caller {
+            host: header(&headers, "host").to_string(),
+            origin: header(&headers, "origin").to_string(),
+            fetch_site: header(&headers, "sec-fetch-site").to_string(),
+            authorization: header(&headers, "authorization").to_string(),
+        };
+        if let Some(reason) = crate::capabilities::refusal(&request) {
+            writer.write(&reply_json(403, &text(&json!({"reason": reason})))).await?;
+            return Ok(());
+        }
+        let Some(user) = caller(host, &auth_from(&headers)).await? else {
+            writer.write(&reply_json(403, "{}")).await?;
+            return Ok(());
+        };
+        let (method, route) = (method.to_string(), route.to_string());
+        let (code, value) = tokio::task::spawn_blocking(move || crate::lessons::page_answer(&crate::lessons::path_for_user(&user), &method, &route))
+            .await
+            .map_err(|e| Fail::new("RuntimeError", e.to_string()))?;
+        writer.write(&reply_json(code, &text(&value))).await?;
+        return Ok(());
+    }
     if route == crate::personal_memory::ROUTE || route.starts_with("/earendel/memory/") {
         // The native app's Memoria page (personal_memory.rs): the signed-in person only, as Capacità.
         let body = if method == "POST" { read_body(reader, &headers, rest).await? } else { Vec::new() };
