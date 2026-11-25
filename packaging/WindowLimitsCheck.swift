@@ -86,6 +86,15 @@ enum WindowLimitsCheck {
                    "sidebar \(shown ? "open" : "closed"): \(side) + \(chatWidth) + \(right) inside \(root.bounds.width)")
             expect(chatWidth >= CGFloat(PaneWidths.chatMin) - 0.5 && squeezed(root) <= min, "the chat keeps its minimum: \(chatWidth)")
         }
+        // The project panel closed (⌥⌘B, the toolbar button): nothing of it keeps width; the chat runs
+        // to the window's edge. Live on d3769b0d a hidden panel still held a strip at the right.
+        layout.showPanel(false)
+        root.layoutSubtreeIfNeeded()
+        let closedChat = chat.convert(chat.bounds, to: nil)
+        expect(panel.isHidden && abs(closedChat.maxX - root.bounds.maxX) < 0.5,
+               "closed panel: the chat reaches the window's edge: chat \(closedChat) panel \(panel.frame) root \(root.bounds)")
+        layout.showPanel(true)
+        root.layoutSubtreeIfNeeded()
         expect(widths.sidebar == 420 && widths.panel == 760, "the person's widths stay saved")
         // Layout Sviluppo: the terminals at the bottom across the window (final26), resizable, ⌃⌘T
         // closes them; the window never grows for them, in width or height.

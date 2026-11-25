@@ -1317,14 +1317,28 @@ final class SessionTabsBar: NSView, TitlebarControl {
     @objc private func newPressed(_ sender: Any?) { onNew?() }
 }
 
-/// The button at the title bar's right end that opens and closes the project panel (⌥⌘B).
+/// The three buttons at the title bar's right end, as in t3code: the sessions column (⌃⌘S), the
+/// bottom panel with Comandi di Arc and the terminals (⌃⌘T) and the project panel (⌥⌘B). Each is
+/// tinted with the accent while what it toggles is shown; the tooltip names the action and its keys.
 final class PanelToggleButton: NSButton, TitlebarControl {
+    enum Kind { case sessions, bottom, panel }
+
+    let kind: Kind
     var shown = false { didSet { describe() } }
 
-    init() {
+    static func symbol(_ kind: Kind) -> String {
+        switch kind {
+        case .sessions: return "sidebar.left"
+        case .bottom: return "rectangle.bottomhalf.inset.filled"
+        case .panel: return "sidebar.right"
+        }
+    }
+
+    init(_ kind: Kind = .panel) {
+        self.kind = kind
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        image = NSImage(systemSymbolName: "sidebar.right", accessibilityDescription: nil)
+        image = NSImage(systemSymbolName: Self.symbol(kind), accessibilityDescription: nil)
         symbolConfiguration = .init(pointSize: 14, weight: .regular)
         imagePosition = .imageOnly
         isBordered = false
@@ -1336,9 +1350,16 @@ final class PanelToggleButton: NSButton, TitlebarControl {
 
     static func title(shown: Bool) -> String { shown ? L("Nascondi file e terminale") : L("Mostra file e terminale") }
 
+    static func bottomTitle(shown: Bool) -> String { shown ? L("Nascondi il pannello in basso") : L("Mostra il pannello in basso") }
+
     private func describe() {
-        let title = Self.title(shown: shown)
-        toolTip = "\(title) (⌥⌘B)"
+        let title: String, keys: String
+        switch kind {
+        case .sessions: (title, keys) = (SidebarToggleButton.title(shown: shown), "⌃⌘S")
+        case .bottom: (title, keys) = (Self.bottomTitle(shown: shown), "⌃⌘T")
+        case .panel: (title, keys) = (Self.title(shown: shown), "⌥⌘B")
+        }
+        toolTip = "\(title) (\(keys))"
         setAccessibilityLabel(title)
         contentTintColor = shown ? EarendelPalette.accent : SidebarPalette.quiet
     }
@@ -1399,7 +1420,13 @@ final class WorkspaceLayout {
     /// sidebar.left in the title bar, beside the traffic lights (alignToggle places it).
     let toggle: SidebarToggleButton
     let toggleLeading: NSLayoutConstraint
-    let panelToggle = PanelToggleButton()
+    let panelToggle = PanelToggleButton(.panel)
+    /// Left of the panel toggle: the bottom panel (⌃⌘T) and the sessions column (⌃⌘S).
+    let bottomToggle = PanelToggleButton(.bottom)
+    let sessionsToggle = PanelToggleButton(.sessions)
+    /// The chat's trailing edge at the window's edge, active while the panel is closed: a hidden
+    /// panel keeps its content's minimum width (89 pt on d3769b0d), so the chat must not end at it.
+    var chatToEnd: NSLayoutConstraint!
     let tabs = SessionTabsBar(frame: .zero)
     let sidebarEdge = PaneDivider(frame: .zero)
     let panelEdge = PaneDivider(frame: .zero)
@@ -1482,6 +1509,7 @@ final class WorkspaceLayout {
     /// Opens or closes the bottom terminal at its saved height (less in a short window).
     func showTerminal(_ shown: Bool) {
         deckShown = shown
+        bottomToggle.shown = shown
         refit()
     }
 
@@ -1502,6 +1530,8 @@ final class WorkspaceLayout {
             sidebarWidth.constant = fit.sidebar
         }
         rightWidth.constant = panelShown ? fit.panel : 0
+        // Deactivate before activating, so the two edges never hold the chat at once.
+        if panelShown { chatToEnd?.isActive = false; chatAtEdge.isActive = true } else { chatAtEdge.isActive = false; chatToEnd?.isActive = true }
         sidebarEdge.isHidden = !sidebarShown
         panelEdge.isHidden = !panelShown
     }
@@ -1510,6 +1540,7 @@ final class WorkspaceLayout {
     /// unless asked not to, for example with reduced motion.
     func showSidebar(_ shown: Bool, _ sidebar: NSView, animated: Bool) {
         toggle.shown = shown
+        sessionsToggle.shown = shown
         sidebarShown = shown
         let fit = fitted()
         let width = shown ? fit.sidebar : 0
@@ -1689,8 +1720,9 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
     ])
     WindowChrome.addDragArea(to: root)
     // Above the drag strip, so a click on them reaches them; the bar's height.
-    let tabs = layout.tabs, panelToggle = layout.panelToggle
-    [toggle, panelToggle, tabs].forEach { root.addSubview($0) }
+    let tabs = layout.tabs, panelToggle = layout.panelToggle, bottomToggle = layout.bottomToggle, sessionsToggle = layout.sessionsToggle
+    [toggle, sessionsToggle, bottomToggle, panelToggle, tabs].forEach { root.addSubview($0) }
+    layout.chatToEnd = chat.trailingAnchor.constraint(equalTo: root.trailingAnchor)
     let tabsAtChat = tabs.leadingAnchor.constraint(equalTo: chat.leadingAnchor, constant: 8)
     // Wishes: the tabs follow the chat, never move it (the columns are `.column`).
     tabsAtChat.priority = .wish
@@ -1705,6 +1737,8 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
         panelToggle.topAnchor.constraint(equalTo: root.topAnchor),
         panelToggle.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
         panelToggle.widthAnchor.constraint(equalToConstant: 28),
+        bottomToggle.trailingAnchor.constraint(equalTo: panelToggle.leadingAnchor, constant: -4),
+        sessionsToggle.trailingAnchor.constraint(equalTo: bottomToggle.leadingAnchor, constant: -4),
         tabs.topAnchor.constraint(equalTo: root.topAnchor),
         tabs.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
         tabsAtChat,
@@ -1712,8 +1746,15 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
         tabs.leadingAnchor.constraint(greaterThanOrEqualTo: toggle.trailingAnchor, constant: 8),
         tabsToEnd,
         tabs.trailingAnchor.constraint(lessThanOrEqualTo: chat.trailingAnchor, constant: -8),
-        tabs.trailingAnchor.constraint(lessThanOrEqualTo: panelToggle.leadingAnchor, constant: -8),
+        tabs.trailingAnchor.constraint(lessThanOrEqualTo: sessionsToggle.leadingAnchor, constant: -8),
     ])
+    for button in [bottomToggle, sessionsToggle] {
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo: root.topAnchor),
+            button.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
+            button.widthAnchor.constraint(equalToConstant: 28),
+        ])
+    }
     layout.refit()
     return layout
 }

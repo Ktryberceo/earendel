@@ -674,6 +674,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         layout.toggle.action = #selector(toggleSessions(_:))
         layout.panelToggle.target = self
         layout.panelToggle.action = #selector(toggleRightColumn(_:))
+        layout.bottomToggle.target = self
+        layout.bottomToggle.action = #selector(toggleTerminal(_:))
+        layout.sessionsToggle.target = self
+        layout.sessionsToggle.action = #selector(toggleSessions(_:))
         layout.tabs.onSelect = { [weak self] index in self?.showTab(index) }
         layout.tabs.onClose = { [weak self] index in self?.closeTab(at: index) }
         layout.tabs.onNew = { [weak self] in self?.newConversation(nil) }
@@ -1569,6 +1573,7 @@ extension ChatWindow: NSMenuItemValidation {
         workspaceLayout?.showSidebar(sessionsShown, sidebar,
                                      animated: animated && !EarendelLook.reducesMotion)
         workspaceLayout?.toggle.isHidden = prefs.webSidebar
+        workspaceLayout?.sessionsToggle.isHidden = prefs.webSidebar
         workspaceLayout?.showPanel(prefs.rightColumnOpen)
         // Layout Sviluppo: the terminals at the window's bottom, across its width.
         if let layout = workspaceLayout {
@@ -2119,10 +2124,11 @@ extension ChatWindow: NSMenuItemValidation {
         if prefs.rightColumnOpen { pushProjectFiles() }
     }
 
-    /// ⌃⌘T: the bottom terminal opens and closes; when the terminals live in the panel, the panel.
+    /// ⌃⌘T and the bottom-panel button: the bottom panel (Comandi di Arc and the terminals) opens and
+    /// closes. When the terminals live in the project panel, they move to the bottom and show, so the
+    /// button never opens the right column instead.
     @objc func toggleTerminal(_ sender: Any?) {
-        guard prefs.terminalBottom else { return toggleRightColumn(sender) }
-        prefs.terminalShown.toggle()
+        if prefs.terminalBottom { prefs.terminalShown.toggle() } else { prefs.terminalBottom = true; prefs.terminalShown = true }
         applyLayout()
         if prefs.terminalShown { pushProjectFiles() }
     }
@@ -2204,7 +2210,7 @@ extension ChatWindow: NSMenuItemValidation {
             menuItem.title = PanelToggleButton.title(shown: prefs.rightColumnOpen)
             return webView != nil
         case #selector(toggleTerminal(_:)):
-            let open = prefs.terminalBottom ? prefs.terminalShown : prefs.rightColumnOpen
+            let open = prefs.terminalBottom && prefs.terminalShown
             menuItem.title = open ? L("Nascondi il terminale") : L("Mostra il terminale")
             return webView != nil
         case #selector(renameShownSession(_:)), #selector(deleteShownSession(_:)):

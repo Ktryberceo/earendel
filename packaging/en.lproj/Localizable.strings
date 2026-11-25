@@ -1674,3 +1674,5 @@
 "Ricetta da una consegna confermata" = "Recipe from a confirmed delivery";
 "lavoro %@" = "job %@";
 "«%@» non verrà più data ai lavori simili. Non si può annullare." = "“%@” will no longer be given to similar jobs. This cannot be undone.";
+"Nascondi il pannello in basso" = "Hide the bottom panel";
+"Mostra il pannello in basso" = "Show the bottom panel";
