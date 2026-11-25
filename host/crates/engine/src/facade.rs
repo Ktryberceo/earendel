@@ -2515,7 +2515,7 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
         let applied = change_level(inner, own);
         return Ok(json!({"role": role.as_str(), "reset": true, "applied": applied}));
     }
-    let file = crate::role_files::read(&json!({"roles": {role.as_str(): {"gguf": body["gguf"], "mmproj": body["mmproj"]}}}))
+    let file = crate::role_files::read(&json!({"roles": {role.as_str(): {"gguf": body["gguf"], "mmproj": body["mmproj"], "mtp": body["mtp"], "draft": body["draft"]}}}))
         .into_iter().next().map(|(_, f)| f).ok_or(tr("serve il percorso completo di un file .gguf"))?;
     let mut e = inner.base.entries.iter().find(|e| e.role == role).cloned().ok_or(tr("questo livello non c'è"))?;
     let kv = e.kv_cache.clone().unwrap_or_else(|| "f16".into());

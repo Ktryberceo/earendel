@@ -181,7 +181,7 @@ impl Store {
     pub fn resolve(&self, e: &Entry) -> Result<Resolved, String> {
         if let Some(file) = &e.file {
             let len = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.len()).map_err(|err| format!("{}: {} ({err})", e.name, p.display()));
-            let size = len(&file.gguf)? + match &file.mmproj { Some(p) => len(p)?, None => 0 };
+            let size = len(&file.gguf)? + match &file.mmproj { Some(p) => len(p)?, None => 0 } + match &file.draft { Some(p) => len(p)?, None => 0 };
             return Ok(Resolved { entry: e.clone(), model: file.gguf.clone(), model_hex: format!("file-{size}"), projector: file.mmproj.clone(),
                                  params: Map::new(), origin: Origin::File, size });
         }
