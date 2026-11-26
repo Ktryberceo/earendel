@@ -3675,6 +3675,34 @@ fn a_refused_rewrite_is_not_refused_for_ever() {
     assert!(job.st().history.iter().any(|r| r["phase"] == json!("rewrite_after_refusals") && r["path"] == json!("game.js")), "the history says why");
 }
 
+/// collaudo b3c3e7b4 i6 (Gemma 4 26B-A4B Q8, a 12 KB page): an apply_edit whose `old` did not occur
+/// in the file was sent again nine times, 40 s of generation each, each answered `repeated_call`:
+/// seven of the job's eleven minutes. Two edits that miss the file mean the model cannot quote it:
+/// the answer then names the two ways out, and the whole rewrite is taken at once.
+#[test]
+fn two_edits_that_miss_the_file_open_the_whole_rewrite() {
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("write_file", json!({"path": "game.js", "content": long.clone()}), 1)["ok"], json!(true));
+    let first = call("apply_edit", json!({"path": "game.js", "old": "const lin7 = 7;", "new": "const line7 = 70;"}), 2);
+    assert_eq!(first["ok"], json!(false), "{first}");
+    assert!(first.get("way_out").is_none(), "one miss: did_you_mean is enough: {first}");
+    let second = call("apply_edit", json!({"path": "game.js", "old": "const lin8 = 8;", "new": "const line8 = 80;"}), 3);
+    let way_out = second["way_out"].as_str().unwrap_or_default();
+    assert!(way_out.contains("write_file") && way_out.contains("one to three lines"), "{second}");
+    let rewrite = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 99;")}), 4);
+    assert_eq!(rewrite["ok"], json!(true), "the rewrite is taken at once: {rewrite}");
+}
+
 /// collaudo-f72833bb, 2026-11-26: the tests of an Express API started a real server and every run
 /// ended in «listen EPERM». The failed run now says which ports the sandbox gives.
 #[test]

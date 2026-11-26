@@ -366,6 +366,8 @@ pub struct ToolState {
     pub edit_refused: BTreeSet<String>,
     /// Whole rewrites refused per file in this job (rewrite_during_rework).
     pub edit_refusals: HashMap<String, usize>,
+    /// apply_edit calls whose `old` did not occur in the file, per file in this job.
+    pub edit_misses: HashMap<String, usize>,
     /// The project's files when this job started: on an iteration («non funziona, cambia X») they are
     /// changed with apply_edit, not rewritten (founder decision 2026-11-25: the person iterates in the chat).
     pub start_files: BTreeSet<String>,
@@ -1902,6 +1904,14 @@ impl Job {
                     if let (Some(earlier), true) = (earlier, shown) {
                         py::set(&mut refusal, "earlier", earlier);
                     }
+                    if name == "apply_edit" {
+                        let path = py::str_or_empty(get(arguments, "path"));
+                        if self.st().tl.edit_misses.get(&path).copied().unwrap_or(0) >= 2 {
+                            py::set(&mut refusal, "way_out", s(&format!(
+                                "This edit of {path} did not match its text and still does not. Quote a short old, one to three lines copied exactly from read_file, or write the whole corrected file with write_file: it is accepted now."
+                            )));
+                        }
+                    }
                     return Ok((refusal, None));
                 }
             }
@@ -2164,11 +2174,30 @@ impl Job {
                 if let Some(mut failure) = self.write(h, &plan)? {
                     let current = h.workspace.read_file(&path)?;
                     let closest = dt::closest_fragment(&py::str_of(&current), &py::str_of(&arg("old")), 1);
-                    if !closest.is_empty() && py::dumps_default(&failure)?.contains("missing") {
+                    let missed = py::dumps_default(&failure)?.contains("missing");
+                    if !closest.is_empty() && missed {
                         failure = py::merge(&failure, &dict(vec![
                             ("did_you_mean", s(&closest)),
                             ("detail", s("old does not occur in the file. These are the actual lines that look most like it: copy old exactly from them.")),
                         ]));
+                    }
+                    if missed {
+                        // Two misses on a file: the model cannot quote it. The whole rewrite is then the
+                        // way out and is taken at once (rewrite_during_rework reads edit_refusals).
+                        let shown = py::str_of(&path);
+                        let misses = self.tl(|t| {
+                            let n = t.edit_misses.entry(shown.clone()).or_insert(0);
+                            *n += 1;
+                            *n
+                        });
+                        if misses >= 2 {
+                            self.tl(|t| {
+                                t.edit_refusals.insert(shown.clone(), LONG_REWRITE_REFUSALS);
+                            });
+                            failure = py::merge(&failure, &dict(vec![("way_out", s(&format!(
+                                "{misses} edits of {shown} did not match its text. Do not send the same edit again. Either quote a short old, one to three lines copied exactly from did_you_mean or from read_file, or write the whole corrected file with write_file: it is accepted now."
+                            )))]));
+                        }
                     }
                     return Ok((Some(failure), None));
                 }
