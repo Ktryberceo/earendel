@@ -105,7 +105,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var engine = DeveloperEngineSetting()
 
     // The left column
-    let search = SidebarSearchField(placeholder: "Cerca (⌘F)")
+    let search = SidebarSearchField(placeholder: L("Cerca (⌘F)"))
     let exportSettings = NSButton()
     let importSettings = NSButton()
     let resetSettings = NSButton()
@@ -543,7 +543,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         return SettingsPageView(title: L("Generale"), summary: SettingsSection.general.summary, groups: [
             SettingsGroup(L("Lingua"), [languageRow]),
             SettingsGroup(L("Lavoro di Arc"), [SettingsRow("awake", control: awake)]),
-            SettingsGroup(L("Il tuo avatar"), footnote: "Compare accanto ai tuoi messaggi e in fondo alla barra laterale.", [
+            SettingsGroup(L("Il tuo avatar"), footnote: L("Compare accanto ai tuoi messaggi e in fondo alla barra laterale."), [
                 SettingsRow(title: L("Anteprima"), detail: L("Così compari in chat."), control: personPreview),
                 SettingsRow("personKind", control: personKind), SettingsRow("name", control: nameField),
                 SettingsRow("initials", control: initialsField), imageRow,

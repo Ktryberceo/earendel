@@ -1847,3 +1847,22 @@
 "%@ Light e Medium restano utilizzabili; riprova da Scarica Arc Heavy." = "%@ Light and Medium stay usable; try again from Download Arc Heavy.";
 "il file scaricato per %@ non corrisponde al checksum sha256 fissato (%@ di %@ byte, sha256:%@ invece di %@); l'ho scartato. Premi Riprova." = "the file downloaded for %@ does not match the pinned sha256 checksum (%@ of %@ bytes, sha256:%@ instead of %@); I discarded it. Click Try again.";
 "il manifest di %@ nel registro è sha256:%@, non quello fissato sha256:%@: non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest." = "the manifest of %@ in the registry is sha256:%@, not the pinned sha256:%@: I am not downloading it. It needs an Earendel version that pins the new manifest.";
+
+"Rapido · massimo 10 minuti" = "Quick · at most 10 minutes";
+"Esteso · massimo 60 minuti" = "Extended · at most 60 minutes";
+"Progetti locali aggiornati." = "Local projects updated.";
+"Copia SQLite pronta." = "SQLite copy ready.";
+"Stato dati aggiornato." = "Data state updated.";
+"Versione precedente ripristinata." = "Previous version restored.";
+"Anteprima caricata. API locale avviata (durata massima 5 minuti)." = "Preview loaded. Local API started (at most 5 minutes).";
+"Titolo (A–Z)" = "Title (A–Z)";
+"ULTIMI 7 GIORNI" = "LAST 7 DAYS";
+"Iniziali, immagine o simbolo accanto ai tuoi messaggi." = "Initials, image or symbol beside your messages.";
+"Stato, controlli e anteprima delle cartelle su cui lavora Arc." = "State, controls and preview of the folders Arc works on.";
+"Arc legge ogni risposta appena arriva." = "Arc reads each answer as soon as it arrives.";
+"Cerca (⌘F)" = "Search (⌘F)";
+"Compare accanto ai tuoi messaggi e in fondo alla barra laterale." = "Shown beside your messages and at the bottom of the sidebar.";
+"Arc e i suoi aiuti, in tempo reale." = "Arc and its subagents, live.";
+"%@ byte" = "%@ bytes";
+" · in pausa" = " · paused";
+" · terminata" = " · ended";

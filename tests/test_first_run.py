@@ -35,8 +35,8 @@ class FirstRun(unittest.TestCase):
 
 
 class Language(unittest.TestCase):
-    """test_i18n skips every `case` line (switch patterns); a `case .x: return "…"` is a text a
-    person reads. In the first start's files none is left outside L(…)."""
+    """A `case .x: return "…"` is a text a person reads (test_i18n checks it in every file since
+    2026-11-26); in the first start's files none is left outside L(…)."""
 
     FILES = ('SetupModel.swift', 'SetupView.swift', 'SetupControls.swift', 'Onboarding.swift', 'OnboardingView.swift',
              'OnboardingApps.swift', 'LayoutPresets.swift')

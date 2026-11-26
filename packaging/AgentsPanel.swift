@@ -344,7 +344,7 @@ final class AgentsView: NSView {
         empty.isHidden = !next.trees.isEmpty
         scroll.isHidden = next.trees.isEmpty
         subtitle.stringValue = next.trees.isEmpty ? "" : next.active
-            ? "Arc e i suoi aiuti, in tempo reale."
+            ? L("Arc e i suoi aiuti, in tempo reale.")
             : L("\(next.emptyText). Qui sotto: gli agenti di questa sessione e com’è andata.")
         subtitle.isHidden = subtitle.stringValue.isEmpty
         list.arrangedSubviews.forEach { $0.removeFromSuperview() }

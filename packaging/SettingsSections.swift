@@ -244,7 +244,7 @@ struct SettingsItem: Equatable {
 let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "language", title: "Lingua / Language", detail: L("La lingua di finestre, menu, chat e risposte di Arc. La chat si ricarica subito; finestre e menu cambiano quando Earendel riparte."), keywords: "italiano inglese english lingua language locale", section: .general, sub: 0),
     SettingsItem(id: "awake", title: L("Tieni sveglio il Mac"), detail: L("Il Mac non va in stop mentre Arc lavora."), keywords: "stop sonno sleep energia caffeina", section: .general, sub: 1),
-    SettingsItem(id: "personKind", title: L("Tipo di avatar"), detail: "Iniziali, immagine o simbolo accanto ai tuoi messaggi.", keywords: "avatar profilo foto", section: .general, sub: 2),
+    SettingsItem(id: "personKind", title: L("Tipo di avatar"), detail: L("Iniziali, immagine o simbolo accanto ai tuoi messaggi."), keywords: "avatar profilo foto", section: .general, sub: 2),
     SettingsItem(id: "name", title: L("Nome"), detail: L("Come ti chiama Arc; le iniziali vengono da qui."), keywords: "nome profilo utente", section: .general, sub: 2),
     SettingsItem(id: "initials", title: L("Iniziali"), detail: L("Al posto di quelle del nome."), keywords: "iniziali avatar", section: .general, sub: 2),
     SettingsItem(id: "image", title: L("Immagine"), detail: L("Una foto per il tuo avatar."), keywords: "foto immagine avatar", section: .general, sub: 2),
@@ -271,7 +271,7 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "layoutPreset", title: L("Disposizione della finestra"), detail: L("Semplice, Sviluppo o Concentrato: sessioni, chat e pannello con file e terminale. Anche nella presentazione."), keywords: "disposizione layout finestra colonne pannello terminale sessioni barra laterale semplice sviluppo concentrato", section: .appearance, sub: 7),
     SettingsItem(id: "localModels", title: L("Modelli di Arc"), detail: L("Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato."), keywords: L("light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica"), section: .models, sub: 0),
     SettingsItem(id: "cloud", title: L("Modelli cloud"), detail: L("Chiavi, budget giornaliero e registro di ciò che esce dal Mac."), keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .providers, sub: 0),
-    SettingsItem(id: "projects", title: L("Progetti locali"), detail: "Stato, controlli e anteprima delle cartelle su cui lavora Arc.", keywords: "progetti cartelle anteprima", section: .projects, sub: 0),
+    SettingsItem(id: "projects", title: L("Progetti locali"), detail: L("Stato, controlli e anteprima delle cartelle su cui lavora Arc."), keywords: "progetti cartelle anteprima", section: .projects, sub: 0),
     SettingsItem(id: "connectors", title: L("Connettori"), detail: L("I servizi da cui Arc legge."), keywords: "connettori servizi github google calendario posta", section: .connections, sub: 0),
     SettingsItem(id: "apps", title: L("App collegate"), detail: L("Le app e gli editor che possono usare Arc."), keywords: "mcp acp editor app collegate zed", section: .connections, sub: 1),
     SettingsItem(id: "memory", title: L("Memoria"), detail: L("Cosa Arc ricorda di te: leggi, correggi, togli."), keywords: "memoria ricorda profilo personale", section: .memory, sub: 0),
@@ -460,7 +460,7 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "dictationShortcut", title: L("Scorciatoia della dettatura"), detail: L("In Quick Entry: avvia e ferma la dettatura."), keywords: "dettatura scorciatoia microfono", section: .voice, sub: 0),
     SettingsItem(id: "voiceLanguage", title: L("Lingua della dettatura"), detail: L("Automatica riconosce da sola italiano e inglese."), keywords: "lingua dettatura whisper italiano inglese", section: .voice, sub: 0),
     SettingsItem(id: "voiceMax", title: L("Durata massima della registrazione"), detail: L("Poi la dettatura si ferma da sola."), keywords: "durata registrazione massima secondi", section: .voice, sub: 0),
-    SettingsItem(id: "readAloud", title: L("Leggi le risposte ad alta voce"), detail: "Arc legge ogni risposta appena arriva.", keywords: "leggi alta voce sintesi kokoro", section: .voice, sub: 1),
+    SettingsItem(id: "readAloud", title: L("Leggi le risposte ad alta voce"), detail: L("Arc legge ogni risposta appena arriva."), keywords: "leggi alta voce sintesi kokoro", section: .voice, sub: 1),
     SettingsItem(id: "voiceName", title: L("Voce"), detail: L("La voce di Kokoro che legge le risposte."), keywords: "voce kokoro sara nicola", section: .voice, sub: 1),
 ] + ArcHostSettings.limits.map { limit in
     SettingsItem(id: "limit." + limit.key, title: limit.title, detail: L("Da \(limit.range.lowerBound) a \(limit.range.upperBound). Di solito \(limit.standard)."),

@@ -323,7 +323,7 @@ final class RoutineCardView: NSView {
 
         let title = label(item.name, size: 15, weight: .semibold)
         title.setAccessibilityIdentifier("routine-name")
-        let paused = item.enabled ? "" : " · in pausa"
+        let paused = item.enabled ? "" : L(" · in pausa")
         let subtitle = label("\(item.scheduleText) · \(project)\(paused)", size: 12.5, color: RoutinePalette.quiet)
         let next: String
         if running {

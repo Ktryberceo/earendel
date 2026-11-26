@@ -88,7 +88,7 @@ enum SessionGrouping: String, CaseIterable {
 
 enum SessionOrder: String, CaseIterable {
     case recent, title
-    var title: String { self == .recent ? L("Ultima attività") : "Titolo (A–Z)" }
+    var title: String { self == .recent ? L("Ultima attività") : L("Titolo (A–Z)") }
 }
 
 /// The host's states (`dotStyle`), grouped the way a person looks for them.
@@ -202,7 +202,7 @@ func sessionSections(_ rows: [SessionRow], now: Date, calendar: Calendar = .curr
         let bands: [(String, Date)] = [
             (L("OGGI"), today),
             (L("IERI"), calendar.date(byAdding: .day, value: -1, to: today) ?? today),
-            ("ULTIMI 7 GIORNI", calendar.date(byAdding: .day, value: -7, to: today) ?? today),
+            (L("ULTIMI 7 GIORNI"), calendar.date(byAdding: .day, value: -7, to: today) ?? today),
             (L("PRECEDENTI"), .distantPast),
         ]
         for (title, start) in bands {
