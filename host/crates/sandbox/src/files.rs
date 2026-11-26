@@ -102,6 +102,16 @@ pub(crate) fn is_symlink(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// What stands for the content of a file that is not a source: its SHA-256, read without following
+/// a link; for a file too large to read each time, its size and modification time.
+fn other_digest(root: &crate::fsops::Root, path: &str, info: &std::fs::Metadata) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    if info.len() > crate::terminal::MAX_OTHER_HASH_BYTES {
+        return Some(format!("size-{}-mtime-{}", info.len(), info.mtime()));
+    }
+    root.bytes(path, false, info.len() as usize + 1).ok().map(|payload| digest(&payload))
+}
+
 /// The host directories `_sources` and `remove_stray_outputs` skip at the root.
 const ROOT_SKIPPED: &[&str] = &[".earendel", ".earendel-tmp", "build"];
 
@@ -150,6 +160,9 @@ impl Workspace {
         rows: &mut Vec<Row>,
         total: &mut u64,
     ) -> Result<()> {
+        if self.terminal.tolerant() {
+            return self.walk_tolerant(base, relative, rows, total, &mut None);
+        }
         let Some((mut dirs, mut names)) = listing(&base)? else {
             return Ok(());
         };
@@ -194,6 +207,105 @@ impl Workspace {
                 self.walk_sources(child, join(&relative, &name), rows, total)?;
             }
         }
+        Ok(())
+    }
+
+    /// The listing of a workspace whose commands may write in the project
+    /// ([`crate::terminal::Terminal::tolerant`]): the same sources, but what a command left that is
+    /// no source is skipped, never an error. Folders tools generate, hidden folders and links are
+    /// not walked; a file with a restricted name or a link is left out; a file that is not text,
+    /// is too large, or comes after the source limits goes to `others` when the caller asks.
+    fn walk_tolerant(
+        &self,
+        base: PathBuf,
+        relative: String,
+        rows: &mut Vec<Row>,
+        total: &mut u64,
+        others: &mut Option<&mut Vec<Row>>,
+    ) -> Result<()> {
+        let Ok(Some((mut dirs, mut names))) = listing(&base) else {
+            return Ok(());
+        };
+        dirs.retain(|d| {
+            !(relative.is_empty() && ROOT_SKIPPED.contains(&d.as_str()))
+                && !crate::terminal::skipped_folder(d)
+                && !is_symlink(&base.join(d))
+                && parts(&join(&relative, d), false).is_ok()
+        });
+        dirs.sort();
+        names.sort();
+        let (max_files, max_source_bytes, _) = self.limits();
+        for name in names {
+            let path = join(&relative, &name);
+            if parts(&path, false).is_err() {
+                continue;
+            }
+            let full = base.join(&name);
+            let Ok(info) = full.symlink_metadata() else { continue };
+            if !info.is_file() {
+                continue;
+            }
+            let source = (info.len() <= MAX_FILE_BYTES as u64)
+                .then(|| self.root.read(&path, false).ok())
+                .flatten()
+                .filter(|payload| std::str::from_utf8(payload).is_ok())
+                .filter(|payload| *total + payload.len() as u64 <= max_source_bytes && rows.len() < max_files);
+            match source {
+                Some(payload) => {
+                    *total += payload.len() as u64;
+                    rows.push(Row { path, bytes: payload.len() as u64, sha256: digest(&payload), kind: Kind::Source, executable: false, mode: None });
+                }
+                None => {
+                    if let Some(others) = others.as_deref_mut() {
+                        if others.len() < crate::terminal::MAX_OTHER_FILES {
+                            if let Some(sha256) = other_digest(&self.root, &path, &info) {
+                                others.push(Row { path, bytes: info.len(), sha256, kind: Kind::Other, executable: false, mode: None });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for name in dirs {
+            self.walk_tolerant(base.join(&name), join(&relative, &name), rows, total, others)?;
+        }
+        Ok(())
+    }
+
+    /// The project files a tolerant listing does not hold as sources (a picture a program drew, a
+    /// database, a file past the limits), sorted by path, each with the hash of its content; empty
+    /// for a strict workspace. The journal follows them beside the sources, so what a command
+    /// created or changed shows in the delivery and can be undone.
+    pub fn other_files(&self) -> Result<Vec<Row>> {
+        if !self.terminal.tolerant() {
+            return Ok(Vec::new());
+        }
+        let (mut rows, mut total, mut others) = (Vec::new(), 0u64, Vec::new());
+        self.walk_tolerant(self.root.path().to_path_buf(), String::new(), &mut rows, &mut total, &mut Some(&mut others))?;
+        others.sort_by(|a: &Row, b: &Row| a.path.cmp(&b.path));
+        Ok(others)
+    }
+
+    /// Put a project file back as it was, or remove it (`None`): the undo of what a command wrote,
+    /// for files the guarded writer does not hold (not text, or past its limits). No link is
+    /// followed and no restricted name is touched.
+    pub fn restore_bytes(&mut self, relative_path: &str, payload: Option<&[u8]>) -> Result<()> {
+        if self.busy() {
+            return Err(WorkspaceError::WorkspaceBusy.into());
+        }
+        parts(relative_path, false)?;
+        match payload {
+            Some(payload) => self.root.atomic(relative_path, payload, false, 0o600)?,
+            None => self.root.parent(relative_path, false, false, |parent, name| {
+                let info = rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)?;
+                if FileType::from_raw_mode(info.st_mode as _) != FileType::RegularFile {
+                    return Err(Failure::Workspace(WorkspaceError::UnsafePath));
+                }
+                rustix::fs::unlinkat(parent, name, AtFlags::empty())?;
+                Ok(())
+            })?,
+        }
+        self.invalidate_artifacts();
         Ok(())
     }
 
@@ -257,6 +369,10 @@ impl Workspace {
     /// `shutil.rmtree(path)` by path). Same walk order, same result on an unchanged tree.
     pub fn remove_stray_outputs(&mut self) -> Result<Vec<String>> {
         let mut removed = Vec::new();
+        // A tolerant listing skips a nested build/ instead of failing on it: nothing to remove.
+        if self.terminal.tolerant() {
+            return Ok(removed);
+        }
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let Ok(root) = rustix::fs::open(self.root.path(), flags, Mode::empty()) else {
             return Ok(removed);

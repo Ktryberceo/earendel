@@ -43,6 +43,7 @@ pub mod runs;
 pub mod sessions;
 pub mod staging;
 pub mod sweep;
+pub mod terminal;
 pub mod web;
 pub mod toolchains;
 pub mod workspace;

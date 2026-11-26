@@ -303,6 +303,12 @@ pub struct Request<'a> {
     /// The run markers of another run beside this one, read at sweep time: its processes are
     /// not this run's leftovers.
     pub spare: Option<Box<dyn Fn() -> Vec<String> + Send + 'a>>,
+    /// Variables set after the run's environment is built (the protected terminal's PATH).
+    pub env_set: Vec<(String, String)>,
+    /// Written as `$CARGO_HOME/config.toml` in the run's private home before it starts.
+    pub cargo_config: Option<String>,
+    /// The open terminal: no sandbox, the host's own environment with `env_set` on top.
+    pub open: bool,
 }
 
 impl<'a> Request<'a> {
@@ -331,6 +337,9 @@ impl<'a> Request<'a> {
             path: None,
             live: None,
             spare: None,
+            env_set: Vec::new(),
+            cargo_config: None,
+            open: false,
         }
     }
 }
@@ -549,15 +558,40 @@ impl Sandbox {
                 set(&mut environment, key, value.clone());
             }
         }
+        if let Some(config) = &request.cargo_config {
+            let home = environment.iter().find(|(k, _)| k == "CARGO_HOME").map(|(_, v)| v.clone());
+            if let Some(home) = home {
+                let written = mkdir_private(Path::new(&home)).and_then(|()| std::fs::write(Path::new(&home).join("config.toml"), config));
+                if let Err(error) = written {
+                    return Ok(unavailable(result, format!("cargo config: {error}")));
+                }
+            }
+        }
+        if request.open {
+            // The person's own environment; only the test ports and what the caller sets are added.
+            let ports = environment.iter().find(|(k, _)| k == TEST_PORTS_ENV).cloned();
+            environment = std::env::vars_os()
+                .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
+                .filter(|(k, _)| !open_env_withheld(k))
+                .collect();
+            environment.extend(ports);
+        }
+        for (key, value) in &request.env_set {
+            set(&mut environment, key, value.clone());
+        }
         if let Some(test_ports) = request.test_ports.as_deref_mut() {
             test_ports.hand_over();
         }
-        let sandbox_exec = self.host.tools.sandbox_exec.clone().unwrap_or_default();
-        let mut argv = vec![
-            sandbox_exec.clone(),
-            "-f".into(),
-            policy_path.to_string_lossy().into_owned(),
-        ];
+        let sandbox_exec = if request.open { request.argv.first().cloned().unwrap_or_default() } else { self.host.tools.sandbox_exec.clone().unwrap_or_default() };
+        let mut argv = if request.open {
+            Vec::new()
+        } else {
+            vec![
+                sandbox_exec.clone(),
+                "-f".into(),
+                policy_path.to_string_lossy().into_owned(),
+            ]
+        };
         argv.extend(request.argv.iter().cloned());
         let cwd = request
             .cwd
@@ -710,6 +744,13 @@ fn unavailable(result: Outcome, cause: String) -> Outcome {
         reason: Some("process_unavailable"),
         ..result
     }
+}
+
+/// Variables of the host process an open command does not get: the host's own settings and
+/// anything named like a credential (the app's keys are not the person's shell's).
+pub fn open_env_withheld(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("EARENDEL_") || ["_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD"].iter().any(|end| upper.ends_with(end))
 }
 
 fn set(environment: &mut Vec<(String, String)>, key: &str, value: String) {

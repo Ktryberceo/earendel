@@ -110,6 +110,8 @@ pub struct Report {
     /// What a program that starts outside the project (Rust tests, a window app) left in its
     /// working directory; set only when something was left.
     pub working_directory_writes: Option<Vec<String>>,
+    /// Where a command ran when not in the strict sandbox: "protected" or "open".
+    pub backend: Option<&'static str>,
 }
 
 impl Report {
@@ -164,6 +166,9 @@ impl Report {
         }
         if let Some(names) = &self.working_directory_writes {
             map.insert("working_directory_writes".into(), json!(names));
+        }
+        if let Some(backend) = self.backend {
+            map.insert("backend".into(), json!(backend));
         }
         Value::Object(map)
     }
@@ -1225,6 +1230,20 @@ except (SyntaxError, ValueError) as e:
         file_limit: Option<i128>,
         stdin: &Input,
     ) -> Result<Report> {
+        // In the protected and open terminals a program with arguments is a command line like any
+        // other: the same PATH, the same Python, no refused argument paths.
+        if let (true, Argv::Strings(words)) = (self.terminal.tolerant(), argv) {
+            if !words.is_empty() && words.iter().all(|w| !w.contains('\0')) {
+                let mut line = words.iter().map(|w| crate::terminal::shell_quote(w)).collect::<Vec<_>>().join(" ");
+                if !cwd.is_empty() {
+                    if parts(cwd, true).is_err() {
+                        return Ok(Report::base(true).with_reason("invalid_command_directory"));
+                    }
+                    line = format!("cd {} && {line}", crate::terminal::shell_quote(cwd));
+                }
+                return self.run_shell(Some(&line), cancel, timeout, stdin);
+            }
+        }
         self.run_command_as(
             argv,
             cancel,
@@ -1289,7 +1308,8 @@ except (SyntaxError, ValueError) as e:
             }
             Err(error) => return Err(error),
         };
-        if !self.sandbox_ready() {
+        let open = shell && self.terminal == crate::terminal::Terminal::Open;
+        if !open && !self.sandbox_ready() {
             return Ok(Report {
                 prerequisites: Some(self.prerequisites()),
                 ..base.with_reason("sandbox_unavailable")
@@ -1366,7 +1386,9 @@ except (SyntaxError, ValueError) as e:
         let base = Report::base(true);
         self.root.mkdir(&format!(".earendel-tmp/{private_name}"))?;
         let before = self.source_hashes()?;
-        if !self.probe(private, false, false, false, true)? {
+        let terminal = if shell_bin.is_some() { self.terminal } else { crate::terminal::Terminal::Strict };
+        let open = terminal == crate::terminal::Terminal::Open;
+        if !open && !self.probe(private, false, false, false, true)? {
             return Ok(base.with_reason("sandbox_probe_failed"));
         }
         let step = private.join("command");
@@ -1375,7 +1397,74 @@ except (SyntaxError, ValueError) as e:
         self.last_test_ports = lease.ports.clone();
         let test_ports: Vec<i64> = lease.ports.iter().map(|&p| i64::from(p)).collect();
         *ports = Some(lease);
+        let mut env_set: Vec<(String, String)> = Vec::new();
+        let mut cargo_config = None;
         let (sweep, policy) = match shell_bin {
+            Some(shell_bin) if terminal.tolerant() => {
+                // The host's own programs first, as links in host-owned .earendel/ (a run cannot add
+                // one), with pip and pytest bound to the same Python; then the Mac's own folders.
+                let mut programs = self.terminal_programs();
+                programs.extend(extra.iter().map(|(name, path)| (name.clone(), path.clone())));
+                {
+                    use std::os::unix::fs::DirBuilderExt;
+                    std::fs::DirBuilder::new().mode(0o700).create(shell_bin)?;
+                }
+                for (name, path) in &programs {
+                    std::os::unix::fs::symlink(path, shell_bin.join(name))?;
+                }
+                for (name, body) in crate::terminal::python_shims() {
+                    use std::os::unix::fs::PermissionsExt as _;
+                    let shim = shell_bin.join(name);
+                    std::fs::write(&shim, body)?;
+                    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700))?;
+                }
+                let real: BTreeSet<String> = programs.values().map(|path| py_realpath(path)).collect();
+                // A toolchain's other programs (rustdoc, rustfmt, clippy) stand beside cargo.
+                let beside: Vec<String> = ["cargo", "rustc"]
+                    .iter()
+                    .filter_map(|name| programs.get(*name))
+                    .filter_map(|path| Path::new(&py_realpath(path)).parent().map(|dir| dir.to_string_lossy().into_owned()))
+                    .collect::<BTreeSet<_>>()
+                    .into_iter()
+                    .collect();
+                // The compiler and git by their real folders: the /usr/bin shims ask xcodebuild where
+                // they are, which the sandbox cannot answer (`cc` and `git` stopped with exit 72).
+                let mut beside = beside;
+                if let Some(clang) = self.tool_path("clang") {
+                    beside.extend(Path::new(&clang).parent().map(|dir| dir.to_string_lossy().into_owned()));
+                    if let Some((developer, _)) = clang.split_once("/Toolchains/") {
+                        beside.push(format!("{developer}/usr/bin"));
+                    }
+                }
+                let shims = shell_bin.to_string_lossy().into_owned();
+                if open {
+                    let rest = beside.iter().cloned().chain([crate::terminal::person_path()]).collect::<Vec<_>>().join(":");
+                    env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, None, &rest)));
+                    (Sweep::No, String::new())
+                } else {
+                    let rest = beside.iter().cloned().chain([crate::terminal::SYSTEM_PATH.to_owned()]).collect::<Vec<_>>().join(":");
+                    env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, Some(&shims), &rest)));
+                    let vendor = crate::toolchains::offline_packages()
+                        .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
+                        .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());
+                    cargo_config = Some(crate::terminal::cargo_config(
+                        vendor.as_deref(),
+                        self.tool_path("rustc").as_deref(),
+                        self.tool_path("clang").filter(|_| self.sdk.as_deref().is_some_and(|s| !s.is_empty())).as_deref(),
+                    ));
+                    let host = self.sandbox().host;
+                    let listed: Vec<&String> = real.iter().collect();
+                    let roots = crate::recipe::exec_roots(programs.values());
+                    let policy = crate::terminal::protected_policy(
+                        &host,
+                        &crate::policy::PyPath::new(&step.to_string_lossy()).as_string(),
+                        &listed,
+                        &roots,
+                        &test_ports,
+                    )?;
+                    (Sweep::Programs(real), policy)
+                }
+            }
             Some(shell_bin) => {
                 let mut programs = self.shell_programs();
                 programs.extend(
@@ -1464,9 +1553,14 @@ except (SyntaxError, ValueError) as e:
         request.leased_listen = true;
         request.path = shell_bin.map(|p| p.to_string_lossy().into_owned());
         request.live = self.live.clone();
+        request.env_set = env_set;
+        request.cargo_config = cargo_config;
+        request.open = open;
+        request.leased_listen = !open;
         let outcome = self.execute(request)?;
         let mut result = Report {
             artifacts: Some(Vec::new()),
+            backend: terminal.tolerant().then(|| terminal.backend()),
             ..Report::from_outcome(&outcome)
         };
         // Stopped because the background run ended (stop_beside), not by its caller: a failed
@@ -1475,6 +1569,14 @@ except (SyntaxError, ValueError) as e:
             result = Report { ok: false, cancelled: false, ..result.with_reason("background_ended") };
         }
         self.repair_modes();
+        if terminal.tolerant() {
+            // A command may change the project here: the journal compares the files before and
+            // after it. What was built from the old sources is no longer current.
+            if self.source_hashes()? != before {
+                self.invalidate_artifacts();
+            }
+            return Ok(Report { artifacts: Some(self.artifacts()?), ..result });
+        }
         if self.source_hashes()? != before {
             self.invalidate_artifacts();
             return Ok(Report {
@@ -1513,6 +1615,9 @@ except (SyntaxError, ValueError) as e:
                 let _ = crate::offline::ensure_npm_cache(&packages, &self.root_text);
             }
         }
+        if self.terminal.tolerant() {
+            self.ensure_python(script, cancel);
+        }
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
         argv.push(script.to_owned());
         let result = self.run_command_as(
@@ -1535,7 +1640,8 @@ except (SyntaxError, ValueError) as e:
         )
         .finditer(&result.stderr)
         .is_empty();
-        if refused && matches!(result.exit_code, Some(126) | Some(127)) {
+        // In the protected and open terminals a missing program is what the shell says, as on any Mac.
+        if refused && matches!(result.exit_code, Some(126) | Some(127)) && !self.terminal.tolerant() {
             let names: Vec<Value> = self
                 .shell_programs()
                 .into_keys()
@@ -1547,6 +1653,48 @@ except (SyntaxError, ValueError) as e:
             });
         }
         Ok(result)
+    }
+
+    /// The project's one Python (`build/venv`), made before the first command that uses Python in a
+    /// protected or open terminal, so `python3`, `pip` and `pytest` are the same interpreter from
+    /// the start (pytest comes from the offline mirror when it is there). The venv is made with the
+    /// host's interpreter by its real path, so it never records a run's private PATH folder. A
+    /// failure is left for the command itself to show.
+    pub(crate) fn ensure_python(&mut self, script: &str, cancel: Option<&Event>) {
+        let python = self.tools.python.clone();
+        let venv = self.path_of(&format!("{}/bin/python", crate::offline::VENV));
+        if python.is_empty() || Path::new(&venv).exists() || crate::files::is_symlink(Path::new(&self.path_of(crate::offline::VENV))) {
+            return;
+        }
+        let uses = crate::terminal::mentions_python(script) || self.sources().is_ok_and(|rows| rows.iter().any(|row| row.path.ends_with(".py")));
+        if !uses {
+            return;
+        }
+        let quote = crate::terminal::shell_quote;
+        let mut line = format!("{} -m venv {}", quote(&py_realpath(&python)), crate::offline::VENV);
+        if let Some(wheels) = crate::toolchains::offline_packages().and_then(|p| crate::offline::wheelhouse(&p, &python)) {
+            let listed = crate::toolchains::offline_packages().is_some_and(|p| crate::offline::find(&p, &python, "pytest", "pip").is_ok());
+            if listed {
+                line.push_str(&format!(
+                    " && {}/bin/python -m pip install --quiet --no-index --find-links {} pytest",
+                    crate::offline::VENV,
+                    quote(&wheels.to_string_lossy())
+                ));
+            }
+        }
+        let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
+        argv.push(line);
+        let _ = self.run_command_as(&Argv::Strings(argv), cancel, 180.0, "", Some(MAX_ARCHIVE_BYTES as i128), &Input::None, true, &BTreeMap::new());
+    }
+
+    /// One command line in the open terminal whatever this workspace's level (the person said yes
+    /// to this one command in «Ask»); the level is put back afterwards.
+    pub fn run_shell_open(&mut self, script: Option<&str>, cancel: Option<&Event>, timeout: f64, stdin: &Input) -> Result<Report> {
+        let level = self.terminal;
+        self.terminal = crate::terminal::Terminal::Open;
+        let result = self.run_shell(script, cancel, timeout, stdin);
+        self.terminal = level;
+        result
     }
 
     /// `install_package(name, ecosystem)` with the offline mirror: a listed Python package goes into

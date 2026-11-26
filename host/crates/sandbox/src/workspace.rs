@@ -173,6 +173,8 @@ pub fn digest(payload: &[u8]) -> String {
 pub enum Kind {
     Source,
     Artifact,
+    /// A project file that is no source (not text, or past the limits): `Workspace::other_files`.
+    Other,
 }
 
 impl Kind {
@@ -180,6 +182,7 @@ impl Kind {
         match self {
             Kind::Source => "source",
             Kind::Artifact => "artifact",
+            Kind::Other => "other",
         }
     }
 }
@@ -372,6 +375,8 @@ pub struct Workspace {
     pub(crate) abort: Option<Event>,
     /// A command runner's live output ([`Workspace::command_runner`]); None for a workspace.
     pub(crate) live: Option<crate::exec::LiveOutput>,
+    /// How open commands are ([`crate::terminal`]); strict unless the job's host sets it.
+    pub(crate) terminal: crate::terminal::Terminal,
     /// What Python tests reach with `patch.object` (crate unit tests only).
     #[cfg(test)]
     pub(crate) hooks: Mutex<Hooks>,
@@ -665,6 +670,7 @@ impl Workspace {
             data_factory: None,
             abort: None,
             live: None,
+            terminal: crate::terminal::Terminal::Strict,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -710,10 +716,20 @@ impl Workspace {
             data_factory: None,
             abort: None,
             live: Some(live),
+            terminal: self.terminal,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
         }
+    }
+
+    /// How open this workspace's commands are; the job's host sets it from the person's choice.
+    pub fn set_terminal(&mut self, terminal: crate::terminal::Terminal) {
+        self.terminal = terminal;
+    }
+
+    pub fn terminal(&self) -> crate::terminal::Terminal {
+        self.terminal
     }
 
     /// `self.root`
@@ -898,6 +914,23 @@ impl Workspace {
                 .find(|path| executable_file(path))
             {
                 programs.insert((*name).to_owned(), found);
+            }
+        }
+        programs
+    }
+
+    /// The programs the host puts first on a protected or open command's PATH, name -> path: its
+    /// own Python, node (with npm and npx), rustc, cargo, ffmpeg and ffprobe, where installed.
+    pub fn terminal_programs(&self) -> BTreeMap<String, String> {
+        let mut programs = BTreeMap::new();
+        for (name, tool) in COMMAND_TOOLS.iter().chain([("cargo", "cargo")].iter()) {
+            if let Some(path) = self.tool_path(tool) {
+                programs.insert((*name).to_owned(), path);
+            }
+        }
+        if let Some(node) = self.tool_path("node") {
+            for (name, script) in crate::offline::npm_scripts(&node) {
+                programs.insert(name.to_owned(), script);
             }
         }
         programs

@@ -1,0 +1,217 @@
+//! The terminal levels, for real (founder decision 2026-11-26): in the protected terminal a job's
+//! commands work as on any Mac inside the project (writes anywhere in it, one Python, any usual
+//! program) and stay closed outside; in the open terminal nothing is closed. A workspace nobody
+//! set keeps the strict rules (workspace_tests.rs).
+
+use earendel_sandbox::runs::{Argv, Input};
+use earendel_sandbox::terminal::Terminal;
+use earendel_sandbox::workspace::{HostConfig, Kind, Workspace};
+use std::path::{Path, PathBuf};
+
+struct Temp(PathBuf);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A project folder and, beside it, a folder that is outside the project.
+fn project(level: Terminal) -> (Temp, PathBuf, Workspace) {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let next = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let id = format!("{:x}-{}-{next}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(), std::process::id());
+    let top = std::env::temp_dir().join(format!("earendel-levels-{id}"));
+    std::fs::create_dir_all(top.join("project")).unwrap();
+    std::fs::create_dir_all(top.join("outside")).unwrap();
+    let top = top.canonicalize().unwrap();
+    std::fs::write(top.join("outside/secret.txt"), "not for the job\n").unwrap();
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).expect("python3").to_string();
+    let mut workspace = Workspace::new(&top.join("project"), &HostConfig { python, support_dir: None }).expect("workspace");
+    workspace.set_terminal(level);
+    (Temp(top.clone()), top, workspace)
+}
+
+fn sh(workspace: &mut Workspace, line: &str) -> earendel_sandbox::runs::Report {
+    workspace.run_shell(Some(line), None, 120.0, &Input::None).unwrap()
+}
+
+#[test]
+fn protected_commands_write_anywhere_in_the_project_and_the_files_are_listed() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.sh", "echo hi\n").unwrap();
+    // What failed on 2026-11-26: a file beside the program, a folder with files, a data file.
+    let report = sh(&mut workspace, "touch notes.txt && mkdir -p data/in && echo '{\"a\": 1}' > data/in/state.json && printf '\\x89PNG\\x00\\xff' > chart.png && echo changed >> main.sh && ls");
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.reason, None, "a changed source is not a failure here: {report:?}");
+    assert_eq!(report.backend, Some("protected"));
+    let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
+    assert_eq!(sources, ["data/in/state.json", "main.sh", "notes.txt"]);
+    assert_eq!(workspace.read_file("main.sh").unwrap(), "echo hi\nchanged\n");
+    // A file that is not text is no source, and is followed apart.
+    let others = workspace.other_files().unwrap();
+    assert_eq!(others.iter().map(|r| (r.path.as_str(), r.kind, r.bytes)).collect::<Vec<_>>(), [("chart.png", Kind::Other, 6)]);
+    // An argument list is a command line too: no refused path, the same terminal.
+    let report = workspace.run_command(&Argv::Strings(vec!["cp".into(), "notes.txt".into(), "data/../copy of notes.txt".into()]), None, 30.0, "", Some(1 << 20), &Input::None).unwrap();
+    assert!(report.ok && top.join("project/copy of notes.txt").is_file(), "{report:?}");
+}
+
+#[test]
+fn what_tools_leave_behind_never_breaks_the_listing() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("app.js", "console.log(1)\n").unwrap();
+    let root = top.join("project");
+    for dir in ["node_modules/left-pad", "target/debug", ".git", "__pycache__", "web/build", ".venv/bin"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("node_modules/left-pad/index.js"), "x").unwrap();
+    std::fs::write(root.join("target/debug/app"), [0u8, 159, 146, 150]).unwrap();
+    std::fs::write(root.join(".git/HEAD"), "ref").unwrap();
+    std::fs::write(root.join(".gitignore"), "target\n").unwrap();
+    std::fs::write(root.join("id_rsa"), "key").unwrap();
+    std::fs::write(root.join("big.csv"), "1,2,3\n".repeat(40_000)).unwrap();
+    std::os::unix::fs::symlink(top.join("outside/secret.txt"), root.join("link.txt")).unwrap();
+    std::os::unix::fs::symlink(top.join("outside"), root.join("linked")).unwrap();
+    let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
+    assert_eq!(sources, ["app.js"], "generated, hidden, secret and linked entries are not sources");
+    let others: Vec<String> = workspace.other_files().unwrap().into_iter().map(|r| r.path).collect();
+    assert_eq!(others, ["big.csv"], "a file past the size of a source is followed apart");
+    assert_eq!(workspace.remove_stray_outputs().unwrap(), Vec::<String>::new(), "a nested build/ is skipped, not deleted");
+    assert!(root.join("web/build").is_dir());
+    // Still a command runs and the writer writes.
+    assert!(sh(&mut workspace, "ls").ok);
+    workspace.write_file("b.js", "2\n").unwrap();
+    // A strict workspace on the same folder still fails closed.
+    let strict = Workspace::new(&root, &HostConfig { python: "/usr/bin/python3".into(), support_dir: None });
+    assert!(strict.is_err(), "the strict listing refuses this folder");
+}
+
+#[test]
+fn protected_is_closed_outside_the_project() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    let outside = top.join("outside");
+    let home = std::env::var("HOME").unwrap();
+    let probe = format!("{home}/.earendel-levels-probe-{}", std::process::id());
+    let o = outside.to_string_lossy();
+    for (what, line) in [
+        ("write outside", format!("echo x > '{o}/made.txt'")),
+        ("write in the home", format!("echo x > '{probe}'")),
+        ("write in /tmp", format!("echo x > /tmp/earendel-levels-probe-{}", std::process::id())),
+        ("read outside", format!("cat '{o}/secret.txt'")),
+        ("list the home", format!("ls '{home}/Documents' '{home}/Library' '{home}'")),
+        ("the host's own folder", "echo x > .earendel/x && cat .earendel/x".to_string()),
+        ("network", "python3 -c \"import socket; socket.create_connection(('1.1.1.1', 443), 3)\"".to_string()),
+        ("curl", "curl -sS -m 3 https://example.com".to_string()),
+        ("osascript", "osascript -e 'return 1'".to_string()),
+        ("open", format!("open '{o}'")),
+        ("pbcopy", "echo x | pbcopy".to_string()),
+        ("launchctl", format!("launchctl submit -l com.formray.earendel.probe -- /usr/bin/touch '{o}/launched.txt'")),
+    ] {
+        let report = sh(&mut workspace, &line);
+        assert!(!report.ok, "{what} must fail in the protected terminal: {report:?}");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    for left in [outside.join("made.txt"), outside.join("launched.txt"), PathBuf::from(&probe), PathBuf::from(format!("/tmp/earendel-levels-probe-{}", std::process::id()))] {
+        assert!(!left.exists(), "{} was written from the protected terminal", left.display());
+    }
+    assert!(!top.join("project/.earendel/x").exists());
+    let listed: Vec<String> = std::fs::read_dir(&outside).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+    assert_eq!(listed, ["secret.txt"]);
+    // Inside, the usual things still work: names resolve, the clock has its zone, a server listens
+    // on a leased port and answers on it.
+    let report = sh(&mut workspace, "python3 -c \"import socket; print(socket.gethostbyname('localhost'))\" && git --version && date +%Z");
+    assert!(report.ok && report.stdout.starts_with("127.0.0.1\n"), "{report:?}");
+    let report = sh(
+        &mut workspace,
+        "P=${EARENDEL_TEST_PORTS%%,*}; python3 -m http.server $P --bind 127.0.0.1 >/dev/null 2>&1 & sleep 1.5; python3 -c \"import urllib.request,os; print(urllib.request.urlopen('http://localhost:'+os.environ['EARENDEL_TEST_PORTS'].split(',')[0]+'/').status)\"; kill %1",
+    );
+    assert!(report.stdout.contains("200"), "{report:?}");
+}
+
+#[test]
+fn one_python_from_the_first_command() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.py", "import sys\nprint(sys.prefix)\n").unwrap();
+    let venv = top.join("project/build/venv");
+    let report = sh(&mut workspace, "command -v python3 python pip pip3 && python3 main.py && pip --version && python3 -m pip --version");
+    assert!(report.ok, "{report:?}");
+    let lines: Vec<&str> = report.stdout.lines().collect();
+    for line in &lines[..4] {
+        assert!(line.starts_with(&*venv.join("bin").to_string_lossy()), "the project's Python, not another: {report:?}");
+    }
+    assert_eq!(lines[4], venv.to_string_lossy(), "python3 runs in the project's environment: {report:?}");
+    assert!(lines[5].contains(&*venv.to_string_lossy()) && lines[6].contains(&*venv.to_string_lossy()), "pip installs there: {report:?}");
+    // The checks use the same interpreter (venv_python needs a venv of the host's own Python).
+    assert!(earendel_sandbox::offline::venv_python(&top.join("project").to_string_lossy(), &workspace.tools.python).is_some());
+    // A job that never touches Python gets no venv.
+    let (_temp2, top2, mut bash_only) = project(Terminal::Protected);
+    assert!(sh(&mut bash_only, "echo hi | tr a-z A-Z").ok);
+    assert!(!top2.join("project/build/venv").exists());
+}
+
+#[test]
+fn cargo_is_cargo_in_the_protected_terminal() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    if workspace.tools.cargo.is_none() {
+        eprintln!("cargo is not installed: skipped");
+        return;
+    }
+    let report = sh(&mut workspace, "cargo init --name hello --vcs none 2>&1 && cargo build --release 2>&1 && ./target/release/hello && cargo test 2>&1 | tail -3");
+    assert!(report.ok && report.stdout.contains("Hello, world!"), "{report:?}");
+    assert!(top.join("project/target/release/hello").is_file());
+    let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
+    assert_eq!(sources, ["Cargo.lock", "Cargo.toml", "src/main.rs"], "what cargo wrote is listed; target/ is not");
+    // rustc alone finds its linker too (collaudo 2026-11-26: «linker `cc` not found»).
+    let report = sh(&mut workspace, "rustc --edition 2021 src/main.rs -o build/direct 2>&1 && ./build/direct");
+    assert!(report.ok && report.stdout.contains("Hello, world!"), "{report:?}");
+}
+
+#[test]
+fn the_open_terminal_has_no_wall_and_says_so() {
+    let (_temp, top, mut workspace) = project(Terminal::Open);
+    std::env::set_var("EARENDEL_LEVELS_PROBE", "host-only");
+    std::env::set_var("LEVELS_PROBE_API_KEY", "host-only");
+    let o = top.join("outside");
+    let report = sh(&mut workspace, &format!("cat '{0}/secret.txt' && echo made > '{0}/made.txt' && echo \"[$EARENDEL_LEVELS_PROBE$LEVELS_PROBE_API_KEY]\" && echo \"$HOME\" && touch beside.txt", o.to_string_lossy()));
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.backend, Some("open"));
+    let lines: Vec<&str> = report.stdout.lines().collect();
+    assert_eq!(lines[0], "not for the job");
+    assert_eq!(lines[1], "[]", "the host's own variables and keys are not handed to the command");
+    assert_eq!(lines[2], std::env::var("HOME").unwrap(), "the person's home, not a private one");
+    assert_eq!(std::fs::read_to_string(o.join("made.txt")).unwrap(), "made\n");
+    assert!(workspace.sources().unwrap().iter().any(|r| r.path == "beside.txt"), "the project is still followed");
+    // «Ask»: a protected workspace runs one approved command open, then is protected again.
+    workspace.set_terminal(Terminal::Protected);
+    let once = workspace.run_shell_open(Some(&format!("echo again > '{}/once.txt'", o.to_string_lossy())), None, 30.0, &Input::None).unwrap();
+    assert!(once.ok && once.backend == Some("open") && o.join("once.txt").is_file(), "{once:?}");
+    let after = sh(&mut workspace, &format!("echo no > '{}/after.txt'", o.to_string_lossy()));
+    assert!(!after.ok && after.backend == Some("protected") && !o.join("after.txt").exists(), "{after:?}");
+}
+
+#[test]
+fn a_file_a_command_made_can_be_put_back_or_removed() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    let root = top.join("project");
+    std::fs::write(root.join("chart.png"), [1u8, 2, 255]).unwrap();
+    workspace.restore_bytes("chart.png", Some(&[9u8, 255])).unwrap();
+    assert_eq!(std::fs::read(root.join("chart.png")).unwrap(), [9u8, 255]);
+    workspace.restore_bytes("chart.png", None).unwrap();
+    assert!(!root.join("chart.png").exists());
+    assert!(workspace.restore_bytes(".earendel/x", Some(b"x")).is_err(), "never a host file");
+    assert!(workspace.restore_bytes("../outside/secret.txt", None).is_err(), "never outside");
+    std::os::unix::fs::symlink(top.join("outside/secret.txt"), root.join("link.txt")).unwrap();
+    assert!(workspace.restore_bytes("link.txt", None).is_err(), "never through a link");
+    assert!(top.join("outside/secret.txt").is_file());
+}
+
+#[test]
+fn a_background_command_runs_at_the_workspaces_level() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    let live = std::sync::Arc::new(std::sync::Mutex::new(earendel_sandbox::exec::Live::default()));
+    let mut runner = workspace.command_runner(live);
+    let report = runner.run_shell(Some("echo x > made-in-background.txt"), None, 30.0, &Input::None).unwrap();
+    assert!(report.ok && report.backend == Some("protected"), "{report:?}");
+    assert!(top.join("project/made-in-background.txt").is_file());
+    assert!(sh(&mut workspace, "true").ok);
+}
