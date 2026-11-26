@@ -140,22 +140,6 @@ pub fn read_with(dir: &Path, name: &Value, ctx: &Ctx) -> PyResult<String> {
     }
 }
 
-pub fn bridge(function: &str, params: &Value, _state: &Value) -> Result<Value, String> {
-    let dir = params["_skills_dir"].as_str().ok_or("_skills_dir missing")?;
-    let dir = Path::new(dir);
-    let ctx = match &params["_ctx"] {
-        Value::Null => env_ctx(dir),
-        v => crate::developer_skill_learning::ctx_from(v),
-    };
-    match function {
-        "index" => pyobj::reply(index_with(dir, &ctx).map(|rows| {
-            Value::Array(rows.into_iter().map(|(n, d)| Value::Array(vec![Value::String(n), Value::String(d)])).collect())
-        })),
-        "read" => pyobj::reply(read_with(dir, &params["name"], &ctx).map(Value::String)),
-        _ => Err(format!("developer_skills.{function} is not ported")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
