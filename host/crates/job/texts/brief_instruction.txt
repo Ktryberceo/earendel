@@ -55,8 +55,8 @@ from, without losing anything the user asked for.
   An empty list when the request sets no such target.
 - parts: when the work splits into pieces that do not depend on each other (separate modules, tools,
   commands or files, each of which can be built and tested alone), one item per piece: its goal, the
-  files it owns and a check that proves it alone (for Python, the tests folder of its tests, written with
-  unittest: pytest is not installed). A piece
+  files it owns and a check that proves it alone (for Python, the tests folder of its tests: pytest when the
+  request asks for it, it installs from the offline mirror; otherwise unittest). A piece
   is one module together with its own tests (a.py with tests/test_a.py): never one piece with all the
   code and another with all the tests, and never a file another piece also needs to change. The entry
   point and the integration are not a piece: the main builder writes them. An empty list when the

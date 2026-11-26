@@ -497,7 +497,12 @@ impl Workspace {
                 if !full.is_dir() || crate::files::is_symlink(&full) {
                     return Err(WorkspaceError::MissingTests.into());
                 }
-                let code = "import sys,unittest; sys.path.insert(0,sys.argv[1]); suite=unittest.defaultTestLoader.discover(sys.argv[2]); \
+                // pytest when the project's venv has it (it also runs unittest classes), else unittest:
+                // a request for pytest tests got unittest ones three times in two days of live tests
+                // (2026-11-25/26), because this check knew unittest only.
+                let code = "import sys,unittest,importlib.util; sys.path.insert(0,sys.argv[1])\n\
+if importlib.util.find_spec('pytest'): import pytest; sys.exit(int(pytest.main(['-q','-p','no:cacheprovider','--rootdir',sys.argv[1],sys.argv[2]])))\n\
+suite=unittest.defaultTestLoader.discover(sys.argv[2]); \
 count=suite.countTestCases(); result=unittest.TextTestRunner(verbosity=2).run(suite); \
 sys.exit(0 if count and result.wasSuccessful() else 1)";
                 let python = crate::offline::venv_python(&self.root_text, &self.tools.python).unwrap_or_else(|| self.tools.python.clone());

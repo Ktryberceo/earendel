@@ -1058,6 +1058,11 @@ fn guard_test_result_requires_the_runner_summary() {
     assert_eq!(dj::guard_test_result(&s("rust_test"), &pass), pass);
     let none = dj::guard_test_result(&s("rust_test"), &json!({"ok": true, "stdout": "", "stderr": ""}));
     assert_eq!(none["reason"], json!("no_test_summary"));
+    // pytest's summary counts too (the python_test check runs pytest when the venv has it).
+    assert_eq!(dj::test_evidence("python_test", "...                                                                      [100%]\n3 passed in 0.02s\n"), Some((3, 0)));
+    assert_eq!(dj::test_evidence("python_test", "F..\n=========== short test summary info ===========\nFAILED tests/test_a.py::test_x\n1 failed, 2 passed in 0.10s\n"), Some((3, 1)));
+    assert_eq!(dj::test_evidence("python_test", "========================= 2 passed, 1 warning in 1.20s =========================\n"), Some((2, 0)));
+    assert_eq!(dj::test_evidence("python_test", "no tests ran in 0.00s\n"), None);
     // collaudo 2026-11-26 (fixed build, a bash backup script): the recorded passing run of shell_test.
     let shell = json!({"ok": true, "exit_code": 0, "stdout": "== tests/main_test.sh\n=== Test 1: No arguments ===\n\n--- Results: 10 passed, 0 failed ---\n", "stderr": ""});
     assert_eq!(dj::guard_test_result(&s("shell_test"), &shell), shell, "a shell test file that ran and exited 0 is a pass");

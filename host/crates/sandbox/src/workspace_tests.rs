@@ -1786,3 +1786,24 @@ fn a_script_run_in_the_jobs_shell_finds_the_tools_every_mac_has() {
     assert!(ran.ok, "{ran:?}");
     assert_eq!(ran.stdout.lines().collect::<Vec<_>>(), vec!["2", "Darwin", "found"], "{ran:?}");
 }
+
+/// Live tests of 2026-11-25 and 26: «with pytest tests» was answered with unittest three times,
+/// because python_test knew unittest only. With pytest in the project's venv the check runs pytest
+/// (plain test functions, pytest.raises); without it, unittest as before.
+#[test]
+fn python_test_runs_pytest_when_the_venv_has_it() {
+    let Some(_packages) = crate::toolchains::offline_packages() else { return };
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("pytest"));
+    workspace.write_file("somma.py", "def somma(a, b):\n    return a + b\n").unwrap();
+    workspace.write_file("tests/test_somma.py", "import pytest\nfrom somma import somma\n\ndef test_somma():\n    assert somma(2, 3) == 5\n\ndef test_tipo():\n    with pytest.raises(TypeError):\n        somma(1, None)\n").unwrap();
+    let before = workspace.run("python_test", "", None, 120.0).unwrap();
+    assert!(!before.ok, "without pytest the file cannot be imported: {before:?}");
+    let made = workspace.run_shell(Some("python3 -m venv build/venv && pip install --quiet pytest"), None, 300.0, &crate::runs::Input::None).unwrap();
+    assert!(made.ok, "{made:?}");
+    let tested = workspace.run("python_test", "", None, 120.0).unwrap();
+    assert!(tested.ok && tested.stdout.contains("2 passed"), "{tested:?}");
+    workspace.write_file("tests/test_somma.py", "from somma import somma\n\ndef test_somma():\n    assert somma(2, 3) == 6\n").unwrap();
+    let failed = workspace.run("python_test", "", None, 120.0).unwrap();
+    assert!(!failed.ok && failed.stdout.contains("1 failed"), "{failed:?}");
+}

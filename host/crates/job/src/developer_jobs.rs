@@ -1160,7 +1160,17 @@ pub fn test_evidence(profile: &str, output: &str) -> Option<(i128, i128)> {
         "python_test" => {
             let runs = pyre!(r"^Ran (\d+) tests?\b", pycompat::re::M).findall(output);
             if runs.is_empty() {
-                return None;
+                // pytest's own summary: «3 passed in 0.02s», «1 failed, 2 passed in 0.10s», «2 errors in …».
+                let summary = pyre!(r"^=*\s*((?:\d+ [a-z]+(?:, )?)+) in [\d.]+s", pycompat::re::M).findall(output);
+                let line = summary.last()?.one().to_string();
+                let count = |word: &str| -> i128 {
+                    pyre!(r"(\d+) ([a-z]+)").findall(&line).iter().filter_map(|f| match f {
+                        pycompat::re::Found::Many(g) if g[1].starts_with(word) => Some(py_int(&g[0])),
+                        _ => None,
+                    }).sum()
+                };
+                let bad = count("failed") + count("error");
+                return Some((count("passed") + bad, bad));
             }
             let total = runs.iter().map(|r| py_int(r.one())).sum();
             let mut bad = 0;

@@ -95,7 +95,7 @@ impl Part {
     pub fn opening(&self) -> String {
         let tests = if self.check["profile"] == "python_test" {
             let folder = self.check["path"].as_str().filter(|p| !p.is_empty()).unwrap_or("tests");
-            format!("\ntests: write them with unittest (pytest is not installed), as test_*.py files in {folder}/ among your files; the check runs them with the project folder on the import path")
+            format!("\ntests: write them as test_*.py files in {folder}/ among your files; the check runs them with the project folder on the import path, with pytest when it is installed in build/venv (install_package pytest), otherwise with unittest")
         } else {
             String::new()
         };
@@ -345,7 +345,7 @@ pub fn check_feedback(part: &Part, checked: &Value) -> Value {
 pub fn check_detail(part: &Part, output: &str) -> String {
     let folder = part.check["path"].as_str().filter(|p| !p.is_empty()).unwrap_or("tests");
     if output.contains("No module named 'pytest'") {
-        format!("pytest is not installed here: write the tests with unittest (import unittest, classes of unittest.TestCase) in test_*.py files in {folder}/, then call report again.")
+        format!("pytest is not in build/venv: install it from the offline mirror (install_package pytest), or write the tests with unittest (import unittest, classes of unittest.TestCase) in test_*.py files in {folder}/, then call report again.")
     } else if output.contains("NO TESTS RAN") || output.contains("Ran 0 tests") {
         format!("The check found no tests: write test_*.py files in {folder}/ (they are among your files) with unittest.TestCase classes and test_ methods, then call report again.")
     } else {
