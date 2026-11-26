@@ -166,7 +166,9 @@ class Check(unittest.TestCase):
                                     '-framework', 'Cocoa'], capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
             for language in ('it', 'en'):
-                env = dict(os.environ, EARENDEL_LANGUAGE=language, EARENDEL_L10N_DIR=str(PACKAGING / 'en.lproj'))
+                support = Path(directory) / f'support-{language}'
+                env = dict(os.environ, EARENDEL_LANGUAGE=language, EARENDEL_L10N_DIR=str(PACKAGING / 'en.lproj'),
+                           EARENDEL_SUPPORT_DIR=str(support), EARENDEL_TEST_ISOLATION='1')
                 ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=env)
                 self.assertEqual(ran.returncode, 0, f'{language}: {ran.stderr}')
                 self.assertIn(f'ok ({language})', ran.stdout)
