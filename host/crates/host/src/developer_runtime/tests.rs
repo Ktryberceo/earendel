@@ -1491,3 +1491,16 @@ fn the_files_a_run_left_under_build_are_named_after_the_command() {
     assert!(text.contains("e altri 4"), "eight named, the rest counted: {text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// First install, 2026-11-26: a Mac with no Node, no Rust or no Apple command line tools. The
+/// person reads which tool is missing and how to get it, not a list of every tool of every language.
+#[test]
+fn a_missing_tool_is_named_with_the_way_to_get_it() {
+    let node = super::broken_job_text("project_prerequisite_missing: node", "");
+    assert!(node.contains("Node.js") && node.contains("nodejs.org") && !node.contains("rustc"), "{node}");
+    let rust = super::broken_job_text("project_prerequisite_missing: rustc, clang", "");
+    assert!(rust.contains("rustup.rs") && rust.contains("xcode-select --install") && !rust.contains("Node"), "{rust}");
+    let english = earendel_i18n::in_english(|| super::broken_job_text("project_prerequisite_missing: node", ""));
+    assert!(english.starts_with("The job did not start. Node.js is not installed on this Mac: install it from nodejs.org"), "{english}");
+    assert!(super::broken_job_text("project_prerequisite_missing", "").contains("manca lo strumento"), "the plain reason keeps its text");
+}

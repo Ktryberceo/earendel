@@ -1171,6 +1171,31 @@ pub fn run_only_failure_text(reason: &str) -> String {
 /// error's message: what happened and what to do next. It said «Non dichiaro un eseguibile
 /// disponibile» for every cause, a missing tool on a fresh Mac included.
 pub fn broken_job_text(reason: &str, notice: &str) -> String {
+    // A tool the Mac lacks, named with the way to get it (first install, 2026-11-26: a new user's Mac
+    // has no Node, no Rust and no Apple command line tools; the reason carries them after «: »).
+    if let Some(tools) = reason.strip_prefix("project_prerequisite_missing: ") {
+        let mut lines: Vec<&'static str> = Vec::new();
+        for tool in tools.split(", ") {
+            let line = match tool {
+                "node" => tr("Node.js non è installato su questo Mac: installalo da nodejs.org, poi chiedimelo di nuovo."),
+                "rustc" | "cargo" => tr("Rust non è installato su questo Mac: installalo da rustup.rs, poi chiedimelo di nuovo."),
+                "clang" => tr("Per compilare servono gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install, poi chiedimelo di nuovo."),
+                _ => continue,
+            };
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        if !lines.is_empty() {
+            let mut text = format!("{} {}", tr("Il lavoro non è partito."), lines.join(" "));
+            if !notice.is_empty() {
+                text.push_str("\n\n");
+                text.push_str(notice);
+            }
+            return text;
+        }
+    }
+    let reason = reason.split(": ").next().unwrap_or(reason);
     let (what, next) = match reason {
         "project_prerequisite_missing" => (
             tr("Il lavoro non è partito: su questo Mac manca lo strumento che serve a questo tipo di progetto (rustc e clang per Rust, python3 per Python, node per Node)."),

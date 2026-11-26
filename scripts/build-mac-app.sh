@@ -40,6 +40,17 @@ cp scripts/licenses/*.txt "${APP}/Contents/Resources/licenses/"
 "${PYTHON:-python3}" scripts/developer_skill_learning.py bench-shingles > "${APP}/Contents/Resources/bench_shingles.json"
 cp -R scripts/developer-skills "${APP}/Contents/Resources/developer-skills"
 cp -R scripts/developer-support "${APP}/Contents/Resources/developer-support"
+# Page and screen checks without Apple's command line tools: the Swift helpers, precompiled for
+# their exact source (swift_tool looks for developer-support/bin/<name>-<sha256[:16]>).
+mkdir -p "${APP}/Contents/Resources/developer-support/bin"
+for helper in web_check screen_pattern; do
+  src="scripts/developer-support/${helper}.swift"
+  out="${APP}/Contents/Resources/developer-support/bin/${helper}-$(shasum -a 256 "$src" | cut -c1-16)"
+  swiftc -O -target arm64-apple-macosx13.0 -o "$out" "$src"
+  codesign --force --timestamp --options runtime --sign "$IDENTITY" "$out"
+done
+# The offline package mirror, verified against its pins (fails the build when missing or different).
+bash scripts/offline-packages-bundle.sh "${APP}/Contents/Resources/offline-packages"
 cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
 cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
 cp scripts/backup.sh "${APP}/Contents/Resources/backup.sh"
