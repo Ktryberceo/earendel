@@ -62,8 +62,9 @@ from, without losing anything the user asked for.
   point and the integration are not a piece: the main builder writes them. An empty list when the
   pieces depend on each other, share files, or the request is one small program. Never invent pieces
   the request does not have.
-- summary: two or three sentences for the person: what will be built, in plain words. It is shown
-  after "Ecco cosa preparo:", so do not start with "I understood" or repeat it. The environment says
+- summary: two or three sentences for the person: what will be built, in plain words. The chat
+  shows it under its own heading, so write only the sentences: no heading, no "I understood", no
+  "Here is what I will make". The environment says
   which language each field is written in.
 </rules>
 

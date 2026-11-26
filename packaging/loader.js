@@ -476,7 +476,7 @@
     });
     menu.appendChild(toggle);
     menu.appendChild(node("hr"));
-    menu.appendChild(node("div", "label", "QUANTO RAGIONA"));
+    menu.appendChild(node("div", "label", t("QUANTO RAGIONA")));
     rows = LEVELS.map(function (l) {
       var row = node("button", "row");
       row.type = "button";
@@ -1322,14 +1322,14 @@
     }
     if (data.goal) {
       var goal = element("div", "section");
-      goal.appendChild(element("div", "label", "OBIETTIVO"));
+      goal.appendChild(element("div", "label", t("OBIETTIVO")));
       goal.appendChild(element("div", "goal", data.goal));
       root.appendChild(goal);
     }
     var requirements = data.requirements || [];
     if (requirements.length) {
       var section = element("div", "section");
-      section.appendChild(element("div", "label", "REQUISITI"));
+      section.appendChild(element("div", "label", t("REQUISITI")));
       var list = element("ul");
       requirements.forEach(function (row) {
         var item = element("li");
@@ -1347,7 +1347,7 @@
     var calls = data.connectors || [];
     if (calls.length) {
       var services = element("div", "section");
-      services.appendChild(element("div", "label", "SERVIZI COLLEGATI"));
+      services.appendChild(element("div", "label", t("SERVIZI COLLEGATI")));
       var callList = element("ul");
       calls.forEach(function (row) {
         var item = element("li");
