@@ -31,16 +31,49 @@ pub const PACK_TOOLS: &[&str] = &["rustc", "cargo", "node", "ffmpeg", "ffprobe"]
 /// there; else the copy the app ships beside the host (`Contents/Resources/offline-packages`, see
 /// [`bundled_offline_packages`]). Read only for jobs: the sandbox never writes in it.
 pub fn offline_packages() -> Option<PathBuf> {
-    let from_env = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let dir = from_env("EARENDEL_OFFLINE_PACKAGES")
-        .or_else(|| from_env("EARENDEL_SUPPORT_DIR").map(|d| d.join("offline-packages")))
-        .unwrap_or_else(|| PathBuf::from(PyPath::new(&home()).join("Library/Application Support/Earendel/offline-packages").as_string()));
-    mirror(&dir).or_else(|| bundled_offline_packages(&std::env::current_exe().ok()?))
+    mirror(&mirror_dir()).or_else(|| bundled_offline_packages(&std::env::current_exe().ok()?))
 }
 
+/// Where the mirror is or will be: `EARENDEL_OFFLINE_PACKAGES`, else `$EARENDEL_SUPPORT_DIR/offline-packages`,
+/// else the support folder's. The engine downloads into it after the first chat and keeps
+/// `status.json` there (first start, 2026-11-26).
+pub fn mirror_dir() -> PathBuf {
+    let from_env = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from);
+    from_env("EARENDEL_OFFLINE_PACKAGES")
+        .or_else(|| from_env("EARENDEL_SUPPORT_DIR").map(|d| d.join("offline-packages")))
+        .unwrap_or_else(|| PathBuf::from(PyPath::new(&home()).join("Library/Application Support/Earendel/offline-packages").as_string()))
+}
+
+/// A mirror counts when any of its ecosystems is in place; each user then asks for its own
+/// ([`has_ecosystem`]): the first start downloads the Python wheels first, the rest later.
 fn mirror(dir: &Path) -> Option<PathBuf> {
     let dir = std::fs::canonicalize(dir).ok()?;
-    dir.join("cargo/vendor").is_dir().then_some(dir)
+    let python = std::fs::read_dir(dir.join("python")).ok().is_some_and(|tags| {
+        tags.flatten().any(|tag| python_ready(&dir, &tag.path()))
+    });
+    (python || has_ecosystem(&dir, "cargo") || has_ecosystem(&dir, "npm")).then_some(dir)
+}
+
+/// `offline-packages/status.json`: `{"python": {"state", "percent"}, ...}` as the engine writes it
+/// (`queued`, `downloading`, `paused`, `failed`, `ready`); `Null` when there is none.
+pub fn mirror_status(dir: &Path) -> Value {
+    std::fs::read(dir.join("status.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}
+
+/// A Python wheel folder is usable: the download marked it complete (`.verified`, written last), or
+/// no download tracks Python here (a mirror made by scripts/offline-packages.sh).
+pub fn python_ready(dir: &Path, wheels: &Path) -> bool {
+    wheels.is_dir() && (wheels.join(".verified").is_file() || mirror_status(dir).get("python").is_none())
+}
+
+/// The crates (`cargo/vendor`) or the npm cache (`npm/cache`) are in place. Python is per
+/// interpreter: [`crate::offline::wheelhouse`].
+pub fn has_ecosystem(dir: &Path, ecosystem: &str) -> bool {
+    match ecosystem {
+        "cargo" => dir.join("cargo/vendor").is_dir(),
+        "npm" => dir.join("npm/cache").is_dir(),
+        _ => false,
+    }
 }
 
 /// The mirror the app ships (first-install review, 2026-11-26: a person's Mac has no support-folder

@@ -55,7 +55,47 @@ pub fn file_url(path: &Path) -> String {
 /// The wheelhouse of this interpreter, when the folder has one.
 pub fn wheelhouse(packages: &Path, python: &str) -> Option<PathBuf> {
     let dir = packages.join("python").join(python_tag(python)?);
-    dir.is_dir().then_some(dir)
+    crate::toolchains::python_ready(packages, &dir).then_some(dir)
+}
+
+/// An ecosystem not in place yet: `package_mirror_downloading` with how far, while `status.json`
+/// says its download is under way (queued, downloading, paused, failed: not `ready`), in a sentence
+/// for the person; else `package_mirror_unavailable`.
+pub fn not_in_place(dir: &Path, ecosystem: &str, name: &str) -> Value {
+    let (keys, label): (&[&str], &str) = match ecosystem {
+        "pip" => (&["python", "pip"], "Python"),
+        "cargo" => (&["cargo", "crates", "rust"], "Rust"),
+        _ => (&["npm", "node"], "Node"),
+    };
+    let status = crate::toolchains::mirror_status(dir);
+    let name = pycompat::text::head(name, 100);
+    match keys.iter().find_map(|k| status.get(*k)).filter(|s| s.get("state").and_then(Value::as_str) != Some("ready")) {
+        Some(entry) => {
+            let percent = entry.get("percent").and_then(Value::as_f64).unwrap_or(0.0).floor() as i64;
+            json!({"ok": false, "reason": "package_mirror_downloading", "package": name, "ecosystem": ecosystem,
+                   "state": entry.get("state").cloned().unwrap_or(Value::Null), "percent": percent,
+                   "detail": earendel_i18n::trf!("Le librerie {} si stanno ancora scaricando ({}%): posso installare {} tra qualche minuto.", label, percent, name)})
+        }
+        None => crate::workspace::Workspace::install_package(&name),
+    }
+}
+
+/// The ecosystem a request names (`pip`, `npm`, `cargo`), or None for «any».
+pub fn requested(ecosystem: &str) -> Option<&'static str> {
+    match ecosystem {
+        "pip" | "python" | "pypi" => Some("pip"),
+        "npm" | "node" | "js" => Some("npm"),
+        "cargo" | "rust" | "crates" => Some("cargo"),
+        _ => None,
+    }
+}
+
+/// That ecosystem is in place in `packages` for this Python.
+pub fn in_place(packages: &Path, python: &str, ecosystem: &str) -> bool {
+    match ecosystem {
+        "pip" => wheelhouse(packages, python).is_some(),
+        other => crate::toolchains::has_ecosystem(packages, other),
+    }
 }
 
 /// The job's venv interpreter (`build/venv/bin/python`) when it is a venv of the host's own Python

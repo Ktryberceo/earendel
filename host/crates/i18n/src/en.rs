@@ -433,6 +433,8 @@ pub static EN: &[(&str, &str)] = &[
      " To use it, open Terminal and type:\n\n```\n{}\n```"),
     ("\n\nDurante le prove `{}` ha stampato `{}`.", "\n\nDuring the checks `{}` printed `{}`."),
     ("{}\n\nSe vuoi una copia, usa Scarica.", "{}\n\nIf you want a copy, use Download."),
+    ("Le librerie {} si stanno ancora scaricando ({}%): posso installare {} tra qualche minuto.",
+     "The {} libraries are still downloading ({}%): I can install {} in a few minutes."),
     ("Le librerie Python sono in build/venv, nella cartella del progetto: il comando usa il Python di quella cartella.",
      "The Python libraries are in build/venv, in the project folder: the command uses that folder's Python."),
     ("questa chat non ha ancora un progetto", "this chat has no project yet"),
