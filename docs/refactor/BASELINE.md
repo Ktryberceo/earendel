@@ -45,7 +45,7 @@ The brief's numbers were 9,720 `Value`, 852 structs and 3,444 pycompat calls. Th
 from blanking comments and strings here.
 
 Other facts the plan relies on:
-- `job/src/tool_loop.rs` builds 61 refusal results by hand (`("reason", s("…"))`). Across `job`, `host`,
+- `job/src/tool_loop.rs` builds 58 refusal results by hand (`("reason", s("…"))`). Across `job`, `host`,
   `sandbox` and `core` there are 138 distinct `"reason"` strings.
 - The job contract is a `Value` read by string key at 105 or more sites. The most read keys are `skill_id` 14,
   `runtime` 12, `request` 9, `skill_error` 8, `needs_migration` 8, `needs_launch` 7 and `source_readonly` 6.

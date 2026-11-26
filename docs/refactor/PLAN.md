@@ -67,12 +67,12 @@ today's dictionary in today's key order. Next to each reason, its bound: `EDIT_R
 what ends the repetition. Then convert `tool_loop.rs` family by family (file tools, run tools, plan,
 finish), one family per commit.
 
-(b) Exit: in `job/src/tool_loop.rs`, `("reason", s(` from 61 sites to 0; every refusal has a row in
+(b) Exit: in `job/src/tool_loop.rs`, `("reason", s(` from 58 sites to 0; every refusal has a row in
 the table with its bound, and a test per row that the repetition ends; golden test of the bytes of
 every refusal unchanged; job crate tests green; live series not worse.
 
 Started 2026-11-26: `job/src/refusals.rs` holds 27 reasons (the file tools and the run tools), with
-41 sites converted. `("reason", s(` in `tool_loop.rs` went from 61 to 17. Left: finish, plan, delegate,
+41 sites converted. `("reason", s(` in `tool_loop.rs` went from 58 to 17. Left: finish, plan, delegate,
 web, connector, skills and variants, plus the `refuse(...)` helper sites. The bound tests per row
 are still to write.
 
