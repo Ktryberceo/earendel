@@ -36,6 +36,12 @@ const CUT_WINDOW_SECONDS: f64 = 8.0;
 pub const MAX_FRAMES: usize = 8;
 /// Scanned pages read by OCR in one document (Vision takes ~0.3 s a page after its first load).
 pub const MAX_OCR_PAGES: usize = 200;
+/// What an OCR call may take before its first page: Vision's text model compiled for the Neural
+/// Engine when macOS has dropped the compiled copy from ~/Library/Caches/<helper's name>/. Measured
+/// on the M2 Max while a model job ran (2026-11-26): 50 to 90 s at load 8-100, more than 62 s at
+/// load 263; 0.5 s once compiled. A helper killed while compiling caches nothing, so a limit under
+/// the compile fails every retry: the limit is about three times the slowest measured.
+pub const OCR_COLD_SECONDS: u64 = 300;
 pub const RATE: usize = 16_000;
 /// The engine (Ollama's API and the speech routes), as the job and the chat's filters call it.
 pub const ENGINE_PORT: u16 = 11434;
@@ -150,7 +156,7 @@ pub fn keyframes(path: &Path, dir: &Path, max: usize, duration: f64) -> Result<V
 
 /// The text Vision reads in one image.
 pub fn ocr_image(path: &Path) -> Result<String, String> {
-    let v = run(&["ocr".as_ref(), path.as_os_str()], 90)?;
+    let v = run(&["ocr".as_ref(), path.as_os_str()], OCR_COLD_SECONDS + 1)?;
     Ok(v["pages"][0]["text"].as_str().unwrap_or("").to_string())
 }
 
@@ -163,13 +169,14 @@ pub fn ocr_image_bytes(bytes: &[u8]) -> Result<String, String> {
 }
 
 /// The text Vision reads on these pages (1-based) of a PDF, drawn at about 200 dpi: (page, text).
-/// The first call of a session loads Vision's model (~25 s), then ~0.3 s a page.
+/// A call that compiles Vision's model takes about a minute (see [`OCR_COLD_SECONDS`]), later ones
+/// ~0.3 s a page.
 pub fn ocr_pdf(path: &Path, pages: &[usize]) -> Result<Vec<(usize, String)>, String> {
     let pages: Vec<String> = pages.iter().take(MAX_OCR_PAGES).map(|p| p.to_string()).collect();
     if pages.is_empty() {
         return Ok(Vec::new());
     }
-    let seconds = 60 + pages.len() as u64;
+    let seconds = OCR_COLD_SECONDS + pages.len() as u64;
     let v = run(&["ocr-pdf".as_ref(), path.as_os_str(), pages.join(",").as_ref()], seconds)?;
     Ok(v["pages"].as_array().into_iter().flatten().filter_map(|p| Some((p["page"].as_u64()? as usize, p["text"].as_str()?.to_string()))).collect())
 }

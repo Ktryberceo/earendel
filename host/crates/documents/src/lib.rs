@@ -227,7 +227,17 @@ fn read_scanned(document: &mut Document, bytes: &[u8]) {
         return;
     }
     let wanted: Vec<usize> = numbers.iter().map(|(_, n)| *n).collect();
-    let Ok(read) = earendel_media::ocr_pdf_bytes(bytes, &wanted) else { return };
+    let read = match earendel_media::ocr_pdf_bytes(bytes, &wanted) {
+        Ok(read) => read,
+        // A page left empty without a word reads like a blank scan; the reason lets the reader
+        // tell "no text" from "OCR did not answer" (a busy Mac, 2026-11-26).
+        Err(reason) => {
+            for (index, number) in numbers {
+                document.pages[index].origin = Some(format!("page {number}, a scanned image whose OCR failed ({reason})"));
+            }
+            return;
+        }
+    };
     for (index, number) in numbers {
         let Some((_, text)) = read.iter().find(|(n, _)| *n == number) else { continue };
         let text = tidy(text);
