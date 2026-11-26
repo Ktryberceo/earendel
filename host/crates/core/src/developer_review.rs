@@ -519,54 +519,6 @@ pub fn validate_review(value: &Value) -> PyResult<Value> {
     Ok(Value::Object(out))
 }
 
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    pyobj::with_big_stack(|| dispatch(function, p, state))
-}
-
-fn dispatch(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
-    let jobs = || JobSpecs::from_value(&p["_jobs"]);
-    let ws = || WorkspaceLimits::from_value(&p["_workspace"]);
-    let bytes = |key: &str| pyobj::int_i128(&p[key]).ok_or_else(|| format!("{key} must be an int"));
-    match function {
-        "review_schema" => pyobj::reply(review_schema(&p["plan_schema"])),
-        "build_review_messages" => {
-            let input = ReviewInput {
-                request: &p["request"],
-                runtime: &p["runtime"],
-                role: &p["role"],
-                source: &p["source"],
-                host_support: &p["host_support"],
-                context_bytes: &p["context_bytes"],
-                selected_data: &p["selected_data"],
-                migration_environment: &p["migration_environment"],
-            };
-            pyobj::reply(build_review_messages(&input, &jobs()?, &ws()?))
-        }
-        "_render_messages" => pyobj::reply(render_messages(&p["context"], bytes("context_bytes")?, &jobs()?, &ws()?)),
-        "with_reconsideration" => pyobj::reply(with_reconsideration(&p["messages"], &p["material"], &jobs()?, &ws()?)),
-        "_claim_excerpt" => match p["value"].as_str() {
-            Some(v) => Ok(claim_excerpt(v)),
-            None => Err("developer_review._claim_excerpt: value must be a str".into()),
-        },
-        "_render_reconsideration_fallback" => pyobj::reply(render_reconsideration_fallback(
-            &p["context"],
-            bytes("context_bytes")?,
-            &jobs()?,
-            &ws()?,
-        )),
-        "validate_review" => pyobj::reply(validate_review(&p["value"])),
-        // Differential check only: the instruction texts the model reads.
-        "_constants" => Ok(serde_json::json!({
-            "REVIEW_INSTRUCTION": REVIEW_INSTRUCTION,
-            "COMPACT_REVIEW_INSTRUCTION": COMPACT_REVIEW_INSTRUCTION,
-            "RECONSIDERATION_BYTES": RECONSIDERATION_BYTES,
-            "CONTEXT_FRAME_INSTRUCTION": CONTEXT_FRAME_INSTRUCTION,
-            "FRAME_PREFIX": dc::FRAME_PREFIX,
-        })),
-        _ => Err(format!("developer_review.{function} is not ported")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
