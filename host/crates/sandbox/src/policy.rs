@@ -372,7 +372,7 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
                 "(allow file-write* (subpath {}) (subpath {}) (literal \"/dev/null\"))\n{}",
                 quote(&build),
                 quote(&private),
-                project_folders_and_modes(&root.as_string())
+                build_write_additions(&root.as_string()).join("\n")
             ),
         },
         format!("(deny file-write* (subpath {}))", quote(&root.join(".earendel").as_string())),
@@ -431,7 +431,7 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
 /// `Workspace::repair_modes`), and run a project script made executable (`./backup.sh`, as `bash
 /// backup.sh` already could; the project can hold no binary of its own outside build/). Files still change only through write_file: a binary, a node_modules/
 /// or a data file at the root would make every source listing fail.
-fn project_folders_and_modes(root: &str) -> String {
+pub fn build_write_additions(root: &str) -> Vec<String> {
     let insensitive = |name: &str| -> String {
         name.chars()
             .map(|c| match c {
@@ -450,12 +450,11 @@ fn project_folders_and_modes(root: &str) -> String {
         secret.join("|"),
         suffixes.join("|")
     );
-    format!(
-        "(allow file-write-create (require-all (vnode-type DIRECTORY) (subpath {0}) (require-not (regex #\"{1}\"))))\n(allow file-write-mode (require-all (subpath {0}) (require-not (subpath {2}))))\n(allow process-exec (subpath {0}))",
-        quote(root),
-        refused,
-        quote(&format!("{root}/.earendel-tmp"))
-    )
+    vec![
+        format!("(allow file-write-create (require-all (vnode-type DIRECTORY) (subpath {}) (require-not (regex #\"{refused}\"))))", quote(root)),
+        format!("(allow file-write-mode (require-all (subpath {}) (require-not (subpath {}))))", quote(root), quote(&format!("{root}/.earendel-tmp"))),
+        format!("(allow process-exec (subpath {}))", quote(root)),
+    ]
 }
 
 /// `Workspace._shell_policy(private, programs, test_ports)`: run_command's sandbox plus `/bin`
