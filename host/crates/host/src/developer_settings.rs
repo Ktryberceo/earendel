@@ -58,12 +58,6 @@ pub fn current_path() -> PyResult<PathBuf> {
     path(&Resident { cfg: Config::from_env()?, sys: &Native, over: &over })
 }
 
-/// The engine for this Mac (production).
-pub fn current_engine() -> PyResult<String> {
-    let over = Overrides::none();
-    engine(&Resident { cfg: Config::from_env()?, sys: &Native, over: &over })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
