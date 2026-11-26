@@ -214,9 +214,9 @@ func chatgptRowText(_ a: ChatGPTAccount?, cloudOn: Bool) -> String {
 func chatgptButtonTitle(_ a: ChatGPTAccount?) -> String {
     guard let a else { return L("Continua con ChatGPT") }
     switch a.state {
-    case "connected": return "Scollega"
-    case "connecting": return "Riprova"
-    case "plan_disabled", "needs_sign_in": return "Ricollega"
+    case "connected": return L("Scollega")
+    case "connecting": return L("Riprova")
+    case "plan_disabled", "needs_sign_in": return L("Ricollega")
     default: return L("Continua con ChatGPT")
     }
 }

@@ -260,6 +260,41 @@ private func setupLine(_ line: String) -> String? {
     case "Arc Light e Arc Medium pronti.": return L("Arc Light e Arc Medium pronti.")
     case "Entrambi sono scaricati e caricati in memoria.": return L("Entrambi sono scaricati e caricati in memoria.")
     case "Arc Light pronto. Arc Medium scaricato.": return L("Arc Light pronto. Arc Medium scaricato.")
+    case "Ciao.": return L("Ciao.")
+    case "Preparo Earendel su questo Mac. La prima volta può volerci un po'.": return L("Preparo Earendel su questo Mac. La prima volta può volerci un po'.")
+    case "Lascia questa finestra aperta.": return L("Lascia questa finestra aperta.")
+    case "Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato.": return L("Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato.")
+    case "Uso un modello alla volta per contenere la memoria.": return L("Uso un modello alla volta per contenere la memoria.")
+    case "La porta della chat è usata da un altro processo.": return L("La porta della chat è usata da un altro processo.")
+    case "La chat è pronta.": return L("La chat è pronta.")
+    case "Ho aperto la chat nel browser. Puoi chiudere questa finestra.": return L("Ho aperto la chat nel browser. Puoi chiudere questa finestra.")
+    case "La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto.": return L("La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto.")
+    case "Avvio Docker.": return L("Avvio Docker.")
+    case "Se si è aperta una finestra di Docker, segui le sue richieste. Io aspetto.": return L("Se si è aperta una finestra di Docker, segui le sue richieste. Io aspetto.")
+    case "Aspetto che Docker sia pronto.": return L("Aspetto che Docker sia pronto.")
+    case "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel.": return L("Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel.")
+    case "Avvio il motore integrato.": return L("Avvio il motore integrato.")
+    case "Ho messo un limite alla memoria, così il Mac resta usabile.": return L("Ho messo un limite alla memoria, così il Mac resta usabile.")
+    case "Avvio Ollama.": return L("Avvio Ollama.")
+    case "Sistemo il database.": return L("Sistemo il database.")
+    case "Aspetto che la chat sia pronta.": return L("Aspetto che la chat sia pronta.")
+    case "Earendel c'è già. Lo riaccendo.": return L("Earendel c'è già. Lo riaccendo.")
+    case "Email e password sono in questo file:": return L("Email e password sono in questo file:")
+    case "Apri la chat prima di installare Arc Heavy.": return L("Apri la chat prima di installare Arc Heavy.")
+    case "Arc Heavy installato.": return L("Arc Heavy installato.")
+    case "La disponibilità si aggiorna automaticamente. Heavy non viene caricato in memoria.": return L("La disponibilità si aggiorna automaticamente. Heavy non viene caricato in memoria.")
+    case "Earendel è già acceso. Apro la chat.": return L("Earendel è già acceso. Apro la chat.")
+    case "Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi.": return L("Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi.")
+    case "Mi fermo qui. Puoi rifare doppio clic quando vuoi.": return L("Mi fermo qui. Puoi rifare doppio clic quando vuoi.")
+    case "Dimensione verificata dal catalogo Ollama.": return L("Dimensione verificata dal catalogo Ollama.")
+    case "Medium non è pronto in questo avvio. Verrà caricato quando lo scegli.": return L("Medium non è pronto in questo avvio. Verrà caricato quando lo scegli.")
+    case "La memoria disponibile consente di tenere pronto Light. Medium verrà caricato quando lo scegli.": return L("La memoria disponibile consente di tenere pronto Light. Medium verrà caricato quando lo scegli.")
+    case "Arc Heavy non aggiornato in questo avvio.": return L("Arc Heavy non aggiornato in questo avvio.")
+    case "Arc Heavy scaricato.": return L("Arc Heavy scaricato.")
+    case "Aggiorno il menu dei modelli. Non lo carico in memoria.": return L("Aggiorno il menu dei modelli. Non lo carico in memoria.")
+    case "poi Ollama lo ha tolto dalla memoria": return L("poi Ollama lo ha tolto dalla memoria")
+    case "Documenti": return L("Documenti")
+    case "Immagini": return L("Immagini")
     default: return nil
     }
 }
@@ -280,6 +315,26 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
     ("%@ non si è caricato: %@. Premi Riprova.", { L("\($0[0]) non si è caricato: \($0[1]). Premi Riprova.") }),  // i18n: keep, matched, not shown
     ("%@ non raggiungibile (%@). Controlla la connessione a internet e premi Riprova: i dati già scaricati vengono riutilizzati.",  // i18n: keep, matched, not shown
      { L("\($0[0]) non raggiungibile (\($0[1])). Controlla la connessione a internet e premi Riprova: i dati già scaricati vengono riutilizzati.") }),
+    ("Arc Heavy non è pronto in questo avvio: %@. Intanto rispondo con Arc Light.",  // i18n: keep, matched, not shown
+     { L("Arc Heavy non è pronto in questo avvio: \($0[0]). Intanto rispondo con Arc Light.") }),
+    ("Download: %@ GB; margine Earendel: 5 GB. Spazio libero richiesto: %@ GB. I file già presenti vengono riutilizzati.",  // i18n: keep, matched, not shown
+     { L("Download: \($0[0]) GB; margine Earendel: 5 GB. Spazio libero richiesto: \($0[1]) GB. I file già presenti vengono riutilizzati.") }),
+    ("Arc Light non si è caricato: %@. Controlla Ollama e premi Riprova.",  // i18n: keep, matched, not shown
+     { L("Arc Light non si è caricato: \($0[0]). Controlla Ollama e premi Riprova.") }),
+    ("Arc Light si è caricato ma non risponde: %@. Controlla Ollama e premi Riprova.",  // i18n: keep, matched, not shown
+     { L("Arc Light si è caricato ma non risponde: \($0[0]). Controlla Ollama e premi Riprova.") }),
+    ("Ollama non risponde dopo aver caricato Arc Light: %@. Controlla Ollama e premi Riprova.",  // i18n: keep, matched, not shown
+     { L("Ollama non risponde dopo aver caricato Arc Light: \($0[0]). Controlla Ollama e premi Riprova.") }),
+    ("Light si è caricato correttamente, %@. Verrà ricaricato alla prima risposta: qualche secondo in più.",  // i18n: keep, matched, not shown
+     { L("Light si è caricato correttamente, \($0[0]). Verrà ricaricato alla prima risposta: qualche secondo in più.") }),
+    ("ora Ollama tiene in memoria %@ per un'altra richiesta",  // i18n: keep, matched, not shown
+     { L("ora Ollama tiene in memoria \($0[0]) per un'altra richiesta") }),
+    ("%@ Light e Medium restano utilizzabili; riprova da Scarica Arc Heavy.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) Light e Medium restano utilizzabili; riprova da Scarica Arc Heavy.") }),
+    ("il file scaricato per %@ non corrisponde al checksum sha256 fissato (%@ di %@ byte, sha256:%@ invece di %@); l'ho scartato. Premi Riprova.",  // i18n: keep, matched, not shown
+     { L("il file scaricato per \($0[0]) non corrisponde al checksum sha256 fissato (\($0[1]) di \($0[2]) byte, sha256:\($0[3]) invece di \($0[4])); l'ho scartato. Premi Riprova.") }),
+    ("il manifest di %@ nel registro è sha256:%@, non quello fissato sha256:%@: non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.",  // i18n: keep, matched, not shown
+     { L("il manifest di \($0[0]) nel registro è sha256:\($0[1]), non quello fissato sha256:\($0[2]): non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.") }),
 ]
 
 /// The values of `template` (its `%@`) in `line`, or nil when the line is not that template.

@@ -79,9 +79,9 @@ enum LineSpacing: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .tight: return "Stretta"
-        case .normal: return "Normale"
-        case .airy: return "Ariosa"
+        case .tight: return L("Stretta")
+        case .normal: return L("Normale")
+        case .airy: return L("Ariosa")
         }
     }
 
@@ -106,9 +106,9 @@ enum ChatWidth: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .narrow: return "Stretta"
-        case .medium: return "Media"
-        case .full: return "Piena"
+        case .narrow: return L("Stretta", context: "width")
+        case .medium: return L("Media")
+        case .full: return L("Piena")
         }
     }
 
@@ -137,9 +137,9 @@ enum DiffView: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .open: return "Aperti"
-        case .closed: return "Chiusi"
-        case .hidden: return "Nascosti"
+        case .open: return L("Aperti")
+        case .closed: return L("Chiusi")
+        case .hidden: return L("Nascosti")
         }
     }
 }

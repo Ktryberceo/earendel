@@ -149,6 +149,12 @@ enum FirstRunCheck {
                                              "Still working. If macOS shows a request, complete it to continue."), "quiet hint: \(quiet.hint.stringValue)")
     }
 
+    /// A text that says which button to press names it by the button's own label («Try again»,
+    /// not «Retry», in English).
+    static func namesTheButton(_ v: SetupView, _ scenario: String) {
+        expect(!v.retry.title.isEmpty && v.amount.stringValue.contains(v.retry.title), "\(scenario): the text names «\(v.retry.title)»: \(v.amount.stringValue)")
+    }
+
     /// The engine cannot reach the registry: the error says so, in the person's language.
     static func noNetwork() {
         let v = screen()
@@ -158,10 +164,11 @@ enum FirstRunCheck {
         v.fail()
         expect(v.headline.stringValue == say("Preparazione interrotta.", "Setup stopped."), "failure heading: \(v.headline.stringValue)")
         expect(v.amount.stringValue == say("Download di Arc Light non riuscito: registry.ollama.ai non raggiungibile (timed out). Controlla la connessione a internet e premi Riprova: i dati già scaricati vengono riutilizzati.",
-                                           "Arc Light download failed: registry.ollama.ai unreachable (timed out). Check the internet connection and press Retry: the data already downloaded is reused."),
+                                           "Arc Light download failed: registry.ollama.ai unreachable (timed out). Check the internet connection and click Try again: the data already downloaded is reused."),
                "no network: \(v.amount.stringValue)")
         expect(v.eyebrow.stringValue == say("SERVE UN NUOVO TENTATIVO", "ANOTHER ATTEMPT IS NEEDED") && !v.retry.isHidden, "retry shown")
         checkLanguage(v, "no network")
+        namesTheButton(v, "no network")
         shot(v, "4-senza-rete")
     }
 
@@ -172,9 +179,10 @@ enum FirstRunCheck {
         v.receive(model(#"{"stage": "models", "phase": "error", "message": "Preparazione dei modelli interrotta.", "detail": "Spazio insufficiente per Arc Light: servono circa 12 GB liberi, sul disco ne restano 4. Libera spazio e premi Riprova: i dati già scaricati vengono riutilizzati.", "percent": null}"#))
         v.fail()
         expect(v.amount.stringValue == say("Spazio insufficiente per Arc Light: servono circa 12 GB liberi, sul disco ne restano 4. Libera spazio e premi Riprova: i dati già scaricati vengono riutilizzati.",
-                                           "Not enough space for Arc Light: about 12 GB must be free, the disk has 4 left. Free some space and press Retry: the data already downloaded is reused."),
+                                           "Not enough space for Arc Light: about 12 GB must be free, the disk has 4 left. Free some space and click Try again: the data already downloaded is reused."),
                "disk: \(v.amount.stringValue)")
         checkLanguage(v, "disk")
+        namesTheButton(v, "disk")
         shot(v, "5-disco-pieno")
     }
 
@@ -186,9 +194,10 @@ enum FirstRunCheck {
         v.receive(model(#"{"stage": "models", "phase": "error", "message": "Preparazione dei modelli interrotta.", "detail": "Arc Light non entra in memoria con quello che il Mac ha aperto adesso (servono 9,4 GB compreso il margine, macOS ne ha liberi 5,1). Chiudi le app che usano più memoria e premi Riprova.", "percent": null}"#))
         v.fail()
         expect(v.amount.stringValue == say("Arc Light non entra in memoria con quello che il Mac ha aperto adesso (servono 9,4 GB compreso il margine, macOS ne ha liberi 5,1). Chiudi le app che usano più memoria e premi Riprova.",
-                                           "Arc Light does not fit in memory with what the Mac has open now (it needs 9.4 GB including the margin, macOS has 5.1 free). Quit the apps using the most memory and press Retry."),
+                                           "Arc Light does not fit in memory with what the Mac has open now (it needs 9.4 GB including the margin, macOS has 5.1 free). Quit the apps using the most memory and click Try again."),
                "light: \(v.amount.stringValue)")
         checkLanguage(v, "light")
+        namesTheButton(v, "light")
         shot(v, "6-light-non-entra")
     }
 

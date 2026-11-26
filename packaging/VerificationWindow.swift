@@ -50,7 +50,7 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
         scroll.documentView = details; scroll.hasVerticalScroller = true
         let buttons = NSStackView(views: [start, freeMemory, stop, report, export])
         buttons.orientation = .horizontal; buttons.spacing = 10
-        profile.addItems(withTitles: ["Rapido · massimo 10 minuti", "Esteso · massimo 60 minuti"])
+        profile.addItems(withTitles: [L("Rapido · massimo 10 minuti"), L("Esteso · massimo 60 minuti")])
         profile.setAccessibilityLabel(L("Profilo di verifica"))
         let stack = NSStackView(views: [profile, status, progress, scroll, buttons])
         stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 18

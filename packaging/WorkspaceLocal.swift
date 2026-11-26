@@ -237,22 +237,22 @@ enum ActivityState: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .running: return "In corso"
-        case .done: return "Finito"
-        case .stopped: return "Fermato"
-        case .failed: return "Non riuscito"
-        case .undone: return "Annullato"
+        case .running: return L("In corso")
+        case .done: return L("Finito")
+        case .stopped: return L("Fermato")
+        case .failed: return L("Non riuscito")
+        case .undone: return L("Annullato")
         }
     }
 
     /// The filter menu's plural.
     var filterTitle: String {
         switch self {
-        case .running: return "In corso"
-        case .done: return "Finiti"
-        case .stopped: return "Fermati"
-        case .failed: return "Non riusciti"
-        case .undone: return "Annullati"
+        case .running: return L("In corso")
+        case .done: return L("Finiti")
+        case .stopped: return L("Fermati")
+        case .failed: return L("Non riusciti")
+        case .undone: return L("Annullati")
         }
     }
 

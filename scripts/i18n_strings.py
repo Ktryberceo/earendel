@@ -147,7 +147,7 @@ def swift_keys(path: Path) -> list[str]:
 
 _SINKS = re.compile(r'(?:title|Title|toolTip|label|Label|placeholder|Placeholder|message|Message|prompt|informativeText|'
                     r'messageText|stringValue|summary|detail|text|help|footnote|subtitle|caption|button|Button|say|status)'
-                    r'\s*(?::|=|\()\s*$')
+                    r'\s*(?::|=|\()\s*$|\breturn\s+$')
 _CODE = re.compile(r'https?://|^/|^[~.]/|\.(swift|json|js|sh|py|png|txt|md|db|log|plist|gguf|sqlite3?)$|^[\w.\-/:+@]*$'
                    r'|\bfunction\b|=>|document\.|querySelector|localStorage|^\s*[{}\[\];]|;\s*$|^%@$|^[\W\d_%@]*$')
 _ITALIAN = re.compile(r'[àèéìòùÀÈÉÌÒÙ’«»…]|\b(il|lo|la|le|gli|di|da|del|della|dei|che|non|per|un|una|con|nel|nella|sul|'
@@ -160,21 +160,44 @@ _ITALIAN = re.compile(r'[àèéìòùÀÈÉÌÒÙ’«»…]|\b(il|lo|la|le|gli|
 NAMES = set('''Account Anthropic Arc Authorization Backup Build Budget Catppuccin Chat Charter Console Earendel
 Endpoint English Esc Everforest Heavy Light Medium Menlo Monaco Mono Nord Solarized Tab Test Download Repository
 Library Applications Localizable Language None One No Cancel Continue Minimize Italiano Arc answered Download failed
-Diagnostics exported Export failed Project verified'''.split()) | {'Arc answered', 'Download failed',
-    'Diagnostics exported', 'Export failed', 'Project verified'}
+Diagnostics exported Export failed Project verified One Pine'''.split()) | {'Arc answered', 'Download failed',
+    'Diagnostics exported', 'Export failed', 'Project verified', 'Rosé Pine'}
 
 
 def italianish(text: str, before: str) -> bool:
     """A text the person reads: Italian words or letters, or a single word handed to a UI sink."""
-    if not re.search(r'[a-zà-ù]', text):
+    if not re.search(r'[a-zà-ù]', text) or text in NAMES:
         return False
-    if _SINKS.search(before) and re.match(r'^[A-ZÀ-Ù][a-zà-ù]+[a-zà-ù…]*$', text):
+    if _SINKS.search(before) and text not in NAMES and re.match(r'^[A-ZÀ-Ù][a-zà-ù]+[a-zà-ù…]*$', text):
         return True
     if _CODE.search(text) and not _ITALIAN.search(text):
         return False
     if _ITALIAN.search(text):
         return True
     return text not in NAMES and bool(re.match(r"^[A-ZÀ-Ù][a-zà-ù’']+(?: [a-zà-ù’']+){0,3}…?$", text))
+
+
+def _after_case_label(before: str) -> bool:
+    """`before` is a `case` line up to a literal: True when the literal comes after the label's
+    colon (`case .done: return "Fatto"`), so it is a value the code hands on, not the pattern."""
+    depth, quoted, i = 0, False, 0
+    while i < len(before):
+        c = before[i]
+        if quoted:
+            if c == '\\':
+                i += 1
+            elif c == '"':
+                quoted = False
+        elif c == '"':
+            quoted = True
+        elif c in '([':
+            depth += 1
+        elif c in ')]':
+            depth -= 1
+        elif c == ':' and depth == 0:
+            return True
+        i += 1
+    return False
 
 
 def unwrapped(path: Path) -> list[Literal]:
@@ -185,9 +208,11 @@ def unwrapped(path: Path) -> list[Literal]:
         if _wrapped(src, lit):
             continue
         line = lines[lit.line - 1]
-        if KEEP in line or re.match(r'\s*(case\b|NSLog|print\(|os_log|logger\.|Logger\()', line):
+        if KEEP in line or re.match(r'\s*(NSLog|print\(|os_log|logger\.|Logger\()', line):
             continue
         before = src[src.rfind('\n', 0, lit.start) + 1:lit.start]
+        if re.match(r'\s*case\b', line) and not _after_case_label(before):
+            continue  # the pattern a switch matches, not a text it shows
         if re.search(r'keywords:\s*$|keywords:.*\?\s*$', before):
             continue  # search words, bilingual on purpose (SettingsSections)
         if re.search(r'(forKey|identifier|Identifier|withExtension|forResource|named|systemSymbolName|symbol|'
@@ -216,6 +241,81 @@ def loader_keys(src: str | None = None) -> list[str]:
     for m in re.finditer(r'(?<![\w.$])t\("((?:[^"\\\n]|\\.)*)"', '\n'.join(l for l in src.split('\n') if not l.lstrip().startswith('//'))):
         keys.append(json.loads('"' + m.group(1) + '"'))
     return keys
+
+
+# ---------------------------------------------------------------- the setup window
+
+SETUP_MODEL = PACKAGING / 'SetupModel.swift'
+# What the first-start window shows (setup-runner forwards these lines; SetupModel.swift `setupText`).
+SETUP_SCRIPT = ROOT / 'scripts' / 'mac-setup.sh'
+SETUP_RUST = [ROOT / 'host' / 'crates' / 'setup' / 'src' / 'prepare_models.rs',
+              ROOT / 'host' / 'crates' / 'engine' / 'src' / 'pull.rs']
+_SETUP_ITALIAN = re.compile(r'[àèéìòù«»]|\b(il|la|le|di|che|non|per|un|una|con|questo|questa|premi|scarico|carico|'
+                            r'pronto|pronti|preparo|controllo|avvio|aspetto|sistemo|ricerca|chat|scaricato|caricato|installato|aggiorno|'
+                            r'memoria|modelli|motore|servizi|pacchetto|manca|richiede)\b', re.I)
+
+
+def _rust_literals(src: str) -> list[tuple[int, str]]:
+    """(line, text) of the string literals of a Rust file's product code, `{…}` written as %@."""
+    src = src.split('#[cfg(test)]')[0]
+    out = []
+    for m in re.finditer(r'(?<![\w#])"((?:[^"\\]|\\.)*)"', src):
+        if src[src.rfind('\n', 0, m.start()):m.start()].lstrip().startswith('//'):
+            continue
+        text = re.sub(r'\\\n\s*', '', m.group(1)).replace('\\"', '"').replace('\\n', '\n')
+        text = re.sub(r'\{[^{}]*\}', '%@', text)
+        out.append((src.count('\n', 0, m.start()) + 1, text))
+    return out
+
+
+def setup_lines() -> list[tuple[str, str]]:
+    """(where, line) of every Italian line the setup path can put in the setup window: the script's
+    phases, failures and notes (the «Dettagli tecnici» log) and its JSON messages, prepare-models'
+    reports and errors, the engine's download errors. A value is written %@."""
+    out = []
+    script = SETUP_SCRIPT.read_text()
+    for n, line in enumerate(script.split('\n'), 1):
+        code = line.split(' #')[0]
+        for m in re.finditer(r'\b(?:phase \w+|failure|note) "((?:[^"\\]|\\.)*)"', code):
+            text = m.group(1)
+            for j in re.finditer(r'\\"(?:message|detail)\\":\\"((?:[^"\\]|\\.)*?)\\"', text):
+                out.append((f'mac-setup.sh:{n}', j.group(1)))
+            if text.startswith('EARENDEL_'):
+                continue
+            text = re.sub(r'\$\{?\w+\}?', '%@', text.replace('\\"', '"'))
+            if _SETUP_ITALIAN.search(text):
+                out.append((f'mac-setup.sh:{n}', text))
+        for j in re.finditer(r'"(?:message|detail)":"([^"]*)"', code):
+            out.append((f'mac-setup.sh:{n}', j.group(1)))
+    for path in SETUP_RUST:
+        for n, text in _rust_literals(path.read_text()):
+            # A sentence: a capital or a value first; fragments (`contains("non entra")`) are not shown.
+            if len(text) > 12 and ' ' in text and re.match(r'[A-ZÀ-Ù%]|il |l’|lo |ora |poi ', text) and re.search(r'[.…]$', text):
+                out.append((f'{path.name}:{n}', text))
+    return out
+
+
+def setup_known() -> tuple[set[str], list[str]]:
+    """The lines `setupText` translates whole (setupLine's cases) and its templates (setupPatterns)."""
+    src = SETUP_MODEL.read_text()
+    body = src[src.index('private func setupLine'):src.index('private let setupPatterns')]
+    lines = {json.loads('"' + m + '"') for m in re.findall(r'case "((?:[^"\\]|\\.)*)":', body)}
+    patterns = src[src.index('private let setupPatterns'):src.index('private func captures')]
+    templates = [json.loads('"' + m + '"') for m in re.findall(r'^\s*\("((?:[^"\\]|\\.)*)",', patterns, re.M)]
+    return lines, templates
+
+
+def setup_translated(line: str, lines: set[str], templates: list[str]) -> bool:
+    """Whether `setupText` gives this line in English: a known line, or a template it fits (each %@
+    stands for a value such as «Arc Light»)."""
+    sample = line.replace('%@', 'Arc Light')
+    if sample in lines or line in lines:
+        return True
+    for template in templates:
+        pattern = '^' + re.escape(template).replace('%@', '(.+?)') + '$'
+        if re.match(pattern, sample, re.S):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------- the table

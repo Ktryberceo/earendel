@@ -88,7 +88,7 @@ enum SessionGrouping: String, CaseIterable {
 
 enum SessionOrder: String, CaseIterable {
     case recent, title
-    var title: String { self == .recent ? L("Ultima attività") : "Titolo (A–Z)" }
+    var title: String { self == .recent ? L("Ultima attività") : L("Titolo (A–Z)") }
 }
 
 /// The host's states (`dotStyle`), grouped the way a person looks for them.
@@ -96,11 +96,11 @@ enum SessionStateFilter: String, CaseIterable {
     case all, working, unread, attention, quiet
     var title: String {
         switch self {
-        case .all: return "Tutte"
-        case .working: return "In corso"
-        case .unread: return "Da leggere"
-        case .attention: return "Da guardare"
-        case .quiet: return "Concluse"
+        case .all: return L("Tutte")
+        case .working: return L("In corso")
+        case .unread: return L("Da leggere")
+        case .attention: return L("Da guardare")
+        case .quiet: return L("Concluse")
         }
     }
 
@@ -202,7 +202,7 @@ func sessionSections(_ rows: [SessionRow], now: Date, calendar: Calendar = .curr
         let bands: [(String, Date)] = [
             (L("OGGI"), today),
             (L("IERI"), calendar.date(byAdding: .day, value: -1, to: today) ?? today),
-            ("ULTIMI 7 GIORNI", calendar.date(byAdding: .day, value: -7, to: today) ?? today),
+            (L("ULTIMI 7 GIORNI"), calendar.date(byAdding: .day, value: -7, to: today) ?? today),
             (L("PRECEDENTI"), .distantPast),
         ]
         for (title, start) in bands {
@@ -396,7 +396,7 @@ struct PaneWidths {
 func relativeAge(_ seconds: Double, now: Date) -> String {
     let delta = max(0, now.timeIntervalSince1970 - seconds)
     switch delta {
-    case ..<60: return "ora"
+    case ..<60: return L("ora")
     case ..<3600: return "\(Int(delta / 60)) min"
     case ..<86_400: return "\(Int(delta / 3600)) h"
     case ..<(7 * 86_400): return "\(Int(delta / 86_400)) g"

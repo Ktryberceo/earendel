@@ -275,10 +275,10 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     /// The example request under the name, worded for what the project is.
     static func suggestion(kind: String, id: String) -> String {
         switch kind {
-        case "web": return "Modifica la pagina o il backend del progetto chiamato \(id) …"
-        case "node": return "Modifica il backend Node del progetto chiamato \(id) …"
-        case "python": return "Modifica il programma Python del progetto chiamato \(id) …"
-        case "rust": return "Modifica il programma Rust del progetto chiamato \(id) …"
+        case "web": return L("Modifica la pagina o il backend del progetto chiamato \(id) …")
+        case "node": return L("Modifica il backend Node del progetto chiamato \(id) …")
+        case "python": return L("Modifica il programma Python del progetto chiamato \(id) …")
+        case "rust": return L("Modifica il programma Rust del progetto chiamato \(id) …")
         default: return L("Modifica il progetto chiamato \(id) …")
         }
     }
@@ -340,7 +340,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 if parsed.count == values.count {
                     self.replaceProjects(parsed, selectedID: previous)
                     self.refreshCloud()
-                    self.status.stringValue = parsed.isEmpty ? L("Nessuna copia di lavoro. Importa una cartella Frontend o Backend.") : "Progetti locali aggiornati."
+                    self.status.stringValue = parsed.isEmpty ? L("Nessuna copia di lavoro. Importa una cartella Frontend o Backend.") : L("Progetti locali aggiornati.")
                 } else { self.status.stringValue = L("Elenco progetti non valido. Riprova.") }
             } else { self.status.stringValue = self.failure(code, value) }
             self.endAction()
@@ -485,7 +485,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 guard let self = self, self.selectedProject?.id == project.id else { return }
                 self.dataAction("/data/import", projectID: project.id,
                     body: ["project_id": project.id, "path": file.path, "closed_confirmed": true],
-                    progress: L("Creazione della copia SQLite…"), success: "Copia SQLite pronta.")
+                    progress: L("Creazione della copia SQLite…"), success: L("Copia SQLite pronta."))
             }
         }
     }
@@ -575,7 +575,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         guard !busy, !pickerOpen, !previewActive, !stopRequested,
               let project = selectedProject else { return }
         dataAction("/data/inspect", projectID: project.id, body: ["project_id": project.id],
-                   progress: L("Verifica della copia SQLite…"), success: "Stato dati aggiornato.", allowEmpty: true)
+                   progress: L("Verifica della copia SQLite…"), success: L("Stato dati aggiornato."), allowEmpty: true)
     }
 
     @objc private func rollbackData() {
@@ -586,7 +586,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 button: L("Ripristina copia precedente")) { [weak self] in
             guard let self = self, self.selectedProject?.id == project.id else { return }
             self.dataAction("/data/rollback", projectID: project.id, body: ["project_id": project.id],
-                            progress: L("Ripristino della copia SQLite…"), success: "Versione precedente ripristinata.")
+                            progress: L("Ripristino della copia SQLite…"), success: L("Versione precedente ripristinata."))
         }
     }
 
@@ -811,7 +811,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard previewOrigin != nil, previewActive, !stopRequested else { return }
         status.stringValue = apiConnected
-            ? "Anteprima caricata. API locale avviata (durata massima 5 minuti)."
+            ? L("Anteprima caricata. API locale avviata (durata massima 5 minuti).")
             : L("Anteprima caricata. Nessuna API locale avviata (durata massima 5 minuti).")
     }
 
@@ -878,7 +878,7 @@ struct WebConsoleEntry: Equatable {
 
     var prefix: String {
         switch level {
-        case "error": return "errore"
+        case "error": return L("errore")
         case "warn": return "avviso"
         case "info": return "info"
         case "debug": return "debug"

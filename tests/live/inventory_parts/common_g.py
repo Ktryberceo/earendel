@@ -96,11 +96,11 @@ def g_settings(ctx, section: str | None = None, sub: str | None = None, item: st
     ctx.open_settings(ctx.L(item))
     # A search left in the field (the window keeps it between openings) lists results instead of
     # the sections: second run 2026-11-04, every row from G-045 stayed on «Fornitori › Account».
-    if ctx.d.value("AXTextField", "=Cerca (⌘F)", window=SET):
-        ctx.d.focus("AXTextField", "=Cerca (⌘F)", window=SET, required=False)
+    if ctx.d.value("AXTextField", "=" + ctx.L("Cerca (⌘F)"), window=SET):
+        ctx.d.focus("AXTextField", "=" + ctx.L("Cerca (⌘F)"), window=SET, required=False)
         g_clear_field(ctx)
         ctx.d.key(KEY_ESCAPE)
-        ctx.d.wait(lambda: not ctx.d.value("AXTextField", "=Cerca (⌘F)", window=SET), 3)
+        ctx.d.wait(lambda: not ctx.d.value("AXTextField", "=" + ctx.L("Cerca (⌘F)"), window=SET), 3)
     for name in [n for n in (section, sub) if n]:
         ctx.d.press("AXButton", "=" + ctx.L(name), window=SET, required=False)
         time.sleep(0.4)

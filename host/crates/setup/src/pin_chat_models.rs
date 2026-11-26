@@ -6,6 +6,7 @@
 //! the Python functions do (universal-newline reads, the same `import` lines dropped by prefix,
 //! the same one-shot `str.replace` calls).
 
+use earendel_i18n::{tr, trf};
 use crate::http::{self, PyResult, Request};
 use crate::py::{self, dict, s};
 use crate::pyjson;
@@ -482,7 +483,7 @@ impl Pins<'_> {
         let mut meta = body.get("meta").cloned().unwrap_or(Val::Dict(vec![]));
         meta.set("tags", Val::List(cloud_tags(family).iter().map(|tag| dict(vec![("name", s(tag))])).collect()));
         meta.set("profile_image_url", s(&icon_data_url(family)));
-        meta.set("description", s(&if plan { "Nel cloud, con il tuo piano ChatGPT: i messaggi di questa chat vanno a OpenAI.".to_string() } else { format!("Nel cloud: i messaggi di questa chat vanno a {provider}.") }));
+        meta.set("description", s(&if plan { tr("Nel cloud, con il tuo piano ChatGPT: i messaggi di questa chat vanno a OpenAI.").to_string() } else { trf!("Nel cloud: i messaggi di questa chat vanno a {}.", provider) }));
         // Never the sessions search: its results (other chats, journals of projects without cloud
         // consent) would leave the Mac (security review 2026-11-02, S1; cloud_gate::cloud_tool_ids).
         meta.set("toolIds", Val::List(if with_files { vec![s(FILE_TOOL_ID)] } else { vec![] }));
@@ -621,9 +622,9 @@ impl Pins<'_> {
         }
         let body = dict(vec![
             ("id", s(SEE_IMAGE_ID)),
-            ("name", s("Vede le foto")),
+            ("name", s(tr("Vede le foto"))),
             ("content", Val::Str(read_text(&path)?)),
-            ("meta", dict(vec![("description", s("Legge le foto allegate e le passa al modello della chat."))])),
+            ("meta", dict(vec![("description", s(tr("Legge le foto allegate e le passa al modello della chat.")))])),
         ]);
         self.ensure_function(SEE_IMAGE_ID, &body, token, "Non sono riuscito a installare il filtro che legge le foto.")
     }
@@ -635,9 +636,9 @@ impl Pins<'_> {
         }
         let body = dict(vec![
             ("id", s(BUDGET_ID)),
-            ("name", s("Tiene il prompt nella finestra")),
+            ("name", s(tr("Tiene il prompt nella finestra"))),
             ("content", Val::Str(budget_source(&self.scripts, self.profile.chat_num_ctx)?)),
-            ("meta", dict(vec![("description", s("Accorcia solo la richiesta inviata al modello. La chat salvata resta intera."))])),
+            ("meta", dict(vec![("description", s(tr("Accorcia solo la richiesta inviata al modello. La chat salvata resta intera.")))])),
         ]);
         self.ensure_function(BUDGET_ID, &body, token, "Non sono riuscito a installare il filtro del contesto.")
     }
@@ -959,6 +960,8 @@ fn get(item: &Val, key: &str) -> PyResult<Option<Val>> {
 
 /// `python3 pin-chat-models.py`.
 pub fn cli() -> i32 {
+    // What it writes into the chat (model descriptions, filter names) follows the app's language.
+    earendel_i18n::install();
     let docker = chat_context::NativeDocker;
     let outcome = Pins::from_env(&docker).and_then(|p| p.main());
     match outcome {

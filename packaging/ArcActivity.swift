@@ -122,11 +122,11 @@ enum ArcNotice: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .approval: return "Approvazione richiesta"
-        case .needsAnswer: return "Arc ha bisogno di una risposta"
-        case .replyReady: return "Risposta pronta"
-        case .failed: return "Lavoro non riuscito"
-        case .background: return "Lavoro in background finito"
+        case .approval: return L("Approvazione richiesta")
+        case .needsAnswer: return L("Arc ha bisogno di una risposta")
+        case .replyReady: return L("Risposta pronta")
+        case .failed: return L("Lavoro non riuscito")
+        case .background: return L("Lavoro in background finito")
         }
     }
 
@@ -174,7 +174,7 @@ func sessionsAsking(before: [String: String]?, now: [String: String]) -> [(chat:
 /// The text of a notification for a chat that asks for the person, and of «Prova notifica».
 func askingNotice(_ kind: ArcNotice, title: String) -> (title: String, body: String) {
     switch kind {
-    case .approval: return ("Arc aspetta un’approvazione", "«\(title)»: apri la chat per approvare o rifiutare.")
+    case .approval: return (L("Arc aspetta un’approvazione"), L("«\(title)»: apri la chat per approvare o rifiutare."))
     default: return (L("Arc ha una domanda per te"), L("«\(title)»: apri la chat per rispondere."))
     }
 }
@@ -297,11 +297,11 @@ enum TestNoticeResult: Equatable {
 
     var text: String {
         switch self {
-        case .shown: return "Inviata: la vedi in alto a destra e nel Centro Notifiche."
-        case .denied: return "macOS non permette le notifiche a Earendel. Accendile in Impostazioni di Sistema › Notifiche › Earendel."
-        case .silent: return "Permesse, ma con lo stile «Nessuno»: in Impostazioni di Sistema › Notifiche › Earendel scegli «Avvisi» o «Banner»."
-        case .notDelivered: return "macOS non l’ha mostrata: controlla Full immersion (Non disturbare) e Impostazioni di Sistema › Notifiche › Earendel."
-        case .failed(let why): return "Non inviata: \(why)"
+        case .shown: return L("Inviata: la vedi in alto a destra e nel Centro Notifiche.")
+        case .denied: return L("macOS non permette le notifiche a Earendel. Accendile in Impostazioni di Sistema › Notifiche › Earendel.")
+        case .silent: return L("Permesse, ma con lo stile «Nessuno»: in Impostazioni di Sistema › Notifiche › Earendel scegli «Avvisi» o «Banner».")
+        case .notDelivered: return L("macOS non l’ha mostrata: controlla Full immersion (Non disturbare) e Impostazioni di Sistema › Notifiche › Earendel.")
+        case .failed(let why): return L("Non inviata: \(why)")
         }
     }
 

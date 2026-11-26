@@ -557,7 +557,7 @@ final class TerminalDockView: NSView {
 
     private func render() {
         let tabs = [SessionTabsBar.Tab(title: L("Comandi di Arc"), state: "idle", closable: false)] + shells.map {
-            SessionTabsBar.Tab(title: $0.session?.exited == true ? $0.title + " · terminata" : $0.title,
+            SessionTabsBar.Tab(title: $0.session?.exited == true ? $0.title + L(" · terminata") : $0.title,
                                state: $0.session?.exited == false ? "working" : "done")
         }
         tabsBar.show(tabs, active: active)

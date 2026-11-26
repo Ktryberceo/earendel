@@ -1,9 +1,10 @@
 //! Earendel's language for the texts the host writes for the person (docs/i18n.md).
 //!
 //! The app writes "it" or "en" to `language` in the support folder at launch and when
-//! Impostazioni › Generale › Lingua changes; anything else, or no file, is Italian. Only the running
-//! server reads the file (`install`, called by `earendel-host`), so tests and the other binaries keep
-//! the Italian they assert; `EARENDEL_LANGUAGE` decides when set.
+//! Impostazioni › Generale › Lingua changes; anything else, or no file, is Italian. Only a process
+//! that calls `install` reads the file (`earendel-host`, and `earendel-setup pin-chat-models` for what
+//! it writes into the chat), so tests and the other binaries keep the Italian they assert;
+//! `EARENDEL_LANGUAGE` decides when set.
 //!
 //! Italian is the source: a text is written in Italian at its call site through `tr("…")` (a plain
 //! text) or `trf!("… {} …", value)` (a text with values), and its English is in `en.rs`, keyed by
