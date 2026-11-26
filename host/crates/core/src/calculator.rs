@@ -1140,32 +1140,6 @@ pub fn answer_matches(prose: &str, verified_text: &str) -> bool {
     answer_matches_checked(prose, verified_text).unwrap_or(false)
 }
 
-fn s<'a>(params: &'a Value, key: &str) -> &'a str {
-    params.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
-pub fn bridge(function: &str, params: &Value, state: &Value) -> Result<Value, String> {
-    let _ = state;
-    Ok(match function {
-        "verify" => verify(s(params, "expression")).to_json(),
-        "extract" => {
-            let embedded = crate::py::truthy(crate::py::get(params, "embedded"));
-            extract(s(params, "text"), embedded).map(|r| r.to_json()).unwrap_or(Value::Null)
-        }
-        "answer_matches" => Value::Bool(answer_matches_checked(s(params, "prose"), s(params, "verified_text"))?),
-        "format_value" => {
-            let value = Decimal::parse(s(params, "value")).ok_or("format_value: not a Decimal")?;
-            Value::String(format_value(&value))
-        }
-        "_prepare" => Value::String(_prepare(s(params, "text"))),
-        "_spans" => json!(_spans(s(params, "work"))),
-        "_compact" => Value::String(_compact(s(params, "text"))),
-        "_contained" => Value::Bool(_contained(s(params, "smaller"), s(params, "larger"))),
-        "_is_request" => Value::Bool(_is_request(s(params, "text"), s(params, "span"))),
-        _ => return Err(format!("calculator.{function} is not ported")),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
