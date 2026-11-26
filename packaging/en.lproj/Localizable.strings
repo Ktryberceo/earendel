@@ -1866,3 +1866,7 @@
 "%@ byte" = "%@ bytes";
 " · in pausa" = " · paused";
 " · terminata" = " · ended";
+"Carico il livello più grande che entra adesso nella memoria libera…" = "Loading the largest level that fits in the free memory now…";
+"%@ non entra adesso nella memoria libera del Mac: rispondo con %@, il livello più grande che entra. %@ prende il suo posto da solo appena c'è spazio." = "%@ does not fit in the Mac's free memory now: %@ answers, the largest level that fits. %@ takes its place by itself as soon as there is room.";
+"Nessun livello di Arc entra adesso nella memoria libera del Mac: %@. Chiudi le app che usano più memoria e premi Riprova." = "No level of Arc fits in the Mac's free memory now: %@. Quit the apps that use the most memory and click Try again.";
+"%@ pronto." = "%@ ready.";

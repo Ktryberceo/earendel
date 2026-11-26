@@ -254,7 +254,10 @@ enum FirstRunCheck {
                      "Configuro la chat e verifico i collegamenti.", "Preparo la ricerca web.", "Earendel è pronto.", "Ricerca web pronta.",
                      "Arc Light pronto.", "Carico Arc Light in memoria…", "Download completato: Arc Light.", "Preparazione dei modelli interrotta.",
                      "Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log. Premi Riprova.",
-                     "La chat non si è aperta. Fai di nuovo doppio clic su Earendel."]
+                     "La chat non si è aperta. Fai di nuovo doppio clic su Earendel.",
+                     "Carico il livello più grande che entra adesso nella memoria libera…", "Arc Medium (Gemma 4 26B-A4B) pronto.",
+                     "Arc Heavy (Qwen3.6 35B-A3B) non entra adesso nella memoria libera del Mac: rispondo con Arc Medium (Gemma 4 26B-A4B), il livello più grande che entra. Arc Heavy prende il suo posto da solo appena c'è spazio.",
+                     "Nessun livello di Arc entra adesso nella memoria libera del Mac: servono 11,5 GB. Chiudi le app che usano più memoria e premi Riprova."]
         for line in lines {
             let shown = setupText(line)
             expect(english ? shown != line : shown == line, "runner line \(english ? "translated" : "kept"): \(line) -> \(shown)")

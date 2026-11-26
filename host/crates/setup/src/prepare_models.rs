@@ -134,6 +134,38 @@ pub fn not_loaded(name: &str, reason: &str) -> String {
     format!("{name} non si è caricato: {reason}. Premi Riprova.")
 }
 
+/// The model a level uses, as a person reads it (2026-11-26, founder: a level is always named with
+/// its model): the engine's own title (`GET /earendel/downloads`, «Usa per» included), else Arc's.
+pub fn default_title(model: &str) -> &'static str {
+    match model {
+        LIGHT => "Qwen3.5 4B",
+        MEDIUM => "Gemma 4 26B-A4B",
+        HEAVY => "Qwen3.6 35B-A3B",
+        _ => "",
+    }
+}
+
+/// «Arc Medium (Gemma 4 26B-A4B)».
+pub fn named(label: &str, title: &str) -> String {
+    if title.is_empty() {
+        label.to_string()
+    } else {
+        format!("{label} ({title})")
+    }
+}
+
+/// How long startup waits for the engine to load a level in place of one that does not fit: the
+/// engine's reaper tries every 5 s, and Medium's 31 GB read from the SSD in well under a minute.
+pub const LEVEL_WAIT_S: f64 = 180.0;
+
+/// Why no level loaded at all, and the one thing to do.
+pub fn no_level(reason: &str) -> String {
+    format!(
+        "Nessun livello di Arc entra adesso nella memoria libera del Mac: {}. Chiudi le app che usano più memoria e premi Riprova.",
+        reason.trim().trim_end_matches('.')
+    )
+}
+
 fn runtime(message: impl Into<String>) -> PyExc {
     PyExc::new("RuntimeError", message)
 }
@@ -271,6 +303,60 @@ pub trait Prepare {
         earendel_host::resident_model::io::monotonic()
     }
 
+    fn sleep(&self, seconds: f64) {
+        std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+    }
+
+    /// [`default_title`], or the engine's title for `model` when it gives one.
+    fn title(&self, model: &str) -> String {
+        let rows = http::urlopen(&Request::get(format!("{}/earendel/downloads", self.config().ollama_url), 5.0))
+            .and_then(|mut r| r.read_all())
+            .and_then(|b| pyjson::loads_bytes(&b));
+        let rows = rows.ok().and_then(|d| d.get("models").cloned());
+        if let Some(Val::List(rows)) = &rows {
+            for row in rows {
+                if row.get("name").is_some_and(|n| py_eq(n, &Val::Str(model.into()))) {
+                    if let Some(Val::Str(t)) = row.get("title") {
+                        if !t.trim().is_empty() {
+                            return t.trim().to_string();
+                        }
+                    }
+                }
+            }
+        }
+        default_title(model).to_string()
+    }
+
+    /// Light was refused because the level the engine plans does not fit now (2026-11-26 00:43):
+    /// the engine loads the largest level that fits in its place within seconds. The first level
+    /// loaded that answers, largest first; `Err` with `reason` when none does in [`LEVEL_WAIT_S`].
+    fn wait_for_level(&self, reason: &str) -> PyResult<&'static str> {
+        self.report(
+            "loading",
+            "Carico il livello più grande che entra adesso nella memoria libera…",
+            &format!("{}.", reason.trim().trim_end_matches('.')),
+            Val::Null,
+        );
+        let tries = (LEVEL_WAIT_S / 2.0).ceil() as usize;
+        for attempt in 0..=tries {
+            let loaded = self.loaded_names()?;
+            for model in [HEAVY, MEDIUM, LIGHT] {
+                if !loaded.iter().any(|u| py_eq(u, &Val::Str(model.into()))) {
+                    continue;
+                }
+                match self.touch(model) {
+                    Ok(_) => return Ok(model),
+                    Err(error) if error.is("Exception") => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            if attempt < tries {
+                self.sleep(2.0);
+            }
+        }
+        Err(runtime(no_level(reason)))
+    }
+
     /// `Path.home()`
     fn home(&self) -> PathBuf {
         earendel_host::resident_model::io::home()
@@ -356,6 +442,7 @@ pub trait Prepare {
         }
         let order: Vec<&str> = [HEAVY, LIGHT].into_iter().filter(|m| present(m)).collect();
         let mut heavy_error: Option<String> = None;
+        let mut light_error: Option<String> = None;
         for model in &order {
             let name = label(model).unwrap_or(model);
             self.report("loading", &format!("Carico {name} in memoria…"), "Lo carico e controllo che risponda a una domanda breve.", Val::Null);
@@ -363,8 +450,33 @@ pub trait Prepare {
             match outcome {
                 Ok(()) => {}
                 Err(error) if error.is("Exception") && *model == HEAVY => heavy_error = Some(ollama_reason(&error)),
-                Err(error) if error.is("Exception") => return Err(runtime(not_loaded(name, &ollama_reason(&error)))),
+                Err(error) if error.is("Exception") => light_error = Some(ollama_reason(&error)),
                 Err(error) => return Err(error),
+            }
+        }
+        if let Some(reason) = &light_error {
+            // A refusal that is not about memory (a broken file, a crash), or Light itself not fitting
+            // (nothing smaller would), stops here, as before: only a refusal with another level's
+            // numbers means the engine is about to load a level in its place.
+            let memory = ["memory", "memoria"].iter().any(|w| reason.contains(w));
+            let light = label(LIGHT).unwrap_or(LIGHT);
+            if !memory || reason.trim_start().starts_with(light) {
+                return Err(runtime(not_loaded(light, reason)));
+            }
+            // The engine loads the largest level that fits in place of the planned one: startup
+            // waits for it, never ends without a chat while some level fits.
+            let level = self.wait_for_level(heavy_error.as_deref().unwrap_or(reason))?;
+            if level == MEDIUM {
+                let standing = named(label(MEDIUM).unwrap_or(MEDIUM), &self.title(MEDIUM));
+                let planned = named(label(HEAVY).unwrap_or(HEAVY), &self.title(HEAVY));
+                let short = label(HEAVY).unwrap_or(HEAVY);
+                self.report(
+                    "ready",
+                    &format!("{standing} pronto."),
+                    &format!("{planned} non entra adesso nella memoria libera del Mac: rispondo con {standing}, il livello più grande che entra. {short} prende il suo posto da solo appena c'è spazio."),
+                    Val::int(100),
+                );
+                return Ok(());
             }
         }
         let loaded = self.loaded_names()?;

@@ -29,6 +29,9 @@ struct Fake {
     touch_calls: RefCell<Vec<String>>,
     touch_errors: RefCell<VecDeque<Option<PyExc>>>,
     loaded: Option<Vec<Val>>,
+    /// What the engine has loaded at each look, before `loaded` (the engine loads a level later).
+    loaded_seq: RefCell<VecDeque<Vec<Val>>>,
+    sleeps: RefCell<usize>,
     dual: Option<bool>,
     embedded: bool,
     /// The engine says Light yields its room to Heavy (memory plan).
@@ -133,7 +136,14 @@ impl Prepare for Fake {
         }
     }
 
+    fn sleep(&self, _seconds: f64) {
+        *self.sleeps.borrow_mut() += 1;
+    }
+
     fn loaded_names(&self) -> PyResult<Vec<Val>> {
+        if let Some(next) = self.loaded_seq.borrow_mut().pop_front() {
+            return Ok(next);
+        }
         match &self.loaded {
             Some(l) => Ok(l.clone()),
             None => Ok(self.resident().loaded_names()?.iter().map(earendel_host::resident_model::io::value_to_val).collect()),
@@ -857,4 +867,63 @@ fn test_light_that_does_not_fit_says_what_to_do_once() {
         error.message,
         "Arc Light non entra in memoria con quello che il Mac ha aperto adesso (servono 9,4 GB compreso il margine, macOS ne ha liberi 5,1). Chiudi le app che usano più memoria e premi Riprova."
     );
+}
+
+/// 2026-11-26 00:43 (~/Library/Logs/Earendel/Setup/20261126-004353-9b52e7f4): Heavy (Qwen3.6 35B-A3B
+/// Q8) needed 45.2 GB with the margin and macOS had 44.7; Light's short answer was refused with
+/// Heavy's numbers and the setup stopped with exit 1, no chat, though Medium and Light fit. The engine
+/// now loads the largest level that fits in Heavy's place: startup waits for it and says which one
+/// and why, each named with its model.
+fn run_heavy_short(loaded_seq: Vec<Vec<&str>>, light_reason: &str) -> (Fake, PyResult<()>) {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (HEAVY, "gguf"), (MEDIUM, "gguf")]))].into();
+    let heavy = "Arc Heavy is waiting for the Mac to free memory (it needs 45.2 GB including the margin, macOS has 44.7 free). I am not loading it so the Mac does not swap: it loads by itself as soon as there is room.";
+    *fake.touch_errors.borrow_mut() = vec![Some(PyExc::new("RuntimeError", heavy)), Some(PyExc::new("RuntimeError", light_reason))].into();
+    *fake.loaded_seq.borrow_mut() = loaded_seq.into_iter().map(|l| l.into_iter().map(|m| Val::Str(m.into())).collect()).collect();
+    fake.loaded = Some(vec![]);
+    let result = fake.prepare();
+    (fake, result)
+}
+
+const HEAVY_WAITS: &str = "Arc Heavy is waiting for the Mac to free memory (it needs 45.2 GB including the margin, macOS has 44.7 free). I am not loading it so the Mac does not swap: it loads by itself as soon as there is room.";
+
+#[test]
+fn test_embedded_engine_starts_on_medium_when_heavy_does_not_fit_now() {
+    let (fake, result) = run_heavy_short(vec![vec![], vec![], vec![MEDIUM], vec![MEDIUM]], HEAVY_WAITS);
+    result.unwrap();
+    assert!(fake.touch_calls.borrow().contains(&MEDIUM.to_string()), "the level that stands in answers first: {:?}", fake.touch_calls.borrow());
+    assert_eq!(*fake.sleeps.borrow(), 2, "it waited for the engine, briefly");
+    let reports = fake.reports.borrow();
+    let last = reports.last().unwrap();
+    assert_eq!((last.0.as_str(), last.1.as_str()), ("ready", "Arc Medium (Gemma 4 26B-A4B) pronto."), "{last:?}");
+    assert!(last.2.contains("Arc Heavy (Qwen3.6 35B-A3B) non entra adesso") && last.2.contains("prende il suo posto da solo"), "{last:?}");
+    assert!(reports.iter().any(|r| r.0 == "loading" && r.1.contains("livello più grande")), "the wait is said: {reports:?}");
+}
+
+#[test]
+fn test_embedded_engine_starts_on_light_when_only_light_fits() {
+    let (fake, result) = run_heavy_short(vec![vec![], vec![LIGHT], vec![LIGHT]], HEAVY_WAITS);
+    result.unwrap();
+    let reports = fake.reports.borrow();
+    let last = reports.last().unwrap();
+    assert_eq!((last.0.as_str(), last.1.as_str()), ("ready", "Arc Light pronto."), "{last:?}");
+    assert!(last.2.contains("Arc Heavy non è pronto") && last.2.contains("45.2 GB") && last.2.contains("Arc Light"), "{last:?}");
+}
+
+#[test]
+fn test_embedded_engine_with_no_level_that_fits_says_so_and_what_to_do() {
+    let (fake, result) = run_heavy_short(vec![], HEAVY_WAITS);
+    let error = result.unwrap_err();
+    assert!(error.message.starts_with("Nessun livello di Arc entra adesso nella memoria libera del Mac") && error.message.contains("45.2 GB") && error.message.contains("premi Riprova"), "{}", error.message);
+    assert!(*fake.sleeps.borrow() >= 60, "it waited for the engine before giving up: {}", fake.sleeps.borrow());
+}
+
+#[test]
+fn test_embedded_engine_light_failing_for_another_reason_stops_at_once() {
+    let (fake, result) = run_heavy_short(vec![vec![LIGHT]], "llama-server could not load qwen3.5-9b: invalid model file");
+    let error = result.unwrap_err();
+    assert!(error.message.contains("Arc Light non si è caricato") && error.message.contains("invalid model file"), "{}", error.message);
+    assert_eq!(*fake.sleeps.borrow(), 0);
 }
