@@ -352,63 +352,6 @@ pub fn main() -> PyResult<String> {
     Ok(pycompat::json::Dumps::new().indent(1).dumps(&this_mac(&Globals::default(), &Native)?))
 }
 
-// ----------------------------------------------------------------------------- bridge
-
-/// A `tok_s` key as the bridge spells it: str keys stay str, others (ints) come NUL-prefixed.
-fn key_val(k: &str) -> Val {
-    match k.strip_prefix('\u{0}') {
-        Some(raw) => io::value_to_val(&serde_json::from_str::<Value>(raw).unwrap_or(Value::Null)),
-        None => Val::str(k),
-    }
-}
-
-fn need<'a>(v: &'a Val, key: &str) -> PyResult<&'a Val> {
-    match v {
-        Val::Dict(_) => v.get(key).ok_or_else(|| key_error(key)),
-        other => Err(PyExc::new("TypeError", format!("'{}' object is not subscriptable", io::val_type(other)))),
-    }
-}
-
-/// A catalogue entry from its codec-encoded dict.
-pub fn model_from(v: &Value) -> PyResult<Model> {
-    let v = io::value_to_val(v);
-    let roles = match need(&v, "roles")? {
-        Val::List(items) => items.clone(),
-        Val::Str(s) => s.chars().map(|c| Val::str(c.to_string())).collect(),
-        other => return Err(PyExc::new("TypeError", format!("argument of type '{}' is not iterable", io::val_type(other)))),
-    };
-    let tok_s = match need(&v, "tok_s")? {
-        Val::Dict(pairs) => pairs.iter().map(|(k, s)| (key_val(k), s.clone())).collect(),
-        other => return Err(PyExc::new("AttributeError", format!("'{}' object has no attribute 'items'", io::val_type(other)))),
-    };
-    Ok(Model {
-        tag: need(&v, "tag")?.clone(),
-        roles,
-        resident_gib: need(&v, "resident_gib")?.clone(),
-        shippable: need(&v, "shippable")?.clone(),
-        licence: need(&v, "licence")?.clone(),
-        tok_s,
-        rank: need(&v, "rank")?.clone(),
-        holder: v.get("holder").cloned().unwrap_or(Val::Null),
-    })
-}
-
-/// The globals a bridge call carries in `_globals` (codec-encoded), else the module's table.
-pub fn globals_from(p: &Value) -> PyResult<Globals> {
-    let mut g = Globals::default();
-    let state = &p["_globals"];
-    if let Some(items) = state["CATALOG"].as_array() {
-        g.catalog = items.iter().map(model_from).collect::<PyResult<_>>()?;
-    }
-    if let Val::Dict(pairs) = &io::value_to_val(&state["SPEED_FLOOR"]) {
-        g.speed_floor = pairs.clone();
-    }
-    if let Some(gib) = state["GIB"].as_i64() {
-        g.gib = i128::from(gib);
-    }
-    Ok(g)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
