@@ -1393,15 +1393,15 @@ fn every_way_a_job_stops_is_said_plainly_with_a_next_step_in_both_languages() {
     ];
     let loading = json!({"metrics": {"upstream_status": 503}});
     let code = pycompat::pyre!(r"\b[a-z0-9]+_[a-z0-9_]+\b");
-    let next_it = ["Scrivimi", "scrivimi", "Riprova", "riprova", "Chiedimi", "chiedimi", "Prova "];
-    let next_en = ["Tell me", "tell me", "Try again", "try again", "Ask me", "ask me", "Try "];
+    let next_it = ["Scrivimi", "scrivimi", "Riprova", "riprova", "Chiedimi", "chiedimi", "Prova ", "Riavvia", "Installalo", "Allegalo", "Scegli"];
+    let next_en = ["Tell me", "tell me", "Try again", "try again", "Ask me", "ask me", "Try ", "Restart", "Install it", "Attach it", "Choose"];
     for english in [false, true] {
         let before = earendel_i18n::FORCED.with(|f| f.replace(Some(english)));
         let next = if english { &next_en } else { &next_it };
         for reason in reasons {
             for result in [json!({}), loading.clone()] {
                 let failed = failure_text(reason, &result, &[]).unwrap();
-                for text in [incomplete_text(&failed), super::nothing_kept_text(&failed, reason, &result), super::run_only_failure_text(reason), super::broken_job_text("")] {
+                for text in [incomplete_text(&failed), super::nothing_kept_text(&failed, reason, &result), super::run_only_failure_text(reason)] {
                     assert!(!code.is_search(&text), "{reason}: internal word in «{text}»");
                     assert!(next.iter().any(|n| text.contains(n)), "{reason}: no next step in «{text}»");
                     if english {
@@ -1415,6 +1415,22 @@ fn every_way_a_job_stops_is_said_plainly_with_a_next_step_in_both_languages() {
         earendel_i18n::FORCED.with(|f| f.set(before));
     }
     assert!(failure_text("turn_limit", &json!({}), &[]).unwrap().contains("tutti i passi"));
+    // An error raised in the host itself (owned.rs `Err(Exc)`): by its message, never one sentence for all.
+    let raised = ["project_prerequisite_missing", "project_confinement_unavailable", "attachment_unreadable", "copied_data_selection_required",
+                  "artifact_publication_failed", "source_finalization_timeout", "developer_deadline", "unsafe_job_record", "KeyError"];
+    for english in [false, true] {
+        let before = earendel_i18n::FORCED.with(|f| f.replace(Some(english)));
+        let next = if english { &next_en } else { &next_it };
+        for reason in raised {
+            let text = super::broken_job_text(reason, "");
+            assert!(!code.is_search(&text) && next.iter().any(|n| text.contains(n)), "{reason}: «{text}»");
+            if english {
+                assert!(!["Il lavoro", "Non ho", "progetto", "modello"].iter().any(|w| text.contains(w)), "{reason}: Italian in «{text}»");
+            }
+        }
+        earendel_i18n::FORCED.with(|f| f.set(before));
+    }
+    assert!(!super::broken_job_text("project_prerequisite_missing", "").contains("errore interno"));
 }
 
 /// A regenerated answer that cannot be given again said «Invia un nuovo turno esplicito» and

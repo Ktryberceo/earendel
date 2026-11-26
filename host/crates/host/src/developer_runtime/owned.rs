@@ -243,7 +243,7 @@ impl<'e> Rt<'e> {
                 let reason = self.dict_get_default(turn, "developer_failure_reason", s("job_or_publication_failed"))?;
                 let receipt = self.job_receipt(turn, identity, "failed", vec![("reason", reason)])?;
                 self.record_failure(record, &receipt)?;
-                let text = super::broken_job_text(&self.migration_notice(turn)?);
+                let text = super::broken_job_text(&error.message(), &self.migration_notice(turn)?);
                 self.terminal_message(lp, turn, &s(&text))?;
                 self.update(turn, vec![("outcome", s("fallita")), ("phase", s("fallita")), ("notice", s(&text)), ("settled", json!(true))])
             })(),

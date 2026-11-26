@@ -1132,10 +1132,35 @@ pub fn run_only_failure_text(reason: &str) -> String {
     earendel_i18n::trf!("Non ho potuto rispondere: {}. Non ho cambiato nessun file del progetto. {}", why, next)
 }
 
-/// The text of a job that ended on an error of the host itself, before any delivery (owned.rs): no
-/// program is ready, and what to do next (it said «Non dichiaro un eseguibile disponibile»).
-pub fn broken_job_text(notice: &str) -> String {
-    trf!("Il lavoro si è fermato per un errore interno di Earendel prima della consegna: non c’è un programma pronto da usare. Riprova la richiesta; se si ripete, scrivila con altre parole.{}", notice)
+/// The text of a job that ended on an error raised in the host (owned.rs's `Err(Exc)` branch), by the
+/// error's message: what happened and what to do next. It said «Non dichiaro un eseguibile
+/// disponibile» for every cause, a missing tool on a fresh Mac included.
+pub fn broken_job_text(reason: &str, notice: &str) -> String {
+    let (what, next) = match reason {
+        "project_prerequisite_missing" => (
+            tr("Il lavoro non è partito: su questo Mac manca lo strumento che serve a questo tipo di progetto (rustc e clang per Rust, python3 per Python, node per Node)."),
+            tr("Installalo e riprova, oppure chiedi lo stesso programma in un altro linguaggio."),
+        ),
+        "project_confinement_unavailable" => (
+            tr("Il lavoro non è partito: lo spazio protetto in cui Earendel esegue i comandi non è disponibile."),
+            tr("Riavvia Earendel e riprova la richiesta."),
+        ),
+        "attachment_unreadable" => (tr("Il lavoro non è partito: non riesco a leggere un allegato del messaggio."), tr("Allegalo di nuovo, o in un altro formato, e riprova.")),
+        "copied_data_selection_required" => (
+            tr("Il lavoro non è partito: per questa richiesta serve una copia del database scelta in Progetti locali."),
+            tr("Scegli la copia in Progetti locali e riprova."),
+        ),
+        "artifact_publication_failed" | "artifact_storage_failed" | "artifact_verification_failed" | "source_publication_failed" | "invalid_source_export"
+        | "source_finalization_timeout" | "developer_deadline" => (
+            tr("Il lavoro è finito, ma non sono riuscito a mettere il progetto nella chat."),
+            tr("I file sono nella cartella del progetto: scrivimi cosa fare e continuo da lì, oppure riprova la richiesta."),
+        ),
+        _ => (
+            tr("Il lavoro si è fermato per un errore interno di Earendel prima della consegna: non c’è un programma pronto da usare."),
+            tr("Riprova la richiesta; se si ripete, scrivila con altre parole."),
+        ),
+    };
+    format!("{what} {next}{notice}")
 }
 
 /// A failed job's text when nothing of the project could be kept for the person: what to do next.
