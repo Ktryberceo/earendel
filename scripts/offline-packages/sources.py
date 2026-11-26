@@ -8,8 +8,14 @@ here against the registry's own record, so a source that does not match its pin 
   cargo:  cargo/Cargo.lock -> sources-cargo.json         [{name, version, url, size, sha256}]
           (https://static.crates.io/crates/<name>/<name>-<version>.crate, size from its Content-Length)
 
-Usage: python3 -I sources.py python|cargo
+  npm:    npm/package-lock.json -> sources-npm.json     [{path, name, version, url, size, sha256, integrity}]
+          (the lock's tarballs for macOS on Apple silicon: other systems' optional binaries are left out;
+          each one fetched once here to measure it, its sha512 checked against the lock's integrity)
+
+Usage: python3 -I sources.py python|cargo|npm
 """
+import base64
+import hashlib
 import json
 import os
 import re
@@ -61,5 +67,36 @@ def cargo():
     print(f"sources: {len(out)} crates, {sum(e['size'] for e in out) / 1e6:.0f} MB -> {path}")
 
 
+def for_this_mac(entry):
+    oses, cpus = entry.get("os"), entry.get("cpu")
+    ok_os = not oses or any(o == "darwin" or (o.startswith("!") and o != "!darwin") for o in oses)
+    ok_cpu = not cpus or any(c == "arm64" or (c.startswith("!") and c != "!arm64") for c in cpus)
+    return ok_os and ok_cpu
+
+
+def npm():
+    lock = json.load(open(os.path.join(HERE, "npm", "package-lock.json"), encoding="utf-8"))
+    out = []
+    seen = set()
+    for path, entry in lock["packages"].items():
+        if not path or "resolved" not in entry or not for_this_mac(entry):
+            continue
+        url, integrity = entry["resolved"], entry["integrity"]
+        if url in seen:
+            continue
+        seen.add(url)
+        if not url.startswith("https://registry.npmjs.org/") or not integrity.startswith("sha512-"):
+            sys.exit(f"sources: {path} is not a registry tarball with sha512")
+        with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=120) as r:
+            body = r.read()
+        if base64.b64encode(hashlib.sha512(body).digest()).decode() != integrity[7:]:
+            sys.exit(f"sources: {url} does not match the lock's integrity")
+        name = entry.get("name") or path.rsplit("node_modules/", 1)[-1]
+        out.append({"path": path, "name": name, "version": entry["version"], "url": url, "size": len(body), "sha256": hashlib.sha256(body).hexdigest(), "integrity": integrity})
+    path = os.path.join(HERE, "npm", "sources-npm.json")
+    json.dump(out, open(path, "w", encoding="utf-8"), indent=1)
+    print(f"sources: {len(out)} npm tarballs, {sum(e['size'] for e in out) / 1e6:.0f} MB -> {path}")
+
+
 if __name__ == "__main__":
-    {"python": python, "cargo": cargo}[sys.argv[1]]()
+    {"python": python, "cargo": cargo, "npm": npm}[sys.argv[1]]()

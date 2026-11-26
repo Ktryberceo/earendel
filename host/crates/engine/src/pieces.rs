@@ -22,6 +22,13 @@ pub enum Unpack {
     Zip,
     /// A tar.bz2 whose folder `root` holds the entries `take`.
     TarBz2 { root: String, take: Vec<String> },
+    /// A crates.io source archive (`<name>-<version>.crate`, tar.gz of the folder `<name>-<version>`),
+    /// unpacked as `cargo vendor --versioned-dirs` leaves it: the folder and its
+    /// `.cargo-checksum.json` (every file's SHA-256, the archive's as `package`).
+    Crate,
+    /// An npm tarball, stored in the npm cache under the lock's `integrity` (sha512) with its index
+    /// entry for `key`, the registry URL the lock names ([`crate::mirror`]).
+    Npm { integrity: String, key: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +67,7 @@ impl Piece {
             "voice-stt" => earendel_i18n::tr("Voce: dettatura"),
             "voice-tts" => earendel_i18n::tr("Voce: lettura ad alta voce"),
             "packages-python" => earendel_i18n::tr("Librerie Python"),
+            "packages-cargo" => earendel_i18n::tr("Librerie Rust"),
             _ => self.id.as_str(),
         };
         if self.label.is_empty() {
@@ -109,10 +117,22 @@ impl Piece {
         std::fs::read_to_string(dir.join(".verified")).is_ok_and(|m| m.trim() == self.fingerprint()) && self.has(&dir)
     }
 
+    /// Fetched into a folder beside its place and moved there whole at the end (the crates: the
+    /// sandbox takes any `cargo/vendor` as ready, so a half-filled one must never be there).
+    fn staged(&self) -> bool {
+        self.files.iter().any(|f| matches!(f.unpack, Unpack::Crate | Unpack::Npm { .. }))
+    }
+
     /// Where the piece is used from: the verified download, else the app's copy, else nowhere.
     pub fn located(&self, support: &Path) -> Option<PathBuf> {
         if self.verified(support) {
             return Some(self.dir(support));
+        }
+        // A staged piece's folder that no download made (scripts/offline-packages.sh on a developer's
+        // Mac): it is used as it is, never replaced.
+        let dir = self.dir(support);
+        if self.staged() && dir.is_dir() && !dir.join(".verified").exists() {
+            return Some(dir);
         }
         self.bundled.as_ref().filter(|b| self.has(b)).cloned()
     }
@@ -126,7 +146,8 @@ impl Piece {
     /// `progress(file, bytes of that file)`; `stop` pauses between chunks, keeping what arrived
     /// ([`crate::pull::PAUSED`]).
     pub fn fetch(&self, support: &Path, progress: &mut dyn FnMut(&str, u64), stop: &AtomicBool) -> Result<(), String> {
-        let dir = self.dir(support);
+        let place = self.dir(support);
+        let dir = if self.staged() { place.with_extension("partial") } else { place.clone() };
         let work = dir.join(".download");
         std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(dir.join(".verified"));
@@ -136,6 +157,17 @@ impl Piece {
             }
             // A plain file already in place under its pin (an interrupted run got that far) stays.
             if f.unpack == Unpack::Plain && file_sha256(&dir.join(&f.name)).is_some_and(|h| h == f.sha256) {
+                progress(&f.name, f.size);
+                continue;
+            }
+            let folder = f.name.strip_suffix(".crate").unwrap_or(&f.name).to_string();
+            if let Unpack::Npm { integrity, .. } = &f.unpack {
+                if crate::mirror::tarball_in_place(&dir, integrity, f.size) == Some(true) {
+                    progress(&f.name, f.size);
+                    continue;
+                }
+            }
+            if f.unpack == Unpack::Crate && crate_in_place(&dir.join(&folder), &f.sha256) {
                 progress(&f.name, f.size);
                 continue;
             }
@@ -173,6 +205,21 @@ impl Piece {
                     }
                     out(&f.name, &folder)?;
                 }
+                Unpack::Crate => {
+                    let tmp = work.join(format!("untar-{folder}"));
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+                    run("/usr/bin/tar", &["-xzf".as_ref(), file.as_os_str(), "-C".as_ref(), tmp.as_os_str()])?;
+                    let from = tmp.join(&folder);
+                    if !from.is_dir() {
+                        return Err(format!("{}: l'archivio non contiene {folder}", f.name));
+                    }
+                    write_crate_checksums(&from, &f.sha256)?;
+                    out(&folder, &from)?;
+                    let _ = std::fs::remove_file(&file);
+                    let _ = std::fs::remove_dir_all(&tmp);
+                }
+                Unpack::Npm { integrity, key } => crate::mirror::store_tarball(&dir, &file, key, integrity)?,
                 Unpack::TarBz2 { root, take } => {
                     let tmp = work.join(format!("untar-{}", f.name));
                     let _ = std::fs::remove_dir_all(&tmp);
@@ -189,11 +236,51 @@ impl Piece {
             }
         }
         std::fs::remove_dir_all(&work).map_err(|e| e.to_string())?;
+        // npm resolves from the registry's documents before it reads a tarball: written from the lock.
+        if self.files.iter().any(|f| matches!(f.unpack, Unpack::Npm { .. })) {
+            crate::mirror::write_packuments(&dir, &self.meta)?;
+        }
         if !self.has(&dir) {
             return Err(format!("{}: dopo il download manca qualcosa di {:?}", self.id, self.needs));
         }
-        std::fs::write(dir.join(".verified"), self.fingerprint()).map_err(|e| e.to_string())
+        std::fs::write(dir.join(".verified"), self.fingerprint()).map_err(|e| e.to_string())?;
+        if dir != place {
+            // Only a folder this download made is replaced (an old verified one under other pins).
+            if place.join(".verified").exists() {
+                std::fs::remove_dir_all(&place).map_err(|e| e.to_string())?;
+            }
+            std::fs::rename(&dir, &place).map_err(|e| format!("{}: {e}", place.display()))?;
+        }
+        Ok(())
     }
+}
+
+/// A crate folder already unpacked from the archive `sha256` (an interrupted run got that far).
+fn crate_in_place(folder: &Path, sha256: &str) -> bool {
+    std::fs::read(folder.join(".cargo-checksum.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).is_some_and(|v| v["package"] == sha256)
+}
+
+/// `.cargo-checksum.json` as `cargo vendor` writes it: every file's SHA-256 by its path with `/`,
+/// and the archive's as `package`.
+fn write_crate_checksums(folder: &Path, package: &str) -> Result<(), String> {
+    fn walk(root: &Path, dir: &Path, out: &mut serde_json::Map<String, Value>) -> Result<(), String> {
+        for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_dir() {
+                walk(root, &path, out)?;
+            } else if kind.is_file() {
+                let rel = path.strip_prefix(root).map_err(|e| e.to_string())?.to_string_lossy().replace('\\', "/");
+                out.insert(rel, Value::String(file_sha256(&path).ok_or_else(|| format!("{}: unreadable", path.display()))?));
+            }
+        }
+        Ok(())
+    }
+    let mut files = serde_json::Map::new();
+    walk(folder, folder, &mut files)?;
+    let body = serde_json::json!({"files": files, "package": package});
+    std::fs::write(folder.join(".cargo-checksum.json"), serde_json::to_vec(&body).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 
 fn file_sha256(path: &Path) -> Option<String> {

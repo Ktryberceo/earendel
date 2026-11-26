@@ -777,6 +777,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Voce: dettatura", "Voice: dictation"),
     ("Voce: lettura ad alta voce", "Voice: reading aloud"),
     ("Librerie Python", "Python libraries"),
+    ("Librerie Rust", "Rust libraries"),
     ("pacchetti", "packages"),
     ("La voce si sta ancora scaricando ({}%): per ora scrivi il messaggio.",
      "The voice is still downloading ({}%): for now, type your message."),
