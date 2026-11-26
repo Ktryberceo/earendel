@@ -1140,6 +1140,8 @@ pub fn route_request(
             let followup = if asks_to_make(&current) { None } else { project_followup(body, &current, history, routes)? };
             if asks_to_make(&current) || followup.is_some() {
                 let mut route = empty_action("develop");
+                // No classifier reads a rule-routed request: a native window it asks for is said here.
+                route.insert("graphical".into(), json!(di::asks_for_window(&current)));
                 if let Some(prior) = &followup {
                     for key in ["runtime", "graphical", "desktop"] {
                         route.insert(key.into(), get(prior, key).clone());
@@ -1926,6 +1928,9 @@ mod tests;
 
 #[cfg(test)]
 mod rule_tests;
+
+#[cfg(test)]
+mod routing_corpus;
 
 #[cfg(test)]
 mod project_command_tests {
