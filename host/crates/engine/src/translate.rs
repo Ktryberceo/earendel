@@ -85,8 +85,6 @@ pub const DEFAULT_OUTPUT_TOKENS: i64 = 16_384;
 pub const MAX_OUTPUT_TOKENS: i64 = 32_768;
 /// The thinking's share of the default bound, so a thinking model still answers.
 pub const DEFAULT_THINKING_TOKENS: i64 = 12_288;
-/// What a bounded answer says when it was cut.
-pub const CUT_NOTE: &str = "Risposta interrotta: troppo lunga.";
 
 /// The caller's own output bound (`num_predict` > 0), from its options or the model's params.
 fn caller_bound(body: &Value, defaults: &Map<String, Value>) -> Option<i64> {
