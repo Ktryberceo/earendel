@@ -334,19 +334,22 @@ fn serve() -> i32 {
         }
     }
     cfg.voice = voice.map(|v| Arc::new(earendel_engine::voice::Voice::new(v)));
-    // The package mirror (not in the app: the notary refuses its unsigned binaries): the Python
-    // wheels first after Light, before the voice, so pandas and pytest come within minutes.
-    if let Some(p) = earendel_engine::mirror::python_piece() {
+    // The package mirror (not in the app: the notary refuses its unsigned binaries), right after Light:
+    // the Python wheels (pandas, pytest in minutes), then npm, then the crates, then the voice.
+    let support = settings::support_dir();
+    let mirror: Vec<earendel_engine::pieces::Piece> = [earendel_engine::mirror::python_piece(), earendel_engine::mirror::npm_piece(), earendel_engine::mirror::cargo_piece()].into_iter().flatten().collect();
+    for (i, p) in mirror.into_iter().enumerate() {
         if !cfg.background.is_empty() {
-            cfg.background.insert(cfg.background.len().min(1), p.id.clone());
+            cfg.background.insert((1 + i).min(cfg.background.len()), p.id.clone());
         }
-        log(&format!("{}: {}", p.title(), if p.missing(&settings::support_dir()) { "not on this Mac yet: downloaded in the background" } else { "in place" }));
-        if !p.missing(&settings::support_dir()) {
-            let _ = earendel_engine::mirror::finished(&settings::support_dir(), &p);
-        } else {
-            let _ = earendel_engine::mirror::set_status(&settings::support_dir(), "python", "queued", 0.0);
+        let eco = earendel_engine::mirror::ecosystem(&p.id).unwrap_or("");
+        log(&format!("{}: {}", p.title(), if p.missing(&support) { "not on this Mac yet: downloaded in the background" } else { "in place" }));
+        if p.verified(&support) {
+            let _ = earendel_engine::mirror::finished(&support, &p);
+        } else if p.missing(&support) {
+            let _ = earendel_engine::mirror::set_status(&support, eco, "queued", 0.0);
         }
-        cfg.pieces.insert(0, p);
+        cfg.pieces.insert(i, p);
     }
     let facade = match Facade::start(cfg) {
         Ok(f) => f,

@@ -2446,7 +2446,7 @@ fn fetch_piece(inner: &Inner, p: &crate::pieces::Piece, stop: &AtomicBool) -> Re
     // The package mirror's own status file, which the sandbox reads to say how far it is.
     let eco = crate::mirror::ecosystem(&p.id);
     let mut said = -1i64;
-    let mut tell = |state: &str, percent: f64| {
+    let tell = |state: &str, percent: f64| {
         if let Some(e) = eco {
             if let Err(err) = crate::mirror::set_status(support, e, state, percent) {
                 eprintln!("[earendel-engine] {}: status not written: {err}", p.id);
