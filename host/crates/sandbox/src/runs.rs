@@ -1435,6 +1435,7 @@ except (SyntaxError, ValueError) as e:
         if result.cancelled && beside_stop.as_ref().is_some_and(Event::is_set) && !own_stops.iter().any(Event::is_set) {
             result = Report { ok: false, cancelled: false, ..result.with_reason("background_ended") };
         }
+        self.repair_modes();
         if self.source_hashes()? != before {
             self.invalidate_artifacts();
             return Ok(Report {

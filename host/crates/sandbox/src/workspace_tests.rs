@@ -1784,7 +1784,7 @@ fn a_script_run_in_the_jobs_shell_finds_the_tools_every_mac_has() {
     workspace.write_file("conta.sh", "#!/bin/bash\nset -e\nt=$(mktemp)\nprintf 'a\\nb\\n' > \"$t\"\nwc -l < \"$t\" | tr -d ' '\nrm -f \"$t\"\nuname -s\nprintf x | md5 | cut -c1-8\nwhich bash >/dev/null && echo found\n").unwrap();
     let ran = workspace.run_shell(Some("bash conta.sh"), None, 30.0, &crate::runs::Input::None).unwrap();
     assert!(ran.ok, "{ran:?}");
-    assert_eq!(ran.stdout.lines().collect::<Vec<_>>(), vec!["2", "Darwin", "found"], "{ran:?}");
+    assert_eq!(ran.stdout.lines().collect::<Vec<_>>(), vec!["2", "Darwin", "9dd4e461", "found"], "{ran:?}");
 }
 
 /// Live tests of 2026-11-25 and 26: «with pytest tests» was answered with unittest three times,
@@ -1864,3 +1864,29 @@ printenv HOME >/dev/null && echo env\necho 'a b c' | fmt -w 3 | wc -l | tr -d ' 
         "{ran:?}"
     );
 }
+
+/// collaudo 2026-11-26: `mkdir tests` at the project root (e4) and `chmod +x backup.sh` were refused,
+/// because commands may write only in build/. A folder with an ordinary name and the mode of a
+/// project file are now theirs to change; a file still is not (the project's files change through
+/// write_file, and a binary or a node_modules/ at the root would break every source listing), and
+/// neither are the names a source listing refuses. A mode that would lock the host out is repaired.
+#[test]
+fn a_command_makes_folders_and_marks_scripts_executable_in_the_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("cartelle"));
+    workspace.write_file("backup.sh", "#!/bin/bash\necho fatto\n").unwrap();
+    let ran = workspace.run_shell(Some("mkdir tests && mkdir -p data/raw && chmod +x backup.sh && ./backup.sh"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim() == "fatto", "{ran:?}");
+    assert!(temp.0.join("cartelle/tests").is_dir() && temp.0.join("cartelle/data/raw").is_dir());
+    assert!(std::fs::metadata(temp.0.join("cartelle/backup.sh")).unwrap().permissions().mode() & 0o100 != 0);
+    for refused in ["mkdir node_modules", "mkdir .venv", "mkdir Target", "mkdir secrets", "echo x > out.txt", "rm backup.sh", "mv backup.sh b.sh"] {
+        let ran = workspace.run_shell(Some(refused), None, 30.0, &crate::runs::Input::None).unwrap();
+        assert!(!ran.ok && ran.stderr.to_lowercase().contains("operation not permitted"), "{refused}: {ran:?}");
+    }
+    let locked = workspace.run_shell(Some("chmod 000 backup.sh && chmod 000 data"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(locked.ok, "{locked:?}");
+    assert!(workspace.sources().is_ok(), "the host still reads the project after chmod 000");
+    assert_eq!(workspace.read_file("backup.sh").unwrap(), "#!/bin/bash\necho fatto\n");
+}
+

@@ -196,6 +196,45 @@ impl Workspace {
         Ok(())
     }
 
+    /// Gives back the owner's read and write (and search, for a folder) to every project file and
+    /// folder a command took them from: commands may change modes (`chmod +x`), and a `chmod 000`
+    /// would otherwise make every later source listing fail. Links are not followed; build/ and the
+    /// host's folders are not walked (the run's private folders are the host's own).
+    pub(crate) fn repair_modes(&self) {
+        use std::os::unix::fs::PermissionsExt;
+        fn fix(path: &Path, want: u32) -> bool {
+            let Ok(info) = path.symlink_metadata() else { return false };
+            if info.file_type().is_symlink() {
+                return false;
+            }
+            let mode = info.permissions().mode() & 0o7777;
+            if mode & want != want {
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode | want));
+            }
+            info.is_dir()
+        }
+        let mut pending = vec![self.root.path().to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            if !fix(&dir, 0o700) {
+                continue;
+            }
+            let top = dir == self.root.path();
+            let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if top && ROOT_SKIPPED.iter().any(|skipped| name == *skipped) {
+                    continue;
+                }
+                let path = entry.path();
+                if path.symlink_metadata().is_ok_and(|info| info.is_dir()) {
+                    pending.push(path);
+                } else {
+                    fix(&path, 0o600);
+                }
+            }
+        }
+    }
+
     /// `{row['path']: row['sha256'] for row in self._sources()}`
     pub(crate) fn source_hashes(&self) -> Result<Vec<(String, String)>> {
         Ok(self
