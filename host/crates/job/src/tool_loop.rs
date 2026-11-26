@@ -3716,8 +3716,12 @@ impl Job {
 
     /// The request only runs or checks the project and reports (developer_intent::run_only_requested):
     /// no file tool, no brief or acceptance contract, no change checks or review at finish.
+    /// Never for a project that had no file when the job started: there is nothing to run, so the
+    /// request can only be to make something (collaudo-f72833bb 2026-11-26: eighty turns of refused
+    /// writes in an empty project).
     pub fn run_only(&self) -> bool {
-        self.contract_get("run_only") == json!(true)
+        let st = self.st();
+        get(&st.contract, "run_only") == &json!(true) && !(st.tl.start_state.is_some() && st.tl.start_files.is_empty())
     }
 
     /// A Python or Node command-line program: verified by running it, not by tests it wrote

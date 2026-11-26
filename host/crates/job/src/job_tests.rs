@@ -3677,3 +3677,23 @@ fn a_run_that_could_not_listen_says_which_ports_the_sandbox_gives() {
     assert!(crate::tool_loop::listen_note("mkdir: test_logs: Operation not permitted\n").is_none(), "a write outside build/ is another rule");
     assert!(crate::tool_loop::listen_note("AssertionError: 1 !== 2\n").is_none());
 }
+
+/// collaudo-f72833bb, 2026-11-26: a request for a new Rust tool was marked run_only by its words
+/// («tests that run with cargo test»), and every write was refused for eighty turns in an empty
+/// project. With no file at the start there is nothing to only run.
+#[test]
+fn an_empty_project_is_never_run_only() {
+    let cancel = Flag::default();
+    let mut only = contract("python");
+    only["run_only"] = json!(true);
+    for (files, expected) in [(vec![], false), (vec![("main.py", "print(1)\n")], true)] {
+        let ws = MemWs::with(&files);
+        let chat = Script::new(vec![turn(vec![])]);
+        let h = host(&ws, &cancel, Some(&chat), None, None);
+        let job = tool_job(only.clone());
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(1);
+        let _ = block(job.run_tool_loop(&h));
+        assert_eq!(job.run_only(), expected, "{files:?}");
+    }
+}

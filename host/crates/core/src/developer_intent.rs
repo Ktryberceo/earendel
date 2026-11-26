@@ -309,7 +309,11 @@ fn asks_changes(intent: &str) -> bool {
         r"\b(?:aggiung\w*|add|adding|crea\w*|create|genera\w*|generate|implement\w*|ripar\w*|repair|corregg\w*|corrett\w*|correct|",
         r"fix\w*|riscriv\w*|rewrite|scriv\w*|write|svilupp\w*|develop|modific\w*|modify|edit\w*|cambi\w*|change|aggiorn\w*|update|",
         r"sistem\w*|risolv\w*|resolve|solve|migliora\w*|improve|refactor\w*|rinomin\w*|rename|cancell\w*|elimin\w*|delete|",
-        r"rimuov\w*|remove|sposta\w*|move|install\w*|convert\w*|traduc\w*|translate|fai\s+passare|make\s+(?:it|them|the)\b)"
+        r"rimuov\w*|remove|sposta\w*|move|install\w*|convert\w*|traduc\w*|translate|fai\s+passare|make\s+(?:it|them|the)\b|",
+        // Asking for a new thing in other words (collaudo-f72833bb 2026-11-26: «Make a Rust
+        // command-line tool … Include tests that run with cargo test» was taken as «only run the tests»).
+        r"(?:make|build)\s+(?:me\s+)?(?:a|an|one|some|two|three)\b|includ\w*|prepar\w*|produc\w*|costrui\w*|realizz\w*|",
+        r"fammi|fai\s+(?:un|una|uno)\b|mi\s+serv\w+|i\s+(?:need|want|would\s+like)\b|vorrei|voglio)"
     ), I).is_search(&kept)
 }
 
@@ -1147,6 +1151,14 @@ mod tests {
         for text in ["Esegui i test e correggi quelli che falliscono", "Crea un programma che conta le parole ed esegui i test",
                      "Esegui un riassunto del documento", "Controlla il codice e sistema i bug", "Modifica main.py e lancia i test",
                      "Aggiungi i test e lanciali", "Fix the build and run the tests", "Esegui i test, se falliscono riparali"] {
+            assert!(!run_only_requested(text), "{text}");
+            assert_eq!(contract(text)["run_only"], json!(false), "{text}");
+        }
+        // collaudo-f72833bb, 2026-11-26: requests for a new program that mention running its tests.
+        for text in ["Make a Rust command-line tool as a cargo project that reads a text file. Include tests that run with cargo test.",
+                     "Build me a small CLI and check that the tests pass", "Preparami uno script e controlla che il programma parta",
+                     "Mi serve un programma che esegue i test della cartella", "I need a script that runs the build every night",
+                     "Fammi un progetto cargo con i test che passano con cargo test"] {
             assert!(!run_only_requested(text), "{text}");
             assert_eq!(contract(text)["run_only"], json!(false), "{text}");
         }
