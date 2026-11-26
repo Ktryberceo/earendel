@@ -36,9 +36,7 @@ pub use crate::pyshared::{handle, pyv, Chat, ChatCall, Fut, Generated, PyChat, P
 pub const REVIEW_V2_CONTEXT_BYTES: usize = 64 * 1024;
 pub const CHECK_EXCERPT_BYTES: usize = 1500;
 pub const MIN_QUOTE_CHARS: usize = 8;
-pub const MAX_REQUIREMENTS: usize = 32;
 pub const MAX_CLAIMS: usize = 40;
-pub const MAX_DEFECTS: usize = 8;
 /// Qwen's thinking can run without end. A thinking call is cut off after this limit
 /// (closing the stream makes Ollama stop) and repeated once without thinking.
 pub const THINK_CALL_LIMIT_S: i64 = 300;
