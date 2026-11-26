@@ -29,6 +29,25 @@ const DIAGNOSE_PRIVATE: &str = "@private@";
 const SHASUM: &str = "/usr/bin/shasum";
 const SHASUM_INTERPRETER: &str = "/usr/bin/perl";
 
+/// A Cargo.toml that names a crate: an entry under `[dependencies]`, `[dev-dependencies]` or
+/// `[build-dependencies]`, or a `[dependencies.<name>]` table.
+fn declares_dependencies(manifest: &str) -> bool {
+    let mut inside = false;
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            let section = line.trim_matches(|c| c == '[' || c == ']').trim();
+            let kind = section.split('.').next().unwrap_or("");
+            if ["dependencies", "dev-dependencies", "build-dependencies"].contains(&kind) && section.contains('.') {
+                return true;
+            }
+            inside = ["dependencies", "dev-dependencies", "build-dependencies"].contains(&section);
+        } else if inside && !line.is_empty() && !line.starts_with('#') && line.contains('=') {
+            return true;
+        }
+    }
+    false
+}
+
 /// `node -e RUNNER_SUMMARY <report> <runner> <args…>`: runs jest or vitest with the same node, then
 /// prints their JSON report's counts as node --test does («ℹ tests N», «ℹ fail N»). A suite that could
 /// not load counts as a failure; the runner's exit code is the wrapper's.
@@ -471,12 +490,16 @@ impl Workspace {
                 ];
                 // Dependencies come only from the curated mirror, a directory source cargo checks file by
                 // file against its pinned checksums; a crate not there is cargo's «no matching package».
-                if let Some(packages) = crate::toolchains::offline_packages() {
+                if let Some(packages) = crate::toolchains::offline_packages().filter(|p| crate::toolchains::has_ecosystem(p, "cargo")) {
                     let vendor = packages.join("cargo/vendor").to_string_lossy().into_owned();
                     command.push("--config".into());
                     command.push("source.crates-io.replace-with=\"earendel-offline\"".into());
                     command.push("--config".into());
                     command.push(format!("source.earendel-offline.directory={}", toml_string(&vendor)));
+                } else if self.root.read("Cargo.toml", false).ok().is_some_and(|b| declares_dependencies(&String::from_utf8_lossy(&b))) {
+                    // The crates are not here (yet): say so, not cargo's «failed to download».
+                    let answer = crate::offline::not_in_place(&crate::toolchains::mirror_dir(), "cargo", "");
+                    return Err(if answer["reason"] == "package_mirror_downloading" { WorkspaceError::PackageMirrorDownloading } else { WorkspaceError::PackageMirrorUnavailable }.into());
                 }
                 if profile == "cargo_build" {
                     command.push("--bins".into());
@@ -1537,18 +1560,30 @@ except (SyntaxError, ValueError) as e:
             json!({"ok": false, "reason": "missing_node", "package": pycompat::text::head(package, 100),
                    "detail": "Node.js is not installed on this Mac, so npm packages cannot be installed. Tell the person in one sentence: install Node.js from nodejs.org, then ask again. Or write the program in Python, whose libraries are here."})
         };
-        if ["npm", "node", "js"].contains(&ecosystem) && !self.shell_programs().contains_key("npm") && self.tool_path("node").is_none() {
+        let asked = crate::offline::requested(ecosystem);
+        if asked == Some("npm") && self.tool_path("node").is_none() {
             return Ok(no_node(name));
         }
-        let Some(packages) = crate::toolchains::offline_packages() else {
-            return Ok(Workspace::install_package(name));
+        // Each ecosystem of the mirror is there or not on its own (the first start downloads Python
+        // first): one not there yet says how far its download is.
+        let packages = crate::toolchains::offline_packages();
+        let in_place = |eco: &str| packages.as_deref().is_some_and(|p| crate::offline::in_place(p, &self.tools.python, eco));
+        let waiting = |eco: &str, package: &str| crate::offline::not_in_place(packages.as_deref().unwrap_or(&crate::toolchains::mirror_dir()), eco, package);
+        if let Some(eco) = asked.filter(|eco| !in_place(eco)) {
+            return Ok(waiting(eco, name));
+        }
+        let Some(packages) = packages.clone() else {
+            return Ok(waiting("pip", name));
         };
         let (ecosystem, found, version) = match crate::offline::find(&packages, &self.tools.python, name, ecosystem) {
             Ok(found) => found,
             Err(answer) => return Ok(answer),
         };
-        if ecosystem == "npm" && !self.shell_programs().contains_key("npm") {
+        if ecosystem == "npm" && self.tool_path("node").is_none() {
             return Ok(no_node(&found));
+        }
+        if !in_place(&ecosystem) {
+            return Ok(waiting(&ecosystem, &found));
         }
         let quoted = |s: &str| format!("'{}'", s.replace('\'', ""));
         let (line, use_hint) = match ecosystem.as_str() {
