@@ -81,6 +81,25 @@ enum L10nCheck {
         let written = try? String(contentsOf: L10n.hostFile(home: home), encoding: .utf8)
         expect(written == "en\n", "host file: \(written ?? "nil")")
 
+        // A check never writes the person's real file (2026-11-26: SettingsCheck's languageChanged set the
+        // live app's language to Italian): EARENDEL_SUPPORT_DIR, set by tests/test_i18n.py, decides the
+        // default, as it does for the host (earendel-i18n `support_dir`), and under
+        // EARENDEL_TEST_ISOLATION the account's own folder is refused whatever the caller passes.
+        let env = ProcessInfo.processInfo.environment
+        if let support = env["EARENDEL_SUPPORT_DIR"] {
+            let wanted = URL(fileURLWithPath: support).appendingPathComponent("language").path
+            expect(L10n.hostFile().path == wanted, "the default file follows EARENDEL_SUPPORT_DIR: \(L10n.hostFile().path)")
+            // Written only once the path is the temporary one: a red run must not touch the real file.
+            if L10n.hostFile().path == wanted {
+                expect(L10n.writeHostFile("en") && (try? String(contentsOf: L10n.hostFile(), encoding: .utf8)) == "en\n", "written there")
+            }
+        }
+        if env["EARENDEL_TEST_ISOLATION"] == "1" {
+            let real = FileManager.default.homeDirectoryForCurrentUser
+            expect(L10n.refused(L10n.hostFile(home: real)), "the account's real language file is refused under isolation")
+            expect(!L10n.refused(L10n.hostFile(home: home)), "a temporary home is not")
+        }
+
         if failed { exit(1) }
         print("L10nCheck: ok (\(L10n.language))")
     }

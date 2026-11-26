@@ -88,13 +88,29 @@ enum L10n {
     }
 
     /// `~/Library/Application Support/Earendel/language`: "it" or "en", for the host's texts.
-    static func hostFile(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.appendingPathComponent("Library/Application Support/Earendel/language")
+    /// `EARENDEL_SUPPORT_DIR` when set and no home is given (checks; the host reads the same variable,
+    /// earendel-i18n `support_dir`).
+    static func hostFile(home: URL? = nil) -> URL {
+        if home == nil, let support = ProcessInfo.processInfo.environment["EARENDEL_SUPPORT_DIR"], !support.isEmpty {
+            return URL(fileURLWithPath: support).appendingPathComponent("language")
+        }
+        return (home ?? FileManager.default.homeDirectoryForCurrentUser).appendingPathComponent("Library/Application Support/Earendel/language")
+    }
+
+    /// Under `EARENDEL_TEST_ISOLATION=1` (scripts/check.sh) the account's own support folder is never
+    /// written, whatever HOME says: `homeDirectoryForCurrentUser` is the real home even when HOME is not.
+    static func refused(_ url: URL) -> Bool {
+        guard ProcessInfo.processInfo.environment["EARENDEL_TEST_ISOLATION"] == "1" else { return false }
+        let real = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Earendel")
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let own = real.standardizedFileURL.resolvingSymlinksInPath().path
+        return path == own || path.hasPrefix(own + "/")
     }
 
     @discardableResult
-    static func writeHostFile(_ value: String? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+    static func writeHostFile(_ value: String? = nil, home: URL? = nil) -> Bool {
         let url = hostFile(home: home)
+        if refused(url) { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(((value ?? language) + "\n").utf8).write(to: url, options: .atomic)
