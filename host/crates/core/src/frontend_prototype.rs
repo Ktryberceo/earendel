@@ -783,45 +783,6 @@ pub fn verify_prototype(payload: Option<&[u8]>, contract: &Value) -> bool {
 // ---------------------------------------------------------------------------------------------
 // Bridge.
 
-fn spec_result(r: Result<Value, String>) -> Value {
-    r.unwrap_or_else(|e| raise("ValueError", &e))
-}
-
-pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
-    Ok(match function {
-        "_fp_text" => json!(fp_text(&p["value"])),
-        "_fp_current_text" => json!(fp_current_text(&p["body"])),
-        "_fp_valid_text" => {
-            json!(fp_valid_text(&p["value"], p["maximum"].as_u64().ok_or("maximum")? as usize, truthy(&p["allow_empty"])))
-        }
-        "frontend_prototype" => frontend_prototype(&p["body"]).unwrap_or(Value::Null),
-        "_fp_keys" => {
-            let expected: Vec<&str> = crate::py::list(&p["expected"]).iter().filter_map(Value::as_str).collect();
-            match fp_keys(&p["value"], &expected) {
-                Ok(()) => Value::Null,
-                Err(e) => raise("ValueError", &e),
-            }
-        }
-        "_fp_json" => spec_result(fp_json(&p["content"])),
-        "validate_spec" => spec_result(validate_spec(&p["content"])),
-        "_fp_binding" => spec_result(fp_binding(&p["contract"])),
-        "_fp_escape" => json!(html_escape(p["value"].as_str().ok_or("value must be a str")?)),
-        "_fp_canonical" => json!(fp_canonical(&p["value"])),
-        "_fp_workspace" => json!(fp_workspace(&p["spec"])),
-        "_fp_requested_title" => json!(fp_requested_title(p["brief"].as_str().ok_or("brief must be a str")?)),
-        "_fp_declared_categories" => {
-            let (declarations, complete) = fp_declared_categories(p["brief"].as_str().ok_or("brief must be a str")?);
-            json!([declarations, complete])
-        }
-        "render_prototype" => match render_prototype(&p["content"], &p["contract"]) {
-            Ok(html) => bytes_value(html.as_bytes()),
-            Err(e) => raise("ValueError", &e),
-        },
-        "verify_prototype" => json!(verify_prototype(bytes_arg(&p["payload"]).as_deref(), &p["contract"])),
-        _ => return Err(format!("unknown function frontend_prototype.{function}")),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
