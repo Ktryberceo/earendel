@@ -54,6 +54,10 @@ pub struct FacadeConfig {
     pub downloads: Arc<Downloads>,
     /// Models downloaded in the background, in this order, when missing (needs `registry`).
     pub background: Vec<String>,
+    /// Large pieces the first chat does not need (the voice's weights, [`crate::pieces`]), named in
+    /// `background` by their id and fetched into `pieces_support` like the levels.
+    pub pieces: Vec<crate::pieces::Piece>,
+    pub pieces_support: std::path::PathBuf,
     /// Loaded (kept) as soon as their background download ends: Heavy.
     pub warm_after_download: Vec<String>,
     /// Wait after a failed background download before trying it again.
@@ -158,6 +162,8 @@ impl FacadeConfig {
             slots: None,
             downloads: Downloads::new(),
             background: Vec::new(),
+            pieces: Vec::new(),
+            pieces_support: crate::settings::support_dir(),
             warm_after_download: Vec::new(),
             retry_after: Duration::from_secs(60),
             // 15 minutes: the longest real answer took about 2 (8,000 tokens at 60 tokens/s), and
@@ -2421,6 +2427,43 @@ fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &Ato
     Ok(())
 }
 
+/// A piece ([`crate::pieces`]) downloaded under its lock, its bytes and state in `/earendel/downloads`
+/// as a level's: every file announced first, so the whole total shows from the start.
+fn fetch_piece(inner: &Inner, p: &crate::pieces::Piece, stop: &AtomicBool) -> Result<(), String> {
+    let lock = inner.cfg.downloads.lock_for(&p.id);
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let support = &inner.cfg.pieces_support;
+    if !p.missing(support) {
+        return Ok(());
+    }
+    let need = p.total() as f64 / 1e9;
+    if let Some(why) = crate::downloads::disk_short(&p.title(), need, disk_free_gb(support), DOWNLOAD_DISK_FLOOR_GB) {
+        inner.cfg.downloads.fail(&p.id, &why);
+        return Err(why);
+    }
+    let d = inner.cfg.downloads.clone();
+    d.set_state(&p.id, State::Downloading);
+    for f in &p.files {
+        d.on_event(&p.id, &json!({"digest": f.name, "total": f.size, "completed": 0}));
+    }
+    eprintln!("[earendel-engine] downloading {} ({:.2} GB) in the background", p.title(), need);
+    let sizes: HashMap<String, u64> = p.files.iter().map(|f| (f.name.clone(), f.size)).collect();
+    let result = p.fetch(support, &mut |file, done| {
+        if !(stop.load(Ordering::SeqCst) && d.paused()) {
+            d.on_event(&p.id, &json!({"digest": file, "total": sizes.get(file).copied().unwrap_or(done), "completed": done}));
+        }
+    }, stop);
+    match &result {
+        Ok(()) => {
+            d.set_state(&p.id, State::Downloaded);
+            eprintln!("[earendel-engine] {} downloaded and verified", p.title());
+        }
+        Err(err) if err == crate::pull::PAUSED => d.set_state(&p.id, State::Paused),
+        Err(err) => d.fail(&p.id, err),
+    }
+    result
+}
+
 fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
     let lock = inner.cfg.downloads.lock_for(&e.name);
     let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
@@ -2525,7 +2568,8 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             inner.cfg.downloads.set_state(&e.name, State::Queued);
         }
     }
-    let order: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+    let pieces: Vec<&crate::pieces::Piece> = inner.cfg.background.iter().filter_map(|n| inner.cfg.pieces.iter().find(|p| &p.id == n)).collect();
+    let order: Vec<String> = inner.cfg.background.iter().filter(|n| entries.iter().any(|e| &e.name == *n) || pieces.iter().any(|p| &p.id == *n)).cloned().collect();
     // When each model last failed: it waits `retry_after` while the ones after it go on (a disk too
     // small for Heavy no longer keeps the documents model and Medium from downloading).
     let mut failed: HashMap<String, Instant> = HashMap::new();
@@ -2533,7 +2577,10 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        let missing = |n: &str| entries.iter().find(|e| e.name == n).is_some_and(|e| inner.cfg.store.resolve(e).is_err());
+        let missing = |n: &str| match entries.iter().find(|e| e.name == n) {
+            Some(e) => inner.cfg.store.resolve(e).is_err(),
+            None => pieces.iter().find(|p| p.id == n).is_some_and(|p| p.missing(&inner.cfg.pieces_support)),
+        };
         if !order.iter().any(|n| missing(n)) {
             return;
         }
@@ -2545,6 +2592,19 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             std::thread::sleep(Duration::from_millis(200));
             continue;
         };
+        if let Some(p) = pieces.iter().find(|p| p.id == name) {
+            match fetch_piece(inner, p, &inner.cfg.downloads.pause) {
+                Ok(()) => {
+                    failed.remove(&p.id);
+                }
+                Err(err) if err == crate::pull::PAUSED => {}
+                Err(err) => {
+                    eprintln!("[earendel-engine] background download of {} failed: {err}; the others go on, it is tried again in {} s", p.id, inner.cfg.retry_after.as_secs());
+                    failed.insert(p.id.clone(), Instant::now());
+                }
+            }
+            continue;
+        }
         let Some(e) = entries.iter().find(|e| e.name == name) else { return };
         match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
             Ok(()) if inner.cfg.store.resolve(e).is_err() => {
@@ -2835,6 +2895,25 @@ fn downloads_status(inner: &Inner) -> Response {
             row
         })
         .collect();
+    let mut models = models;
+    // The pieces the first chat does not need, beside the levels (the bar and its list show them).
+    for p in &inner.cfg.pieces {
+        let usable = !p.missing(&inner.cfg.pieces_support);
+        let mut row = match (usable, inner.cfg.downloads.get(&p.id)) {
+            (true, prog) => {
+                let mut v = json!({"name": p.id, "label": p.title(), "role": "voice", "state": "downloaded", "done_bytes": p.total(), "total_bytes": p.total(),
+                    "percent": 100.0, "speed_bps": 0, "eta_s": null, "error": null});
+                v["ready_at"] = json!(prog.and_then(|g| g.ready_at));
+                v
+            }
+            (false, Some(prog)) => prog.to_json(&p.id, &p.title(), "voice"),
+            (false, None) => json!({"name": p.id, "label": p.title(), "role": "voice", "state": if on { "queued" } else { "missing" }, "done_bytes": 0,
+                "total_bytes": p.total(), "percent": null, "speed_bps": 0, "eta_s": null, "error": null}),
+        };
+        row["usable"] = json!(usable);
+        row["title"] = json!(p.label);
+        models.push(row);
+    }
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
     Response::json(200, &json!({"downloads_on": on, "paused": inner.cfg.downloads.paused(), "updated_at": now, "active": inner.cfg.downloads.active(), "models": models}))
 }

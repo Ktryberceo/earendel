@@ -32,6 +32,7 @@ pub mod memory;
 pub mod model_search;
 pub mod offer_downloads;
 pub mod offers;
+pub mod pieces;
 pub mod plan;
 pub mod policy;
 pub mod prewarm;

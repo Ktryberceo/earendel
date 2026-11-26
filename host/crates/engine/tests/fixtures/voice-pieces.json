@@ -1,0 +1,17 @@
+{
+  "idle_seconds": 300,
+  "stt": {"name": "whisper.cpp v1.9.5 large-v3-turbo q5_0 (Core ML encoder, CPU decoder)", "program": "bin/whisper-server",
+          "args": ["-m", "{stt}/ggml-large-v3-turbo-q5_0.bin", "--host", "127.0.0.1", "--port", "{port}", "-ng", "-t", "8", "-nt",
+                   "--vad", "-vm", "{dir}/ggml-silero-v6.2.0.bin", "--prompt", "Ciao Arc. Arc è l'assistente di Earendel."],
+          "ready": "/", "need_gb": 1.5, "start_timeout_s": 300, "piece": {"id": "voice-stt", "label": "Whisper large-v3-turbo", "bundled": ".",
+            "needs": ["ggml-large-v3-turbo-q5_0.bin", "ggml-large-v3-turbo-encoder.mlmodelc"],
+            "files": [{"name": "ggml-large-v3-turbo-q5_0.bin", "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin", "size": 574041195, "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"},
+                      {"name": "ggml-large-v3-turbo-encoder.mlmodelc", "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-encoder.mlmodelc.zip", "size": 1173393014, "sha256": "84bedfe895bd7b5de6e8e89a0803dfc5addf8c0c5bc4c937451716bf7cf7988a", "unpack": "zip"}]}},
+  "tts": {"name": "Kokoro-82M v1.0 fp32 (sherpa-onnx v1.13.8, CPU)", "program": "bin/earendel-tts",
+          "args": ["--port", "{port}", "--lib", "{dir}/lib/libsherpa-onnx-c-api.dylib", "--model", "{tts}", "--threads", "4"],
+          "ready": "/", "need_gb": 1.0, "start_timeout_s": 60, "piece": {"id": "voice-tts", "label": "Kokoro-82M", "bundled": "kokoro",
+            "needs": ["model.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "espeak-ng-data"],
+            "files": [{"name": "kokoro-multi-lang-v1_0.tar.bz2", "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2", "size": 349886476,
+                       "sha256": "60703707bc05ccd48d60e1eb723f38b07d6e474795a0b6a588d7220400e0f7a4",
+                       "unpack": {"tar_bz2": {"root": "kokoro-multi-lang-v1_0", "take": ["model.onnx", "voices.bin", "tokens.txt", "lexicon-us-en.txt", "espeak-ng-data"]}}}]}}
+}
