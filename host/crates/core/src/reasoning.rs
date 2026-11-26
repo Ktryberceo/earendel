@@ -485,15 +485,6 @@ pub fn apply_request(body: &mut Value, routes: &Routes) -> Result<Decision, Stri
     Ok(decision)
 }
 
-/// A fast reply is not accepted unless the calculator verified that number.
-pub fn model_answer_passes(user_text: &str, answer: &str, has_files: bool, routes: &Routes) -> bool {
-    let decision = choose(user_text, has_files, false, routes);
-    if decision.kind != CALCULATION || decision.verified.is_empty() {
-        return false;
-    }
-    answer_matches(answer, &decision.verified)
-}
-
 fn num(v: &Value) -> Option<f64> {
     v.as_f64()
 }
