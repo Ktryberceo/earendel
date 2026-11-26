@@ -2334,8 +2334,23 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
           });
           return made;
         };
-        const show = function(visible) {
+        // Where the Stop goes: Open WebUI's send button or, with nothing typed, the voice-mode button
+        // it shows in the same place (MessageInput.svelte, 0.11.4). Wiped install a04c2a1c: with an
+        // empty composer there was no #send-message-button, so a running job had no Stop in the chat.
+        let hidden = null;
+        const anchor = function() {
           const send = document.getElementById('send-message-button');
+          if (send) return send;
+          const box = document.getElementById('message-input-container');
+          if (!box) return null;
+          const round = Array.prototype.filter.call(box.querySelectorAll('button'), function(b) {
+            return b.id !== 'earendel-arc-stop' && b.id !== 'voice-input-button' && String(b.className).indexOf('rounded-full') >= 0;
+          });
+          return round.length ? round[round.length - 1] : null;
+        };
+        const show = function(visible) {
+          const send = anchor();
+          if (hidden && hidden !== send) { hidden.style.display = ''; hidden = null; }
           if (!send) {
             if (button && button.parentElement) button.remove();
             return;
@@ -2346,6 +2361,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             send.insertAdjacentElement('afterend', button);
           }
           send.style.display = visible ? 'none' : '';
+          hidden = visible ? send : null;
           if (!button) return;
           button.style.display = visible ? '' : 'none';
           button.disabled = stopping !== null && stopping === chat;
@@ -2368,6 +2384,8 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             .catch(() => show(false));
         };
         setInterval(poll, 2000);
+        // Typing swaps the voice-mode button for send (and back): the Stop follows at once, not at the next poll.
+        new MutationObserver(function() { if (chat) show(true); }).observe(document.documentElement, {childList: true, subtree: true});
       })();
       \(tokenLine)
       localStorage.setItem('locale', '\(preferredLocale())');
