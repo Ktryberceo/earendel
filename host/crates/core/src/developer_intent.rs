@@ -470,7 +470,7 @@ fn named_runtimes(intent: &str) -> Vec<&'static str> {
         // A bash, zsh or sh script (collaudo-unica, 2026-11-25: it became Python).
         // The script asked for, not a mention: «uno script bash», «a zsh script», «in bash» (a `.sh` file
         // read by a Python program or «runs bash commands» is not one).
-        ("shell", pyre!(r"\bscripts?\s+(?:di\s+|della\s+|in\s+)?(?:shell|bash|zsh|sh)\b|\b(?:shell|bash|zsh|sh)\s+scripts?\b|\b(?:in|con|using|with)\s+(?:bash|zsh)\b", I).is_search(intent)),
+        ("shell", pyre!(r"\bscripts?\s+(?:di\s+|della\s+|in\s+)?(?:shell|bash|zsh|sh)\b|\b(?:shell|bash|zsh|sh)\s+scripts?\b|\b(?:in|con|using|with)\s+(?:bash|zsh)\b|\b(?:un|uno)\s+(?:bash|zsh)\b(?!\s+comand)|\ban?\s+(?:bash|zsh)\s+one\b", I).is_search(intent)),
     ]
     .into_iter()
     .filter_map(|(runtime, found)| found.then_some(runtime))
@@ -492,6 +492,12 @@ pub fn asks_for_window(request: &str) -> bool {
 }
 
 /// A visual or interactive request that names no language, no technology and no native window.
+///
+/// Coordinator, 2026-11-26 (founder rule of 2026-11-25, «the delivery is what the person can open at
+/// once»): something a person looks at or clicks is one offline HTML page. By its nature that is an
+/// interface (an app, a page, a site, a dashboard, a timer, a tracker, a quiz, a game…) or something
+/// clicked, drawn, played or charted; a program, tool, script or converter that names none of that,
+/// and anything that works on files, folders, a terminal, a server or a library, keeps a script.
 fn visual_without_technology(request: &str, route: &Value) -> bool {
     let intent = selection_str(request);
     if !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
@@ -499,14 +505,28 @@ fn visual_without_technology(request: &str, route: &Value) -> bool {
     }
     let native = pyre!(concat!(
         r"\b(?:finestra|window|nativ[ao]|native|desktop|scrivania|macos|mac\s*os|app\s+(?:per|for)\s+(?:il\s+)?mac|menu\s*bar|",
-        r"barra\s+dei\s+menu|terminale|terminal|riga\s+di\s+comando|command\s*line|cli|html|pagina|page|sito|website|web)\b"), I);
+        r"barra\s+dei\s+menu|terminale|terminal|riga\s+di\s+comando|command[\s-]*line|cli|html)\b"), I);
     if native.is_search(&intent) {
         return false;
     }
+    let works_on_data = pyre!(concat!(
+        r"\b(?:file|files|cartell\w*|folders?|director\w*|csv|json|pdf|xlsx|foto|photos?|immagin\w*|images?|backup|",
+        r"stdin|stdout|logs?|database|sqlite|script|server|api|backend|librer\w*|library|bot)\b"), I);
     let visual = pyre!(concat!(
         r"\b(?:gioc\w*|videogioc\w*|games?|animazion\w*|animat\w*|visualizzazion\w*|visuali[sz]\w*|simulazion\w*|simulator\w*|",
         r"simul\w*|grafic[oi]\s+interattiv\w*|interattiv\w*|interactive|disegn\w*|draw\w*|quiz)\b"), I);
-    visual.is_search(&intent) || truthy(get(route, "graphical"))
+    let interface = pyre!(concat!(
+        // What is made is an interface by its nature...
+        r"\b(?:app|apps|applicazion\w*|webapp|pagin[ae]|page|pages|sit[oi]|website|web\s*site|dashboard|widget|interfacci\w*|",
+        r"timer|cronometr\w*|stopwatch|countdown|conto\s+alla\s+rovescia|calcolatric\w*|calculator|tracker|flashcards?|",
+        r"player|editor|selettore|picker|piano|pianoforte|portfolio|landing|",
+        // ...or it is clicked, typed into, drawn on, played or charted.
+        r"clic\w*|click\w*|mouse|tastiera|keyboard|grafici|charts?|bottone|bottoni|buttons?|suon\w*|sounds?|",
+        r"sketch\w*|spunt\w*|tick\s+off|battitura|typing)\b"), I);
+    if truthy(get(route, "graphical")) || visual.is_search(&intent) {
+        return true;
+    }
+    interface.is_search(&intent) && !works_on_data.is_search(&intent)
 }
 
 /// `_default_runtime`: the runtime of a project whose language nobody named, or None when someone
@@ -884,9 +904,14 @@ fn insert(v: &mut Value, key: &str, value: Value) {
 /// «add a new level», «aggiungi un altro nemico» change the program they are in (routing corpus
 /// probes, 2026-11-26): «new/another» names a new program only next to a word for one.
 pub fn asks_for_new_program(current: &str) -> bool {
-    let program = r"(?:programm\w*|program|script|app\w*|applicazion\w*|gioc\w*|game|progett\w*|project|tool|strument\w*|pagin\w*|page|sit[oi]|website|cli|utility|convertitor\w*|calcolatric\w*|calculator)";
     pyre!(r"\b(?:da\s+zero|from\s+scratch|ricominci\w*|start\s+over)\b", I).is_search(current)
-        || Re::compile(&format!(r"\b(?:nuov[oaie]|altr[oaie]|new|another|different|diversa|diverso)\s+(?:\w+\s+)?{program}\b|\b{program}\s+(?:\w+\s+)?(?:nuov[oaie]|divers[oa])\b"), I).is_search(current)
+        || pyre!(concat!(
+            r"\b(?:nuov[oaie]|altr[oaie]|new|another|different|diversa|diverso)\s+(?:\w+\s+)?",
+            r"(?:programm\w*|program|script|app\w*|applicazion\w*|gioc\w*|game|progett\w*|project|tool|strument\w*|pagin\w*|page|",
+            r"sit[oi]|website|cli|utility|convertitor\w*|calcolatric\w*|calculator)\b|",
+            r"\b(?:programm\w*|program|script|app\w*|applicazion\w*|gioc\w*|game|progett\w*|project|tool|strument\w*|pagin\w*|page|",
+            r"sit[oi]|website|cli|utility|convertitor\w*|calcolatric\w*|calculator)\s+(?:\w+\s+)?(?:nuov[oaie]|divers[oa])\b"), I)
+            .is_search(current)
 }
 
 /// A user turn after a delivery that ends the work on that project: an explicit cancellation or
