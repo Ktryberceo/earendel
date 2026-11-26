@@ -335,6 +335,16 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("il file scaricato per \($0[0]) non corrisponde al checksum sha256 fissato (\($0[1]) di \($0[2]) byte, sha256:\($0[3]) invece di \($0[4])); l'ho scartato. Premi Riprova.") }),
     ("il manifest di %@ nel registro è sha256:%@, non quello fissato sha256:%@: non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.",  // i18n: keep, matched, not shown
      { L("il manifest di \($0[0]) nel registro è sha256:\($0[1]), non quello fissato sha256:\($0[2]): non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.") }),
+    // 2026-11-26: the level that stands in while the planned one does not fit (prepare-models
+    // `wait_for_level`), each level named with its model.
+    ("Carico il livello più grande che entra adesso nella memoria libera…", { _ in L("Carico il livello più grande che entra adesso nella memoria libera…") }),  // i18n: keep, matched, not shown
+    ("%@ non entra adesso nella memoria libera del Mac: rispondo con %@, il livello più grande che entra. %@ prende il suo posto da solo appena c'è spazio.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) non entra adesso nella memoria libera del Mac: rispondo con \($0[1]), il livello più grande che entra. \($0[2]) prende il suo posto da solo appena c'è spazio.") }),
+    ("Nessun livello di Arc entra adesso nella memoria libera del Mac: %@. Chiudi le app che usano più memoria e premi Riprova.",  // i18n: keep, matched, not shown
+     { L("Nessun livello di Arc entra adesso nella memoria libera del Mac: \($0[0]). Chiudi le app che usano più memoria e premi Riprova.") }),
+    ("%@ non entra nella memoria di questo Mac e non lo scarico: rispondo con %@.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) non entra nella memoria di questo Mac e non lo scarico: rispondo con \($0[1]).") }),
+    ("%@ pronto.", { L("\($0[0]) pronto.") }),  // i18n: keep, matched, not shown
 ]
 
 /// The values of `template` (its `%@`) in `line`, or nil when the line is not that template.

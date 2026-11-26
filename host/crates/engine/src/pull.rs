@@ -116,6 +116,11 @@ pub const PAUSED: &str = "download in pausa";
 
 /// [`pull`] that stops between chunks once `stop` is set, keeping what it downloaded.
 pub fn pull_until(e: &Entry, store: &Store, registry: &str, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
+    pull_with_disk(e, store, registry, progress, stop, crate::facade::disk_free_gb(&store.own))
+}
+
+/// [`pull_until`] with `free_gb` the free space read on the models' disk.
+pub fn pull_with_disk(e: &Entry, store: &Store, registry: &str, progress: &mut dyn FnMut(Value), stop: &AtomicBool, free_gb: Option<f64>) -> Result<(), String> {
     progress(json!({"status": "pulling manifest"}));
     if store.resolve(e).is_ok() {
         progress(json!({"status": "verifying sha256 digest"}));
@@ -135,6 +140,12 @@ pub fn pull_until(e: &Entry, store: &Store, registry: &str, progress: &mut dyn F
         ));
     }
     let layers = parse_manifest(&bytes)?;
+    // The disk check of every level's download (2026-11-26: Heavy's 40 GB had none and could fill
+    // the disk): what is still to download, beside the floor that stays free.
+    let need = layers.iter().filter(|l| store.blob(&l.hex, Some(l.size)).is_err()).map(|l| l.size).sum::<u64>() as f64 / 1e9;
+    if let Some(why) = crate::downloads::disk_short(&crate::facade::level_and_model(e), need, free_gb, crate::facade::DOWNLOAD_DISK_FLOOR_GB) {
+        return Err(why);
+    }
     // Every layer's size first, so the setup window shows the whole model's total from the start.
     for l in &layers {
         let have = if store.blob(&l.hex, Some(l.size)).is_ok() { l.size } else { 0 };

@@ -212,3 +212,20 @@ fn a_paused_download_keeps_its_partial_file_and_resumes_from_it() {
     assert!(reg.ranges.lock().unwrap().contains(&"bytes=50000-".to_string()));
     assert_eq!(std::fs::read(store.resolve(&entry).unwrap().model).unwrap(), model);
 }
+
+/// Heavy comes from the registry, which had no disk check (its 40 GB could fill the disk): the
+/// download does not start and says so in the setup window's sentence, nothing written.
+#[test]
+fn a_registry_download_that_would_fill_the_disk_does_not_start() {
+    use std::sync::atomic::AtomicBool;
+    let model = (0..200_000u32).map(|i| (i % 251) as u8).collect::<Vec<u8>>();
+    let p = publish(&model, b"proj");
+    let reg = registry(p.files.clone());
+    let dir = scratch("pull-disk");
+    let store = Store::new(dir.join("own"), None);
+    let entry = Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &p.manifest);
+    let err = earendel_engine::pull::pull_with_disk(&entry, &store, &reg.url, &mut |_| {}, &AtomicBool::new(false), Some(10.0)).unwrap_err();
+    assert!(err.starts_with("Spazio insufficiente per Immagini") && err.contains("sul disco ne restano 10") && err.contains("premi Riprova"), "{err}");
+    assert!(!dir.join("own/blobs").exists() || std::fs::read_dir(dir.join("own/blobs")).unwrap().next().is_none(), "nothing written");
+    earendel_engine::pull::pull_with_disk(&entry, &store, &reg.url, &mut |_| {}, &AtomicBool::new(false), Some(500.0)).unwrap();
+}

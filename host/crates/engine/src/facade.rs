@@ -2400,10 +2400,8 @@ fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &Ato
         return Err(format!("{} is not on this Mac and downloads are off", e.name));
     }
     let need = missing.iter().map(|f| f.size).sum::<u64>() as f64 / 1e9;
-    if let Some(free) = disk_free_gb(models) {
-        if free - need < DOWNLOAD_DISK_FLOOR_GB {
-            return Err(format!("{}: {need:.1} GB to download, {free:.1} GB free on the disk; at least {DOWNLOAD_DISK_FLOOR_GB:.0} GB must stay free", e.name));
-        }
+    if let Some(why) = crate::downloads::disk_short(&level_and_model(e), need, disk_free_gb(models), DOWNLOAD_DISK_FLOOR_GB) {
+        return Err(why);
     }
     for f in files {
         let digest = format!("sha256:{}", f.sha256);
@@ -2416,7 +2414,7 @@ fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &Ato
             progress(json!({"status": format!("pulling {}", &f.sha256[..12]), "digest": digest, "total": f.size, "completed": done}));
         }, stop);
         if let Err(err) = result {
-            return Err(if stop.load(Ordering::SeqCst) { crate::pull::PAUSED.to_string() } else { format!("{}: {err}", f.file) });
+            return Err(if stop.load(Ordering::SeqCst) { crate::pull::PAUSED.to_string() } else { crate::downloads::hf_failure(&f.file, &err) });
         }
     }
     progress(json!({"status": "success"}));
@@ -2527,41 +2525,51 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             inner.cfg.downloads.set_state(&e.name, State::Queued);
         }
     }
-    for e in &entries {
-        loop {
-            if stop.load(Ordering::SeqCst) {
-                return;
+    let order: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+    // When each model last failed: it waits `retry_after` while the ones after it go on (a disk too
+    // small for Heavy no longer keeps the documents model and Medium from downloading).
+    let mut failed: HashMap<String, Instant> = HashMap::new();
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let missing = |n: &str| entries.iter().find(|e| e.name == n).is_some_and(|e| inner.cfg.store.resolve(e).is_err());
+        if !order.iter().any(|n| missing(n)) {
+            return;
+        }
+        if inner.cfg.downloads.paused() {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        }
+        let Some(name) = crate::downloads::next_to_download(&order, missing, &failed, Instant::now(), inner.cfg.retry_after).map(str::to_string) else {
+            std::thread::sleep(Duration::from_millis(200));
+            continue;
+        };
+        let Some(e) = entries.iter().find(|e| e.name == name) else { return };
+        match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
+            Ok(()) if inner.cfg.store.resolve(e).is_err() => {
+                // Reported done but not on disk: wait as for a failure, never a loop without pause.
+                eprintln!("[earendel-engine] background download of {} ended but the model is not on disk; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs());
+                failed.insert(e.name.clone(), Instant::now());
             }
-            if inner.cfg.store.resolve(e).is_ok() {
-                break;
-            }
-            if inner.cfg.downloads.paused() {
-                std::thread::sleep(Duration::from_millis(200));
-                continue;
-            }
-            match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
-                Ok(()) => {
-                    if inner.cfg.warm_after_download.contains(&e.name) && plan(inner).is_some_and(|p| p.is_resident(&e.router_id())) {
-                        keep_forever(inner, &e.router_id());
-                        eprintln!("[earendel-engine] {} downloaded; it loads once it fits in the memory available", e.name);
-                    } else if inner.cfg.warm_after_download.contains(&e.name) {
-                        let id = e.router_id();
-                        let guard = InFlight::new(inner, &id, &json!(-1));
-                        if let Err(err) = load(inner, &id) {
-                            eprintln!("[earendel-engine] {} downloaded, not loaded: {err}", e.name);
-                        }
-                        drop(guard);
+            Ok(()) => {
+                failed.remove(&e.name);
+                if inner.cfg.warm_after_download.contains(&e.name) && plan(inner).is_some_and(|p| p.is_resident(&e.router_id())) {
+                    keep_forever(inner, &e.router_id());
+                    eprintln!("[earendel-engine] {} downloaded; it loads once it fits in the memory available", e.name);
+                } else if inner.cfg.warm_after_download.contains(&e.name) {
+                    let id = e.router_id();
+                    let guard = InFlight::new(inner, &id, &json!(-1));
+                    if let Err(err) = load(inner, &id) {
+                        eprintln!("[earendel-engine] {} downloaded, not loaded: {err}", e.name);
                     }
-                    break;
+                    drop(guard);
                 }
-                Err(err) if err == crate::pull::PAUSED => {}
-                Err(err) => {
-                    eprintln!("[earendel-engine] background download of {} failed: {err}", e.name);
-                    let until = Instant::now() + inner.cfg.retry_after;
-                    while Instant::now() < until && !stop.load(Ordering::SeqCst) {
-                        std::thread::sleep(Duration::from_millis(200));
-                    }
-                }
+            }
+            Err(err) if err == crate::pull::PAUSED => {}
+            Err(err) => {
+                eprintln!("[earendel-engine] background download of {} failed: {err}; the others go on, it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs());
+                failed.insert(e.name.clone(), Instant::now());
             }
         }
     }
@@ -2753,8 +2761,13 @@ fn machine(inner: &Inner) -> Value {
     })
 }
 
+/// «Arc Heavy (Qwen3.6 35B-A3B)»: a level named with its model, as a person reads it.
+pub(crate) fn level_and_model(e: &Entry) -> String {
+    format!("{} ({})", e.role.label(), if e.file.is_some() { level_model_name(e) } else { e.title() })
+}
+
 /// GB free on the disk that holds Earendel's models, for «Questo Mac».
-fn disk_free_gb(path: &std::path::Path) -> Option<f64> {
+pub(crate) fn disk_free_gb(path: &std::path::Path) -> Option<f64> {
     let mut dir = path.to_path_buf();
     while !dir.exists() {
         dir = dir.parent()?.to_path_buf();
@@ -2797,7 +2810,10 @@ fn downloads_status(inner: &Inner) -> Response {
                 (None, None) => {
                     let mut v = json!({"name": e.name, "label": e.role.label(), "role": e.role.as_str(), "done_bytes": 0, "total_bytes": null,
                         "percent": null, "speed_bps": 0, "eta_s": null, "error": null});
-                    v["state"] = json!(if on { "queued" } else { "missing" });
+                    // Not in the background's order: larger than this Mac's budget, never downloaded by
+                    // itself (plan::download_order); «queued» would stay on the bar for good.
+                    let skipped = on && !inner.cfg.background.is_empty() && !inner.cfg.background.contains(&e.name);
+                    v["state"] = json!(if !on { "missing" } else if skipped { "skipped" } else { "queued" });
                     v
                 }
             };

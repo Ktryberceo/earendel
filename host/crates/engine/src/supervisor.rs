@@ -113,14 +113,21 @@ fn stop_orphan(spec: &ProcessSpec) {
     if pid <= 1 || recorded.is_empty() || !alive(pid) || start_time(pid).as_deref() != Some(recorded.as_str()) {
         return;
     }
-    unsafe { libc::kill(pid, libc::SIGTERM) };
+    // Its model servers go with it when it leads its own group (routers started since 2026-11-26);
+    // an older router is signalled alone.
+    let group = unsafe { libc::getpgid(pid) } == pid;
+    signal(pid, group, libc::SIGTERM);
     let t = Instant::now();
     while alive(pid) && t.elapsed() < spec.stop_timeout {
         std::thread::sleep(Duration::from_millis(50));
     }
-    if alive(pid) {
-        unsafe { libc::kill(pid, libc::SIGKILL) };
-    }
+    signal(pid, group, libc::SIGKILL);
+}
+
+/// `sig` to `pid`, or to its whole process group when `group` (the router leads one: the
+/// `llama-server` it starts per model are in it).
+fn signal(pid: i32, group: bool, sig: i32) {
+    unsafe { libc::kill(if group { -pid } else { pid }, sig) };
 }
 
 fn spawn(spec: &ProcessSpec) -> std::io::Result<Child> {
@@ -130,6 +137,9 @@ fn spawn(spec: &ProcessSpec) -> std::io::Result<Child> {
     let log = earendel_host::log_rotation::open_append(&spec.log)?;
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.args).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
+    // A group of its own: the router's per-model `llama-server` children are stopped with it
+    // (2026-11-26: a model's llama-server outlived the engine after the app quit).
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     for (k, v) in &spec.env {
         cmd.env(k, v);
     }
@@ -139,17 +149,25 @@ fn spawn(spec: &ProcessSpec) -> std::io::Result<Child> {
 }
 
 fn terminate(child: &mut Child, timeout: Duration) {
+    // TERM to the router's whole group (its model servers too), KILL to what is left after `timeout`.
     let pid = child.id() as i32;
-    unsafe { libc::kill(pid, libc::SIGTERM) };
+    signal(pid, true, libc::SIGTERM);
     let t = Instant::now();
+    let mut gone = false;
     while t.elapsed() < timeout {
-        if let Ok(Some(_)) = child.try_wait() {
+        if !gone {
+            gone = matches!(child.try_wait(), Ok(Some(_)));
+        }
+        if gone && unsafe { libc::kill(-pid, 0) } != 0 {
             return;
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    signal(pid, true, libc::SIGKILL);
+    if !gone {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 impl Shared {
@@ -303,4 +321,20 @@ impl Drop for Supervisor {
     fn drop(&mut self) {
         self.shutdown();
     }
+}
+
+/// The engine's stop, bounded: `models` first (llama-server and its model servers: nothing they run
+/// is wanted once the app is gone, and a request waiting on them ends when they go), then `api`
+/// (the facade's threads, which may be inside a model load or a download). True when both ended
+/// within `limit`; false when `api` still runs, and the caller exits anyway (2026-11-26: after the
+/// app quit, the engine logged «stopping» and stayed, with its llama-server, behind a joined thread).
+pub fn shut_down(models: impl FnOnce(), api: impl FnOnce() + Send + 'static, limit: Duration) -> bool {
+    let t = Instant::now();
+    models();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        api();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(limit.saturating_sub(t.elapsed())).is_ok()
 }

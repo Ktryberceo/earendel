@@ -230,10 +230,14 @@ fn serve() -> i32 {
         cfg.registry = String::new();
     } else {
         // Progressive start (EAR-132): startup waits only for Light; the rest downloads here in
-        // the background, Heavy first, and Heavy is loaded as soon as it is on disk.
+        // the background, the level the plan keeps for work first, and it is loaded as soon as it is
+        // on disk. A model larger than this Mac's budget is not downloaded (plan::download_order).
         let by_role = |r: Role| c.entries.iter().find(|e| e.role == r).map(|e| e.name.clone());
-        cfg.background = [Role::Light, Role::Heavy, Role::Embedding, Role::Vision, Role::Medium].into_iter().filter_map(by_role).collect();
-        cfg.warm_after_download = by_role(Role::Heavy).into_iter().collect();
+        let (budget, one) = (models_budget(&s), s.memory_mode.one_model(models_budget(&s), &c.entries));
+        cfg.background = earendel_engine::plan::download_order(budget, &c.entries, one);
+        let working = earendel_engine::plan::Plan::with_mode(budget, &c.entries, one).working_level().unwrap_or(Role::Heavy);
+        cfg.warm_after_download = by_role(working).into_iter().collect();
+        log(&format!("downloads in the background, in this order: {}", cfg.background.join(", ")));
     }
     let status_slot: Arc<Mutex<Option<Arc<Supervisor>>>> = Arc::new(Mutex::new(None));
     let slot = status_slot.clone();
@@ -364,12 +368,17 @@ fn serve() -> i32 {
         }
     }
     log("stopping");
-    facade.stop();
     *status_slot.lock().unwrap() = None;
-    match Arc::try_unwrap(sup) {
+    // llama-server first, then the API's threads, within 20 s: a thread inside a load or a
+    // download never keeps the engine (and the models' memory) alive after the app quit.
+    let models = move || match Arc::try_unwrap(sup) {
         Ok(sup) => sup.stop(),
         Err(_) => log("supervisor still referenced; it stops at exit"),
+    };
+    if !earendel_engine::supervisor::shut_down(models, move || facade.stop(), Duration::from_secs(20)) {
+        log("the API's threads did not end within 20 s (a load or a download was waiting): exiting anyway");
     }
+    log("stopped");
     0
 }
 

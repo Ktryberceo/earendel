@@ -776,6 +776,29 @@ fn download_status_lists_every_model_for_the_bar() {
     assert_eq!(earendel_engine::facade::quantization("gemma-4-26B-A4B-it-Q8_0.gguf"), "Q8_0");
 }
 
+/// A model larger than this Mac's budget is not in the background's order (a 32 GB Mac: Heavy and
+/// Medium): its row says «skipped», not «queued», which would keep the downloads bar up for good.
+#[test]
+fn a_model_too_large_for_this_mac_is_skipped_not_queued() {
+    let dir = scratch("facade-skipped");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", Some(b"LP"), json!({}));
+    let catalog = Catalog::new(vec![
+        Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q4_K_M", &light.manifest),
+        Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32)),
+    ]);
+    let (router, _seen, _) = fake_router(vec!["qwen3.5-9b"]);
+    let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
+    cfg.listen_port = 0;
+    cfg.registry = "http://127.0.0.1:1".into();
+    cfg.background = vec!["qwen3.5:9b".into()];
+    let facade = Facade::start(cfg).unwrap();
+    let (_, body) = request(facade.port(), "GET", "/earendel/downloads", None);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let vision = v["models"].as_array().unwrap().iter().find(|x| x["name"] == "qwen3-vl:8b").cloned().unwrap();
+    assert_eq!((vision["state"].clone(), vision["usable"].clone()), (json!("skipped"), json!(false)), "{vision}");
+}
+
 #[test]
 fn background_downloads_can_be_paused_and_resumed() {
     let (port, _seen, _f, d) = world_pending();

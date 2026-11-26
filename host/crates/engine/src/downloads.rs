@@ -202,3 +202,35 @@ pub fn app_running(name: &str) -> bool {
         Err(_) => true,
     }
 }
+
+/// The next model of `order` to download: the first `missing` one that has not failed in the last
+/// `retry_after` (`failed`: when each last failed). A failed model never holds the ones after it.
+pub fn next_to_download<'a>(order: &'a [String], missing: impl Fn(&str) -> bool, failed: &HashMap<String, Instant>, now: Instant, retry_after: Duration) -> Option<&'a str> {
+    order.iter().map(String::as_str).filter(|n| missing(n)).find(|n| failed.get(*n).is_none_or(|t| now.saturating_duration_since(*t) >= retry_after))
+}
+
+/// Why a download of `need_gb` must not start on a disk with `free_gb` free, keeping `floor_gb`
+/// free beside it; `None` when it may (or the disk cannot be read). The setup window's sentence for
+/// a full disk, `who` being the level and its model.
+pub fn disk_short(who: &str, need_gb: f64, free_gb: Option<f64>, floor_gb: f64) -> Option<String> {
+    let free = free_gb?;
+    (free - need_gb < floor_gb).then(|| {
+        format!(
+            "Spazio insufficiente per {who}: servono circa {:.0} GB liberi, sul disco ne restano {:.0}. Libera spazio e premi Riprova: i dati già scaricati vengono riutilizzati.",
+            (need_gb + floor_gb).ceil(),
+            free.floor()
+        )
+    })
+}
+
+/// What the setup window shows for a level's failed Hugging Face file (`file`, the fetch's `err`):
+/// a network failure or a stall is the registry's sentence (where, why, what to do, nothing lost),
+/// which the window translates; anything else names the file.
+pub fn hf_failure(file: &str, err: &str) -> String {
+    for lead in ["Hugging Face non ha risposto: ", "download interrotto: "] {
+        if let Some(why) = err.strip_prefix(lead) {
+            return format!("huggingface.co non raggiungibile ({}). Controlla la connessione a internet e premi Riprova: i dati già scaricati vengono riutilizzati.", why.trim());
+        }
+    }
+    format!("{file}: {err}")
+}
