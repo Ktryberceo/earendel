@@ -238,6 +238,10 @@ pub fn reservation(acceptance: &Value) -> String {
 pub fn headline(_verification: &str, concerns: &Value, acceptance: &Value) -> JR<String> {
     // No verdict, no label (founder decision 2026-11-25): the first sentence says what happened; what
     // ran follows as facts ([`facts_text`]) before the download line.
+    // The job stopped at a limit and delivers its files as they are (collaudo-02b1e52a n1): said first.
+    if let Some(limit) = get(acceptance, "limit").as_str() {
+        return Ok(limit_headline(limit).to_string());
+    }
     match get(acceptance, "state").as_str() {
         // The job changed no file: said plainly (founder's check of 2076f7a7).
         Some("no_changes") => Ok(tr(NO_CHANGES_HEADLINE).to_string()),
@@ -254,6 +258,25 @@ pub fn headline(_verification: &str, concerns: &Value, acceptance: &Value) -> JR
             }
             Ok(line)
         }
+    }
+}
+
+/// The first sentence of a delivery made at a limit («turn_limit», «time_limit», «no_progress»): the
+/// files are delivered as they are, with what ran below.
+pub fn limit_headline(limit: &str) -> &'static str {
+    match limit {
+        "time_limit" => earendel_i18n::pick(
+            "Mi sono fermato al limite di tempo del lavoro prima di finire: ti consegno i file come sono, con quello che è stato eseguito.",
+            "I stopped at the job's time limit before finishing: here are the files as they are, with what ran.",
+        ),
+        "no_progress" => earendel_i18n::pick(
+            "Mi sono fermato perché le mie ultime chiamate venivano rifiutate o ripetute di fila: ti consegno i file come sono, con quello che è stato eseguito.",
+            "I stopped because my last calls were refused or repeated one after another: here are the files as they are, with what ran.",
+        ),
+        _ => earendel_i18n::pick(
+            "Mi sono fermato al limite dei turni del lavoro prima di finire: ti consegno i file come sono, con quello che è stato eseguito.",
+            "I stopped at the job's turn limit before finishing: here are the files as they are, with what ran.",
+        ),
     }
 }
 

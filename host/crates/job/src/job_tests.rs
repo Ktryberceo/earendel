@@ -3707,3 +3707,288 @@ fn an_empty_project_is_never_run_only() {
         assert_eq!(job.run_only(), expected, "{files:?}");
     }
 }
+
+/// collaudo-02b1e52a n1 (2026-11-26): the backup script worked from minute 4, the job ran its 80 turns
+/// without a finish the host took, and ended «failed» with the working script in the folder. At the
+/// turn limit the host delivers what is there with the facts of what ran (a failing check is a fact,
+/// never a rework) and says it stopped at the limit.
+#[test]
+fn a_job_at_its_turn_limit_delivers_the_files_with_the_facts() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_test", "path": "tests"}]) };
+    let failing = Fixed { value: json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "AssertionError: 1 != 2"}) };
+    let chat = Script::new(vec![turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]), turn(vec![call("list_files", json!({}))])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &failing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "delivered, not failed: {}", result["reason"]);
+    let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
+    assert!(first.contains("limite dei turni"), "the delivery says first that it stopped at the limit: {first}");
+    assert_eq!(result["acceptance"]["state"], json!("facts"), "the chat prints facts for this state only");
+    let facts = crate::developer_checker::facts_lines(py::list(&result["acceptance"]["facts"])).join("\n");
+    assert!(facts.contains("test del progetto: uscita 1"), "the failing check is among the facts: {facts} {:?}", result["history"]);
+}
+
+/// The same at the time limit: the job keeps a reserve before its deadline for the final pass, so a
+/// job whose turns used up its time delivers its files with the facts instead of «developer_deadline».
+#[test]
+fn a_job_at_its_time_limit_delivers_the_files_with_the_facts() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let turns = (0..40).map(|i| turn(vec![call("update_plan", json!({"steps": [{"step": format!("Step {i}"), "status": "doing"}]}))])).collect();
+    let mut chat = Script::new(turns);
+    chat.delay = Some(0.5);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(50);
+    {
+        let mut st = job.st();
+        st.deadline = monotonic() + 6.0;
+    }
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "delivered, not failed: {}", result["reason"]);
+    let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
+    assert!(first.contains("limite di tempo"), "the delivery says first that it stopped at the limit: {first}");
+}
+
+/// collaudo-f72833bb e5 (2026-11-26): `finish` refused eight times for `summary_too_long`, each refusal
+/// after 17-27 s of generation for a new summary. A summary over the limit is cut by the host, and
+/// the delivery goes on.
+#[test]
+fn a_summary_over_the_limit_is_cut_not_refused() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let long = "word ".repeat(crate::developer_tools::SUMMARY_MAX_CHARS);
+    let (refusal, done) = block(job.finish(&h, &s(&long), 1)).unwrap();
+    assert!(done.as_ref().is_some_and(|d| d["ok"] == json!(true)), "delivered: {refusal:?}");
+    let kept = py::str_of(&job.st().tl.finish_summary);
+    assert!(kept.chars().count() <= crate::developer_tools::SUMMARY_MAX_CHARS && kept.starts_with("word word"), "{}", kept.len());
+}
+
+/// e5 again: four `source_creation_required` refusals with no word on what to do. The refusal says to
+/// write the program's files first, and after [`crate::tool_loop::SOURCE_REFUSALS`] the job ends with
+/// the reason the chat explains («no source was written»), instead of looping to the turn limit.
+#[test]
+fn finish_without_source_says_what_to_do_and_is_bounded() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let (first, _) = block(job.finish(&h, &s("Done."), 1)).unwrap();
+    let first = first.unwrap();
+    assert_eq!(first["reason"], json!("source_creation_required"));
+    assert!(py::str_of(&first["detail"]).contains("write_file"), "{first}");
+    let mut last = None;
+    for turn in 2..=crate::tool_loop::SOURCE_REFUSALS as i64 {
+        last = block(job.finish(&h, &s("Done."), turn)).unwrap().1;
+    }
+    let stop = last.expect("the job stops after the bound");
+    assert_eq!(stop["ok"], json!(false));
+    assert_eq!(stop["reason"], json!("correction_limit"));
+    assert!(job.history().iter().any(|r| r["phase"] == "source" && r["reason"] == "source_creation_required"));
+}
+
+/// collaudo-f72833bb e5: 39 identical `update_plan` calls answered `repeated_call`, which reads as an
+/// error to fix by calling again. An unchanged plan is answered as unchanged, with the next step to do.
+#[test]
+fn an_unchanged_plan_is_not_an_error() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let steps = json!({"steps": [{"step": "Write main.py", "status": "doing"}]});
+    let chat = Script::new(vec![turn(vec![call("update_plan", steps.clone())]), turn(vec![call("update_plan", steps)]), turn(vec![])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let answer = tool_results(&seen[2])[1].clone();
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(answer["unchanged"], json!(true), "{answer}");
+}
+
+/// collaudo-f72833bb e4: the same `run_command` refused as `repeated_call` 62 times in a row, then
+/// the job went on. Turns that change nothing are bounded: the model is told two turns before, and
+/// after [`crate::tool_loop::NO_PROGRESS_TURNS`] the files are delivered as they are, with the facts.
+#[test]
+fn turns_that_change_nothing_end_in_a_delivery() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![call("read_file", json!({"path": "main.py"}))]); 40]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(40);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "delivered: {}", result["reason"]);
+    let asked = chat.seen.lock().unwrap().len();
+    assert!(asked <= crate::tool_loop::NO_PROGRESS_TURNS + 1, "ended after the bound, not at the turn limit: {asked} turns");
+    let warned = chat.seen.lock().unwrap().iter().any(|m| m.to_string().contains("After two more such turns"));
+    assert!(warned, "the model was told before the end");
+    let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
+    assert!(first.contains("rifiutate o ripetute di fila"), "{first}");
+}
+
+/// collaudo-02b1e52a n3: three `node_test` runs killed at 120 s. Every test had failed within 8 s, but
+/// the server the test file started («Notes service running on port 51358») kept the process open, and
+/// the answer said only `exit_code: -9`. A run stopped at its limit says that it never exited, what
+/// stayed open and how to end it.
+#[test]
+fn a_run_stopped_at_its_limit_says_what_stayed_open() {
+    let ws = MemWs::with(&[("main.js", "require('http').createServer().listen(3000);\n")]);
+    let cancel = Flag::default();
+    let killed = Fixed { value: json!({"ok": false, "exit_code": -9, "timed_out": true,
+        "stdout": "Notes service running on port 51358\n▶ Notes Service\n  ✖ should create a note (7809.2ms)\n", "stderr": ""}) };
+    let chat = Script::new(vec![turn(vec![call("run_check", json!({"profile": "node_test"}))]), turn(vec![])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("check".into(), &killed);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let answer = tool_results(&seen[1]).last().unwrap().clone();
+    let note = py::str_of(&answer["still_open"]);
+    assert!(note.contains("never exited"), "{answer}");
+    assert!(note.contains("Notes service running on port 51358"), "names what stayed open: {note}");
+    assert!(note.contains("close") && note.contains("background"), "says how to end it: {note}");
+    assert!(crate::tool_loop::still_open_note("✖ adds (1.2ms)\n", false).is_none(), "only for a run stopped at its limit");
+}
+
+/// collaudo-02b1e52a n2 and every page job in one-model mode: `view_image` was tried, waited 59 s and
+/// failed (the vision model cannot load beside the worker). The refusal says not to call it again and
+/// what to use instead: check_web's `drawing` for a page, the data for a chart. (The tool list stays the
+/// same from turn 1, so the prompt's cached prefix holds; whether it is offered at all is decided at
+/// job start, host/src/task_loop/runtime_env.rs.)
+#[test]
+fn view_image_refusal_says_what_to_use_instead() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    ws.outputs.lock().unwrap().insert("build/chart.png".into(), b"\x89PNG fake".to_vec());
+    let cancel = Flag::default();
+    let broken = SeeFake { calls: Mutex::new(vec![]), fail: true };
+    let chat = Script::new(vec![turn(vec![call("view_image", json!({"path": "build/chart.png"}))]), turn(vec![])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.vision = Some(&broken);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    block(job.run_tool_loop(&h)).unwrap();
+    let refusal = tool_results(&chat.seen.lock().unwrap()[1]).last().unwrap().clone();
+    assert_eq!(refusal["reason"], json!("vision_unavailable"));
+    assert!(py::str_of(&refusal["detail"]).contains("drawing") && py::str_of(&refusal["detail"]).contains("do not call view_image again"), "{refusal}");
+}
+
+/// collaudo-02b1e52a n2 and f72833bb e2: the host's own `leggi_dati.py`, unused by the program, stayed in
+/// the delivered project with a «worth a look» note about it. A helper the program does not use is the
+/// host's file, not the person's: it is removed at delivery and never noted.
+#[test]
+fn an_unused_data_helper_is_removed_and_never_noted() {
+    let ws = MemWs::with(&[("main.py", "total = sum(float(x) for x in ['1.5', '2'])\nprint(total)\n"), ("leggi_dati.py", "def load_table(path):\n    return [], []\n")]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([]) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    job.st().tl.start_state = Some("before".into());
+    job.st().tl.data_helper = s("leggi_dati.py");
+    let (tool, done) = block(job.finish(&h, &s("Done."), 1)).unwrap();
+    let done = done.unwrap_or_else(|| panic!("refused: {tool:?}"));
+    assert!(!ws.files.lock().unwrap().contains_key("leggi_dati.py"), "the unused helper is not delivered");
+    assert!(!done["acceptance"]["notes"].to_string().contains("leggi_dati"), "{}", done["acceptance"]["notes"]);
+}
+
+/// collaudo-f72833bb e4: «the data saved in a JSON file» in a Python project; the facts said «file
+/// output.json: no — missing_static_file», a name nobody asked for. With no file of that format and no
+/// name in the request there is no static deliverable to check.
+#[test]
+fn no_static_file_check_for_a_name_the_host_invented() {
+    let mut c = contract("python");
+    c["static_format"] = json!("json");
+    c["request"] = json!("A command line for my library, with the data saved in a JSON file.");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(c.clone());
+    block(job.init(&h, Value::Null)).unwrap();
+    let checks = job.mandatory_checks(&h).unwrap();
+    assert!(!checks.iter().any(|c| c["profile"] == "check_static_file"), "{checks:?}");
+
+    let ws = MemWs::with(&[("main.py", "print(1)\n"), ("books.json", "[]")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    let checks = job.mandatory_checks(&h).unwrap();
+    assert!(checks.iter().any(|c| c["profile"] == "check_static_file" && c["path"] == "books.json"), "{checks:?}");
+}
+
+/// Every refusal says what to send instead (the night's review of tool_loop.rs: these answered with a
+/// bare reason, so a model could only guess or call again).
+#[test]
+fn bare_refusals_say_what_to_send() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let refusals = vec![
+        block(job.check_web(&h, &json!([]), &Value::Null)).unwrap(),
+        block(job.observe_app(&h, &s("6"), &Value::Null, &Value::Null, &Value::Null, 1)).unwrap(),
+        block(job.run_command_with(&h, "python3 main.py", 1, &json!(3), false)).unwrap(),
+    ];
+    for refusal in refusals {
+        assert_eq!(refusal["ok"], json!(false), "{refusal}");
+        assert!(py::str_of(&refusal["detail"]).len() > 20, "a refusal with nothing to act on: {refusal}");
+    }
+}
+
+/// The limit pass's own checks can run out of time too (a hung test, a long build; the reserve is at
+/// most two minutes). Then the files still go out, with what ran before and a note, never «failed».
+#[test]
+fn a_limit_pass_whose_checks_run_out_of_time_still_delivers() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_test", "path": "tests"}]) };
+    let hung = RaiseTimeout;
+    let chat = Script::new(vec![turn(vec![call("list_files", json!({}))])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &hung);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "delivered, not failed: {}", result["reason"]);
+    let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
+    assert!(first.contains("limite dei turni"), "{first}");
+    assert!(result["acceptance"]["notes"].to_string().contains("non sono finiti in tempo"), "{}", result["acceptance"]);
+}
+
+/// A check that runs past the job's deadline.
+struct RaiseTimeout;
+
+impl Callable for RaiseTimeout {
+    fn identity(&self) -> u64 {
+        self as *const RaiseTimeout as u64
+    }
+    fn call<'a>(&'a self, _args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async { Err(JobError::timeout("developer_deadline")) })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Err(JobError::timeout("developer_deadline"))
+    }
+}
