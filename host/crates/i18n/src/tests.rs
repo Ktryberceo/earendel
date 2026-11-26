@@ -501,7 +501,6 @@ const DONE: &[&str] = &[
     "host/src/developer_runtime/queue.rs",
     "host/src/developer_runtime/jobs.rs",
     "host/src/developer_runtime/learn.rs",
-    "host/src/developer_runtime/bridge_impl.rs",
     "host/src/task_loop/workspace.rs",
     "host/src/task_loop/handle.rs",
     "host/src/task_loop/turns.rs",
