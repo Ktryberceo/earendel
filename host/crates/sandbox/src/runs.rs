@@ -25,6 +25,9 @@ use crate::{WorkspaceError, MAX_ARCHIVE_BYTES};
 
 /// Stands for the run's private folder in the `diagnose` command; replaced at run time.
 const DIAGNOSE_PRIVATE: &str = "@private@";
+/// macOS's shasum and the interpreter its first line names.
+const SHASUM: &str = "/usr/bin/shasum";
+const SHASUM_INTERPRETER: &str = "/usr/bin/perl";
 
 /// `node -e RUNNER_SUMMARY <report> <runner> <args…>`: runs jest or vitest with the same node, then
 /// prints their JSON report's counts as node --test does («ℹ tests N», «ℹ fail N»). A suite that could
@@ -1364,8 +1367,13 @@ except (SyntaxError, ValueError) as e:
                 for (name, path) in &programs {
                     std::os::unix::fs::symlink(path, shell_bin.join(name))?;
                 }
-                let real: BTreeSet<String> =
+                let mut real: BTreeSet<String> =
                     programs.values().map(|path| py_realpath(path)).collect();
+                // shasum is a Perl script: its interpreter may run, though `perl` is not on the PATH
+                // (command_risk treats perl as code that overwrites files).
+                if programs.get("shasum").is_some_and(|path| path == SHASUM) {
+                    real.insert(SHASUM_INTERPRETER.to_owned());
+                }
                 let host = self.sandbox().host;
                 let listed: Vec<&String> = real.iter().collect();
                 let mut policy = policy::shell_policy(

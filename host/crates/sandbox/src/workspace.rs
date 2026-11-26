@@ -74,10 +74,10 @@ pub const SHELL_TOOLS: &[&str] = &[
     "tail", "tar", "tee", "test", "time", "touch", "tr", "true", "tsort", "uname", "unexpand", "uniq",
     "unzip", "wc", "which", "xargs", "xxd", "yes", "zcat", "zip", "zsh",
     // What scripts written for a Mac call next (collaudo 2026-11-26): checksums (`shasum` is a Perl
-    // script, so perl runs too; md5 and the sha*sum tools are in /sbin), bzip2, nohup, who and where
+    // script: its interpreter may run, perl itself is not on the PATH; md5 and the sha*sum tools are in /sbin), bzip2, nohup, who and where
     // the script runs, and a few text tools. None reaches the network or writes outside the sandbox.
     "bunzip2", "bzcat", "bzip2", "cal", "csplit", "fmt", "hostname", "id", "md5", "md5sum", "mkfifo", "nohup",
-    "perl", "pr", "printenv", "sha1sum", "sha256sum", "sha512sum", "shasum", "sum", "sw_vers", "truncate",
+    "pr", "printenv", "sha1sum", "sha256sum", "sha512sum", "shasum", "sum", "sw_vers", "truncate",
     "uuidgen", "whoami",
 ];
 /// `MAX_SHELL_CHARS = 8192`

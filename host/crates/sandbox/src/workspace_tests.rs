@@ -1858,7 +1858,8 @@ fn node_test_runs_jest_or_vitest_when_the_project_has_them() {
 }
 
 /// collaudo 2026-11-26: after mktemp, the next tools a script written for a Mac calls that the job's
-/// shell lacked. `shasum` is a Perl script (/usr/bin/perl was not allowed to run), `md5` and the
+/// shell lacked. `shasum` is a Perl script (/usr/bin/perl was not allowed to run: it may now, as shasum's
+/// interpreter only, never as `perl` on the PATH), `md5` and the
 /// `sha*sum` tools live in /sbin, which the PATH never searched; the others were not listed.
 #[test]
 fn a_script_finds_the_checksum_and_everyday_tools_of_a_mac() {
@@ -1866,7 +1867,7 @@ fn a_script_finds_the_checksum_and_everyday_tools_of_a_mac() {
     let mut workspace = open(&temp.0.join("mac-tools"));
     let script = "#!/bin/bash\nset -euo pipefail\nprintf x > build/x.txt\n\
 shasum -a 256 build/x.txt | cut -c1-8\nmd5 -q build/x.txt | cut -c1-8\nsha256sum build/x.txt | cut -c1-8\nmd5sum build/x.txt | cut -c1-8\n\
-perl -e 'print \"perl\\n\"'\nbzip2 -k build/x.txt && bunzip2 -c build/x.txt.bz2\necho\nnohup true >/dev/null 2>&1 && echo nohup\n\
+command -v perl >/dev/null || echo noperl\nbzip2 -k build/x.txt && bunzip2 -c build/x.txt.bz2\necho\nnohup true >/dev/null 2>&1 && echo nohup\n\
 uuidgen | wc -c | tr -d ' '\nid -u >/dev/null && whoami >/dev/null && echo user\nhostname >/dev/null && echo host\nsw_vers -productName\n\
 printenv HOME >/dev/null && echo env\necho 'a b c' | fmt -w 3 | wc -l | tr -d ' '\ntruncate -s 0 build/x.txt && wc -c < build/x.txt | tr -d ' '\n";
     workspace.write_file("tools.sh", script).unwrap();
@@ -1874,7 +1875,7 @@ printenv HOME >/dev/null && echo env\necho 'a b c' | fmt -w 3 | wc -l | tr -d ' 
     assert!(ran.ok, "{ran:?}");
     assert_eq!(
         ran.stdout.lines().collect::<Vec<_>>(),
-        vec!["2d711642", "9dd4e461", "2d711642", "9dd4e461", "perl", "x", "nohup", "37", "user", "host", "macOS", "env", "2", "0"],
+        vec!["2d711642", "9dd4e461", "2d711642", "9dd4e461", "noperl", "x", "nohup", "37", "user", "host", "macOS", "env", "2", "0"],
         "{ran:?}"
     );
 }
@@ -1943,8 +1944,14 @@ test('a server per test, one after the other', async () => {\n  for (let i = 0; 
     // The app's projects live under «Application Support»: the preload's path has a space.
     let mut spaced = open(&temp.0.join("Application Support/porta"));
     spaced.write_file("any.js", script).unwrap();
-    let ran = spaced.run_shell(Some("node any.js && npm --version >/dev/null && echo npm"), None, 60.0, &crate::runs::Input::None).unwrap();
-    assert!(ran.ok && ran.stdout.trim_end().ends_with("npm") && ran.stdout.starts_with("leased"), "{ran:?}");
+    let ran = spaced.run_shell(Some("node any.js"), None, 60.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim() == "leased", "{ran:?}");
+    // npm (a node script, so it reads the preload too) is on the PATH only with the offline mirror;
+    // scripts/check.sh runs with a fresh HOME, without one (check of 7d44c761).
+    if spaced.shell_programs().contains_key("npm") {
+        let ran = spaced.run_shell(Some("npm --version >/dev/null && echo npm"), None, 60.0, &crate::runs::Input::None).unwrap();
+        assert!(ran.ok && ran.stdout.trim() == "npm", "{ran:?}");
+    }
     spaced.write_file("server.test.js", test).unwrap();
     let tested = spaced.run("node_test", "", None, 60.0).unwrap();
     assert!(tested.ok && tested.stdout.contains("ℹ pass 2"), "{tested:?}");
