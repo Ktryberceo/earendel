@@ -33,7 +33,7 @@ struct ModelDownload: Equatable {
     init?(_ value: [String: Any]) {
         guard let name = value["name"] as? String, !name.isEmpty else { return nil }
         self.name = name
-        label = (value["label"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? name
+        label = engineLabel((value["label"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? name)
         role = value["role"] as? String ?? ""
         state = value["state"] as? String ?? "queued"
         usable = value["usable"] as? Bool ?? false
@@ -63,7 +63,7 @@ struct ModelDownload: Equatable {
         switch state {
         case "downloading":
             if let percent { parts.append("\(percent)%") }
-            if speed > 0 { parts.append(String(format: "%.1f MB/s", speed / 1_000_000).replacingOccurrences(of: ".", with: ",")) }
+            if speed > 0 { parts.append(L10n.number(speed / 1_000_000, digits: 1) + " MB/s") }
             if let eta { parts.append(downloadRemaining(eta)) }
         case "paused": parts.append(percent.map { L("in pausa al \($0)%") } ?? L("in pausa"))
         case "queued": parts.append(L("in coda"))

@@ -317,7 +317,7 @@ final class TerminalPageView: NSView {
 
     private static let when: DateFormatter = {
         let format = DateFormatter()
-        format.locale = Locale(identifier: "it_IT")
+        format.locale = L10n.locale
         format.dateFormat = "d MMM, HH:mm"
         return format
     }()

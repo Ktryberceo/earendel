@@ -3,6 +3,7 @@ host's `GET /earendel/status` → `downloads` (embedded engine, ai/progressive-s
 status bar chip, its list and the notification when a model becomes usable. DownloadsCheck.swift
 runs on the host test's fixture; the chip in the bar is checked by WindowChromeCheck.swift
 (tests/test_setup_screen.py). No app, no engine, no network."""
+import os
 import re
 import shutil
 import subprocess
@@ -24,9 +25,14 @@ class DownloadsChip(unittest.TestCase):
                                     str(PACKAGING / 'Downloads.swift'), str(PACKAGING / 'L10n.swift'), str(PACKAGING / 'DownloadsCheck.swift')],
                                    capture_output=True, text=True, timeout=300)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
-            ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
-        self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual(ran.stdout.strip(), 'PASS')
+            runs = {}
+            for language in ('it', 'en'):
+                env = dict(os.environ, EARENDEL_LANGUAGE=language, EARENDEL_L10N_DIR=str(PACKAGING / 'en.lproj'),
+                           EARENDEL_TEST_ISOLATION='1', EARENDEL_SUPPORT_DIR=str(Path(directory) / 'support'))
+                runs[language] = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, env=env)
+        for language, ran in runs.items():
+            self.assertEqual(ran.returncode, 0, f'{language}: {ran.stderr}')
+            self.assertEqual(ran.stdout.strip(), 'PASS', language)
 
 
 class DownloadsWiring(unittest.TestCase):

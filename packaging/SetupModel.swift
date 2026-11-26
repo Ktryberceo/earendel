@@ -130,7 +130,7 @@ struct SetupState {
         let percentField = number(event["percent"])
         if done == nil, let pair = gigabytePair(event["detail"] as? String ?? "") { (done, total) = pair }
         guard event["phase"] as? String == "downloading", done != nil || percentField != nil else { return nil }
-        let name = (event["label"] as? String) ?? (event["model"] as? String)
+        let name = (event["label"] as? String).map(engineLabel) ?? (event["model"] as? String)
             ?? (message.isEmpty ? download?.name : nil) ?? modelName(in: event["message"] as? String ?? "")
         var progress = DownloadProgress(name: name, done: done, total: total)
         if let done, let total, total > 0 {
@@ -391,7 +391,7 @@ func decimal(_ value: Double, digits: Int) -> String {
 }
 
 /// Numbers follow the words: English only when the English texts are there.
-private var englishNumbers: Bool { L10n.isEnglish && !L10n.table.isEmpty }
+private var englishNumbers: Bool { L10n.englishNumbers }
 
 func remainingText(_ seconds: Double) -> String {
     let s = max(0, Int(seconds.rounded()))

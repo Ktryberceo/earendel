@@ -34,7 +34,7 @@ struct MemoryEntry: Equatable {
         }
         guard let addedAt else { return origin }
         let format = DateFormatter()
-        format.locale = Locale(identifier: "it_IT")
+        format.locale = L10n.locale
         format.dateFormat = "d MMM"
         return [origin, format.string(from: addedAt)].filter { !$0.isEmpty }.joined(separator: " · ")
     }

@@ -88,6 +88,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     // The current step's controls
     let nameField = OnboardingView.field(L("Il tuo nome"))
     let callField = OnboardingView.field(L("Come vuoi che ti chiami (facoltativo)"))
+    /// Under the name fields while the name is empty: Continua waits for it, and says so.
+    let nameHint = SettingsText.label(L("Scrivi il tuo nome per continuare."), font: .systemFont(ofSize: 12), color: OnboardingPalette.quiet)
     private(set) var dots: [OnboardingDot] = []
     let accentName = SettingsText.label("", font: .systemFont(ofSize: 12), color: OnboardingPalette.quiet)
     let themeChoice = SettingsControl.pills(OnboardingTheme.allCases.map(\.title))
@@ -188,6 +190,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         readFields()
         if flow.atSummary { return saveAll() }
         guard flow.canContinue else {
+            nameHint.isHidden = false
             window?.makeFirstResponder(nameField)
             NSSound.beep()
             return
@@ -305,6 +308,7 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) {
         readFields()
         primary.isEnabled = flow.canContinue
+        nameHint.isHidden = flow.canContinue
     }
 
     private func readFields() {
@@ -509,7 +513,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
         case .name:
             nameField.stringValue = answers.name
             callField.stringValue = answers.callName
-            return stack([labelled(L("Nome"), nameField), labelled(L("Arc ti chiama"), callField)], vertical: true)
+            nameHint.isHidden = !answers.trimmedName.isEmpty
+            return stack([labelled(L("Nome"), nameField), labelled(L("Arc ti chiama"), callField), nameHint], vertical: true)
         case .accent:
             refreshDots()
             let row = NSStackView(views: dots)
@@ -582,6 +587,8 @@ final class OnboardingView: NSView, NSTextFieldDelegate {
     private func labelled(_ title: String, _ field: NSView) -> NSView {
         let label = SettingsText.label(title, font: .systemFont(ofSize: 12, weight: .medium), color: OnboardingPalette.quiet)
         label.widthAnchor.constraint(equalToConstant: 96).isActive = true
+        // VoiceOver (and the checks) reach a field by the label written beside it.
+        field.setAccessibilityLabel(title)
         let row = NSStackView(views: [label, field])
         row.spacing = 12
         // Wide where there is room, never wider than a narrow chat allows (final26, G-130).

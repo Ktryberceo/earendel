@@ -105,7 +105,7 @@ func artifactSize(_ bytes: Int64) -> String {
         value /= 1000
         unit += 1
     }
-    let text = value < 10 ? String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",") : String(Int(value.rounded()))
+    let text = value < 10 ? L10n.number(value, digits: 1) : String(Int(value.rounded()))
     return "\(text.hasSuffix(",0") ? String(text.dropLast(2)) : text) \(units[unit])"
 }
 
@@ -113,7 +113,7 @@ func artifactSize(_ bytes: Int64) -> String {
 func artifactDate(_ seconds: Double, now: Date, calendar: Calendar = .current) -> String {
     let date = Date(timeIntervalSince1970: seconds)
     let format = DateFormatter()
-    format.locale = Locale(identifier: "it_IT")
+    format.locale = L10n.locale
     format.calendar = calendar
     format.timeZone = calendar.timeZone
     format.dateFormat = "HH:mm"
