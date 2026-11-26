@@ -1092,6 +1092,17 @@ mod tests {
         assert!(CHECK_LIMIT_S as f64 >= CHECK_TOKENS as f64 / 8.0);
     }
 
+    /// collaudo-f72833bb, 2026-11-26: «Build an Express API … Add vitest tests» became a brief for
+    /// «an Express-like API built using only Node.js built-in modules», because this text still
+    /// said «no express or other npm packages», written before the offline npm mirror existed.
+    #[test]
+    fn the_node_environment_offers_the_offline_packages() {
+        let node = ENVIRONMENT.iter().find(|(k, _)| *k == "node").map(|(_, v)| *v).unwrap();
+        assert!(!node.contains("no express") && !node.contains("built-in modules only") && !node.contains("no npm"), "{node}");
+        assert!(node.contains("express") && node.contains("vitest") && node.contains("skill offline-packages") && node.contains("build/node_modules"), "{node}");
+        assert!(node.contains("node main.js"), "{node}");
+    }
+
     #[test]
     fn test_the_environment_says_when_cargo_works() {
         // test_environment_gaps.BriefFaithful; since 2026-11-25 cargo runs, offline, for a std-only package.

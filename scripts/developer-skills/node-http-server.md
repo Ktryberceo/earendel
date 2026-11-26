@@ -2,7 +2,7 @@ description: Node HTTP JSON server with node:http only: safe body reading with a
 
 # Node HTTP server without dependencies
 
-Plain CommonJS, no npm packages (no express). `node_test` runs every `*.test.js` file.
+Plain CommonJS with Node's built-in modules, for a server that needs no package. When the request names Express or another package, install it from the offline mirror instead (skill offline-packages). `node_test` runs every `*.test.js` file.
 Each test run and `run_command` gets 3 loopback ports in `process.env.EARENDEL_TEST_PORTS`
 (`"51107,51108,51109"`). Listen on one on `127.0.0.1`; port 0, other ports, `0.0.0.0` and
 `localhost` fail. A server nobody started is not verified (a handler can crash on its first
