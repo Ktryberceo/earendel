@@ -1442,26 +1442,6 @@ pub fn curate(ctx: &Ctx, now: &Value) -> PyResult<Vec<String>> {
 
 // Bridge -------------------------------------------------------------------
 
-fn opt_path(v: &Value) -> Option<PathBuf> {
-    v.as_str().map(PathBuf::from)
-}
-
-/// The `_ctx` a spec hook sends (tests/rust_port/specs/developer_skill_learning.py).
-pub fn ctx_from(v: &Value) -> Ctx {
-    let s = |k: &str| v[k].as_str().unwrap_or("").to_string();
-    Ctx {
-        learned_dir: v["learned_dir"].as_str().map(str::to_string),
-        candidates: s("candidates"),
-        switch: s("switch"),
-        home: PathBuf::from(s("home")),
-        usage_default: PathBuf::from(s("usage_default")),
-        settings: opt_path(&v["settings"]),
-        module_dir: PathBuf::from(s("module_dir")),
-        skills_dir: PathBuf::from(s("skills_dir")),
-        today: s("today"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
