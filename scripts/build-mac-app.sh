@@ -46,7 +46,7 @@ mkdir -p "${APP}/Contents/Resources/developer-support/bin"
 for helper in web_check screen_pattern; do
   src="scripts/developer-support/${helper}.swift"
   out="${APP}/Contents/Resources/developer-support/bin/${helper}-$(shasum -a 256 "$src" | cut -c1-16)"
-  swiftc -O -target arm64-apple-macosx13.0 -o "$out" "$src"
+  swiftc -O -target arm64-apple-macosx14.0 -o "$out" "$src"
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "$out"
 done
 # The offline package mirror, verified against its pins (fails the build when missing or different).
