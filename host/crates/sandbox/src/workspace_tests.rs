@@ -1771,3 +1771,18 @@ fn shell_scripts_are_checked_and_run_on_test_data() {
     assert_eq!(none.run("shell_check", "", None, 30.0).unwrap().reason.as_deref(), Some("missing_shell_source"));
     assert_eq!(none.run("shell_test", "", None, 30.0).unwrap().reason.as_deref(), Some("missing_tests"));
 }
+
+/// collaudo-f72833bb, 2026-11-26 (Gemma 4 26B-A4B Q8, a bash log counter): the script the model
+/// wrote first used `mktemp`, as a script for a person's Mac should. In the job's shell it failed
+/// with «mktemp: command not found», and the model spent nine minutes bending a correct script to
+/// the sandbox (temporary files under build/). What macOS ships for every script must be there for
+/// the scripts a job writes and runs, with temporary files landing in the run's own TMPDIR.
+#[test]
+fn a_script_run_in_the_jobs_shell_finds_the_tools_every_mac_has() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("shell-tools"));
+    workspace.write_file("conta.sh", "#!/bin/bash\nset -e\nt=$(mktemp)\nprintf 'a\\nb\\n' > \"$t\"\nwc -l < \"$t\" | tr -d ' '\nrm -f \"$t\"\nuname -s\nprintf x | md5 | cut -c1-8\nwhich bash >/dev/null && echo found\n").unwrap();
+    let ran = workspace.run_shell(Some("bash conta.sh"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok, "{ran:?}");
+    assert_eq!(ran.stdout.lines().collect::<Vec<_>>(), vec!["2", "Darwin", "found"], "{ran:?}");
+}

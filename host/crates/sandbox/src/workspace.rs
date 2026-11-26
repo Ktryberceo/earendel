@@ -68,11 +68,11 @@ pub const MAX_COMMAND_ARGS: usize = 64;
 pub const SHELL_TOOLS: &[&str] = &[
     "awk", "base64", "basename", "bash", "bc", "cat", "chmod", "cksum", "cmp", "column", "comm", "cp",
     "cut", "date", "diff", "dirname", "du", "echo", "egrep", "env", "expand", "expr", "false",
-    "fgrep", "file", "find", "fold", "grep", "gunzip", "gzip", "head", "hexdump", "iconv", "jq",
-    "join", "ln", "ls", "mkdir", "mv", "nl", "od", "paste", "patch", "printf", "pwd", "readlink",
+    "fgrep", "file", "find", "fold", "getconf", "grep", "gunzip", "gzip", "head", "hexdump", "iconv", "jq",
+    "join", "ln", "ls", "mkdir", "mktemp", "mv", "nl", "od", "paste", "patch", "printf", "pwd", "readlink",
     "realpath", "rev", "rm", "rmdir", "sed", "seq", "sleep", "sort", "split", "sqlite3", "stat",
-    "tail", "tar", "tee", "test", "time", "touch", "tr", "true", "tsort", "unexpand", "uniq",
-    "unzip", "wc", "xargs", "xxd", "yes", "zcat", "zip", "zsh",
+    "tail", "tar", "tee", "test", "time", "touch", "tr", "true", "tsort", "uname", "unexpand", "uniq",
+    "unzip", "wc", "which", "xargs", "xxd", "yes", "zcat", "zip", "zsh",
 ];
 /// `MAX_SHELL_CHARS = 8192`
 pub const MAX_SHELL_CHARS: usize = 8192;
