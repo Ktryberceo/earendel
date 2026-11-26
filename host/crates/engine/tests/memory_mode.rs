@@ -402,6 +402,12 @@ fn with_one_model_the_planned_level_takes_the_stand_in_s_place_once_memory_frees
     let mut freed = v.clone();
     freed.reading = Reading { strict_gb: Some(20.0), macos_gb: Some(20.0), swap_growth_gb: None };
     assert_eq!(p.tick(&freed, now + Duration::from_secs(20)), Some(Action::Load { id: "heavy".into(), unload: vec!["medium".into()] }));
+    // Until Medium is gone the swap is the plan (a caller that dropped the load gets it again).
+    assert_eq!(p.tick(&freed, now + Duration::from_secs(25)), Some(Action::Load { id: "heavy".into(), unload: vec!["medium".into()] }));
+    let mut swapped = freed.clone();
+    swapped.models[2].loaded = false;
+    swapped.models[0].loaded = true;
+    let _ = p.tick(&swapped, now + Duration::from_secs(30));
     assert_eq!(p.standing_in(), None);
     // A busy stand-in never leaves mid-answer.
     let mut p = Policy::with_mode(Duration::from_secs(600), true);
@@ -469,4 +475,20 @@ fn with_one_model_the_planned_level_is_the_largest_that_fits_the_budget() {
 
 fn crate_fits(c: &Catalog, r: Role, budget: f64) -> bool {
     c.entries.iter().find(|e| e.role == r).is_some_and(|e| earendel_engine::catalog::entry_memory_gb(e, 1) <= budget + 1e-9)
+}
+
+/// An explicit preload of Medium (Settings, Verifica: the person's pick) is not a stand-in: Heavy,
+/// unloaded for it and still kept, does not come back over it.
+#[test]
+fn with_one_model_an_explicit_preload_of_a_level_is_the_person_s_pick() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    let mut v = first_start(true, true, 20.0);
+    v.models[0].loaded = true;
+    let d = p.admit_level(&v, "medium", false, true, true, now);
+    assert!(matches!(&d, Decision::Use { id, unload, .. } if id == "medium" && unload == &vec!["heavy".to_string()]), "{d:?}");
+    assert_eq!(p.standing_in(), None);
+    let mut after = first_start(true, true, 60.0);
+    after.models[2].loaded = true;
+    assert_eq!(p.tick(&after, now + Duration::from_secs(60)), None);
 }

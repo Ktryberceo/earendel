@@ -307,24 +307,29 @@ pub trait Prepare {
         std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
     }
 
+    /// `model`'s row of the engine's `GET /earendel/downloads`, when it answers.
+    fn download_row(&self, model: &str) -> Option<Val> {
+        let data = http::urlopen(&Request::get(format!("{}/earendel/downloads", self.config().ollama_url), 5.0))
+            .and_then(|mut r| r.read_all())
+            .and_then(|b| pyjson::loads_bytes(&b))
+            .ok()?;
+        let rows = data.get("models").cloned()?;
+        let Val::List(rows) = &rows else { return None };
+        rows.iter().find(|row| row.get("name").is_some_and(|n| py_eq(n, &Val::Str(model.into())))).cloned()
+    }
+
     /// [`default_title`], or the engine's title for `model` when it gives one.
     fn title(&self, model: &str) -> String {
-        let rows = http::urlopen(&Request::get(format!("{}/earendel/downloads", self.config().ollama_url), 5.0))
-            .and_then(|mut r| r.read_all())
-            .and_then(|b| pyjson::loads_bytes(&b));
-        let rows = rows.ok().and_then(|d| d.get("models").cloned());
-        if let Some(Val::List(rows)) = &rows {
-            for row in rows {
-                if row.get("name").is_some_and(|n| py_eq(n, &Val::Str(model.into()))) {
-                    if let Some(Val::Str(t)) = row.get("title") {
-                        if !t.trim().is_empty() {
-                            return t.trim().to_string();
-                        }
-                    }
-                }
-            }
+        let title = self.download_row(model).and_then(|r| r.get("title").cloned());
+        match &title {
+            Some(Val::Str(t)) if !t.trim().is_empty() => t.trim().to_string(),
+            _ => default_title(model).to_string(),
         }
-        default_title(model).to_string()
+    }
+
+    /// The engine does not download `model` on this Mac: larger than its budget («skipped»).
+    fn skipped(&self, model: &str) -> bool {
+        self.download_row(model).and_then(|r| r.get("state").cloned()).is_some_and(|s| py_eq(&s, &Val::Str("skipped".into())))
     }
 
     /// Light was refused because the level the engine plans does not fit now (2026-11-26 00:43):
@@ -466,8 +471,8 @@ pub trait Prepare {
             // The engine loads the largest level that fits in place of the planned one: startup
             // waits for it, never ends without a chat while some level fits.
             let level = self.wait_for_level(heavy_error.as_deref().unwrap_or(reason))?;
-            if level == MEDIUM {
-                let standing = named(label(MEDIUM).unwrap_or(MEDIUM), &self.title(MEDIUM));
+            if level != HEAVY {
+                let standing = named(label(level).unwrap_or(level), &self.title(level));
                 let planned = named(label(HEAVY).unwrap_or(HEAVY), &self.title(HEAVY));
                 let short = label(HEAVY).unwrap_or(HEAVY);
                 self.report(
@@ -503,6 +508,13 @@ pub trait Prepare {
             let detail = match (present(HEAVY), heavy_error.as_deref().map(str::trim).filter(|r| !r.is_empty())) {
                 (true, Some(reason)) => format!("Arc Heavy non è pronto in questo avvio: {}. Intanto rispondo con Arc Light.", reason.trim_end_matches('.')),
                 (true, None) => "Arc Heavy non è pronto in questo avvio: rispondo con Arc Light.".to_string(),
+                // 2026-11-26: on a Mac whose memory Heavy does not fit (32, 48 GB) the engine does not
+                // download it; «risponderà appena pronto» was a promise nothing kept.
+                (false, _) if self.skipped(HEAVY) => format!(
+                    "{} non entra nella memoria di questo Mac e non lo scarico: rispondo con {}.",
+                    named(label(HEAVY).unwrap_or(HEAVY), &self.title(HEAVY)),
+                    named(label(LIGHT).unwrap_or(LIGHT), &self.title(LIGHT))
+                ),
                 (false, _) => "Gli altri modelli si scaricano in background: Arc Heavy risponderà appena pronto, intanto rispondo con Arc Light.".to_string(),
             };
             self.report("ready", "Arc Light pronto.", &detail, Val::int(100));

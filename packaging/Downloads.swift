@@ -71,6 +71,7 @@ struct ModelDownload: Equatable {
         case "loaded": parts.append(L("in memoria, pronto"))
         case "downloaded": parts.append(L("scaricato, pronto all’uso"))
         case "missing": parts.append(L("download disattivati"))
+        case "skipped": parts.append(L("troppo grande per la memoria di questo Mac: non lo scarico"))
         default: parts.append(state)
         }
         return parts.joined(separator: " · ")
@@ -93,7 +94,8 @@ struct DownloadsStatus: Equatable {
     }
 
     /// The models still on their way (not usable yet).
-    var pending: [ModelDownload] { models.filter { !$0.usable } }
+    /// A model too large for this Mac («skipped») is not on its way.
+    var pending: [ModelDownload] { models.filter { !$0.usable && $0.state != "skipped" } }
 
     /// The chip shows only while something is still on its way.
     var visible: Bool { on && !pending.isEmpty }

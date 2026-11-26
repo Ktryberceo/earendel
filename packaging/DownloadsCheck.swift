@@ -60,6 +60,9 @@ enum DownloadsCheck {
         // Everything usable: the chip goes away.
         let doneJSON = readyJSON.replacingOccurrences(of: #""state": "queued", "usable": false"#, with: #""state": "downloaded", "usable": true"#)
         expect(!DownloadsStatus(status: status(doneJSON))!.visible, "all usable: no chip")
+        // A level too large for this Mac (32 GB: Heavy) is not on its way: no chip for it, said in its row.
+        let skipped = DownloadsStatus(status: status(#"{"downloads_on": true, "models": [{"name": "qwen3.5:9b", "label": "Arc Light", "state": "loaded", "usable": true}, {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "state": "skipped", "usable": false}]}"#))!
+        expect(!skipped.visible && skipped.details.contains(L("troppo grande per la memoria di questo Mac: non lo scarico")), "skipped: \(skipped.details)")
         print("PASS")
     }
 }

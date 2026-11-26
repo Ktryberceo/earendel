@@ -2547,6 +2547,11 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
         };
         let Some(e) = entries.iter().find(|e| e.name == name) else { return };
         match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
+            Ok(()) if inner.cfg.store.resolve(e).is_err() => {
+                // Reported done but not on disk: wait as for a failure, never a loop without pause.
+                eprintln!("[earendel-engine] background download of {} ended but the model is not on disk; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs());
+                failed.insert(e.name.clone(), Instant::now());
+            }
             Ok(()) => {
                 failed.remove(&e.name);
                 if inner.cfg.warm_after_download.contains(&e.name) && plan(inner).is_some_and(|p| p.is_resident(&e.router_id())) {
@@ -2805,7 +2810,10 @@ fn downloads_status(inner: &Inner) -> Response {
                 (None, None) => {
                     let mut v = json!({"name": e.name, "label": e.role.label(), "role": e.role.as_str(), "done_bytes": 0, "total_bytes": null,
                         "percent": null, "speed_bps": 0, "eta_s": null, "error": null});
-                    v["state"] = json!(if on { "queued" } else { "missing" });
+                    // Not in the background's order: larger than this Mac's budget, never downloaded by
+                    // itself (plan::download_order); «queued» would stay on the bar for good.
+                    let skipped = on && !inner.cfg.background.is_empty() && !inner.cfg.background.contains(&e.name);
+                    v["state"] = json!(if !on { "missing" } else if skipped { "skipped" } else { "queued" });
                     v
                 }
             };

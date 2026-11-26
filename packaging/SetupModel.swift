@@ -342,6 +342,8 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("\($0[0]) non entra adesso nella memoria libera del Mac: rispondo con \($0[1]), il livello più grande che entra. \($0[2]) prende il suo posto da solo appena c'è spazio.") }),
     ("Nessun livello di Arc entra adesso nella memoria libera del Mac: %@. Chiudi le app che usano più memoria e premi Riprova.",  // i18n: keep, matched, not shown
      { L("Nessun livello di Arc entra adesso nella memoria libera del Mac: \($0[0]). Chiudi le app che usano più memoria e premi Riprova.") }),
+    ("%@ non entra nella memoria di questo Mac e non lo scarico: rispondo con %@.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) non entra nella memoria di questo Mac e non lo scarico: rispondo con \($0[1]).") }),
     ("%@ pronto.", { L("\($0[0]) pronto.") }),  // i18n: keep, matched, not shown
 ]
 

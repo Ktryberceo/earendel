@@ -32,6 +32,8 @@ struct Fake {
     /// What the engine has loaded at each look, before `loaded` (the engine loads a level later).
     loaded_seq: RefCell<VecDeque<Vec<Val>>>,
     sleeps: RefCell<usize>,
+    /// The engine's download state per model (`GET /earendel/downloads`).
+    download_states: Vec<(String, String)>,
     dual: Option<bool>,
     embedded: bool,
     /// The engine says Light yields its room to Heavy (memory plan).
@@ -138,6 +140,11 @@ impl Prepare for Fake {
 
     fn sleep(&self, _seconds: f64) {
         *self.sleeps.borrow_mut() += 1;
+    }
+
+    fn download_row(&self, model: &str) -> Option<Val> {
+        let state = self.download_states.iter().find(|(m, _)| m == model)?.1.clone();
+        Some(Val::Dict(vec![("name".into(), Val::Str(model.into())), ("state".into(), Val::Str(state))]))
     }
 
     fn loaded_names(&self) -> PyResult<Vec<Val>> {
@@ -908,8 +915,9 @@ fn test_embedded_engine_starts_on_light_when_only_light_fits() {
     result.unwrap();
     let reports = fake.reports.borrow();
     let last = reports.last().unwrap();
-    assert_eq!((last.0.as_str(), last.1.as_str()), ("ready", "Arc Light pronto."), "{last:?}");
-    assert!(last.2.contains("Arc Heavy non è pronto") && last.2.contains("45.2 GB") && last.2.contains("Arc Light"), "{last:?}");
+    assert_eq!((last.0.as_str(), last.1.as_str()), ("ready", "Arc Light (Qwen3.5 4B) pronto."), "{last:?}");
+    assert!(last.2.contains("Arc Heavy (Qwen3.6 35B-A3B) non entra adesso") && last.2.contains("rispondo con Arc Light (Qwen3.5 4B)"), "{last:?}");
+    assert!(reports.iter().any(|r| r.0 == "loading" && r.2.contains("45.2 GB")), "the engine's numbers are said while it waits: {reports:?}");
 }
 
 #[test]
@@ -926,4 +934,20 @@ fn test_embedded_engine_light_failing_for_another_reason_stops_at_once() {
     let error = result.unwrap_err();
     assert!(error.message.contains("Arc Light non si è caricato") && error.message.contains("invalid model file"), "{}", error.message);
     assert_eq!(*fake.sleeps.borrow(), 0);
+}
+
+/// A 32 or 48 GB Mac: Heavy (42.1 GB) is larger than the budget and the engine does not download it.
+/// The first start said «Arc Heavy risponderà appena pronto»; it says Heavy is not for this Mac.
+#[test]
+fn test_embedded_engine_first_start_on_a_mac_too_small_for_heavy_does_not_promise_it() {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    fake.download_states = vec![(HEAVY.into(), "skipped".into())];
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (HEAVY, "pending")]))].into();
+    fake.loaded = Some(vec![Val::Str(LIGHT.into())]);
+    fake.prepare().unwrap();
+    let reports = fake.reports.borrow();
+    let last = reports.last().unwrap();
+    assert_eq!(last.2, "Arc Heavy (Qwen3.6 35B-A3B) non entra nella memoria di questo Mac e non lo scarico: rispondo con Arc Light (Qwen3.5 4B).", "{last:?}");
 }

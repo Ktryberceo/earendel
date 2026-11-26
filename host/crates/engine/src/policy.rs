@@ -508,7 +508,9 @@ impl Policy {
         // else in place of the planned one stands in for it until the planned one fits.
         if let (true, Decision::Use { id, .. }) = (self.one_model, &d) {
             if let Some(m) = v.model(id).filter(|m| m.role.chat()) {
-                if chosen && *id == asked {
+                // The person's pick: their own chat, or an explicit preload of the level (Settings,
+                // Verifica), which the classifier's calls never are.
+                if (chosen || (explicit && preload)) && *id == asked {
                     if self.standing_in.take().is_some_and(|s| s == *id) {
                         self.log.push(format!("{id} chosen by the person: it no longer stands in for the planned level"));
                     }
@@ -534,7 +536,8 @@ impl Policy {
             if !f.ok {
                 return None;
             }
-            self.standing_in = None;
+            // `standing_in` stays until the stand-in is gone ([`Policy::tick`]'s first check): if
+            // the caller drops this load, the swap is tried again at the next tick.
             self.waiting.remove(&planned.id);
             self.log.push(format!("{} fits now ({:.1} GB with the margin, {:.1} left once {s} leaves): it takes the place of {s}, which stood in for it", planned.id, planned.gb + AVAILABLE_MARGIN_GB, f.left_gb + AVAILABLE_MARGIN_GB));
             return Some(Action::Load { id: planned.id, unload: vec![s] });
