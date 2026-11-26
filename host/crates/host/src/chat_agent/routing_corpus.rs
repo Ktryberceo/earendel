@@ -39,6 +39,8 @@ struct Want {
     role: String,
     launch: bool,
     err: bool,
+    /// Some(true): continues the chat's project; Some(false): a new one.
+    cont: Option<bool>,
 }
 
 fn parse(spec: &str) -> Vec<Want> {
@@ -47,7 +49,7 @@ fn parse(spec: &str) -> Vec<Want> {
             let mut parts = alt.split_whitespace();
             let kind = parts.next().unwrap().to_string();
             assert!(["chat", "file", "job", "run"].contains(&kind.as_str()), "{spec}");
-            let mut want = Want { kind, rt: None, fmt: None, role: "development".into(), launch: false, err: false };
+            let mut want = Want { kind, rt: None, fmt: None, role: "development".into(), launch: false, err: false, cont: None };
             for part in parts {
                 match part.split_once('=') {
                     Some(("rt", v)) => want.rt = Some(v.into()),
@@ -55,6 +57,8 @@ fn parse(spec: &str) -> Vec<Want> {
                     Some(("role", v)) => want.role = v.into(),
                     None if part == "launch" => want.launch = true,
                     None if part == "err" => want.err = true,
+                    None if part == "cont" => want.cont = Some(true),
+                    None if part == "new" => want.cont = Some(false),
                     _ => panic!("{spec}: {part}"),
                 }
             }
@@ -88,15 +92,16 @@ impl Got {
             && c["run_only"] == json!(want.kind == "run")
             && c["role"].as_str() == Some(want.role.as_str())
             && c["needs_launch"] == json!(want.launch)
+            && want.cont.is_none_or(|cont| truthy(c.get("continues").unwrap_or(&Value::Null)) == cont)
     }
 
     fn describe(&self) -> String {
         let rule = if self.by_rule { "rule" } else { "classifier" };
         match &self.contract {
             Some(c) if self.path == "job" => format!(
-                "job ({rule}) rt={} fmt={} ro={} role={} launch={} err={}",
+                "job ({rule}) rt={} fmt={} ro={} role={} launch={} err={} continues={}",
                 c["runtime"], c.get("static_format").unwrap_or(&Value::Null), c["run_only"], c["role"], c["needs_launch"],
-                c.get("skill_error").unwrap_or(&Value::Null)
+                c.get("skill_error").unwrap_or(&Value::Null), c.get("continues").unwrap_or(&Value::Null)
             ),
             _ => format!("{} ({rule})", self.path),
         }
@@ -126,8 +131,14 @@ fn route_turn(messages: &[Value], want: &Want, routes: &mut Routes) -> Got {
     Got { path, by_rule: stand.asked == 0, contract }
 }
 
-/// Earlier requests a follow-up continues: (key, text, spec).
-const PRIORS: [(&str, &str, &str); 10] = [
+/// Earlier requests a follow-up continues: (key, text, spec). A follow-up names a chain as `a>b`.
+const PRIORS: [(&str, &str, &str); 16] = [
+    ("nochange_en", "Don't touch the code, just tell me which tests fail", "run rt=python"),
+    ("nochange_it", "non toccare il codice, dimmi solo quali test falliscono", "run rt=python"),
+    ("keep_it", "lascia stare i colori, cambia solo il formato delle date", "job rt=python cont"),
+    ("keep_en", "leave the colours alone, only change the date format", "job rt=python cont"),
+    ("drop_en", "forget it, cancel the project", "chat"),
+    ("drop_it", "lascia perdere, annulla il progetto", "chat"),
     ("py_en", "write a script that turns a csv of expenses into a json summary", "job rt=python"),
     ("page_en", "make a breakout game I can play in the browser", "job rt=python fmt=html"),
     ("rust_en", "create a rust cli that hashes every file in a directory", "job rt=rust"),
@@ -218,6 +229,9 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "win_en", "the window is too small, make it bigger", "job rt=rust launch"),
     ("en", "win_en", "launch it again", "run rt=rust launch"),
     ("en", "rust_en", "the project doesn't compile anymore", "job rt=rust"),
+    ("en", "py_en>nochange_en", "ok, now fix the failing ones", "job rt=python cont"),
+    ("en", "py_en>keep_en", "and add the grand total at the bottom", "job rt=python cont"),
+    ("en", "py_en>drop_en", "write a script that counts the lines of a file", "job rt=python new"),
     ("en", "page_en", "why doesn't it start?", "job rt=python fmt=html"),
     ("en", "py_en", "could you make it print the totals in euros?", "job rt=python"),
     // Italian: chat.
@@ -298,6 +312,9 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "win_it", "la finestra è troppo piccola, ingrandiscila", "job rt=rust launch"),
     ("it", "win_it", "rilancialo", "run rt=rust launch"),
     ("it", "rust_it", "il progetto non compila più", "job rt=rust"),
+    ("it", "py_it>nochange_it", "ok, adesso correggi quelli che falliscono", "job rt=python cont"),
+    ("it", "py_it>keep_it", "e aggiungi anche il totale in fondo", "job rt=python cont"),
+    ("it", "py_it>drop_it", "scrivi uno script che conta le righe di un file", "job rt=python new"),
     ("it", "page_it", "perché non si avvia?", "job rt=python fmt=html"),
     ("it", "py_it", "puoi renderlo più veloce?", "job rt=python"),
 ];
@@ -315,16 +332,21 @@ fn the_routing_corpus_reads_each_request_as_a_person_means_it() {
         let wants = parse(spec);
         let mut routes = Routes::new();
         let mut messages = Vec::new();
-        if !prior.is_empty() {
-            let (_, prior_text, prior_spec) = PRIORS.iter().find(|p| p.0 == *prior).unwrap_or_else(|| panic!("{prior}"));
+        let mut earlier_ok = true;
+        for prior in prior.split('>').filter(|p| !p.is_empty()) {
+            let (_, prior_text, prior_spec) = PRIORS.iter().find(|p| p.0 == prior).unwrap_or_else(|| panic!("{prior}"));
             let prior_want = &parse(prior_spec)[0];
             messages.push(user(prior_text));
             let got = route_turn(&messages, prior_want, &mut routes);
             if !got.matches(prior_want) {
                 failed.push(format!("{prior_text} (earlier request of «{text}»)\n    want {prior_spec}\n    got  {}", got.describe()));
-                continue;
+                earlier_ok = false;
+                break;
             }
             messages.push(json!({"role": "assistant", "content": "Done: here is what ran and what it printed."}));
+        }
+        if !earlier_ok {
+            continue;
         }
         messages.push(user(text));
         let got = route_turn(&messages, &wants[0], &mut routes);

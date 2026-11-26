@@ -50,7 +50,7 @@ fn cancel() -> &'static Re {
     pyre!(concat!(r"(?:^|[.;!?,])\s*(?:(?:ma|but)\s+)?",
                   r"(?:annulla(?:\s+(?:(?:la|il|questa|questo)\s+)?",
                   r"(?:richiesta|lavoro|progetto|task|operazione|tutto))?|",
-                  r"cancel(?:\s+(?:(?:the|this)\s+)?(?:request|task|work|job|operation|everything|it))?|",
+                  r"cancel(?:\s+(?:(?:the|this)\s+)?(?:request|task|work|job|project|operation|everything|it))?|",
                   r"ferma\s+(?:il\s+)?(?:lavoro|progetto|task)|",
                   r"stop(?:\s+(?:(?:the|this)\s+)?(?:work|task|job|operation|everything|it))?)",
                   r"(?=\s*(?:[.;!?]|$))"), I)
@@ -870,11 +870,26 @@ pub fn asks_for_new_program(current: &str) -> bool {
 /// "don't change it". A question or a command in between does not (S4 rows 24 and 25, 2026-10-29:
 /// "che numero stampa adesso?" between delivery and correction made the correction a new
 /// project written from scratch).
+///
+/// Only when the turn asks for nothing else: «lascia stare i colori, cambia solo il formato» and «non
+/// toccare il codice, dimmi solo quali test falliscono» go on with the project (routing corpus,
+/// 2026-11-26: the next message started a new project from scratch).
 pub fn ends_project(text: &str) -> bool {
     let intent = selection_str(text);
-    cancel().is_search(&intent)
-        || pyre!(r"\b(?:lascia\s+(?:perdere|stare)|non\s+(?:\w+\s+){0,3}(?:modific\w*|tocc\w*|cambi\w*|continu\w*|proced\w*))\b", I)
-            .is_search(&intent)
+    if cancel().is_search(&intent) {
+        return true;
+    }
+    let stop = pyre!(concat!(r"\b(?:lascia\s+(?:perdere|stare)|forget\s+(?:about\s+)?it|never\s?mind|",
+                             r"non\s+(?:\w+\s+){0,3}(?:modific\w*|tocc\w*|cambi\w*|continu\w*|proced\w*))\b"), I);
+    let Some(found) = stop.search(&intent) else { return false };
+    // What the turn asks besides the stop: a change, a run, a look or a question goes on with the project.
+    let rest = format!("{} {}", &intent[..found.start()], &intent[found.end()..]);
+    let rest = rest.trim();
+    !(asks_changes(rest)
+        || run_only_in(rest, true)
+        || inspection_requested(rest)
+        || rest.ends_with('?')
+        || pyre!(r"\b(?:solo|soltanto|just|only|dimmi|tell\s+me)\b", I).is_search(rest))
 }
 
 /// A development message in a chat whose previous requests built a project continues that
