@@ -3562,3 +3562,47 @@ model that could not write the program:
   typing did not reach the composer while the person used the Mac; computer-use access was declined. The
   driver's foreground mode worked. Its limits are BLOCKED, not defects of the app.
 
+## 2026-11-26 (evening) — Fresh install of the final build on Medium: eight more causes, all the host's
+
+Reset of all Earendel data, first start of ce4ad10e, then b3c3e7b4 and 83bc1000 on the same install; unseen
+requests in English then Italian on Gemma 4 26B-A4B Q8 (Medium, the level a 64 GB Mac works on). Rows, times and
+evidence: `output/collaudo-finale/RISULTATI.md`.
+
+- **Routing by words alone cannot be the last word.** With one model in memory the routing model (Light) is away
+  after the first job, and `route_request` then settled «I'd like a brick breaker…» as a chat because no word in
+  it was on the work list: the chat failed in 11 s («Tool-call limit reached»). Wishes (I'd like, I want, I need,
+  vorrei, mi serve…) now reach the classifier. Any new shortcut that answers «chat» without the model needs a
+  positive sign of a question, never the absence of a work word.
+- **A visual word must not outrank data work.** «use pandas… draw a chart as a PNG» was contracted as one HTML
+  page (`draw`); the script's first `write_file` was then refused as a second implementation and the model
+  believed the file existed. A library names its language (pandas, numpy, matplotlib, pytest, flask…; express,
+  jest, vitest), and draw/plot is visual only when no data file is worked on.
+- **«Stored in a JSON file» is not a JSON deliverable.** A Python project that keeps its data in a file was
+  contracted as the delivery of `output.json` (seen on f72833bb e4 and again on i4). A project in a language or
+  something used from the command line is a program whatever files it keeps.
+- **The repeated-call guard compared project files only.** After `install_package matplotlib` the command that
+  had failed for the missing library was refused thirty times («no file changed since»). Successful commands and
+  installs now count as changes.
+- **Gemma 4 26B repeats an edit it cannot place.** `apply_edit` with an `old` that is not in the file came back
+  nine times at 40 s each (7 of 11 minutes), and an edit that had succeeded came back eight times. After two
+  misses on a file (a repeat counts) the answer names the two ways out and the whole rewrite is taken at once;
+  a repeated edit that had succeeded is answered «already done in turn N, go on». Measured on the same request:
+  654 s → 219 s (game with a correction), 769 s → 258 s (Python project).
+- **`pip install --target` leaves the person without the library.** The model installed pandas that way; the
+  delivery then named `python3 main.py`, which fails on the person's Python. A pip install typed as a command is
+  refused and sent to `install_package`, which prepares `build/venv` with its own Python.
+- **Sandbox gaps cost minutes, not seconds**: `dd` was missing (19 failed commands in a bash job); pytest left a
+  `pytest-cache-files-*` folder per run (now `PYTEST_ADDOPTS=-p no:cacheprovider`).
+- **First start works without the mirrors in the app, for Python only.** Light in under 2 min, chat at 3 min,
+  49 wheels and the voice weights verified by then, Medium at 17 min with one automatic retry after a reset
+  connection. npm and cargo mirrors are not downloaded yet: an Express + vitest request delivered a service on
+  built-in modules with failing tests, and the job was told nothing (session «primo avvio» has the task).
+- **Build traps found on the way**: the onnxruntime licence URL pinned in `bundle-voice.sh` answers 404 upstream
+  (seeded from the previous build after checking its SHA-256: the pin needs a new source); the package check asked
+  for the voice weights even with `EARENDEL_VOICE_WEIGHTS=download`; notarization and Hugging Face both dropped
+  connections during the evening, so every network step needs its retry.
+- **Tests that read the live mirror**: with the app installed, `install_package_through_the_job_workspace…` and
+  three sandbox tests pick up `~/Library/Application Support/Earendel/offline-packages` (cp312 wheels) with
+  Homebrew's Python 3.15 and fail. `scripts/check.sh` is unaffected (isolated HOME); run them with
+  `EARENDEL_OFFLINE_PACKAGES=/nonexistent` on a Mac that has the app.
+

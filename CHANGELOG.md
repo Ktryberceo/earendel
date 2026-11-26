@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Fresh install on Medium, English then Italian (2026-11-26, evening)
+- A wish («I'd like…», «vorrei…», «mi serve…») always reaches the routing model: it is never settled as a chat
+  by its words when the routing model is out of memory.
+- Data work that draws a chart stays a script; a library names its language; a project that keeps its data in a
+  JSON, CSV or TXT file is a program, not the delivery of that file.
+- A job's call runs again after another command or an install succeeded; two edits that miss a file open its
+  whole rewrite; an edit already applied is said to be done; a question with a default never stops a job.
+- `pip install` typed as a command is sent to `install_package`; job commands have `dd`; pytest leaves no cache
+  folders in the project.
+- Build: the package check asks for the voice weights only when they ship inside the app.
+
 ### Live test of f72833bb in English (2026-11-26)
 - `check_web` says what each canvas draws, in words a text-only model can read: the share of one flat colour,
   where the paint lies, drawing calls that land beyond the canvas edges, the part outside the window, controls no
