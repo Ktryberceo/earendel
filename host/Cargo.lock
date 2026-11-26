@@ -707,18 +707,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "earendel-core-bridge"
-version = "0.1.0"
-dependencies = [
- "earendel-core",
- "earendel-host",
- "earendel-job",
- "earendel-verify",
- "pycompat",
- "serde_json",
-]
-
-[[package]]
 name = "earendel-data"
 version = "0.1.0"
 dependencies = [

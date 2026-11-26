@@ -28,10 +28,3 @@ earendel-sandbox = { path = "../sandbox" }
 name = "earendel-migrate"
 path = "src/bin/earendel-migrate.rs"
 
-[[bin]]
-name = "earendel-workspace-helper"
-path = "src/bin/earendel-workspace-helper.rs"
-
-[[bin]]
-name = "earendel-data-bridge"
-path = "src/bin/earendel-data-bridge.rs"
