@@ -772,6 +772,15 @@ pub static EN: &[(&str, &str)] = &[
      "Arc cannot listen right now: the Mac's memory is full. Try again shortly, or type the message."),
     ("Arc non riesce a parlare adesso: la memoria del Mac è piena. La risposta resta scritta nella chat.",
      "Arc cannot speak right now: the Mac's memory is full. The answer stays written in the chat."),
+    // engine/pieces.rs: the voice's weights, downloaded after the first chat.
+    ("Voce: dettatura", "Voice: dictation"),
+    ("Voce: lettura ad alta voce", "Voice: reading aloud"),
+    ("Librerie Python", "Python libraries"),
+    ("pacchetti", "packages"),
+    ("La voce si sta ancora scaricando ({}%): per ora scrivi il messaggio.",
+     "The voice is still downloading ({}%): for now, type your message."),
+    ("La voce si sta ancora scaricando ({}%): la risposta resta scritta nella chat.",
+     "The voice is still downloading ({}%): the answer stays written in the chat."),
     // setup/pin_chat_models.rs: the chat's filters, as Open WebUI lists them.
     ("Vede le foto", "Sees photos"),
     ("Legge le foto allegate e le passa al modello della chat.",

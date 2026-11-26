@@ -313,9 +313,41 @@ fn serve() -> i32 {
     // Dictation and voice conversation: the servers bundled in `voice/` beside this binary.
     let voice_dir = std::env::var("EARENDEL_VOICE_DIR").ok().filter(|p| !p.is_empty()).map(PathBuf::from)
         .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("voice"))));
-    cfg.voice = voice_dir
-        .and_then(|d| earendel_engine::voice::from_manifest(&d, dir.join("voice-work"), &dir))
-        .map(|v| Arc::new(earendel_engine::voice::Voice::new(v)));
+    // The voice's weights may not be inside the app (bundle-voice.sh with EARENDEL_VOICE_WEIGHTS=download):
+    // they are fetched after the first chat, right after Light, and the voice says how far meanwhile.
+    let progress = cfg.downloads.clone();
+    let percent: Arc<dyn Fn(&str) -> Option<f64> + Send + Sync> = Arc::new(move |id: &str| progress.get(id).and_then(|p| p.percent()));
+    let voice = voice_dir.and_then(|d| earendel_engine::voice::from_manifest_in(&d, dir.join("voice-work"), &dir, &settings::support_dir(), Some(percent)));
+    if let Some(v) = &voice {
+        cfg.pieces = v.pieces.clone();
+        if !cfg.background.is_empty() {
+            let at = cfg.background.len().min(1);
+            for (i, p) in v.pieces.iter().enumerate() {
+                cfg.background.insert(at + i, p.id.clone());
+            }
+        }
+        for p in &v.pieces {
+            log(&format!("{}: {}", p.title(), match p.located(&settings::support_dir()) {
+                Some(at) => format!("used from {}", at.display()),
+                None => "not on this Mac yet: downloaded in the background".to_string(),
+            }));
+        }
+    }
+    cfg.voice = voice.map(|v| Arc::new(earendel_engine::voice::Voice::new(v)));
+    // The package mirror (not in the app: the notary refuses its unsigned binaries): the Python
+    // wheels first after Light, before the voice, so pandas and pytest come within minutes.
+    if let Some(p) = earendel_engine::mirror::python_piece() {
+        if !cfg.background.is_empty() {
+            cfg.background.insert(cfg.background.len().min(1), p.id.clone());
+        }
+        log(&format!("{}: {}", p.title(), if p.missing(&settings::support_dir()) { "not on this Mac yet: downloaded in the background" } else { "in place" }));
+        if !p.missing(&settings::support_dir()) {
+            let _ = earendel_engine::mirror::finished(&settings::support_dir(), &p);
+        } else {
+            let _ = earendel_engine::mirror::set_status(&settings::support_dir(), "python", "queued", 0.0);
+        }
+        cfg.pieces.insert(0, p);
+    }
     let facade = match Facade::start(cfg) {
         Ok(f) => f,
         Err(e) => {

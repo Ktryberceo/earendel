@@ -483,3 +483,56 @@ fn a_native_float_recording_is_decoded_too() {
     assert_eq!(u32::from_le_bytes([file[24], file[25], file[26], file[27]]), 16000);
     assert_eq!(u16::from_le_bytes([file[34], file[35]]), 16, "16-bit samples");
 }
+
+/// 2026-11-26 (founder: the app stays a reasonable size): the voice's weights download after the
+/// first chat. Until they are there each side says so, with how far, and starts nothing; once they
+/// are, it works as before.
+#[test]
+fn while_its_weights_download_the_voice_says_how_far_and_starts_nothing() {
+    let dir = scratch("voice-pending");
+    let (stt, stt_c) = service("transcription", 1.0, stt_answer);
+    let (tts, tts_c) = service("speech", 0.5, tts_answer);
+    let mut vc = VoiceConfig::new(dir.join("work"));
+    vc.stt = Some(stt);
+    vc.tts = Some(tts);
+    let pending: Arc<Mutex<Option<f64>>> = Arc::new(Mutex::new(Some(62.4)));
+    let p = pending.clone();
+    vc.waiting = Some(Arc::new(move |_stt: bool| *p.lock().unwrap()));
+    let mut cfg = FacadeConfig::new(Catalog::new(vec![]), Store::new(dir.join("own"), None), 1);
+    cfg.listen_port = 0;
+    cfg.registry = String::new();
+    cfg.available_memory = Some(Arc::new(|| Some(40.0)));
+    cfg.voice = Some(Arc::new(Voice::new(vc)));
+    let facade = Facade::start(cfg).unwrap();
+    let w = World { port: facade.port(), stt: stt_c, tts: tts_c, _facade: facade };
+    let (status, v) = transcribe(&w, &wav(16000, 1, 8000), "it");
+    assert_eq!(status, 503);
+    assert_eq!(v["error"]["message"], "La voce si sta ancora scaricando (62%): per ora scrivi il messaggio.", "{v}");
+    let body = json!({"input": "Ciao.", "voice": "it"}).to_string();
+    let (status, _, said) = post(w.port, "/v1/audio/speech", "application/json", body.as_bytes());
+    assert_eq!(status, 503);
+    let said: Value = serde_json::from_slice(&said).unwrap();
+    assert_eq!(said["error"]["message"], "La voce si sta ancora scaricando (62%): la risposta resta scritta nella chat.", "{said}");
+    assert_eq!((w.stt.launched.load(Ordering::SeqCst), w.tts.launched.load(Ordering::SeqCst)), (0, 0), "nothing starts without its weights");
+    *pending.lock().unwrap() = None;
+    assert_eq!(transcribe(&w, &wav(16000, 1, 8000), "it").0, 200, "arrived: it works");
+}
+
+/// The manifest's sides point at their piece: `{stt}`/`{tts}` in the args are the folder the piece
+/// is used from (the support folder's verified copy, else the app's), resolved when the server starts.
+#[test]
+fn a_side_with_a_piece_starts_on_the_copy_it_finds() {
+    let dir = scratch("voice-piece-manifest");
+    let support = scratch("voice-piece-support");
+    std::fs::write(dir.join("model.bin"), b"shipped").unwrap();
+    std::fs::write(dir.join("voice.json"), json!({
+        "stt": {"name": "whisper.cpp", "program": "bin/missing-server", "args": ["-m", "{stt}/model.bin", "--port", "{port}"], "need_gb": 1.5,
+                "piece": {"id": "voice-stt", "label": "x", "bundled": ".", "needs": ["model.bin"],
+                          "files": [{"name": "model.bin", "url": "http://127.0.0.1:1/model.bin", "size": 7, "sha256": "ab".repeat(32)}]}},
+    }).to_string()).unwrap();
+    let cfg = voice::from_manifest_in(&dir, dir.join("work"), &dir, &support, None).unwrap();
+    assert_eq!(cfg.pieces.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["voice-stt"]);
+    assert_eq!(cfg.waiting.as_ref().map(|w| w(true)), Some(None), "the app's copy is there: nothing to wait for");
+    std::fs::remove_file(dir.join("model.bin")).unwrap();
+    assert_eq!(cfg.waiting.as_ref().map(|w| w(true)), Some(Some(0.0)), "neither copy: still downloading");
+}
