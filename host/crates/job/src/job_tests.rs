@@ -3241,7 +3241,7 @@ fn finish_stage(job: &Job, h: &Host<'_>, turn: i64) -> Value {
 /// second try, go through.
 #[test]
 fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
-    let long: String = (1..=60).map(|i| format!("const line{i} = {i};\n")).collect();
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
     let ws = MemWs::with(&[("app.js", long.as_str()), ("small.js", "let a = 1;\n")]);
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
@@ -3261,7 +3261,6 @@ fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
     assert!(refused["detail"].as_str().unwrap().contains("apply_edit"), "{refused}");
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 3)["ok"], json!(true));
     assert_eq!(call("write_file", json!({"path": "new.js", "content": long.clone()}), 4)["ok"], json!(true));
-    assert_eq!(call("write_file", json!({"path": "app.js", "content": long.clone()}), 5)["reason"], json!("edit_required"), "refused again");
     // final2: a reason the model writes itself (copied from the refusal) does not unlock it.
     let with_reason = call("write_file", json!({"path": "app.js", "content": long.replace("= 3;", "= 30;"), "rewrite_reason": "riscrittura richiesta dalla persona"}), 6);
     assert_eq!(with_reason["reason"], json!("edit_required"), "a model's own reason is refused: {with_reason}");
@@ -3463,7 +3462,7 @@ fn the_facts_keep_the_last_run_of_each_program() {
 /// job started is changed with apply_edit, not rewritten whole; a second try goes through.
 #[test]
 fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
-    let long: String = (1..=60).map(|i| format!("const line{i} = {i};\n")).collect();
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
     let ws = MemWs::with(&[("app.js", long.as_str())]);
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
@@ -3628,4 +3627,40 @@ fn the_file_of_the_shown_run_is_kept_until_asked_twice() {
     assert_eq!(job.delete_file(&h, &json!("scratch.txt"), 2).unwrap()["ok"], json!(true), "any other file goes at once");
     assert_eq!(job.delete_file(&h, &json!("sample.txt"), 3).unwrap()["ok"], json!(true), "the model's second word stands");
     assert!(!ws.files.lock().unwrap().contains_key("sample.txt"));
+}
+
+/// collaudo-f72833bb, 2026-11-26 (Gemma 4 26B-A4B Q8, a 70-line bash script, 2 KB): the whole
+/// rewrite of a file the job had written was refused twelve times in a row. The model could not
+/// place its apply_edit (edit_source_missing), kept sending the same text with a new reason, and the
+/// job ran to its limit with a half-edited script. A refusal that the model cannot act on must end:
+/// a short file is refused once (rewriting 2 KB costs seconds), a long one three times at most.
+#[test]
+fn a_refused_rewrite_is_not_refused_for_ever() {
+    let short: String = (1..=60).map(|i| format!("echo line{i}\n")).collect();
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
+    assert!(short.len() < crate::tool_loop::LONG_REWRITE_BYTES && long.len() >= crate::tool_loop::LONG_REWRITE_BYTES);
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("shell"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("write_file", json!({"path": "conta.sh", "content": short.clone()}), 1)["ok"], json!(true));
+    assert_eq!(call("write_file", json!({"path": "conta.sh", "content": short.replace("line7", "riga7")}), 2)["reason"], json!("edit_required"));
+    let second = call("write_file", json!({"path": "conta.sh", "content": short.replace("line8", "riga8")}), 3);
+    assert_eq!(second["ok"], json!(true), "a short file: the second try is written: {second}");
+    assert!(ws.files.lock().unwrap()["conta.sh"].contains("riga8"));
+
+    assert_eq!(call("write_file", json!({"path": "game.js", "content": long.clone()}), 4)["ok"], json!(true));
+    for turn in 5..8 {
+        let refused = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", &format!("= {turn};"))}), turn);
+        assert_eq!(refused["reason"], json!("edit_required"), "a long file, try {}: {refused}", turn - 4);
+    }
+    let fourth = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 99;")}), 8);
+    assert_eq!(fourth["ok"], json!(true), "after three refusals the rewrite is taken: {fourth}");
+    assert!(job.st().history.iter().any(|r| r["phase"] == json!("rewrite_after_refusals") && r["path"] == json!("game.js")), "the history says why");
 }

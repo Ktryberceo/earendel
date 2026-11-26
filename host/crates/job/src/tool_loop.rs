@@ -43,6 +43,13 @@ pub const REWORK_NOTE: &str = "Change only what failed, with apply_edit on the e
 
 /// During a rework, an existing file this long is changed with apply_edit, not rewritten.
 pub const EDIT_REQUIRED_LINES: usize = 40;
+/// From this size a whole rewrite costs a minute or more of generation; below it, seconds.
+pub const LONG_REWRITE_BYTES: usize = 6000;
+/// Whole rewrites of one file refused in a job before one is taken: a long file, a shorter one.
+/// A refusal the model cannot act on (its apply_edit does not find the lines) must end
+/// (collaudo-f72833bb 2026-11-26: twelve refusals in a row on a 2 KB script).
+pub const LONG_REWRITE_REFUSALS: usize = 3;
+pub const SHORT_REWRITE_REFUSALS: usize = 1;
 
 /// The person's latest message (the last follow-up of a continued request, else the request) asks
 /// for a whole rewrite: «riscrivi», «rewrite», «start over», «from scratch», or «da capo»/«da zero»
@@ -278,6 +285,8 @@ pub struct ToolState {
     /// edits; the files whose whole rewrite was already refused once.
     pub rework_open: bool,
     pub edit_refused: BTreeSet<String>,
+    /// Whole rewrites refused per file in this job (rewrite_during_rework).
+    pub edit_refusals: HashMap<String, usize>,
     /// The project's files when this job started: on an iteration («non funziona, cambia X») they are
     /// changed with apply_edit, not rewritten (founder decision 2026-11-25: the person iterates in the chat).
     pub start_files: BTreeSet<String>,
@@ -4017,6 +4026,13 @@ impl Job {
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_asked")), ("path", s(&path)), ("reason", s(text::head(&reason, 200)))]));
                 return None;
             }
+            // The refusal ends: once for a file that takes seconds to rewrite, three times for a long one.
+            let limit = if current.len() < LONG_REWRITE_BYTES { SHORT_REWRITE_REFUSALS } else { LONG_REWRITE_REFUSALS };
+            let refused = self.st().tl.edit_refusals.get(&path).copied().unwrap_or(0);
+            if refused >= limit {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_after_refusals")), ("path", s(&path)), ("refused", json!(refused))]));
+                return None;
+            }
         } else if !(iteration && !self.st().tl.rework_open && !current.trim().is_empty() && !self.st().tl.edit_refused.contains(&path)) {
             // A short file: only a stub the project already had is refused, once (Aider pilot: a 9-line
             // stub rewritten whole lost its signature).
@@ -4024,6 +4040,7 @@ impl Job {
         }
         self.tl(|t| {
             t.edit_refused.insert(path.clone());
+            *t.edit_refusals.entry(path.clone()).or_insert(0) += 1;
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("edit_required")), ("path", s(&path))]));
         let why = if self.st().tl.rework_open { "the work came back for a specific problem" } else if iteration { "the person asked for a change to it" } else { "you already wrote it" };
