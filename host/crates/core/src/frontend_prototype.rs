@@ -74,11 +74,6 @@ pub fn bytes_value(data: &[u8]) -> Value {
     json!({"__bytes__": b64encode(data)})
 }
 
-/// The bytes a bridge argument holds when the Python value was `bytes`.
-pub fn bytes_arg(v: &Value) -> Option<Vec<u8>> {
-    get(v, "__bytes__").as_str().and_then(b64decode)
-}
-
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 /// `base64.b64encode(data).decode('ascii')`.
