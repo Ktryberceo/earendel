@@ -3515,3 +3515,50 @@ run must be rewritten for the environment it will be typed in, and tested there.
 `build/venv/bin/<program>` and `build/node_modules/.bin/<program>` when the project holds them, prefixes `node`
 with `NODE_PATH=build/node_modules`, and adds one line saying where the libraries are; the test runs the shown
 block with `env -i PATH=/usr/bin:/bin`, and the pandas sandbox test runs the venv's interpreter outside the sandbox.
+
+## 2026-11-26 — Live test of f72833bb in English: every failure was the host's own rule, text or check
+
+Six unseen English requests in the real app (Gemma 4 26B-A4B Q8 in the Heavy slot on f72833bb, then Qwen3.6
+35B-A3B Q8 on the fixed build); evidence and causes per row in `output/collaudo-f72833bb/RISULTATI.md` and
+`output/collaudo-02b1e52a/RISULTATI.md`. One request of six was delivered right. None of the failures was a
+model that could not write the program:
+- **A sandbox that lacks what every Mac has makes the model break correct code.** `mktemp` was not on the job
+  shell's PATH: a script right for a person failed only in the job, and the model rewrote it to keep its
+  temporary files in `build/`, which does not exist outside the job. A tool missing in the sandbox must be
+  told apart from a fault of the code, or be there.
+- **A refusal with no end is a loop.** «Whole rewrites only when the person asks» refused the same 70-line file
+  twelve times; the model's `apply_edit` never found its lines. Every refusal needs a bound and a way that works.
+- **A stale sentence in a prompt outranks the request.** `brief_environment_node.txt` still said «no express or
+  other npm packages» after the offline npm mirror shipped: «Build an Express API» became «an Express-like API
+  using only built-in modules» in the brief. When a capability ships, grep every prompt, skill and tool text for
+  the sentence that denies it (still open: «pytest is not installed» in the brief and the helpers' texts).
+- **A rule keyed on a verb list fails on the next verb.** «Make a Rust tool … with tests that run with cargo
+  test» was `run_only` because «make a» was not among the verbs that ask to create. A structural guard is worth
+  more than the list: an empty project is never run-only.
+- **A fact the contract knows must reach every prompt built from it.** The contract chose an HTML page for «make
+  me a game», but the brief derived its environment from the request's words and wrote «a football game using
+  Python».
+- **A check the host adds for one runtime must know every runtime.** `guard_test_result` covers every
+  profile ending in `_test`; `shell_test` had no summary parser, so a passing shell test was always
+  `no_test_summary` (25 of 30 minutes lost on the fixed build).
+- **A rule that lives only in a skill is not known.** Servers may listen only on `EARENDEL_TEST_PORTS`; the
+  model met «listen EPERM» 27 times without reading the skill. Say the rule in the failure it explains.
+- **Checks must not write the person's files.** A Settings check rewrote
+  `~/Library/Application Support/Earendel/language` to «it» while the live app ran in English: the next delivery
+  came in Italian. Checks get `EARENDEL_SUPPORT_DIR` or a temporary home; `EARENDEL_TEST_ISOLATION=1` refuses the
+  real folder.
+- **Never hold two guards of one mutex in one statement.** `f(&self.st().a, self.st().b)` deadlocks: the first
+  temporary lives until the statement ends. It hung a test binary for eight hours unnoticed; run tests to a log
+  with a timeout.
+- **The chat's 83 s wait during a job was the job's own turn** (79.6 s of a 199 s write_file generation), not
+  the prompt (under 3 s). A question now queues in the engine so the job's slot is saved first, and the chat says
+  Arc is finishing other work; the wait itself stays with one slot.
+- **The OCR test failed under load because Vision compiles its model on a cold start** (50–90 s measured, limit
+  62 s), and a helper killed while compiling caches nothing, so every retry failed too. A limit must cover the
+  slowest measured cold start; a page whose OCR failed now says so.
+- **Setup stops when the default Heavy does not fit** (45.2 GB needed, 40–44 free with the usual apps open),
+  though Medium would: the app opens no chat at all. Open decision.
+- **Live-test tooling**: `tests/live` knows the Italian names of the chat's model selector only; background
+  typing did not reach the composer while the person used the Mac; computer-use access was declined. The
+  driver's foreground mode worked. Its limits are BLOCKED, not defects of the app.
+

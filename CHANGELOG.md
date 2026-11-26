@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Live test of f72833bb in English (2026-11-26)
+- `check_web` says what each canvas draws, in words a text-only model can read: the share of one flat colour,
+  where the paint lies, drawing calls that land beyond the canvas edges, the part outside the window, controls no
+  scrolling reaches. Facts, never a refusal.
+- A question from another chat while a job runs waits its turn in the engine: the job's slot is saved first (it
+  no longer re-reads its whole prompt), and the chat says Arc is finishing a step of other work.
+- Helpers are started only when the split pays: at least two pieces a helper can build alone, and either room to
+  build them at once or a large plan; the piece that owns the entry point stays with the main builder.
+- The delivery quotes only a run the person can repeat: never a file the job deleted (delete_file says so once),
+  never the default command when its file does not exist.
+- Jobs: `mktemp`, `uname`, `which` and `getconf` in the shell; a refused whole rewrite is bounded (once under
+  6 KB, three times above); a passing shell test counts as a pass; a run that cannot listen names
+  `EARENDEL_TEST_PORTS`; Node jobs may use express, jest and vitest from the offline mirror; a request to make
+  something is never «only run the tests»; a page the contract chose is briefed as a page.
+- English: the questions before a job, the setup window, the model rail and the Settings switches no longer show
+  Italian; a test fails on a missing translation; checks never write the person's language file.
+- OCR: the limit covers Vision's cold start (300 s), and a page whose OCR failed says so.
+
 - Impostazioni › Fornitori and the chat's model selector show the official OpenAI (also ChatGPT) and Anthropic logos instead of monograms (founder decision 2026-11-25; sources and SHA-256 in `packaging/provider-icons/SOURCES.md`). xAI keeps its monogram: its logo download is behind a bot check. «Budget giornaliero» › «Altro…» no longer squeezes «Salva» to a sliver at the row's edge.
 ### Default models: three Q8_0 levels with MTP (founder, 2026-11-25)
 - Arc's levels ship the ranking of docs/models/classifica-2026-11-25.md: Light Qwen3.5 4B Q8_0 with its MTP
