@@ -3696,11 +3696,13 @@ fn two_edits_that_miss_the_file_open_the_whole_rewrite() {
     let first = call("apply_edit", json!({"path": "game.js", "old": "const lin7 = 7;", "new": "const line7 = 70;"}), 2);
     assert_eq!(first["ok"], json!(false), "{first}");
     assert!(first.get("way_out").is_none(), "one miss: did_you_mean is enough: {first}");
+    // i5 on 83bc1000 (Qwen3.6 35B): after one miss the whole rewrite, 148 s of generation, was refused.
+    let after_one = call("write_file", json!({"path": "game.js", "content": long.replace("= 5;", "= 55;")}), 2);
+    assert_eq!(after_one["ok"], json!(true), "after one missed edit the rewrite is taken: {after_one}");
     let second = call("apply_edit", json!({"path": "game.js", "old": "const lin8 = 8;", "new": "const line8 = 80;"}), 3);
     let way_out = second["way_out"].as_str().unwrap_or_default();
-    assert!(way_out.contains("write_file") && way_out.contains("one to three lines"), "{second}");
-    let rewrite = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 99;")}), 4);
-    assert_eq!(rewrite["ok"], json!(true), "the rewrite is taken at once: {rewrite}");
+    assert!(way_out.contains("write_file") && way_out.contains("one to three lines"), "after two misses the answer names the ways out: {second}");
+    assert!(ws.files.lock().unwrap()["game.js"].contains("const line5 = 55;"));
 }
 
 /// collaudo b3c3e7b4 i2: the job ran `python3 -m pip install --target build/venv pandas matplotlib`,

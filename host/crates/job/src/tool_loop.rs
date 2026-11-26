@@ -2216,10 +2216,12 @@ impl Job {
                             *n += 1;
                             *n
                         });
+                        // One miss is enough to take the whole rewrite next: refusing it cost 148 s of
+                        // generation on Qwen3.6 35B (i5 on 83bc1000), and the model then deleted the file.
+                        self.tl(|t| {
+                            t.edit_refusals.insert(shown.clone(), LONG_REWRITE_REFUSALS);
+                        });
                         if misses >= 2 {
-                            self.tl(|t| {
-                                t.edit_refusals.insert(shown.clone(), LONG_REWRITE_REFUSALS);
-                            });
                             failure = py::merge(&failure, &dict(vec![("way_out", s(&format!(
                                 "{misses} edits of {shown} did not match its text. Do not send the same edit again. Either quote a short old, one to three lines copied exactly from did_you_mean or from read_file, or write the whole corrected file with write_file: it is accepted now."
                             )))]));
