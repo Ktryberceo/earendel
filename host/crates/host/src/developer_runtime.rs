@@ -919,6 +919,32 @@ pub fn chained_example(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<
     None
 }
 
+/// The files under the project's `build/` that a person may look for after a run (results the job's
+/// commands wrote there, since they cannot write in the project folder: job e2, 2026-11-26), sorted;
+/// never the libraries, caches or hidden files, and not `build/app`, the program itself.
+pub fn build_outputs(root: &std::path::Path) -> Vec<String> {
+    const SKIP: [&str; 8] = ["venv", "node_modules", "__pycache__", ".pytest_cache", "cache", "target", "site-packages", "dist-info"];
+    fn walk(dir: &std::path::Path, rel: &str, depth: usize, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || SKIP.iter().any(|s| name == *s || name.ends_with(s)) || out.len() > 200 {
+                continue;
+            }
+            let path = format!("{rel}/{name}");
+            match entry.file_type() {
+                Ok(t) if t.is_dir() && depth < 3 => walk(&entry.path(), &path, depth + 1, out),
+                Ok(t) if t.is_file() && path != "build/app" => out.push(path),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&root.join("build"), "build", 0, &mut out);
+    out.sort();
+    out
+}
+
 /// The line a project card adds when its model (`model`) was still downloading in the embedded
 /// engine while the job ran, so a stand-in (Medium if on disk, else Light) answered for it.
 /// `downloads` is the engine's `GET /earendel/downloads`; `job_started` is seconds since the epoch.
@@ -1087,6 +1113,15 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
     if let Some(folder) = folder {
         text.push_str("\n\n");
         text.push_str(&trf!("Il comando lavora nella cartella {} del progetto: lì trovi i file che scrive.", folder));
+    }
+    let outputs = build_outputs(&local_dir(dir, &std::env::var("HOME").unwrap_or_default()));
+    if !outputs.is_empty() {
+        let mut names: Vec<String> = outputs.iter().take(8).cloned().collect();
+        if outputs.len() > 8 {
+            names.push(trf!("e altri {}", outputs.len() - 8));
+        }
+        text.push_str("\n\n");
+        text.push_str(&trf!("I file in build/: {}.", names.join(", ")));
     }
     for note in notes {
         text.push_str("\n\n");

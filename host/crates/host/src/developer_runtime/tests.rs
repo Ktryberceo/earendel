@@ -1461,3 +1461,33 @@ fn a_stop_the_chat_did_not_confirm_says_what_to_do() {
         assert!(text.contains(step) && !text.contains("interfac"), "{text}");
     }
 }
+
+/// Job e2 (collaudo-f72833bb, 2026-11-26): the results were in build/run/ and the delivery did not
+/// say so. After the command the person reads which files are under build/, with their path; never the
+/// libraries (build/venv, build/node_modules) or caches, at most eight.
+#[test]
+fn the_files_a_run_left_under_build_are_named_after_the_command() {
+    let dir = std::env::temp_dir().join(format!("earendel-outputs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for path in ["build/venv/bin/python3", "build/node_modules/x/index.js", "build/__pycache__/a.pyc", "build/.hidden", "build/run/totals.csv", "build/run/chart.png", "main.py"] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+    }
+    let shown = dir.to_string_lossy().to_string();
+    let example = json!({"command": "python3 main.py", "output": "ok"});
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("build/run/chart.png, build/run/totals.csv"), "{text}");
+    let listed = text.lines().find(|l| l.starts_with("I file in build/:")).expect("the line");
+    assert_eq!(listed, "I file in build/: build/run/chart.png, build/run/totals.csv.", "{text}");
+    let english = earendel_i18n::FORCED.with(|f| f.replace(Some(true)));
+    let text_en = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    earendel_i18n::FORCED.with(|f| f.set(english));
+    assert!(text_en.contains("The files under build/:") && text_en.contains("build/run/totals.csv"), "{text_en}");
+    for i in 0..10 {
+        std::fs::write(dir.join(format!("build/run/out{i}.txt")), "x").unwrap();
+    }
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("e altri 4"), "eight named, the rest counted: {text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
