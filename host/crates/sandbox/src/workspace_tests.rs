@@ -1807,3 +1807,38 @@ fn python_test_runs_pytest_when_the_venv_has_it() {
     let failed = workspace.run("python_test", "", None, 120.0).unwrap();
     assert!(!failed.ok && failed.stdout.contains("1 failed"), "{failed:?}");
 }
+
+/// collaudo-02b1e52a n3, 2026-11-26 (Qwen3.6 35B-A3B Q8): «cover it with jest tests». jest was
+/// installed from the mirror and the tests written for it, but node_test ran only `node --test`, so
+/// they failed («describe is not defined») and the model rewrote them for node:test. With jest or
+/// vitest in build/node_modules and tests written for it, node_test runs that runner and prints the
+/// summary node_test's evidence already reads («ℹ tests N», «ℹ fail N»).
+#[test]
+fn node_test_runs_jest_or_vitest_when_the_project_has_them() {
+    let Some(_packages) = crate::toolchains::offline_packages() else { panic!("the offline mirror is needed: npm installs jest from it") };
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("jest"));
+    workspace.write_file("package.json", "{\"name\": \"somma\", \"private\": true, \"scripts\": {\"test\": \"jest\"}}\n").unwrap();
+    workspace.write_file("somma.js", "module.exports = (a, b) => a + b;\n").unwrap();
+    workspace.write_file("tests/somma.test.js", "const somma = require('../somma');\ndescribe('somma', () => {\n  test('due numeri', () => { expect(somma(2, 3)).toBe(5); });\n  test('zero', () => { expect(somma(0, 0)).toBe(0); });\n});\n").unwrap();
+    let made = workspace.run_shell(Some("npm install --prefix build --no-audit --no-fund jest vitest"), None, 300.0, &crate::runs::Input::None).unwrap();
+    assert!(made.ok, "{made:?}");
+    let tested = workspace.run("node_test", "", None, 120.0).unwrap();
+    let lines = |r: &crate::runs::Report| format!("{}\n{}", r.stdout, r.stderr).lines().map(str::to_owned).collect::<Vec<_>>();
+    assert!(tested.ok && lines(&tested).contains(&"ℹ tests 2".to_owned()) && lines(&tested).contains(&"ℹ fail 0".to_owned()), "{tested:?}");
+    workspace.write_file("tests/somma.test.js", "const somma = require('../somma');\ntest('sbagliato', () => { expect(somma(2, 3)).toBe(6); });\n").unwrap();
+    let failed = workspace.run("node_test", "", None, 120.0).unwrap();
+    assert!(!failed.ok && lines(&failed).contains(&"ℹ fail 1".to_owned()), "{failed:?}");
+    // Tests that import vitest run with vitest, in the same project.
+    workspace.delete_file("tests/somma.test.js").unwrap();
+    workspace.write_file("package.json", "{\"name\": \"somma\", \"private\": true, \"type\": \"module\", \"scripts\": {\"test\": \"vitest run\"}}\n").unwrap();
+    workspace.write_file("somma.js", "export const somma = (a, b) => a + b;\n").unwrap();
+    workspace.write_file("tests/somma.test.js", "import { test, expect } from 'vitest';\nimport { somma } from '../somma.js';\ntest('due numeri', () => { expect(somma(2, 3)).toBe(5); });\n").unwrap();
+    let vitest = workspace.run("node_test", "", None, 120.0).unwrap();
+    assert!(vitest.ok && lines(&vitest).contains(&"ℹ tests 1".to_owned()), "{vitest:?}");
+    // node:test files keep node --test even with jest installed.
+    workspace.write_file("tests/somma.test.js", "import test from 'node:test';\nimport assert from 'node:assert';\nimport { somma } from '../somma.js';\ntest('due numeri', () => { assert.equal(somma(2, 3), 5); });\n").unwrap();
+    workspace.write_file("package.json", "{\"name\": \"somma\", \"private\": true, \"type\": \"module\"}\n").unwrap();
+    let plain = workspace.run("node_test", "", None, 120.0).unwrap();
+    assert!(plain.ok && lines(&plain).contains(&"ℹ tests 1".to_owned()), "{plain:?}");
+}

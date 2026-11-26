@@ -26,6 +26,15 @@ use crate::{WorkspaceError, MAX_ARCHIVE_BYTES};
 /// Stands for the run's private folder in the `diagnose` command; replaced at run time.
 const DIAGNOSE_PRIVATE: &str = "@private@";
 
+/// `node -e RUNNER_SUMMARY <report> <runner> <args…>`: runs jest or vitest with the same node, then
+/// prints their JSON report's counts as node --test does («ℹ tests N», «ℹ fail N»). A suite that could
+/// not load counts as a failure; the runner's exit code is the wrapper's.
+const RUNNER_SUMMARY: &str = "const {spawnSync}=require('child_process'),fs=require('fs');\
+const [report,...args]=process.argv.slice(1);try{fs.unlinkSync(report)}catch{}\
+const r=spawnSync(process.execPath,args,{stdio:'inherit'});let s;try{s=JSON.parse(fs.readFileSync(report,'utf8'))}catch{}\
+if(s){console.log('\\u2139 tests '+(s.numTotalTests||0));console.log('\\u2139 fail '+((s.numFailedTests||0)+(s.numRuntimeErrorTestSuites||0)))}\
+try{fs.unlinkSync(report)}catch{}process.exit(r.status===null?1:r.status)";
+
 /// The language `diagnose` checks a file in, by its suffix.
 pub fn diagnose_language(path: &str) -> Option<&'static str> {
     let suffix = path.rsplit_once('.').map(|(_, s)| s)?;
@@ -373,6 +382,11 @@ impl Workspace {
                 ));
             }
             let prefix = format!("{}/", self.root_text);
+            // jest or vitest through the summary wrapper: the runner and the path asked.
+            if commands[0].get(1).is_some_and(|arg| arg == "-e") {
+                let runner = if commands[0].iter().any(|arg| arg.ends_with("/vitest.mjs")) { "vitest" } else { "jest" };
+                return Ok(Identity::Node(profile.to_owned(), vec![runner.to_owned(), path.to_owned()]));
+            }
             // The files after the runner's own flags (`--test`, `--test-isolation=none`, `--test-force-exit`).
             let files = commands[0][1..]
                 .iter()
@@ -527,6 +541,9 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                         vec![],
                     ));
                 }
+                if let Some(command) = self.node_runner_command(&node, path)? {
+                    return Ok((vec![command], vec![]));
+                }
                 if !self.node_isolation_supported {
                     return Err(WorkspaceError::NodeTestRequiresIsolationNone.into());
                 }
@@ -593,6 +610,73 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             }
             _ => Err(WorkspaceError::UnknownProfile.into()),
         }
+    }
+
+    /// node_test with the project's own runner (collaudo-02b1e52a n3, 2026-11-26: jest tests were run
+    /// by `node --test`, failed, and were rewritten for node:test). vitest when it is installed and
+    /// a test file imports it or the test script names it; jest when it is installed and the test
+    /// script names it or no test file imports node:test. The runner writes its JSON report, and a
+    /// small node wrapper prints «ℹ tests N» and «ℹ fail N», the summary node_test's evidence reads;
+    /// the runner's exit code is the check's.
+    fn node_runner_command(&self, node: &str, path: &str) -> Result<Option<Vec<String>>> {
+        let modules = self.root.path().join("build/node_modules");
+        let vitest = modules.join("vitest/vitest.mjs");
+        let jest = modules.join("jest/bin/jest.js");
+        if !vitest.is_file() && !jest.is_file() {
+            return Ok(None);
+        }
+        let script = self
+            .root
+            .read("package.json", false)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v.pointer("/scripts/test").and_then(Value::as_str).map(str::to_owned))
+            .unwrap_or_default();
+        let is_test = |p: &str| {
+            let name = p.rsplit('/').next().unwrap_or(p);
+            [".js", ".cjs", ".mjs", ".ts", ".cts", ".mts", ".jsx", ".tsx"].iter().any(|s| name.ends_with(s))
+                && (name.contains(".test.") || name.contains(".spec.") || p.contains("__tests__/") || p.starts_with("tests/") || p.starts_with("test/"))
+        };
+        let texts: Vec<String> = self
+            .sources()?
+            .into_iter()
+            .filter(|row| is_test(&row.path))
+            .filter_map(|row| self.root.read(&row.path, false).ok().map(|b| String::from_utf8_lossy(&b).into_owned()))
+            .collect();
+        let imports = |name: &str| texts.iter().any(|t| [format!("from '{name}'"), format!("from \"{name}\""), format!("require('{name}')"), format!("require(\"{name}\")")].iter().any(|i| t.contains(i.as_str())));
+        let named = |name: &str| script.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).any(|w| w == name);
+        let report = self.path_of("build/.earendel-test-report.json");
+        let mut command = vec![node.to_owned(), "-e".into(), RUNNER_SUMMARY.into(), report.clone()];
+        if vitest.is_file() && (imports("vitest") || named("vitest")) {
+            command.extend([
+                vitest.to_string_lossy().into_owned(),
+                "run".into(),
+                "--root".into(),
+                self.root_text.clone(),
+                // Its caches would go to node_modules/ at the project root, where a source listing refuses them.
+                "--no-cache".into(),
+                "--no-fsModuleCache".into(),
+                "--reporter=default".into(),
+                "--reporter=json".into(),
+                format!("--outputFile={report}"),
+            ]);
+        } else if jest.is_file() && (named("jest") || !imports("node:test")) {
+            command.extend([jest.to_string_lossy().into_owned(), "--ci".into(), "--runInBand".into(), "--forceExit".into(), "--json".into(), format!("--outputFile={report}")]);
+            let configured = ["jest.config.js", "jest.config.ts", "jest.config.mjs", "jest.config.cjs", "jest.config.json", "package.json"]
+                .iter()
+                .any(|name| self.root.read(name, false).is_ok());
+            if !configured {
+                // Without a config jest climbs above the project looking for one and stops with an error.
+                command.push(format!("--config={}", json!({"rootDir": self.root_text, "testPathIgnorePatterns": ["/node_modules/", "<rootDir>/build/"]})));
+            }
+        } else {
+            return Ok(None);
+        }
+        if !path.is_empty() {
+            parts(path.trim_end_matches('/'), false)?;
+            command.push(self.path_of(path.trim_end_matches('/')));
+        }
+        Ok(Some(command))
     }
 
     /// The `diagnose` profile: the compiler's own fast check of one written source file, which
