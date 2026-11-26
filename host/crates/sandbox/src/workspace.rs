@@ -73,6 +73,12 @@ pub const SHELL_TOOLS: &[&str] = &[
     "realpath", "rev", "rm", "rmdir", "sed", "seq", "sleep", "sort", "split", "sqlite3", "stat",
     "tail", "tar", "tee", "test", "time", "touch", "tr", "true", "tsort", "uname", "unexpand", "uniq",
     "unzip", "wc", "which", "xargs", "xxd", "yes", "zcat", "zip", "zsh",
+    // What scripts written for a Mac call next (collaudo 2026-11-26): checksums (`shasum` is a Perl
+    // script, so perl runs too; md5 and the sha*sum tools are in /sbin), bzip2, nohup, who and where
+    // the script runs, and a few text tools. None reaches the network or writes outside the sandbox.
+    "bunzip2", "bzcat", "bzip2", "cal", "csplit", "fmt", "hostname", "id", "md5", "md5sum", "mkfifo", "nohup",
+    "perl", "pr", "printenv", "sha1sum", "sha256sum", "sha512sum", "shasum", "sum", "sw_vers", "truncate",
+    "uuidgen", "whoami",
 ];
 /// `MAX_SHELL_CHARS = 8192`
 pub const MAX_SHELL_CHARS: usize = 8192;
@@ -864,7 +870,7 @@ impl Workspace {
     }
 
     /// `shell_programs()`: name -> path of every program run_shell's PATH offers: the run_command
-    /// programs that are installed and the SHELL_TOOLS macOS ships in /bin or /usr/bin.
+    /// programs that are installed and the SHELL_TOOLS macOS ships in /bin, /usr/bin or /sbin.
     pub fn shell_programs(&self) -> BTreeMap<String, String> {
         let mut programs = BTreeMap::new();
         for (name, tool) in COMMAND_TOOLS {
@@ -887,7 +893,7 @@ impl Workspace {
         // `sh` is the same shell: zsh started under that name emulates sh (run 1b: `sh -c "$c"` found no sh).
         programs.insert("sh".to_owned(), SHELL_COMMAND[0].to_owned());
         for name in SHELL_TOOLS {
-            if let Some(found) = [format!("/bin/{name}"), format!("/usr/bin/{name}")]
+            if let Some(found) = [format!("/bin/{name}"), format!("/usr/bin/{name}"), format!("/sbin/{name}")]
                 .into_iter()
                 .find(|path| executable_file(path))
             {
