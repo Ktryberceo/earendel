@@ -7,12 +7,9 @@
 //! functions a Python test may replace go through the [`Overrides`] of [`Heavy::resident`].
 
 use crate::resident_model::io::{self, HttpRequest, Overrides, PyExc, PyResult, Val};
-use crate::resident_model::{py_eq, Bridged, Config, Resident, System, CHAT_MODELS};
+use crate::resident_model::{py_eq, Resident, System, CHAT_MODELS};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
 
 /// `MODEL = resident.CHAT_MODELS[2]`
 pub const MODEL: &str = CHAT_MODELS[2];
@@ -386,68 +383,10 @@ fn expanduser(text: &str) -> PathBuf {
     }
 }
 
-// ----------------------------------------------------------------------------- bridge
-
-/// Locks held by Python `with heavy_model.ownership():` blocks, by id.
-fn held() -> &'static Mutex<HashMap<u64, Ownership>> {
-    static HELD: OnceLock<Mutex<HashMap<u64, Ownership>>> = OnceLock::new();
-    HELD.get_or_init(Default::default)
-}
-static NEXT: AtomicU64 = AtomicU64::new(1);
-
-fn inventory_value(inventory: &Inventory) -> Value {
-    if inventory.iter().all(|(k, _)| k.is_string()) {
-        let mut map = Map::new();
-        for (k, v) in inventory {
-            map.insert(k.as_str().unwrap_or("").to_string(), io::val_to_value(v));
-        }
-        Value::Object(map)
-    } else {
-        json!({"\u{0}py": "dict", "items": inventory.iter().map(|(k, v)| json!([k, io::val_to_value(v)])).collect::<Vec<_>>()})
-    }
-}
-
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    io::set_bridge_mode();
-    let over = Overrides::from_params(p);
-    let sys = Bridged(&over);
-    let cfg = Config::from_state(&p["_resident"]).map_err(|e| e.message.clone())?;
-    let h = Heavy {
-        resident: Resident { cfg, sys: &sys, over: &over },
-        model: state["MODEL"].as_str().unwrap_or(MODEL).to_string(),
-        manifest_url: state["MANIFEST_URL"].as_str().unwrap_or(MANIFEST_URL).to_string(),
-        reserve_bytes: state["RESERVE_BYTES"].as_i64().map(i128::from).unwrap_or(RESERVE_BYTES),
-    };
-    let path = |v: PyResult<PathBuf>| v.map(|p| json!(p.to_string_lossy()));
-    Ok(io::reply(match function {
-        "directory" => path(h.directory()),
-        "inventory" => h.inventory().map(|i| inventory_value(&i)),
-        "read_state" => h.read_state().map(|v| io::val_to_value(&v)),
-        "write_state" => h.write_state(&p["phase"], &p["message"], &p["detail"], &p["percent"]).map(|_| Value::Null),
-        // The context manager object; the lock is taken by ownership_enter (the generator's body).
-        "ownership" => Ok(Value::Null),
-        "ownership_enter" => h.ownership().map(|held_lock| {
-            let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            held().lock().unwrap().insert(id, held_lock);
-            json!(id)
-        }),
-        "ownership_exit" => {
-            let id = p["id"].as_u64().ok_or("id")?;
-            held().lock().unwrap().remove(&id);
-            Ok(Value::Null)
-        }
-        "busy" => h.busy().map(Value::Bool),
-        "disk_location" => path(h.disk_location()),
-        "download_metadata" => h.download_metadata(),
-        "status" => h.status(earendel_core::py::truthy(&p["details"])),
-        _ => return Err(format!("heavy_model.{function} is not ported")),
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resident_model::Native;
+    use crate::resident_model::{Config, Native};
 
     struct Manifest(&'static str);
     impl System for Manifest {
