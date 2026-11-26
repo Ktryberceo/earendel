@@ -67,6 +67,7 @@ impl Piece {
             "voice-stt" => earendel_i18n::tr("Voce: dettatura"),
             "voice-tts" => earendel_i18n::tr("Voce: lettura ad alta voce"),
             "packages-python" => earendel_i18n::tr("Librerie Python"),
+            "packages-npm" => earendel_i18n::tr("Librerie Node"),
             "packages-cargo" => earendel_i18n::tr("Librerie Rust"),
             _ => self.id.as_str(),
         };

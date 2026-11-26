@@ -47,7 +47,7 @@ pub fn cargo_piece_from(sources: &Value) -> Option<Piece> {
         .collect::<Option<Vec<_>>>()?;
     Some(Piece {
         id: CARGO_ID.into(),
-        label: format!("{} crate", files.len()),
+        label: format!("{} crates", files.len()),
         needs: files.iter().map(|f| f.name.trim_end_matches(".crate").to_string()).collect(),
         files,
         bundled: None,
