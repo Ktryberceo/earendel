@@ -1240,7 +1240,7 @@ pub async fn bind(address: (&str, u16)) -> Result<TcpListener, String> {
             }
         }
     }
-    Err(format!("La porta {} è occupata. {last_error}", address.1))
+    Err(crate::language::trf!("La porta {} è occupata. {}", address.1, last_error))
 }
 
 /// `serve()`: prepare the sessions, load the route memo, listen, prune diagnostics every minute.

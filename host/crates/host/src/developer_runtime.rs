@@ -56,7 +56,7 @@ pub const SOURCE_FINALIZATION_SECONDS: i64 = 10;
 /// `developer_memory.PREFERENCES_FILE`.
 pub use earendel_core::developer_memory::PREFERENCES_FILE;
 
-const CANCELLED_HOLD: &str = "Il progetto è conservato, ma la chiusura del lavoro nell’interfaccia non è confermata.";
+const CANCELLED_HOLD: &str = "Il progetto è conservato. Se la chat mostra ancora il lavoro in corso, riaprila dall’elenco delle chat.";
 
 // ---------------------------------------------------------------------------------------------
 // Exceptions
@@ -841,6 +841,84 @@ pub fn entry_command(runtime: &str) -> Option<&'static str> {
     }
 }
 
+/// The job's last clean run of the project's own programs when no single run qualifies as the
+/// delivery's example (collaudo-f72833bb e2, 2026-11-26: «mkdir -p build/run && cd build/run &&
+/// python3 ../../data_generator.py && python3 ../../analyzer.py» was the only one, and the delivery
+/// showed no command). Only `mkdir`, `cd` into the project and runs of a script the project still has
+/// (`exists`, a project-relative path) joined by `&&`; never a test file, an inline `-c`, a pipe or a
+/// redirection. `folder` is where the chain ends up working, when not the project folder itself.
+pub fn chained_example(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<Value> {
+    const INTERPRETERS: [&str; 8] = ["python3", "python", "node", "bash", "sh", "zsh", "build/venv/bin/python3", "build/venv/bin/python"];
+    let script = pycompat::pyre!(r"^[\w./-]+\.(?:py|js|mjs|cjs|sh|bash|zsh)$");
+    // `base` joined with the relative `path`, inside the project; None when it leaves it.
+    let inside = |base: &[String], path: &str| -> Option<Vec<String>> {
+        let mut parts = base.to_vec();
+        for part in path.split('/') {
+            match part {
+                "" | "." => {}
+                ".." => {
+                    parts.pop()?;
+                }
+                p => parts.push(p.to_string()),
+            }
+        }
+        Some(parts)
+    };
+    let is_test = |name: &str| {
+        let file = name.rsplit('/').next().unwrap_or(name);
+        file.starts_with("test") || file.contains("_test.") || file.contains(".test.") || file.contains(".spec.")
+    };
+    // A word that names a file (`data.csv`, `build/run/x`), never an option or a number; it must still
+    // be in the project, read from where the chain is (collaudo-unica 2026-11-25: sample.txt deleted).
+    let file_word = pycompat::pyre!(r"^[\w./-]*[\w-]\.[A-Za-z][A-Za-z0-9]{0,4}$|^[\w.-]+/[\w./-]+$");
+    let names_file = |w: &str| !w.starts_with('-') && file_word.is_match(w);
+    let found = |cwd: &[String], w: &str| !w.starts_with('/') && inside(cwd, w).is_some_and(|p| exists(&p.join("/")));
+    'rows: for row in rows.iter().rev() {
+        let line = match (row.get("phase").and_then(Value::as_str), row.get("command").and_then(Value::as_str)) {
+            (Some("command"), Some(line)) => line,
+            _ => continue,
+        };
+        if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) {
+            continue;
+        }
+        if line.chars().count() > 200 || pycompat::pyre!(r#"[|;<>()$`*?\[\]{}~#\n'"\\]"#).is_search(line) || line.replace("&&", "").contains('&') {
+            continue;
+        }
+        let mut cwd: Vec<String> = Vec::new();
+        let mut ran = false;
+        for part in line.split("&&") {
+            let words: Vec<&str> = part.split_whitespace().collect();
+            match words.as_slice() {
+                ["mkdir", rest @ ..] if !rest.is_empty() && rest.iter().all(|w| *w == "-p" || (!w.starts_with('/') && inside(&cwd, w).is_some())) => {}
+                ["cd", dir] if !dir.starts_with('/') => match inside(&cwd, dir) {
+                    Some(next) => cwd = next,
+                    None => continue 'rows,
+                },
+                [program, file, rest @ ..] if INTERPRETERS.contains(program) && script.is_match(file) && !file.starts_with('/') && !is_test(file) => {
+                    if !std::iter::once(file).chain(rest.iter()).filter(|w| *w == file || names_file(w)).all(|w| found(&cwd, w)) {
+                        continue 'rows;
+                    }
+                    ran = true;
+                }
+                [program, rest @ ..] if cwd.is_empty() && matches!(*program, "build/app" | "./build/app") => {
+                    if !rest.iter().filter(|w| names_file(w)).all(|w| found(&cwd, w)) {
+                        continue 'rows;
+                    }
+                    ran = true;
+                }
+                _ => continue 'rows,
+            }
+        }
+        if !ran {
+            continue;
+        }
+        let output = row.get("stdout_head").and_then(Value::as_str).unwrap_or("").lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+        let command = pycompat::text::split_ws(line).join(" ");
+        return Some(json!({"command": command, "output": pycompat::text::head(output, 80).replace('`', "'"), "chain": true, "folder": cwd.join("/")}));
+    }
+    None
+}
+
 /// The line a project card adds when its model (`model`) was still downloading in the embedded
 /// engine while the job ran, so a stand-in (Medium if on disk, else Light) answered for it.
 /// `downloads` is the engine's `GET /earendel/downloads`; `job_started` is seconds since the epoch.
@@ -881,17 +959,32 @@ pub fn person_command(command: &str, root: &std::path::Path) -> (String, Vec<&'s
     let (mut venv, mut node) = (false, false);
     let mut words: Vec<String> = Vec::new();
     let mut at_start = true;
+    // After `cd build/run` the project's folders are `../../build/…` (collaudo-f72833bb e2).
+    let (mut up, mut after_cd) = (String::new(), false);
     for word in command.split(' ') {
         let mut shown = word.to_string();
-        if at_start && !word.is_empty() && !word.contains('/') && !word.contains('=') {
+        if after_cd && !word.is_empty() {
+            for part in word.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        up = up.strip_suffix("../").unwrap_or(&up).to_string();
+                    }
+                    _ => up.push_str("../"),
+                }
+            }
+            after_cd = false;
+        } else if at_start && word == "cd" {
+            after_cd = true;
+        } else if at_start && !word.is_empty() && !word.contains('/') && !word.contains('=') {
             if word != "activate" && root.join("build/venv/bin").join(word).is_file() {
-                shown = format!("build/venv/bin/{word}");
+                shown = format!("{up}build/venv/bin/{word}");
                 venv = true;
             } else if root.join("build/node_modules/.bin").join(word).exists() {
-                shown = format!("build/node_modules/.bin/{word}");
+                shown = format!("{up}build/node_modules/.bin/{word}");
                 node = true;
             } else if word == "node" && root.join("build/node_modules").is_dir() {
-                shown = "NODE_PATH=build/node_modules node".into();
+                shown = format!("NODE_PATH={up}build/node_modules node");
                 node = true;
             }
         }
@@ -960,7 +1053,13 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
     let field = |key: &str| if example.is_object() { py::dget(example, key) } else { Ok(Value::Null) };
     let (recorded, printed) = (field("command")?, field("output")?);
     let (mut command, mut output) = (None, None);
-    if py::truthy(&recorded) && py::truthy(&printed) {
+    let chain = example.is_object() && example.get("chain") == Some(&json!(true));
+    let folder = example.get("folder").and_then(Value::as_str).filter(|f| chain && !f.is_empty());
+    if chain && py::truthy(&recorded) {
+        // A chain the job really ran (chained_example): shown as it ran, its output when it printed.
+        command = Some(py::str_of(&recorded));
+        output = Some(py::str_of(&printed)).filter(|o| !o.is_empty());
+    } else if py::truthy(&recorded) && py::truthy(&printed) {
         let joined = pycompat::text::split_ws(&py::str_of(&recorded)).join(" ");
         command = Some(pycompat::pyre!(r"^build/app\b").sub("./build/app", &joined, 1).replace('`', "'"));
         output = Some(pycompat::text::split_ws(&py::str_of(&printed)).join(" ").replace('`', "'"));
@@ -985,6 +1084,10 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
     let mut lines = vec![format!("cd {dir}")];
     lines.extend(command.as_ref().map(|_| shown));
     text.push_str(&trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")));
+    if let Some(folder) = folder {
+        text.push_str("\n\n");
+        text.push_str(&trf!("Il comando lavora nella cartella {} del progetto: lì trovi i file che scrive.", folder));
+    }
     for note in notes {
         text.push_str("\n\n");
         text.push_str(note);
@@ -1006,17 +1109,67 @@ pub fn run_only_text(acceptance: &Value, summary: &Value) -> String {
     }
 }
 
-/// Why a run-only job gave no answer, in the chat: never an archive, never "build e test".
+/// Whether a model error means the model was not ready (still loading, or the engine not answering)
+/// rather than broken: the engine answers 503 while it loads a model (`waits_for_model`).
+fn model_not_ready(reason: &str, result: &Value) -> bool {
+    let status = result.get("metrics").and_then(|m| m.get("upstream_status"));
+    reason == "local_model_unreachable" || (reason == "local_model_failed" && status == Some(&json!(503)))
+}
+
+/// Why a run-only job gave no answer, in the chat: never an archive, never "build e test"; what
+/// happened in plain words and what to do next (collaudo 2026-11-26 e5: «the job stopped on an error»).
 pub fn run_only_failure_text(reason: &str) -> String {
-    let why = match reason {
-        "local_model_failed" | "local_model_unreachable" | "local_model_incomplete" | "local_model_truncated" => {
-            crate::language::tr("il modello locale non ha risposto (può essere ancora in caricamento: riprova tra qualche minuto)")
-        }
-        "local_model_timeout" | "developer_deadline" => crate::language::tr("è finito il tempo a disposizione"),
-        "project_context_too_large" => crate::language::tr("il progetto è troppo grande da leggere in una volta"),
-        _ => crate::language::tr("il lavoro si è fermato per un errore"),
+    let (why, next) = match reason {
+        "local_model_failed" | "local_model_unreachable" | "local_model_incomplete" | "local_model_truncated" | "local_model_invalid" | "model_output_too_large" => (
+            tr("il modello locale non ha risposto (può essere ancora in caricamento: riprova tra qualche minuto)"),
+            tr("Se si ripete, prova un altro modello per questa chat."),
+        ),
+        "local_model_timeout" | "developer_deadline" => (tr("è finito il tempo a disposizione"), tr("Prova con una domanda più precisa, su una parte del progetto.")),
+        "turn_limit" | "no_tool_calls" => (tr("ho usato tutti i passi a disposizione senza arrivare a una risposta"), tr("Prova con una domanda più precisa, su una parte del progetto.")),
+        "project_context_too_large" => (tr("il progetto è troppo grande da leggere in una volta"), tr("Chiedimi di una parte alla volta, nominando i file che contano.")),
+        _ => (tr("il lavoro si è fermato per un errore interno di Earendel"), tr("Riprova la domanda; se si ripete, scrivila con altre parole.")),
     };
-    earendel_i18n::trf!("Non ho potuto rispondere: {}. Non ho cambiato nessun file del progetto.", why)
+    earendel_i18n::trf!("Non ho potuto rispondere: {}. Non ho cambiato nessun file del progetto. {}", why, next)
+}
+
+/// The text of a job that ended on an error raised in the host (owned.rs's `Err(Exc)` branch), by the
+/// error's message: what happened and what to do next. It said «Non dichiaro un eseguibile
+/// disponibile» for every cause, a missing tool on a fresh Mac included.
+pub fn broken_job_text(reason: &str, notice: &str) -> String {
+    let (what, next) = match reason {
+        "project_prerequisite_missing" => (
+            tr("Il lavoro non è partito: su questo Mac manca lo strumento che serve a questo tipo di progetto (rustc e clang per Rust, python3 per Python, node per Node)."),
+            tr("Installalo e riprova, oppure chiedi lo stesso programma in un altro linguaggio."),
+        ),
+        "project_confinement_unavailable" => (
+            tr("Il lavoro non è partito: lo spazio protetto in cui Earendel esegue i comandi non è disponibile."),
+            tr("Riavvia Earendel e riprova la richiesta."),
+        ),
+        "attachment_unreadable" => (tr("Il lavoro non è partito: non riesco a leggere un allegato del messaggio."), tr("Allegalo di nuovo, o in un altro formato, e riprova.")),
+        "copied_data_selection_required" => (
+            tr("Il lavoro non è partito: per questa richiesta serve una copia del database scelta in Progetti locali."),
+            tr("Scegli la copia in Progetti locali e riprova."),
+        ),
+        "artifact_publication_failed" | "artifact_storage_failed" | "artifact_verification_failed" | "source_publication_failed" | "invalid_source_export"
+        | "source_finalization_timeout" | "developer_deadline" => (
+            tr("Il lavoro è finito, ma non sono riuscito a mettere il progetto nella chat."),
+            tr("I file sono nella cartella del progetto: scrivimi cosa fare e continuo da lì, oppure riprova la richiesta."),
+        ),
+        _ => (
+            tr("Il lavoro si è fermato per un errore interno di Earendel prima della consegna: non c’è un programma pronto da usare."),
+            tr("Riprova la richiesta; se si ripete, scrivila con altre parole."),
+        ),
+    };
+    format!("{what} {next}{notice}")
+}
+
+/// A failed job's text when nothing of the project could be kept for the person: what to do next.
+pub fn nothing_kept_text(text: &str, reason: &str, result: &Value) -> String {
+    // A model error already says its own next step (failure_text).
+    if model_not_ready(reason, result) || reason.starts_with("local_model_") && reason != "local_model_timeout" || reason == "model_output_too_large" {
+        return text.to_string();
+    }
+    format!("{text}{}", tr("\n\nScrivimi qui cosa cambiare, o chiedi una parte più piccola, e riprovo."))
 }
 
 /// `incomplete_text(text)`.
@@ -1038,15 +1191,34 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
     py::dget(result, "review_status")?; // a result that is not a dict still raises, as before
     let checks: Vec<&Value> = history.iter().filter(|r| r.get("phase") == Some(&json!("check"))).collect();
     let no_source = history.iter().any(|r| r.get("phase") == Some(&json!("source")) && r.get("reason") == Some(&json!("source_creation_required")));
-    let why = match reason {
-        "local_model_timeout" => tr("la generazione locale non è finita nel tempo disponibile").to_string(),
-        "developer_deadline" => tr("è finito il tempo totale del lavoro").to_string(),
-        "project_context_too_large" => tr("il progetto è troppo grande da leggere in una volta").to_string(),
-        "correction_limit" if checks.is_empty() && no_source => tr("non è stato scritto nessun sorgente, quindi build e test non sono partiti").to_string(),
-        "correction_limit" => tr("sono finiti i tentativi a disposizione").to_string(),
-        other => trf!("si è fermato per un errore ({})", other),
+    // Plain words and, where the person's next step is not «tell me what to change» (said by
+    // incomplete_text or nothing_kept_text), that step (collaudo 2026-11-26: «(turn_limit)»).
+    let (why, next) = match reason {
+        "local_model_timeout" => (tr("la generazione locale non è finita nel tempo disponibile").to_string(), None),
+        "developer_deadline" => (tr("è finito il tempo totale del lavoro").to_string(), None),
+        "turn_limit" => (tr("ha usato tutti i passi che un lavoro può fare").to_string(), None),
+        "no_tool_calls" => (tr("il modello ha risposto più volte senza lavorare sul progetto").to_string(), None),
+        "project_context_too_large" => (
+            tr("il progetto è troppo grande da leggere in una volta").to_string(),
+            Some(tr("Chiedimi una parte alla volta, nominando i file che contano.")),
+        ),
+        "correction_limit" if checks.is_empty() && no_source => (tr("non è stato scritto nessun sorgente, quindi build e test non sono partiti").to_string(), None),
+        "correction_limit" => (tr("sono finiti i tentativi a disposizione").to_string(), None),
+        _ if model_not_ready(reason, result) => (
+            tr("il modello non era pronto (si stava caricando, o il motore non rispondeva)").to_string(),
+            Some(tr("Riprova tra qualche minuto, quando il modello è caricato.")),
+        ),
+        "local_model_failed" | "local_model_incomplete" | "local_model_truncated" | "local_model_invalid" | "model_output_too_large" => (
+            tr("il modello si è interrotto per un errore del motore").to_string(),
+            Some(tr("Riprova; se si ripete, prova un altro modello per questa chat.")),
+        ),
+        _ => (tr("si è fermato per un errore interno di Earendel").to_string(), Some(tr("Riprova la richiesta; se si ripete, scrivila con altre parole."))),
     };
     let mut text = trf!("Il lavoro si è fermato prima della consegna: {}.", why);
+    if let Some(next) = next {
+        text.push(' ');
+        text.push_str(next);
+    }
     // The last run of each check, as the delivery lists them.
     let mut last: Vec<Value> = Vec::new();
     for row in &checks {

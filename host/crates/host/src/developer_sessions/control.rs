@@ -188,7 +188,7 @@ fn failure(error: SessError) -> Res<(i64, Value)> {
     let reason = error.message.clone();
     if error.is("OwnedAPIError") {
         return Ok((400, json!({"reason": reason,
-            "detail": "API locale non avviata. Controlla server.mjs e le dipendenze locali, poi riprova."})));
+            "detail": crate::language::tr("API locale non avviata. Controlla server.mjs e le dipendenze locali, poi riprova.")})));
     }
     if error.is("ProjectSessionError") {
         let code = match reason.as_str() {
@@ -197,22 +197,22 @@ fn failure(error: SessError) -> Res<(i64, Value)> {
             _ => 400,
         };
         return Ok((code, json!({"reason": reason,
-            "detail": "Operazione non completata. Seleziona un progetto locale valido e riprova."})));
+            "detail": crate::language::tr("Operazione non completata. Seleziona un progetto locale valido e riprova.")})));
     }
     if error.is("RestoreRefused") {
         // The message is {"reason", "paths"}: the files that block the restore.
         let mut body = serde_json::from_str::<Value>(&reason).unwrap_or_else(|_| json!({"reason": "restore_refused", "paths": []}));
-        body["detail"] = json!("Ripristino non eseguito: nessun file è stato toccato.");
+        body["detail"] = json!(crate::language::tr("Ripristino non eseguito: nessun file è stato toccato."));
         return Ok((409, body));
     }
     if error.is("DataError") || error.is("WorkspaceError") {
         let code = if reason == "data_busy" || reason == "workspace_busy" { 409 } else { 400 };
         return Ok((code, json!({"reason": reason,
-            "detail": "Operazione sui dati non completata. Seleziona un database locale chiuso e riprova."})));
+            "detail": crate::language::tr("Operazione sui dati non completata. Seleziona un database locale chiuso e riprova.")})));
     }
     if error.is("ValueError") || error.is("OSError") {
         return Ok((400, json!({"reason": "project_operation_failed",
-            "detail": "Operazione non completata. Seleziona un progetto locale valido e riprova."})));
+            "detail": crate::language::tr("Operazione non completata. Seleziona un progetto locale valido e riprova.")})));
     }
     Err(error)
 }

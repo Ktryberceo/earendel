@@ -453,9 +453,9 @@ pub fn connector_lines(job_calls: &[Value], chat_calls: &[Value], title: impl Fn
                 _ => "failed",
             };
             let outcome = match state {
-                "ok" => "riuscito",
-                "pending" => "in attesa della tua conferma",
-                _ => "non riuscito",
+                "ok" => crate::language::tr("riuscito"),
+                "pending" => crate::language::tr("in attesa della tua conferma"),
+                _ => crate::language::tr("non riuscito"),
             };
             let action = get(call, "action").as_str().unwrap_or("");
             json!({"text": format!("{service} · {action} · {outcome}"), "state": state})
@@ -485,7 +485,7 @@ pub fn agents_payload(trees: Vec<Value>) -> Value {
         })
         .collect();
     let active = trees.iter().any(|t| t["status"] == json!("working"));
-    json!({"active": active, "jobs": trees, "empty_text": "Nessun agente al lavoro"})
+    json!({"active": active, "jobs": trees, "empty_text": crate::language::tr("Nessun agente al lavoro")})
 }
 
 // ---------------------------------------------------------------------------------------------
