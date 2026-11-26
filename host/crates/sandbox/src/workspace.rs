@@ -67,7 +67,7 @@ pub const MAX_COMMAND_ARGS: usize = 64;
 /// exist only to act on the Mac (pbcopy, osascript, open, say) are not on the PATH at all.
 pub const SHELL_TOOLS: &[&str] = &[
     "awk", "base64", "basename", "bash", "bc", "cat", "chmod", "cksum", "cmp", "column", "comm", "cp",
-    "cut", "date", "diff", "dirname", "du", "echo", "egrep", "env", "expand", "expr", "false",
+    "cut", "date", "dd", "diff", "dirname", "du", "echo", "egrep", "env", "expand", "expr", "false",
     "fgrep", "file", "find", "fold", "getconf", "grep", "gunzip", "gzip", "head", "hexdump", "iconv", "jq",
     "join", "ln", "ls", "mkdir", "mktemp", "mv", "nl", "od", "paste", "patch", "printf", "pwd", "readlink",
     "realpath", "rev", "rm", "rmdir", "sed", "seq", "sleep", "sort", "split", "sqlite3", "stat",
