@@ -409,24 +409,6 @@ pub fn globals_from(p: &Value) -> PyResult<Globals> {
     Ok(g)
 }
 
-pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
-    io::set_bridge_mode();
-    let over = Overrides::from_params(p);
-    let g = globals_from(p);
-    let arg = |name: &str| io::value_to_val(&p[name]);
-    let outcome = g.and_then(|g| match function {
-        "gpu_budget_gib" => g.gpu_budget_gib(&arg("memsize"), &arg("wired_limit_mb")).map(pycompat::json::float),
-        "memory_class" => g.memory_class(&arg("memsize")).map(|c| json!(c)),
-        "speed" => Globals::speed(&model_from(&p["model"])?, &arg("klass")).map(|v| io::val_to_value(&v)),
-        "recommend" => g.recommend(&arg("memsize"), &arg("wired_limit_mb")),
-        "this_mac" => this_mac(&g, &Bridged(&over)),
-        // Not a Python function: the native read, for the sysctl differential.
-        "read_sysctl" => Ok(read_sysctl(p["name"].as_str().unwrap_or("")).map(|v| json!(v)).unwrap_or(Value::Null)),
-        _ => Err(PyExc::new("NotImplementedError", format!("model_roles.{function} is not ported"))),
-    });
-    Ok(io::reply(outcome))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
