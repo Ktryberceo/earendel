@@ -259,42 +259,6 @@ pub fn main() -> PyResult<()> {
     Ok(())
 }
 
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    io::set_bridge_mode();
-    let over = Overrides::from_params(p);
-    match function {
-        "apply_chat_context" => {
-            let n = state["CHAT_NUM_CTX"].as_i64().map(i128::from);
-            let mut profile = match n {
-                Some(n) => Profile { chat_num_ctx: n, compact_at: 0, compact_cap: 0, model_num_ctx: Profile::models_for(n) },
-                None => Profile::from_env().map_err(|e| e.message.clone())?,
-            };
-            // The module globals as the call sees them (a test may patch any of them).
-            if let Some(v) = state["COMPACT_AT"].as_i64() {
-                profile.compact_at = i128::from(v);
-            }
-            if let Some(v) = state["COMPACT_CAP"].as_i64() {
-                profile.compact_cap = i128::from(v);
-            }
-            if let Some(table) = state["MODEL_NUM_CTX"].as_object() {
-                profile.model_num_ctx = table.iter().filter_map(|(m, n)| n.as_i64().map(|n| (m.clone(), i128::from(n)))).collect();
-            }
-            let models: Vec<String> = match state["CHAT_MODELS"].as_array() {
-                Some(m) => m.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
-                None => CHAT_MODELS.iter().map(|s| s.to_string()).collect(),
-            };
-            let models: Vec<&str> = models.iter().map(String::as_str).collect();
-            let prompt = state["SUMMARY_PROMPT"].as_str().unwrap_or(SUMMARY_PROMPT);
-            Ok(io::reply(apply_chat_context(&profile, &models, prompt, &BridgedDocker(&over)).map(|_| Value::Null)))
-        }
-        "statements" => {
-            let profile = Profile::new(p["chat_num_ctx"].as_i64().unwrap_or(262144).into()).map_err(|e| e.message.clone())?;
-            Ok(json!(statements(&profile, &CHAT_MODELS, SUMMARY_PROMPT)))
-        }
-        _ => Err(format!("chat_context.{function} is not ported")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
