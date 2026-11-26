@@ -385,17 +385,6 @@ pub fn py_add(a: &Value, b: &Value) -> R<Value> {
     Ok(pycompat::json::float(number(a)? + number(b)?))
 }
 
-/// `list(d.values())` of a plain dict.
-pub fn dict_values(d: &Value) -> R<Vec<Value>> {
-    match jp::plain_dict(d) {
-        Some(m) => Ok(m.values().cloned().collect()),
-        None => match pyobj::kind(d) {
-            Some("dict") => Ok(d["items"].as_array().map(|a| a.iter().map(|p| p[1].clone()).collect()).unwrap_or_default()),
-            _ => Err(RtErr::raise("AttributeError", format!("'{}' object has no attribute 'values'", type_name(d)))),
-        },
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Files
 
