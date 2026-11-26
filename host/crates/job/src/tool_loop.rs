@@ -206,13 +206,15 @@ pub fn waited_note(output: &str) -> Option<String> {
 /// cap: enough for the host's checks (a command's own limit is 120 s) without taking turns away.
 pub const LIMIT_RESERVE_SHARE: f64 = 0.08;
 pub const LIMIT_RESERVE_MAX_S: f64 = 120.0;
+/// Seconds granted past the deadline to export what is there when the limit pass itself ran out.
+pub const LIMIT_GRACE_S: f64 = 15.0;
 
 /// `finish` calls refused for a project with no source before the job ends (collaudo-f72833bb e5: four,
 /// with no way to write, until the turn limit).
 pub const SOURCE_REFUSALS: usize = 3;
 
 /// What to use when no vision model can look at an image (view_image is then no longer offered).
-const VISION_INSTEAD: &str = "No vision model can look at images in this job, and view_image is no longer offered. For a page, check_web returns the text it shows, its controls and `drawing` (what each canvas really shows). For an image the program wrote (a chart), check the data that made it by running the program or reading its output; the text in the image, when there is some, is in `text`.";
+const VISION_INSTEAD: &str = "No vision model can look at images in this job: do not call view_image again. For a page, check_web returns the text it shows, its controls and `drawing` (what each canvas really shows). For an image the program wrote (a chart), check the data that made it by running the program or reading its output; the text in the image, when there is some, is in `text`.";
 
 /// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).
 pub const NO_PROGRESS_TURNS: usize = 8;
@@ -221,7 +223,10 @@ pub const NO_PROGRESS_TURNS: usize = 8;
 /// refused (`reason`), nor not executed, nor an unchanged plan.
 fn made_progress(result: &Value) -> bool {
     let ok = py::truthy(get(result, "ok"));
-    (ok && !py::truthy(get(result, "unchanged"))) || (!ok && get(result, "reason").is_null())
+    // A run that answered with its output is work done, even when it failed with a reason (check_web
+    // step_failed, run_check no_test_summary): replay of the 2026-11-24/26 journals.
+    let ran = ["stdout", "stderr", "steps", "text"].iter().any(|k| py::truthy(get(result, k)));
+    (ok && !py::truthy(get(result, "unchanged"))) || (!ok && (get(result, "reason").is_null() || ran))
 }
 
 /// `summary` cut to at most `max` UTF-16 units (the limit's unit), with an ellipsis.
@@ -527,9 +532,7 @@ impl ActorGenerator<'_> {
         }
         let attrs = self.job.a();
         let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
-        // Offered only while a vision model may answer: once it failed in this job it is not offered
-        // again (collaudo-02b1e52a: tried and failed on every page or chart job in one-model mode).
-        if !attrs.vision || self.job.st().tl.vision_down {
+        if !attrs.vision {
             if let Value::Array(list) = &mut tools {
                 list.retain(|t| t["function"]["name"] != dt::VIEW_IMAGE);
             }
@@ -3690,7 +3693,10 @@ impl Job {
         // is not held to a program's checks (live test final17: a correct answer without changes
         // was refused as not_matched, and the model then rewrote main.py to print it).
         let now_state = self.source_state(h)?;
-        let unchanged = self.st().tl.start_state.as_deref() == Some(now_state.as_str());
+        // At a limit the delivery is always the facts of what ran (the chat prints facts only for that
+        // state, developer_runtime/owned.rs), even on files the job did not change.
+        let at_limit = self.st().tl.limit_reached.is_some();
+        let unchanged = !at_limit && self.st().tl.start_state.as_deref() == Some(now_state.as_str());
         if unchanged {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("unchanged")), ("ok", json!(true))]));
             // Never verified, and said first: if the request asked for a change, it was not made.
@@ -3858,6 +3864,30 @@ impl Job {
     /// (checks, observation, acceptance, review) instead of discarding it. M1.11: two programs
     /// that were correct by hand were thrown away at the limit; SWE-agent submits on its cost
     /// limit.
+    /// The limit pass's own checks did not end in time: the files go out with the facts gathered so
+    /// far and a note, after a grace of [`LIMIT_GRACE_S`] for the export.
+    async fn deliver_unchecked(&self, h: &Host<'_>, turn: i64) -> JR<Value> {
+        {
+            let mut st = self.st();
+            st.reserve_s = 0.0;
+            st.deadline = st.deadline.max(monotonic() + LIMIT_GRACE_S);
+        }
+        self.delivery_note(earendel_i18n::pick(
+            "i controlli finali dell\u{2019}host non sono finiti in tempo: qui sotto c\u{2019}è quello che è stato eseguito prima",
+            "the host's final checks did not finish in time: below is what ran before",
+        ).to_string());
+        let facts = self.facts();
+        let state = self.source_state(h)?;
+        let (notes, limit) = {
+            let st = self.st();
+            (st.tl.delivery_notes.clone(), st.tl.limit_reached.clone())
+        };
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("limit_finish")), ("ok", json!(true)), ("stage", s("checks_unfinished"))]));
+        self.tl(|t| t.checker_verdict = json!({"state": "facts", "facts": facts, "notes": notes, "source_state": state, "limit": limit}));
+        let (_, final_) = self.deliver(h, turn).await?;
+        final_.ok_or_else(|| JobError::value("delivery_failed"))
+    }
+
     /// Collaudo-02b1e52a n1 (2026-11-26): a script right from minute 4 ended «failed» at the turn limit
     /// because the final checks sent it back for rework. At a limit nothing is sent back (founder rule
     /// 2026-11-25: the host delivers the facts, the person decides): the files go out with what ran and a
@@ -3870,8 +3900,10 @@ impl Job {
         let (result, final_) = match self.finish(h, &s("The turns ran out; the host verifies the current source."), turn).await {
             Ok(pair) => pair,
             Err(error) if error.is("ValueError") || error.is("TimeoutError") => {
-                if error.message() == "developer_deadline" {
-                    return Err(error);
+                if error.is("TimeoutError") && !h.cancel.is_set() {
+                    // The final pass ran out of time itself (a hung test, a long build): what ran so far
+                    // is delivered, in a short grace, never «failed» with the files in the folder.
+                    return Ok(Some(self.deliver_unchecked(h, turn).await?));
                 }
                 (Some(dict(vec![("reason", s(error.message()))])), None)
             }

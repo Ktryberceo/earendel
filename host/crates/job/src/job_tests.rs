@@ -3729,6 +3729,7 @@ fn a_job_at_its_turn_limit_delivers_the_files_with_the_facts() {
     assert_eq!(result["ok"], json!(true), "delivered, not failed: {}", result["reason"]);
     let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
     assert!(first.contains("limite dei turni"), "the delivery says first that it stopped at the limit: {first}");
+    assert_eq!(result["acceptance"]["state"], json!("facts"), "the chat prints facts for this state only");
     let facts = crate::developer_checker::facts_lines(py::list(&result["acceptance"]["facts"])).join("\n");
     assert!(facts.contains("test del progetto: uscita 1"), "the failing check is among the facts: {facts} {:?}", result["history"]);
 }
@@ -3739,15 +3740,16 @@ fn a_job_at_its_turn_limit_delivers_the_files_with_the_facts() {
 fn a_job_at_its_time_limit_delivers_the_files_with_the_facts() {
     let ws = MemWs::with(&[("main.py", "print(1)\n")]);
     let cancel = Flag::default();
-    let mut chat = Script::new(vec![turn(vec![call("read_file", json!({"path": "main.py"}))]); 20]);
-    chat.delay = Some(0.4);
+    let turns = (0..40).map(|i| turn(vec![call("update_plan", json!({"steps": [{"step": format!("Step {i}"), "status": "doing"}]}))])).collect();
+    let mut chat = Script::new(turns);
+    chat.delay = Some(0.5);
     let h = host(&ws, &cancel, Some(&chat), None, None);
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(50);
     {
         let mut st = job.st();
-        st.deadline = monotonic() + 1.5;
+        st.deadline = monotonic() + 6.0;
     }
     let result = block(job.run_tool_loop(&h)).unwrap();
     assert_eq!(result["ok"], json!(true), "delivered, not failed: {}", result["reason"]);
@@ -3866,10 +3868,12 @@ fn a_run_stopped_at_its_limit_says_what_stayed_open() {
 }
 
 /// collaudo-02b1e52a n2 and every page job in one-model mode: `view_image` was tried, waited 59 s and
-/// failed (the vision model cannot load beside the worker). Once it failed it is no longer offered,
-/// and the refusal says what to use instead: check_web's `drawing` for a page, the data for a chart.
+/// failed (the vision model cannot load beside the worker). The refusal says not to call it again and
+/// what to use instead: check_web's `drawing` for a page, the data for a chart. (The tool list stays the
+/// same from turn 1, so the prompt's cached prefix holds; whether it is offered at all is decided at
+/// job start, host/src/task_loop/runtime_env.rs.)
 #[test]
-fn view_image_is_offered_only_while_a_vision_model_can_answer() {
+fn view_image_refusal_says_what_to_use_instead() {
     let ws = MemWs::with(&[("main.py", "print(1)\n")]);
     ws.outputs.lock().unwrap().insert("build/chart.png".into(), b"\x89PNG fake".to_vec());
     let cancel = Flag::default();
@@ -3881,12 +3885,9 @@ fn view_image_is_offered_only_while_a_vision_model_can_answer() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(2);
     block(job.run_tool_loop(&h)).unwrap();
-    let offered = |i: usize| chat.tools.lock().unwrap()[i].to_string().contains("\"view_image\"");
-    assert!(offered(0), "offered while it may answer");
-    assert!(!offered(1), "not offered once it could not answer");
     let refusal = tool_results(&chat.seen.lock().unwrap()[1]).last().unwrap().clone();
     assert_eq!(refusal["reason"], json!("vision_unavailable"));
-    assert!(py::str_of(&refusal["detail"]).contains("drawing"), "{refusal}");
+    assert!(py::str_of(&refusal["detail"]).contains("drawing") && py::str_of(&refusal["detail"]).contains("do not call view_image again"), "{refusal}");
 }
 
 /// collaudo-02b1e52a n2 and f72833bb e2: the host's own `leggi_dati.py`, unused by the program, stayed in
@@ -3952,5 +3953,42 @@ fn bare_refusals_say_what_to_send() {
     for refusal in refusals {
         assert_eq!(refusal["ok"], json!(false), "{refusal}");
         assert!(py::str_of(&refusal["detail"]).len() > 20, "a refusal with nothing to act on: {refusal}");
+    }
+}
+
+/// The limit pass's own checks can run out of time too (a hung test, a long build; the reserve is at
+/// most two minutes). Then the files still go out, with what ran before and a note, never «failed».
+#[test]
+fn a_limit_pass_whose_checks_run_out_of_time_still_delivers() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_test", "path": "tests"}]) };
+    let hung = RaiseTimeout;
+    let chat = Script::new(vec![turn(vec![call("list_files", json!({}))])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &hung);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "delivered, not failed: {}", result["reason"]);
+    let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
+    assert!(first.contains("limite dei turni"), "{first}");
+    assert!(result["acceptance"]["notes"].to_string().contains("non sono finiti in tempo"), "{}", result["acceptance"]);
+}
+
+/// A check that runs past the job's deadline.
+struct RaiseTimeout;
+
+impl Callable for RaiseTimeout {
+    fn identity(&self) -> u64 {
+        self as *const RaiseTimeout as u64
+    }
+    fn call<'a>(&'a self, _args: Vec<Value>, _kwargs: Map<String, Value>, _scope: Scope) -> Fut<'a, JR<Value>> {
+        Box::pin(async { Err(JobError::timeout("developer_deadline")) })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Err(JobError::timeout("developer_deadline"))
     }
 }
