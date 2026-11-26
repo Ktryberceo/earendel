@@ -3841,6 +3841,33 @@ fn turns_that_change_nothing_end_in_a_delivery() {
     assert!(first.contains("rifiutate o ripetute di fila"), "{first}");
 }
 
+/// collaudo ce4ad10e g1: `build/venv/bin/python bakery_analysis.py` failed on a missing library, the
+/// library was installed, and the same command was then refused as `repeated_call` thirty times
+/// («no file changed since»): the project's files had not changed, but what the command meets had.
+/// A command or an install that succeeded in between makes the same call worth running again.
+#[test]
+fn a_call_runs_again_after_another_command_or_install_succeeded() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "done\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("run_command", json!({"command": "python3 main.py"}))]),
+        turn(vec![call("run_command", json!({"command": "python3 main.py"}))]),
+        turn(vec![call("run_command", json!({"command": "mkdir -p build/out"}))]),
+        turn(vec![call("run_command", json!({"command": "python3 main.py"}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    assert_eq!(tool_results(&seen[2]).last().unwrap()["reason"], json!("repeated_call"), "at once, the same call is still refused");
+    let again = tool_results(&seen[4]).last().unwrap().clone();
+    assert_eq!(again["ok"], json!(true), "after another command it runs again: {again}");
+    assert_eq!(ws.shells.lock().unwrap().iter().filter(|c| c.contains("main.py")).count(), 2);
+}
+
 /// collaudo-02b1e52a n3: three `node_test` runs killed at 120 s. Every test had failed within 8 s, but
 /// the server the test file started («Notes service running on port 51358») kept the process open, and
 /// the answer said only `exit_code: -9`. A run stopped at its limit says that it never exited, what

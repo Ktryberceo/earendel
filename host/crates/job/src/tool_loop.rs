@@ -324,6 +324,9 @@ pub struct ToolState {
     pub failing_checks: i64,
     /// (tool, arguments) -> (source state, turn, short result).
     pub calls_seen: HashMap<(String, String), (String, i64, String)>,
+    /// Commands and installs that succeeded so far: they change what a later call meets (a library
+    /// installed, a folder made under build/) without changing a project file.
+    pub outside_changes: u64,
     /// source state -> first turn it existed.
     pub states_seen: HashMap<String, i64>,
     /// (tool, arguments) -> what the last run of that call showed, returned with a `repeated_call`.
@@ -1870,10 +1873,12 @@ impl Job {
         }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
+        let met = |files: &str, outside: u64| format!("{files}:{outside}");
+        let state_met = met(&state, self.st().tl.outside_changes);
         let seen = self.st().tl.calls_seen.get(&key).cloned();
         if name != "finish" {
             if let Some((seen_state, seen_turn, short)) = &seen {
-                if *seen_state == state {
+                if *seen_state == state_met {
                     self.history_push(dict(vec![("step", json!(turn)), ("phase", s("repeat")), ("tool", s(name)), ("of_turn", json!(seen_turn))]));
                     if name == "update_plan" {
                         // e5: 39 identical plans answered `repeated_call`, which reads as an error to fix
@@ -1892,7 +1897,7 @@ impl Job {
                     let mut refusal = dict(vec![
                         ("ok", json!(false)),
                         ("reason", s("repeated_call")),
-                        ("detail", s(&format!("Identical to your call in turn {seen_turn}, and no file changed since: it would give the same result ({short}){where_}. Change the code or do something different."))),
+                        ("detail", s(&format!("Identical to your call in turn {seen_turn}, and nothing changed since (no file, no command that succeeded): it would give the same result ({short}){where_}. Change the code or do something different."))),
                     ]);
                     if let (Some(earlier), true) = (earlier, shown) {
                         py::set(&mut refusal, "earlier", earlier);
@@ -1948,9 +1953,13 @@ impl Job {
             }
         }
         let earlier = earlier_of(&result);
+        let changed_outside = matches!(name, "run_command" | "install_package") && py::truthy(get(&result, "ok"));
         self.tl(|t| {
+            if changed_outside {
+                t.outside_changes += 1;
+            }
             t.earlier_results.insert(key.clone(), earlier);
-            t.calls_seen.insert(key, (after.clone(), turn, short));
+            t.calls_seen.insert(key, (met(&after, t.outside_changes), turn, short));
         });
         if name == "run_check" {
             if py::truthy(get(&result, "ok")) {

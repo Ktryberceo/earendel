@@ -465,8 +465,9 @@ fn named_runtimes(intent: &str) -> Vec<&'static str> {
     [
         // A project named by its toolchain («a cargo project», «un pacchetto npm»), not a mention («svuota la cache di npm»).
         ("rust", pyre!(r"\brust\b|\bcargo\s+(?:project|package|crate|workspace)s?\b|\b(?:progett\w*|pacchett\w*|project|package)\s+cargo\b", I).is_search(intent)),
-        ("python", pyre!(r"\bpython(?:3)?\b", I).is_search(intent)),
-        ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b|\bnpm\s+(?:project|package|module|library)s?\b|\b(?:progett\w*|pacchett\w*|modul\w*|librer\w*|project|package)\s+npm\b", I).is_search(intent)),
+        // The language or one of its libraries («use pandas»: collaudo ce4ad10e, a pandas analysis became a page).
+        ("python", pyre!(r"\b(?:python(?:3)?|pandas|numpy|matplotlib|scipy|pytest|flask|django|fastapi|tkinter|pygame)\b", I).is_search(intent)),
+        ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte|express|jest|vitest)\b|\bnpm\s+(?:project|package|module|library)s?\b|\b(?:progett\w*|pacchett\w*|modul\w*|librer\w*|project|package)\s+npm\b", I).is_search(intent)),
         // A bash, zsh or sh script (collaudo-unica, 2026-11-25: it became Python).
         // The script asked for, not a mention: «uno script bash», «a zsh script», «in bash» (a `.sh` file
         // read by a Python program or «runs bash commands» is not one).
@@ -514,7 +515,9 @@ fn visual_without_technology(request: &str, route: &Value) -> bool {
         r"stdin|stdout|logs?|database|sqlite|script|server|api|backend|librer\w*|library|bot)\b"), I);
     let visual = pyre!(concat!(
         r"\b(?:gioc\w*|videogioc\w*|games?|animazion\w*|animat\w*|visualizzazion\w*|visuali[sz]\w*|simulazion\w*|simulator\w*|",
-        r"simul\w*|grafic[oi]\s+interattiv\w*|interattiv\w*|interactive|disegn\w*|draw\w*|quiz)\b"), I);
+        r"simul\w*|grafic[oi]\s+interattiv\w*|interattiv\w*|interactive|quiz)\b"), I);
+    // Drawing or plotting is visual unless it is drawn from data files (a chart of a CSV is a script's work).
+    let drawn = pyre!(r"\b(?:disegn\w*|draw\w*|plot\w*)\b", I);
     let interface = pyre!(concat!(
         // What is made is an interface by its nature...
         r"\b(?:app|apps|applicazion\w*|webapp|pagin[ae]|page|pages|sit[oi]|website|web\s*site|dashboard|widget|interfacci\w*|",
@@ -526,7 +529,7 @@ fn visual_without_technology(request: &str, route: &Value) -> bool {
     if truthy(get(route, "graphical")) || visual.is_search(&intent) {
         return true;
     }
-    interface.is_search(&intent) && !works_on_data.is_search(&intent)
+    (interface.is_search(&intent) || drawn.is_search(&intent)) && !works_on_data.is_search(&intent)
 }
 
 /// `_default_runtime`: the runtime of a project whose language nobody named, or None when someone
@@ -1155,6 +1158,24 @@ mod tests {
             let c = routed(text, develop(Value::Null, graphical));
             assert_eq!(c["static_format"], Value::Null, "{text}: {c}");
         }
+    }
+
+    /// collaudo ce4ad10e, 2026-11-26: «…use pandas to tell me the revenue…, save both as CSV, and draw a
+    /// chart… as a PNG» was contracted as one HTML page («draw»): the first `write_file` of the script
+    /// was refused as a second implementation and the job ended at its turn limit with nothing asked
+    /// for. A library names its language, and drawing a chart from data files is data work.
+    #[test]
+    fn data_work_that_draws_a_chart_stays_a_script() {
+        for text in ["Invent a CSV with a year of rainfall, then use pandas to give me the monthly totals and draw a chart as a PNG",
+                     "Leggi il file vendite.csv e disegna un grafico delle vendite per mese in un PNG",
+                     "Plot the temperatures in readings.json with matplotlib and save the figure"] {
+            let c = routed(text, develop(json!("python"), false));
+            assert_eq!(c["static_format"], Value::Null, "{text}: {c}");
+            assert_eq!(c["runtime"], "python", "{text}: {c}");
+        }
+        // A drawing with no data to read is still what opens at once.
+        let c = routed("Disegnami un albero frattale che cresce piano piano", develop(Value::Null, false));
+        assert_eq!(c["static_format"], "html", "{c}");
     }
 
     /// collaudo-unica, 2026-11-25: «uno script bash» became a Python script, because the router's
