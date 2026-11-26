@@ -252,6 +252,16 @@ pub fn pip_install(command: &str) -> bool {
     }) || words.windows(3).any(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3") && w[2] == "install")
 }
 
+/// A command line that builds or installs (cargo, npm, pip, make…): in a normal terminal these
+/// run for real and a first build with dependencies takes minutes, so they get the checks' time
+/// limit instead of the 120 s of a program run.
+pub fn builds_or_installs(command: &str) -> bool {
+    command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')'))
+        .map(|w| w.rsplit('/').next().unwrap_or(w))
+        .any(|w| matches!(w, "cargo" | "npm" | "npx" | "pip" | "pip3" | "make" | "cmake" | "swift" | "go" | "rustc"))
+}
+
 /// A pip install that would put the library somewhere the project's Python does not look.
 pub fn pip_elsewhere(command: &str) -> bool {
     command.split_whitespace().any(|w| matches!(w, "--target" | "-t" | "--user" | "--prefix" | "--root") || w.starts_with("--target=") || w.starts_with("--prefix=") || w.starts_with("--root="))
@@ -3463,7 +3473,8 @@ impl Job {
             return Ok(denied);
         }
         let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(stdin)?) };
-        let timeout = py_min(json!(120), py::float(self.remaining(h)?));
+        let limit = if level != "strict" && builds_or_installs(command) { 600 } else { 120 };
+        let timeout = py_min(json!(limit), py::float(self.remaining(h)?));
         // «Chiedi»: a command that names the network or a folder outside the project is asked
         // before it runs; one that stops at the wall is asked afterwards. A yes runs that one
         // command in the open terminal; a no leaves it where the protected terminal left it.
@@ -3486,7 +3497,7 @@ impl Job {
                     match sign {
                         Some(kind) if self.approve_outside(h, &argv, command, turn, &outside_why(kind, true)).await? => {
                             opened = true;
-                            let left = py_min(json!(120), py::float(self.remaining(h)?));
+                            let left = py_min(json!(limit), py::float(self.remaining(h)?));
                             self.run_argv_open(h, &argv, left, stdin_bytes).await?
                         }
                         _ => first,

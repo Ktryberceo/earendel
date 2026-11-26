@@ -4200,7 +4200,9 @@ fn in_a_normal_terminal_cargo_and_pip_run_as_typed() {
 /// download each say what the terminal is closed to and what works instead.
 #[test]
 fn the_protected_terminal_names_its_wall_when_a_command_hits_it() {
-    use crate::tool_loop::{goes_outside, pip_elsewhere, wall_sign};
+    use crate::tool_loop::{builds_or_installs, goes_outside, pip_elsewhere, wall_sign};
+    assert!(builds_or_installs("cargo build --release") && builds_or_installs("cd web && npm install") && builds_or_installs("build/venv/bin/pip install pandas"));
+    assert!(!builds_or_installs("python3 main.py") && !builds_or_installs("./cargo-report.sh") && !builds_or_installs("ls go.mod"));
     assert_eq!(wall_sign("touch: /tmp/x: Operation not permitted"), Some("folder"));
     assert_eq!(wall_sign("curl: (6) Could not resolve host: example.com"), Some("network"));
     assert_eq!(wall_sign("getaddrinfo ENOTFOUND registry.npmjs.org"), Some("network"));
