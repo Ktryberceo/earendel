@@ -6,8 +6,9 @@
 //! `edit_required` in a row), and the way out the result names. [`Reason::as_str`] is the exact
 //! string the model has always read: changing one changes what the model sees.
 //!
-//! The file tools (`read_file`, `write_file`, `apply_edit`, `notebook_edit`, `delete_file`) are in
-//! the table; the other families of `tool_loop.rs` follow (R1).
+//! In the table: the file tools (`read_file`, `write_file`, `apply_edit`, `notebook_edit`,
+//! `delete_file`) and the run tools (`run_check`, `run_command`, `command_status`, `observe_app`,
+//! `try_input_variants`) with the per-call guards; the other families of `tool_loop.rs` follow (R1).
 
 use serde_json::Value;
 
@@ -47,10 +48,46 @@ pub enum Reason {
     FileOfTheShownRun,
     /// `delete_file` of the host's support file. Every time: the file is the host's.
     ReadOnlyHostSupport,
+    /// A tool that changes files (or `delegate`) while the request only asks to run and report. Every
+    /// call while the request is run-only; the detail is `developer_tools::RUN_ONLY_REFUSAL`.
+    RunOnly,
+    /// A call identical to an earlier one with no file changed since. Every repeat until a file
+    /// changes; the result carries the earlier output (`earlier`) and says to change the code or do
+    /// something different.
+    RepeatedCall,
+    /// A run tool while a background command runs: only `run_command` may run beside it. Until the
+    /// command ends; the detail names `command_status` and its `stop`.
+    BackgroundRunning,
+    /// `on` other than `current` or `previous`; the result lists `allowed`.
+    InvalidOn,
+    /// A `run_check` profile that is neither in `developer_tools::TOOL_PROFILES` nor a step of the
+    /// imported project's recipe; the result lists `allowed`.
+    UnsupportedProfile,
+    /// `on=previous` for a build, or for a run of build/app (built from the current files).
+    PreviousOnlyForTestsAndCommands,
+    /// A tool the job does not offer; the result lists `tools`.
+    UnknownTool,
+    /// A call beyond `max_calls_per_turn` in one turn, or after `finish`; the detail gives the limit.
+    NotExecuted,
+    /// `observe_app` with `seconds` that is not a number.
+    InvalidSeconds,
+    /// An empty command, one holding a NUL, or one that does not split into arguments.
+    InvalidCommand,
+    /// `stdin` that is not a string.
+    InvalidCommandInput,
+    /// `command_status` of an id that is not a background command; the result lists `running`.
+    UnknownCommandId,
+    /// `try_input_variants` with `how` other than `file` or `stdin`; the result lists `allowed`.
+    InvalidHow,
+    /// `try_input_variants` with `how=file` and the input path not an argument of the command; the
+    /// detail says how.
+    InputNotInCommand,
+    /// `try_input_variants` whose input file cannot be read.
+    UnreadableInput,
 }
 
 impl Reason {
-    pub const ALL: [Reason; 12] = [
+    pub const ALL: [Reason; 27] = [
         Reason::BinaryFile,
         Reason::InvalidPage,
         Reason::DocumentUnreadable,
@@ -63,6 +100,21 @@ impl Reason {
         Reason::SecondImplementation,
         Reason::FileOfTheShownRun,
         Reason::ReadOnlyHostSupport,
+        Reason::RunOnly,
+        Reason::RepeatedCall,
+        Reason::BackgroundRunning,
+        Reason::InvalidOn,
+        Reason::UnsupportedProfile,
+        Reason::PreviousOnlyForTestsAndCommands,
+        Reason::UnknownTool,
+        Reason::NotExecuted,
+        Reason::InvalidSeconds,
+        Reason::InvalidCommand,
+        Reason::InvalidCommandInput,
+        Reason::UnknownCommandId,
+        Reason::InvalidHow,
+        Reason::InputNotInCommand,
+        Reason::UnreadableInput,
     ];
 
     /// The `"reason"` the model reads.
@@ -80,6 +132,21 @@ impl Reason {
             Reason::SecondImplementation => "second_implementation",
             Reason::FileOfTheShownRun => "file_of_the_shown_run",
             Reason::ReadOnlyHostSupport => "read_only_host_support",
+            Reason::RunOnly => "run_only",
+            Reason::RepeatedCall => "repeated_call",
+            Reason::BackgroundRunning => "background_running",
+            Reason::InvalidOn => "invalid_on",
+            Reason::UnsupportedProfile => "unsupported_profile",
+            Reason::PreviousOnlyForTestsAndCommands => "previous_only_for_tests_and_commands",
+            Reason::UnknownTool => "unknown_tool",
+            Reason::NotExecuted => "not_executed",
+            Reason::InvalidSeconds => "invalid_seconds",
+            Reason::InvalidCommand => "invalid_command",
+            Reason::InvalidCommandInput => "invalid_command_input",
+            Reason::UnknownCommandId => "unknown_command_id",
+            Reason::InvalidHow => "invalid_how",
+            Reason::InputNotInCommand => "input_not_in_command",
+            Reason::UnreadableInput => "unreadable_input",
         }
     }
 
@@ -98,9 +165,13 @@ mod tests {
     #[test]
     fn reasons_keep_the_strings_the_model_reads() {
         let expected = [
-            "binary_file", "invalid_page", "document_unreadable", "file_missing", "edit_file_missing", "no_change",
-            "placeholder_content", "not_a_notebook", "edit_required", "second_implementation", "file_of_the_shown_run",
-            "read_only_host_support",
+            "binary_file", "invalid_page", "document_unreadable", "file_missing", "edit_file_missing",
+            "no_change", "placeholder_content", "not_a_notebook", "edit_required", "second_implementation",
+            "file_of_the_shown_run", "read_only_host_support", "run_only", "repeated_call",
+            "background_running", "invalid_on", "unsupported_profile",
+            "previous_only_for_tests_and_commands", "unknown_tool", "not_executed", "invalid_seconds",
+            "invalid_command", "invalid_command_input", "unknown_command_id", "invalid_how",
+            "input_not_in_command", "unreadable_input",
         ];
         let got: Vec<&str> = Reason::ALL.iter().map(|r| r.as_str()).collect();
         assert_eq!(got, expected);

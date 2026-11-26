@@ -717,7 +717,7 @@ fn base64(data: &[u8]) -> String {
 fn not_executed(cfg: &ToolsConfig) -> Value {
     dict(vec![
         ("ok", json!(false)),
-        ("reason", s("not_executed")),
+        ("reason", Reason::NotExecuted.value()),
         ("detail", s(&format!("at most {} calls per turn, none after finish", cfg.max_calls_per_turn))),
     ])
 }
@@ -1867,7 +1867,7 @@ impl Job {
     async fn guarded_call_unjournaled(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64, call_id: Option<&str>) -> JR<(Value, Option<Value>)> {
         if self.run_only() && (crate::journal::effect(name) == "files" || name == "delegate") {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("tool", s(name)), ("ok", json!(false))]));
-            return Ok((dict(vec![("ok", json!(false)), ("reason", s("run_only")), ("detail", s(dt::RUN_ONLY_REFUSAL))]), None));
+            return Ok((dict(vec![("ok", json!(false)), ("reason", Reason::RunOnly.value()), ("detail", s(dt::RUN_ONLY_REFUSAL))]), None));
         }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
@@ -1892,7 +1892,7 @@ impl Job {
                     let where_ = if shown { ", its output is in `earlier`" } else { "" };
                     let mut refusal = dict(vec![
                         ("ok", json!(false)),
-                        ("reason", s("repeated_call")),
+                        ("reason", Reason::RepeatedCall.value()),
                         ("detail", s(&format!("Identical to your call in turn {seen_turn}, and no file changed since: it would give the same result ({short}){where_}. Change the code or do something different."))),
                     ]);
                     if let (Some(earlier), true) = (earlier, shown) {
@@ -2178,7 +2178,7 @@ impl Job {
                 let id = self.background_running().unwrap_or(0);
                 Ok((Some(dict(vec![
                     ("ok", json!(false)),
-                    ("reason", s("background_running")),
+                    ("reason", Reason::BackgroundRunning.value()),
                     ("id", json!(id)),
                     ("detail", s(&format!("Background command {id} is still running; only run_command can run beside it: read it with command_status, or stop it with command_status stop=\"true\"."))),
                 ])), None))
@@ -2227,7 +2227,7 @@ impl Job {
             }
             dt::VIEW_IMAGE => Ok((Some(self.view_image(h, &py::str_or_empty(&arg("path")), &py::str_or_empty(&arg("question"))).await?), None)),
             "run_check" | "run_command" if !(on == "current" || on == "previous") => {
-                Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("invalid_on")), ("allowed", json!(["current", "previous"]))])), None))
+                Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidOn.value()), ("allowed", json!(["current", "previous"]))])), None))
             }
             "run_check" => {
                 let check = dict(vec![("profile", arg("profile")), ("path", if py::has(arguments, "path") { arg("path") } else { s("") })]);
@@ -2235,13 +2235,13 @@ impl Job {
                 let recipe_step = arg("profile").as_str() == Some(crate::developer_job::RECIPE_PROFILE)
                     && h.workspace.read_recipe()?.is_some_and(|r| r["commands"].get(py::str_of(&check["path"])).is_some());
                 if !recipe_step && !arg("profile").as_str().is_some_and(|p| dt::TOOL_PROFILES.contains(&p)) {
-                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("unsupported_profile")), ("allowed", json!(dt::TOOL_PROFILES))])), None));
+                    return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::UnsupportedProfile.value()), ("allowed", json!(dt::TOOL_PROFILES))])), None));
                 }
                 if on == "previous" {
                     let profile = py::str_of(&arg("profile"));
                     if !(profile.ends_with("_test") || profile.ends_with("_check")) {
                         // A build on the old files would leave build/app older than the source.
-                        return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("previous_only_for_tests_and_commands"))])), None));
+                        return Ok((Some(dict(vec![("ok", json!(false)), ("reason", Reason::PreviousOnlyForTestsAndCommands.value())])), None));
                     }
                     let shown = self
                         .on_previous(h, turn, || self.run_one_check(h, &check, turn, "previous"), |row| self.check_feedback(h, &check, &row))
@@ -2262,7 +2262,7 @@ impl Job {
                         return Ok((
                             Some(dict(vec![
                                 ("ok", json!(false)),
-                                ("reason", s("previous_only_for_tests_and_commands")),
+                                ("reason", Reason::PreviousOnlyForTestsAndCommands.value()),
                                 ("detail", s("build/app is built from the current files; use run_check rust_test with on=previous to run tests on the old code.")),
                             ])),
                             None,
@@ -2354,7 +2354,7 @@ impl Job {
     /// deadline. No answer, «Decidi tu» or a refusal is a result the model reads.
     async fn ask_person(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(gate) = crate::person_questions::installed() else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", dt::tool_names(self.a().delegate))]));
         };
         self.ask_person_with(gate, h, arguments, turn).await
     }
@@ -2550,7 +2550,7 @@ impl Job {
     /// web_search and read_web_page, run off the job's loop (blocking HTTP, bounded by earendel-web).
     async fn web_tool(&self, h: &Host<'_>, name: &str, arguments: &Value) -> JR<Value> {
         let Some(web) = h.web else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", dt::tool_names(self.a().delegate))]));
         };
         if !self.st().tl.connector_calls.is_empty() {
             return Ok(dict(vec![
@@ -2612,7 +2612,7 @@ impl Job {
     /// `connector_read`, run off the job's loop (the host's HTTP to the service is blocking).
     async fn connector_tool(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(connectors) = h.connectors else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", dt::tool_names(self.a().delegate))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
@@ -2640,7 +2640,7 @@ impl Job {
     /// is a result the model reads.
     async fn connector_write(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(connectors) = h.connectors else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnknownTool.value()), ("tools", dt::tool_names(self.a().delegate))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
@@ -2938,7 +2938,7 @@ impl Job {
         } else {
             match parse_float(&raw) {
                 Some(x) => py::float(x),
-                None => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_seconds")), ("detail", s("seconds is a number, such as \"6\"."))])),
+                None => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidSeconds.value()), ("detail", s("seconds is a number, such as \"6\"."))])),
             }
         };
         let (rebuilt, failure) = self.rebuild_if_stale(h, turn).await?;
@@ -3121,14 +3121,14 @@ impl Job {
             return Ok(refuse("background_running", &format!("Background command {id} is still running: read it with command_status, or stop it first.")));
         }
         if text::strip(command).is_empty() || command.contains('\0') {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
         }
         if !stdin.is_null() && !py::is_str(stdin) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input")), ("detail", s("stdin is the text the program reads, as one string."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommandInput.value()), ("detail", s("stdin is the text the program reads, as one string."))]));
         }
         let argv = match self.command_argv(command) {
             Ok(argv) => argv,
-            Err(e) if e.is_exception() => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
+            Err(e) if e.is_exception() => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
             Err(e) => return Err(e),
         };
         if let Some(denied) = self.approve(h, &argv, command, turn).await? {
@@ -3164,7 +3164,7 @@ impl Job {
         let found = id.trim().parse::<u64>().ok().and_then(|n| self.st().tl.background.iter().find(|r| r.id == n).cloned());
         let Some(run) = found else {
             let ids: Vec<u64> = self.st().tl.background.iter().map(|r| r.id).collect();
-            return dict(vec![("ok", json!(false)), ("reason", s("unknown_command_id")), ("running", json!(ids))]);
+            return dict(vec![("ok", json!(false)), ("reason", Reason::UnknownCommandId.value()), ("running", json!(ids))]);
         };
         if stop {
             run.handle.stop();
@@ -3223,11 +3223,11 @@ impl Job {
     pub async fn run_command_with(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, rebuild: bool) -> JR<Value> {
         let argv = match self.command_argv(command) {
             Ok(argv) => argv,
-            Err(e) if e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
+            Err(e) if e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
             Err(e) => return Err(e),
         };
         if !stdin.is_null() && !py::is_str(stdin) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input")), ("detail", s("stdin is the text the program reads, as one string."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommandInput.value()), ("detail", s("stdin is the text the program reads, as one string."))]));
         }
         let mut rebuilt = None;
         if rebuild && dt::runs_app(command) {
@@ -3313,7 +3313,7 @@ impl Job {
     pub async fn try_input_variants(&self, h: &Host<'_>, command: &str, path: &Value, how: &str, turn: i64) -> JR<Value> {
         use earendel_core::developer_variants as variants;
         if how != "file" && how != "stdin" {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_how")), ("allowed", json!(["file", "stdin"]))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidHow.value()), ("allowed", json!(["file", "stdin"]))]));
         }
         let rows = h.workspace.list_files()?;
         let mut files: Vec<String> = py::list(&rows).iter().map(|r| py::str_of(get(r, "path"))).collect();
@@ -3330,12 +3330,12 @@ impl Job {
             ]));
         }
         let Ok(argv) = pycompat::shlex::split(command, false) else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommand.value()), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
         };
         if how == "file" && !argv.contains(&path_text) {
             return Ok(dict(vec![
                 ("ok", json!(false)),
-                ("reason", s("input_not_in_command")),
+                ("reason", Reason::InputNotInCommand.value()),
                 ("detail", s(&format!("{path_text} must appear as its own argument of command, or pass how=stdin."))),
             ]));
         }
@@ -3344,7 +3344,7 @@ impl Job {
             Ok(Some(t)) => t,
             // str(None) of a build/ file that went away between the two reads, as Python would use it.
             Ok(None) => "None".to_string(),
-            Err(e) if e.is("OSError") || e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", s("unreadable_input"))])),
+            Err(e) if e.is("OSError") || e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::UnreadableInput.value())])),
             Err(e) => return Err(e),
         };
         if argv.iter().any(|a| a == "build/app") {
