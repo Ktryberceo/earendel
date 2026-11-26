@@ -21,7 +21,6 @@
 //! bridge, the Rust host's own types once they are ported.
 
 mod b64;
-mod bridge_impl;
 mod mime_defaults;
 pub mod mimetypes;
 mod sandbox;
@@ -31,7 +30,6 @@ use crate::chat_agent::support::{monotonic, path_name, py_path, py_str, truthy, 
 use earendel_core::developer_context::pyobj;
 use earendel_core::py::get;
 pub use b64::{b64decode_validate, b64encode};
-pub use bridge_impl::bridge;
 use pycompat::{pyre, text};
 pub use sandbox::{delivered_sources, read_outputs, ChatSandbox, CommandWorkspace, Limits, DELIVERED_DIR};
 use serde_json::{json, Map, Value};
