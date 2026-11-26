@@ -1197,7 +1197,10 @@ pub fn route_request(
     // route, then 34k tokens read again). A turn that asks for no work is the chat then; one that does
     // still asks the model (Heavy as classifier also chose projects for read-only requests, see
     // AGENT_MODELS).
-    if !project_mode && decide.is_none() && !asks_for_work(&current) && !shows_other_work(body, &current, history, routes, true)?
+    // The shortcut needs a positive sign of a question (a question mark), never only the absence of a
+    // work word: «Set up a tiny Express server…» and «I'd like a brick breaker…» have none of the
+    // listed words and were taken for a chat (collaudo 2026-11-26: both failed in about 10 s).
+    if !project_mode && decide.is_none() && current.contains('?') && !asks_for_work(&current) && !shows_other_work(body, &current, history, routes, true)?
         && stream.router_away()
     {
         let mut route = empty_action("chat");

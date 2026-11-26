@@ -1102,3 +1102,30 @@ fn a_wish_is_never_settled_as_a_chat_by_its_words() {
         assert!(!asks_for_work(question), "{question}");
     }
 }
+
+/// collaudo f4be57f1, 2026-11-26: with the routing model out of memory «Set up a tiny Express server for
+/// a guestbook…» was settled as a chat by its words (no listed work verb) and failed in 9.7 s. With
+/// no question mark the model decides, whatever words the request uses.
+#[test]
+fn with_the_router_away_only_a_question_is_settled_as_a_chat() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    for request in [
+        "Set up a tiny Express server for a guestbook kept in memory, with jest tests.",
+        "A pomodoro timer for my desk, with a start and a pause button.",
+        "Mettimi su un piccolo server per le prenotazioni della palestra.",
+        "Un quiz sulle capitali europee, dieci domande a caso.",
+    ] {
+        let mut body = json!({"model": "qwen3.8:27b", "messages": [{"role": "user", "content": request}]});
+        let mut stream = StandIn { sent: Vec::new() };
+        let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+        assert_ne!(route["source"], json!("keyword"), "{request}: {route}");
+    }
+    // A question that the rules do not settle (two sentences) still spares the model standing in.
+    let mut body = json!({"model": "qwen3.8:27b", "messages": [{"role": "user", "content": "Che differenza c'è tra un fiordo e una ria? Due righe bastano."}]});
+    let mut stream = StandIn { sent: Vec::new() };
+    let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+    assert!(stream.sent.is_empty(), "{route}");
+    assert_eq!(route["route"], json!("chat"));
+}
