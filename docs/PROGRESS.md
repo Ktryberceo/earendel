@@ -961,3 +961,14 @@ cambiato, risultato misurato, prossimo passo.
 - Collaudo dal vivo di d3769b0d (`output/collaudo-unica/NOTE-lavoro.md`): bash no (diventato Python), pandas e Express in parte, progetto Python sì ma 36 min, Rust in parte, calcio no (un quarto di campo, possesso bloccato, gol contati a ogni fotogramma); correzione nel lavoro in corso sì in 0,25 s; chat in un'altra chat 83 s.
 - Build `dist-unica-f72833bb` pronta, non provata dal vivo. Test Rust verdi tranne l'OCR sotto carico.
 - Prossimo: collaudo in inglese su f72833bb, poi i punti aperti in `docs/prompts/next-session-2026-11-25.md` (fine pagina).
+
+## 2026-11-26 — Collaudo dal vivo, 30 correzioni, installazione da zero (Claude, coordinatore con sessioni Opus)
+
+- Collaudo in inglese di f72833bb (app vera, richieste nuove): 1 consegna giusta su 6; ogni fallimento con la causa nell'host (`output/collaudo-f72833bb/RISULTATI.md`).
+- Correzioni con test sul ramo `ai/fix-collaudo-f728`: 2a (check_web dice cosa disegna il canvas), 2b (la domanda aspetta in coda nel motore, il lavoro non rilegge), 2c (aiutanti solo se conviene), 2d (esempio della consegna ripetibile), 2e (OCR a freddo), più: strumenti di shell, rifiuti con un limite, test shell e pytest contati, jest/vitest, porte, «solo esegui», pagina HTML, testi inglesi, primo avvio col livello che entra, consegna al limite di turni.
+- Seconda serie sulla build corretta (Qwen3.6 35B Q8): 3 giuste, 1 in parte, 1 non consegnata (causa corretta). Test completi verdi: 1.909 Rust, 1.956 + 33 Python, 21 serie Node.
+- Primo avvio: librerie offline e aiutante delle pagine ora dentro l'app (prima un Mac nuovo non aveva pandas, Express né il controllo delle pagine); Node e Rust mancanti vengono detti con il modo di installarli.
+- Reset completo e installazione da zero della build finale a04c2a1c: chat utilizzabile su Light in 2 min 32 s, download degli altri livelli in sottofondo; Stop, domanda da un'altra chat (17 s, era 83) e correzione in corsa provati (`output/collaudo-finale/RISULTATI.md`).
+- Aperto: Heavy (42 GB) non si carica con il Mac occupato; nessuno Stop nella chat; un gioco senza la parola «game» va a Python; snellimento (app 6 GB scompattata) e refactoring (R0: −9.441 righe) su rami separati.
+- Prossimo: serie su Heavy e in italiano sull'installazione pulita, notarizzazione, unione in main.
+
