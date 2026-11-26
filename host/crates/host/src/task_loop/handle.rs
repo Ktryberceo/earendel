@@ -204,6 +204,14 @@ pub fn status_line(live: &Value) -> String {
             format!("Arc legge il documento: {} di {} token", grouped(done, '.'), grouped(total, '.'))
         };
     }
+    // Waiting for a model busy with another request (a job's turn writing, another chat).
+    if truthy(get(live, "queued")) && get(live, "reading").is_null() {
+        text = say(
+            "Arc sta finendo un passo di un altro lavoro (un progetto o un'altra chat): la risposta parte appena finisce",
+            "Arc is finishing a step of other work (a project or another chat): this answer starts as soon as it ends",
+        )
+        .into();
+    }
     if text.is_empty() {
         return String::new();
     }
@@ -245,6 +253,24 @@ pub fn with_reading(live: &mut Value, reading: &Value) {
     let (Some(total), Some(done)) = (get(reading, "total").as_i64(), get(reading, "processed").as_i64()) else { return };
     if waiting && total >= READING_MIN_TOKENS && done < total {
         live["reading"] = json!({"processed": done, "total": total});
+    }
+}
+
+/// An answer queued for a busy model has waited this long at most before the engine queued it
+/// (routing and sending; the classifier gives up at once when the model is busy).
+pub const QUEUED_AFTER_MS: i64 = 15_000;
+
+/// `reading`'s `queued_ms` (how long each request has waited for a busy slot of the engine) on a chat
+/// answer still waiting for its first text: the status line says Arc is finishing other work. The
+/// engine names no chat: the answer is taken as queued when one wait began within
+/// [`QUEUED_AFTER_MS`] of the answer's own start. A job's next turn queued behind a question that
+/// is being answered began much later than that question, so the question's line stays as it was.
+pub fn with_queue(live: &mut Value, reading: &Value) {
+    let waiting = matches!(get(live, "phase").as_str(), Some("inoltro" | "attesa")) && get(live, "developer_progress").is_null();
+    let Some(elapsed) = get(live, "elapsed_ms").as_i64() else { return };
+    let mine = get(reading, "queued_ms").as_array().into_iter().flatten().filter_map(Value::as_i64).any(|age| (-2_000..=QUEUED_AFTER_MS).contains(&(elapsed - age)));
+    if waiting && mine {
+        live["queued"] = json!(true);
     }
 }
 
@@ -303,6 +329,7 @@ pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Tar
         }
         let mut live = progress_of(&turn, now, progress);
         with_reading(&mut live, &reading_for(reading, &auth, waiting, super::prewarm::started_by));
+        with_queue(&mut live, reading);
         let line = status_line(&live);
         put(key, if line.is_empty() { None } else { Some((chat_id, auth, line)) });
     }
