@@ -46,11 +46,11 @@ deletion with `cargo check --workspace --all-targets` green (BASELINE.md, «What
 
 (b) Exit: `cargo check --workspace --all-targets --locked` green; `cargo test --release --workspace`
 (through `tests/rust_port/cargo_tests.py`, isolated HOME) with no test failing that passed in the
-baseline; the six shipped binaries build; lines removed stated per commit. No living test deleted.
+baseline, and every test that disappears listed with what it tested; the six shipped binaries build; lines removed stated per commit. No living test deleted.
 
-Done on `claude/refactor-tappa-0-fece5d` on 2026-11-26, in 11 commits: 9,112 lines deleted, 30 added;
-host/crates 200,825 → 191,786 lines; `Value` 9,699 → 8,380; pycompat calls 3,412 → 3,199. The
-numbers are in BASELINE.md, «After R0».
+Done on `claude/refactor-tappa-0-fece5d` on 2026-11-26, rebased onto `ai/fix-collaudo-f728` at
+`7d44c761`, in 63 commits, one module each. Lines 203,377 → 193,936 (git: 9,515 deleted, 31 added);
+`Value` 9,758 → 8,435; pycompat calls 3,442 → 3,227. The numbers are in BASELINE.md, «After R0».
 
 (c) Risk: a Python script under `tests/rust_port/` or `bench/` stops working. Contained: none is
 in `check.sh`; each removed binary's users are listed in BASELINE.md; the Python history stays in
@@ -72,7 +72,7 @@ the table with its bound, and a test per row that the repetition ends; golden te
 every refusal unchanged; job crate tests green; live series not worse.
 
 Started 2026-11-26: `job/src/refusals.rs` holds 27 reasons (the file tools and the run tools), with
-41 sites converted. `("reason", s(` in `tool_loop.rs` went from 58 to 17. Left: finish, plan, delegate,
+41 sites converted. `("reason", s(` in `tool_loop.rs` went from 59 to 18 on `7d44c761` (tonight's fixes added one). Left: finish, plan, delegate,
 web, connector, skills and variants, plus the `refuse(...)` helper sites. The bound tests per row
 are still to write.
 
