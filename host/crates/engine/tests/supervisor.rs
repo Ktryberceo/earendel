@@ -18,6 +18,12 @@ n = len(list(d.glob("argv-*.json")))
 mode = os.environ.get("FAKE_MODE", "")
 if mode == "ignore_term":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if mode == "grandchild":
+    # llama-server's router starts one llama-server per model: a child of its own that outlives it
+    # unless someone stops it too.
+    import subprocess
+    g = subprocess.Popen(["/bin/sleep", "300"])
+    (d / f"grandchild-{n}.pid").write_text(str(g.pid))
 if mode == "crash_once" and n == 0:
     time.sleep(0.6)
     sys.exit(3)
@@ -117,6 +123,57 @@ fn a_child_ignoring_term_is_killed() {
     assert!(t.elapsed() < Duration::from_secs(5));
 }
 
+/// 2026-11-26 (seen twice): after the app quit, `earendel-engine serve` stopped its router and a
+/// model's `llama-server` stayed alive with its memory. The router's own children go with it.
+#[test]
+fn the_router_s_own_children_stop_with_it() {
+    let dir = scratch("sup-grandchild");
+    let sup = Supervisor::start(spec(&dir, "grandchild"));
+    assert!(sup.wait_ready(Duration::from_secs(20)), "{:?}", sup.status());
+    assert!(wait_until(Duration::from_secs(5), || dir.join("grandchild-0.pid").exists()));
+    let model: u32 = std::fs::read_to_string(dir.join("grandchild-0.pid")).unwrap().trim().parse().unwrap();
+    assert!(alive(model));
+    sup.stop();
+    let gone = wait_until(Duration::from_secs(5), || !alive(model));
+    if !gone {
+        unsafe { libc::kill(model as i32, libc::SIGKILL) };
+    }
+    assert!(gone, "a model's llama-server outlived the engine's stop");
+}
+
+/// A previous engine was killed (no clean stop): its router's model servers are stopped with it at
+/// the next start, not left holding memory.
+#[test]
+fn an_orphan_router_s_children_are_stopped_with_it() {
+    let dir = scratch("sup-orphan-group");
+    let s = spec(&dir, "");
+    let odir = dir.join("orphan");
+    std::fs::create_dir_all(&odir).unwrap();
+    // Started the way the supervisor starts its router: in a process group of its own.
+    let mut orphan = {
+        use std::os::unix::process::CommandExt;
+        std::process::Command::new(&s.program)
+            .args(["-I", &dir.join("fake_llama_server.py").display().to_string(), "--port", &free_port().to_string()])
+            .env("FAKE_DIR", &odir)
+            .env("FAKE_MODE", "grandchild")
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    };
+    assert!(wait_until(Duration::from_secs(5), || odir.join("grandchild-0.pid").exists()));
+    let model: u32 = std::fs::read_to_string(odir.join("grandchild-0.pid")).unwrap().trim().parse().unwrap();
+    record_pid(&s.pidfile, orphan.id()).unwrap();
+    let sup = Supervisor::start(s);
+    assert!(sup.wait_ready(Duration::from_secs(20)));
+    assert!(wait_until(Duration::from_secs(5), || orphan.try_wait().unwrap().is_some()), "orphan still running");
+    let gone = wait_until(Duration::from_secs(5), || !alive(model));
+    if !gone {
+        unsafe { libc::kill(model as i32, libc::SIGKILL) };
+    }
+    sup.stop();
+    assert!(gone, "the orphan's model server was left running");
+}
+
 #[test]
 fn an_unhealthy_child_is_replaced() {
     let dir = scratch("sup-unhealthy");
@@ -191,4 +248,27 @@ fn a_link_in_place_of_the_log_is_never_written_through() {
     sup.stop();
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "not the engine's");
     assert!(std::fs::symlink_metadata(&log).unwrap().file_type().is_file(), "a fresh log replaced the link");
+}
+
+/// 2026-11-26: the engine logged «stopping» after the app quit and stayed, with llama-server, while
+/// it joined the API's threads (one inside a model load). The models stop first, and the stop
+/// returns within its limit whatever the API's threads do.
+#[test]
+fn the_engine_s_stop_ends_the_models_first_and_never_waits_past_its_limit() {
+    use std::sync::{Arc, Mutex};
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let (o1, o2) = (order.clone(), order.clone());
+    let t = Instant::now();
+    let done = earendel_engine::supervisor::shut_down(
+        move || o1.lock().unwrap().push("models"),
+        move || {
+            o2.lock().unwrap().push("api");
+            std::thread::sleep(Duration::from_secs(30));
+        },
+        Duration::from_secs(1),
+    );
+    assert!(!done, "a stuck API thread is reported");
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    assert_eq!(order.lock().unwrap().first().copied(), Some("models"));
+    assert!(earendel_engine::supervisor::shut_down(|| {}, || {}, Duration::from_secs(5)));
 }
