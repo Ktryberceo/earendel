@@ -1058,6 +1058,11 @@ fn guard_test_result_requires_the_runner_summary() {
     assert_eq!(dj::guard_test_result(&s("rust_test"), &pass), pass);
     let none = dj::guard_test_result(&s("rust_test"), &json!({"ok": true, "stdout": "", "stderr": ""}));
     assert_eq!(none["reason"], json!("no_test_summary"));
+    // collaudo 2026-11-26 (fixed build, a bash backup script): the recorded passing run of shell_test.
+    let shell = json!({"ok": true, "exit_code": 0, "stdout": "== tests/main_test.sh\n=== Test 1: No arguments ===\n\n--- Results: 10 passed, 0 failed ---\n", "stderr": ""});
+    assert_eq!(dj::guard_test_result(&s("shell_test"), &shell), shell, "a shell test file that ran and exited 0 is a pass");
+    assert_eq!(dj::test_evidence("shell_test", "== tests/a.sh\nok\n== tests/b.sh\nok\n"), Some((2, 0)));
+    assert_eq!(dj::guard_test_result(&s("shell_test"), &json!({"ok": true, "stdout": "", "stderr": ""}))["reason"], json!("no_test_summary"), "no test file ran");
     let zero = dj::guard_test_result(&s("python_test"), &json!({"ok": true, "stdout": "Ran 0 tests in 0.0s\n\nOK"}));
     assert_eq!(zero["reason"], json!("no_tests_executed"));
     let failed = dj::guard_test_result(&s("node_test"), &json!({"ok": true, "stdout": "\u{2139} tests 3\n\u{2139} fail 1"}));

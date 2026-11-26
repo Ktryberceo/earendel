@@ -1180,6 +1180,14 @@ pub fn test_evidence(profile: &str, output: &str) -> Option<(i128, i128)> {
             let fails = pyre!("^[\u{2139}#] fail (\\d+)$", pycompat::re::M).findall(output);
             Some((total, if fails.is_empty() { 0 } else { fails.iter().map(|r| py_int(r.one())).sum() }))
         }
+        // Shell tests have no runner of their own: the host runs each tests/*.sh and prints its name
+        // («== tests/x.sh»), and a script's exit code is its verdict. The files that ran are the
+        // evidence (collaudo 2026-11-26: a passing shell_test, «10 passed, 0 failed», exit 0, was
+        // answered `no_test_summary` for 25 minutes, whatever summary the script printed).
+        "shell_test" => {
+            let files = pyre!(r"^== \S+\.(?:sh|bash|zsh)\s*$", pycompat::re::M).findall(output);
+            (!files.is_empty()).then_some((files.len() as i128, 0))
+        }
         _ => None,
     }
 }
