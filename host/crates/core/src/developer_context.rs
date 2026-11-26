@@ -1241,20 +1241,6 @@ pub fn context_size(messages: &Value) -> PyResult<usize> {
     Ok(total + CONTEXT_ROLE_ALLOWANCE_BYTES)
 }
 
-pub fn bridge(function: &str, params: &Value, state: &Value) -> Result<Value, String> {
-    pyobj::with_big_stack(|| dispatch(function, params, state))
-}
-
-fn dispatch(function: &str, params: &Value, _state: &Value) -> Result<Value, String> {
-    let ws = || WorkspaceLimits::from_value(&params["_workspace"]);
-    match function {
-        "framed_context" => pyobj::reply(framed_context(&params["context"], &ws()?).map(Value::String)),
-        "decode_context" => pyobj::reply(decode_context(&params["content"], &ws()?)),
-        "context_size" => pyobj::reply(context_size(&params["messages"]).map(Value::from)),
-        _ => Err(format!("developer_context.{function} is not ported")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
