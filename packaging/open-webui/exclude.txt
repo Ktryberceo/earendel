@@ -3,3 +3,15 @@
 # rest with --require-hashes --no-deps. Each group was removed only after tests/test_chat_bundle.py
 # passed on a bundle built without it (EARENDEL_TEST_CHAT_BUNDLE=<Resources>): see the commit that
 # added the group for the measured sizes.
+
+# Back ends only a deployment setting reaches (DATABASE_URL, VECTOR_DB): the host always sets SQLite
+# and Chroma (chat_server.rs). Never imported by tests/test_chat_bundle.py.
+kubernetes  # chromadb's distributed mode only; the chat uses its local persistent client
+durationpy  # kubernetes only
+requests-oauthlib  # kubernetes only
+oauthlib  # requests-oauthlib only
+psycopg  # Postgres or pgvector, chosen by DATABASE_URL or VECTOR_DB only
+psycopg-binary  # psycopg's compiled half
+opensearch-py  # VECTOR_DB=opensearch only
+opensearch-protobufs  # opensearch-py only
+pymysql  # MySQL by DATABASE_URL only
