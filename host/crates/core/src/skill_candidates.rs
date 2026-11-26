@@ -34,16 +34,6 @@ pub const MAX_DESCRIPTION: usize = 200;
 /// Words; a shared 8-word run with a bench request means task content leaked.
 pub const SHINGLE: usize = 8;
 
-/// `ROOT / 'bench' / 'tasks'` — never bench/gate (AGENTS.md §4).
-pub fn bench_tasks(root: &Path) -> PathBuf {
-    root.join("bench").join("tasks")
-}
-
-/// `ROOT / 'output' / 'skill-candidates'`.
-pub fn default_out(root: &Path) -> PathBuf {
-    root.join("output").join("skill-candidates")
-}
-
 fn name_re() -> &'static pycompat::re::Re {
     pyre!(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 }
