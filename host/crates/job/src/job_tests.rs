@@ -557,8 +557,37 @@ impl Callable for LateCorrection<'_> {
     }
 }
 
-/// A message that arrives while the model's last turn is generating (it calls finish) has no next
-/// turn: the delivery names it as not applied, instead of the chat's «lo passo al lavoro» staying unkept.
+/// collaudo 6ff8eb92 r4: a page written in one 67 s turn; the person's «Put the yearly overview first»
+/// came at second 25 and the delivery said it had not been applied. A message that arrives while the
+/// turn that calls finish is generating is read and applied before the delivery.
+#[test]
+fn a_message_sent_during_the_turn_that_finishes_is_applied_before_the_delivery() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+        turn(vec![call("apply_edit", json!({"path": "main.rs", "old": "fn main() {}", "new": "fn main() { println!(\"data\"); }"}))]),
+        turn(vec![call("finish", json!({"summary": "Done, with the date."}))]),
+    ]);
+    let job = tool_job(contract("rust"));
+    let text = "Aggiungi anche la data.";
+    let chat = LateCorrection { inner: &script, job: &job, text };
+    let reviewer = Script::new(vec![verdict(true, "ok")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = script.seen.lock().unwrap();
+    let refused = tool_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("person_wrote"), "{refused}");
+    assert!(py::str_or_empty(&refused["detail"]).contains(text), "{refused}");
+    assert!(ws.files.lock().unwrap()["main.rs"].contains("data"), "applied");
+    assert!(!result["acceptance"]["notes"].to_string().contains("non l"), "nothing left unapplied: {result}");
+}
+
+/// A message that arrives while the model's last turn is generating (it calls finish) and no turn is
+/// left: the delivery names it as not applied, instead of the chat's «lo passo al lavoro» staying unkept.
 #[test]
 fn a_message_sent_during_the_last_turn_is_named_in_the_delivery() {
     let ws = MemWs::with(&[]);
@@ -573,7 +602,7 @@ fn a_message_sent_during_the_last_turn_is_named_in_the_delivery() {
     let reviewer = Script::new(vec![verdict(true, "ok")]);
     let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
     block(job.init(&h, Value::Null)).unwrap();
-    job.init_tool_loop(4);
+    job.init_tool_loop(2);
     let result = block(job.run_tool_loop(&h)).unwrap();
     let notes = result["acceptance"]["notes"].to_string();
     assert!(notes.contains(text) && notes.contains("non l"), "{result}");

@@ -377,6 +377,8 @@ pub struct ToolState {
     pub edit_refusals: HashMap<String, usize>,
     /// apply_edit calls whose `old` did not occur in the file, per file in this job.
     pub edit_misses: HashMap<String, usize>,
+    /// Finish calls sent back because the person had written during that turn.
+    pub finish_deferred: usize,
     /// The project's files when this job started: on an iteration («non funziona, cambia X») they are
     /// changed with apply_edit, not rewritten (founder decision 2026-11-25: the person iterates in the chat).
     pub start_files: BTreeSet<String>,
@@ -2402,6 +2404,20 @@ impl Job {
                 Ok((Some(run.await?), None))
             }
             _ => {
+                // The person wrote while this turn was generating (a page written in one turn: the
+                // message came at second 25 of 67 and the delivery said «non l'ho applicato»): the
+                // model reads it and applies it before it delivers, twice at most and only while a
+                // turn is left; after that the delivery names what was not applied.
+                let pending = self.tl(|t| !t.corrections.is_empty());
+                if pending && turn < self.st().tl.max_turns && self.tl(|t| { t.finish_deferred += 1; t.finish_deferred }) <= 2 {
+                    let said = self.tl(|t| std::mem::take(&mut t.corrections)).join("» «");
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("finish_deferred")), ("chars", json!(said.chars().count()))]));
+                    return Ok((Some(dict(vec![
+                        ("ok", json!(false)),
+                        ("reason", s("person_wrote")),
+                        ("detail", s(&format!("Not delivered yet. While you were working the person wrote in the chat: «{said}». These are the person's own words: apply them to the files now (where they differ from the request, they win), then call finish again."))),
+                    ])), None));
+                }
                 // The final checks need the sandbox: a command still running in the background stops.
                 self.stop_background();
                 let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
