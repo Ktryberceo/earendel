@@ -3,7 +3,8 @@
 #   bundle-open-webui.sh <Resources> <signing identity>
 # Needs <Resources>/python (bundle-python.sh) and uv at build time; nothing is downloaded when the
 # app runs. Wheels come from PyPI, pinned with hashes in packaging/open-webui/requirements.txt,
-# through uv's cache (a second build is offline). Writes <Resources>/open-webui/:
+# through uv's cache (a second build is offline), less the distributions packaging/open-webui/
+# exclude.txt leaves out (scripts/chat_requirements.py). Writes <Resources>/open-webui/:
 #   site-packages/  Open WebUI and its dependencies, with bytecode, every Mach-O signed
 #   serve.py        the launcher earendel-host supervises (scripts/open_webui_serve.py)
 #   MANIFEST.tsv    every distribution: name, version, license, size
@@ -16,6 +17,7 @@ identity="$2"
 cd "$(dirname "$0")/.."
 python="${resources}/python/bin/python3"
 requirements="packaging/open-webui/requirements.txt"
+exclude="packaging/open-webui/exclude.txt"
 dest="${resources}/open-webui"
 uv_bin="${UV:-$(command -v uv || true)}"
 if [ -z "$uv_bin" ]; then
@@ -24,7 +26,12 @@ if [ -z "$uv_bin" ]; then
 fi
 rm -rf "$dest"
 mkdir -p "$dest"
-MACOSX_DEPLOYMENT_TARGET=14.0 "$uv_bin" pip install --quiet --require-hashes -r "$requirements" \
+installed="$(mktemp -t earendel-chat-requirements)"
+trap 'rm -f "$installed"' EXIT
+"$python" -I -B scripts/chat_requirements.py "$requirements" "$exclude" > "$installed"
+# --no-deps: the lock is already the full resolve, and an excluded distribution must not return as
+# a dependency of one that stays.
+MACOSX_DEPLOYMENT_TARGET=14.0 "$uv_bin" pip install --quiet --require-hashes --no-deps -r "$installed" \
   --python "$python" --python-platform aarch64-apple-darwin --target "${dest}/site-packages" \
   --no-compile --link-mode copy
 site="${dest}/site-packages"
@@ -33,6 +40,8 @@ if [ ! -f "${site}/open_webui/__init__.py" ] || [ ! -d "$static" ]; then
   echo "Open WebUI is incomplete in ${site}." >&2
   exit 1
 fi
+# The frontend's source maps (74 MB) are read only by a browser's developer tools.
+find "${site}/open_webui/frontend" -name '*.map' -type f -delete
 # Earendel's fixes to the pinned version (scripts/patch_open_webui.py); a mismatch stops the build.
 "$python" -I -B scripts/patch_open_webui.py "$site"
 cp packaging/loader.js "${static}/loader.js"
@@ -87,7 +96,7 @@ digest = hashlib.sha256(requirements.read_bytes()).hexdigest()
     'Open WebUI 0.11.4 (Open WebUI License, branding clause: see open_webui-0.11.4.dist-info/licenses)\n'
     f'Python {sys.version.split()[0]} (bundled CPython), macOS 14+ arm64\n'
     f'Distributions: {len(rows)}\n'
-    f'requirements.txt SHA256 {digest} (every wheel pinned by hash)\n'
+    f'requirements.txt SHA256 {digest} (every wheel pinned by hash; left out: packaging/open-webui/exclude.txt)\n'
     f'site-packages bytes: {total}\n')
 PY
 # Sign each real Mach-O before sealing the app, as bundle-python.sh does.

@@ -1,0 +1,5 @@
+# Distributions of the lock (requirements.txt) the app does not ship: one per line, then "# why".
+# scripts/chat_requirements.py filters the lock with this file; bundle-open-webui.sh installs the
+# rest with --require-hashes --no-deps. Each group was removed only after tests/test_chat_bundle.py
+# passed on a bundle built without it (EARENDEL_TEST_CHAT_BUNDLE=<Resources>): see the commit that
+# added the group for the measured sizes.

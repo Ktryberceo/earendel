@@ -39,7 +39,9 @@ class Pins(unittest.TestCase):
         version = re.search(r'open-webui/open-webui:v([\d.]+)@', compose).group(1)
         self.assertIn(f'\nopen-webui=={version} \\', '\n' + text)
         script = (ROOT / 'scripts' / 'bundle-open-webui.sh').read_text()
-        self.assertIn('--require-hashes -r "$requirements"', script)
+        # What is installed is the lock less packaging/open-webui/exclude.txt, still every wheel by hash.
+        self.assertIn('--require-hashes --no-deps -r "$installed"', script)
+        self.assertIn('scripts/chat_requirements.py "$requirements" "$exclude" > "$installed"', script)
         self.assertIn('requirements="packaging/open-webui/requirements.txt"', script)
 
 
