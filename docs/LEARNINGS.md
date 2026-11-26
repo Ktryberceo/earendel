@@ -3618,12 +3618,18 @@ evidence: `output/collaudo-finale/RISULTATI.md`.
 - **npm and cargo mirrors download at first start** (385 tarballs, 37 MB; 828 crates, 1.1 GB on disk): with
   Python, all three were ready five minutes after the first start, and live jobs used express + jest and clap from
   them. A job is told when an ecosystem is still downloading or missing.
-- **Measured on the last build, fresh install, Medium (Gemma 4 26B-A4B Q8)**: guestbook API with real jest 108 s,
-  pandas analysis 131 s, pomodoro page 247 s, Rust CLI with clap 103 s; Heavy (Qwen3.6 35B-A3B Q8) loads on the
+- **Measured on a fresh install, Medium (Gemma 4 26B-A4B Q8)**: on f4be57f1 pandas analysis 131 s, pomodoro page
+  247 s, Rust CLI with clap 103 s (unseen requests; the fourth failed on routing); on 6ff8eb92 the guestbook API
+  with real jest 108 s (a rerun after the rule changed); Heavy (Qwen3.6 35B-A3B Q8) loads on the
   64 GB Mac after a reboot but took 17 min for a small Rust tool (512 lines, 34 tokens/s).
 - **Still open, seen live**: quitting the app leaves `earendel-engine serve` alive; a new chat proposes «Arc
   Heavy» on a 64 GB Mac whose working level is Medium; the delivery lists compiler objects (`build/*.rcgu.o`),
   quotes the model's own shell comments among the facts, and sometimes names a command without its argument or
   with `--help`; the download error sentence is Italian in the English app; test folders the model makes stay
   in the project; the language switch from the Settings menu was not clicked today.
+- **A message sent while the finishing turn is generating was only named as «not applied».** A page is often
+  one turn: «Put the yearly overview first», sent at second 25 of 67, was lost. `finish` is now sent back with the
+  person's words (twice at most, while a turn is left); live on 363f683f the overview moved to the top.
+- **A wait loop that greps its own command line never ends**: `until ! pgrep -f "scripts/check.sh"` matches the
+  shell that runs it. Wait on a line in the output file instead.
 

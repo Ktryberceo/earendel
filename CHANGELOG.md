@@ -18,6 +18,7 @@
   libraries are missing right now and why.
 - The setup no longer takes Earendel's own chat for another program holding port 47322.
 - One missed edit is enough for the whole rewrite to be taken; the Node libraries have a name in the downloads.
+- A message the person sends while the finishing turn is generating is applied before the delivery.
 
 ### Live test of f72833bb in English (2026-11-26)
 - `check_web` says what each canvas draws, in words a text-only model can read: the share of one flat colour,

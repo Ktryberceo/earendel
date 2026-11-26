@@ -91,12 +91,17 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-**2026-11-26 20:30 (coordinator):** build `dist-finale-6ff8eb92` (main, notarized, on the SSD in
-`/Volumes/M2 990 PRO/Earendel-builds/`) was installed twice from wiped data and tried live in English and Italian
-on Medium (Gemma 4 26B-A4B Q8), with one job on Heavy (Qwen3.6 35B-A3B Q8). Rows, times and causes:
-`output/collaudo-finale/RISULTATI.md`; what was learned: `docs/LEARNINGS.md`, the two 2026-11-26 entries.
-On the last build the four unseen English requests were all delivered right (108-247 s). The founder copies the
-app and judges it.
+**2026-11-26 21:00 (coordinator):** build `dist-finale-363f683f` (branch `ai/fix-collaudo-f728` at 363f683f, on the
+SSD in `/Volumes/M2 990 PRO/Earendel-builds/`; main adds docs and one test to it) was started from wiped data with
+nothing else running: chat ready on Light in 2 min 13 s. The day's builds were installed three times from wiped
+data and tried live in English and Italian on Medium (Gemma 4 26B-A4B Q8), with one job on Heavy (Qwen3.6
+35B-A3B Q8). Rows, times and causes: `output/collaudo-finale/RISULTATI.md`; what was learned:
+`docs/LEARNINGS.md`, the two 2026-11-26 entries. Unseen English requests on Medium: on f4be57f1 three of four
+delivered right (103-247 s) and one failed in 9.7 s on routing; on 6ff8eb92, after the routing rule changed, that
+request was delivered right (a rerun) and four never-used messages were routed right; a correction sent in the
+first seconds of a one-turn job was lost there and is applied on 363f683f (a rerun). Not tried on any build:
+voice (dictation, reading aloud), the language menu in Settings, most Settings pages, a Mac without developer
+tools. The founder copies the app and judges it.
 
 Next, in this order:
 1. `todo` — Developer tools on a Mac that has none (Node, Rust, Apple command line tools): download on request,
