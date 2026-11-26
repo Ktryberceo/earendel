@@ -1311,10 +1311,13 @@ const QUESTION_PREPOSITIONS: [&str; 21] = ["in", "a", "ad", "da", "di", "per", "
 /// Words a follow-up question may start with before its question word ("e quale conviene?").
 const QUESTION_LEADS: [&str; 8] = ["e", "ma", "and", "but", "allora", "ok", "okay", "so"];
 /// Phrases that ask Arc to make or do something, also inside a question ("mi fai un'app?").
-const ASKS_FOR_WORK: [&str; 26] = [
+const ASKS_FOR_WORK: [&str; 37] = [
     "puoi", "potresti", "riesci", "riusciresti", "mi fai", "mi crei", "mi scrivi", "mi generi", "mi prepari", "mi esporti",
     "mi converti", "fammi", "creami", "scrivimi", "che ne dici di", "ti va di", "vuoi", "can you", "could you", "would you",
     "will you", "please", "per favore", "how about", "what about", "let s",
+    // A wish («I'd like a brick breaker…») may be for a thing to make: the classifier reads it.
+    "i d like", "i would like", "i want", "i need", "i d love", "vorrei", "voglio", "mi serve", "mi servirebbe", "mi piacerebbe",
+    "ho bisogno",
 ];
 /// Verbs of making or running that turn a lead-in ("Scrivi un programma: …") into a request.
 const WORK_VERBS: [&str; 24] = [
