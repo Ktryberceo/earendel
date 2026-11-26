@@ -966,8 +966,14 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         output = Some(pycompat::text::split_ws(&py::str_of(&printed)).join(" ").replace('`', "'"));
     } else if let Some(entry) = runtime.as_str().and_then(entry_command) {
         // Without a recorded run the person still gets the command the brief fixes (rc1 row 36:
-        // only `cd` was shown after a correction).
-        command = Some(entry.to_string());
+        // only `cd` was shown after a correction), but only when the project has that file
+        // (collaudo-f72833bb 2026-11-26: «python3 main.py» shown for a project made of
+        // data_generator.py and analyzer.py).
+        let file = entry.rsplit(' ').next().unwrap_or(entry).trim_start_matches("./");
+        let root = project_dir.filter(|d| !d.is_empty()).map(|d| local_dir(d, &std::env::var("HOME").unwrap_or_default())).filter(|r| r.is_dir());
+        if root.is_none_or(|r| r.join(file).exists()) {
+            command = Some(entry.to_string());
+        }
     }
     let Some(dir) = project_dir else {
         return Ok(trf!("{} Scarica il progetto con Scarica: il programma e i sorgenti sono nella cartella.", text));

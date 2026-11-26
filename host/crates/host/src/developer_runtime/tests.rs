@@ -1305,3 +1305,21 @@ fn test_the_shown_command_uses_the_project_venv_and_node_modules() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&bare);
 }
+
+/// collaudo-f72833bb, 2026-11-26: the delivery told the person to run «python3 main.py» in a
+/// project whose files were data_generator.py and analyzer.py. The brief's default command is shown
+/// only when the project has that file.
+#[test]
+fn the_default_command_is_shown_only_when_its_file_is_there() {
+    let dir = std::env::temp_dir().join(format!("earendel-entry-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("analyzer.py"), "print(1)\n").unwrap();
+    let shown = dir.to_string_lossy().to_string();
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &Value::Null, Some(&shown), &Value::Null).unwrap();
+    assert!(!text.contains("main.py"), "{text}");
+    assert!(text.contains(&format!("cd {shown}")), "{text}");
+    std::fs::write(dir.join("main.py"), "print(1)\n").unwrap();
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &Value::Null, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("python3 main.py"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
