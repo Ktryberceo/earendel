@@ -1981,3 +1981,15 @@ fn a_swift_helper_the_app_ships_is_used_without_swiftc() {
     std::fs::write(support.join("web_check.swift"), "print(\n").unwrap();
     assert_ne!(workspace.swift_tool("web_check", WorkspaceError::WebCheckUnavailable).ok(), Some(shipped));
 }
+
+/// First-install review, 2026-11-26: on a Mac without Node.js, install_package for npm answered
+/// «zsh: command not found: npm». It says what is missing and what the person can do.
+#[test]
+fn installing_an_npm_package_without_node_says_node_is_missing() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("senza-node"));
+    workspace.tools.node = None;
+    let answer = workspace.install_offline("express", "npm", None, 60.0).unwrap();
+    assert_eq!(answer["reason"], "missing_node", "{answer}");
+    assert!(answer["detail"].as_str().unwrap().contains("nodejs.org"), "{answer}");
+}
