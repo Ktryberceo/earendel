@@ -6,7 +6,7 @@
 //! rather than swapped); no code is taken from it.
 
 use earendel_i18n::trf;
-use crate::catalog::{entry_memory_gb, Entry, Role};
+use crate::catalog::{entry_memory_gb, Entry, Role, AVAILABLE_MARGIN_GB};
 
 /// The reserve is at least this many GB: the least macOS, Docker and the apps hold (this Mac idle,
 /// Docker on: 6.4-7.0 GB wired; output/classifica-modelli/RAPPORTO.md, «Regola della RAM»).
@@ -136,11 +136,13 @@ impl Plan {
     /// together, 2026-11-25).
     pub fn with_mode(budget_gb: f64, entries: &[Entry], one_model: bool) -> Plan {
         let mut plan = Plan { budget_gb, resident: Vec::new() };
-        // One model: the level that works is the largest that fits the budget alone (2026-11-26: on
-        // 32 or 48 GB Heavy never fits and nothing was planned), Light when no other does.
-        // Each with [`NEED_MARGIN_GB`], as [`MemoryMode::one_model`] measures them.
-        let level = |r: Role| entries.iter().find(|e| e.role == r && !e.embedding).is_some_and(|e| entry_memory_gb(e, 1) + NEED_MARGIN_GB <= budget_gb + 1e-9);
-        let working = [Role::Heavy, Role::Medium, Role::Light].into_iter().find(|r| level(*r)).unwrap_or(Role::Heavy);
+        // One model: the level that works is the largest whose cost and the margin every load needs
+        // beside the apps ([`AVAILABLE_MARGIN_GB`]) fit the budget, Light when none does (16 GB).
+        // Founder, 2026-11-26 15:40: no Q4; on 64 GB the app works on Medium (32.67 + 5 in 45.0), Heavy
+        // (42.11 + 5 = 47.1) is for Macs with more memory or the person's pick: a planned Heavy needed
+        // 45.2 GB free with ordinary apps open and macOS had 44.7, so it never loaded.
+        let level = |r: Role| entries.iter().find(|e| e.role == r && !e.embedding).is_some_and(|e| entry_memory_gb(e, 1) + AVAILABLE_MARGIN_GB <= budget_gb + 1e-9);
+        let working = [Role::Heavy, Role::Medium, Role::Light].into_iter().find(|r| level(*r)).unwrap_or(Role::Light);
         let one = [working, Role::Embedding];
         let roles: &[Role] = if one_model { &one } else { &[Role::Light, Role::Heavy, Role::Embedding, Role::Medium] };
         for &role in roles {

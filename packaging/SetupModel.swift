@@ -344,6 +344,15 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("Nessun livello di Arc entra adesso nella memoria libera del Mac: \($0[0]). Chiudi le app che usano più memoria e premi Riprova.") }),
     ("%@ non entra nella memoria di questo Mac e non lo scarico: rispondo con %@.",  // i18n: keep, matched, not shown
      { L("\($0[0]) non entra nella memoria di questo Mac e non lo scarico: rispondo con \($0[1]).") }),
+    // 2026-11-26 15:40: the level the engine keeps (Medium on 64 GB, Light on smaller Macs), named with its model.
+    ("Rispondo con %@, il livello che entra nella memoria di questo Mac. %@ è per i Mac con più memoria: lo uso quando lo scegli.",  // i18n: keep, matched, not shown
+     { L("Rispondo con \($0[0]), il livello che entra nella memoria di questo Mac. \($0[1]) è per i Mac con più memoria: lo uso quando lo scegli.") }),
+    ("Rispondo con %@, il livello che entra nella memoria di questo Mac.",  // i18n: keep, matched, not shown
+     { L("Rispondo con \($0[0]), il livello che entra nella memoria di questo Mac.") }),
+    ("%@ non è pronto in questo avvio: %@. Intanto rispondo con %@.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) non è pronto in questo avvio: \($0[1]). Intanto rispondo con \($0[2]).") }),
+    ("%@ si scarica in background: intanto rispondo con %@, poi %@ prende il suo posto da solo.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) si scarica in background: intanto rispondo con \($0[1]), poi \($0[2]) prende il suo posto da solo.") }),
     ("%@ pronto.", { L("\($0[0]) pronto.") }),  // i18n: keep, matched, not shown
 ]
 

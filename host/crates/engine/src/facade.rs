@@ -2940,7 +2940,10 @@ fn downloads_status(inner: &Inner) -> Response {
         models.push(row);
     }
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
-    Response::json(200, &json!({"downloads_on": on, "paused": inner.cfg.downloads.paused(), "updated_at": now, "active": inner.cfg.downloads.active(), "models": models}))
+    // The level the plan keeps for work (Heavy, or Medium on 64 GB, Light on smaller Macs): the
+    // setup warms that one.
+    let working = plan(inner).and_then(|p| p.working_level()).and_then(|r| catalog_now(inner).entries.iter().find(|e| e.role == r).map(|e| e.name.clone()));
+    Response::json(200, &json!({"working": working, "downloads_on": on, "paused": inner.cfg.downloads.paused(), "updated_at": now, "active": inner.cfg.downloads.active(), "models": models}))
 }
 
 /// What a level's card calls its model: the catalog name, or for a file chosen with «Usa per» the

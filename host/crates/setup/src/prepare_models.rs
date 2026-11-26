@@ -307,6 +307,17 @@ pub trait Prepare {
         std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
     }
 
+    /// The level the engine keeps for work (`working` in `GET /earendel/downloads`): Heavy where it
+    /// fits beside the apps, Medium on 64 GB, Light on smaller Macs (founder, 2026-11-26). Heavy from an
+    /// engine that does not say.
+    fn working(&self) -> &'static str {
+        let data = http::urlopen(&Request::get(format!("{}/earendel/downloads", self.config().ollama_url), 5.0))
+            .and_then(|mut r| r.read_all())
+            .and_then(|b| pyjson::loads_bytes(&b));
+        let named = data.ok().and_then(|d| d.get("working").cloned());
+        [LIGHT, MEDIUM, HEAVY].into_iter().find(|m| named.as_ref().is_some_and(|n| py_eq(n, &Val::Str((*m).into())))).unwrap_or(HEAVY)
+    }
+
     /// `model`'s row of the engine's `GET /earendel/downloads`, when it answers.
     fn download_row(&self, model: &str) -> Option<Val> {
         let data = http::urlopen(&Request::get(format!("{}/earendel/downloads", self.config().ollama_url), 5.0))
@@ -445,6 +456,10 @@ pub trait Prepare {
         if !present(LIGHT) {
             return Err(runtime("Arc Light non è disponibile dopo il download. Premi Riprova."));
         }
+        let working = self.working();
+        if working != HEAVY {
+            return self.prepare_level(working, &models);
+        }
         let order: Vec<&str> = [HEAVY, LIGHT].into_iter().filter(|m| present(m)).collect();
         let mut heavy_error: Option<String> = None;
         let mut light_error: Option<String> = None;
@@ -519,6 +534,70 @@ pub trait Prepare {
             };
             self.report("ready", "Arc Light pronto.", &detail, Val::int(100));
         }
+        Ok(())
+    }
+
+    /// [`Prepare::prepare_embedded`] when the engine keeps `working` (Medium on 64 GB, Light on smaller
+    /// Macs), not Heavy: that level and Light are warmed, never Heavy (the person's pick), and the window
+    /// names the level and its model.
+    fn prepare_level(&self, working: &'static str, models: &Models) -> PyResult<()> {
+        let present = |m: &str| current(m, models);
+        let named_of = |m: &'static str| named(label(m).unwrap_or(m), &self.title(m));
+        let short = |m: &'static str| label(m).unwrap_or(m);
+        let mut order: Vec<&'static str> = vec![working];
+        if working != LIGHT {
+            order.push(LIGHT);
+        }
+        order.retain(|m| present(m));
+        let mut level_error: Option<String> = None;
+        let mut light_error: Option<String> = None;
+        for model in &order {
+            self.report("loading", &format!("Carico {} in memoria…", short(model)), "Lo carico e controllo che risponda a una domanda breve.", Val::Null);
+            match self.warm(model).and_then(|()| self.touch(model).map(|_| ())) {
+                Ok(()) => {}
+                Err(error) if error.is("Exception") && *model != LIGHT => level_error = Some(ollama_reason(&error)),
+                Err(error) if error.is("Exception") => light_error = Some(ollama_reason(&error)),
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(reason) = &light_error {
+            let memory = ["memory", "memoria"].iter().any(|w| reason.contains(w));
+            if !memory || reason.trim_start().starts_with(short(LIGHT)) {
+                return Err(runtime(not_loaded(short(LIGHT), reason)));
+            }
+            let level = self.wait_for_level(level_error.as_deref().unwrap_or(reason))?;
+            if level != working {
+                let standing = named_of(level);
+                self.report(
+                    "ready",
+                    &format!("{standing} pronto."),
+                    &format!("{} non entra adesso nella memoria libera del Mac: rispondo con {standing}, il livello più grande che entra. {} prende il suo posto da solo appena c'è spazio.", named_of(working), short(working)),
+                    Val::int(100),
+                );
+                return Ok(());
+            }
+        }
+        let loaded = self.loaded_names()?;
+        let has = |m: &str| loaded.iter().any(|u| py_eq(u, &Val::Str(m.into())));
+        if has(working) {
+            let detail = if working == MEDIUM && !self.skipped(HEAVY) {
+                format!("Rispondo con {}, il livello che entra nella memoria di questo Mac. {} è per i Mac con più memoria: lo uso quando lo scegli.", named_of(working), named_of(HEAVY))
+            } else {
+                format!("Rispondo con {}, il livello che entra nella memoria di questo Mac.", named_of(working))
+            };
+            self.report("ready", &format!("{} pronto.", named_of(working)), &detail, Val::int(100));
+            return Ok(());
+        }
+        if !has(LIGHT) {
+            return Err(runtime("Arc Light si è caricato ma il motore non lo tiene in memoria. Premi Riprova."));
+        }
+        let light = named_of(LIGHT);
+        let detail = match (present(working), level_error.as_deref().map(str::trim).filter(|r| !r.is_empty())) {
+            (true, Some(reason)) => format!("{} non è pronto in questo avvio: {}. Intanto rispondo con {light}.", named_of(working), reason.trim_end_matches('.')),
+            (true, None) => format!("{} non entra adesso nella memoria libera del Mac: rispondo con {light}, il livello più grande che entra. {} prende il suo posto da solo appena c'è spazio.", named_of(working), short(working)),
+            (false, _) => format!("{} si scarica in background: intanto rispondo con {light}, poi {} prende il suo posto da solo.", named_of(working), short(working)),
+        };
+        self.report("ready", &format!("{light} pronto."), &detail, Val::int(100));
         Ok(())
     }
 
