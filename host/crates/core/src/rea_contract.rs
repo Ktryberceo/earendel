@@ -444,11 +444,6 @@ fn path(value: &Value) -> R<String> {
     Ok(v.to_string())
 }
 
-/// `_path(value)`.
-pub fn checked_path(value: &Value) -> R<String> {
-    path(value)
-}
-
 /// Validate the public Evidence envelope, preserving every original field.
 ///
 /// REA itself authenticates semantic IDs when re-importing Evidence. Here IDs
