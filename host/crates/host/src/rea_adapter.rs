@@ -11,7 +11,7 @@
 //! The Python adapter awaits on asyncio; here each call blocks its thread and polls the same
 //! conditions at the same intervals (20 ms run loop, 25 ms interrupt window, 100 ms per signal).
 
-use earendel_core::rea_contract::{self as contract, pyjson, pyv};
+use earendel_core::rea_contract::{pyjson, pyv};
 use earendel_job::rea_job::JobErr;
 use pycompat::json::Dumps;
 use pycompat::text;
@@ -1365,18 +1365,6 @@ fn collect_dirs(top: &Path, out: &mut Vec<PathBuf>) {
 #[allow(dead_code)]
 fn components_ok(p: &Path) -> bool {
     p.components().all(|c| matches!(c, Component::Normal(_)))
-}
-
-// ---- bridge ----------------------------------------------------------------------------------------
-
-pub mod py;
-
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    py::bridge(function, p, state)
-}
-
-pub fn register() {
-    py::register();
 }
 
 #[cfg(test)]
