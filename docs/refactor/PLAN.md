@@ -49,7 +49,7 @@ deletion with `cargo check --workspace --all-targets` green (BASELINE.md, «What
 baseline, and every test that disappears listed with what it tested; the six shipped binaries build; lines removed stated per commit. No living test deleted.
 
 Done on `claude/refactor-tappa-0-fece5d` on 2026-11-26, rebased onto `ai/fix-collaudo-f728` at
-`7d44c761`, in 63 commits, one module each. Lines 203,377 → 193,936 (git: 9,515 deleted, 31 added);
+`6a5fa7a0` (counted at `7d44c761`, one i18n commit earlier), in 63 commits, one module each. Lines 203,377 → 193,936 (git: 9,515 deleted, 31 added);
 `Value` 9,758 → 8,435; pycompat calls 3,442 → 3,227. The numbers are in BASELINE.md, «After R0».
 
 (c) Risk: a Python script under `tests/rust_port/` or `bench/` stops working. Contained: none is

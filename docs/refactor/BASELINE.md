@@ -2,8 +2,8 @@
 
 Measured on `ai/fix-collaudo-f728` at `8f48d06b` (the night's base for the build that goes to users on
 2026-11-27), before any refactoring. The plan that follows from it is [PLAN.md](PLAN.md). R0 was then
-rebased onto that branch's `7d44c761`, which merged the night's fixes. The counts at the end of this
-file compare `7d44c761` with the rebased R0 tip.
+rebased onto that branch's `6a5fa7a0`, which holds the night's fixes. The counts at the end of this
+file compare `7d44c761` with the R0 tip rebased onto it; `6a5fa7a0` only adds one i18n commit on top.
 
 ## How it was counted
 
