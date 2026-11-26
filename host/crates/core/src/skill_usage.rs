@@ -840,10 +840,6 @@ pub fn report(path: &Path, skills: &Value) -> PyResult<Vec<(Py, Row)>> {
     Ok(table)
 }
 
-fn report_py(table: &[(Py, Row)]) -> Py {
-    Py::Dict(table.iter().map(|(k, row)| (k.clone(), row.to_py())).collect())
-}
-
 fn binary_error(op: &str, a: &Py, b: &Py) -> PyErr {
     PyErr::type_error(format!("unsupported operand type(s) for {op}: '{}' and '{}'", a.type_name(), b.type_name()))
 }
@@ -920,43 +916,6 @@ pub fn archive_suggestions(
         }
     }
     Ok(suggestions)
-}
-
-fn path_arg(p: &Value) -> Result<PathBuf, PyErr> {
-    match &p["path"] {
-        Value::String(s) => Ok(PathBuf::from(s)),
-        _ => Err(PyErr::unsupported("path must be a str or os.PathLike without lone surrogates")),
-    }
-}
-
-fn max_jobs(state: &Value) -> usize {
-    state["MAX_JOBS"].as_u64().map(|n| n as usize).unwrap_or(MAX_JOBS)
-}
-
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    pycompat::isolation::set_bridge_mode();
-    pyobj::with_big_stack(|| {
-        let result: PyResult<Value> = (|| match function {
-            "_load" => Ok(load(&path_arg(p)?)?.to_value()),
-            "_save" => {
-                let data = Py::from_value(&p["data"])?;
-                save(&path_arg(p)?, &data, max_jobs(state)).map(|_| Value::Null)
-            }
-            "record_read" => {
-                record_read(&p["job_id"], &p["skill"], &path_arg(p)?, &p["now"], max_jobs(state)).map(|_| Value::Null)
-            }
-            "record_outcome" => {
-                record_outcome(&p["job_id"], &p["ok"], &path_arg(p)?, &p["now"], max_jobs(state)).map(|_| Value::Null)
-            }
-            "report" => Ok(report_py(&report(&path_arg(p)?, &p["skills"])?).to_value()),
-            "archive_suggestions" => {
-                let rows = archive_suggestions(&path_arg(p)?, &p["skills"], &p["min_reads"], &p["now"], &p["idle_days"])?;
-                Ok(Py::List(rows.into_iter().map(|(name, why)| Py::Tuple(vec![name, Py::Str(why)])).collect()).to_value())
-            }
-            _ => Err(PyErr::unsupported(format!("skill_usage.{function} is not ported"))),
-        })();
-        pyobj::reply(result)
-    })
 }
 
 #[cfg(test)]
