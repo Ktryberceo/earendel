@@ -20,7 +20,7 @@ pymysql  # MySQL by DATABASE_URL only
 # TTS): Earendel embeds with the engine's qwen3-embedding (RAG_EMBEDDING_ENGINE=ollama since 0.1.0)
 # and speaks through the engine's voice. In the shipped bundle these options already failed: the
 # host sets OFFLINE_MODE and no weights ship, so choosing them in Admin answered "cannot find a
-# cached snapshot" (probe 2026-11-26, output/snellimento-chat/probe-admin-offline.txt).
+# cached snapshot" (probe: docs/measurements/2026-11-26-lean-chat-bundle.md).
 torch  # sentence-transformers, accelerate; Open WebUI's CUDA/MPS probe is in a try
 sympy  # torch only
 mpmath  # sympy only
