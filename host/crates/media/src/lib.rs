@@ -38,9 +38,9 @@ pub const MAX_FRAMES: usize = 8;
 pub const MAX_OCR_PAGES: usize = 200;
 /// What an OCR call may take before its first page: Vision's text model compiled for the Neural
 /// Engine when macOS has dropped the compiled copy from ~/Library/Caches/<helper's name>/. Measured
-/// on the M2 Max while a model job ran (2026-11-26): 50, 52, 58, 69 and 72 s at load 8-16, more
-/// than 62 s at load 263; 0.5 s once compiled. A helper killed while compiling caches nothing, so a
-/// limit under the compile fails every retry: the limit is four times the slowest measured.
+/// on the M2 Max while a model job ran (2026-11-26): 50 to 90 s at load 8-100, more than 62 s at
+/// load 263; 0.5 s once compiled. A helper killed while compiling caches nothing, so a limit under
+/// the compile fails every retry: the limit is about three times the slowest measured.
 pub const OCR_COLD_SECONDS: u64 = 300;
 pub const RATE: usize = 16_000;
 /// The engine (Ollama's API and the speech routes), as the job and the chat's filters call it.

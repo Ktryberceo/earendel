@@ -1,5 +1,5 @@
 //! An OCR call that must first compile Vision's text model (macOS dropped the compiled copy) takes
-//! about a minute on a busy Mac: 72 s was the slowest measured (2026-11-26). The host waits for it
+//! about a minute on a busy Mac: 50 to 90 s measured (2026-11-26). The host waits for it
 //! instead of killing it, which would cache nothing and fail every retry the same way. Its own
 //! test binary: it sets EARENDEL_MEDIA_BIN for the whole process.
 
@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 #[test]
-fn an_ocr_as_slow_as_the_slowest_cold_compile_still_answers() {
+fn an_ocr_slower_than_the_old_limit_still_answers() {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("media-ocr-cold-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let fake = dir.join("earendel-media");
