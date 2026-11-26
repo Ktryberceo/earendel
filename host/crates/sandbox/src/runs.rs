@@ -1015,6 +1015,7 @@ except (SyntaxError, ValueError) as e:
             request.cancel = self.stop_events(cancel);
             request.sweep = if children { Sweep::Homes } else { Sweep::No };
             request.test_ports = ports.as_mut();
+            request.leased_listen = true;
             request.cwd = working.clone();
             let outcome = self.execute(request)?;
             result = Report {
@@ -1423,6 +1424,7 @@ except (SyntaxError, ValueError) as e:
         request.file_limit = file_limit;
         request.stdin = stdin;
         request.test_ports = ports.as_mut();
+        request.leased_listen = true;
         request.path = shell_bin.map(|p| p.to_string_lossy().into_owned());
         request.live = self.live.clone();
         let outcome = self.execute(request)?;

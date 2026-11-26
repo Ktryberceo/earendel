@@ -1890,3 +1890,26 @@ fn a_command_makes_folders_and_marks_scripts_executable_in_the_project() {
     assert_eq!(workspace.read_file("backup.sh").unwrap(), "#!/bin/bash\necho fatto\n");
 }
 
+/// collaudo 2026-11-26: a server may listen only on the run's leased ports, so `app.listen(0)` (what
+/// supertest does for every request) got EPERM, and `app.listen(port)` on a leased port with no host
+/// got EADDRINUSE. A node server that asks for any free port gets one of the leased ports, and one
+/// with no host listens on loopback, in a test check and in a command.
+#[test]
+fn a_node_server_asking_for_any_port_gets_a_leased_one() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("porta"));
+    let test = "const test = require('node:test');\nconst assert = require('node:assert');\nconst http = require('node:http');\nconst { once } = require('node:events');\n\
+test('three servers on any port', async () => {\n  const servers = [];\n  for (let i = 0; i < 3; i++) {\n    const s = http.createServer((q, r) => r.end('ok' + i));\n    s.listen(0, '127.0.0.1'); await once(s, 'listening'); servers.push(s);\n  }\n\
+  const ports = servers.map(s => s.address().port);\n  assert.deepEqual([...new Set(ports)].length, 3);\n  for (const [i, p] of ports.entries()) assert.equal(await (await fetch('http://127.0.0.1:' + p)).text(), 'ok' + i);\n  for (const s of servers) s.close();\n});\n\
+test('a server per test, one after the other', async () => {\n  for (let i = 0; i < 6; i++) {\n    const s = http.createServer((q, r) => r.end('again' + i)).listen();\n    await once(s, 'listening');\n    assert.equal(await (await fetch('http://127.0.0.1:' + s.address().port)).text(), 'again' + i);\n    s.close();\n  }\n});\n";
+    workspace.write_file("server.test.js", test).unwrap();
+    let tested = workspace.run("node_test", "", None, 60.0).unwrap();
+    assert!(tested.ok && tested.stdout.contains("ℹ pass 2"), "{tested:?}");
+    let script = "const s=require('net').createServer(c=>c.end('hi')).listen({port:0},async()=>{const p=s.address().port;const ok=(process.env.EARENDEL_TEST_PORTS||'').split(',').includes(String(p));console.log(ok?'leased':'other');s.close();});";
+    workspace.write_file("any.js", script).unwrap();
+    workspace.write_file("fixed.js", "const p=Number(process.env.EARENDEL_TEST_PORTS.split(',')[0]);const s=require('net').createServer().listen(p,()=>{console.log('fixed ok',JSON.stringify(s.address()));s.close();}).on('error',e=>console.log('fixed',e.code));").unwrap();
+    let fixed = workspace.run_shell(Some("node fixed.js"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(fixed.ok && fixed.stdout.starts_with("fixed ok"), "a leased port with no host listens on loopback: {fixed:?}");
+    let ran = workspace.run_shell(Some("node any.js"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim() == "leased", "{ran:?}");
+}

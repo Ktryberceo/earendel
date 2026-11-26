@@ -32,6 +32,65 @@ use crate::policy::{self, Host, Options, PyPath};
 use crate::ports::TestPorts;
 use crate::{ffi, sweep, WorkspaceError, MAX_ARCHIVE_BYTES, TEST_PORTS_ENV};
 
+/// Node preload for runs with leased ports (collaudo 2026-11-26). The sandbox lets a server listen
+/// only on the leased ports of 127.0.0.1 and [::1]: `listen(0)` (supertest) got EPERM, and a leased
+/// port with no host (Express's `app.listen(port)`) got EADDRINUSE on the wildcard address, which
+/// the host's guard sockets hold so nothing reaches the LAN. So `listen()`, `listen(0)` and
+/// `listen({port: 0})` take a leased port no open server of this process holds, the least recently
+/// taken one, and a listen on a leased port with no host binds 127.0.0.1. A port comes back once
+/// its server has closed and the loop has read the closed connections (a client's kept-alive
+/// connection must not meet the next server there); a listen that finds every port held waits for
+/// one, up to five seconds, then goes through unchanged. A path, a handle or another port is left
+/// alone. No error listener is added: a failed listen throws as before.
+const LEASED_PORTS_PRELOAD: &str = "'use strict';\n\
+const net = require('net');\n\
+const leased = (process.env.EARENDEL_TEST_PORTS || '').split(',').map(Number).filter((p) => p > 0).reverse();\n\
+if (leased.length && !net.Server.prototype.__earendelLeased) {\n\
+  const original = net.Server.prototype.listen;\n\
+  const held = new Set();\n\
+  const used = new Map();\n\
+  const waiting = [];\n\
+  let tick = 0;\n\
+  const loopback = '127.0.0.1';\n\
+  const any = (v) => v === undefined || v === null || v === 0 || v === '0';\n\
+  const free = () => leased.filter((p) => !held.has(p)).sort((a, b) => (used.get(a) || 0) - (used.get(b) || 0))[0];\n\
+  const bind = (server, form, first, args, port) => {\n\
+    if (form === 'none') args.unshift(port, loopback);\n\
+    else if (form === 'positional') { args[0] = port; if (typeof args[1] !== 'string') args.splice(1, 0, loopback); }\n\
+    else args[0] = { ...first, port, host: first.host || loopback };\n\
+    return original.apply(server, args);\n\
+  };\n\
+  const take = (server, form, first, args) => {\n\
+    const port = free();\n\
+    if (!port) return false;\n\
+    held.add(port);\n\
+    used.set(port, ++tick);\n\
+    server.once('close', () => setImmediate(() => setImmediate(() => {\n\
+      held.delete(port);\n\
+      const next = waiting.shift();\n\
+      if (next) { clearTimeout(next.timer); if (!take(...next.call)) original.apply(next.call[0], next.call[3]); }\n\
+    })));\n\
+    bind(server, form, first, args, port);\n\
+    return true;\n\
+  };\n\
+  net.Server.prototype.__earendelLeased = true;\n\
+  net.Server.prototype.listen = function (...args) {\n\
+    const first = args[0];\n\
+    let form = null;\n\
+    if (args.length === 0 || typeof first === 'function') form = 'none';\n\
+    else if (typeof first === 'number' || typeof first === 'string' && /^\\d+$/.test(first)) form = 'positional';\n\
+    else if (first && typeof first === 'object' && !(first instanceof net.Server) && !first._handle && first.fd === undefined && first.path === undefined) form = 'options';\n\
+    if (!form) return original.apply(this, args);\n\
+    const port = form === 'none' ? 0 : form === 'positional' ? Number(first) : first.port;\n\
+    if (!any(port)) return leased.includes(Number(port)) ? bind(this, form, first, args, Number(port)) : original.apply(this, args);\n\
+    if (take(this, form, first, args)) return this;\n\
+    const call = [this, form, first, args];\n\
+    const entry = { call, timer: setTimeout(() => { waiting.splice(waiting.indexOf(entry), 1); original.apply(this, args); }, 5000) };\n\
+    waiting.push(entry);\n\
+    return this;\n\
+  };\n\
+}\n";
+
 /// `MAX_OUTPUT_BYTES = 32768`: the most a run's stdout (and, separately, stderr) keeps.
 pub const MAX_OUTPUT_BYTES: usize = 32768;
 /// How long the output may still be read after the program ended (`asyncio.wait(drains, timeout=10)`).
@@ -234,6 +293,9 @@ pub struct Request<'a> {
     pub file_limit: u64,
     pub stdin: Option<Vec<u8>>,
     pub probe_env: Vec<(String, String)>,
+    /// The Workspace's runs (checks, commands): node servers that ask for any port get a leased one
+    /// ([`LEASED_PORTS_PRELOAD`]). Off for the bare sandbox, whose own rules stay what they are.
+    pub leased_listen: bool,
     pub test_ports: Option<&'a mut TestPorts>,
     pub path: Option<String>,
     /// Where the output also goes while the run lasts (a background command), besides the capture.
@@ -264,6 +326,7 @@ impl<'a> Request<'a> {
             file_limit: MAX_ARCHIVE_BYTES as u64,
             stdin: None,
             probe_env: Vec::new(),
+            leased_listen: false,
             test_ports: None,
             path: None,
             live: None,
@@ -350,6 +413,7 @@ impl Sandbox {
         private: &Path,
         test_ports: &[u16],
         path: Option<&str>,
+        leased_listen: bool,
     ) -> io::Result<Vec<(String, String)>> {
         let private = PyPath::new(&private.to_string_lossy());
         let home = private.join("home");
@@ -408,6 +472,15 @@ impl Sandbox {
                     .join(","),
             );
         }
+        if !test_ports.is_empty() && leased_listen {
+            // A node server that asks for any free port (`listen(0)`, supertest) gets a leased one:
+            // the sandbox lets it listen only there (collaudo 2026-11-26: EPERM). The preload lives
+            // in the run's private folder and is read by every node the run starts.
+            let preload = private.join("earendel-leased-ports.cjs").as_string();
+            std::fs::write(&preload, LEASED_PORTS_PRELOAD)?;
+            let quoted = preload.replace('\\', "\\\\").replace('"', "\\\"");
+            set(&mut environment, "NODE_OPTIONS", format!("--require \"{quoted}\""));
+        }
         if let Some(clang) = self.host.tools.clang.as_deref().filter(|c| !c.is_empty()) {
             let architecture = if self.arm64 { "AARCH64" } else { "X86_64" };
             set(
@@ -464,7 +537,7 @@ impl Sandbox {
             .map(|p| p.ports.clone())
             .unwrap_or_default();
         let mut environment =
-            match self.environment(&request.private, &ports, request.path.as_deref()) {
+            match self.environment(&request.private, &ports, request.path.as_deref(), request.leased_listen) {
                 Ok(environment) => environment,
                 Err(error) => return Ok(unavailable(result, format!("environment: {error}"))),
             };
