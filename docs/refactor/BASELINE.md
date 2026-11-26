@@ -180,3 +180,20 @@ app, but the compiler cannot prove that, so they belong to R5, not R0:
 The deltas: **−9,039 lines** (git: 9,112 deleted, 30 added; the difference is the line counting),
 −707 functions, −1,319 `Value` uses and −213 pycompat calls. Test lines went down by 470: the tests of
 removed modules, and two bridge-only assertions.
+
+Tests after R0, the same isolated `cargo test --release --workspace` as the baseline: **1,848 passed,
+0 failed, none retried** (490 s at load 24, the build already warm). The six shipped binaries build.
+The 14 tests that went are below. Thirteen tested only removed code. One was a mistake: it tested
+code that stays, and was restored in `f53a24f3`, which makes 1,849.
+
+| test | what it tested |
+|---|---|
+| `check_digits::tests::*` (3) | the removed `check_digits` |
+| `delivery::tests::normalization` | the removed `verify::delivery` |
+| `objects::tests::dropping_an_object_that_drops_another_does_not_deadlock` | the removed `core::objects` |
+| `skill_candidates::tests::folded_description_is_one_line` | `parse_skill`, reachable only from the removed `import_skill` |
+| `isolation_guards::developer_projects_import_destination` | a path guard that ran only inside the bridge |
+| `copied_data_calls_refuse_busy_while_a_stage_holds_the_workspace` (3 copies: sandbox, workspace and data helpers) | the helper binary's own locking around a workspace |
+| `jobs_bridge::attribute_tests::{review_attempt_set_from_python…, string_sets_arrive…, test_review_model_and_thinking…}` | the bridge's decoding of Python arguments |
+| `jobs_bridge::attribute_tests::test_a_link_or_a_damaged_file_is_never_used` | **living** `read_preferences`/`write_preferences`: removed by mistake, restored in `f53a24f3` |
+

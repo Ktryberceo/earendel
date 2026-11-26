@@ -71,6 +71,11 @@ finish), one family per commit.
 the table with its bound, and a test per row that the repetition ends; golden test of the bytes of
 every refusal unchanged; job crate tests green; live series not worse.
 
+Started 2026-11-26: `job/src/refusals.rs` holds 27 reasons (the file tools and the run tools), with
+41 sites converted. `("reason", s(` in `tool_loop.rs` went from 61 to 17. Left: finish, plan, delegate,
+web, connector, skills and variants, plus the `refuse(...)` helper sites. The bound tests per row
+are still to write.
+
 (c) Risk: a refusal's text or key order changes and the model reads something new. Contained: the
 golden test is written first, against today's code; families convert one at a time; five sessions
 edit `tool_loop.rs` tonight, so R1 lands only after tomorrow's build is cut and is rebased per family.
