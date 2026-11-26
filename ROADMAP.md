@@ -114,7 +114,16 @@ Next, in this order:
 6. `paused` — Slim chat (2,325 → 917 MB, branch `ai/snellimento-chat`): live checks, then merge.
 7. `paused` — Refactoring R0 (−9,441 lines, branch `claude/refactor-tappa-0-fece5d`): merge after the release cut.
 8. `todo` — The language switch from Settings › General › Language clicked live (set through the preference today).
-9. `todo` — Shell work first (founder, 2026-11-26): a job should chain commands the way a terminal agent does
+9. `todo` — **The person chooses how open the job's terminal is** (founder decision, 2026-11-26). Three levels in
+   Settings › Security, the first is the default: *Protected* (a normal terminal inside the project folder: every
+   usual command, `cargo`, `pytest`, `jest`, one Python, writes anywhere in the project; closed outside: no
+   network, nothing read or written outside the project); *Ask* (the same, and what goes outside is asked in the
+   chat, one command at a time); *Open* (the Mac's own terminal, no restriction, chosen knowingly by the person,
+   at their own risk, with one plain warning). The aim is that commands stop failing on our own restrictions:
+   on 2026-11-26, 66 of 103 failed commands in 37 saved jobs were ours (32 command not found, 21 writes refused
+   in the project, 13 the wrong Python). «Review or undo» keeps working by comparing the project before and
+   after each command; in *Open* it covers the project only, and says so.
+9b. `todo` — Shell work (founder, 2026-11-26): a job should chain commands the way a terminal agent does
    (`sed -n`, `rg`, `cat`, pipes, several reads in one turn). Measure it on the saved journals (i1: 41 commands, 19
    failed) and remove what makes them fail: tools missing from the sandbox PATH, writes outside `build/`, one
    command per turn.
