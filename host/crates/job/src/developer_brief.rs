@@ -823,16 +823,16 @@ pub fn planned_programs(brief: &Value) -> Vec<String> {
 pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
     let mut lines;
     if truthy(pyv::get_or_null(brief, "summary")?) {
-        lines = vec![concat("Ecco cosa preparo: ", pyv::idx(brief, "summary")?)?];
+        lines = vec![concat(earendel_i18n::tr("Ecco cosa preparo: "), pyv::idx(brief, "summary")?)?];
     } else {
-        lines = vec![concat("Ecco cosa preparo: ", pyv::idx(brief, "goal")?)?];
+        lines = vec![concat(earendel_i18n::tr("Ecco cosa preparo: "), pyv::idx(brief, "goal")?)?];
         let requirements = pyv::idx(brief, "requirements")?;
         for (i, item) in pyv::head_items(requirements, limit)?.iter().enumerate() {
             lines.push(format!("{}. {}", i + 1, pyv::fstr(item)));
         }
         let total = pyv::len(requirements)? as i128;
         if total > limit {
-            lines.push(format!("… e altri {} requisiti.", total - limit));
+            lines.push(earendel_i18n::trf!("… e altri {} requisiti.", total - limit));
         }
     }
     lines.extend(target_notes(brief));
@@ -852,23 +852,23 @@ pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
                     .to_string(),
             );
         }
-        lines.push(format!("Dove non l’hai detto, scelgo: {}.", defaults.join("; ")));
+        lines.push(earendel_i18n::trf!("Dove non l’hai detto, scelgo: {}.", defaults.join("; ")));
     }
     Ok(lines.join("\n"))
 }
 
 pub fn questions_text(brief: &Value) -> Result<String, PyFail> {
     let asked = blocking_questions(brief)?;
-    let mut lines = vec![understood(brief, 10)?, String::new(), "Prima di scrivere il codice mi serve sapere:".to_string()];
+    let mut lines = vec![understood(brief, 10)?, String::new(), earendel_i18n::tr("Prima di scrivere il codice mi serve sapere:").to_string()];
     for (i, q) in asked.iter().enumerate() {
         let mut line = format!("{}. {}", i + 1, pyv::fstr(pyv::idx(q, "question")?));
         let default = pyv::get_or_null(q, "default")?;
         if truthy(default) {
-            line += &format!(" (altrimenti: {})", pyv::fstr(pyv::idx(q, "default")?));
+            line += &earendel_i18n::trf!(" (altrimenti: {})", pyv::fstr(pyv::idx(q, "default")?));
         }
         lines.push(line);
     }
-    lines.push("Rispondi qui e riprendo da questa richiesta.".to_string());
+    lines.push(earendel_i18n::tr("Rispondi qui e riprendo da questa richiesta.").to_string());
     Ok(lines.join("\n"))
 }
 
@@ -1095,6 +1095,21 @@ mod tests {
     /// collaudo-f72833bb, 2026-11-26: «Build an Express API … Add vitest tests» became a brief for
     /// «an Express-like API built using only Node.js built-in modules», because this text still
     /// said «no express or other npm packages», written before the offline npm mirror existed.
+    /// collaudo-f72833bb, 2026-11-26: in the English app the questions before a job came in Italian
+    /// («Ecco cosa preparo… Prima di scrivere il codice mi serve sapere… altrimenti… Rispondi qui»).
+    #[test]
+    fn the_questions_before_a_job_follow_the_apps_language() {
+        let brief = json!({"goal": "A football game.", "requirements": ["a", "b"], "interfaces": [], "constraints": [], "acceptance": [], "targets": [],
+            "open_questions": [{"question": "How many players?", "default": "One against one.", "changes_result": true}]});
+        let english = earendel_i18n::in_english(|| questions_text(&brief).unwrap());
+        assert!(english.starts_with("Here is what I will make: A football game."), "{english}");
+        assert!(english.contains("Before I write the code I need to know:") && english.contains("(otherwise: One against one.)") && english.ends_with("Answer here and I carry on from this request."), "{english}");
+        for italian in ["Ecco", "Prima di", "altrimenti", "Rispondi"] {
+            assert!(!english.contains(italian), "{italian}: {english}");
+        }
+        assert!(questions_text(&brief).unwrap().starts_with("Ecco cosa preparo: A football game."));
+    }
+
     #[test]
     fn the_node_environment_offers_the_offline_packages() {
         let node = ENVIRONMENT.iter().find(|(k, _)| *k == "node").map(|(_, v)| *v).unwrap();
