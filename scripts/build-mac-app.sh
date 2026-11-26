@@ -49,8 +49,12 @@ for helper in web_check screen_pattern; do
   swiftc -O -target arm64-apple-macosx14.0 -o "$out" "$src"
   codesign --force --timestamp --options runtime --sign "$IDENTITY" "$out"
 done
-# The offline package mirror, verified against its pins (fails the build when missing or different).
-bash scripts/offline-packages-bundle.sh "${APP}/Contents/Resources/offline-packages"
+# The offline package mirror inside the app only when asked (EARENDEL_BUNDLE_MIRROR=1): Apple's
+# notary refuses it (2026-11-26, submission 499f0589: 374 unsigned Mach-O files inside twelve
+# wheels, 12 native binaries inside npm's content-addressed cache). The mirror is fetched at first start.
+if [ "${EARENDEL_BUNDLE_MIRROR:-0}" = "1" ]; then
+  bash scripts/offline-packages-bundle.sh "${APP}/Contents/Resources/offline-packages"
+fi
 cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
 cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
 cp scripts/backup.sh "${APP}/Contents/Resources/backup.sh"
