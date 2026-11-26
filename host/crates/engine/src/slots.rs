@@ -34,7 +34,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 /// The start every turn of a chat repeats: the tools, the system message and the first user
@@ -368,6 +368,10 @@ struct State {
     /// Whether each model's template renders its variables before the messages
     /// ([`variables_change_start`]), probed once per load.
     early_variables: HashMap<String, bool>,
+    /// Requests waiting for a slot of each model ([`SlotCache::acquire_request_waiting`]), by
+    /// ticket, first come first.
+    queue: HashMap<String, std::collections::VecDeque<u64>>,
+    next_ticket: u64,
 }
 
 /// A chat's file is written again only with at least this many new tokens, or a tenth more: fewer
@@ -402,12 +406,14 @@ pub struct SlotCache {
     /// A chat idle this long is saved (so a restart finds it).
     idle: Duration,
     state: Mutex<State>,
+    /// Signalled whenever a slot becomes free, for the requests waiting for one.
+    freed: Condvar,
 }
 
 impl SlotCache {
     pub fn new(dir: PathBuf, max_bytes: u64, min_tokens: i64) -> SlotCache {
         let _ = std::fs::create_dir_all(&dir);
-        let cache = SlotCache { dir, max_bytes, min_tokens, idle: Duration::from_secs(600), state: Mutex::new(State::default()) };
+        let cache = SlotCache { dir, max_bytes, min_tokens, idle: Duration::from_secs(600), state: Mutex::new(State::default()), freed: Condvar::new() };
         // A folder left over the budget (a smaller budget, files of an older engine) is pruned now.
         cache.prune();
         cache
@@ -540,10 +546,35 @@ impl SlotCache {
         Some(self.take(router_port, router_id, &key, Shape::of_with(router_id, request, variables)))
     }
 
-    fn take(&self, router_port: u16, router_id: &str, key: &str, shape: Shape) -> Lease {
-        let started = std::time::Instant::now();
-        let chosen = {
-            let mut st = self.state();
+    /// [`acquire_request`](Self::acquire_request) that waits, while `keep_waiting` holds and for at
+    /// most `cap`, when every slot is busy, instead of going with no slot. Collaudo 2026-11-25: a
+    /// question from another chat went to llama-server with no slot during a job's 199 s turn, waited
+    /// in its queue, then replaced the job's prompt unseen (nothing saved), and the job's next turn
+    /// read 17,656 tokens again. Waiting here, the chat the slot holds is saved before the question
+    /// takes it. Waiting requests take a slot in the order they came: the job's next turn, a few
+    /// milliseconds after its answer, does not pass a question that waited the whole turn. A lease
+    /// with no slot when the wait ends (the caller left, the cap) goes as before.
+    pub fn acquire_request_waiting(&self, router_port: u16, router_id: &str, request: &Value, keep_waiting: &dyn Fn() -> bool, cap: Duration) -> Option<Lease> {
+        request["messages"].as_array()?.iter().find(|m| m["role"] == "user")?;
+        let variables = self.variables_in_start(router_port, router_id, request);
+        let key = prefix_key_with(router_id, request, variables)?;
+        Some(self.take_with(router_port, router_id, &key, Shape::of_with(router_id, request, variables), Some((keep_waiting, cap))))
+    }
+
+    /// Requests of `router_id` waiting for a free slot now.
+    pub fn queued(&self, router_id: &str) -> usize {
+        self.state().queue.get(router_id).map_or(0, |q| q.len())
+    }
+
+    /// Requests of every model waiting for a free slot now (`/earendel/reading`'s `queued`).
+    pub fn queued_all(&self) -> usize {
+        self.state().queue.values().map(|q| q.len()).sum()
+    }
+
+    /// A free slot for `key`, marked busy; with `wait`, the request queues for one (see
+    /// [`acquire_request_waiting`](Self::acquire_request_waiting)).
+    fn choose(&self, router_id: &str, key: &str, wait: Option<(&dyn Fn() -> bool, Duration)>) -> Option<Pick> {
+        let free = |st: &mut State| {
             let n = st.slots.get(router_id).copied().unwrap_or(1);
             let holds = st.holds.get(router_id).cloned().unwrap_or_default();
             let busy = st.busy.get(router_id).cloned().unwrap_or_default();
@@ -553,6 +584,44 @@ impl SlotCache {
             }
             chosen
         };
+        let mut st = self.state();
+        let Some((keep_waiting, cap)) = wait else { return free(&mut st) };
+        if st.queue.get(router_id).is_none_or(|q| q.is_empty()) {
+            if let Some(p) = free(&mut st) {
+                return Some(p);
+            }
+        }
+        let ticket = st.next_ticket;
+        st.next_ticket += 1;
+        st.queue.entry(router_id.into()).or_default().push_back(ticket);
+        let since = std::time::Instant::now();
+        loop {
+            if st.queue.get(router_id).and_then(|q| q.front()) == Some(&ticket) {
+                if let Some(p) = free(&mut st) {
+                    st.queue.get_mut(router_id).map(|q| q.pop_front());
+                    // The next in line may find another free slot.
+                    self.freed.notify_all();
+                    return Some(p);
+                }
+            }
+            if since.elapsed() >= cap || !keep_waiting() {
+                if let Some(q) = st.queue.get_mut(router_id) {
+                    q.retain(|t| *t != ticket);
+                }
+                self.freed.notify_all();
+                return None;
+            }
+            st = self.freed.wait_timeout(st, Duration::from_millis(250)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
+        }
+    }
+
+    fn take(&self, router_port: u16, router_id: &str, key: &str, shape: Shape) -> Lease {
+        self.take_with(router_port, router_id, key, shape, None)
+    }
+
+    fn take_with(&self, router_port: u16, router_id: &str, key: &str, shape: Shape, wait: Option<(&dyn Fn() -> bool, Duration)>) -> Lease {
+        let started = std::time::Instant::now();
+        let chosen = self.choose(router_id, key, wait);
         let Some(chosen) = chosen else { return Lease { slot: None, key: key.into(), note: None, shape, held: None, started, warm: false } };
         let mut note = None;
         // The slot still holds this chat when it is the one not saved since its last answer, though a
@@ -650,7 +719,10 @@ impl SlotCache {
     /// [`release`](Self::release) with llama-server's counts; the miss line, if the answer read
     /// again more of its prompt than the slot's content explains ([`miss_line`]).
     pub fn release_with(&self, _router_port: u16, router_id: &str, lease: &Lease, usage: Usage) -> Option<String> {
-        let slot = lease.slot?;
+        let Some(slot) = lease.slot else {
+            self.slotless_ran(router_id);
+            return None;
+        };
         let line = miss_line(router_id, slot, &lease.shape, lease.held.as_ref(), usage);
         if usage.prompt <= 0 && self.was_cut(lease) {
             self.keep_cut(router_id, slot, lease);
@@ -665,6 +737,7 @@ impl SlotCache {
         if let Some(busy) = st.busy.get_mut(router_id) {
             busy.retain(|s| *s != slot);
         }
+        self.freed.notify_all();
         let unsaved = st.unsaved.entry(router_id.into()).or_default();
         if prompt_tokens >= self.min_tokens {
             unsaved.insert(slot, Unsaved::of(&lease.key, prompt_tokens, &lease.shape));
@@ -690,6 +763,7 @@ impl SlotCache {
         if let Some(busy) = st.busy.get_mut(router_id) {
             busy.retain(|s| *s != slot);
         }
+        self.freed.notify_all();
         st.holds.entry(router_id.into()).or_default().insert(slot, lease.key.clone());
         let held = Held { marks: lease.shape.marks.clone(), topic: lease.shape.topic.clone(), tokens: 0, warm: lease.warm };
         st.held.entry(router_id.into()).or_default().insert(slot, held);
@@ -699,7 +773,10 @@ impl SlotCache {
     /// A request that failed before an answer: its slot is free again, holding nothing known,
     /// unless it was long enough to have read part of its prompt ([`CUT_AFTER`]).
     pub fn abandon(&self, router_id: &str, lease: &Lease) {
-        let Some(slot) = lease.slot else { return };
+        let Some(slot) = lease.slot else {
+            // It may have run in a slot before it failed (a stream cut midway).
+            return self.slotless_ran(router_id);
+        };
         if self.was_cut(lease) {
             return self.keep_cut(router_id, slot, lease);
         }
@@ -707,6 +784,7 @@ impl SlotCache {
         if let Some(busy) = st.busy.get_mut(router_id) {
             busy.retain(|s| *s != slot);
         }
+        self.freed.notify_all();
         if let Some(holds) = st.holds.get_mut(router_id) {
             holds.remove(&slot);
         }
@@ -722,6 +800,24 @@ impl SlotCache {
         st.held.remove(router_id);
         st.busy.remove(router_id);
         st.unsaved.remove(router_id);
+        self.freed.notify_all();
+    }
+
+    /// A request sent with no slot ran in one llama-server chose: whatever a free slot held may be
+    /// gone, and saving it now would write the other request's tokens under that chat's name. No free
+    /// slot is trusted to hold a chat any more; the next turn of each restores its file, if any.
+    fn slotless_ran(&self, router_id: &str) {
+        let mut st = self.state();
+        let busy = st.busy.get(router_id).cloned().unwrap_or_default();
+        if let Some(m) = st.holds.get_mut(router_id) {
+            m.retain(|s, _| busy.contains(s));
+        }
+        if let Some(m) = st.held.get_mut(router_id) {
+            m.retain(|s, _| busy.contains(s));
+        }
+        if let Some(m) = st.unsaved.get_mut(router_id) {
+            m.retain(|s, _| busy.contains(s));
+        }
     }
 
     /// The saved files of `router_id` with their start (the marks file beside each).

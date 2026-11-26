@@ -1909,8 +1909,11 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     let limit = bounded_here.then_some(inner.cfg.answer_time_limit);
     let guard = InFlight::enter(inner, &id, &body["keep_alive"], explicit && id == r.entry.router_id());
     // The chat this request continues; its saved slot is restored if the model holds another one.
+    // Every slot busy (a job's turn writing): it waits here for one, while the caller stays, so the
+    // chat in that slot is saved before this one replaces it (collaudo 2026-11-25, `slots`).
+    let caller_here = || !peer.as_deref().is_some_and(http::gone);
     let chat = match (&inner.cfg.slots, mode) {
-        (Some(c), Mode::Chat) => c.acquire_request(inner.cfg.router_port, &id, &request).map(|lease| {
+        (Some(c), Mode::Chat) => c.acquire_request_waiting(inner.cfg.router_port, &id, &request, &caller_here, inner.cfg.answer_time_limit).map(|lease| {
             if let Some(what) = &lease.note {
                 eprintln!("[earendel-engine] {what}");
             }
@@ -1931,6 +1934,9 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     }
     // A request that ends before an answer leaves its slot free (the guard runs on every return).
     let mut slot_guard = SlotGuard(chat.clone(), id.clone());
+    if !caller_here() {
+        return Response::error(499, "the caller went away");
+    }
     let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
     let payload = request.to_string();
     let mut revived = false;
@@ -3047,7 +3053,15 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             }
         }
         ("GET", "/earendel/engine") => engine_status(inner),
-        ("GET", "/earendel/reading") => Response::json(200, &inner.reading.value()),
+        ("GET", "/earendel/reading") => {
+            // With the requests waiting for a busy slot: the host says so under a waiting answer.
+            let mut v = inner.reading.value();
+            let queued = inner.cfg.slots.as_ref().map_or(0, |c| c.queued_all());
+            if queued > 0 {
+                v["queued"] = json!(queued);
+            }
+            Response::json(200, &v)
+        }
         // The host: the file was removed, a newer one attached or the window closed.
         ("POST", "/earendel/prewarm/cancel") => Response::json(200, &json!({"cancelled": inner.warming.cancel_all()})),
         ("GET", "/earendel/downloads") => downloads_status(inner),

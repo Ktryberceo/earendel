@@ -617,3 +617,107 @@ fn a_thinking_switch_the_template_renders_early_keeps_the_reasoning_chat_on_disk
         assert!(calls.lock().unwrap().iter().filter(|c| *c == "apply-template").count() <= 2, "probed once per model");
     }
 }
+
+/// Collaudo 2026-11-25 (Qwen3.6 35B-A3B in the Heavy slot, one slot): a question from another chat
+/// arrived while a job's turn wrote for 199 s. It found the only slot busy, went to llama-server with
+/// no slot and waited in its queue; when it ran it replaced the job's prompt unseen, nothing was
+/// saved, and the job's next turn read its 17,656 tokens again (33 s). A request that finds every
+/// slot busy now waits for one in the engine: the chat the slot holds is saved before the question
+/// takes it, and restored for the job's next turn.
+#[test]
+fn a_question_that_finds_the_only_slot_busy_waits_and_the_job_it_waited_for_keeps_its_cache() {
+    use earendel_engine::slots::Usage;
+    use std::sync::{mpsc, Arc};
+    let dir = scratch("slot-wait");
+    let (port, calls) = fake_slots(dir.clone(), 17_500);
+    let cache = Arc::new(SlotCache::new(dir.clone(), 1 << 30, 4096));
+    let job = |turns: &[&str]| chat("Sei Arc, il costruttore.", turns);
+    let turn2 = cache.acquire_request(port, "heavy", &job(&["scrivi il gioco", "passo 1"])).unwrap();
+    assert_eq!(turn2.slot, Some(0));
+
+    let (tx, rx) = mpsc::channel();
+    let waiter = cache.clone();
+    std::thread::spawn(move || {
+        let lease = waiter.acquire_request_waiting(port, "heavy", &chat("Sei Arc.", &["capital of Australia?"]), &|| true, Duration::from_secs(30));
+        tx.send(lease).unwrap();
+    });
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the question waits while the job's turn holds the slot");
+    assert_eq!(cache.queued("heavy"), 1, "one request waits for a slot of this model");
+
+    cache.release_with(port, "heavy", &turn2, Usage { prompt: 8_132, cached: Some(7_800) });
+    let question = rx.recv_timeout(Duration::from_secs(5)).expect("the question takes the slot once it is free").unwrap();
+    assert_eq!(question.slot, Some(0));
+    assert_eq!(cache.queued("heavy"), 0);
+    let job_file = SlotCache::file_name("heavy", &turn2.key);
+    assert!(question.note.as_deref().is_some_and(|n| n.starts_with(&format!("save {job_file}"))), "{:?}", question.note);
+    cache.release_with(port, "heavy", &question, Usage { prompt: 300, cached: Some(0) });
+
+    let turn3 = cache.acquire_request(port, "heavy", &job(&["scrivi il gioco", "passo 1", "passo 2"])).unwrap();
+    assert!(turn3.note.as_deref().is_some_and(|n| n.contains(&format!("restore {job_file}"))), "{:?}", turn3.note);
+    assert_eq!(*calls.lock().unwrap(), vec![format!("save {job_file}"), format!("restore {job_file}")]);
+}
+
+/// The job's next turn reaches the engine milliseconds after its answer: requests waiting for a slot
+/// take it in the order they came, so the question that waited a whole turn goes first.
+#[test]
+fn requests_waiting_for_a_slot_take_it_in_the_order_they_came() {
+    use std::sync::{mpsc, Arc};
+    let dir = scratch("slot-wait-order");
+    let cache = Arc::new(SlotCache::new(dir, 1 << 30, i64::MAX));
+    let first = cache.acquire(1, "heavy", "job");
+    let (tx, rx) = mpsc::channel();
+    for (name, after) in [("question", 0), ("job-next", 200)] {
+        let (c, tx) = (cache.clone(), tx.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(after));
+            let request = chat("Arc.", &[name]);
+            let lease = c.acquire_request_waiting(1, "heavy", &request, &|| true, Duration::from_secs(30)).unwrap();
+            tx.send((name, lease)).unwrap();
+        });
+    }
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(cache.queued("heavy"), 2);
+    cache.release(1, "heavy", &first, 10);
+    let (name, lease) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(name, "question", "the one that came first");
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the other still waits");
+    cache.release(1, "heavy", &lease, 10);
+    let (name, lease) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(name, "job-next");
+    cache.abandon("heavy", &lease);
+}
+
+/// A caller that left (or a wait past its cap) stops waiting: no slot, nothing left queued.
+#[test]
+fn a_caller_that_left_stops_waiting_for_a_slot() {
+    let dir = scratch("slot-wait-gone");
+    let cache = SlotCache::new(dir, 1 << 30, i64::MAX);
+    let busy = cache.acquire(1, "heavy", "job");
+    let started = std::time::Instant::now();
+    let lease = cache.acquire_request_waiting(1, "heavy", &chat("Arc.", &["ciao"]), &|| started.elapsed() < Duration::from_millis(300), Duration::from_secs(30)).unwrap();
+    assert_eq!(lease.slot, None);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    let capped = cache.acquire_request_waiting(1, "heavy", &chat("Arc.", &["ciao"]), &|| true, Duration::from_millis(200)).unwrap();
+    assert_eq!(capped.slot, None);
+    assert_eq!(cache.queued("heavy"), 0);
+    cache.release(1, "heavy", &busy, 10);
+}
+
+/// A request that went with no slot (every slot busy and it did not wait, a prewarm) may have
+/// replaced what a slot held: after it, no slot is trusted to hold a chat, so the next turn of the
+/// chat that was there is restored from its file instead of reading everything again.
+#[test]
+fn after_a_request_without_a_slot_the_slots_hold_nothing_known() {
+    let dir = scratch("slot-slotless");
+    let (port, calls) = fake_slots(dir.clone(), 9_000);
+    let cache = SlotCache::new(dir.clone(), 1 << 30, 4096);
+    let job = cache.acquire(port, "heavy", "job");
+    let slotless = cache.acquire(port, "heavy", "question");
+    assert_eq!(slotless.slot, None);
+    cache.release(port, "heavy", &job, 9_000);
+    // The job's chat is saved by an idle save, then the slotless question runs in the slot.
+    std::fs::write(dir.join(SlotCache::file_name("heavy", "job")), b"saved").unwrap();
+    cache.release(port, "heavy", &slotless, 300);
+    let next = cache.acquire(port, "heavy", "job");
+    assert!(next.note.as_deref().is_some_and(|n| n.contains("restore heavy-job.bin")), "{:?} {:?}", next.note, calls.lock().unwrap());
+}
