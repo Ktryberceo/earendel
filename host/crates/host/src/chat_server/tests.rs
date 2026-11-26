@@ -659,3 +659,23 @@ fn a_saved_empty_upload_list_still_sends_videos_to_the_media_reader() {
         assert_eq!(get(&cfg.child_env(&[]), "AUDIO_STT_SUPPORTED_CONTENT_TYPES"), Some(list.join(",").as_str()));
     }
 }
+
+/// First start of 89a50780 (2026-11-26, the Mac busy with the test suite): the chat began to listen
+/// between the list of listeners and the probe of the port, and the setup stopped on «port 47322 is
+/// held by a program I cannot see (pid 0)». It was Earendel's own chat.
+#[test]
+fn a_chat_that_starts_listening_between_the_two_checks_is_ours() {
+    let me = std::process::id() as i32;
+    let mut asked = 0;
+    let listeners = || {
+        asked += 1;
+        if asked == 1 { Vec::new() } else { vec![me] }
+    };
+    assert_eq!(owner_from(listeners, || true, Some(own_group()), Duration::from_millis(1)), Owner::Ours);
+    // A port that answers with no listener ever listed is still another program's.
+    match owner_from(Vec::new, || true, Some(own_group()), Duration::from_millis(1)) {
+        Owner::Other { pid: 0, .. } => {}
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(owner_from(Vec::new, || false, None, Duration::from_millis(1)), Owner::Nobody);
+}
