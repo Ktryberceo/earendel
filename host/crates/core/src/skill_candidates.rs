@@ -64,54 +64,12 @@ fn unavailable() -> [(&'static pycompat::re::Re, &'static str); 4] {
     ]
 }
 
-fn skill_error(msg: impl Into<String>) -> PyErr {
-    PyErr::new("SkillError", msg)
-}
-
 fn repr(s: &str) -> String {
     pyobj::repr_units(&s.chars().map(|c| c as u32).collect::<Vec<_>>())
 }
 
 /// Frontmatter: top-level scalar keys in insertion order (a repeated key keeps its first place).
 pub type Meta = Vec<(String, String)>;
-
-/// (frontmatter dict of top-level scalar keys, body) from a SKILL.md; nested keys are ignored.
-pub fn parse_skill(text_value: &str) -> PyResult<(Meta, String)> {
-    if !text_value.starts_with("---\n") {
-        return Err(skill_error("SKILL.md must start with YAML frontmatter"));
-    }
-    let end = match text_value[4..].find("\n---") {
-        Some(at) => at + 4,
-        None => return Err(skill_error("unterminated frontmatter")),
-    };
-    let mut meta: Meta = Vec::new();
-    let lines: Vec<&str> = text_value[4..end].split('\n').collect();
-    for (index, line) in lines.iter().enumerate() {
-        let found = match pyre!(r"([A-Za-z_][\w-]*):\s*(.*)$").match_(line) {
-            Some(m) => m,
-            None => continue,
-        };
-        let key = found.group(1).unwrap_or("").to_string();
-        let mut value = text::strip(found.group(2).unwrap_or("")).to_string();
-        if matches!(value.as_str(), ">" | "|" | ">-" | "|-") {
-            // folded or literal block scalar
-            let mut block: Vec<&str> = Vec::new();
-            for follow in &lines[index + 1..] {
-                if !follow.is_empty() && !follow.starts_with([' ', '\t']) {
-                    break;
-                }
-                block.push(text::strip(follow));
-            }
-            value = block.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
-        }
-        let value = text::strip_chars(&value, "\"'").to_string();
-        match meta.iter_mut().find(|(k, _)| *k == key) {
-            Some((_, slot)) => *slot = value,
-            None => meta.push((key, value)),
-        }
-    }
-    Ok((meta, text::lstrip_chars(&text_value[end + 4..], "\n").to_string()))
-}
 
 fn is_format(c: char) -> bool {
     text::in_ranges(unicode::FORMAT, c as u32)
@@ -292,65 +250,6 @@ pub fn meta_py(meta: &Meta) -> Py {
     Py::Dict(meta.iter().map(|(k, v)| (Py::s(k), Py::s(v))).collect())
 }
 
-fn str_or_none(v: Option<String>) -> Py {
-    v.map(Py::Str).unwrap_or(Py::None)
-}
-
-fn get_value(meta: &Meta, key: &str) -> Option<String> {
-    meta.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
-}
-
-/// Writes out/<name>/{skill.md, provenance.json}; returns the provenance record.
-/// `shingles` None reads the bench at `bench_tasks_dir`.
-pub fn import_skill(skill_dir: &Path, source: &Py, out: &Path, shingles: Option<&Shingles>, bench_tasks_dir: &Path) -> PyResult<Py> {
-    let file = skill_dir.join("SKILL.md");
-    let original = std::fs::read(&file).map_err(|e| os_error(&e, &file))?;
-    let (meta, body) = parse_skill(&decode_utf8(original.clone())?)?;
-    let computed;
-    let shingles = match shingles {
-        Some(s) => s,
-        None => {
-            computed = bench_shingles(bench_tasks_dir)?;
-            &computed
-        }
-    };
-    let problems = check(&meta_py(&meta), &body, shingles)?;
-    let name = get_value(&meta, "name").unwrap_or_default();
-    if !name_re().is_fullmatch(&name) {
-        return Err(skill_error(problems[0].clone()));
-    }
-    let licence = get_value(&meta, "license");
-    let shown = |key: &str| -> PyResult<String> { Ok(source.get(key, Py::None)?.py_str()) };
-    let attribution = format!(
-        "Adapted from {} ({} at {}), {} licence.",
-        shown("repo")?,
-        shown("path")?,
-        shown("ref")?,
-        licence.clone().unwrap_or_else(|| "None".into())
-    );
-    let status = if problems.is_empty() { "eligible" } else { "rejected" };
-    let record = Py::Dict(vec![
-        (Py::s("name"), Py::s(&name)),
-        (Py::s("source"), source.clone()),
-        (Py::s("sha256"), Py::Str(text::sha256_hex(&original))),
-        (Py::s("licence"), str_or_none(licence)),
-        (Py::s("author"), str_or_none(get_value(&meta, "author"))),
-        (Py::s("status"), Py::s(status)),
-        (Py::s("problems"), Py::List(problems.into_iter().map(Py::Str).collect())),
-        (Py::s("attribution"), Py::Str(attribution.clone())),
-    ]);
-    let target = out.join(&name);
-    std::fs::create_dir_all(&target).map_err(|e| os_error(&e, &target))?;
-    let skill_md = target.join("skill.md");
-    let description = get_value(&meta, "description").unwrap_or_default();
-    let converted = format!("description: {description}\n\n{}\n\n<!-- {attribution} -->\n", text::rstrip(&body));
-    std::fs::write(&skill_md, converted).map_err(|e| os_error(&e, &skill_md))?;
-    let provenance = target.join("provenance.json");
-    let dumped = crate::skill_usage::pyval::dumps(&record, Some(2))? + "\n";
-    std::fs::write(&provenance, dumped).map_err(|e| os_error(&e, &provenance))?;
-    Ok(record)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,14 +330,5 @@ mod tests {
         assert_eq!(script('日'), Some("CJK"));
         assert_eq!(script('テ'), Some("CJK"));
         assert_eq!(script('1'), None);
-    }
-
-    #[test]
-    fn folded_description_is_one_line() {
-        let (meta, body) = parse_skill("---\nname: a\ndescription: >\n  first part\n  second part\nlicense: MIT\n---\nbody").unwrap();
-        assert_eq!(get_value(&meta, "description").unwrap(), "first part second part");
-        assert_eq!(get_value(&meta, "license").unwrap(), "MIT");
-        assert_eq!(body, "body");
-        assert_eq!(parse_skill("---\nname: x\n").unwrap_err().msg, "unterminated frontmatter");
     }
 }
