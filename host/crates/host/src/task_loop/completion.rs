@@ -1086,6 +1086,12 @@ pub async fn handle_completion(host: &Arc<Host>, writer: &Writer, path: &str, he
     }
     if let Some(requested) = &requested {
         if get(requested, "model").as_str() == Some(super::services::heavy_model_name()) {
+            // Skipped for this Mac's memory: listed, never downloading (first start, 32 GB Mac).
+            let host3 = host.clone();
+            let downloads = tokio::task::spawn_blocking(move || host3.services.heavy.downloads()).await.ok().flatten();
+            if let Some(text) = downloads.as_ref().and_then(crate::heavy_model::skipped_heavy_text) {
+                return refuse(writer, 409, &text).await;
+            }
             let host2 = host.clone();
             let installed = tokio::task::spawn_blocking(move || host2.services.heavy.installed()).await.map_err(|e| Fail::new("RuntimeError", e.to_string()))??;
             if installed != json!(true) {
