@@ -438,6 +438,9 @@ impl Sandbox {
             ("LC_ALL".into(), "en_US.UTF-8".into()),
             ("PYTHONNOUSERSITE".into(), "1".into()),
             ("PYTHONDONTWRITEBYTECODE".into(), "1".into()),
+            // pytest's cache cannot be written beside the sources: without this every run the model
+            // starts itself leaves a pytest-cache-files-* folder in the project (collaudo ce4ad10e).
+            ("PYTEST_ADDOPTS".into(), "-p no:cacheprovider".into()),
             ("CARGO_NET_OFFLINE".into(), "true".into()),
             ("OPENSSL_CONF".into(), "/dev/null".into()),
             ("CARGO_HOME".into(), home.join(".cargo").as_string()),
