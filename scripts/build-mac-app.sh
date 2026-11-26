@@ -40,6 +40,21 @@ cp scripts/licenses/*.txt "${APP}/Contents/Resources/licenses/"
 "${PYTHON:-python3}" scripts/developer_skill_learning.py bench-shingles > "${APP}/Contents/Resources/bench_shingles.json"
 cp -R scripts/developer-skills "${APP}/Contents/Resources/developer-skills"
 cp -R scripts/developer-support "${APP}/Contents/Resources/developer-support"
+# Page and screen checks without Apple's command line tools: the Swift helpers, precompiled for
+# their exact source (swift_tool looks for developer-support/bin/<name>-<sha256[:16]>).
+mkdir -p "${APP}/Contents/Resources/developer-support/bin"
+for helper in web_check screen_pattern; do
+  src="scripts/developer-support/${helper}.swift"
+  out="${APP}/Contents/Resources/developer-support/bin/${helper}-$(shasum -a 256 "$src" | cut -c1-16)"
+  swiftc -O -target arm64-apple-macosx14.0 -o "$out" "$src"
+  codesign --force --timestamp --options runtime --sign "$IDENTITY" "$out"
+done
+# The offline package mirror inside the app only when asked (EARENDEL_BUNDLE_MIRROR=1): Apple's
+# notary refuses it (2026-11-26, submission 499f0589: 374 unsigned Mach-O files inside twelve
+# wheels, 12 native binaries inside npm's content-addressed cache). The mirror is fetched at first start.
+if [ "${EARENDEL_BUNDLE_MIRROR:-0}" = "1" ]; then
+  bash scripts/offline-packages-bundle.sh "${APP}/Contents/Resources/offline-packages"
+fi
 cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
 cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
 cp scripts/backup.sh "${APP}/Contents/Resources/backup.sh"
@@ -189,8 +204,6 @@ required=(
   voice/bin/whisper-server
   voice/bin/earendel-tts
   voice/lib/libsherpa-onnx-c-api.dylib
-  voice/kokoro/model.onnx
-  voice/ggml-large-v3-turbo-encoder.mlmodelc/model.mil
   licenses/voice-NOTICE.txt
   licenses/llama.cpp-MIT.txt
   earendel-documents
@@ -238,6 +251,10 @@ required=(
   docker-compose.yml
   AppIcon.icns
 )
+# The voice's weights are in the app unless they download after the first chat (bundle-voice.sh).
+if [ "${EARENDEL_VOICE_WEIGHTS:-inside}" = inside ]; then
+  required+=(voice/kokoro/model.onnx voice/ggml-large-v3-turbo-encoder.mlmodelc/model.mil)
+fi
 for name in "${required[@]}"; do
   if [ ! -f "${APP}/Contents/Resources/${name}" ]; then
     printf '%s\n' "Manca ${name} nel pacchetto." >&2

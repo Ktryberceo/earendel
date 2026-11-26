@@ -13,6 +13,8 @@ use crate::exec::{uuid4_hex, Event, Outcome};
 use crate::policy::Options;
 use crate::runs::Report;
 use crate::workspace::{tool, HostConfig, Workspace, MAX_FILES};
+use crate::workspace::digest;
+use crate::WorkspaceError;
 use crate::MAX_FILE_BYTES;
 
 struct Temp(PathBuf);
@@ -1770,4 +1772,224 @@ fn shell_scripts_are_checked_and_run_on_test_data() {
     none.write_file("a.txt", "x\n").unwrap();
     assert_eq!(none.run("shell_check", "", None, 30.0).unwrap().reason.as_deref(), Some("missing_shell_source"));
     assert_eq!(none.run("shell_test", "", None, 30.0).unwrap().reason.as_deref(), Some("missing_tests"));
+}
+
+/// collaudo-f72833bb, 2026-11-26 (Gemma 4 26B-A4B Q8, a bash log counter): the script the model
+/// wrote first used `mktemp`, as a script for a person's Mac should. In the job's shell it failed
+/// with «mktemp: command not found», and the model spent nine minutes bending a correct script to
+/// the sandbox (temporary files under build/). What macOS ships for every script must be there for
+/// the scripts a job writes and runs, with temporary files landing in the run's own TMPDIR.
+#[test]
+fn a_script_run_in_the_jobs_shell_finds_the_tools_every_mac_has() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("shell-tools"));
+    workspace.write_file("conta.sh", "#!/bin/bash\nset -e\nt=$(mktemp)\nprintf 'a\\nb\\n' > \"$t\"\nwc -l < \"$t\" | tr -d ' '\nrm -f \"$t\"\nuname -s\nprintf x | md5 | cut -c1-8\nwhich bash >/dev/null && echo found\n").unwrap();
+    let ran = workspace.run_shell(Some("bash conta.sh"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok, "{ran:?}");
+    assert_eq!(ran.stdout.lines().collect::<Vec<_>>(), vec!["2", "Darwin", "9dd4e461", "found"], "{ran:?}");
+}
+
+/// Live tests of 2026-11-25 and 26: «with pytest tests» was answered with unittest three times,
+/// because python_test knew unittest only. With pytest in the project's venv the check runs pytest
+/// (plain test functions, pytest.raises); without it, unittest as before.
+#[test]
+fn python_test_runs_pytest_when_the_venv_has_it() {
+    let Some(_packages) = crate::toolchains::offline_packages() else { return };
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("pytest"));
+    workspace.write_file("somma.py", "def somma(a, b):\n    return a + b\n").unwrap();
+    workspace.write_file("tests/test_somma.py", "import pytest\nfrom somma import somma\n\ndef test_somma():\n    assert somma(2, 3) == 5\n\ndef test_tipo():\n    with pytest.raises(TypeError):\n        somma(1, None)\n").unwrap();
+    let before = workspace.run("python_test", "", None, 120.0).unwrap();
+    assert!(!before.ok, "without pytest the file cannot be imported: {before:?}");
+    let made = workspace.run_shell(Some("python3 -m venv build/venv && pip install --quiet pytest"), None, 300.0, &crate::runs::Input::None).unwrap();
+    assert!(made.ok, "{made:?}");
+    let tested = workspace.run("python_test", "", None, 120.0).unwrap();
+    assert!(tested.ok && tested.stdout.contains("2 passed"), "{tested:?}");
+    workspace.write_file("tests/test_somma.py", "from somma import somma\n\ndef test_somma():\n    assert somma(2, 3) == 6\n").unwrap();
+    let failed = workspace.run("python_test", "", None, 120.0).unwrap();
+    assert!(!failed.ok && failed.stdout.contains("1 failed"), "{failed:?}");
+}
+
+/// collaudo-02b1e52a n3, 2026-11-26 (Qwen3.6 35B-A3B Q8): «cover it with jest tests». jest was
+/// installed from the mirror and the tests written for it, but node_test ran only `node --test`, so
+/// they failed («describe is not defined») and the model rewrote them for node:test. With jest or
+/// vitest in build/node_modules and tests written for it, node_test runs that runner and prints the
+/// summary node_test's evidence already reads («ℹ tests N», «ℹ fail N»).
+#[test]
+fn node_test_runs_jest_or_vitest_when_the_project_has_them() {
+    // Without the mirror (scripts/check.sh runs with a fresh HOME) npm cannot install jest: skipped,
+    // as python_test_runs_pytest_when_the_venv_has_it is. Run it where the mirror is installed.
+    let Some(_packages) = crate::toolchains::offline_packages() else { eprintln!("no offline mirror: skipped"); return };
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("jest"));
+    // A copy the job keeps under build/ is not one of the project's tests.
+    std::fs::create_dir_all(temp.0.join("jest/build/try")).unwrap();
+    std::fs::write(temp.0.join("jest/build/try/vecchio.test.js"), "test('copia', () => { expect(1).toBe(2); });\n").unwrap();
+    workspace.write_file("package.json", "{\"name\": \"somma\", \"private\": true, \"scripts\": {\"test\": \"jest\"}}\n").unwrap();
+    workspace.write_file("somma.js", "module.exports = (a, b) => a + b;\n").unwrap();
+    workspace.write_file("tests/somma.test.js", "const somma = require('../somma');\ndescribe('somma', () => {\n  test('due numeri', () => { expect(somma(2, 3)).toBe(5); });\n  test('zero', () => { expect(somma(0, 0)).toBe(0); });\n});\n").unwrap();
+    // n3's shape: a jest test that starts the service on any port and calls it.
+    workspace.write_file("tests/servizio.test.js", "const http = require('http');\ntest('servizio vero', async () => {\n  const s = http.createServer((q, r) => r.end('ok')).listen(0);\n  await new Promise((r) => s.once('listening', r));\n  const body = await (await fetch('http://127.0.0.1:' + s.address().port)).text();\n  s.close();\n  expect(body).toBe('ok');\n});\n").unwrap();
+    let made = workspace.run_shell(Some("npm install --prefix build --no-audit --no-fund jest vitest"), None, 300.0, &crate::runs::Input::None).unwrap();
+    assert!(made.ok, "{made:?}");
+    let tested = workspace.run("node_test", "", None, 120.0).unwrap();
+    let lines = |r: &crate::runs::Report| format!("{}\n{}", r.stdout, r.stderr).lines().map(str::to_owned).collect::<Vec<_>>();
+    assert!(tested.ok && lines(&tested).contains(&"ℹ tests 3".to_owned()) && lines(&tested).contains(&"ℹ fail 0".to_owned()), "{tested:?}");
+    workspace.delete_file("tests/servizio.test.js").unwrap();
+    workspace.write_file("tests/somma.test.js", "const somma = require('../somma');\ntest('sbagliato', () => { expect(somma(2, 3)).toBe(6); });\n").unwrap();
+    let failed = workspace.run("node_test", "", None, 120.0).unwrap();
+    assert!(!failed.ok && lines(&failed).contains(&"ℹ fail 1".to_owned()), "{failed:?}");
+    // Tests that import vitest run with vitest, in the same project.
+    workspace.delete_file("tests/somma.test.js").unwrap();
+    workspace.write_file("package.json", "{\"name\": \"somma\", \"private\": true, \"type\": \"module\", \"scripts\": {\"test\": \"vitest run\"}}\n").unwrap();
+    workspace.write_file("somma.js", "export const somma = (a, b) => a + b;\n").unwrap();
+    workspace.write_file("tests/somma.test.js", "import { test, expect } from 'vitest';\nimport { somma } from '../somma.js';\ntest('due numeri', () => { expect(somma(2, 3)).toBe(5); });\n").unwrap();
+    // Two files that each start a server on any port, as vitest runs them.
+    for name in ["uno", "due"] {
+        workspace.write_file(&format!("tests/{name}.test.js"), &format!("import {{ test, expect }} from 'vitest';\nimport http from 'node:http';\ntest('{name}', async () => {{\n  const s = http.createServer((q, r) => r.end('{name}')).listen(0);\n  await new Promise((r) => s.once('listening', r));\n  await new Promise((r) => setTimeout(r, 300));\n  const body = await (await fetch('http://127.0.0.1:' + s.address().port)).text();\n  s.close();\n  expect(body).toBe('{name}');\n}});\n")).unwrap();
+    }
+    let vitest = workspace.run("node_test", "", None, 120.0).unwrap();
+    assert!(vitest.ok && lines(&vitest).contains(&"ℹ tests 3".to_owned()), "{vitest:?}");
+    workspace.delete_file("tests/uno.test.js").unwrap();
+    workspace.delete_file("tests/due.test.js").unwrap();
+    // node:test files keep node --test even with jest installed.
+    workspace.write_file("tests/somma.test.js", "import test from 'node:test';\nimport assert from 'node:assert';\nimport { somma } from '../somma.js';\ntest('due numeri', () => { assert.equal(somma(2, 3), 5); });\n").unwrap();
+    workspace.write_file("package.json", "{\"name\": \"somma\", \"private\": true, \"type\": \"module\"}\n").unwrap();
+    let plain = workspace.run("node_test", "", None, 120.0).unwrap();
+    assert!(plain.ok && lines(&plain).contains(&"ℹ tests 1".to_owned()), "{plain:?}");
+}
+
+/// collaudo 2026-11-26: after mktemp, the next tools a script written for a Mac calls that the job's
+/// shell lacked. `shasum` is a Perl script (/usr/bin/perl was not allowed to run: it may now, as shasum's
+/// interpreter only, never as `perl` on the PATH), `md5` and the
+/// `sha*sum` tools live in /sbin, which the PATH never searched; the others were not listed.
+#[test]
+fn a_script_finds_the_checksum_and_everyday_tools_of_a_mac() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("mac-tools"));
+    let script = "#!/bin/bash\nset -euo pipefail\nprintf x > build/x.txt\n\
+shasum -a 256 build/x.txt | cut -c1-8\nmd5 -q build/x.txt | cut -c1-8\nsha256sum build/x.txt | cut -c1-8\nmd5sum build/x.txt | cut -c1-8\n\
+command -v perl >/dev/null || echo noperl\nbzip2 -k build/x.txt && bunzip2 -c build/x.txt.bz2\necho\nnohup true >/dev/null 2>&1 && echo nohup\n\
+uuidgen | wc -c | tr -d ' '\nid -u >/dev/null && whoami >/dev/null && echo user\nhostname >/dev/null && echo host\nsw_vers -productName\n\
+printenv HOME >/dev/null && echo env\necho 'a b c' | fmt -w 3 | wc -l | tr -d ' '\ntruncate -s 0 build/x.txt && wc -c < build/x.txt | tr -d ' '\n";
+    workspace.write_file("tools.sh", script).unwrap();
+    let ran = workspace.run_shell(Some("bash tools.sh"), None, 60.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok, "{ran:?}");
+    assert_eq!(
+        ran.stdout.lines().collect::<Vec<_>>(),
+        vec!["2d711642", "9dd4e461", "2d711642", "9dd4e461", "noperl", "x", "nohup", "37", "user", "host", "macOS", "env", "2", "0"],
+        "{ran:?}"
+    );
+}
+
+/// collaudo 2026-11-26: `mkdir tests` at the project root (e4) and `chmod +x backup.sh` were refused,
+/// because commands may write only in build/. A folder with an ordinary name and the mode of a
+/// project file are now theirs to change; a file still is not (the project's files change through
+/// write_file, and a binary or a node_modules/ at the root would break every source listing), and
+/// neither are the names a source listing refuses. A mode that would lock the host out is repaired.
+#[test]
+fn a_command_makes_folders_and_marks_scripts_executable_in_the_project() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("cartelle"));
+    workspace.write_file("backup.sh", "#!/bin/bash\necho fatto\n").unwrap();
+    let ran = workspace.run_shell(Some("mkdir tests && mkdir -p data/raw && chmod +x backup.sh && ./backup.sh"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim() == "fatto", "{ran:?}");
+    assert!(temp.0.join("cartelle/tests").is_dir() && temp.0.join("cartelle/data/raw").is_dir());
+    assert!(std::fs::metadata(temp.0.join("cartelle/backup.sh")).unwrap().permissions().mode() & 0o100 != 0);
+    // An edit through write_file keeps it executable.
+    workspace.write_file("backup.sh", "#!/bin/bash\necho fatto di nuovo\n").unwrap();
+    assert!(std::fs::metadata(temp.0.join("cartelle/backup.sh")).unwrap().permissions().mode() & 0o100 != 0, "write_file kept +x");
+    workspace.write_file("backup.sh", "#!/bin/bash\necho fatto\n").unwrap();
+    // A folder name the source listing refuses would make every later listing fail, and a command
+    // cannot remove a folder: such names are refused when the folder is made.
+    let long = "a".repeat(200);
+    for refused in ["mkdir 'run 12:30'", "mkdir 'a\\b'"] {
+        let ran = workspace.run_shell(Some(refused), None, 30.0, &crate::runs::Input::None).unwrap();
+        assert!(!ran.ok, "{refused}: {ran:?}");
+    }
+    let deep = workspace.run_shell(Some(&format!("mkdir -p {long}/{long}")), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(!deep.ok, "a folder path over 240 characters: {deep:?}");
+    assert!(workspace.sources().is_ok(), "the project is still listed");
+    for refused in ["mkdir node_modules", "mkdir .venv", "mkdir Target", "mkdir secrets", "echo x > out.txt", "rm backup.sh", "mv backup.sh b.sh"] {
+        let ran = workspace.run_shell(Some(refused), None, 30.0, &crate::runs::Input::None).unwrap();
+        assert!(!ran.ok && ran.stderr.to_lowercase().contains("operation not permitted"), "{refused}: {ran:?}");
+    }
+    let locked = workspace.run_shell(Some("chmod 000 backup.sh && chmod 000 data"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(locked.ok, "{locked:?}");
+    assert!(workspace.sources().is_ok(), "the host still reads the project after chmod 000");
+    assert_eq!(workspace.read_file("backup.sh").unwrap(), "#!/bin/bash\necho fatto\n");
+}
+
+/// collaudo 2026-11-26: a server may listen only on the run's leased ports, so `app.listen(0)` (what
+/// supertest does for every request) got EPERM, and `app.listen(port)` on a leased port with no host
+/// got EADDRINUSE. A node server that asks for any free port gets one of the leased ports, and one
+/// with no host listens on loopback, in a test check and in a command.
+#[test]
+fn a_node_server_asking_for_any_port_gets_a_leased_one() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("porta"));
+    let test = "const test = require('node:test');\nconst assert = require('node:assert');\nconst http = require('node:http');\nconst { once } = require('node:events');\n\
+test('three servers on any port', async () => {\n  const servers = [];\n  for (let i = 0; i < 3; i++) {\n    const s = http.createServer((q, r) => r.end('ok' + i));\n    s.listen(0, '127.0.0.1'); await once(s, 'listening'); servers.push(s);\n  }\n\
+  const ports = servers.map(s => s.address().port);\n  assert.deepEqual([...new Set(ports)].length, 3);\n  for (const [i, p] of ports.entries()) assert.equal(await (await fetch('http://127.0.0.1:' + p)).text(), 'ok' + i);\n  for (const s of servers) s.close();\n});\n\
+test('a server per test, one after the other', async () => {\n  for (let i = 0; i < 6; i++) {\n    const s = http.createServer((q, r) => r.end('again' + i)).listen();\n    await once(s, 'listening');\n    assert.equal(await (await fetch('http://127.0.0.1:' + s.address().port)).text(), 'again' + i);\n    s.close();\n  }\n});\n";
+    workspace.write_file("server.test.js", test).unwrap();
+    let tested = workspace.run("node_test", "", None, 60.0).unwrap();
+    assert!(tested.ok && tested.stdout.contains("ℹ pass 2"), "{tested:?}");
+    let script = "const s=require('net').createServer(c=>c.end('hi')).listen({port:0},async()=>{const p=s.address().port;const ok=(process.env.EARENDEL_TEST_PORTS||'').split(',').includes(String(p));console.log(ok?'leased':'other');s.close();});";
+    workspace.write_file("any.js", script).unwrap();
+    workspace.write_file("fixed.js", "const p=Number(process.env.EARENDEL_TEST_PORTS.split(',')[0]);const s=require('net').createServer().listen(p,()=>{console.log('fixed ok',JSON.stringify(s.address()));s.close();}).on('error',e=>console.log('fixed',e.code));").unwrap();
+    let fixed = workspace.run_shell(Some("node fixed.js"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(fixed.ok && fixed.stdout.starts_with("fixed ok"), "a leased port with no host listens on loopback: {fixed:?}");
+    let ran = workspace.run_shell(Some("node any.js"), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim() == "leased", "{ran:?}");
+    // The app's projects live under «Application Support»: the preload's path has a space.
+    let mut spaced = open(&temp.0.join("Application Support/porta"));
+    spaced.write_file("any.js", script).unwrap();
+    let ran = spaced.run_shell(Some("node any.js"), None, 60.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim() == "leased", "{ran:?}");
+    // npm (a node script, so it reads the preload too) is on the PATH only with the offline mirror;
+    // scripts/check.sh runs with a fresh HOME, without one (check of 7d44c761).
+    if spaced.shell_programs().contains_key("npm") {
+        let ran = spaced.run_shell(Some("npm --version >/dev/null && echo npm"), None, 60.0, &crate::runs::Input::None).unwrap();
+        assert!(ran.ok && ran.stdout.trim() == "npm", "{ran:?}");
+    }
+    spaced.write_file("server.test.js", test).unwrap();
+    let tested = spaced.run("node_test", "", None, 60.0).unwrap();
+    assert!(tested.ok && tested.stdout.contains("ℹ pass 2"), "{tested:?}");
+}
+
+
+/// First-install review, 2026-11-26: the page check's helper (web_check.swift) was compiled with
+/// swiftc at first use, and a Mac without Apple's command line tools has only the stub that asks to
+/// install them, so no page could ever be checked there. A helper the app ships precompiled for the
+/// same source (`<support>/bin/<name>-<digest>`) is used as it is; one built from another source is not.
+#[test]
+fn a_swift_helper_the_app_ships_is_used_without_swiftc() {
+    let temp = Temp::new();
+    let support = temp.0.join("developer-support");
+    std::fs::create_dir_all(support.join("bin")).unwrap();
+    std::fs::write(support.join("web_check.swift"), "print(1)\n").unwrap();
+    let tag = &digest(b"print(1)\n")[..16];
+    let shipped = support.join(format!("bin/web_check-{tag}"));
+    std::fs::write(&shipped, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&shipped, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let workspace = Workspace::new(&temp.0.join("p"), &HostConfig { python: python(), support_dir: Some(support.clone()) }).unwrap();
+    assert_eq!(workspace.swift_tool("web_check", WorkspaceError::WebCheckUnavailable).unwrap(), shipped);
+    // Another source (one that does not compile, so nothing lands in the real cache): the shipped
+    // binary is not for it.
+    std::fs::write(support.join("web_check.swift"), "print(\n").unwrap();
+    assert_ne!(workspace.swift_tool("web_check", WorkspaceError::WebCheckUnavailable).ok(), Some(shipped));
+}
+
+/// First-install review, 2026-11-26: on a Mac without Node.js, install_package for npm answered
+/// «zsh: command not found: npm». It says what is missing and what the person can do.
+#[test]
+fn installing_an_npm_package_without_node_says_node_is_missing() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("senza-node"));
+    workspace.tools.node = None;
+    let answer = workspace.install_offline("express", "npm", None, 60.0).unwrap();
+    assert_eq!(answer["reason"], "missing_node", "{answer}");
+    assert!(answer["detail"].as_str().unwrap().contains("nodejs.org"), "{answer}");
 }

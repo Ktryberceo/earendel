@@ -776,6 +776,29 @@ fn download_status_lists_every_model_for_the_bar() {
     assert_eq!(earendel_engine::facade::quantization("gemma-4-26B-A4B-it-Q8_0.gguf"), "Q8_0");
 }
 
+/// A model larger than this Mac's budget is not in the background's order (a 32 GB Mac: Heavy and
+/// Medium): its row says «skipped», not «queued», which would keep the downloads bar up for good.
+#[test]
+fn a_model_too_large_for_this_mac_is_skipped_not_queued() {
+    let dir = scratch("facade-skipped");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", Some(b"LP"), json!({}));
+    let catalog = Catalog::new(vec![
+        Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q4_K_M", &light.manifest),
+        Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32)),
+    ]);
+    let (router, _seen, _) = fake_router(vec!["qwen3.5-9b"]);
+    let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
+    cfg.listen_port = 0;
+    cfg.registry = "http://127.0.0.1:1".into();
+    cfg.background = vec!["qwen3.5:9b".into()];
+    let facade = Facade::start(cfg).unwrap();
+    let (_, body) = request(facade.port(), "GET", "/earendel/downloads", None);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    let vision = v["models"].as_array().unwrap().iter().find(|x| x["name"] == "qwen3-vl:8b").cloned().unwrap();
+    assert_eq!((vision["state"].clone(), vision["usable"].clone()), (json!("skipped"), json!(false)), "{vision}");
+}
+
 #[test]
 fn background_downloads_can_be_paused_and_resumed() {
     let (port, _seen, _f, d) = world_pending();
@@ -1026,7 +1049,9 @@ fn a_heavy_file_short_of_memory_answers_at_once_with_the_reason() {
             }
         }
         c.one_model = true;
-        c.memory_budget_gb = Some(41.23);
+        // A budget that plans this Heavy (38.8 + the 5 GB margin in 45.0; founder 2026-11-26: a level is
+        // planned only when it can load beside the apps), and a Mac short of memory now.
+        c.memory_budget_gb = Some(45.0);
         c.available_memory = Some(Arc::new(|| Some(30.0)));
     });
     let started = std::time::Instant::now();
@@ -2593,4 +2618,21 @@ fn a_job_never_unloads_a_loaded_heavy_for_slots_or_room() {
     assert_eq!(unloads("qwen3.6-35b-coding"), heavy_unloads, "a loaded Heavy is not reloaded for room");
     let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
     assert_eq!((status, unloads("qwen3.6-35b-coding")), (200, heavy_unloads), "the job's request runs on it");
+}
+
+/// The setup asks the engine which level it keeps for work (`working` in `/earendel/downloads`) and
+/// warms that one, not Heavy by name (founder 2026-11-26: on 64 GB it is Medium; the setup warmed Heavy
+/// and showed «Arc Heavy pronto» on a Mac whose plan keeps another level).
+#[test]
+fn the_downloads_say_which_level_the_engine_keeps_for_work() {
+    let w = world_with(vec![], |c| {
+        c.one_model = true;
+        c.memory_budget_gb = Some(45.0);
+    });
+    let (_, body) = request(w.port, "GET", "/earendel/downloads", None);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    // This world's Heavy takes 25.35 GB (q4_figures): 30.35 with the margin fits 45.0.
+    assert_eq!(v["working"], "qwen3.6:35b-coding", "{v}");
+    let (_, body) = request(world_with(vec![], |_| {}).port, "GET", "/earendel/downloads", None);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["working"], Value::Null, "no budget, no plan");
 }

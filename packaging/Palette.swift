@@ -49,10 +49,10 @@ enum AccentChoice: String, CaseIterable {
     var title: String {
         switch self {
         case .earendel: return "Earendel"
-        case .indigo: return "Indaco"
-        case .sage: return "Salvia"
-        case .plum: return "Prugna"
-        case .graphite: return "Grafite"
+        case .indigo: return L("Indaco")
+        case .sage: return L("Salvia")
+        case .plum: return L("Prugna")
+        case .graphite: return L("Grafite")
         }
     }
 
@@ -140,9 +140,9 @@ enum ThemeChoice: String, CaseIterable {
     var title: String {
         switch self {
         case .earendel: return "Earendel"
-        case .notte: return "Notte"
-        case .carta: return "Carta"
-        case .ardesia: return "Ardesia"
+        case .notte: return L("Notte")
+        case .carta: return L("Carta")
+        case .ardesia: return L("Ardesia")
         case .catppuccin: return "Catppuccin"
         case .solarized: return "Solarized"
         case .everforest: return "Everforest"
@@ -156,17 +156,17 @@ enum ThemeChoice: String, CaseIterable {
     /// One line under the name.
     var line: String {
         switch self {
-        case .earendel: return "Night, Paper e Ice: i colori del logo."
-        case .notte: return "Il blu Night di Earendel come sfondo."
-        case .carta: return "Carta calda e inchiostro, per leggere a lungo."
-        case .ardesia: return "Grigi neutri, nessun colore in più."
+        case .earendel: return L("Night, Paper e Ice: i colori del logo.")
+        case .notte: return L("Il blu Night di Earendel come sfondo.")
+        case .carta: return L("Carta calda e inchiostro, per leggere a lungo.")
+        case .ardesia: return L("Grigi neutri, nessun colore in più.")
         case .catppuccin: return "Latte e Mocha: pastelli morbidi."
-        case .solarized: return "La palette di Ethan Schoonover."
-        case .everforest: return "Verdi e beige caldi, poco contrasto per gli occhi."
-        case .nord: return "Blu artici freddi, da Nord."
+        case .solarized: return L("La palette di Ethan Schoonover.")
+        case .everforest: return L("Verdi e beige caldi, poco contrasto per gli occhi.")
+        case .nord: return L("Blu artici freddi, da Nord.")
         case .rosepine: return "Dawn e Pine: rosa, viola e pino."
-        case .tokyonight: return "Day e Night: blu elettrici sulla sera."
-        case .one: return "One Light e One Dark, i temi di Atom."
+        case .tokyonight: return L("Day e Night: blu elettrici sulla sera.")
+        case .one: return L("One Light e One Dark, i temi di Atom.")
         }
     }
 

@@ -27,14 +27,14 @@ struct MemoryEntry: Equatable {
     var originText: String {
         let origin: String
         switch source {
-        case "chat": origin = "Dalla chat"
-        case "page": origin = "Scritta qui"
-        case "proposal": origin = "Proposta da Arc"
+        case "chat": origin = L("Dalla chat")
+        case "page": origin = L("Scritta qui")
+        case "proposal": origin = L("Proposta da Arc")
         default: origin = ""
         }
         guard let addedAt else { return origin }
         let format = DateFormatter()
-        format.locale = Locale(identifier: "it_IT")
+        format.locale = L10n.locale
         format.dateFormat = "d MMM"
         return [origin, format.string(from: addedAt)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -155,15 +155,15 @@ final class LearnedRowView: NSView {
 /// The host's reason, in Italian.
 func memoryErrorText(_ code: Int, reason: String?) -> String {
     switch (code, reason ?? "") {
-    case (403, _): return "Accedi alla chat per vedere la memoria."
-    case (_, "empty"), (_, "text_required"): return "Scrivi qualcosa prima di salvare."
-    case (_, "too_long"): return "Una voce può avere al massimo 300 caratteri."
-    case (_, "full"): return "La memoria è piena: togli o accorcia una voce prima di aggiungerne altre."
-    case (_, "too_many_pending"): return "Ci sono già 10 proposte: conferma o elimina quelle che hai."
-    case (_, "not_found"): return "Questa voce non c’è più."
-    case (_, "unreadable"): return "Il file della memoria è danneggiato e non viene toccato. Esporta la diagnostica dal menu Earendel."
-    case (404, _): return "Questa versione del modulo locale non ha ancora la memoria."
-    case (500, _): return "La memoria non si è potuta salvare. Riprova."
+    case (403, _): return L("Accedi alla chat per vedere la memoria.")
+    case (_, "empty"), (_, "text_required"): return L("Scrivi qualcosa prima di salvare.")
+    case (_, "too_long"): return L("Una voce può avere al massimo 300 caratteri.")
+    case (_, "full"): return L("La memoria è piena: togli o accorcia una voce prima di aggiungerne altre.")
+    case (_, "too_many_pending"): return L("Ci sono già 10 proposte: conferma o elimina quelle che hai.")
+    case (_, "not_found"): return L("Questa voce non c’è più.")
+    case (_, "unreadable"): return L("Il file della memoria è danneggiato e non viene toccato. Esporta la diagnostica dal menu Earendel.")
+    case (404, _): return L("Questa versione del modulo locale non ha ancora la memoria.")
+    case (500, _): return L("La memoria non si è potuta salvare. Riprova.")
     default: return L("Il modulo locale non risponde. Riprova tra qualche secondo.")
     }
 }

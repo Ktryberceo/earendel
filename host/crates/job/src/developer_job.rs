@@ -177,6 +177,9 @@ pub struct State {
     pub completed_check_batches: HashMap<String, BTreeSet<String>>,
     pub started: f64,
     pub deadline: f64,
+    /// Seconds kept before the deadline while the turns run, for the final pass at the time limit
+    /// (tool_loop `finish_at_limit`): `remaining` counts them as spent until the pass starts.
+    pub reserve_s: f64,
     pub history: Vec<Value>,
     pub feedback: Vec<Value>,
     pub progress: Map<String, Value>,
@@ -320,6 +323,7 @@ impl Job {
             completed_check_batches: HashMap::new(),
             started,
             deadline: started,
+            reserve_s: 0.0,
             history: Vec::new(),
             feedback: Vec::new(),
             progress: Map::new(),
@@ -639,7 +643,10 @@ impl Job {
         if h.cancel.is_set() {
             return Err(JobError::cancelled());
         }
-        let remaining = self.st().deadline - monotonic();
+        let remaining = {
+            let st = self.st();
+            st.deadline - st.reserve_s - monotonic()
+        };
         if remaining <= 0.0 {
             return Err(JobError::timeout("developer_deadline"));
         }
@@ -1031,7 +1038,14 @@ impl Job {
         } else if let Some(format) = contract["static_format"].as_str().filter(|_| recipe.is_none()) {
             let paths = crate::developer_checker::source_paths(h.workspace);
             let profile = if format == "html" { "check_web" } else { "check_static_file" };
-            checks.push(json!({"profile": profile, "path": crate::static_delivery::entry(format, &paths, contract["request"].as_str().unwrap_or(""))}));
+            let path = crate::static_delivery::entry(format, &paths, contract["request"].as_str().unwrap_or(""));
+            // A data file of a name the host made up (no such file, none named in the request) is not a
+            // deliverable to check: collaudo-f72833bb e4 reported «file output.json: no» in a Python
+            // project whose request said only «the data saved in a JSON file».
+            let invented = path.as_ref().is_some_and(|p| !paths.contains(p) && *p == format!("output.{format}"));
+            if format == "html" || !invented {
+                checks.push(json!({"profile": profile, "path": path}));
+            }
         } else if runtime.as_str() == Some("rust") {
             let files = h.workspace.list_files()?;
             let paths: Vec<Value> = py::items(&files)

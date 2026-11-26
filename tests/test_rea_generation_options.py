@@ -747,7 +747,7 @@ class AggregateReviewTests(unittest.IsolatedAsyncioTestCase):
             if 'otto relazioni' in text:
                 job.deadline = rea_job.time.monotonic() + .10
         job, memory = self.make_job(notify=notify, memory=MemoryTransport(blocked_at=2, thinking_text='synthetic pending'))
-        self.assertEqual(job.deadline - job.started, 900)
+        self.assertAlmostEqual(job.deadline - job.started, 900, places=6)
         async with asyncio.timeout(1):
             with self.assertRaisesRegex(TimeoutError, '^local_model_timeout$'):
                 await self.execute(job, memory)
@@ -963,7 +963,7 @@ class AggregateNonThinkingTests(unittest.IsolatedAsyncioTestCase):
         async def notify(text):
             if 'otto relazioni' in text: job.deadline = rea_job.time.monotonic() + .05
         job, memory = self.make_job(notify=notify, memory=MemoryTransport(blocked_at=2))
-        self.assertEqual(job.deadline - job.started, 900)
+        self.assertAlmostEqual(job.deadline - job.started, 900, places=6)
         async with asyncio.timeout(1):
             with self.assertRaisesRegex(TimeoutError, '^local_model_timeout$'):
                 await self.execute(job, memory)

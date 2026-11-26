@@ -1305,3 +1305,202 @@ fn test_the_shown_command_uses_the_project_venv_and_node_modules() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&bare);
 }
+
+/// collaudo-f72833bb, 2026-11-26: the delivery told the person to run «python3 main.py» in a
+/// project whose files were data_generator.py and analyzer.py. The brief's default command is shown
+/// only when the project has that file.
+#[test]
+fn the_default_command_is_shown_only_when_its_file_is_there() {
+    let dir = std::env::temp_dir().join(format!("earendel-entry-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("analyzer.py"), "print(1)\n").unwrap();
+    let shown = dir.to_string_lossy().to_string();
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &Value::Null, Some(&shown), &Value::Null).unwrap();
+    assert!(!text.contains("main.py"), "{text}");
+    assert!(text.contains(&format!("cd {shown}")), "{text}");
+    std::fs::write(dir.join("main.py"), "print(1)\n").unwrap();
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &Value::Null, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("python3 main.py"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// collaudo-f72833bb e2, 2026-11-26: the job's only clean run of the project was the chain
+/// «mkdir -p build/run && cd build/run && python3 ../../data_generator.py && python3 ../../analyzer.py»
+/// (journal seq 38). The delivery showed no command at all, and nothing said the files were in
+/// build/run. The person gets that run, rewritten for a plain Terminal, and it works there.
+#[test]
+fn a_chained_run_of_the_project_is_shown_as_the_person_types_it_and_says_where_the_files_are() {
+    let dir = std::env::temp_dir().join(format!("earendel-chain-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("build/venv/bin")).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/python3", dir.join("build/venv/bin/python3")).unwrap();
+    std::fs::write(dir.join("data_generator.py"), "open('visits.csv', 'w').write('a,1\\n')\n").unwrap();
+    std::fs::write(dir.join("analyzer.py"), "print(open('visits.csv').read().strip())\nopen('totals.csv', 'w').write('a,1\\n')\n").unwrap();
+    let command = |line: &str, exit: i64, out: &str| json!({"phase": "command", "command": line, "ok": exit == 0, "exit_code": exit, "stdout_head": out, "with_stdin": false});
+    let rows = vec![
+        command("build/venv/bin/python data_generator.py && build/venv/bin/python analyzer.py", 1, ""),
+        command("mkdir -p build/run && cd build/run && python3 ../../data_generator.py && python3 ../../analyzer.py", 0, "a,1"),
+        command("build/venv/bin/python build/run/analyzer.py --input build/run/gym_visits.csv", 2, ""),
+        command("mkdir -p build/run && cd build/run && python3 ../../data_generator.py && python3 ../../analyzer.py && ls -l", 0, "a,1\ntotal 8"),
+        command("build/venv/bin/python -c \"import pandas\"", 0, "x"),
+        command("python3 test_analyzer.py", 0, "ok"),
+    ];
+    let root = dir.clone();
+    let exists = |p: &str| root.join(p).exists();
+    assert!(earendel_job::developer_tools::example_from_where(&Value::Array(rows.clone()), &exists).is_none());
+    let example = super::chained_example(&rows, &exists).expect("the clean chain is the example");
+    assert_eq!(example["command"], "mkdir -p build/run && cd build/run && python3 ../../data_generator.py && python3 ../../analyzer.py");
+    assert_eq!(example["folder"], "build/run");
+    let shown = dir.to_string_lossy().to_string();
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("mkdir -p build/run && cd build/run && ../../build/venv/bin/python3 ../../data_generator.py && ../../build/venv/bin/python3 ../../analyzer.py"), "{text}");
+    assert!(text.contains("build/run") && text.contains("ha stampato `a,1`"), "{text}");
+    assert!(text.contains("Il comando lavora nella cartella build/run del progetto"), "{text}");
+    // Typed in a plain shell, as the person would: the files appear where the text says.
+    let block = text.split("```\n").nth(1).unwrap().split("\n```").next().unwrap().to_string();
+    let out = std::process::Command::new("/bin/sh").args(["-c", &block]).env_clear().env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).trim() == "a,1", "{text} {out:?}");
+    assert!(dir.join("build/run/totals.csv").is_file());
+    // The English app says the same.
+    let english = earendel_i18n::FORCED.with(|f| f.replace(Some(true)));
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    earendel_i18n::FORCED.with(|f| f.set(english));
+    assert!(text.contains("The command works in the project's build/run folder"), "{text}");
+    // A chain that names a script the project no longer has, or runs something else, is not shown.
+    assert!(super::chained_example(&[command("cd build && python3 ../gone.py", 0, "x")], &exists).is_none());
+    assert!(super::chained_example(&[command("cd build/run && rm -rf ../..", 0, "")], &exists).is_none());
+    assert!(super::chained_example(&[command("cd ../.. && python3 analyzer.py", 0, "")], &exists).is_none());
+    // collaudo-unica 2026-11-25: a run naming an input file the job deleted is not shown, chained or not.
+    assert!(super::chained_example(&[command("./build/app --top 3 sample.txt", 0, "x")], &exists).is_none());
+    assert!(super::chained_example(&[command("python3 analyzer.py sample.txt", 0, "")], &exists).is_none());
+    assert!(super::chained_example(&[command("cd build && python3 ../analyzer.py ../sample.txt", 0, "")], &exists).is_none());
+    assert!(super::chained_example(&[command("python3 analyzer.py --top 3", 0, "")], &exists).is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// collaudo 2026-11-26 (e1, e3, n1: «it stopped on an error (turn_limit)»; e5: «I could not answer: the
+/// job stopped on an error»): every way a job can end without a delivery says, in words a person
+/// reads, what happened and what to do next, in Italian and in English. The reasons are the ones the
+/// code produces: `stop_result` in tool_loop.rs (turn_limit, no_tool_calls, an engine refusal repeated
+/// three times), `run_tool_loop`'s caught errors (developer_deadline, local_model_*, internal_error, any
+/// ValueError message such as host_support_changed), the plan engine's correction_limit.
+#[test]
+fn every_way_a_job_stops_is_said_plainly_with_a_next_step_in_both_languages() {
+    let reasons = [
+        "turn_limit", "no_tool_calls", "correction_limit", "developer_deadline", "local_model_timeout", "project_context_too_large",
+        "local_model_failed", "local_model_unreachable", "local_model_incomplete", "local_model_truncated", "local_model_invalid",
+        "model_output_too_large", "internal_error", "host_support_changed", "unfinished_verification_no_progress", "developer_failed",
+    ];
+    let loading = json!({"metrics": {"upstream_status": 503}});
+    let code = pycompat::pyre!(r"\b[a-z0-9]+_[a-z0-9_]+\b");
+    let next_it = ["Scrivimi", "scrivimi", "Riprova", "riprova", "Chiedimi", "chiedimi", "Prova ", "Riavvia", "Installalo", "Allegalo", "Scegli"];
+    let next_en = ["Tell me", "tell me", "Try again", "try again", "Ask me", "ask me", "Try ", "Restart", "Install it", "Attach it", "Choose"];
+    for english in [false, true] {
+        let before = earendel_i18n::FORCED.with(|f| f.replace(Some(english)));
+        let next = if english { &next_en } else { &next_it };
+        for reason in reasons {
+            for result in [json!({}), loading.clone()] {
+                let failed = failure_text(reason, &result, &[]).unwrap();
+                for text in [incomplete_text(&failed), super::nothing_kept_text(&failed, reason, &result), super::run_only_failure_text(reason)] {
+                    assert!(!code.is_search(&text), "{reason}: internal word in «{text}»");
+                    assert!(next.iter().any(|n| text.contains(n)), "{reason}: no next step in «{text}»");
+                    if english {
+                        assert!(!["Il lavoro", "Non ho", "progetto", "modello"].iter().any(|w| text.contains(w)), "{reason}: Italian in «{text}»");
+                    }
+                }
+            }
+        }
+        // A model still loading is told apart from a model that broke.
+        assert_ne!(failure_text("local_model_failed", &loading, &[]).unwrap(), failure_text("local_model_failed", &json!({}), &[]).unwrap());
+        earendel_i18n::FORCED.with(|f| f.set(before));
+    }
+    assert!(failure_text("turn_limit", &json!({}), &[]).unwrap().contains("tutti i passi"));
+    // An error raised in the host itself (owned.rs `Err(Exc)`): by its message, never one sentence for all.
+    let raised = ["project_prerequisite_missing", "project_confinement_unavailable", "attachment_unreadable", "copied_data_selection_required",
+                  "artifact_publication_failed", "source_finalization_timeout", "developer_deadline", "unsafe_job_record", "KeyError"];
+    for english in [false, true] {
+        let before = earendel_i18n::FORCED.with(|f| f.replace(Some(english)));
+        let next = if english { &next_en } else { &next_it };
+        for reason in raised {
+            let text = super::broken_job_text(reason, "");
+            assert!(!code.is_search(&text) && next.iter().any(|n| text.contains(n)), "{reason}: «{text}»");
+            if english {
+                assert!(!["Il lavoro", "Non ho", "progetto", "modello"].iter().any(|w| text.contains(w)), "{reason}: Italian in «{text}»");
+            }
+        }
+        earendel_i18n::FORCED.with(|f| f.set(before));
+    }
+    assert!(!super::broken_job_text("project_prerequisite_missing", "").contains("errore interno"));
+}
+
+/// A regenerated answer that cannot be given again said «Invia un nuovo turno esplicito» and
+/// «L’artefatto precedente non è più verificabile»: words of the code, not of a person, and no step.
+#[test]
+fn a_replay_that_cannot_be_given_says_what_to_do_in_plain_words() {
+    for english in [false, true] {
+        let before = earendel_i18n::FORCED.with(|f| f.replace(Some(english)));
+        for kind in ["changed", "file_gone", "stopped"] {
+            let text = super::owned::replay_refusal(kind);
+            for word in ["turno", "turn", "verificabil", "verified", "artefatt", "artifact", "incomplet"] {
+                assert!(!text.contains(word), "{kind}: «{word}» in «{text}»");
+            }
+            assert!(text.contains(if english { "new message" } else { "nuovo messaggio" }), "{kind}: no next step in «{text}»");
+        }
+        earendel_i18n::FORCED.with(|f| f.set(before));
+    }
+}
+
+/// A Stop whose closing the chat did not confirm said «la chiusura del lavoro nell’interfaccia non è
+/// confermata»: the host's words, with nothing to do. The person reads what to do.
+#[test]
+fn a_stop_the_chat_did_not_confirm_says_what_to_do() {
+    for (english, step) in [(false, "riaprila"), (true, "open it again")] {
+        let before = earendel_i18n::FORCED.with(|f| f.replace(Some(english)));
+        let text = tr(super::CANCELLED_HOLD);
+        earendel_i18n::FORCED.with(|f| f.set(before));
+        assert!(text.contains(step) && !text.contains("interfac"), "{text}");
+    }
+}
+
+/// Job e2 (collaudo-f72833bb, 2026-11-26): the results were in build/run/ and the delivery did not
+/// say so. After the command the person reads which files are under build/, with their path; never the
+/// libraries (build/venv, build/node_modules) or caches, at most eight.
+#[test]
+fn the_files_a_run_left_under_build_are_named_after_the_command() {
+    let dir = std::env::temp_dir().join(format!("earendel-outputs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for path in ["build/venv/bin/python3", "build/node_modules/x/index.js", "build/__pycache__/a.pyc", "build/.hidden", "build/run/totals.csv", "build/run/chart.png", "main.py"] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+    }
+    let shown = dir.to_string_lossy().to_string();
+    let example = json!({"command": "python3 main.py", "output": "ok"});
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("build/run/chart.png, build/run/totals.csv"), "{text}");
+    let listed = text.lines().find(|l| l.starts_with("I file in build/:")).expect("the line");
+    assert_eq!(listed, "I file in build/: build/run/chart.png, build/run/totals.csv.", "{text}");
+    let english = earendel_i18n::FORCED.with(|f| f.replace(Some(true)));
+    let text_en = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    earendel_i18n::FORCED.with(|f| f.set(english));
+    assert!(text_en.contains("The files under build/:") && text_en.contains("build/run/totals.csv"), "{text_en}");
+    for i in 0..10 {
+        std::fs::write(dir.join(format!("build/run/out{i}.txt")), "x").unwrap();
+    }
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("e altri 4"), "eight named, the rest counted: {text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// First install, 2026-11-26: a Mac with no Node, no Rust or no Apple command line tools. The
+/// person reads which tool is missing and how to get it, not a list of every tool of every language.
+#[test]
+fn a_missing_tool_is_named_with_the_way_to_get_it() {
+    let node = super::broken_job_text("project_prerequisite_missing: node", "");
+    assert!(node.contains("Node.js") && node.contains("nodejs.org") && !node.contains("rustc"), "{node}");
+    let rust = super::broken_job_text("project_prerequisite_missing: rustc, clang", "");
+    assert!(rust.contains("rustup.rs") && rust.contains("xcode-select --install") && !rust.contains("Node"), "{rust}");
+    let english = earendel_i18n::in_english(|| super::broken_job_text("project_prerequisite_missing: node", ""));
+    assert!(english.starts_with("The job did not start. Node.js is not installed on this Mac: install it from nodejs.org"), "{english}");
+    assert!(super::broken_job_text("project_prerequisite_missing", "").contains("manca lo strumento"), "the plain reason keeps its text");
+}

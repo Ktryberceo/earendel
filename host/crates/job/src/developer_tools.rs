@@ -235,7 +235,7 @@ fn with_shared_tools(mut table: Value) -> Value {
 /// `check_web`, offered only in web jobs (appended, so every other job's tool table is unchanged).
 pub fn web_tool() -> Value {
     json!({"type": "function", "function": {"name": "check_web",
-        "description": "For a delivered HTML page: the host serves the project's files and opens the page in a real browser (no network), does your steps as a person would, and returns the text the page shows, its controls, console errors and missing files; a screenshot goes to build/web-check/. Use it to check that the page works and changes when it should.",
+        "description": "For a delivered HTML page: the host serves the project's files and opens the page in a real browser (no network), does your steps as a person would, and returns the text the page shows, its controls, console errors and missing files, and `drawing`: what each canvas really shows (how much is one flat colour, where the paint lies, drawing that falls outside the canvas or the window). A screenshot goes to build/web-check/. Use it to check that the page works, changes when it should and draws what you meant.",
         "parameters": {"type": "object", "properties": {
             "steps": {"type": "array", "description": "In order, at most 10, e.g. [{\"action\": \"click\", \"target\": \"GIOCA\"}, {\"action\": \"press\", \"text\": \"Space\"}, {\"action\": \"wait\", \"seconds\": 3}]. click (target: a visible name; none: the page's drawing), type (target: the field's label, text), press (text: a key, Space, Enter, ArrowLeft…), hold (text: a key, seconds), drag (text: dx,dy), wait (seconds, up to 5). Each step returns the page text after it and which numbers changed.",
                       "items": {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "type", "press", "hold", "drag", "wait"]}, "target": {"type": "string"}, "text": {"type": "string"}, "seconds": {"type": "number"}}, "required": ["action"]}},
@@ -833,9 +833,27 @@ pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
     Some(json!({"command": command, "output": text::head(&output, 80)}))
 }
 
+/// The words of a run that name a file: a relative path with an extension or a folder, never an
+/// option, a number or the built program itself.
+pub fn file_arguments(command: &str) -> Vec<String> {
+    let file = pyre!(r"^[\w./-]*[\w-]\.[A-Za-z][A-Za-z0-9]{0,4}$|^[\w.-]+/[\w./-]+$");
+    text::split_ws(command)
+        .into_iter()
+        .filter(|w| !w.starts_with('-') && !w.starts_with('/') && !matches!(*w, "build/app" | "./build/app") && file.is_match(w))
+        .map(|w| w.trim_start_matches("./").to_string())
+        .collect()
+}
+
 /// `example_from(history)`: the delivery's example, the last recorded clean run of the program
 /// itself, or None.
 pub fn example_from(history: &Value) -> Option<Value> {
+    example_from_where(history, &|_| true)
+}
+
+/// [`example_from`], skipping a run that names a file the project no longer has (`exists` says):
+/// the person cannot repeat it (collaudo-unica 2026-11-25: «./build/app --top 3 sample.txt» was
+/// shown after the job had deleted sample.txt, and failed with «cannot open sample.txt»).
+pub fn example_from_where(history: &Value, exists: &dyn Fn(&str) -> bool) -> Option<Value> {
     for row in history.as_array()?.iter().rev() {
         if !row.is_object() || get(row, "phase").as_str() != Some("command") || !get(row, "command").is_string() {
             continue;
@@ -846,7 +864,9 @@ pub fn example_from(history: &Value) -> Option<Value> {
         }
         let result = json!({"ok": get(row, "ok"), "exit_code": get(row, "exit_code"), "stdout": get(row, "stdout_head")});
         if let Some(found) = example("run_command", &arguments, &result) {
-            return Some(found);
+            if file_arguments(found["command"].as_str().unwrap_or("")).iter().all(|path| exists(path)) {
+                return Some(found);
+            }
         }
     }
     None
@@ -1158,6 +1178,22 @@ mod example_tests {
         assert_eq!(example_from(&history), Some(json!({"command": "build/app 120", "output": "500.00"})));
         assert_eq!(example_from(&json!([])), None);
         assert_eq!(example_from(&json!([{"phase": "command", "program": "build/app", "ok": true, "exit_code": 0}])), None);
+    }
+
+    /// collaudo-unica, 2026-11-25: the job ran «build/app --top 3 sample.txt», deleted sample.txt and
+    /// the delivery still showed that command. A run on a file that is gone is not the example.
+    #[test]
+    fn the_example_never_names_a_file_the_project_no_longer_has() {
+        let row = |command: &str, out: &str| json!({"phase": "command", "program": "build/app", "ok": true, "exit_code": 0, "command": command, "with_stdin": false, "stdout_head": out});
+        let history = json!([row("build/app notes/long.txt", "12 lines\n"), row("python3 main.py add Dune", "ok\n"), row("build/app --top 3 sample.txt", "the 7\n")]);
+        let gone = |path: &str| path != "sample.txt";
+        assert_eq!(example_from_where(&history, &gone), Some(json!({"command": "python3 main.py add Dune", "output": "ok"})));
+        assert_eq!(example_from_where(&history, &|path: &str| path == "main.py"), Some(json!({"command": "python3 main.py add Dune", "output": "ok"})));
+        assert_eq!(example_from_where(&history, &|_: &str| false), None, "every run names a missing file");
+        assert_eq!(example_from(&history), Some(json!({"command": "build/app --top 3 sample.txt", "output": "the 7"})));
+        assert_eq!(file_arguments("build/app --top 3 sample.txt"), vec!["sample.txt"]);
+        assert_eq!(file_arguments("python3 src/tool.py ./data/in.csv 3.5 -o out.json v2"), vec!["src/tool.py", "data/in.csv", "out.json"]);
+        assert!(file_arguments("./build/app 120 --rate 0.07 hello").is_empty());
     }
 }
 

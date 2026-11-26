@@ -62,11 +62,37 @@ pub const ENVIRONMENT: [(&str, &str); 4] = [
 ];
 
 fn environment_for(request: &Value, runtime: &Value) -> &'static str {
-    match request.as_str().and_then(crate::static_delivery::format) {
+    let named = request.as_str().and_then(crate::static_delivery::format);
+    // `html` as the runtime: the contract chose a page for a request that names no technology.
+    match named.or((runtime.as_str() == Some("html")).then_some("html")) {
         Some("html") => "Deliver the HTML itself in the project source tree. The person opens the page directly in a browser. The host opens it with check_web.",
         Some(_) => "Deliver the requested data or text file directly in the project source tree. The host reads the delivered file.",
         None => ENVIRONMENT.iter().find(|(name, _)| Some(*name) == runtime.as_str()).map_or("", |(_, text)| *text),
     }
+}
+
+/// `environment` with what the offline mirror lacks right now for `runtime`, read in `mirror`
+/// ([`earendel_sandbox::offline::missing_libraries`]: which libraries, why, what to use instead).
+/// Live, 2026-11-26: the node text promised express and vitest while only the Python wheels had
+/// arrived, and a job searched the disk for them for its whole budget.
+pub fn with_mirror_note(environment: &str, runtime: &Value, mirror: Option<&std::path::Path>) -> String {
+    match (runtime.as_str(), mirror) {
+        (Some(rt), Some(dir)) if !environment.is_empty() => match earendel_sandbox::offline::missing_libraries(dir, rt) {
+            Some(note) => format!("{environment} {note}"),
+            None => environment.to_string(),
+        },
+        _ => environment.to_string(),
+    }
+}
+
+/// The mirror a job reads now; none in a test that did not name one (`EARENDEL_TEST_ISOLATION`
+/// without `EARENDEL_OFFLINE_PACKAGES`), so a brief's text never depends on the Mac it runs on.
+fn mirror_now() -> Option<std::path::PathBuf> {
+    let named = std::env::var_os("EARENDEL_OFFLINE_PACKAGES").is_some_and(|v| !v.is_empty());
+    if std::env::var_os("EARENDEL_TEST_ISOLATION").is_some() && !named {
+        return None;
+    }
+    Some(earendel_sandbox::toolchains::mirror_dir())
 }
 
 const ITALIAN: [&str; 23] = [
@@ -126,7 +152,7 @@ pub fn brief_messages(request: &Value, runtime: &Value, files: &Value) -> Result
 /// `written`: the value of `EARENDEL_BRIEF_LANGUAGE`.
 pub fn brief_messages_with(request: &Value, runtime: &Value, files: &Value, written: Option<&str>) -> Result<Value, PyFail> {
     // Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
-    let mut environment = environment_for(request, runtime).to_string();
+    let mut environment = with_mirror_note(environment_for(request, runtime), runtime, mirror_now().as_deref());
     let language = request_language(request);
     // The brief guides the work in English, whatever the person's language: on Italian requests it passed
     // 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
@@ -430,7 +456,7 @@ pub fn numbered_items(brief: &Value) -> Result<Map<String, Value>, PyFail> {
 
 pub fn check_messages(request: &Value, brief: &Value, runtime: &Value) -> Result<Value, PyFail> {
     let rows: Vec<String> = numbered_items(brief)?.iter().map(|(key, t)| format!("{key}. {}", pyv::fstr(t))).collect();
-    let environment = environment_for(request, runtime);
+    let environment = with_mirror_note(environment_for(request, runtime), runtime, mirror_now().as_deref());
     let mut user = format!("<request>\n{}\n</request>\n", pyv::fstr(request));
     if !environment.is_empty() {
         user += &format!("<environment>{environment}</environment>\n");
@@ -768,11 +794,18 @@ pub fn blocking_questions(brief: &Value) -> Result<Vec<Value>, PyFail> {
     let brief = if truthy(brief) { brief.clone() } else { json!({}) };
     let mut out = Vec::new();
     for q in questions(&brief)? {
-        if truthy(pyv::get_or_null(&q, "changes_result")?) {
+        if stops_the_job(&q)? {
             out.push(q);
         }
     }
     Ok(out)
+}
+
+/// A question stops the job only when the brief has no default for it: with a default the job goes
+/// on and the delivery says which choice was made, so the person corrects it in the chat instead of
+/// waiting for a round trip before anything exists.
+fn stops_the_job(q: &Value) -> Result<bool, PyFail> {
+    Ok(truthy(pyv::get_or_null(q, "changes_result")?) && !truthy(pyv::get_or_null(q, "default")?))
 }
 
 fn concat(prefix: &str, value: &Value) -> Result<String, PyFail> {
@@ -823,22 +856,22 @@ pub fn planned_programs(brief: &Value) -> Vec<String> {
 pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
     let mut lines;
     if truthy(pyv::get_or_null(brief, "summary")?) {
-        lines = vec![concat("Ecco cosa preparo: ", pyv::idx(brief, "summary")?)?];
+        lines = vec![concat(earendel_i18n::tr("Ecco cosa preparo: "), pyv::idx(brief, "summary")?)?];
     } else {
-        lines = vec![concat("Ecco cosa preparo: ", pyv::idx(brief, "goal")?)?];
+        lines = vec![concat(earendel_i18n::tr("Ecco cosa preparo: "), pyv::idx(brief, "goal")?)?];
         let requirements = pyv::idx(brief, "requirements")?;
         for (i, item) in pyv::head_items(requirements, limit)?.iter().enumerate() {
             lines.push(format!("{}. {}", i + 1, pyv::fstr(item)));
         }
         let total = pyv::len(requirements)? as i128;
         if total > limit {
-            lines.push(format!("… e altri {} requisiti.", total - limit));
+            lines.push(earendel_i18n::trf!("… e altri {} requisiti.", total - limit));
         }
     }
     lines.extend(target_notes(brief));
     let mut assumed = Vec::new();
     for q in questions(brief)? {
-        if !truthy(pyv::get_or_null(&q, "changes_result")?) && truthy(pyv::get_or_null(&q, "default")?) {
+        if !stops_the_job(&q)? && truthy(pyv::get_or_null(&q, "default")?) {
             assumed.push(q);
         }
     }
@@ -852,23 +885,18 @@ pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
                     .to_string(),
             );
         }
-        lines.push(format!("Dove non l’hai detto, scelgo: {}.", defaults.join("; ")));
+        lines.push(earendel_i18n::trf!("Dove non l’hai detto, scelgo: {}.", defaults.join("; ")));
     }
     Ok(lines.join("\n"))
 }
 
 pub fn questions_text(brief: &Value) -> Result<String, PyFail> {
     let asked = blocking_questions(brief)?;
-    let mut lines = vec![understood(brief, 10)?, String::new(), "Prima di scrivere il codice mi serve sapere:".to_string()];
+    let mut lines = vec![understood(brief, 10)?, String::new(), earendel_i18n::tr("Prima di scrivere il codice mi serve sapere:").to_string()];
     for (i, q) in asked.iter().enumerate() {
-        let mut line = format!("{}. {}", i + 1, pyv::fstr(pyv::idx(q, "question")?));
-        let default = pyv::get_or_null(q, "default")?;
-        if truthy(default) {
-            line += &format!(" (altrimenti: {})", pyv::fstr(pyv::idx(q, "default")?));
-        }
-        lines.push(line);
+        lines.push(format!("{}. {}", i + 1, pyv::fstr(pyv::idx(q, "question")?)));
     }
-    lines.push("Rispondi qui e riprendo da questa richiesta.".to_string());
+    lines.push(earendel_i18n::tr("Rispondi qui e riprendo da questa richiesta.").to_string());
     Ok(lines.join("\n"))
 }
 
@@ -972,6 +1000,23 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
 
 #[cfg(test)]
 mod tests {
+    /// What the brief reads for a Node job while npm's part of the mirror downloads, and nothing extra
+    /// once it is there.
+    #[test]
+    fn the_brief_says_which_libraries_are_missing_right_now() {
+        let dir = std::env::temp_dir().join(format!("earendel-brief-mirror-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("status.json"), r#"{"npm": {"state": "downloading", "percent": 37}}"#).unwrap();
+        let node = super::environment_for(&serde_json::json!("an Express API with vitest tests"), &serde_json::json!("node"));
+        let said = super::with_mirror_note(node, &serde_json::json!("node"), Some(&dir));
+        assert!(said.starts_with(node) && said.contains("still downloading, about 37%") && said.contains("Node.js built-in modules"), "{said}");
+        std::fs::create_dir_all(dir.join("npm/cache")).unwrap();
+        assert_eq!(super::with_mirror_note(node, &serde_json::json!("node"), Some(&dir)), node);
+        assert_eq!(super::with_mirror_note(node, &serde_json::json!("node"), None), node, "no mirror read: as before");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     /// Live test 2026-10-31 (final13): two parts split as all the code against all the tests, which
@@ -1092,6 +1137,45 @@ mod tests {
         assert!(CHECK_LIMIT_S as f64 >= CHECK_TOKENS as f64 / 8.0);
     }
 
+    /// collaudo-f72833bb, 2026-11-26: «Build an Express API … Add vitest tests» became a brief for
+    /// «an Express-like API built using only Node.js built-in modules», because this text still
+    /// said «no express or other npm packages», written before the offline npm mirror existed.
+    /// collaudo-f72833bb, 2026-11-26: in the English app the questions before a job came in Italian
+    /// («Ecco cosa preparo… Prima di scrivere il codice mi serve sapere… altrimenti… Rispondi qui»).
+    #[test]
+    fn the_questions_before_a_job_follow_the_apps_language() {
+        let brief = json!({"goal": "A football game.", "requirements": ["a", "b"], "interfaces": [], "constraints": [], "acceptance": [], "targets": [],
+            "open_questions": [{"question": "How many players?", "default": "", "changes_result": true}]});
+        let english = earendel_i18n::in_english(|| questions_text(&brief).unwrap());
+        assert!(english.starts_with("Here is what I will make: A football game."), "{english}");
+        assert!(english.contains("Before I write the code I need to know:") && english.contains("1. How many players?") && english.ends_with("Answer here and I carry on from this request."), "{english}");
+        for italian in ["Ecco", "Prima di", "Rispondi"] {
+            assert!(!english.contains(italian), "{italian}: {english}");
+        }
+        assert!(questions_text(&brief).unwrap().starts_with("Ecco cosa preparo: A football game."));
+    }
+
+    /// collaudo-f72833bb, 2026-11-26: «make me an 8-bit football game with physics and sounds» was
+    /// routed to one offline HTML page, but its brief read the Python environment and planned
+    /// «an 8-bit style football game using Python».
+    #[test]
+    fn a_page_chosen_by_the_contract_is_briefed_as_a_page() {
+        let request = json!("make me an 8-bit football game with physics and sounds");
+        assert!(environment_for(&request, &json!("html")).contains("HTML"));
+        assert!(environment_for(&request, &json!("python")).contains("Python"));
+        let brief = brief_messages(&request, &json!("html"), &Value::Null).unwrap();
+        let user = brief[1]["content"].as_str().unwrap();
+        assert!(user.contains("Deliver the HTML itself") && !user.contains("python3 main.py"), "{user}");
+    }
+
+    #[test]
+    fn the_node_environment_offers_the_offline_packages() {
+        let node = ENVIRONMENT.iter().find(|(k, _)| *k == "node").map(|(_, v)| *v).unwrap();
+        assert!(!node.contains("no express") && !node.contains("built-in modules only") && !node.contains("no npm"), "{node}");
+        assert!(node.contains("express") && node.contains("vitest") && node.contains("skill offline-packages") && node.contains("build/node_modules"), "{node}");
+        assert!(node.contains("node main.js"), "{node}");
+    }
+
     #[test]
     fn test_the_environment_says_when_cargo_works() {
         // test_environment_gaps.BriefFaithful; since 2026-11-25 cargo runs, offline, for a std-only package.
@@ -1127,6 +1211,18 @@ mod tests {
         assert!(text.starts_with("Ecco cosa preparo: Uno strumento che conta i colori."));
         assert!(text.contains("tema scuro"));
         assert!(blocking_questions(&brief()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_question_with_a_default_never_stops_the_job() {
+        let mut b = brief();
+        b["open_questions"] = json!([
+            {"question": "Si spara o si schiva?", "changes_result": true, "default": "si spara"},
+            {"question": "Quale file leggo?", "changes_result": true, "default": ""}]);
+        let asked = blocking_questions(&b).unwrap();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0]["question"], "Quale file leggo?");
+        assert!(understood(&b, 10).unwrap().contains("si spara"));
     }
 
     #[test]

@@ -316,6 +316,19 @@ pub fn vision_installed(models: Option<&[String]>) -> bool {
     models.is_some_and(|list| list.iter().any(|m| m == VISION_MODEL))
 }
 
+/// Whether a job may offer `view_image`: the vision model is installed (`tags`, `/api/tags`) and the
+/// engine keeps more than one model in memory (`ps`, `/api/ps`; memory «one» holds only the job's
+/// model, so the vision model never loads: job n2, 2026-11-26, 59 s lost).
+pub fn job_vision(tags: Option<&[String]>, ps: Option<&[u8]>) -> bool {
+    vision_installed(tags) && !ps.is_some_and(crate::chat_agent::one_model_in_ps)
+}
+
+/// `/api/ps` of the model engine, or None when it does not answer.
+pub fn ollama_ps(ollama: &str) -> Option<Vec<u8>> {
+    let request = crate::resident_model::io::HttpRequest::get(format!("{ollama}/api/ps"), 3.0);
+    crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
+}
+
 /// The probe of this Mac: programs where the sandbox looks, Ollama's list, the support folder.
 pub fn this_mac() -> Probe {
     let home = PathBuf::from(earendel_sandbox::workspace::home());
@@ -358,6 +371,20 @@ fn is_executable(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Job n2 (collaudo-02b1e52a, 2026-11-26): `view_image` was offered with memory «one», where the
+    /// vision model can never load beside the job's model; the call failed after 59 s.
+    #[test]
+    fn a_job_is_offered_view_image_only_when_the_vision_model_can_load() {
+        let tags = vec![super::VISION_MODEL.to_string(), "qwen3.6:35b-coding".to_string()];
+        let one = br#"{"memory_mode":"one","models":[]}"#;
+        let two = br#"{"memory_mode":"two","models":[]}"#;
+        assert!(!super::job_vision(Some(&tags), Some(one)), "one model in memory: no view_image");
+        assert!(super::job_vision(Some(&tags), Some(two)));
+        assert!(super::job_vision(Some(&tags), None), "Ollama, or an engine that says nothing: two");
+        assert!(!super::job_vision(Some(&["qwen3.6:35b-coding".to_string()]), Some(two)), "not installed");
+        assert!(!super::job_vision(None, Some(two)));
+    }
+
     #[test]
     fn view_image_needs_the_vision_model_listed() {
         let listed = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();

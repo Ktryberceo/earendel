@@ -143,7 +143,7 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
         let levelTitle = level.map { $0.prefix(1).uppercased() + $0.dropFirst() }
         let size = (row["size_bytes"] as? NSNumber)?.doubleValue ?? ((try? FileManager.default.attributesOfItem(atPath: path)[.size]) as? NSNumber)?.doubleValue ?? 0
         let text = (added ? L("Lo togli solo da questo elenco: il file resta sul Mac, dove l’hai messo.")
-                          : L("Si liberano \(String(format: "%.1f GB", size / 1e9).replacingOccurrences(of: ".", with: ",")) sul disco."))
+                          : L("Si liberano \(L10n.number(size / 1e9, digits: 1) + " GB") sul disco."))
             + (levelTitle.map { L(" Arc \($0) lo sta usando: torna prima al modello di Arc.") } ?? "")
         SettingsConfirm.ask(view.window, title: added ? L("Togliere \(name) dall’elenco?") : L("Rimuovere \(name)?"), text: text, action: added ? L("Togli") : L("Rimuovi")) { [weak self] in
             guard let self else { return }
@@ -198,7 +198,7 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
         if let files {
             for file in files.list {
                 guard let name = file["file"] as? String else { continue }
-                let size = ByteCountFormatter.string(fromByteCount: (file["size_bytes"] as? NSNumber)?.int64Value ?? 0, countStyle: .file)
+                let size = L10n.size((file["size_bytes"] as? NSNumber)?.int64Value ?? 0)
                 let button = SettingsControl.button("Scarica · " + size, self, #selector(downloadFoundPressed(_:))) as! SettingsButton
                 button.symbol = "arrow.down.to.line"
                 button.identifier = NSUserInterfaceItemIdentifier(name)
@@ -218,7 +218,7 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
             if let gb = inspect?["gb"] as? NSNumber, let arch = inspect?["architecture"] as? String {
                 let anywhere = ["light", "medium", "heavy"].contains { fits[$0] as? Bool == true }
                 badges = [SettingsBadge(anywhere ? L("Ci sta sul tuo Mac") : L("Troppo grande per questo Mac"), tone: anywhere ? .good : .bad, symbol: anywhere ? "checkmark.circle" : "xmark.octagon"),
-                          SettingsBadge(L("\(String(format: "%.1f", gb.doubleValue).replacingOccurrences(of: ".", with: ",")) GB caricato")),
+                          SettingsBadge(L("\(L10n.number(gb.doubleValue, digits: 1)) GB caricato")),
                           SettingsBadge(L("Contesto fino a \(((inspect?["ctx"] as? NSNumber)?.intValue ?? 0) / 1024)K")), SettingsBadge(arch)]
             } else if let error = row["error"] as? String {
                 detail = error

@@ -261,18 +261,18 @@ pub fn for_cloud_chat(root: Option<&Path>, references: Vec<Reference>) -> Vec<Re
 /// Why a file was not read, as the person reads it.
 pub fn reason(why: &str) -> &'static str {
     match why {
-        "no_project" => "questa chat non ha ancora un progetto",
-        "outside_project" => "è fuori dal progetto",
-        "hidden" => "è un file nascosto",
-        "link" => "è un collegamento",
-        "folder" => "è una cartella",
-        "too_large" => "è più grande di 1 MB",
-        "not_text" => "non è un file di testo",
-        "unreadable_document" => "non riesco a leggere il documento",
-        "too_many" => "troppi file in un messaggio (al massimo 8)",
-        "cloud_without_consent" => "il progetto non ha il consenso al cloud e questa chat usa un modello nel cloud (Progetti › il progetto › «Consenti il cloud»)",
-        "not_found" => "non esiste nel progetto",
-        _ => "non riesco a leggerlo",
+        "no_project" => crate::language::tr("questa chat non ha ancora un progetto"),
+        "outside_project" => crate::language::tr("è fuori dal progetto"),
+        "hidden" => crate::language::tr("è un file nascosto"),
+        "link" => crate::language::tr("è un collegamento"),
+        "folder" => crate::language::tr("è una cartella"),
+        "too_large" => crate::language::tr("è più grande di 1 MB"),
+        "not_text" => crate::language::tr("non è un file di testo"),
+        "unreadable_document" => crate::language::tr("non riesco a leggere il documento"),
+        "too_many" => crate::language::tr("troppi file in un messaggio (al massimo 8)"),
+        "cloud_without_consent" => crate::language::tr("il progetto non ha il consenso al cloud e questa chat usa un modello nel cloud (Progetti › il progetto › «Consenti il cloud»)"),
+        "not_found" => crate::language::tr("non esiste nel progetto"),
+        _ => crate::language::tr("non riesco a leggerlo"),
     }
 }
 
@@ -354,7 +354,7 @@ pub fn job_inputs(value: &Value) -> (Vec<(String, Vec<u8>)>, Option<String>) {
             Err(why) => missing.push(format!("@{path} ({})", reason(why))),
         }
     }
-    let line = (!missing.is_empty()).then(|| format!("Non ho copiato nel progetto: {}.", missing.join(", ")));
+    let line = (!missing.is_empty()).then(|| crate::language::trf!("Non ho copiato nel progetto: {}.", missing.join(", ")));
     (files, line)
 }
 

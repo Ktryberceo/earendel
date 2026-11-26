@@ -376,6 +376,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
         settings.onLanguage = { [weak self] locale in
             self?.webView?.evaluateJavaScript("localStorage.setItem('locale', '\(jsString(locale))'); location.reload();")
+            // The presentation's «Rispondimi in …» line in Memoria follows the new language (never a
+            // line the person edited or wrote): Arc reads it before every answer.
+            self?.onboardingMemory().followLanguage(english: locale == "en-US")
         }
         settings.onRestart = { relaunch() }
         settings.onWorkSettingsChanged = { [weak self] in self?.arcActivity.settingsChanged() }
@@ -2331,8 +2334,23 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
           });
           return made;
         };
-        const show = function(visible) {
+        // Where the Stop goes: Open WebUI's send button or, with nothing typed, the voice-mode button
+        // it shows in the same place (MessageInput.svelte, 0.11.4). Wiped install a04c2a1c: with an
+        // empty composer there was no #send-message-button, so a running job had no Stop in the chat.
+        let hidden = null;
+        const anchor = function() {
           const send = document.getElementById('send-message-button');
+          if (send) return send;
+          const box = document.getElementById('message-input-container');
+          if (!box) return null;
+          const round = Array.prototype.filter.call(box.querySelectorAll('button'), function(b) {
+            return b.id !== 'earendel-arc-stop' && b.id !== 'voice-input-button' && String(b.className).indexOf('rounded-full') >= 0;
+          });
+          return round.length ? round[round.length - 1] : null;
+        };
+        const show = function(visible) {
+          const send = anchor();
+          if (hidden && hidden !== send) { hidden.style.display = ''; hidden = null; }
           if (!send) {
             if (button && button.parentElement) button.remove();
             return;
@@ -2343,6 +2361,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             send.insertAdjacentElement('afterend', button);
           }
           send.style.display = visible ? 'none' : '';
+          hidden = visible ? send : null;
           if (!button) return;
           button.style.display = visible ? '' : 'none';
           button.disabled = stopping !== null && stopping === chat;
@@ -2365,6 +2384,8 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             .catch(() => show(false));
         };
         setInterval(poll, 2000);
+        // Typing swaps the voice-mode button for send (and back): the Stop follows at once, not at the next poll.
+        new MutationObserver(function() { if (chat) show(true); }).observe(document.documentElement, {childList: true, subtree: true});
       })();
       \(tokenLine)
       localStorage.setItem('locale', '\(preferredLocale())');
@@ -2681,16 +2702,21 @@ extension ChatWindow {
 // MARK: - La presentazione (Onboarding.swift, OnboardingView.swift)
 
 extension ChatWindow {
+    /// The presentation's writer to Memoria, through the host.
+    func onboardingMemory(_ store: OnboardingStore = OnboardingStore()) -> OnboardingMemory {
+        OnboardingMemory(store: store) { [weak self] method, path, body, done in
+            guard let self else { return done(0, nil) }
+            if let body { self.client.send(method, path, body: body, completion: done) } else { self.client.request(method, path, completion: done) }
+        }
+    }
+
     /// Over the chat, under the window's title bar; the sidebar stays. The chat may still be loading
     /// behind it: nothing here needs the page or a model.
     func startOnboarding() {
         window.makeKeyAndOrderFront(nil)
         guard let chat = webView, onboarding == nil else { return }
         let store = OnboardingStore()
-        let memory = OnboardingMemory(store: store) { [weak self] method, path, body, done in
-            guard let self else { return done(0, nil) }
-            if let body { self.client.send(method, path, body: body, completion: done) } else { self.client.request(method, path, completion: done) }
-        }
+        let memory = onboardingMemory(store)
         let voice = Bundle.main.resourceURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("voice/voice.json").path) } ?? false
         let view = OnboardingView(look: .app(), store: store, memory: memory, voice: voice)
         view.translatesAutoresizingMaskIntoConstraints = false

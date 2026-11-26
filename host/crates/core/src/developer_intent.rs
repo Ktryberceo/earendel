@@ -50,7 +50,7 @@ fn cancel() -> &'static Re {
     pyre!(concat!(r"(?:^|[.;!?,])\s*(?:(?:ma|but)\s+)?",
                   r"(?:annulla(?:\s+(?:(?:la|il|questa|questo)\s+)?",
                   r"(?:richiesta|lavoro|progetto|task|operazione|tutto))?|",
-                  r"cancel(?:\s+(?:(?:the|this)\s+)?(?:request|task|work|job|operation|everything|it))?|",
+                  r"cancel(?:\s+(?:(?:the|this)\s+)?(?:request|task|work|job|project|operation|everything|it))?|",
                   r"ferma\s+(?:il\s+)?(?:lavoro|progetto|task)|",
                   r"stop(?:\s+(?:(?:the|this)\s+)?(?:work|task|job|operation|everything|it))?)",
                   r"(?=\s*(?:[.;!?]|$))"), I)
@@ -285,6 +285,15 @@ pub fn source_verification_requested(value: &Value) -> bool {
 /// create or fix anything. Live final27, 2026-11-02: «Esegui i test del progetto e dimmi in una riga
 /// se passano» ran the tests, then edited main.py for 10 minutes. Generic: no words of any test request.
 pub fn run_only_requested(text: &str) -> bool {
+    run_only_in(text, false)
+}
+
+/// [`run_only_requested`] for the last message of a chat; `continues`: it follows a project request
+/// of the same chat, so that project is what runs («compilalo», «avvia il server», «puoi verificare
+/// che compili ancora?» name no runnable word but mean it: routing corpus, 2026-11-26).
+/// The person who forbids any change («don't change anything, just tell me…») and a plain question
+/// that asks for no change («what does the parse function do?») ask for nothing to be written either.
+pub fn run_only_in(text: &str, continues: bool) -> bool {
     let intent = normalize_developer_intent(&py::s(text));
     if intent.is_empty() || cancel().is_search(&intent) {
         return false;
@@ -292,9 +301,51 @@ pub fn run_only_requested(text: &str) -> bool {
     if asks_changes(&intent) {
         return false;
     }
-    let runs = pyre!(r"\b(?:esegu\w*|lanci\w*|avvi\w*|run|execute|launch|start|controll\w*|verific\w*|check|verify|testa|compil\w*|compile|build)\b", I);
+    if forbids_changes(&intent) {
+        return true;
+    }
+    // A question about the project («what does the parse function do?», «cosa fa la funzione…?»). Only
+    // one that opens with a question word: «puoi renderlo più veloce?» asks for a change in a verb no
+    // list holds, and a complaint («why doesn't it start?», «perché non parte?») wants it fixed.
+    if continues
+        && intent.ends_with('?')
+        && pyre!(r"^(?:(?:e|ma|and|but|ok)\s+)?(?:what|which|where|who|cosa|cos|che\s+cosa|quale|quali|dove|chi)\b", I).is_search(&intent)
+        // «what about a pause button?», «what if…»: a proposal, a change.
+        && !pyre!(r"\b(?:what|how)\s+(?:about|if)\b", I).is_search(&intent)
+        && !pyre!(r"\b(?:non|not|no|never|mai)\b|n\W?t\b", I).is_search(&intent)
+    {
+        return true;
+    }
+    let runs = pyre!(r"\b(?:esegu\w*|lanci\w*|rilanci\w*|avvi\w*|run|rerun|execute|launch|start|controll\w*|verific\w*|check|verify|testa|compil\w*|compile|build)\b", I);
+    // «it doesn't start», «il progetto non compila»: a complaint, which wants it fixed.
+    if pyre!(concat!(r"\b(?:non|not|never|mai|doesn\W?t|don\W?t|won\W?t|can\W?t|cannot|isn\W?t|didn\W?t)\s+(?:\w+\s+)?",
+                     r"(?:si\s+)?(?:esegu\w*|lanci\w*|avvi\w*|run\w*|execut\w*|launch\w*|start\w*|compil\w*|build\w*|parte|partire|work\w*|funzion\w*)\b"), I)
+        .is_search(&intent)
+    {
+        return false;
+    }
     let runnable = pyre!(r"\b(?:test|tests|build|compila|compile|compiles|progetto|project|programma|program|app|suite|script|pytest|cargo|npm|make)\b", I);
-    runs.is_search(&intent) && runnable.is_search(&intent)
+    if runnable.is_search(&intent) {
+        return runs.is_search(&intent);
+    }
+    // With no runnable word the project is the object only when the run verb is the request itself:
+    // at the start of a clause, or after «can you / puoi»… («compilalo», «start the server»). Told as a
+    // fact or a wish («when I run it nothing happens», «the game should start with three lives») it
+    // describes a change (routing corpus probes, 2026-11-26).
+    continues
+        && pyre!(concat!(
+            r"(?:^|[.;!?,:]\s*|\b(?:e|ed|and|then|poi)\s+)(?:(?:ok|okay|please|per\s+favore|now|ora|adesso|just|solo|again|",
+            r"di\s+nuovo|can\s+you|could\s+you|puoi|potresti|riesci\s+a)\s+)*",
+            r"(?:esegu\w*|lanci\w*|rilanci\w*|avvi\w*|run|rerun|execute|launch|start|controll\w*|verific\w*|check|verify|",
+            r"testa\w*|compil\w*|compile|build)\b"), I).is_search(&intent)
+}
+
+/// «senza cambiare nulla», «non modificare niente», «don't change anything»: no file is to change.
+fn forbids_changes(intent: &str) -> bool {
+    pyre!(concat!(
+        r"\b(?:senza|without)\s+(?:\w+\s+)?(?:cambi\w*|modific\w*|toccar\w*|chang\w*|modify\w*|touch\w*|edit\w*)\b|",
+        r"\b(?:non|don\W?t|do\s+not)\s+(?:cambi\w*|modific\w*|toccar\w*|tocc\w*|change|modify|touch|edit)\b"
+    ), I).is_search(intent)
 }
 
 /// Verbs that ask to change, create or fix something, once «senza cambiare nulla» and the like are left out.
@@ -309,7 +360,12 @@ fn asks_changes(intent: &str) -> bool {
         r"\b(?:aggiung\w*|add|adding|crea\w*|create|genera\w*|generate|implement\w*|ripar\w*|repair|corregg\w*|corrett\w*|correct|",
         r"fix\w*|riscriv\w*|rewrite|scriv\w*|write|svilupp\w*|develop|modific\w*|modify|edit\w*|cambi\w*|change|aggiorn\w*|update|",
         r"sistem\w*|risolv\w*|resolve|solve|migliora\w*|improve|refactor\w*|rinomin\w*|rename|cancell\w*|elimin\w*|delete|",
-        r"rimuov\w*|remove|sposta\w*|move|install\w*|convert\w*|traduc\w*|translate|fai\s+passare|make\s+(?:it|them|the)\b)"
+        r"rimuov\w*|remove|sposta\w*|move|install\w*|convert\w*|traduc\w*|translate|fai\s+passare|make\s+(?:it|them|the)\b|",
+        // Asking for a new thing in other words (collaudo-f72833bb 2026-11-26: «Make a Rust
+        // command-line tool … Include tests that run with cargo test» was taken as «only run the tests»).
+        r"(?:make|build)\s+(?:me\s+)?(?:a|an|one|some|two|three)\b|includ\w*|prepar\w*|produc\w*|costrui\w*|realizz\w*|",
+        r"fammi\b(?!\s+\w+(?:are|ere|ire)\b)|fai\s+(?:un|una|uno)\b|",
+        r"^(?:(?:un|uno|una|a|an)\s+(?:\w+\s+)?|un\W)(?:programm\w*|script|tool|strument\w*|app\w*|utility|convertitor\w*|program|game|gioc\w*)\b|mi\s+serv\w+|i\s+(?:need|want|would\s+like)\b|vorrei|voglio)"
     ), I).is_search(&kept)
 }
 
@@ -401,25 +457,48 @@ fn set_invalid(result: &mut Map<String, Value>) {
 }
 
 fn unsupported() -> &'static Re {
-    pyre!(r"\b(?:in|using|con|with)\s+(?:(?:go|golang|java|kotlin|swift|ruby|php)\b|(?:c\+\+|c#)(?!\w))", I)
+    pyre!(concat!(r"\b(?:in|using|con|with)\s+(?:(?:go|golang|java|kotlin|swift|ruby|php)\b|(?:c\+\+|c#)(?!\w))|",
+                  r"(?:\b(?:golang|java|kotlin|swift|ruby|php)\b|\bc(?:\+\+|#))\s+(?:program\w*|app\w*|script|tool|cli|library|server|game|project)\b"), I)
 }
 
 fn named_runtimes(intent: &str) -> Vec<&'static str> {
     [
-        ("rust", pyre!(r"\brust\b", I).is_search(intent)),
-        ("python", pyre!(r"\bpython(?:3)?\b", I).is_search(intent)),
-        ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b", I).is_search(intent)),
+        // A project named by its toolchain («a cargo project», «un pacchetto npm»), not a mention («svuota la cache di npm»).
+        ("rust", pyre!(r"\brust\b|\bcargo\s+(?:project|package|crate|workspace)s?\b|\b(?:progett\w*|pacchett\w*|project|package)\s+cargo\b", I).is_search(intent)),
+        // The language or one of its libraries («use pandas»: collaudo ce4ad10e, a pandas analysis became a page).
+        ("python", pyre!(r"\b(?:python(?:3)?|pandas|numpy|matplotlib|scipy|pytest|flask|django|fastapi|tkinter|pygame)\b", I).is_search(intent)),
+        ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte|express|jest|vitest)\b|\bnpm\s+(?:project|package|module|library)s?\b|\b(?:progett\w*|pacchett\w*|modul\w*|librer\w*|project|package)\s+npm\b", I).is_search(intent)),
         // A bash, zsh or sh script (collaudo-unica, 2026-11-25: it became Python).
         // The script asked for, not a mention: «uno script bash», «a zsh script», «in bash» (a `.sh` file
         // read by a Python program or «runs bash commands» is not one).
-        ("shell", pyre!(r"\bscripts?\s+(?:di\s+|della\s+|in\s+)?(?:shell|bash|zsh|sh)\b|\b(?:shell|bash|zsh|sh)\s+scripts?\b|\b(?:in|con|using|with)\s+(?:bash|zsh)\b", I).is_search(intent)),
+        ("shell", pyre!(r"\bscripts?\s+(?:di\s+|della\s+|in\s+)?(?:shell|bash|zsh|sh)\b|\b(?:shell|bash|zsh|sh)\s+scripts?\b|\b(?:in|con|using|with)\s+(?:bash|zsh)\b|\b(?:un|uno)\s+(?:bash|zsh)\b(?!\s+comand)|\ban?\s+(?:bash|zsh)\s+one\b", I).is_search(intent)),
     ]
     .into_iter()
     .filter_map(|(runtime, found)| found.then_some(runtime))
     .collect()
 }
 
+/// A request for a program with a native window of its own («an app with a native mac window», «un'app
+/// desktop … in una finestra»), not a web page and not a command line. The chat's rule route has no
+/// classifier to say so (routing corpus, 2026-11-26: such requests got a Python script, or a Rust
+/// program with no window to start). «Mostra»/«show» alone is not one (0.2.8: a CLI that shows groups).
+pub fn asks_for_window(request: &str) -> bool {
+    let intent = selection_str(request);
+    pyre!(concat!(r"\bfinestr\w*|\b(?:a|an|one|its|own|the|with|separate)\s+(?:\w+\s+){0,2}window\b|\bwindowed\b|\bwindow\s+app|",
+                  r"\b(?:desktop|native|nativ[ao])\s+(?:app\w*|applicazion\w*|program\w*|gui)\b|",
+                  r"\b(?:app\w*|applicazion\w*|programm\w*)\s+(?:desktop|nativ[ao]|native)\b|\bmenu\s*bar\b|\bbarra\s+dei\s+menu\b|\bgui\b"), I)
+        .is_search(&intent)
+        && !pyre!(concat!(r"\b(?:html|pagina|page|browser|web|sito|website|webapp|terminale|terminal|riga\s+di\s+comando|",
+                          r"command[- ]line|cli|python|node(?:\.js)?|javascript|typescript|react)\b"), I).is_search(&intent)
+}
+
 /// A visual or interactive request that names no language, no technology and no native window.
+///
+/// Coordinator, 2026-11-26 (founder rule of 2026-11-25, «the delivery is what the person can open at
+/// once»): something a person looks at or clicks is one offline HTML page. By its nature that is an
+/// interface (an app, a page, a site, a dashboard, a timer, a tracker, a quiz, a game…) or something
+/// clicked, drawn, played or charted; a program, tool, script or converter that names none of that,
+/// and anything that works on files, folders, a terminal, a server or a library, keeps a script.
 fn visual_without_technology(request: &str, route: &Value) -> bool {
     let intent = selection_str(request);
     if !named_runtimes(&intent).is_empty() || unsupported().is_search(&intent) {
@@ -427,14 +506,30 @@ fn visual_without_technology(request: &str, route: &Value) -> bool {
     }
     let native = pyre!(concat!(
         r"\b(?:finestra|window|nativ[ao]|native|desktop|scrivania|macos|mac\s*os|app\s+(?:per|for)\s+(?:il\s+)?mac|menu\s*bar|",
-        r"barra\s+dei\s+menu|terminale|terminal|riga\s+di\s+comando|command\s*line|cli|html|pagina|page|sito|website|web)\b"), I);
+        r"barra\s+dei\s+menu|terminale|terminal|riga\s+di\s+comando|command[\s-]*line|cli|html)\b"), I);
     if native.is_search(&intent) {
         return false;
     }
+    let works_on_data = pyre!(concat!(
+        r"\b(?:file|files|cartell\w*|folders?|director\w*|csv|json|pdf|xlsx|foto|photos?|immagin\w*|images?|backup|",
+        r"stdin|stdout|logs?|database|sqlite|script|server|api|backend|librer\w*|library|bot)\b"), I);
     let visual = pyre!(concat!(
         r"\b(?:gioc\w*|videogioc\w*|games?|animazion\w*|animat\w*|visualizzazion\w*|visuali[sz]\w*|simulazion\w*|simulator\w*|",
-        r"simulat\w*|grafic[oi]\s+interattiv\w*|interattiv\w*|interactive|disegn\w*|draw\w*|quiz)\b"), I);
-    visual.is_search(&intent) || truthy(get(route, "graphical"))
+        r"simul\w*|grafic[oi]\s+interattiv\w*|interattiv\w*|interactive|quiz)\b"), I);
+    // Drawing or plotting is visual unless it is drawn from data files (a chart of a CSV is a script's work).
+    let drawn = pyre!(r"\b(?:disegn\w*|draw\w*|plot\w*)\b", I);
+    let interface = pyre!(concat!(
+        // What is made is an interface by its nature...
+        r"\b(?:app|apps|applicazion\w*|webapp|pagin[ae]|page|pages|sit[oi]|website|web\s*site|dashboard|widget|interfacci\w*|",
+        r"timer|cronometr\w*|stopwatch|countdown|conto\s+alla\s+rovescia|calcolatric\w*|calculator|tracker|flashcards?|",
+        r"player|editor|selettore|picker|piano|pianoforte|portfolio|landing|",
+        // ...or it is clicked, typed into, drawn on, played or charted.
+        r"clic\w*|click\w*|mouse|tastiera|keyboard|grafici|charts?|bottone|bottoni|buttons?|suon\w*|sounds?|",
+        r"sketch\w*|spunt\w*|tick\s+off|battitura|typing|arrow\s+keys?|frecce|tasti\s+freccia|score|punteggio)\b"), I);
+    if truthy(get(route, "graphical")) || visual.is_search(&intent) {
+        return true;
+    }
+    (interface.is_search(&intent) || drawn.is_search(&intent)) && !works_on_data.is_search(&intent)
 }
 
 /// `_default_runtime`: the runtime of a project whose language nobody named, or None when someone
@@ -486,7 +581,10 @@ pub fn static_file_format(request: &str) -> Option<&'static str> {
     let executable = pyre!(concat!(
         r"\b(?:script|program(?:ma)?|utility|cli|tool|convertitore|converter|generatore|generator|parser|backend|server)\s+",
         r"(?:in|che|that|which|per|to|for|python|rust|node|genera\w*|reads?|writes?)\b|",
-        r"\b(?:python|node(?:\.js)?|rust)\s+(?:script|program|tool|cli|server)\b|",
+        r"\b(?:python|node(?:\.js)?|rust)\s+(?:script|program|tool|cli|server|project|package|app)\b|",
+        // A project in a language, or something used from the command line, is a program.
+        r"\b(?:progett\w*|pacchett\w*|project|package|applicazion\w*|app)\s+(?:in\s+)?(?:python|node(?:\.js)?|rust|cargo|npm)\b|",
+        r"\b(?:riga\s+di\s+comando|command[\s-]*line|terminale|terminal)\b|",
         r"\b(?:with|using|and|con|e)\s+(?:(?:a|an|un|uno|il|una)\s+)?",
         r"(?:python|node(?:\.js)?|rust|backend|server|react|vue|svelte)\b"), I);
     if executable.is_search(&text) {
@@ -563,7 +661,8 @@ pub fn contract(request: &str) -> Value {
     let request_value = py::s(request);
     result.insert("needs_migration".into(), Value::Bool(migration_requested(&request_value)));
     result.insert("source_readonly".into(), Value::Bool(source_verification_requested(&request_value)));
-    result.insert("run_only".into(), Value::Bool(last_request(request).is_some_and(|r| run_only_requested(r) || inspection_requested(r))));
+    let continues = request.contains(FOLLOW_LABEL);
+    result.insert("run_only".into(), Value::Bool(last_request(request).is_some_and(|r| run_only_in(r, continues) || inspection_requested(r))));
     result.insert("limit_s".into(), json!(DEVELOPER_LIMIT_S));
     result.insert("prerequisites".into(), prerequisites(runtime));
     let names: Vec<String> = pyre!(r#"\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+("[^"\n]*"|“[^”\n]*”|\S+)"#, I)
@@ -751,11 +850,19 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     // host can try with the job's tools, with no external dependencies: for something visual or
     // interactive, one offline HTML page (canvas, Web Audio); otherwise a script (coordinator,
     // 2026-11-25: a game with no language became a native Rust window that never compiled in 15 min).
-    if runtime.is_none() && !result.contains_key("static_format") && visual_without_technology(request, route) {
+    // What the person wrote decides, not a runtime the router guessed (wiped install, build a04c2a1c: a
+    // space shooter routed with `runtime: python` became a tkinter program). In a follow-up the first
+    // request decides, so a delivered script never turns into a page because a later message draws.
+    let first = request.split(FOLLOW_LABEL).next().unwrap_or(request);
+    let named_nothing = named_runtimes(&selection_str(request)).is_empty() && !unsupported().is_search(&selection_str(request));
+    let runtime = if named_nothing && !result.contains_key("static_format") && visual_without_technology(first, route) {
         result.insert("static_format".into(), py::s("html"));
         result.insert("needs_build".into(), json!(false));
         result.insert("needs_launch".into(), json!(false));
-    }
+        None
+    } else {
+        runtime
+    };
     // The router may mark interactive browser content as a native Rust window.
     // Its containing workspace can use the ordinary lightweight runtime.
     let web_page = result.get("static_format").and_then(Value::as_str) == Some("html");
@@ -807,19 +914,44 @@ fn insert(v: &mut Value, key: &str, value: Value) {
 }
 
 /// "crea un nuovo gioco": a new program, even in a chat that already has one.
+///
+/// «add a new level», «aggiungi un altro nemico» change the program they are in (routing corpus
+/// probes, 2026-11-26): «new/another» names a new program only next to a word for one.
 pub fn asks_for_new_program(current: &str) -> bool {
-    pyre!(r"\b(?:nuov[oaie]|altr[oaie]|un\'altr[oa]|da zero|new|another|from scratch)\b", I).is_search(current)
+    pyre!(r"\b(?:da\s+zero|from\s+scratch|ricominci\w*|start\s+over)\b", I).is_search(current)
+        || pyre!(concat!(
+            r"\b(?:nuov[oaie]|altr[oaie]|new|another|different|diversa|diverso)\s+(?:\w+\s+)?",
+            r"(?:programm\w*|program|script|app\w*|applicazion\w*|gioc\w*|game|progett\w*|project|tool|strument\w*|pagin\w*|page|",
+            r"sit[oi]|website|cli|utility|convertitor\w*|calcolatric\w*|calculator)\b|",
+            r"\b(?:programm\w*|program|script|app\w*|applicazion\w*|gioc\w*|game|progett\w*|project|tool|strument\w*|pagin\w*|page|",
+            r"sit[oi]|website|cli|utility|convertitor\w*|calcolatric\w*|calculator)\s+(?:\w+\s+)?(?:nuov[oaie]|divers[oa])\b"), I)
+            .is_search(current)
 }
 
 /// A user turn after a delivery that ends the work on that project: an explicit cancellation or
 /// "don't change it". A question or a command in between does not (S4 rows 24 and 25, 2026-10-29:
 /// "che numero stampa adesso?" between delivery and correction made the correction a new
 /// project written from scratch).
+///
+/// Only when the turn asks for nothing else: «lascia stare i colori, cambia solo il formato» and «non
+/// toccare il codice, dimmi solo quali test falliscono» go on with the project (routing corpus,
+/// 2026-11-26: the next message started a new project from scratch).
 pub fn ends_project(text: &str) -> bool {
     let intent = selection_str(text);
-    cancel().is_search(&intent)
-        || pyre!(r"\b(?:lascia\s+(?:perdere|stare)|non\s+(?:\w+\s+){0,3}(?:modific\w*|tocc\w*|cambi\w*|continu\w*|proced\w*))\b", I)
-            .is_search(&intent)
+    if cancel().is_search(&intent) {
+        return true;
+    }
+    let stop = pyre!(concat!(r"\b(?:lascia\s+(?:perdere|stare)|forget\s+(?:about\s+)?it|never\s?mind|",
+                             r"non\s+(?:\w+\s+){0,3}(?:modific\w*|tocc\w*|cambi\w*|continu\w*|proced\w*))\b"), I);
+    let Some(found) = stop.search(&intent) else { return false };
+    // What the turn asks besides the stop: a change, a run, a look or a question goes on with the project.
+    let rest = format!("{} {}", &intent[..found.start()], &intent[found.end()..]);
+    let rest = rest.trim();
+    !(asks_changes(rest)
+        || run_only_in(rest, true)
+        || inspection_requested(rest)
+        || rest.ends_with('?')
+        || pyre!(r"\b(?:dimmi|tell\s+me|mostrami|show\s+me)\b", I).is_search(rest))
 }
 
 /// A development message in a chat whose previous requests built a project continues that
@@ -1031,6 +1163,40 @@ mod tests {
         }
     }
 
+    /// collaudo ce4ad10e, 2026-11-26: «…use pandas to tell me the revenue…, save both as CSV, and draw a
+    /// chart… as a PNG» was contracted as one HTML page («draw»): the first `write_file` of the script
+    /// was refused as a second implementation and the job ended at its turn limit with nothing asked
+    /// for. A library names its language, and drawing a chart from data files is data work.
+    #[test]
+    fn data_work_that_draws_a_chart_stays_a_script() {
+        for text in ["Invent a CSV with a year of rainfall, then use pandas to give me the monthly totals and draw a chart as a PNG",
+                     "Leggi il file vendite.csv e disegna un grafico delle vendite per mese in un PNG",
+                     "Plot the temperatures in readings.json with matplotlib and save the figure"] {
+            let c = routed(text, develop(json!("python"), false));
+            assert_eq!(c["static_format"], Value::Null, "{text}: {c}");
+            assert_eq!(c["runtime"], "python", "{text}: {c}");
+        }
+        // A drawing with no data to read is still what opens at once.
+        let c = routed("Disegnami un albero frattale che cresce piano piano", develop(Value::Null, false));
+        assert_eq!(c["static_format"], "html", "{c}");
+    }
+
+    /// collaudo b3c3e7b4 i4 (and f72833bb e4): a Python project «con i dati salvati in un file JSON» was
+    /// contracted as the delivery of one JSON file: the delivery listed «output.json: no» and the
+    /// project's memory said the person opens output.json. A project in a language, or a program used
+    /// from the command line, is a program whatever files it keeps.
+    #[test]
+    fn a_project_that_keeps_its_data_in_a_file_is_not_that_file() {
+        for text in ["Crea un piccolo progetto Python diviso in più moduli per segnare le spese, da riga di comando, con i dati salvati in un file JSON",
+                     "Write a small Python project that tracks my books and stores them in a JSON file",
+                     "Voglio un'app da riga di comando per le note, che le tiene in un file TXT",
+                     "A Rust project for a todo list kept in a CSV file"] {
+            assert_eq!(static_file_format(text), None, "{text}");
+        }
+        assert_eq!(static_file_format("Elenca le capitali europee e salvale in un file CSV"), Some("csv"));
+        assert_eq!(static_file_format("Create a JSON file with the planets and their moons"), Some("json"));
+    }
+
     /// collaudo-unica, 2026-11-25: «uno script bash» became a Python script, because the router's
     /// runtimes had no shell. A request that names bash, zsh, sh or a shell script gets the shell
     /// runtime, whatever the router guessed; naming Python too keeps the two-language outcome, and a
@@ -1147,6 +1313,14 @@ mod tests {
         for text in ["Esegui i test e correggi quelli che falliscono", "Crea un programma che conta le parole ed esegui i test",
                      "Esegui un riassunto del documento", "Controlla il codice e sistema i bug", "Modifica main.py e lancia i test",
                      "Aggiungi i test e lanciali", "Fix the build and run the tests", "Esegui i test, se falliscono riparali"] {
+            assert!(!run_only_requested(text), "{text}");
+            assert_eq!(contract(text)["run_only"], json!(false), "{text}");
+        }
+        // collaudo-f72833bb, 2026-11-26: requests for a new program that mention running its tests.
+        for text in ["Make a Rust command-line tool as a cargo project that reads a text file. Include tests that run with cargo test.",
+                     "Build me a small CLI and check that the tests pass", "Preparami uno script e controlla che il programma parta",
+                     "Mi serve un programma che esegue i test della cartella", "I need a script that runs the build every night",
+                     "Fammi un progetto cargo con i test che passano con cargo test"] {
             assert!(!run_only_requested(text), "{text}");
             assert_eq!(contract(text)["run_only"], json!(false), "{text}");
         }

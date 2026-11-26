@@ -314,7 +314,8 @@ final class SetupView: NSView {
     }
 
     func appendDetail(_ line: String) {
-        lines.append(line)
+        // The script's own notes are Italian; in English the known ones show translated, the rest as they came.
+        lines.append(setupText(line))
         if lines.count > 150 { lines.removeFirst(lines.count - 150) }
         logView.string = lines.joined(separator: "\n")
         logView.scrollToEndOfDocument(nil)

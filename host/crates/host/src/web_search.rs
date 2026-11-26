@@ -204,7 +204,7 @@ pub fn answer(web: Option<&Web>, method: &str, route: &str, query: &str, body: &
         return reply(405, json!({"reason": "method"}));
     }
     let Some(web) = web else {
-        return reply(503, json!({"reason": "web_off", "message": "La ricerca web è disattivata (EARENDEL_WEB=off)."}));
+        return reply(503, json!({"reason": "web_off", "message": crate::language::tr("La ricerca web è disattivata (EARENDEL_WEB=off).")}));
     };
     let pairs: Vec<(String, String)> = url::form_urlencoded::parse(query.as_bytes()).into_owned().collect();
     match route {

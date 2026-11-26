@@ -10,7 +10,8 @@
 //           "width": 1024, "height": 768, "timeout": 20}
 // The page runs a second after load and a moment after each step, with its animation frames;
 // each step row carries the page text after it (page_text), the result the text before any step
-// (text_before) and the frames rendered (frames). The window is transparent, ignores the mouse and
+// (text_before), the frames rendered (frames) and what each canvas draws (drawing, and seen: the
+// same facts in words). The window is transparent, ignores the mouse and
 // keeps one pixel on screen; the app never activates: no Dock icon, no focus.
 import AppKit
 import IOKit.pwr_mgt
@@ -68,6 +69,62 @@ let consoleHook = """
     const action = (e.submitter && e.submitter.formAction) || e.target.action;
     if (action && outside(action)) { e.preventDefault(); post('blocked', action); }
   }, true);
+  // What each canvas draws (2026-11-26): a model with no vision model loaded cannot look at the
+  // screenshot, so the check counts the 2D drawing calls and where they land in canvas pixels after
+  // the current transform. A scene scaled past its canvas (ctx.scale(2,2) on an 800x500 world in
+  // an 800x500 canvas: a quarter of a football pitch) then shows as calls and bounds beyond the edge.
+  const drawn = new WeakMap();
+  const stat = (canvas) => { let s = drawn.get(canvas); if (!s) { s = {kind: '2d', calls: 0, outside: 0, x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity}; drawn.set(canvas, s); } return s; };
+  const mark = (ctx, points, plain) => {
+    const canvas = ctx.canvas;
+    if (!canvas || !points.length) return;
+    const m = plain ? {a: 1, b: 0, c: 0, d: 1, e: 0, f: 0} : ctx.getTransform();
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [px, py] of points) {
+      const x = m.a * px + m.c * py + m.e, y = m.b * px + m.d * py + m.f;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    }
+    const s = stat(canvas);
+    s.calls++;
+    if (x1 < 0 || y1 < 0 || x0 > canvas.width || y0 > canvas.height) s.outside++;
+    s.x0 = Math.min(s.x0, x0); s.y0 = Math.min(s.y0, y0); s.x1 = Math.max(s.x1, x1); s.y1 = Math.max(s.y1, y1);
+  };
+  const box = (x, y, w, h) => [[x, y], [x + w, y], [x, y + h], [x + w, y + h]];
+  const num = (v) => Number(v) || 0;
+  const proto = window.CanvasRenderingContext2D && window.CanvasRenderingContext2D.prototype;
+  const wrap = (name, points, plain) => {
+    const original = proto && proto[name];
+    if (typeof original !== 'function') return;
+    proto[name] = function (...a) { try { mark(this, points(a), plain); } catch (_) {} return original.apply(this, a); };
+  };
+  for (const name of ['fillRect', 'strokeRect', 'rect', 'roundRect']) wrap(name, (a) => box(num(a[0]), num(a[1]), num(a[2]), num(a[3])));
+  for (const name of ['fillText', 'strokeText']) wrap(name, (a) => [[num(a[1]), num(a[2])]]);
+  for (const name of ['moveTo', 'lineTo']) wrap(name, (a) => [[num(a[0]), num(a[1])]]);
+  wrap('quadraticCurveTo', (a) => [[num(a[2]), num(a[3])]]);
+  wrap('bezierCurveTo', (a) => [[num(a[4]), num(a[5])]]);
+  wrap('arcTo', (a) => [[num(a[2]), num(a[3])]]);
+  wrap('arc', (a) => box(num(a[0]) - num(a[2]), num(a[1]) - num(a[2]), 2 * num(a[2]), 2 * num(a[2])));
+  wrap('ellipse', (a) => box(num(a[0]) - num(a[2]), num(a[1]) - num(a[3]), 2 * num(a[2]), 2 * num(a[3])));
+  wrap('drawImage', (a) => a.length >= 9 ? box(num(a[5]), num(a[6]), num(a[7]), num(a[8]))
+    : a.length >= 5 ? box(num(a[1]), num(a[2]), num(a[3]), num(a[4]))
+    : box(num(a[1]), num(a[2]), num(a[0] && (a[0].videoWidth || a[0].naturalWidth || a[0].width)), num(a[0] && (a[0].videoHeight || a[0].naturalHeight || a[0].height))));
+  wrap('putImageData', (a) => box(num(a[1]), num(a[2]), num(a[0] && a[0].width), num(a[0] && a[0].height)), true);
+  const getContext = window.HTMLCanvasElement && window.HTMLCanvasElement.prototype.getContext;
+  if (getContext) window.HTMLCanvasElement.prototype.getContext = function (kind, ...rest) {
+    const context = getContext.call(this, kind, ...rest);
+    try { if (context) stat(this).kind = String(kind).toLowerCase(); } catch (_) {}
+    return context;
+  };
+  // The host's content world asks with this event and reads the answer from the attribute (the two
+  // worlds share the document, not their objects).
+  window.addEventListener('earendel-drawing', () => {
+    const rows = Array.from(document.querySelectorAll('canvas')).map((canvas) => {
+      const s = drawn.get(canvas);
+      return s ? {kind: s.kind, calls: s.calls, outside: s.outside, bounds: s.calls ? [s.x0, s.y0, s.x1, s.y1] : null} : null;
+    });
+    document.documentElement.setAttribute('data-earendel-drawing', JSON.stringify(rows));
+  });
 })();
 """
 
@@ -165,6 +222,76 @@ const key = (el, name) => {
 };
 // What the page shows now, for the step's row: the checker compares rows, not only the last page.
 const shown = () => norm(document.body ? document.body.innerText : '').slice(0, 600);
+// What the page draws, as facts in words: each canvas's size, how much of it is one flat colour,
+// where the paint that differs lies, where its drawing calls landed, and what is outside the window.
+const drawing = () => {
+  window.dispatchEvent(new Event('earendel-drawing'));
+  let hooked = [];
+  try { hooked = JSON.parse(document.documentElement.getAttribute('data-earendel-drawing') || '[]'); } catch (_) {}
+  document.documentElement.removeAttribute('data-earendel-drawing');
+  const vw = window.innerWidth, vh = window.innerHeight, seen = [];
+  const rows = Array.from(document.querySelectorAll('canvas')).slice(0, 6).map((canvas, index) => {
+    const r = canvas.getBoundingClientRect(), h = hooked[index] || null;
+    const name = 'canvas ' + (index + 1) + (canvas.id ? ' #' + canvas.id : '') + ' (' + canvas.width + 'x' + canvas.height + ')';
+    const row = {canvas: index + 1, id: canvas.id || '', size: [canvas.width, canvas.height],
+                 shown: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], context: h ? h.kind : 'none'};
+    const inside = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0)) * Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+    row.in_window = r.width * r.height > 0 ? Math.round(100 * inside / (r.width * r.height)) / 100 : 0;
+    if (!visible(canvas) || r.width * r.height === 0) seen.push(name + ' is not shown on the page (hidden or zero size)');
+    else if (row.in_window < 0.98) seen.push(name + ': ' + Math.round(100 * (1 - row.in_window)) + '% of it is outside the ' + vw + 'x' + vh + ' window (it is shown at x ' + row.shown[0] + ', y ' + row.shown[1] + ', ' + row.shown[2] + 'x' + row.shown[3] + ')');
+    if (!h) { seen.push(name + ': the page never asked for a drawing context, nothing is drawn on it'); return row; }
+    // Pixels through a small copy: the canvas's own context is never touched.
+    let read = false;
+    if (canvas.width > 0 && canvas.height > 0) {
+      try {
+        const w = Math.min(canvas.width, 256), ht = Math.min(canvas.height, 256);
+        const copy = document.createElement('canvas'); copy.width = w; copy.height = ht;
+        const c2 = copy.getContext('2d', {willReadFrequently: true});
+        c2.drawImage(canvas, 0, 0, w, ht);
+        const data = c2.getImageData(0, 0, w, ht).data, counts = new Map();
+        for (let i = 0; i < data.length; i += 4) { const k = (data[i] >> 4) << 12 | (data[i + 1] >> 4) << 8 | (data[i + 2] >> 4) << 4 | (data[i + 3] >> 4); counts.set(k, (counts.get(k) || 0) + 1); }
+        let flat = 0, most = 0;
+        for (const [k, n] of counts) if (n > most) { most = n; flat = k; }
+        const share = most / (w * ht);
+        let x0 = w, y0 = ht, x1 = -1, y1 = -1;
+        for (let y = 0; y < ht; y++) for (let x = 0; x < w; x++) {
+          const i = 4 * (y * w + x);
+          if (((data[i] >> 4) << 12 | (data[i + 1] >> 4) << 8 | (data[i + 2] >> 4) << 4 | (data[i + 3] >> 4)) !== flat) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        }
+        // A WebGL buffer is cleared after its frame unless the page keeps it: one flat colour read
+        // from it says nothing about what the person sees.
+        if (h.kind === '2d' || x1 >= 0) {
+          read = true;
+          row.one_colour_share = Math.round(1000 * share) / 1000;
+          if (x1 < 0) { row.blank = true; seen.push(name + ' is blank: every pixel is the same colour'); }
+          else {
+            const sx = canvas.width / w, sy = canvas.height / ht;
+            row.painted_bounds = [Math.round(x0 * sx), Math.round(y0 * sy), Math.round((x1 + 1) * sx), Math.round((y1 + 1) * sy)];
+            seen.push(name + ': ' + Math.round(100 * share) + '% is one flat colour; the rest lies within x ' + row.painted_bounds[0] + '..' + row.painted_bounds[2] + ', y ' + row.painted_bounds[1] + '..' + row.painted_bounds[3]);
+          }
+        }
+      } catch (_) {}
+    }
+    if (!read) { row.pixels = 'not_read'; seen.push(name + ': its pixels could not be read (' + h.kind + '), so this check cannot say what it shows'); }
+    if (h.bounds) {
+      row.calls = h.calls; row.calls_outside = h.outside; row.drawn_bounds = h.bounds.map(Math.round);
+      const [bx0, by0, bx1, by1] = row.drawn_bounds, slackX = Math.max(2, canvas.width * 0.02), slackY = Math.max(2, canvas.height * 0.02);
+      if (h.outside > 0 || bx0 < -slackX || by0 < -slackY || bx1 > canvas.width + slackX || by1 > canvas.height + slackY) {
+        seen.push(name + ': its drawing calls reach x ' + bx0 + '..' + bx1 + ', y ' + by0 + '..' + by1 + ', beyond the ' + canvas.width + 'x' + canvas.height + ' canvas: what falls outside its edges is not visible (' + h.outside + ' of ' + h.calls + ' calls landed wholly outside)');
+      }
+    }
+    return row;
+  });
+  // Controls no scrolling can reach (left of or above the page), and a page wider than the window.
+  const lost = Array.from(document.querySelectorAll(CLICKABLE + ',' + FIELDS)).filter(visible).filter(el => {
+    const r = el.getBoundingClientRect();
+    return r.right + window.scrollX <= 0 || r.bottom + window.scrollY <= 0;
+  }).map(el => nameOf(el).slice(0, 60) || roleOf(el)).slice(0, 8);
+  if (lost.length) seen.push('controls placed outside the page, where no scrolling reaches them: ' + lost.join(' | '));
+  const wide = document.documentElement.scrollWidth;
+  if (wide > vw + 2) seen.push('the page is ' + wide + ' px wide in a ' + vw + ' px window: it scrolls sideways');
+  return {drawing: rows, seen: seen.slice(0, 12)};
+};
 const run = async (step) => {
   const action = step.action, target = step.target || '', text = step.text || '';
   // A page with no control at all: a click on a name it does not have can only be on its drawing
@@ -533,12 +660,16 @@ func finish(_ reason: String?, _ stepRows: [[String: Any]]) -> Never {
     result["blocked"] = check.blocked + sink.targets.map { "proxy: " + $0 }
     let read = """
     \(stepScript)
-    return {title: document.title, text: (document.body ? document.body.innerText : '').slice(0, \(MAX_TEXT)), controls: controls()};
+    let drawn = {drawing: [], seen: []};
+    try { drawn = drawing(); } catch (_) {}
+    return {title: document.title, text: (document.body ? document.body.innerText : '').slice(0, \(MAX_TEXT)), controls: controls(), drawing: drawn.drawing, seen: drawn.seen};
     """
     if case .success(let value)? = call(check, read, [:], until: Date().addingTimeInterval(5)), let page = value as? [String: Any] {
         result["title"] = page["title"] ?? ""
         result["text"] = page["text"] ?? ""
         result["controls"] = page["controls"] ?? []
+        result["drawing"] = page["drawing"] ?? []
+        result["seen"] = page["seen"] ?? []
     }
     if let path = request["screenshot"] as? String, !path.isEmpty {
         var shot: NSImage? = nil

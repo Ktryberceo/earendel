@@ -79,6 +79,70 @@ class ArcStopButtonTests(unittest.TestCase):
         table = (ROOT / 'packaging' / 'en.lproj' / 'Localizable.strings').read_text()
         self.assertIn('"Arresta il lavoro di Arc" = "Stop Arc\'s job";', table)
 
+    def run_stop_block(self, composer):
+        """The Stop block run in node on a minimal composer: `composer` is 'voice' (empty prompt: Open
+        WebUI's voice-mode button where send goes, MessageInput.svelte 0.11.4) or 'send'. The host says
+        the open chat runs a job. Returns what the page shows after one poll."""
+        import json, shutil, subprocess, tempfile
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node missing')
+        block = re.sub(r'\\\((?:[^()]|\([^()]*\))*\)', 'X', self.stop_block()).replace('\\\\', '\\')
+        harness = r"""
+class El {
+  constructor(tag, id, className) { this.tagName = tag.toUpperCase(); this.id = id || ''; this.className = className || '';
+    this.style = {display: ''}; this.children = []; this.parentElement = null; this.attrs = {}; this.listeners = {}; this.disabled = false; }
+  setAttribute(k, v) { this.attrs[k] = v; } getAttribute(k) { return this.attrs[k]; }
+  addEventListener(t, f) { this.listeners[t] = f; }
+  get previousElementSibling() { const p = this.parentElement; if (!p) return null; const i = p.children.indexOf(this); return i > 0 ? p.children[i - 1] : null; }
+  insertAdjacentElement(pos, el) { if (el.parentElement) el.remove(); const p = this.parentElement; p.children.splice(p.children.indexOf(this) + 1, 0, el); el.parentElement = p; }
+  remove() { const p = this.parentElement; if (p) { p.children.splice(p.children.indexOf(this), 1); this.parentElement = null; } }
+  append(el) { this.children.push(el); el.parentElement = this; return el; }
+  *walk() { for (const c of this.children) { yield c; yield* c.walk(); } }
+  querySelectorAll(sel) { return [...this.walk()].filter(e => e.tagName === sel.toUpperCase()); }
+  closest() { return null; }
+}
+const root = new El('div');
+const container = root.append(new El('div', 'message-input-container'));
+container.append(new El('div', 'chat-input'));
+const right = container.append(new El('div'));
+right.append(new El('button', 'voice-input-button', 'rounded-full p-1.5 mr-0.5 self-center'));
+const last = right.append(new El('div', '', 'flex items-center'));
+if (COMPOSER === 'send') last.append(new El('button', 'send-message-button', 'transition rounded-full p-[0.3125rem] self-center'));
+else last.append(new El('button', '', 'bg-black text-white transition rounded-full p-[0.3125rem] self-center'));
+global.document = { createElement: t => new El(t), getElementById: id => id && [...root.walk()].find(e => e.id === id) || null, body: root };
+global.location = { pathname: '/c/abc' };
+global.localStorage = { getItem: () => 'tok' };
+global.MutationObserver = class { constructor(f) {} observe() {} };
+let poll = null;
+global.setInterval = f => { poll = f; };
+global.setTimeout = () => {};
+const originalFetch = () => Promise.resolve({ ok: true, json: () => ({ chats: ['abc'] }) });
+global.window = { fetch: originalFetch };
+BLOCK
+setInterval(poll, 2000);
+})();
+poll();
+setImmediate(() => setImmediate(() => {
+  const stop = [...root.walk()].find(e => e.id === 'earendel-arc-stop');
+  const shown = [...root.walk()].filter(e => e.tagName === 'BUTTON' && e.style.display !== 'none').map(e => e.id || e.className.split(' ')[0]);
+  console.log(JSON.stringify({ stop: !!stop && stop.style.display !== 'none', placed: !!stop && stop.parentElement === last, shown }));
+}));
+""".replace('COMPOSER', json.dumps(composer)).replace('BLOCK', block)
+        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
+            handle.write(harness)
+        ran = subprocess.run([node, handle.name], capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        return json.loads(ran.stdout.strip().splitlines()[-1])
+
+    def test_the_stop_shows_while_a_job_runs_even_with_an_empty_composer(self):
+        # Wiped install, build a04c2a1c (2026-11-26): with nothing typed, Open WebUI shows its voice-mode
+        # button where the send button goes, so the Stop that followed #send-message-button never appeared.
+        for composer in ('voice', 'send'):
+            seen = self.run_stop_block(composer)
+            self.assertTrue(seen['stop'] and seen['placed'], f'{composer}: {seen}')
+            self.assertEqual(seen['shown'], ['voice-input-button', 'earendel-arc-stop'], f'{composer}: the Stop takes the last button\'s place: {seen}')
+
 
 if __name__ == '__main__':
     unittest.main()

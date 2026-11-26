@@ -91,7 +91,24 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-**2026-11-25 12:10 (coordinator):** build `dist-unica-f72833bb` (main) holds the night's and morning's fixes, not yet tried live. Next: live test in English first, then the open list at the end of `docs/prompts/next-session-2026-11-25.md` (visual output unseen in one-model mode, chat waiting 83 s during a job, 36 min small project, Rust edge cases, OCR test under load).
+**2026-11-26 20:30 (coordinator):** build `dist-finale-6ff8eb92` (main, notarized, on the SSD in
+`/Volumes/M2 990 PRO/Earendel-builds/`) was installed twice from wiped data and tried live in English and Italian
+on Medium (Gemma 4 26B-A4B Q8), with one job on Heavy (Qwen3.6 35B-A3B Q8). Rows, times and causes:
+`output/collaudo-finale/RISULTATI.md`; what was learned: `docs/LEARNINGS.md`, the two 2026-11-26 entries.
+On the last build the four unseen English requests were all delivered right (108-247 s). The founder copies the
+app and judges it.
+
+Next, in this order:
+1. `todo` — Developer tools on a Mac that has none (Node, Rust, Apple command line tools): download on request,
+   with the person's yes in the chat, proven on a clean macOS user. Today such a Mac runs Python and page jobs only.
+2. `todo` — Quitting the app must stop `earendel-engine serve` and `llama-server` (seen live three times today).
+3. `todo` — A new chat on a Mac whose working level is Medium proposes «Arc Heavy»: propose the working level.
+4. `todo` — Delivery text: no compiler objects among the files, no model comments among the facts, the command
+   with its real arguments (never `--help`, never without the argument it needs).
+5. `todo` — Speed of Heavy on small jobs (17 min for a 500-line Rust tool: read the journal turn by turn).
+6. `paused` — Slim chat (2,325 → 917 MB, branch `ai/snellimento-chat`): live checks, then merge.
+7. `paused` — Refactoring R0 (−9,441 lines, branch `claude/refactor-tappa-0-fece5d`): merge after the release cut.
+8. `todo` — The language switch from Settings › General › Language clicked live (set through the preference today).
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 

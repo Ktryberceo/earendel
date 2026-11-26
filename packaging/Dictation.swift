@@ -57,9 +57,9 @@ enum DictationError: Error, Equatable {
 
     var message: String {
         switch self {
-        case .microphoneDenied: return "Earendel non può usare il microfono: consentilo in Impostazioni di Sistema → Privacy e sicurezza → Microfono."
+        case .microphoneDenied: return L("Earendel non può usare il microfono: consentilo in Impostazioni di Sistema → Privacy e sicurezza → Microfono.")
         case .engine(let message): return message
-        case .recording(let message): return "Registrazione non riuscita: \(message)"
+        case .recording(let message): return L("Registrazione non riuscita: \(message)")
         }
     }
 }

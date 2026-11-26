@@ -75,7 +75,19 @@ fn options(value: &Value) -> Options {
 
 /// D10 (STATE.md, review "Fixes (D10)"): the only lines the Rust text may add to Python's. Each
 /// must appear exactly once; removing them must give Python's text byte for byte.
-fn without_d10(produced: &str, private: &str, migration: bool) -> Result<String, String> {
+fn without_d10(produced: &str, private: &str, migration: bool, build: bool) -> Result<String, String> {
+    // Build writes (run_command, run_shell) may also make project folders with admitted names,
+    // change modes and run project scripts (collaudo 2026-11-26: `mkdir tests`, `chmod +x`),
+    // written out here so a widening cannot pass unseen; never in any other policy.
+    let build_lines = vec![
+        format!("(allow file-write-create (require-all (vnode-type DIRECTORY) (subpath \"/private/tmp/earendel-sbpl-golden/project\") (require-not (regex #\"/([.][^/]*|([.][eE][aA][rR][eE][nN][dD][eE][lL]|[.][eE][aA][rR][eE][nN][dD][eE][lL]-[tT][mM][pP]|[bB][uU][iI][lL][dD]|__[pP][yY][cC][aA][cC][hH][eE]__|[nN][oO][dD][eE]_[mM][oO][dD][uU][lL][eE][sS]|[tT][aA][rR][gG][eE][tT])|([cC][rR][eE][dD][eE][nN][tT][iI][aA][lL][sS]|[sS][eE][cC][rR][eE][tT][sS]|[iI][dD]_[rR][sS][aA]|[iI][dD]_[eE][dD]25519|[iI][dD]_[dD][sS][aA]|[aA][uU][tT][hH][oO][rR][iI][zZ][eE][dD]_[kK][eE][yY][sS]|[kK][nN][oO][wW][nN]_[hH][oO][sS][tT][sS]|[kK][eE][yY][cC][hH][aA][iI][nN]|[kK][eE][yY][cC][hH][aA][iI][nN][sS])([.][^/]*)?|[^/]*([.][pP][eE][mM]|[.][kK][eE][yY]|[.][pP]12|[.][pP][fF][xX]|[.][kK][eE][yY][cC][hH][aA][iI][nN]|[.][kK][eE][yY][cC][hH][aA][iI][nN]-[dD][bB]))$\")) (require-not (regex #\"/[^/]*[:\\\\][^/]*$\")) (require-not (regex #\"^{}\"))))", ".".repeat(ROOT.chars().count() + 1 + 241)),
+        "(allow file-write-mode (require-all (subpath \"/private/tmp/earendel-sbpl-golden/project\") (require-not (subpath \"/private/tmp/earendel-sbpl-golden/project/.earendel-tmp\"))))".to_owned(),
+        "(allow process-exec (subpath \"/private/tmp/earendel-sbpl-golden/project\"))".to_owned(),
+    ];
+    assert_eq!(policy::build_write_additions(ROOT), build_lines, "policy::build_write_additions changed: review it here");
+    if !build && build_lines.iter().any(|line| produced.split('\n').any(|l| l == line)) {
+        return Err("a Build-writes line in a policy without Build writes".into());
+    }
     let expected: Vec<String> = if migration {
         vec![policy::run_marker_line(private)]
     } else {
@@ -91,6 +103,9 @@ fn without_d10(produced: &str, private: &str, migration: bool) -> Result<String,
     }
     assert_eq!(policy::read_additions(), additions, "policy::read_additions changed: review the new read here");
     expected.extend(additions);
+    if build {
+        expected.extend(build_lines);
+    }
     for line in &expected {
         let count = lines.iter().filter(|l| **l == line.as_str()).count();
         if count != 1 {
@@ -152,10 +167,12 @@ fn every_profile_matches_its_python_golden_byte_for_byte() {
             let golden =
                 std::fs::read_to_string(goldens().join(case["file"].as_str().unwrap())).unwrap();
             compared += 1;
+            let build = kind == "shell_policy" || (kind == "policy" && case["options"]["writes"].as_str() == Some("build"));
             match without_d10(
                 &produced,
                 &PyPath::new(&private).as_string(),
                 kind == "migration_policy",
+                build,
             ) {
                 Ok(python) if python.replace(ROOT, placeholder) == golden => {}
                 Ok(_) => differences.push(format!("{name}/{profile}")),
@@ -167,7 +184,8 @@ fn every_profile_matches_its_python_golden_byte_for_byte() {
         for row in matrix["rows"].as_array().unwrap() {
             let produced = policy::policy(&host, &private, &options(&row["options"])).unwrap();
             compared += 1;
-            let python = match without_d10(&produced, &PyPath::new(&private).as_string(), false) {
+            let build = row["options"]["writes"].as_str() == Some("build");
+            let python = match without_d10(&produced, &PyPath::new(&private).as_string(), false, build) {
                 Ok(python) => python.replace(ROOT, placeholder),
                 Err(missing) => {
                     differences.push(format!("{name}/matrix {}: {missing}", row["options"]));

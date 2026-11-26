@@ -29,6 +29,13 @@ struct Fake {
     touch_calls: RefCell<Vec<String>>,
     touch_errors: RefCell<VecDeque<Option<PyExc>>>,
     loaded: Option<Vec<Val>>,
+    /// What the engine has loaded at each look, before `loaded` (the engine loads a level later).
+    loaded_seq: RefCell<VecDeque<Vec<Val>>>,
+    sleeps: RefCell<usize>,
+    /// The engine's download state per model (`GET /earendel/downloads`).
+    download_states: Vec<(String, String)>,
+    /// The level the engine keeps for work (`working`); `None`: an engine that does not say (Heavy).
+    working_level: Option<&'static str>,
     dual: Option<bool>,
     embedded: bool,
     /// The engine says Light yields its room to Heavy (memory plan).
@@ -133,7 +140,23 @@ impl Prepare for Fake {
         }
     }
 
+    fn sleep(&self, _seconds: f64) {
+        *self.sleeps.borrow_mut() += 1;
+    }
+
+    fn working(&self) -> &'static str {
+        self.working_level.unwrap_or(HEAVY)
+    }
+
+    fn download_row(&self, model: &str) -> Option<Val> {
+        let state = self.download_states.iter().find(|(m, _)| m == model)?.1.clone();
+        Some(Val::Dict(vec![("name".into(), Val::Str(model.into())), ("state".into(), Val::Str(state))]))
+    }
+
     fn loaded_names(&self) -> PyResult<Vec<Val>> {
+        if let Some(next) = self.loaded_seq.borrow_mut().pop_front() {
+            return Ok(next);
+        }
         match &self.loaded {
             Some(l) => Ok(l.clone()),
             None => Ok(self.resident().loaded_names()?.iter().map(earendel_host::resident_model::io::value_to_val).collect()),
@@ -857,4 +880,137 @@ fn test_light_that_does_not_fit_says_what_to_do_once() {
         error.message,
         "Arc Light non entra in memoria con quello che il Mac ha aperto adesso (servono 9,4 GB compreso il margine, macOS ne ha liberi 5,1). Chiudi le app che usano più memoria e premi Riprova."
     );
+}
+
+/// 2026-11-26 00:43 (~/Library/Logs/Earendel/Setup/20261126-004353-9b52e7f4): Heavy (Qwen3.6 35B-A3B
+/// Q8) needed 45.2 GB with the margin and macOS had 44.7; Light's short answer was refused with
+/// Heavy's numbers and the setup stopped with exit 1, no chat, though Medium and Light fit. The engine
+/// now loads the largest level that fits in Heavy's place: startup waits for it and says which one
+/// and why, each named with its model.
+fn run_heavy_short(loaded_seq: Vec<Vec<&str>>, light_reason: &str) -> (Fake, PyResult<()>) {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (HEAVY, "gguf"), (MEDIUM, "gguf")]))].into();
+    let heavy = "Arc Heavy is waiting for the Mac to free memory (it needs 45.2 GB including the margin, macOS has 44.7 free). I am not loading it so the Mac does not swap: it loads by itself as soon as there is room.";
+    *fake.touch_errors.borrow_mut() = vec![Some(PyExc::new("RuntimeError", heavy)), Some(PyExc::new("RuntimeError", light_reason))].into();
+    *fake.loaded_seq.borrow_mut() = loaded_seq.into_iter().map(|l| l.into_iter().map(|m| Val::Str(m.into())).collect()).collect();
+    fake.loaded = Some(vec![]);
+    let result = fake.prepare();
+    (fake, result)
+}
+
+const HEAVY_WAITS: &str = "Arc Heavy is waiting for the Mac to free memory (it needs 45.2 GB including the margin, macOS has 44.7 free). I am not loading it so the Mac does not swap: it loads by itself as soon as there is room.";
+
+#[test]
+fn test_embedded_engine_starts_on_medium_when_heavy_does_not_fit_now() {
+    let (fake, result) = run_heavy_short(vec![vec![], vec![], vec![MEDIUM], vec![MEDIUM]], HEAVY_WAITS);
+    result.unwrap();
+    assert!(fake.touch_calls.borrow().contains(&MEDIUM.to_string()), "the level that stands in answers first: {:?}", fake.touch_calls.borrow());
+    assert_eq!(*fake.sleeps.borrow(), 2, "it waited for the engine, briefly");
+    let reports = fake.reports.borrow();
+    let last = reports.last().unwrap();
+    assert_eq!((last.0.as_str(), last.1.as_str()), ("ready", "Arc Medium (Gemma 4 26B-A4B) pronto."), "{last:?}");
+    assert!(last.2.contains("Arc Heavy (Qwen3.6 35B-A3B) non entra adesso") && last.2.contains("prende il suo posto da solo"), "{last:?}");
+    assert!(reports.iter().any(|r| r.0 == "loading" && r.1.contains("livello più grande")), "the wait is said: {reports:?}");
+}
+
+#[test]
+fn test_embedded_engine_starts_on_light_when_only_light_fits() {
+    let (fake, result) = run_heavy_short(vec![vec![], vec![LIGHT], vec![LIGHT]], HEAVY_WAITS);
+    result.unwrap();
+    let reports = fake.reports.borrow();
+    let last = reports.last().unwrap();
+    assert_eq!((last.0.as_str(), last.1.as_str()), ("ready", "Arc Light (Qwen3.5 4B) pronto."), "{last:?}");
+    assert!(last.2.contains("Arc Heavy (Qwen3.6 35B-A3B) non entra adesso") && last.2.contains("rispondo con Arc Light (Qwen3.5 4B)"), "{last:?}");
+    assert!(reports.iter().any(|r| r.0 == "loading" && r.2.contains("45.2 GB")), "the engine's numbers are said while it waits: {reports:?}");
+}
+
+#[test]
+fn test_embedded_engine_with_no_level_that_fits_says_so_and_what_to_do() {
+    let (fake, result) = run_heavy_short(vec![], HEAVY_WAITS);
+    let error = result.unwrap_err();
+    assert!(error.message.starts_with("Nessun livello di Arc entra adesso nella memoria libera del Mac") && error.message.contains("45.2 GB") && error.message.contains("premi Riprova"), "{}", error.message);
+    assert!(*fake.sleeps.borrow() >= 60, "it waited for the engine before giving up: {}", fake.sleeps.borrow());
+}
+
+#[test]
+fn test_embedded_engine_light_failing_for_another_reason_stops_at_once() {
+    let (fake, result) = run_heavy_short(vec![vec![LIGHT]], "llama-server could not load qwen3.5-9b: invalid model file");
+    let error = result.unwrap_err();
+    assert!(error.message.contains("Arc Light non si è caricato") && error.message.contains("invalid model file"), "{}", error.message);
+    assert_eq!(*fake.sleeps.borrow(), 0);
+}
+
+/// A 32 or 48 GB Mac: Heavy (42.1 GB) is larger than the budget and the engine does not download it.
+/// The first start said «Arc Heavy risponderà appena pronto»; it says Heavy is not for this Mac.
+#[test]
+fn test_embedded_engine_first_start_on_a_mac_too_small_for_heavy_does_not_promise_it() {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    fake.download_states = vec![(HEAVY.into(), "skipped".into())];
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (HEAVY, "pending")]))].into();
+    fake.loaded = Some(vec![Val::Str(LIGHT.into())]);
+    fake.prepare().unwrap();
+    let reports = fake.reports.borrow();
+    let last = reports.last().unwrap();
+    assert_eq!(last.2, "Arc Heavy (Qwen3.6 35B-A3B) non entra nella memoria di questo Mac e non lo scarico: rispondo con Arc Light (Qwen3.5 4B).", "{last:?}");
+}
+
+/// Founder, 2026-11-26 15:40: on a 64 GB Mac the app works on Medium (Gemma 4 26B-A4B Q8_0), Heavy is for
+/// Macs with more memory or the person's pick. The engine says which level it keeps (`working`); the
+/// setup warms that one, never Heavy by name, and names it with its model.
+fn run_working(working: &'static str, after: &[(&str, &str)], loaded: &[&str]) -> (Fake, PyResult<()>) {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.working_level = Some(working);
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(after))].into();
+    fake.loaded = Some(loaded.iter().map(|m| Val::Str(m.to_string())).collect());
+    let result = fake.prepare();
+    (fake, result)
+}
+
+#[test]
+fn test_64_gb_first_start_answers_on_light_while_medium_downloads() {
+    let (fake, result) = run_working(MEDIUM, &[(LIGHT, "gguf"), (MEDIUM, "pending"), (HEAVY, "pending")], &[LIGHT]);
+    result.unwrap();
+    assert_eq!(*fake.warm_calls.borrow(), vec![LIGHT]);
+    let last = fake.reports.borrow().last().cloned().unwrap();
+    assert_eq!((last.1.as_str(), last.2.as_str()), ("Arc Light (Qwen3.5 4B) pronto.",
+        "Arc Medium (Gemma 4 26B-A4B) si scarica in background: intanto rispondo con Arc Light (Qwen3.5 4B), poi Arc Medium prende il suo posto da solo."), "{last:?}");
+}
+
+#[test]
+fn test_64_gb_start_with_every_level_on_disk_keeps_medium_and_never_warms_heavy() {
+    let (fake, result) = run_working(MEDIUM, &[(LIGHT, "gguf"), (MEDIUM, "gguf"), (HEAVY, "gguf")], &[MEDIUM]);
+    result.unwrap();
+    assert_eq!(*fake.warm_calls.borrow(), vec![MEDIUM, LIGHT], "Heavy is the person's pick, not warmed");
+    let last = fake.reports.borrow().last().cloned().unwrap();
+    assert_eq!((last.1.as_str(), last.2.as_str()), ("Arc Medium (Gemma 4 26B-A4B) pronto.",
+        "Rispondo con Arc Medium (Gemma 4 26B-A4B), il livello che entra nella memoria di questo Mac. Arc Heavy (Qwen3.6 35B-A3B) è per i Mac con più memoria: lo uso quando lo scegli."), "{last:?}");
+}
+
+#[test]
+fn test_a_mac_whose_level_is_light_says_so_with_its_model() {
+    let (fake, result) = run_working(LIGHT, &[(LIGHT, "gguf")], &[LIGHT]);
+    result.unwrap();
+    assert_eq!(*fake.warm_calls.borrow(), vec![LIGHT]);
+    let last = fake.reports.borrow().last().cloned().unwrap();
+    assert_eq!((last.1.as_str(), last.2.as_str()), ("Arc Light (Qwen3.5 4B) pronto.", "Rispondo con Arc Light (Qwen3.5 4B), il livello che entra nella memoria di questo Mac."), "{last:?}");
+}
+
+#[test]
+fn test_medium_not_ready_this_time_says_why_and_who_answers() {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.working_level = Some(MEDIUM);
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (MEDIUM, "gguf")]))].into();
+    *fake.touch_errors.borrow_mut() = vec![Some(PyExc::new("RuntimeError", "llama-server could not load qwen3.8-27b: bad file")), None].into();
+    fake.loaded = Some(vec![Val::Str(LIGHT.into())]);
+    fake.prepare().unwrap();
+    let last = fake.reports.borrow().last().cloned().unwrap();
+    assert_eq!(last.2, "Arc Medium (Gemma 4 26B-A4B) non è pronto in questo avvio: llama-server could not load qwen3.8-27b: bad file. Intanto rispondo con Arc Light (Qwen3.5 4B).", "{last:?}");
 }

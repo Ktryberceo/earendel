@@ -44,6 +44,16 @@ pub(super) fn publication_outcomes(result: &Value) -> (&'static str, &'static st
     ("delivered", "completed")
 }
 
+/// Why an answer sent again (the chat's regenerate) cannot be given as it was, and what to do next:
+/// it said «Invia un nuovo turno esplicito» and «L’artefatto precedente non è più verificabile».
+pub(super) fn replay_refusal(kind: &str) -> &'static str {
+    match kind {
+        "changed" => tr("Questo messaggio non è più quello da cui era partito il lavoro. Scrivi la richiesta in un nuovo messaggio."),
+        "file_gone" => tr("Non trovo più il file consegnato da questo lavoro. Il progetto è conservato: scrivimi in un nuovo messaggio cosa fare e continuo da lì."),
+        _ => tr("Il lavoro di questo messaggio si era fermato prima della consegna. Scrivimi in un nuovo messaggio cosa fare e continuo dallo stesso progetto."),
+    }
+}
+
 pub(super) fn replay_headline(receipt: &Value) -> String {
     if receipt["state"] == "verified_analysis" {
         tr("Analisi statica già verificata. Usa Scarica per salvare il rapporto.").to_string()
@@ -233,10 +243,7 @@ impl<'e> Rt<'e> {
                 let reason = self.dict_get_default(turn, "developer_failure_reason", s("job_or_publication_failed"))?;
                 let receipt = self.job_receipt(turn, identity, "failed", vec![("reason", reason)])?;
                 self.record_failure(record, &receipt)?;
-                let text = trf!(
-                    "Il progetto non è stato completato o salvato correttamente. Non dichiaro un eseguibile disponibile.{}",
-                    self.migration_notice(turn)?
-                );
+                let text = super::broken_job_text(&error.message(), &self.migration_notice(turn)?);
                 self.terminal_message(lp, turn, &s(&text))?;
                 self.update(turn, vec![("outcome", s("fallita")), ("phase", s("fallita")), ("notice", s(&text)), ("settled", json!(true))])
             })(),
@@ -473,6 +480,7 @@ impl<'e> Rt<'e> {
             if published {
                 text = self.incomplete_text(&text)?;
             } else {
+                text = super::nothing_kept_text(&text, reason_text, &result_ref);
                 self.terminal_message(lp, turn, &s(&text))?;
             }
             self.update(turn, vec![("outcome", s("fallita")), ("phase", s("fallita")), ("notice", s(&text)), ("settled", json!(true))])?;
@@ -512,9 +520,15 @@ impl<'e> Rt<'e> {
             None
         };
         let contract = self.item(turn, "developer_contract")?;
-        let example = earendel_job::developer_tools::example_from(&Value::Array(rows.clone())).unwrap_or(Value::Null);
         let concerns = self.get(&result_ref, "review_concerns")?;
         let project_dir = self.project_folder(workspace)?;
+        // The run the delivery quotes must be one the person can repeat: never on a file the job
+        // removed afterwards (collaudo-unica 2026-11-25, sample.txt).
+        let root = project_dir.as_deref().filter(|d| !d.is_empty()).map(|d| super::local_dir(d, &std::env::var("HOME").unwrap_or_default()));
+        let still_there = |path: &str| root.as_ref().is_none_or(|r| r.join(path).exists());
+        let example = earendel_job::developer_tools::example_from_where(&Value::Array(rows.clone()), &still_there)
+            .or_else(|| super::chained_example(&rows, &still_there))
+            .unwrap_or(Value::Null);
         let acceptance = self.get(&result_ref, "acceptance")?;
         let files = self.get(&result_ref, "delivered_files")?;
         let run_only = py::dget(&contract, "run_only")? == json!(true);
@@ -1126,7 +1140,7 @@ impl<'e> Rt<'e> {
                     let reason = e.message();
                     let detail = match reason.as_str() {
                         "source_verification_sources_required" => tr("Per verificare senza modifiche seleziona un progetto con sorgenti esistenti. Nessun sorgente viene creato o riscritto."),
-                        "source_verification_sql_required" => tr("La richiesta conserva tutti i sorgenti, ma migration.sql manca o è vuoto. Seleziona un progetto con la migrazione esistente oppure chiedi esplicitamente di crearla in un nuovo turno."),
+                        "source_verification_sql_required" => tr("La richiesta conserva tutti i sorgenti, ma migration.sql manca o è vuoto. Seleziona un progetto con la migrazione esistente oppure chiedi esplicitamente di crearla in un nuovo messaggio."),
                         "project_context_too_large" => tr("Il contesto del progetto è troppo grande per questa richiesta. I sorgenti restano invariati; seleziona una copia con i file necessari e riprova."),
                         _ => return Err(e),
                     };
@@ -1241,7 +1255,7 @@ impl<'e> Rt<'e> {
             || !py::eq(&p("identity")?, identity)
             || (py::truthy(&chat) && !py::eq(&py::ditem(body, "chat_id")?, &p("chat_id")?))
         {
-            (409, tr("La richiesta precedente ha dati diversi. Invia un nuovo turno esplicito."))
+            (409, replay_refusal("changed"))
         } else if py::contains(&json!(["verified_build", "verified_analysis"]), &p("state")?)? {
             let card = py::ditem(&previous, "file")?;
             let seconds = self.source_finalization_seconds()?;
@@ -1284,7 +1298,7 @@ impl<'e> Rt<'e> {
                 Err(e) if e.caught() => {}
                 Err(e) => return Err(e),
             }
-            (409, tr("L’artefatto precedente non è più verificabile. Il progetto resta conservato."))
+            (409, replay_refusal("file_gone"))
         } else if p("state")? == json!("failed") && py::is_dict(&p("partial_export")?) {
             let partial = py::ditem(&previous, "partial_export")?;
             let card = py::dget(&partial, "file")?;
@@ -1302,7 +1316,7 @@ impl<'e> Rt<'e> {
                 || !py::is_str(&py::dget(&partial, "sha256")?)
                 || !py::hex64(&py::ditem(&partial, "sha256")?);
             if malformed {
-                (409, tr("L’archivio incompleto precedente non è verificabile. Il progetto resta conservato."))
+                (409, replay_refusal("file_gone"))
             } else {
                 let seconds = self.source_finalization_seconds()?;
                 let finalization_deadline = monotonic() + py::number(&seconds)?;
@@ -1349,10 +1363,10 @@ impl<'e> Rt<'e> {
                     Err(e) if e.caught() => {}
                     Err(e) => return Err(e),
                 }
-                (409, tr("L’archivio incompleto precedente non è più verificabile. Il progetto resta conservato."))
+                (409, replay_refusal("file_gone"))
             }
         } else {
-            (409, tr("Il precedente lavoro è interrotto o fallito. Invia un nuovo turno per riprenderlo."))
+            (409, replay_refusal("stopped"))
         };
         self.respond(lp, writer, code, &json!({"detail": text}))
     }

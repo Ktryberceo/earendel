@@ -64,9 +64,29 @@ enum L10n {
 
     static var isEnglish: Bool { language == "en" }
 
+    /// A number with `digits` decimals in the app's language: "36,0" in Italian, "36.0" in English,
+    /// whatever the Mac's region says.
+    static func number(_ value: Double, digits: Int) -> String {
+        let text = String(format: "%.\(digits)f", value)
+        return englishNumbers ? text : text.replacingOccurrences(of: ".", with: ",")
+    }
+
+    /// A file size in decimal units (as Finder counts), in the app's language: "5,4 GB" / "5.4 GB".
+    static func size(_ bytes: Int64) -> String {
+        let b = Double(bytes)
+        if b >= 1e9 { return number(b / 1e9, digits: 1) + " GB" }
+        if b >= 1e6 { return number(b / 1e6, digits: 0) + " MB" }
+        if b >= 1e3 { return number(b / 1e3, digits: 0) + " KB" }
+        return L("\(bytes) byte")
+    }
+
     /// "it-IT" or "en-US", for Open WebUI's `locale` and the formatters.
     static var chatLocale: String { isEnglish ? "en-US" : "it-IT" }
-    static var locale: Locale { Locale(identifier: isEnglish ? "en_US" : "it_IT") }
+    static var locale: Locale { Locale(identifier: englishNumbers ? "en_US" : "it_IT") }
+
+    /// Numbers, dates and sizes follow the words: English only when the English texts are there
+    /// (a check without the table keeps the Italian it asserts, whatever the Mac's language).
+    static var englishNumbers: Bool { isEnglish && !table.isEmpty }
 
     /// Saves the choice, and the chat's locale as before, and tells macOS which language this app
     /// uses for its own texts (open and save panels, standard menus) from the next start.
@@ -88,13 +108,29 @@ enum L10n {
     }
 
     /// `~/Library/Application Support/Earendel/language`: "it" or "en", for the host's texts.
-    static func hostFile(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.appendingPathComponent("Library/Application Support/Earendel/language")
+    /// `EARENDEL_SUPPORT_DIR` when set and no home is given (checks; the host reads the same variable,
+    /// earendel-i18n `support_dir`).
+    static func hostFile(home: URL? = nil) -> URL {
+        if home == nil, let support = ProcessInfo.processInfo.environment["EARENDEL_SUPPORT_DIR"], !support.isEmpty {
+            return URL(fileURLWithPath: support).appendingPathComponent("language")
+        }
+        return (home ?? FileManager.default.homeDirectoryForCurrentUser).appendingPathComponent("Library/Application Support/Earendel/language")
+    }
+
+    /// Under `EARENDEL_TEST_ISOLATION=1` (scripts/check.sh) the account's own support folder is never
+    /// written, whatever HOME says: `homeDirectoryForCurrentUser` is the real home even when HOME is not.
+    static func refused(_ url: URL) -> Bool {
+        guard ProcessInfo.processInfo.environment["EARENDEL_TEST_ISOLATION"] == "1" else { return false }
+        let real = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Earendel")
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let own = real.standardizedFileURL.resolvingSymlinksInPath().path
+        return path == own || path.hasPrefix(own + "/")
     }
 
     @discardableResult
-    static func writeHostFile(_ value: String? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+    static func writeHostFile(_ value: String? = nil, home: URL? = nil) -> Bool {
         let url = hostFile(home: home)
+        if refused(url) { return false }
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(((value ?? language) + "\n").utf8).write(to: url, options: .atomic)
@@ -215,4 +251,15 @@ func L(_ text: LocalText, context: String) -> String {
     var keyed = text
     keyed.key += " #" + context
     return L10n.text(keyed)
+}
+
+/// A level's name as the engine and the setup write it (engine catalog.rs `Role::label`,
+/// setup prepare_models.rs `label`): «Arc Light», «Arc Heavy»… are names; «Immagini» and
+/// «Documenti» are Italian words, shown in the app's language.
+func engineLabel(_ label: String) -> String {
+    switch label {
+    case "Immagini": return L("Immagini")
+    case "Documenti": return L("Documenti")
+    default: return label
+    }
 }

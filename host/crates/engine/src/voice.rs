@@ -16,7 +16,7 @@
 
 use crate::http;
 use crate::policy::Reading;
-use earendel_i18n::tr;
+use earendel_i18n::{tr, trf};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -56,11 +56,16 @@ pub struct VoiceConfig {
     pub request_timeout: Duration,
     /// Longest wait for room before a server starts (final28e: refused on the spot, every chunk).
     pub room_wait: Duration,
+    /// A side's weights still downloading (`true`: transcription): how far, in per cent; `None` once
+    /// they are there ([`crate::pieces`]).
+    pub waiting: Option<Arc<dyn Fn(bool) -> Option<f64> + Send + Sync>>,
+    /// The pieces the sides need, for the engine's background downloads.
+    pub pieces: Vec<crate::pieces::Piece>,
 }
 
 impl VoiceConfig {
     pub fn new(work: PathBuf) -> VoiceConfig {
-        VoiceConfig { stt: None, tts: None, idle: Duration::from_secs(300), work, afconvert: "/usr/bin/afconvert".into(), request_timeout: Duration::from_secs(120), room_wait: Duration::from_secs(15) }
+        VoiceConfig { stt: None, tts: None, idle: Duration::from_secs(300), work, afconvert: "/usr/bin/afconvert".into(), request_timeout: Duration::from_secs(120), room_wait: Duration::from_secs(15), waiting: None, pieces: Vec::new() }
     }
 }
 
@@ -98,6 +103,9 @@ impl Voice {
     fn acquire(&self, stt: bool, room: &Mutex<()>, reading: &dyn Fn() -> Reading) -> Result<u16, Refusal> {
         let (service, slot) = self.side(stt);
         let Some(service) = service else { return Err(Refusal(503, "La voce non è installata in questa versione di Earendel.".into())) };
+        if let Some(percent) = self.cfg.waiting.as_ref().and_then(|w| w(stt)) {
+            return Err(Refusal(503, still_downloading(stt, percent)));
+        }
         let arrived = Instant::now();
         let mut pause = Duration::from_millis(100);
         let mut waited = false;
@@ -460,12 +468,29 @@ impl Drop for ChildServer {
     }
 }
 
+/// What a side says while its weights download (`percent` of the piece).
+pub fn still_downloading(stt: bool, percent: f64) -> String {
+    let p = percent.clamp(0.0, 100.0).floor() as u64;
+    if stt {
+        trf!("La voce si sta ancora scaricando ({}%): per ora scrivi il messaggio.", p)
+    } else {
+        trf!("La voce si sta ancora scaricando ({}%): la risposta resta scritta nella chat.", p)
+    }
+}
+
+/// [`from_manifest_in`] with the person's support folder and no download progress.
+pub fn from_manifest(dir: &Path, work: PathBuf, logs: &Path) -> Option<VoiceConfig> {
+    from_manifest_in(dir, work, logs, &crate::settings::support_dir(), None)
+}
+
 /// The voice the app ships, from `<dir>/voice.json` (written by `scripts/bundle-voice.sh`):
 /// `{"idle_seconds", "stt": Side, "tts": Side}`, a missing side being off. A side is
-/// `{"name", "program", "args", "ready", "need_gb", "start_timeout_s"}`: `program` relative to
-/// `dir`, `{dir}` and `{port}` replaced in `args`. Each server's output goes to
-/// `<logs>/voice-<stt|tts>.log`. `None` when the file is missing or unreadable (logged).
-pub fn from_manifest(dir: &Path, work: PathBuf, logs: &Path) -> Option<VoiceConfig> {
+/// `{"name", "program", "args", "ready", "need_gb", "start_timeout_s", "piece"?}`: `program` relative
+/// to `dir`, `{dir}` and `{port}` replaced in `args`, and `{stt}`/`{tts}` by the folder its `piece`
+/// (its weights, [`crate::pieces`]) is used from: `support`'s verified copy, else the app's. Each
+/// server's output goes to `<logs>/voice-<stt|tts>.log`. `percent(piece id)` is how far its download
+/// is. `None` when the file is missing or unreadable (logged).
+pub fn from_manifest_in(dir: &Path, work: PathBuf, logs: &Path, support: &Path, percent: Option<Arc<dyn Fn(&str) -> Option<f64> + Send + Sync>>) -> Option<VoiceConfig> {
     let path = dir.join("voice.json");
     let text = std::fs::read_to_string(&path).ok()?;
     let v: Value = match serde_json::from_str(&text) {
@@ -479,18 +504,37 @@ pub fn from_manifest(dir: &Path, work: PathBuf, logs: &Path) -> Option<VoiceConf
     if let Some(s) = v["idle_seconds"].as_u64() {
         cfg.idle = Duration::from_secs(s.max(10));
     }
-    let side = |key: &str, name: &'static str| -> Option<Service> {
+    let side = |key: &'static str, name: &'static str| -> (Option<Service>, Option<crate::pieces::Piece>) {
         let s = &v[key];
-        let program = dir.join(s["program"].as_str()?);
-        let args: Vec<String> = s["args"].as_array()?.iter().filter_map(|a| a.as_str()).map(|a| a.replace("{dir}", &dir.display().to_string())).collect();
+        let Some(program) = s["program"].as_str().map(|p| dir.join(p)) else { return (None, None) };
+        let Some(raw) = s["args"].as_array().map(|a| a.iter().filter_map(|a| a.as_str()).map(|a| a.replace("{dir}", &dir.display().to_string())).collect::<Vec<String>>()) else { return (None, None) };
+        let piece = crate::pieces::from_voice_side(s, dir);
         let ready = s["ready"].as_str().unwrap_or("/").to_string();
         let wait = Duration::from_secs(s["start_timeout_s"].as_u64().unwrap_or(120));
         let log = logs.join(format!("voice-{key}.log"));
         eprintln!("[earendel-engine] voice: {key} is {} ({})", s["name"].as_str().unwrap_or(name), program.display());
-        let launch: Launch = Arc::new(move || ChildServer::spawn(&program, &args, &ready, &log, wait).map(|c| Box::new(c) as Box<dyn Running>));
-        Some(Service { name, need_gb: s["need_gb"].as_f64().unwrap_or(2.0), launch })
+        let (p, support, folder) = (piece.clone(), support.to_path_buf(), dir.to_path_buf());
+        let launch: Launch = Arc::new(move || {
+            let place = match &p {
+                Some(p) => p.located(&support).ok_or_else(|| format!("{} is not on this Mac yet", p.id))?,
+                None => folder.clone(),
+            };
+            let args: Vec<String> = raw.iter().map(|a| a.replace(&format!("{{{key}}}"), &place.display().to_string())).collect();
+            ChildServer::spawn(&program, &args, &ready, &log, wait).map(|c| Box::new(c) as Box<dyn Running>)
+        });
+        (Some(Service { name, need_gb: s["need_gb"].as_f64().unwrap_or(2.0), launch }), piece)
     };
-    cfg.stt = side("stt", "transcription");
-    cfg.tts = side("tts", "speech");
+    let (stt, stt_piece) = side("stt", "transcription");
+    let (tts, tts_piece) = side("tts", "speech");
+    cfg.stt = stt;
+    cfg.tts = tts;
+    cfg.pieces = stt_piece.iter().chain(tts_piece.iter()).cloned().collect();
+    if !cfg.pieces.is_empty() {
+        let support = support.to_path_buf();
+        cfg.waiting = Some(Arc::new(move |stt: bool| {
+            let piece = if stt { stt_piece.as_ref() } else { tts_piece.as_ref() }?;
+            piece.missing(&support).then(|| percent.as_ref().and_then(|f| f(&piece.id)).unwrap_or(0.0))
+        }));
+    }
     Some(cfg)
 }

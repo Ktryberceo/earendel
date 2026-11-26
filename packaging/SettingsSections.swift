@@ -7,14 +7,14 @@ enum SettingsSection: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .general: return "Generale"
-        case .appearance: return "Aspetto"
-        case .models: return "Modelli"
-        case .projects: return "Progetti"
-        case .connections: return "Connessioni"
-        case .memory: return "Memoria e copia"
-        case .diagnostics: return "Diagnostica"
-        case .advanced: return "Avanzate"
+        case .general: return L("Generale")
+        case .appearance: return L("Aspetto")
+        case .models: return L("Modelli")
+        case .projects: return L("Progetti")
+        case .connections: return L("Connessioni")
+        case .memory: return L("Memoria e copia")
+        case .diagnostics: return L("Diagnostica")
+        case .advanced: return L("Avanzate")
         default: return arcSection(self).title
         }
     }
@@ -36,14 +36,14 @@ enum SettingsSection: String, CaseIterable {
     /// What the section is for, under its title.
     var summary: String {
         switch self {
-        case .general: return "La lingua, il lavoro di Arc e come vi vedete in chat."
-        case .appearance: return "Tema, colore, caratteri e spazi: valgono subito per l’app e per la chat."
+        case .general: return L("La lingua, il lavoro di Arc e come vi vedete in chat.")
+        case .appearance: return L("Tema, colore, caratteri e spazi: valgono subito per l’app e per la chat.")
         case .models: return L("I modelli di Arc, sul Mac e nel cloud, i sotto-agenti e la riserva.")
-        case .projects: return "Le cartelle di questo Mac su cui Arc lavora."
-        case .connections: return "I servizi da cui Arc legge e le app che possono usare Arc."
-        case .memory: return "Cosa Arc ricorda di te e la copia di sicurezza di tutto."
-        case .diagnostics: return "Per capire cosa non va, senza mandare niente fuori dal Mac."
-        case .advanced: return "Scelte per chi sa cosa cambiano."
+        case .projects: return L("Le cartelle di questo Mac su cui Arc lavora.")
+        case .connections: return L("I servizi da cui Arc legge e le app che possono usare Arc.")
+        case .memory: return L("Cosa Arc ricorda di te e la copia di sicurezza di tutto.")
+        case .diagnostics: return L("Per capire cosa non va, senza mandare niente fuori dal Mac.")
+        case .advanced: return L("Scelte per chi sa cosa cambiano.")
         default: return arcSection(self).summary
         }
     }
@@ -52,14 +52,14 @@ enum SettingsSection: String, CaseIterable {
     /// page: Nel cloud, Connettori, App collegate, Memoria); otherwise each is a group of the page.
     var subsections: [String] {
         switch self {
-        case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry", "Presentazione"]
-        case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento", "Finestra"]
+        case .general: return [L("Lingua"), L("Lavoro di Arc"), L("Il tuo avatar"), L("Avatar di Arc"), "Quick Entry", L("Presentazione")]
+        case .appearance: return [L("Anteprima"), L("Tema e colore"), L("Testo"), L("Codice"), L("Densità"), L("Chat"), L("Movimento"), L("Finestra")]
         case .models: return [L("Sul Mac"), L("Nel cloud"), L("Sotto-agenti"), L("Riserva")]
-        case .projects: return ["Progetti locali"]
-        case .connections: return ["Connettori", "App collegate"]
-        case .memory: return ["Memoria", "Copia di sicurezza"]
-        case .diagnostics: return ["Verifica", "Diagnostica runtime"]
-        case .advanced: return ["Motore dei progetti", "Limiti di Arc"]
+        case .projects: return [L("Progetti locali")]
+        case .connections: return [L("Connettori"), L("App collegate")]
+        case .memory: return [L("Memoria"), L("Copia di sicurezza")]
+        case .diagnostics: return [L("Verifica"), L("Diagnostica runtime")]
+        case .advanced: return [L("Motore dei progetti"), L("Limiti di Arc")]
         default: return arcSection(self).subsections
         }
     }
@@ -208,7 +208,7 @@ func shownFacts(_ facts: String) -> String {
 func modelFacts(_ model: ModelDownload) -> String {
     var parts = [model.model ?? model.name]
     if let quant = model.quant { parts.append(quant) }
-    if let size = model.size, size > 0 { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
+    if let size = model.size, size > 0 { parts.append(L10n.size(size)) }
     if let context = model.context, context > 0 { parts.append(L("contesto \(context >= 1024 ? "\(context / 1024)K" : "\(context)")")) }
     if let slots = model.slots { parts.append(slots == 1 ? L("1 richiesta alla volta") : L("\(slots) richieste insieme")) }
     return parts.joined(separator: " · ")
@@ -244,7 +244,7 @@ struct SettingsItem: Equatable {
 let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "language", title: "Lingua / Language", detail: L("La lingua di finestre, menu, chat e risposte di Arc. La chat si ricarica subito; finestre e menu cambiano quando Earendel riparte."), keywords: "italiano inglese english lingua language locale", section: .general, sub: 0),
     SettingsItem(id: "awake", title: L("Tieni sveglio il Mac"), detail: L("Il Mac non va in stop mentre Arc lavora."), keywords: "stop sonno sleep energia caffeina", section: .general, sub: 1),
-    SettingsItem(id: "personKind", title: L("Tipo di avatar"), detail: "Iniziali, immagine o simbolo accanto ai tuoi messaggi.", keywords: "avatar profilo foto", section: .general, sub: 2),
+    SettingsItem(id: "personKind", title: L("Tipo di avatar"), detail: L("Iniziali, immagine o simbolo accanto ai tuoi messaggi."), keywords: "avatar profilo foto", section: .general, sub: 2),
     SettingsItem(id: "name", title: L("Nome"), detail: L("Come ti chiama Arc; le iniziali vengono da qui."), keywords: "nome profilo utente", section: .general, sub: 2),
     SettingsItem(id: "initials", title: L("Iniziali"), detail: L("Al posto di quelle del nome."), keywords: "iniziali avatar", section: .general, sub: 2),
     SettingsItem(id: "image", title: L("Immagine"), detail: L("Una foto per il tuo avatar."), keywords: "foto immagine avatar", section: .general, sub: 2),
@@ -271,7 +271,7 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "layoutPreset", title: L("Disposizione della finestra"), detail: L("Semplice, Sviluppo o Concentrato: sessioni, chat e pannello con file e terminale. Anche nella presentazione."), keywords: "disposizione layout finestra colonne pannello terminale sessioni barra laterale semplice sviluppo concentrato", section: .appearance, sub: 7),
     SettingsItem(id: "localModels", title: L("Modelli di Arc"), detail: L("Arc Light, Medium e Heavy rispondono senza internet: modello, file, contesto e stato."), keywords: L("light medium heavy locale offline qwen modello quantizzazione contesto slot percorso scarica"), section: .models, sub: 0),
     SettingsItem(id: "cloud", title: L("Modelli cloud"), detail: L("Chiavi, budget giornaliero e registro di ciò che esce dal Mac."), keywords: "cloud anthropic openai xai grok claude gpt chiave budget", section: .providers, sub: 0),
-    SettingsItem(id: "projects", title: L("Progetti locali"), detail: "Stato, controlli e anteprima delle cartelle su cui lavora Arc.", keywords: "progetti cartelle anteprima", section: .projects, sub: 0),
+    SettingsItem(id: "projects", title: L("Progetti locali"), detail: L("Stato, controlli e anteprima delle cartelle su cui lavora Arc."), keywords: "progetti cartelle anteprima", section: .projects, sub: 0),
     SettingsItem(id: "connectors", title: L("Connettori"), detail: L("I servizi da cui Arc legge."), keywords: "connettori servizi github google calendario posta", section: .connections, sub: 0),
     SettingsItem(id: "apps", title: L("App collegate"), detail: L("Le app e gli editor che possono usare Arc."), keywords: "mcp acp editor app collegate zed", section: .connections, sub: 1),
     SettingsItem(id: "memory", title: L("Memoria"), detail: L("Cosa Arc ricorda di te: leggi, correggi, togli."), keywords: "memoria ricorda profilo personale", section: .memory, sub: 0),
@@ -413,15 +413,15 @@ struct ArcSectionInfo {
 
 func arcSection(_ section: SettingsSection) -> ArcSectionInfo {
     switch section {
-    case .providers: return ArcSectionInfo(title: "Fornitori", symbol: "server.rack", summary: "Da dove arrivano i modelli di Arc.",
-                                           subsections: ["Fornitori"])
-    case .notifications: return ArcSectionInfo(title: "Notifiche", symbol: "bell", summary: "Quando macOS ti avvisa di cosa fa Arc, una scelta per tipo.", subsections: ["Notifiche di macOS", "Per tipo"])
-    case .shortcuts: return ArcSectionInfo(title: "Scorciatoie", symbol: "keyboard", summary: "Tutte le scorciatoie da tastiera di Earendel. Fai clic su una e premi la nuova combinazione.", subsections: ["Scorciatoie"])
-    case .chat: return ArcSectionInfo(title: "Chat", symbol: "bubble.left.and.bubble.right", summary: "Come risponde Arc e che ora è per lui.", subsections: ["Personalità", "Fuso orario"])
-    case .sessions: return ArcSectionInfo(title: "Sessioni", symbol: "tray.full", summary: "Archivio delle chat e cartella dei progetti nuovi.", subsections: ["Archiviazione", "Archiviate", "Progetti nuovi"])
-    case .workspace: return ArcSectionInfo(title: "Spazio di lavoro", symbol: "terminal", summary: "Le cartelle in cui lavori e il terminale di Earendel.", subsections: ["Cartella di lavoro", "Repository", "Terminale"])
-    case .security: return ArcSectionInfo(title: "Sicurezza", symbol: "lock.shield", summary: "Cosa Arc può fare da solo e cosa vede il modello.", subsections: ["Comandi di Arc", "Segreti"])
-    case .voice: return ArcSectionInfo(title: "Voce", symbol: "waveform", summary: "Dettatura e lettura ad alta voce, sul Mac.", subsections: ["Dettatura", "Lettura ad alta voce"])
+    case .providers: return ArcSectionInfo(title: L("Fornitori"), symbol: "server.rack", summary: L("Da dove arrivano i modelli di Arc."),
+                                           subsections: [L("Fornitori")])
+    case .notifications: return ArcSectionInfo(title: L("Notifiche"), symbol: "bell", summary: L("Quando macOS ti avvisa di cosa fa Arc, una scelta per tipo."), subsections: [L("Notifiche di macOS"), L("Per tipo")])
+    case .shortcuts: return ArcSectionInfo(title: L("Scorciatoie"), symbol: "keyboard", summary: L("Tutte le scorciatoie da tastiera di Earendel. Fai clic su una e premi la nuova combinazione."), subsections: [L("Scorciatoie")])
+    case .chat: return ArcSectionInfo(title: "Chat", symbol: "bubble.left.and.bubble.right", summary: L("Come risponde Arc e che ora è per lui."), subsections: [L("Personalità"), L("Fuso orario")])
+    case .sessions: return ArcSectionInfo(title: L("Sessioni"), symbol: "tray.full", summary: L("Archivio delle chat e cartella dei progetti nuovi."), subsections: [L("Archiviazione"), L("Archiviate"), L("Progetti nuovi")])
+    case .workspace: return ArcSectionInfo(title: L("Spazio di lavoro"), symbol: "terminal", summary: L("Le cartelle in cui lavori e il terminale di Earendel."), subsections: [L("Cartella di lavoro"), "Repository", L("Terminale")])
+    case .security: return ArcSectionInfo(title: L("Sicurezza"), symbol: "lock.shield", summary: L("Cosa Arc può fare da solo e cosa vede il modello."), subsections: [L("Comandi di Arc"), L("Segreti")])
+    case .voice: return ArcSectionInfo(title: L("Voce"), symbol: "waveform", summary: L("Dettatura e lettura ad alta voce, sul Mac."), subsections: [L("Dettatura"), L("Lettura ad alta voce")])
     default: return ArcSectionInfo(title: section.rawValue, symbol: "gearshape", summary: "", subsections: [""])
     }
 }
@@ -460,7 +460,7 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "dictationShortcut", title: L("Scorciatoia della dettatura"), detail: L("In Quick Entry: avvia e ferma la dettatura."), keywords: "dettatura scorciatoia microfono", section: .voice, sub: 0),
     SettingsItem(id: "voiceLanguage", title: L("Lingua della dettatura"), detail: L("Automatica riconosce da sola italiano e inglese."), keywords: "lingua dettatura whisper italiano inglese", section: .voice, sub: 0),
     SettingsItem(id: "voiceMax", title: L("Durata massima della registrazione"), detail: L("Poi la dettatura si ferma da sola."), keywords: "durata registrazione massima secondi", section: .voice, sub: 0),
-    SettingsItem(id: "readAloud", title: L("Leggi le risposte ad alta voce"), detail: "Arc legge ogni risposta appena arriva.", keywords: "leggi alta voce sintesi kokoro", section: .voice, sub: 1),
+    SettingsItem(id: "readAloud", title: L("Leggi le risposte ad alta voce"), detail: L("Arc legge ogni risposta appena arriva."), keywords: "leggi alta voce sintesi kokoro", section: .voice, sub: 1),
     SettingsItem(id: "voiceName", title: L("Voce"), detail: L("La voce di Kokoro che legge le risposte."), keywords: "voce kokoro sara nicola", section: .voice, sub: 1),
 ] + ArcHostSettings.limits.map { limit in
     SettingsItem(id: "limit." + limit.key, title: limit.title, detail: L("Da \(limit.range.lowerBound) a \(limit.range.upperBound). Di solito \(limit.standard)."),
@@ -506,7 +506,7 @@ struct MachineInfo: Equatable {
         usedGB = (value["used_gb"] as? NSNumber)?.doubleValue ?? 0
         loaded = (value["loaded"] as? [[String: Any]] ?? []).compactMap { row in
             guard let label = row["label"] as? String else { return nil }
-            return (label, (row["gb"] as? NSNumber)?.doubleValue ?? 0)
+            return (engineLabel(label), (row["gb"] as? NSNumber)?.doubleValue ?? 0)
         }
         runtime = value["runtime"] as? String
         diskFreeGB = (value["disk_free_gb"] as? NSNumber)?.doubleValue
@@ -549,7 +549,7 @@ struct MachineInfo: Equatable {
         return L("Swap quasi pieno:") + amount + L(" Il Mac rallenta; chiudi qualche app o un modello.")
     }
 
-    static func gb(_ value: Double) -> String { String(format: "%.1f GB", value).replacingOccurrences(of: ".", with: ",") }
+    static func gb(_ value: Double) -> String { L10n.number(value, digits: 1) + " GB" }
 
     /// The rows of «Questo Mac»: (title, what it says).
     var rows: [(String, String)] {
@@ -569,9 +569,9 @@ struct MachineInfo: Equatable {
 func levelChangeText(_ answer: [String: Any]?, level: String, model: String?) -> String {
     let what = model.map { L("Arc \(level) usa \($0)") } ?? L("Arc \(level) torna al modello di Arc")
     switch answer?["applied"] as? Bool {
-    case true?: return what + " da ora."
-    case false?: return what + ": si applica appena finisce il lavoro in corso."
-    case nil: return what + " dal prossimo avvio di Earendel."
+    case true?: return what + L(" da ora.")
+    case false?: return what + L(": si applica appena finisce il lavoro in corso.")
+    case nil: return what + L(" dal prossimo avvio di Earendel.")
     }
 }
 
@@ -658,9 +658,9 @@ struct ModelOffer: Equatable {
         if installed { return L("Scaricato e verificato") }
         if let d = download {
             switch d.state {
-            case "downloading", "verifying": return d.total > 0 ? "Scarico… \(Int(Double(d.done) / Double(d.total) * 100))%" : "Scarico…"
-            case "failed": return "Non riuscito: " + (d.error ?? "")
-            case "cancelled": return "Annullato"
+            case "downloading", "verifying": return d.total > 0 ? L("Scarico… \(Int(Double(d.done) / Double(d.total) * 100))%") : L("Scarico…")
+            case "failed": return L("Non riuscito: ") + (d.error ?? "")
+            case "cancelled": return L("Annullato")
             default: break
             }
         }
@@ -703,7 +703,7 @@ struct ModelOffer: Equatable {
 
     /// "Di Mistral: veloce… \n Ci sta sul tuo Mac · Contesto 256K pieno \n 6,1 GB · 8,9 miliardi · Apache 2.0"
     var detail: String {
-        let facts = [ByteCountFormatter.string(fromByteCount: size, countStyle: .file), params, license].filter { !$0.isEmpty }.joined(separator: " · ")
+        let facts = [L10n.size(size), params, license].filter { !$0.isEmpty }.joined(separator: " · ")
         return [about, badges.joined(separator: " · "), facts].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

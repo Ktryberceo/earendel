@@ -119,7 +119,14 @@ writes only in `build/`.
 
 ## Where the folder comes from
 
-The app build does not carry it (1.45 GB). On this Mac it is filled by `bash scripts/offline-packages.sh`
+Since 2026-11-26 the app carries it: `bash scripts/offline-packages-bundle.sh <app>/Contents/Resources/offline-packages`
+verifies every wheel (sha256 of `python/wheels-cp312.txt`), every crate (Cargo.lock checksum and each file of its
+`.cargo-checksum.json`) and the npm cache (each file against its sha512 path, every integrity of
+`npm/package-lock.json` except optional packages for other platforms) and copies them; anything missing or
+different fails the build. 1.4 GB in the app (crates 1.1 GB, npm 239 MB, cp312 wheels 52 MB; cp315 is not
+shipped). The host uses that copy when the support folder has none (`toolchains::bundled_offline_packages`).
+
+The developer's folder is filled by `bash scripts/offline-packages.sh`
 into the support folder; the full current set was fetched to
 `/Volumes/M2 990 PRO/Earendel-offline-packages-2026-11-25/offline-packages` and the tests ran with
 `EARENDEL_OFFLINE_PACKAGES` pointing there. The support folder still holds the earlier, smaller set until

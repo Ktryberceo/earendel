@@ -506,19 +506,44 @@ fn command_of(pid: i32) -> String {
 /// The owner of `port`'s listening sockets: `group` is the chat's process group, `None` when no
 /// chat runs (then any listener is another program's).
 pub fn owner(port: u16, group: Option<i32>) -> Owner {
-    let listed = Command::new("/usr/sbin/lsof").args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).output();
-    let pids: Vec<i32> = listed
-        .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect())
-        .unwrap_or_default();
+    let listeners = || {
+        Command::new("/usr/sbin/lsof")
+            .args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect())
+            .unwrap_or_default()
+    };
+    owner_from(listeners, || port_in_use(port), group, Duration::from_millis(300))
+}
+
+/// [`owner`] from what lists the listeners and what says the port answers. The two are asked one
+/// after the other: a chat that starts to listen between them answers on the port while the list
+/// is still empty (first start of 89a50780, 2026-11-26: «held by a program I cannot see (pid 0)»
+/// was Earendel's own chat, and the setup stopped). The list is asked again before anything is
+/// called a program that cannot be seen.
+pub fn owner_from(mut listeners: impl FnMut() -> Vec<i32>, in_use: impl Fn() -> bool, group: Option<i32>, pause: Duration) -> Owner {
+    let mut pids = listeners();
     if pids.is_empty() {
-        return if port_in_use(port) { Owner::Other { pid: 0, name: "un programma che non vedo".into() } } else { Owner::Nobody };
+        if !in_use() {
+            return Owner::Nobody;
+        }
+        for _ in 0..3 {
+            std::thread::sleep(pause);
+            pids = listeners();
+            if !pids.is_empty() {
+                break;
+            }
+        }
+        if pids.is_empty() {
+            return if in_use() { Owner::Other { pid: 0, name: crate::language::tr("un programma che non vedo").into() } } else { Owner::Nobody };
+        }
     }
     for pid in pids {
         let pgid = unsafe { libc::getpgid(pid) };
         if group.is_none() || pgid < 0 || Some(pgid) != group {
             let command = command_of(pid);
             let name = command.split_whitespace().next().map(|p| p.rsplit('/').next().unwrap_or(p).to_string()).unwrap_or_default();
-            return Owner::Other { pid, name: if name.is_empty() { "un programma".into() } else { name } };
+            return Owner::Other { pid, name: if name.is_empty() { crate::language::tr("un programma").into() } else { name } };
         }
     }
     Owner::Ours
@@ -527,9 +552,12 @@ pub fn owner(port: u16, group: Option<i32>) -> Owner {
 /// What the person reads when another program holds the chat's port.
 pub fn refusal(port: u16, owner: &Owner) -> Option<String> {
     match owner {
-        Owner::Other { pid, name } => Some(format!(
-            "La porta {port} della chat è occupata da {name} (pid {pid}), non dalla chat di Earendel. \
-             Di solito è il vecchio contenitore Docker earendel-open-webui: fermalo in Docker Desktop, poi riapri Earendel."
+        Owner::Other { pid, name } => Some(crate::language::trf!(
+            "La porta {} della chat è occupata da {} (pid {}), non dalla chat di Earendel. \
+             Di solito è il vecchio contenitore Docker earendel-open-webui: fermalo in Docker Desktop, poi riapri Earendel.",
+            port,
+            name,
+            pid
         )),
         _ => None,
     }

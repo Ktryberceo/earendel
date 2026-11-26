@@ -1082,3 +1082,50 @@ fn a_short_question_on_what_a_line_of_code_prints_reasons_fully() {
     // Prose with a parenthesis is not code.
     assert_eq!(adaptive_thinking_level("Qual è la capitale (amministrativa) del Sudafrica?"), "spento");
 }
+
+/// collaudo ce4ad10e, 2026-11-26: with the routing model out of memory (one model on a 64 GB Mac)
+/// «I'd like a brick breaker I can play with the keyboard…» was taken for a chat by its words and
+/// failed in 11 s. A wish may be a request for work: the classifier decides, never the words alone.
+#[test]
+fn a_wish_is_never_settled_as_a_chat_by_its_words() {
+    for wish in [
+        "I'd like a brick breaker I can play with the keyboard: a paddle, a ball, rows of coloured bricks, a score.",
+        "I want a little tool that renames my photos by date.",
+        "I need a page where I can track my reading.",
+        "Vorrei un gioco di carte da fare al computer, con il punteggio.",
+        "Mi serve un programma che conta le parole di un testo.",
+        "Mi piacerebbe avere una pagina con il meteo della settimana.",
+    ] {
+        assert!(asks_for_work(wish), "{wish}");
+    }
+    for question in ["What is the capital of Australia, and roughly how many people live there?", "Quanto dista la Luna dalla Terra?"] {
+        assert!(!asks_for_work(question), "{question}");
+    }
+}
+
+/// collaudo f4be57f1, 2026-11-26: with the routing model out of memory «Set up a tiny Express server for
+/// a guestbook…» was settled as a chat by its words (no listed work verb) and failed in 9.7 s. With
+/// no question mark the model decides, whatever words the request uses.
+#[test]
+fn with_the_router_away_only_a_question_is_settled_as_a_chat() {
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    for request in [
+        "Set up a tiny Express server for a guestbook kept in memory, with jest tests.",
+        "A pomodoro timer for my desk, with a start and a pause button.",
+        "Mettimi su un piccolo server per le prenotazioni della palestra.",
+        "Un quiz sulle capitali europee, dieci domande a caso.",
+    ] {
+        let mut body = json!({"model": "qwen3.8:27b", "messages": [{"role": "user", "content": request}]});
+        let mut stream = StandIn { sent: Vec::new() };
+        let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+        assert_ne!(route["source"], json!("keyword"), "{request}: {route}");
+    }
+    // A question that the rules do not settle (two sentences) still spares the model standing in.
+    let mut body = json!({"model": "qwen3.8:27b", "messages": [{"role": "user", "content": "Che differenza c'è tra un fiordo e una ria? Due righe bastano."}]});
+    let mut stream = StandIn { sent: Vec::new() };
+    let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+    assert!(stream.sent.is_empty(), "{route}");
+    assert_eq!(route["route"], json!("chat"));
+}

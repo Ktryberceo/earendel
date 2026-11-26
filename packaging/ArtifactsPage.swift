@@ -77,10 +77,10 @@ func artifactCounts(_ rows: [ArtifactRow], query: String) -> [String: Int] {
 
 func artifactKindTitle(_ kind: String) -> String {
     switch kind {
-    case "program": return "Programma"
-    case "image": return "Immagine"
-    case "document": return "Documento"
-    case "web": return "Pagina web"
+    case "program": return L("Programma")
+    case "image": return L("Immagine")
+    case "document": return L("Documento")
+    case "web": return L("Pagina web")
     default: return L("File")
     }
 }
@@ -98,14 +98,14 @@ func artifactSymbol(_ kind: String) -> String {
 /// "547 byte", "3,8 KB", "12 MB" (decimal units, as the Finder).
 func artifactSize(_ bytes: Int64) -> String {
     let units = ["KB", "MB", "GB", "TB"]
-    guard bytes >= 1000 else { return "\(bytes) byte" }
+    guard bytes >= 1000 else { return L("\(bytes) byte") }
     var value = Double(bytes) / 1000
     var unit = 0
     while value >= 1000 && unit < units.count - 1 {
         value /= 1000
         unit += 1
     }
-    let text = value < 10 ? String(format: "%.1f", value).replacingOccurrences(of: ".", with: ",") : String(Int(value.rounded()))
+    let text = value < 10 ? L10n.number(value, digits: 1) : String(Int(value.rounded()))
     return "\(text.hasSuffix(",0") ? String(text.dropLast(2)) : text) \(units[unit])"
 }
 
@@ -113,7 +113,7 @@ func artifactSize(_ bytes: Int64) -> String {
 func artifactDate(_ seconds: Double, now: Date, calendar: Calendar = .current) -> String {
     let date = Date(timeIntervalSince1970: seconds)
     let format = DateFormatter()
-    format.locale = Locale(identifier: "it_IT")
+    format.locale = L10n.locale
     format.calendar = calendar
     format.timeZone = calendar.timeZone
     format.dateFormat = "HH:mm"
@@ -806,11 +806,11 @@ final class ArtifactsPageView: NSView {
 /// The page's sentence for a refused Desktop copy.
 func desktopFailure(_ reason: String?, name: String) -> String {
     switch reason {
-    case "not_found": return "\(name) non è più dove Arc l’ha consegnato."
-    case "unsafe_bundle": return "\(name) contiene collegamenti a file esterni: per sicurezza non lo copio."
-    case "too_large": return "\(name) è troppo grande per la copia sulla Scrivania."
-    case "name_unavailable": return "Sulla Scrivania ci sono già troppe copie di \(name)."
-    case "desktop_unavailable": return "La Scrivania non è raggiungibile."
+    case "not_found": return L("\(name) non è più dove Arc l’ha consegnato.")
+    case "unsafe_bundle": return L("\(name) contiene collegamenti a file esterni: per sicurezza non lo copio.")
+    case "too_large": return L("\(name) è troppo grande per la copia sulla Scrivania.")
+    case "name_unavailable": return L("Sulla Scrivania ci sono già troppe copie di \(name).")
+    case "desktop_unavailable": return L("La Scrivania non è raggiungibile.")
     default: return L("Non sono riuscito a copiare \(name) sulla Scrivania.")
     }
 }

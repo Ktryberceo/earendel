@@ -454,3 +454,95 @@ fn long_and_repeated_waits_run_as_the_longest_wait() {
     assert!(refusal_for_test(&json!([{"action": "type", "text": "x"}])).contains("target"));
     assert!(refusal_for_test(&json!([{"action": "swipe"}])).contains("swipe"));
 }
+
+// What the page draws (collaudo-unica, build d3769b0d, 2026-11-25): a football game called
+// ctx.scale(2,2) on an 800x500 world in an 800x500 canvas, so only the top-left quarter of the
+// pitch was ever visible. With one model loaded there is no vision model, and nothing in the check's
+// text said so. The check now says what each canvas draws, in words a text-only model can read.
+
+const QUARTER_PITCH: &str = "<!doctype html><title>Calcio</title><canvas id=campo width=800 height=500></canvas>\
+    <script>const c=document.getElementById('campo'),x=c.getContext('2d');function f(){x.setTransform(1,0,0,1,0,0);x.scale(2,2);\
+    x.fillStyle='#1b7a2e';x.fillRect(0,0,800,500);x.strokeStyle='#fff';x.strokeRect(20,20,760,460);\
+    x.beginPath();x.arc(400,250,60,0,7);x.stroke();x.fillStyle='#d22';x.fillRect(700,240,16,16);x.fillRect(760,200,10,100);\
+    x.fillStyle='#22d';x.fillRect(100,240,16,16);requestAnimationFrame(f)}requestAnimationFrame(f)</script>";
+
+fn drawing_words(result: &Value) -> String {
+    result["seen"].as_array().map(|rows| rows.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")).unwrap_or_default()
+}
+
+#[test]
+fn a_scene_drawn_at_twice_the_canvas_size_says_what_falls_outside() {
+    let temp = Temp::new();
+    std::fs::write(temp.0.join("index.html"), QUARTER_PITCH).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([]), None).unwrap();
+    assert_eq!(result["ok"], json!(true), "a fact, never a refusal: {result}");
+    let row = &result["drawing"][0];
+    assert_eq!(row["size"], json!([800, 500]), "{result}");
+    assert_eq!(row["context"], json!("2d"), "{result}");
+    let bounds: Vec<f64> = row["drawn_bounds"].as_array().map(|b| b.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+    assert_eq!(bounds.len(), 4, "{result}");
+    assert!(bounds[0] <= 1.0 && bounds[1] <= 1.0 && bounds[2] >= 1590.0 && bounds[3] >= 990.0, "drawing reaches 1600x1000: {bounds:?}");
+    // The red player and the right goal are wholly beyond the canvas edge: two calls of each frame.
+    assert!(row["calls_outside"].as_u64().unwrap_or(0) > 0 && row["calls"].as_u64().unwrap_or(0) > row["calls_outside"].as_u64().unwrap_or(0), "{row}");
+    let words = drawing_words(&result);
+    assert!(words.contains("800x500") && words.contains("1600") && words.contains("1000") && words.contains("not visible"), "{words}");
+}
+
+#[test]
+fn a_scene_drawn_inside_its_canvas_reports_no_overflow_and_where_the_paint_is() {
+    let temp = Temp::new();
+    let page = "<!doctype html><title>Quadro</title><canvas id=q width=400 height=300></canvas><canvas id=vuoto width=200 height=100></canvas>\
+        <canvas id=mai width=50 height=50></canvas>\
+        <script>const x=q.getContext('2d');x.fillStyle='#c00';x.fillRect(50,60,100,90);vuoto.getContext('2d');</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([]), None).unwrap();
+    let rows = result["drawing"].as_array().cloned().unwrap_or_default();
+    assert_eq!(rows.len(), 3, "{result}");
+    assert_eq!(rows[0]["calls_outside"], json!(0), "{result}");
+    let share = rows[0]["one_colour_share"].as_f64().unwrap_or(0.0);
+    assert!((share - 0.925).abs() < 0.02, "9000 of 120000 pixels are painted: {share}");
+    let painted: Vec<f64> = rows[0]["painted_bounds"].as_array().map(|b| b.iter().filter_map(Value::as_f64).collect()).unwrap_or_default();
+    assert!(painted.len() == 4 && (painted[0] - 50.0).abs() <= 4.0 && (painted[1] - 60.0).abs() <= 4.0 && (painted[2] - 150.0).abs() <= 4.0 && (painted[3] - 150.0).abs() <= 4.0, "{painted:?}");
+    assert_eq!(rows[1]["blank"], json!(true), "a context and no drawing: {result}");
+    assert_eq!(rows[2]["context"], json!("none"), "{result}");
+    let words = drawing_words(&result);
+    assert!(!words.contains("not visible"), "nothing overflows: {words}");
+    assert!(words.contains("canvas 2") && words.contains("blank"), "{words}");
+    assert!(words.contains("canvas 3") && words.contains("never"), "{words}");
+}
+
+#[test]
+fn a_canvas_and_a_control_outside_the_window_are_named() {
+    let temp = Temp::new();
+    // The check's window is 1024x768: the canvas starts 400 px to the right of it, the button is
+    // pushed off the left edge where no scrolling reaches it.
+    let page = "<!doctype html><title>Fuori</title><body style='margin:0'><canvas id=g width=600 height=300 style='position:absolute;left:1424px;top:0'></canvas>\
+        <button style='position:absolute;left:-400px;top:10px'>Nascosto</button><button>Visibile</button>\
+        <script>const x=g.getContext('2d');x.fillRect(0,0,600,300)</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([]), None).unwrap();
+    assert_eq!(result["drawing"][0]["in_window"].as_f64(), Some(0.0), "{result}");
+    let words = drawing_words(&result);
+    assert!(words.contains("canvas 1") && words.contains("outside the 1024x768 window"), "{words}");
+    assert!(words.contains("Nascosto") && !words.contains("Visibile"), "{words}");
+}
+
+#[test]
+fn a_canvas_whose_pixels_cannot_be_read_is_not_called_blank() {
+    let temp = Temp::new();
+    let page = "<!doctype html><title>GL</title><canvas id=g width=300 height=200></canvas>\
+        <script>const gl=g.getContext('webgl');if(gl){gl.clearColor(0,0,0,1);gl.clear(gl.COLOR_BUFFER_BIT)}</script>";
+    std::fs::write(temp.0.join("index.html"), page).unwrap();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let result = ws.check_web("", &json!([]), None).unwrap();
+    let row = &result["drawing"][0];
+    if row["context"] == json!("none") {
+        eprintln!("SKIPPED: no WebGL in this WebKit");
+        return;
+    }
+    assert!(row["blank"].is_null(), "a WebGL buffer read after its frame says nothing: {row}");
+    assert!(drawing_words(&result).contains("could not be read"), "{result}");
+}

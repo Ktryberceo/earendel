@@ -31,10 +31,16 @@ class SettingsWindow(unittest.TestCase):
                                     *[str(PACKAGING / name) for name in SOURCES], '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'Carbon'],
                                    capture_output=True, text=True, timeout=600)
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
-            env = dict(os.environ, **({'EARENDEL_SETTINGS_RENDER': render} if render else {}))
+            # Its language switch writes the host's language file: a temporary one, never the person's.
+            support = Path(directory) / 'support'
+            env = dict(os.environ, EARENDEL_SUPPORT_DIR=str(support), EARENDEL_TEST_ISOLATION='1',
+                       **({'EARENDEL_SETTINGS_RENDER': render} if render else {}))
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120, env=env)
+            # The switch ended on Italiano, and that landed in the temporary folder.
+            written = (support / 'language').read_text() if (support / 'language').exists() else None
         self.assertEqual(ran.returncode, 0, ran.stderr)
         self.assertEqual(ran.stdout.strip(), 'PASS')
+        self.assertEqual(written, 'it\n')
 
 
 class Wiring(unittest.TestCase):

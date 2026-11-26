@@ -1140,6 +1140,8 @@ pub fn route_request(
             let followup = if asks_to_make(&current) { None } else { project_followup(body, &current, history, routes)? };
             if asks_to_make(&current) || followup.is_some() {
                 let mut route = empty_action("develop");
+                // No classifier reads a rule-routed request: a native window it asks for is said here.
+                route.insert("graphical".into(), json!(di::asks_for_window(&current)));
                 if let Some(prior) = &followup {
                     for key in ["runtime", "graphical", "desktop"] {
                         route.insert(key.into(), get(prior, key).clone());
@@ -1195,7 +1197,10 @@ pub fn route_request(
     // route, then 34k tokens read again). A turn that asks for no work is the chat then; one that does
     // still asks the model (Heavy as classifier also chose projects for read-only requests, see
     // AGENT_MODELS).
-    if !project_mode && decide.is_none() && !asks_for_work(&current) && !shows_other_work(body, &current, history, routes, true)?
+    // The shortcut needs a positive sign of a question (a question mark), never only the absence of a
+    // work word: «Set up a tiny Express server…» and «I'd like a brick breaker…» have none of the
+    // listed words and were taken for a chat (collaudo 2026-11-26: both failed in about 10 s).
+    if !project_mode && decide.is_none() && current.contains('?') && !asks_for_work(&current) && !shows_other_work(body, &current, history, routes, true)?
         && stream.router_away()
     {
         let mut route = empty_action("chat");
@@ -1309,10 +1314,13 @@ const QUESTION_PREPOSITIONS: [&str; 21] = ["in", "a", "ad", "da", "di", "per", "
 /// Words a follow-up question may start with before its question word ("e quale conviene?").
 const QUESTION_LEADS: [&str; 8] = ["e", "ma", "and", "but", "allora", "ok", "okay", "so"];
 /// Phrases that ask Arc to make or do something, also inside a question ("mi fai un'app?").
-const ASKS_FOR_WORK: [&str; 26] = [
+const ASKS_FOR_WORK: [&str; 37] = [
     "puoi", "potresti", "riesci", "riusciresti", "mi fai", "mi crei", "mi scrivi", "mi generi", "mi prepari", "mi esporti",
     "mi converti", "fammi", "creami", "scrivimi", "che ne dici di", "ti va di", "vuoi", "can you", "could you", "would you",
     "will you", "please", "per favore", "how about", "what about", "let s",
+    // A wish («I'd like a brick breaker…») may be for a thing to make: the classifier reads it.
+    "i d like", "i would like", "i want", "i need", "i d love", "vorrei", "voglio", "mi serve", "mi servirebbe", "mi piacerebbe",
+    "ho bisogno",
 ];
 /// Verbs of making or running that turn a lead-in ("Scrivi un programma: …") into a request.
 const WORK_VERBS: [&str; 24] = [
@@ -1926,6 +1934,9 @@ mod tests;
 
 #[cfg(test)]
 mod rule_tests;
+
+#[cfg(test)]
+mod routing_corpus;
 
 #[cfg(test)]
 mod project_command_tests {

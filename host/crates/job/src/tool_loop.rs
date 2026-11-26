@@ -43,6 +43,13 @@ pub const REWORK_NOTE: &str = "Change only what failed, with apply_edit on the e
 
 /// During a rework, an existing file this long is changed with apply_edit, not rewritten.
 pub const EDIT_REQUIRED_LINES: usize = 40;
+/// From this size a whole rewrite costs a minute or more of generation; below it, seconds.
+pub const LONG_REWRITE_BYTES: usize = 6000;
+/// Whole rewrites of one file refused in a job before one is taken: a long file, a shorter one.
+/// A refusal the model cannot act on (its apply_edit does not find the lines) must end
+/// (collaudo-f72833bb 2026-11-26: twelve refusals in a row on a 2 KB script).
+pub const LONG_REWRITE_REFUSALS: usize = 3;
+pub const SHORT_REWRITE_REFUSALS: usize = 1;
 
 /// The person's latest message (the last follow-up of a continued request, else the request) asks
 /// for a whole rewrite: «riscrivi», «rewrite», «start over», «from scratch», or «da capo»/«da zero»
@@ -131,6 +138,34 @@ pub fn failure_signature(output: &str) -> String {
 /// What a failed run waited for in vain, when its output shows it: the first line naming a timeout,
 /// and failing tests that each lasted about as long as one another (at least a second each), the
 /// length of a wait written in the test. None when the output shows neither.
+/// A run that failed because its program could not listen on a port: what the job's sandbox allows,
+/// said with the failure (collaudo-f72833bb 2026-11-26, an Express API with tests on real endpoints:
+/// «listen EPERM: operation not permitted 127.0.0.1» eight times, 22 minutes; the rule was only in
+/// a skill the model had not read).
+pub fn listen_note(output: &str) -> Option<&'static str> {
+    let denied = output.contains("listen EPERM")
+        || (output.contains("Operation not permitted") && ["bind", "listen", "TcpListener", "server_bind"].iter().any(|w| output.contains(w)));
+    denied.then_some("Not a fault of the code: in this sandbox a server may listen only on 127.0.0.1 at the ports listed in the environment variable EARENDEL_TEST_PORTS (three numbers separated by commas), never on port 0 or on a port you choose. Read the port from that variable in the tests (and let the program take its port from PORT or an argument), keeping a default for the person's Mac, where any port works.")
+}
+
+/// A run the sandbox killed at its time limit: it never exited. Collaudo-02b1e52a n3: three `node_test`
+/// runs killed at 120 s whose tests had all failed within 8 s, because the server the test file started
+/// was still listening; the answer said only `exit_code: -9`. Names the line of what stayed open, when
+/// the output shows one, and how to end it.
+pub fn still_open_note(output: &str, timed_out: bool) -> Option<String> {
+    if !timed_out {
+        return None;
+    }
+    let server = pycompat::pyre!(r"(?i)(listening|running|started|serving|server).{0,60}(port\b|:\d{2,5}\b)|https?://(localhost|127\.0\.0\.1)(:\d+)?");
+    let line = output.lines().map(str::trim).find(|l| server.is_search(l)).map(|l| text::head(l, 160).to_string());
+    Some(match line {
+        Some(line) => format!(
+            "The run never exited, so the sandbox stopped it at its time limit; the output above is all it printed. A server it started was still open («{line}»): a test must close what it starts when it is done (for example server.close() in an after or teardown hook), and a program meant to keep running is started with run_command background=\"true\", read and ended with command_status (stop=\"true\")."
+        ),
+        None => "The run never exited, so the sandbox stopped it at its time limit; the output above is all it printed. Something kept it open: a server or timer it started and never closed, a wait for input (pass input with stdin), or a loop that does not end. Close what the program or test starts when it is done; a program meant to keep running is started with run_command background=\"true\" and ended with command_status (stop=\"true\").".to_string(),
+    })
+}
+
 pub fn waited_note(output: &str) -> Option<String> {
     let timeout = pycompat::pyre!(r"(?i)time[ds]?\s?out|timed out|scadut");
     let line = output.lines().map(str::trim).find(|l| timeout.is_search(l)).map(|l| text::head(l, 160).to_string());
@@ -165,6 +200,56 @@ pub fn waited_note(output: &str) -> Option<String> {
     }
     parts.push("Run the program alone with run_command and read what it prints before editing the test again.".into());
     Some(parts.join(" "))
+}
+
+/// The share of the time left at the first turn kept for the final pass at the time limit, and its
+/// cap: enough for the host's checks (a command's own limit is 120 s) without taking turns away.
+pub const LIMIT_RESERVE_SHARE: f64 = 0.08;
+pub const LIMIT_RESERVE_MAX_S: f64 = 120.0;
+/// Seconds granted past the deadline to export what is there when the limit pass itself ran out.
+pub const LIMIT_GRACE_S: f64 = 15.0;
+
+/// `finish` calls refused for a project with no source before the job ends (collaudo-f72833bb e5: four,
+/// with no way to write, until the turn limit).
+pub const SOURCE_REFUSALS: usize = 3;
+
+/// What to use when no vision model can look at an image (view_image is then no longer offered).
+const VISION_INSTEAD: &str = "No vision model can look at images in this job: do not call view_image again. For a page, check_web returns the text it shows, its controls and `drawing` (what each canvas really shows). For an image the program wrote (a chart), check the data that made it by running the program or reading its output; the text in the image, when there is some, is in `text`.";
+
+/// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).
+pub const NO_PROGRESS_TURNS: usize = 8;
+
+/// A call that did something: it ran and answered (a failed command that ran counts), and was neither
+/// refused (`reason`), nor not executed, nor an unchanged plan.
+fn made_progress(result: &Value) -> bool {
+    let ok = py::truthy(get(result, "ok"));
+    // A run that answered with its output is work done, even when it failed with a reason (check_web
+    // step_failed, run_check no_test_summary): replay of the 2026-11-24/26 journals.
+    let ran = ["stdout", "stderr", "steps", "text"].iter().any(|k| py::truthy(get(result, k)));
+    (ok && !py::truthy(get(result, "unchanged"))) || (!ok && (get(result, "reason").is_null() || ran))
+}
+
+/// `summary` cut to at most `max` UTF-16 units (the limit's unit), with an ellipsis.
+fn cut_summary(summary: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut units = 0;
+    for c in summary.chars() {
+        if units + c.len_utf16() > max.saturating_sub(1) {
+            break;
+        }
+        units += c.len_utf16();
+        out.push(c);
+    }
+    format!("{}…", out.trim_end())
+}
+
+/// A command that installs Python libraries with pip («pip install x», «python3 -m pip install …»).
+pub fn pip_install(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    words.windows(2).any(|w| {
+        let program = w[0].rsplit('/').next().unwrap_or(w[0]);
+        (program == "pip" || program == "pip3") && w[1] == "install"
+    }) || words.windows(3).any(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3") && w[2] == "install")
 }
 
 /// What a call showed, kept short, returned with a later `repeated_call` of the same call.
@@ -248,6 +333,9 @@ pub struct ToolState {
     pub failing_checks: i64,
     /// (tool, arguments) -> (source state, turn, short result).
     pub calls_seen: HashMap<(String, String), (String, i64, String)>,
+    /// Commands and installs that succeeded so far: they change what a later call meets (a library
+    /// installed, a folder made under build/) without changing a project file.
+    pub outside_changes: u64,
     /// source state -> first turn it existed.
     pub states_seen: HashMap<String, i64>,
     /// (tool, arguments) -> what the last run of that call showed, returned with a `repeated_call`.
@@ -274,10 +362,21 @@ pub struct ToolState {
     pub refused: BTreeSet<String>,
     /// A failure the rule delivered without rework (stage: detail): what goes out is not verified.
     pub declined_failure: Option<String>,
+    /// The job reached a limit («turn_limit», «time_limit», «no_progress») and its final pass runs:
+    /// nothing is sent back for rework, what is there is delivered with its facts.
+    pub limit_reached: Option<String>,
+    /// `finish` calls refused because no source had content ([`SOURCE_REFUSALS`] end the job).
+    pub source_refusals: usize,
+    /// Turns in a row that changed nothing (every call refused or repeated, files unchanged).
+    pub idle_turns: usize,
     /// A rework is open (a finish was sent back, the next finish closes it): it is answered with
     /// edits; the files whose whole rewrite was already refused once.
     pub rework_open: bool,
     pub edit_refused: BTreeSet<String>,
+    /// Whole rewrites refused per file in this job (rewrite_during_rework).
+    pub edit_refusals: HashMap<String, usize>,
+    /// apply_edit calls whose `old` did not occur in the file, per file in this job.
+    pub edit_misses: HashMap<String, usize>,
     /// The project's files when this job started: on an iteration («non funziona, cambia X») they are
     /// changed with apply_edit, not rewritten (founder decision 2026-11-25: the person iterates in the chat).
     pub start_files: BTreeSet<String>,
@@ -355,6 +454,8 @@ pub struct ToolState {
     pub memory_limited: bool,
     /// The build calls the host starts itself in the first turn (developer_builder::host_build_calls).
     pub host_parts: Vec<Value>,
+    /// Files of the shown run whose deletion was refused once (delete_file).
+    pub kept_examples: std::collections::BTreeSet<String>,
     /// The project's own tests that passed before the job, and how long they took (seconds).
     pub existing_tests: Option<(Vec<String>, f64)>,
     /// The existing tests were looked for once.
@@ -522,7 +623,8 @@ impl Generator for BriefGenerator<'_> {
                     .collect(),
             );
             let request = py::idx(&contract, "request")?.clone();
-            let runtime = py::idx(&contract, "runtime")?.clone();
+            // A page is briefed as a page, whatever runtime holds its workspace.
+            let runtime = if get(&contract, "static_format").as_str() == Some("html") { s("html") } else { py::idx(&contract, "runtime")?.clone() };
             match self.h.briefer {
                 Some(briefer) => {
                     let mut kwargs = Map::new();
@@ -1298,8 +1400,12 @@ impl Job {
             // Builder subagents (2026-10-30, founder): a general rule, never a task's content; and the
             // pieces the brief found in this request, when there are two or more.
             parts.push(TEAMWORK.to_string());
+            // The pieces are named only when splitting them pays: a small plan on one slot is Arc's
+            // own work, and naming its pieces as build calls would send it to helpers anyway.
             let host_builds = !self.st().tl.host_parts.is_empty();
-            if let Some(note) = crate::developer_builder::parts_note_for(&self.st().tl.brief, host_builds) {
+            let (brief, parallel) = { let st = self.st(); (st.tl.brief.clone(), st.tl.parallel) };
+            let pays = crate::developer_builder::split_pays(&brief, parallel);
+            if let Some(note) = crate::developer_builder::parts_note_for(&brief, host_builds).filter(|_| host_builds || pays) {
                 parts.push(note);
             }
         }
@@ -1778,11 +1884,33 @@ impl Job {
         }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
+        let met = |files: &str, outside: u64| format!("{files}:{outside}");
+        let state_met = met(&state, self.st().tl.outside_changes);
         let seen = self.st().tl.calls_seen.get(&key).cloned();
         if name != "finish" {
             if let Some((seen_state, seen_turn, short)) = &seen {
-                if *seen_state == state {
+                if *seen_state == state_met {
                     self.history_push(dict(vec![("step", json!(turn)), ("phase", s("repeat")), ("tool", s(name)), ("of_turn", json!(seen_turn))]));
+                    if name == "update_plan" {
+                        // e5: 39 identical plans answered `repeated_call`, which reads as an error to fix
+                        // by calling again. The plan is simply unchanged.
+                        return Ok((dict(vec![
+                            ("ok", json!(true)),
+                            ("unchanged", json!(true)),
+                            ("detail", s(&format!("The plan is already this since turn {seen_turn}. Do the step marked doing now with its own tool; update the plan only when a step's status changes."))),
+                        ]), None));
+                    }
+                    // An edit or a write that succeeded and is sent again (i4 on 83bc1000: the same
+                    // applied edit eight times): the answer says it is done, not that it «would give
+                    // the same result».
+                    if matches!(name, "apply_edit" | "write_file") && short.contains("\"ok\": true") {
+                        let path = py::str_or_empty(get(arguments, "path"));
+                        return Ok((dict(vec![
+                            ("ok", json!(false)),
+                            ("reason", s("repeated_call")),
+                            ("detail", s(&format!("Already done in turn {seen_turn}: {path} contains this change now. Do not send it again. Go on to the next step: run the program to see the change, or finish."))),
+                        ]), None));
+                    }
                     // Collaudo 2026-11-25: the refusal carried only {ok, exit_code}; two of its three
                     // refusals in the server job came after 44-51 s of generation each.
                     let earlier = self.st().tl.earlier_results.get(&key).cloned();
@@ -1791,10 +1919,24 @@ impl Job {
                     let mut refusal = dict(vec![
                         ("ok", json!(false)),
                         ("reason", s("repeated_call")),
-                        ("detail", s(&format!("Identical to your call in turn {seen_turn}, and no file changed since: it would give the same result ({short}){where_}. Change the code or do something different."))),
+                        ("detail", s(&format!("Identical to your call in turn {seen_turn}, and nothing changed since (no file, no command that succeeded): it would give the same result ({short}){where_}. Change the code or do something different."))),
                     ]);
                     if let (Some(earlier), true) = (earlier, shown) {
                         py::set(&mut refusal, "earlier", earlier);
+                    }
+                    if name == "apply_edit" {
+                        let path = py::str_or_empty(get(arguments, "path"));
+                        // The same edit sent again after it missed is a second miss (i4: one miss, then
+                        // the same call three times).
+                        if self.st().tl.edit_misses.get(&path).copied().unwrap_or(0) >= 1 {
+                            self.tl(|t| {
+                                *t.edit_misses.entry(path.clone()).or_insert(0) += 1;
+                                t.edit_refusals.insert(path.clone(), LONG_REWRITE_REFUSALS);
+                            });
+                            py::set(&mut refusal, "way_out", s(&format!(
+                                "This edit of {path} did not match its text and still does not. Quote a short old, one to three lines copied exactly from read_file, or write the whole corrected file with write_file: it is accepted now."
+                            )));
+                        }
                     }
                     return Ok((refusal, None));
                 }
@@ -1837,10 +1979,23 @@ impl Job {
         if let Some(note) = self.note_same_failure(name, &key, &result, turn) {
             result = py::merge(&result, &dict(vec![("same_failure", s(&note))]));
         }
+        if matches!(name, "run_check" | "run_command") && !py::truthy(get(&result, "ok")) {
+            let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
+            if let Some(note) = listen_note(&output) {
+                result = py::merge(&result, &dict(vec![("sandbox", s(note))]));
+            }
+            if let Some(note) = still_open_note(&output, py::truthy(get(&result, "timed_out"))) {
+                result = py::merge(&result, &dict(vec![("still_open", s(&note))]));
+            }
+        }
         let earlier = earlier_of(&result);
+        let changed_outside = matches!(name, "run_command" | "install_package") && py::truthy(get(&result, "ok"));
         self.tl(|t| {
+            if changed_outside {
+                t.outside_changes += 1;
+            }
             t.earlier_results.insert(key.clone(), earlier);
-            t.calls_seen.insert(key, (after.clone(), turn, short));
+            t.calls_seen.insert(key, (met(&after, t.outside_changes), turn, short));
         });
         if name == "run_check" {
             if py::truthy(get(&result, "ok")) {
@@ -2045,11 +2200,32 @@ impl Job {
                 if let Some(mut failure) = self.write(h, &plan)? {
                     let current = h.workspace.read_file(&path)?;
                     let closest = dt::closest_fragment(&py::str_of(&current), &py::str_of(&arg("old")), 1);
-                    if !closest.is_empty() && py::dumps_default(&failure)?.contains("missing") {
+                    let missed = py::dumps_default(&failure)?.contains("missing");
+                    if !closest.is_empty() && missed {
                         failure = py::merge(&failure, &dict(vec![
                             ("did_you_mean", s(&closest)),
                             ("detail", s("old does not occur in the file. These are the actual lines that look most like it: copy old exactly from them.")),
                         ]));
+                    }
+                    if missed {
+                        // Two misses on a file: the model cannot quote it. The whole rewrite is then the
+                        // way out and is taken at once (rewrite_during_rework reads edit_refusals).
+                        let shown = py::str_of(&path);
+                        let misses = self.tl(|t| {
+                            let n = t.edit_misses.entry(shown.clone()).or_insert(0);
+                            *n += 1;
+                            *n
+                        });
+                        // One miss is enough to take the whole rewrite next: refusing it cost 148 s of
+                        // generation on Qwen3.6 35B (i5 on 83bc1000), and the model then deleted the file.
+                        self.tl(|t| {
+                            t.edit_refusals.insert(shown.clone(), LONG_REWRITE_REFUSALS);
+                        });
+                        if misses >= 2 {
+                            failure = py::merge(&failure, &dict(vec![("way_out", s(&format!(
+                                "{misses} edits of {shown} did not match its text. Do not send the same edit again. Either quote a short old, one to three lines copied exactly from did_you_mean or from read_file, or write the whole corrected file with write_file: it is accepted now."
+                            )))]));
+                        }
                     }
                     return Ok((Some(failure), None));
                 }
@@ -2311,10 +2487,10 @@ impl Job {
             return Ok(refused("image_too_large", "The image is over 10 MB: save a smaller copy and view that."));
         }
         if !self.a().vision {
-            return Ok(refused("vision_unavailable", "No vision model is installed on this Mac: use check_web's page text and controls, or read_file, instead."));
+            return Ok(refused("vision_unavailable", VISION_INSTEAD));
         }
         if self.st().tl.vision_down {
-            return Ok(refused("vision_unavailable", "The vision model could not answer earlier in this job and is still unavailable: use check_web's page text and controls instead."));
+            return Ok(refused("vision_unavailable", VISION_INSTEAD));
         }
         let asked = if question.trim().is_empty() { dt::VIEW_IMAGE_DEFAULT_QUESTION } else { question.trim() };
         let prompt = dt::VIEW_IMAGE_PROMPT.replace("{question}", text::head(asked, 500));
@@ -2332,7 +2508,7 @@ impl Job {
             Ok(seen) => Ok(with_ocr(dict(vec![("ok", json!(true)), ("path", s(path)), ("saw", get(&seen, "saw").clone()), ("matches", get(&seen, "matches").clone())]))),
             Err(error) if error.is_exception() && !h.cancel.is_set() => {
                 self.tl(|t| t.vision_down = true);
-                Ok(with_ocr(refused("vision_unavailable", "The vision model could not look at the image now; continue with other checks.")))
+                Ok(with_ocr(refused("vision_unavailable", VISION_INSTEAD)))
             }
             Err(error) => Err(error),
         }
@@ -2610,10 +2786,24 @@ impl Job {
         paths.dedup();
         let support = self.st().support.clone();
         if py::truthy(&support) && py::eq(path, py::idx(&support, "path")?) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("read_only_host_support")), ("path", path.clone())]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("read_only_host_support")), ("path", path.clone()), ("detail", s("This file is the host's and stays: leave it, it is not delivered as yours."))]));
         }
         if !path.as_str().is_some_and(|p| paths.iter().any(|q| q == p)) {
             return Ok(dict(vec![("ok", json!(false)), ("reason", s("file_missing")), ("files", json!(paths))]));
+        }
+        // The file of the run the person will be shown (the last clean run of the program): said
+        // once before it goes, because the delivery repeats that command and it would fail for them
+        // (collaudo-unica 2026-11-25: sample.txt deleted, «./build/app --top 3 sample.txt» delivered).
+        let wanted = py::str_of(path);
+        let history = Value::Array(self.st().history.clone());
+        let shown = dt::example_from(&history).and_then(|e| e["command"].as_str().map(str::to_string));
+        if let Some(command) = shown.filter(|c| dt::file_arguments(c).iter().any(|f| *f == wanted)) {
+            let first = self.tl(|t| t.kept_examples.insert(wanted.clone()));
+            if first {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s("file_of_the_shown_run"))]));
+                return Ok(dict(vec![("ok", json!(false)), ("reason", s("file_of_the_shown_run")), ("path", path.clone()),
+                    ("detail", s(&format!("The person will be shown your run `{command}` as the example to repeat, and it needs {wanted}. Keep the file, or run the program on a file that stays. To delete it anyway, call delete_file again.")))]));
+            }
         }
         let outcome = if h.workspace.has("delete_file") { h.workspace.delete_file(path).map(|_| ()) } else { Err(JobError::value("delete_unavailable")) };
         match outcome {
@@ -2725,7 +2915,7 @@ impl Job {
     /// a person would have seen (text, controls, console errors, missing files).
     pub async fn check_web(&self, h: &Host<'_>, steps: &Value, path: &Value) -> JR<Value> {
         if !self.web_job(h) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_web_page"))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_web_page")), ("detail", s("check_web opens a delivered HTML page, and this job delivers none: run the program with run_command or its checks with run_check."))]));
         }
         // A model may send the list as JSON text.
         let steps = match steps.as_str() {
@@ -2763,6 +2953,12 @@ impl Job {
         }
         py::set(&mut feedback, "steps_done", json!(py::list(get(&result, "steps")).iter().filter(|r| py::truthy(get(r, "ok"))).count()));
         py::set(&mut feedback, "text", s(text::head(&py::str_or_empty(get(&result, "text")), 1500)));
+        // What the page draws, in words: with one model loaded there is no vision model to look at
+        // the screenshot (collaudo-unica 2026-11-25: a quarter of the pitch, unnoticed).
+        let seen = get(&result, "seen");
+        if seen.as_array().is_some_and(|rows| !rows.is_empty()) {
+            py::set(&mut feedback, "drawing", seen.clone());
+        }
         // What each step did, as the page showed it: one call tells the model what the page answers to
         // each action (collaudo-app, build 20: six check_web calls typing different values, after the
         // first had passed, because only the final page came back).
@@ -2799,7 +2995,7 @@ impl Job {
 
     pub async fn observe_app(&self, h: &Host<'_>, seconds: &Value, keys: &Value, screen: &Value, screen_after: &Value, turn: i64) -> JR<Value> {
         if !py::truthy(&self.contract_get("needs_launch")) || !h.workspace.has("observe_app") {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_window_app"))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_window_app")), ("detail", s("observe_app opens an app with a window, and this job delivers none: run the program with run_command or its checks with run_check."))]));
         }
         let raw = py::str_of(seconds);
         let seconds = if text::strip(&raw).is_empty() {
@@ -2807,7 +3003,7 @@ impl Job {
         } else {
             match parse_float(&raw) {
                 Some(x) => py::float(x),
-                None => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_seconds"))])),
+                None => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_seconds")), ("detail", s("seconds is a number, such as \"6\"."))])),
             }
         };
         let (rebuilt, failure) = self.rebuild_if_stale(h, turn).await?;
@@ -2990,14 +3186,14 @@ impl Job {
             return Ok(refuse("background_running", &format!("Background command {id} is still running: read it with command_status, or stop it first.")));
         }
         if text::strip(command).is_empty() || command.contains('\0') {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command"))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
         }
         if !stdin.is_null() && !py::is_str(stdin) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input"))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input")), ("detail", s("stdin is the text the program reads, as one string."))]));
         }
         let argv = match self.command_argv(command) {
             Ok(argv) => argv,
-            Err(e) if e.is_exception() => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command"))])),
+            Err(e) if e.is_exception() => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
             Err(e) => return Err(e),
         };
         if let Some(denied) = self.approve(h, &argv, command, turn).await? {
@@ -3092,11 +3288,22 @@ impl Job {
     pub async fn run_command_with(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, rebuild: bool) -> JR<Value> {
         let argv = match self.command_argv(command) {
             Ok(argv) => argv,
-            Err(e) if e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command"))])),
+            Err(e) if e.is("ValueError") => return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))])),
             Err(e) => return Err(e),
         };
         if !stdin.is_null() && !py::is_str(stdin) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input"))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input")), ("detail", s("stdin is the text the program reads, as one string."))]));
+        }
+        // A library is installed with install_package: it prepares build/venv with its own Python,
+        // the one the delivery tells the person to use. `pip install --target` (i2) left the person's
+        // python3 without the library.
+        if pip_install(command) {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("use_install_package")), ("command", s(text::head(command, 200)))]));
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("use_install_package")),
+                ("detail", s("Install libraries with the install_package tool (ecosystem \"pip\", one name per call), not with pip in a command: it prepares build/venv with its own Python, and the person is told to run the program with build/venv/bin/python3. Then run your program with build/venv/bin/python3 too.")),
+            ]));
         }
         let mut rebuilt = None;
         if rebuild && dt::runs_app(command) {
@@ -3199,7 +3406,7 @@ impl Job {
             ]));
         }
         let Ok(argv) = pycompat::shlex::split(command, false) else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command"))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command")), ("detail", s("The command line could not be read: give one command line with balanced quotes, such as python3 main.py \"a b\"."))]));
         };
         if how == "file" && !argv.contains(&path_text) {
             return Ok(dict(vec![
@@ -3391,31 +3598,45 @@ impl Job {
     }
 
     pub async fn finish(&self, h: &Host<'_>, summary: &Value, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
+        // Collaudo-f72833bb e5: eight refusals for a long summary, each after 17-27 s of generation.
+        // The host cuts it: the summary is the model's own words for the person, not a check.
         let chars = pyobj::py_str(summary).map(|t| t.units().len()).unwrap_or(0);
         if chars > dt::SUMMARY_MAX_CHARS {
-            let over = chars - dt::SUMMARY_MAX_CHARS;
-            return Ok((
-                Some(dict(vec![
-                    ("ok", json!(false)),
-                    ("reason", s("summary_too_long")),
-                    ("limits", json!({"max_chars": dt::SUMMARY_MAX_CHARS})),
-                    ("chars", json!(chars)),
-                    ("detail", s(&format!("The summary has {chars} characters, at most {}: shorten it by at least {over}.", dt::SUMMARY_MAX_CHARS))),
-                ])),
-                None,
-            ));
+            let cut = cut_summary(&py::str_of(summary), dt::SUMMARY_MAX_CHARS);
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("summary_cut")), ("chars", json!(chars))]));
+            self.tl(|t| t.finish_summary = s(&cut));
+        }
+        // A run-only request reports what ran: it needs no source of its own.
+        if self.run_only() {
+            self.tl(|t| {
+                t.finish_attempts += 1;
+                t.first_finish_at.get_or_insert_with(monotonic);
+                t.rework_open = false;
+            });
+            return self.run_only_report(h, turn).await;
         }
         if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
-            return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("source_creation_required"))])), None));
+            // e5: four of these with no word on what to do. Bounded: then the job ends with the reason
+            // the chat explains (developer_runtime `failure_text`: no source was written).
+            let refusals = self.tl(|t| {
+                t.source_refusals += 1;
+                t.source_refusals
+            });
+            if refusals >= SOURCE_REFUSALS {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source")), ("ok", json!(false)), ("reason", s("source_creation_required"))]));
+                return Ok((None, Some(self.stop_result("correction_limit"))));
+            }
+            return Ok((Some(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("source_creation_required")),
+                ("detail", s(&format!("No project file has any content yet, so there is nothing to deliver. Write the program's files with write_file first, then call finish. After {} such finish calls the job ends without a delivery.", SOURCE_REFUSALS))),
+            ])), None));
         }
         self.tl(|t| {
             t.finish_attempts += 1;
             t.first_finish_at.get_or_insert_with(monotonic);
             t.rework_open = false;
         });
-        if self.run_only() {
-            return self.run_only_report(h, turn).await;
-        }
         self.progress_event(h, Some("check"), true, vec![]);
         self.phase(h, "Progetto: eseguo build e test.").await?;
         self.st().feedback = Vec::new();
@@ -3497,14 +3718,11 @@ impl Job {
         if let Some(name) = helper.as_str().map(str::to_string) {
             let sources: Vec<(String, String)> = self.source_snapshot(h)?.iter().map(|(p, t)| (p.clone(), py::str_of(t))).collect();
             let blocks = self.st().tl.helper_blocks;
+            // collaudo-02b1e52a n2: the unused helper was left with a note about it. The host's own file
+            // is removed when the program does not use it, and never noted.
             match helper_verdict(&name, &sources, blocks) {
                 HelperVerdict::Keep => {}
-                HelperVerdict::Block => {
-                    self.tl(|t| t.helper_blocks += 1);
-                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("data_helper")), ("ok", json!(false)), ("noted", json!(true))]));
-                    self.delivery_note(trf!("{} è nel progetto ma non è usato: il programma converte i numeri da sé, e un decimale con la virgola (5,5) potrebbe non essere letto", name));
-                }
-                HelperVerdict::Remove => {
+                HelperVerdict::Remove | HelperVerdict::Block => {
                     if h.workspace.delete_file(&s(&name)).is_ok() {
                         self.tl(|t| t.data_helper = json!(false));
                     }
@@ -3552,11 +3770,18 @@ impl Job {
         // is not held to a program's checks (live test final17: a correct answer without changes
         // was refused as not_matched, and the model then rewrote main.py to print it).
         let now_state = self.source_state(h)?;
-        let unchanged = self.st().tl.start_state.as_deref() == Some(now_state.as_str());
+        // At a limit the delivery is always the facts of what ran (the chat prints facts only for that
+        // state, developer_runtime/owned.rs), even on files the job did not change.
+        let at_limit = self.st().tl.limit_reached.is_some();
+        let unchanged = !at_limit && self.st().tl.start_state.as_deref() == Some(now_state.as_str());
         if unchanged {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("unchanged")), ("ok", json!(true))]));
             // Never verified, and said first: if the request asked for a change, it was not made.
-            self.tl(|t| t.checker_verdict = json!({"state": "no_changes", "reason": "no_changes", "detail": "", "checks": 0, "ran": 0, "source_state": now_state}));
+            // What ran is a fact here too (a job stopped at its limit on unchanged files still says it).
+            let facts = self.facts();
+            let limit = self.st().tl.limit_reached.clone();
+            let notes = self.st().tl.delivery_notes.clone();
+            self.tl(|t| t.checker_verdict = json!({"state": "no_changes", "reason": "no_changes", "detail": "", "checks": 0, "ran": 0, "source_state": now_state, "limit": limit, "facts": facts, "notes": notes}));
         }
         // Founder decision 2026-11-25: the host no longer judges whether the work is right (no contract
         // written up front, no expected values, no model judge, no review, no verdict label). The person
@@ -3566,7 +3791,8 @@ impl Job {
             let facts = self.facts();
             let state = self.source_state(h)?;
             let notes = self.st().tl.delivery_notes.clone();
-            self.tl(|t| t.checker_verdict = json!({"state": "facts", "facts": facts, "notes": notes, "source_state": state}));
+            let limit = self.st().tl.limit_reached.clone();
+            self.tl(|t| t.checker_verdict = json!({"state": "facts", "facts": facts, "notes": notes, "source_state": state, "limit": limit}));
         }
         self.deliver(h, turn).await
     }
@@ -3665,8 +3891,12 @@ impl Job {
 
     /// The request only runs or checks the project and reports (developer_intent::run_only_requested):
     /// no file tool, no brief or acceptance contract, no change checks or review at finish.
+    /// Never for a project that had no file when the job started: there is nothing to run, so the
+    /// request can only be to make something (collaudo-f72833bb 2026-11-26: eighty turns of refused
+    /// writes in an empty project).
     pub fn run_only(&self) -> bool {
-        self.contract_get("run_only") == json!(true)
+        let st = self.st();
+        get(&st.contract, "run_only") == &json!(true) && !(st.tl.start_state.is_some() && st.tl.start_files.is_empty())
     }
 
     /// A Python or Node command-line program: verified by running it, not by tests it wrote
@@ -3711,15 +3941,46 @@ impl Job {
     /// (checks, observation, acceptance, review) instead of discarding it. M1.11: two programs
     /// that were correct by hand were thrown away at the limit; SWE-agent submits on its cost
     /// limit.
-    pub async fn finish_at_limit(&self, h: &Host<'_>, turn: i64) -> JR<Option<Value>> {
+    /// The limit pass's own checks did not end in time: the files go out with the facts gathered so
+    /// far and a note, after a grace of [`LIMIT_GRACE_S`] for the export.
+    async fn deliver_unchecked(&self, h: &Host<'_>, turn: i64) -> JR<Value> {
+        {
+            let mut st = self.st();
+            st.reserve_s = 0.0;
+            st.deadline = st.deadline.max(monotonic() + LIMIT_GRACE_S);
+        }
+        self.delivery_note(earendel_i18n::pick(
+            "i controlli finali dell\u{2019}host non sono finiti in tempo: qui sotto c\u{2019}è quello che è stato eseguito prima",
+            "the host's final checks did not finish in time: below is what ran before",
+        ).to_string());
+        let facts = self.facts();
+        let state = self.source_state(h)?;
+        let (notes, limit) = {
+            let st = self.st();
+            (st.tl.delivery_notes.clone(), st.tl.limit_reached.clone())
+        };
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("limit_finish")), ("ok", json!(true)), ("stage", s("checks_unfinished"))]));
+        self.tl(|t| t.checker_verdict = json!({"state": "facts", "facts": facts, "notes": notes, "source_state": state, "limit": limit}));
+        let (_, final_) = self.deliver(h, turn).await?;
+        final_.ok_or_else(|| JobError::value("delivery_failed"))
+    }
+
+    /// Collaudo-02b1e52a n1 (2026-11-26): a script right from minute 4 ended «failed» at the turn limit
+    /// because the final checks sent it back for rework. At a limit nothing is sent back (founder rule
+    /// 2026-11-25: the host delivers the facts, the person decides): the files go out with what ran and a
+    /// note that the job stopped at the limit. `limit`: «turn_limit», «time_limit» or «no_progress».
+    pub async fn finish_at_limit(&self, h: &Host<'_>, turn: i64, limit: &str) -> JR<Option<Value>> {
         if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
             return Ok(None);
         }
+        self.tl(|t| t.limit_reached = Some(limit.to_string()));
         let (result, final_) = match self.finish(h, &s("The turns ran out; the host verifies the current source."), turn).await {
             Ok(pair) => pair,
             Err(error) if error.is("ValueError") || error.is("TimeoutError") => {
-                if error.message() == "developer_deadline" {
-                    return Err(error);
+                if error.is("TimeoutError") && !h.cancel.is_set() {
+                    // The final pass ran out of time itself (a hung test, a long build): what ran so far
+                    // is delivered, in a short grace, never «failed» with the files in the folder.
+                    return Ok(Some(self.deliver_unchecked(h, turn).await?));
                 }
                 (Some(dict(vec![("reason", s(error.message()))])), None)
             }
@@ -3937,7 +4198,10 @@ impl Job {
             (st.started, st.tl.first_finish_at.unwrap_or(now), st.tl.reworks, st.tl.refused.contains(&key))
         };
         let window = (first - started).max(REWORK_MIN_WINDOW_S);
-        let why = if !actionable {
+        let at_limit = self.st().tl.limit_reached.is_some();
+        let why = if at_limit {
+            Some("at_limit")
+        } else if !actionable {
             Some("not_actionable")
         } else if seen {
             Some("already_refused")
@@ -3991,6 +4255,13 @@ impl Job {
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_asked")), ("path", s(&path)), ("reason", s(text::head(&reason, 200)))]));
                 return None;
             }
+            // The refusal ends: once for a file that takes seconds to rewrite, three times for a long one.
+            let limit = if current.len() < LONG_REWRITE_BYTES { SHORT_REWRITE_REFUSALS } else { LONG_REWRITE_REFUSALS };
+            let refused = self.st().tl.edit_refusals.get(&path).copied().unwrap_or(0);
+            if refused >= limit {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_after_refusals")), ("path", s(&path)), ("refused", json!(refused))]));
+                return None;
+            }
         } else if !(iteration && !self.st().tl.rework_open && !current.trim().is_empty() && !self.st().tl.edit_refused.contains(&path)) {
             // A short file: only a stub the project already had is refused, once (Aider pilot: a 9-line
             // stub rewritten whole lost its signature).
@@ -3998,6 +4269,7 @@ impl Job {
         }
         self.tl(|t| {
             t.edit_refused.insert(path.clone());
+            *t.edit_refusals.entry(path.clone()).or_insert(0) += 1;
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("edit_required")), ("path", s(&path))]));
         let why = if self.st().tl.rework_open { "the work came back for a specific problem" } else if iteration { "the person asked for a change to it" } else { "you already wrote it" };
@@ -4016,7 +4288,12 @@ impl Job {
         if matches!(verdict["state"].as_str(), Some("no_changes" | "run_only" | "facts")) && verdict["source_state"] == json!(state) {
             return Ok(verdict);
         }
-        Ok(json!({"state": "facts", "facts": self.facts(), "notes": self.st().tl.delivery_notes.clone(), "source_state": state}))
+        let facts = self.facts();
+        let (notes, limit) = {
+            let st = self.st();
+            (st.tl.delivery_notes.clone(), st.tl.limit_reached.clone())
+        };
+        Ok(json!({"state": "facts", "facts": facts, "notes": notes, "source_state": state, "limit": limit}))
     }
 
 
@@ -4190,9 +4467,24 @@ impl Job {
 
     /// `ToolLoopJob.run`.
     pub async fn run_tool_loop(&self, h: &Host<'_>) -> JR<Value> {
-        let outcome = self.run_turns(h).await;
+        let mut outcome = self.run_turns(h).await;
         // Nothing the job started outlives it.
         self.stop_background();
+        let reserved = std::mem::take(&mut self.st().reserve_s);
+        if let Err(error) = &outcome {
+            let past = self.st().deadline - reserved <= monotonic();
+            let at_time_limit = error.is("TimeoutError") && (error.message() == "developer_deadline" || (error.message().is_empty() && past));
+            if at_time_limit && reserved > 0.0 && !h.cancel.is_set() {
+                let turn = self.history().iter().filter(|row| get(row, "phase").as_str() == Some("turn")).count() as i64 + 1;
+                match self.finish_at_limit(h, turn, "time_limit").await {
+                    Ok(Some(final_)) => outcome = Ok(self.with_summary(final_)),
+                    Ok(None) => {}
+                    Err(later) if later.is_exception() => {}
+                    Err(later) => outcome = Err(later),
+                }
+                self.stop_background();
+            }
+        }
         match outcome {
             Ok(value) => Ok(value),
             Err(error) if error.is_cancelled() => {
@@ -4250,7 +4542,10 @@ impl Job {
     }
 
     fn fresh_single_html(&self, h: &Host<'_>) -> bool {
-        crate::static_delivery::single_html_page(self.contract_get("request").as_str().unwrap_or_default())
+        // Also a page the contract chose because the request named no technology («make me a
+        // game»): collaudo-f72833bb 2026-11-26, its brief was told «Python» and asked two questions.
+        (crate::static_delivery::single_html_page(self.contract_get("request").as_str().unwrap_or_default())
+            || (self.contract_get("static_format").as_str() == Some("html") && self.contract_get("role").as_str() != Some("backend")))
             && self.st().tl.inputs.is_empty()
             && h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(Vec::is_empty))
     }
@@ -4284,13 +4579,15 @@ impl Job {
         // The brief's independent parts: the host starts a builder for each in the first turn.
         if self.a().delegate && !run_only {
             let runtime = self.contract_get("runtime").as_str().unwrap_or("").to_string();
-            let calls = crate::developer_builder::host_build_calls(&self.st().tl.brief, &runtime).unwrap_or_default();
+            let parallel = self.st().tl.parallel;
+            let brief = self.st().tl.brief.clone();
+            let calls = crate::developer_builder::host_build_calls(&brief, &runtime, parallel).unwrap_or_default();
             let host_builds = !calls.is_empty();
             self.tl(|t| t.host_parts = calls);
             // In the journal at once, not only at the end: the plan the helpers were started from.
-            let brief = self.st().tl.brief.clone();
             if let (Some(journal), true) = (self.journal(), py::truthy(&brief)) {
-                journal.plan(&brief, crate::developer_builder::parts_note_for(&brief, host_builds).as_deref(), host_builds);
+                let pays = host_builds || crate::developer_builder::split_pays(&brief, parallel);
+                journal.plan(&brief, crate::developer_builder::parts_note_for(&brief, host_builds).filter(|_| pays).as_deref(), host_builds);
             }
         }
         let opening = self.opening(h)?;
@@ -4312,6 +4609,12 @@ impl Job {
         let mut tried_html = false;
         let mut no_tool_streak = 0;
         let max_turns = self.st().tl.max_turns;
+        {
+            // Room for the final pass at the time limit ([`Self::finish_at_limit`]).
+            let mut st = self.st();
+            let left = st.deadline - monotonic();
+            st.reserve_s = (left * LIMIT_RESERVE_SHARE).clamp(0.0, LIMIT_RESERVE_MAX_S);
+        }
         for turn in 1..=max_turns {
             self.remaining(h)?;
             self.progress_event(h, Some("generation"), true, vec![("round", json!(turn))]);
@@ -4498,6 +4801,8 @@ impl Job {
             // Two or more build parts in one turn work at the same time (developer_builder.rs).
             let mut ready = self.build_parts_together(h, &calls, cfg.max_calls_per_turn, turn).await;
             let mut direct_write_failed = false;
+            let state_before = self.source_state(h)?;
+            let mut progressed = false;
             for (index, call) in calls.iter().enumerate() {
                 let function = get(call, "function").clone();
                 let name = get(&function, "name").as_str().unwrap_or("").to_string();
@@ -4531,6 +4836,9 @@ impl Job {
                 if direct_html && name == "write_file" && !py::truthy(get(&result, "ok")) {
                     direct_write_failed = true;
                 }
+                if made_progress(&result) {
+                    progressed = true;
+                }
                 let mut row = dict(vec![("step", json!(turn)), ("phase", s("tool")), ("tool", s(&name)), ("ok", get(&result, "ok").clone())]);
                 for key in ["reason", "path", "stage", "changed"] {
                     if py::has(&result, key) {
@@ -4555,8 +4863,30 @@ impl Job {
             if let Some(final_) = final_ {
                 return Ok(self.with_summary(final_));
             }
+            // A turn whose every call was refused or repeated, on unchanged files, changed nothing
+            // (collaudo-f72833bb e4: 62 identical runs refused; e5: 39 identical plans). After
+            // NO_PROGRESS_TURNS of them the job delivers what it has, as at the turn limit.
+            if progressed || self.source_state(h)? != state_before {
+                self.tl(|t| t.idle_turns = 0);
+            } else {
+                let idle = self.tl(|t| {
+                    t.idle_turns += 1;
+                    t.idle_turns
+                });
+                if idle >= NO_PROGRESS_TURNS {
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("no_progress")), ("turns", json!(idle))]));
+                    if let Some(final_) = self.finish_at_limit(h, turn + 1, "no_progress").await? {
+                        return Ok(self.with_summary(final_));
+                    }
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source")), ("ok", json!(false)), ("reason", s("source_creation_required"))]));
+                    return Ok(self.with_summary(self.stop_result("correction_limit")));
+                }
+                if idle == NO_PROGRESS_TURNS - 2 {
+                    self.host_note(&format!("Your last {idle} turns changed nothing: every call was refused or repeated a call whose result you already have. After two more such turns the job ends and delivers the files as they are. Make a different call that moves the work on, or call finish."));
+                }
+            }
         }
-        if let Some(final_) = self.finish_at_limit(h, max_turns + 1).await? {
+        if let Some(final_) = self.finish_at_limit(h, max_turns + 1, "turn_limit").await? {
             return Ok(self.with_summary(final_));
         }
         Ok(self.with_summary(self.stop_result("turn_limit")))
@@ -4761,7 +5091,7 @@ fn zip_names(bytes: &[u8]) -> Vec<String> {
 }
 
 /// What Arc reads when it may delegate (Rust only; the delegate tool says how).
-pub const TEAMWORK: &str = "<teamwork>When the request has parts that do not depend on each other, or the person asks for agents or subagents: give each part to delegate with kind build (its files and its check), all in the same turn so they are built at the same time; then integrate them, run the checks and finish. Small or tightly coupled work you do yourself.</teamwork>";
+pub const TEAMWORK: &str = "<teamwork>When the request has parts that do not depend on each other, or the person asks for agents or subagents: give each part to delegate with kind build (its files and its check), all in the same turn so they are built at the same time; then integrate them, run the checks and finish. Small or tightly coupled work you do yourself: a project of a few files is faster built by you alone than handed out.</teamwork>";
 
 /// `date.today().isoformat()` (local time).
 fn today() -> String {

@@ -369,9 +369,10 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
             Writes::Workspace => format!("(allow file-write* (subpath {}) (literal \"/dev/null\"))", quote(&root.as_string())),
             Writes::Private => format!("(allow file-write* (subpath {}) (literal \"/dev/null\"))", quote(&private)),
             Writes::Build => format!(
-                "(allow file-write* (subpath {}) (subpath {}) (literal \"/dev/null\"))",
+                "(allow file-write* (subpath {}) (subpath {}) (literal \"/dev/null\"))\n{}",
                 quote(&build),
-                quote(&private)
+                quote(&private),
+                build_write_additions(&root.as_string()).join("\n")
             ),
         },
         format!("(deny file-write* (subpath {}))", quote(&root.join(".earendel").as_string())),
@@ -422,6 +423,44 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
         lines.push("(deny appleevent-send)".into());
     }
     Ok(lines.join("\n"))
+}
+
+/// What a command may change in the project outside build/ (collaudo 2026-11-26: `mkdir tests`
+/// and `chmod +x backup.sh` were refused): create a folder whose name a source listing admits, and
+/// change the mode of a project file or folder (the host repairs a mode that locks it out, see
+/// `Workspace::repair_modes`), and run a project script made executable (`./backup.sh`, as `bash
+/// backup.sh` already could; the project can hold no binary of its own outside build/). Files still change only through write_file: a binary, a node_modules/
+/// or a data file at the root would make every source listing fail.
+pub fn build_write_additions(root: &str) -> Vec<String> {
+    let insensitive = |name: &str| -> String {
+        name.chars()
+            .map(|c| match c {
+                c if c.is_ascii_alphabetic() => format!("[{}{}]", c.to_ascii_lowercase(), c.to_ascii_uppercase()),
+                '.' => "[.]".to_owned(),
+                c => c.to_string(),
+            })
+            .collect()
+    };
+    let internal: Vec<String> = crate::paths::INTERNAL.iter().map(|n| insensitive(n)).collect();
+    let secret: Vec<String> = crate::paths::SECRET_NAMES.iter().map(|n| insensitive(n)).collect();
+    let suffixes: Vec<String> = crate::paths::SECRET_SUFFIXES.iter().map(|n| insensitive(n)).collect();
+    let refused = format!(
+        "/([.][^/]*|({})|({})([.][^/]*)?|[^/]*({}))$",
+        internal.join("|"),
+        secret.join("|"),
+        suffixes.join("|")
+    );
+    vec![
+        // and none `parts` refuses: a `:` or `\` in the name, a path past 240 characters (the
+        // engine has no counted repetition, so the limit is written out as dots).
+        format!(
+            "(allow file-write-create (require-all (vnode-type DIRECTORY) (subpath {}) (require-not (regex #\"{refused}\")) (require-not (regex #\"/[^/]*[:\\\\][^/]*$\")) (require-not (regex #\"^{}\"))))",
+            quote(root),
+            ".".repeat(root.chars().count() + 1 + 241)
+        ),
+        format!("(allow file-write-mode (require-all (subpath {}) (require-not (subpath {}))))", quote(root), quote(&format!("{root}/.earendel-tmp"))),
+        format!("(allow process-exec (subpath {}))", quote(root)),
+    ]
 }
 
 /// `Workspace._shell_policy(private, programs, test_ports)`: run_command's sandbox plus `/bin`

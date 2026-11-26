@@ -121,7 +121,7 @@ struct CloudState: Equatable {
 /// "0,12 $" (Italian decimal comma; the providers bill in dollars).
 func dollarsText(_ value: Double) -> String {
     let format = NumberFormatter()
-    format.locale = Locale(identifier: "it_IT")
+    format.locale = L10n.locale
     format.numberStyle = .decimal
     format.minimumFractionDigits = 2
     format.maximumFractionDigits = 2
@@ -214,9 +214,9 @@ func chatgptRowText(_ a: ChatGPTAccount?, cloudOn: Bool) -> String {
 func chatgptButtonTitle(_ a: ChatGPTAccount?) -> String {
     guard let a else { return L("Continua con ChatGPT") }
     switch a.state {
-    case "connected": return "Scollega"
-    case "connecting": return "Riprova"
-    case "plan_disabled", "needs_sign_in": return "Ricollega"
+    case "connected": return L("Scollega")
+    case "connecting": return L("Riprova")
+    case "plan_disabled", "needs_sign_in": return L("Ricollega")
     default: return L("Continua con ChatGPT")
     }
 }
@@ -226,8 +226,8 @@ func cloudPriceText(_ p: CloudPrice) -> String {
     guard let i = p.input, let o = p.output else { return L("prezzo mancante: non verrà usato") }
     let base = L("\(dollarsText(i)) / \(dollarsText(o)) per milione di token")
     guard let f = p.longFrom, let x = p.longFactor else { return base }
-    let factor = x == x.rounded() ? String(Int(x)) : String(format: "%.1f", x).replacingOccurrences(of: ".", with: ",")
-    return L("\(base); ×\(factor) da \(f.formatted(.number.locale(Locale(identifier: "it_IT")))) token di prompt")
+    let factor = x == x.rounded() ? String(Int(x)) : L10n.number(x, digits: 1)
+    return L("\(base); ×\(factor) da \(f.formatted(.number.locale(L10n.locale))) token di prompt")
 }
 
 /// An optional price tier typed in the Modelli cloud window: both empty is no tier; a threshold of

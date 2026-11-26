@@ -35,7 +35,7 @@ def pages(source: str | None = None) -> list[tuple[str, list[str]]]:
     titles = dict(re.findall(r'case \.(\w+): return ' + _STRING, _switch(source, "title")))
     subs = {c: _strings(body) for c, body in re.findall(r"case \.(\w+): return \[([^\]]*)\]", _switch(source, "subsections"))}
     arc = source[source.index("func arcSection"):]
-    for case, title, body in re.findall(r'case \.(\w+): return ArcSectionInfo\(title: "([^"]*)".*?subsections: \[([^\]]*)\]', arc, re.S):
+    for case, title, body in re.findall(r'case \.(\w+): return ArcSectionInfo\(title: (?:L\()?"([^"]*)"\)?.*?subsections: \[([^\]]*)\]', arc, re.S):
         titles.setdefault(case, title)
         subs.setdefault(case, _strings(body))
     return [(titles[c], subs.get(c, [])) for c in cases]

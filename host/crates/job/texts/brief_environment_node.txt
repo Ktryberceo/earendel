@@ -1,1 +1,1 @@
-Node.js built-in modules only (no express or other npm packages; no npm install). The user runs it as node main.js ARGS.
+Node.js built-in modules first; express, ws, commander, jest, vitest and the other packages of the offline mirror (skill offline-packages) go into build/node_modules and package.json when the request names them or needs them. The user runs it as node main.js ARGS.

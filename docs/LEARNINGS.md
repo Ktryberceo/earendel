@@ -3515,3 +3515,115 @@ run must be rewritten for the environment it will be typed in, and tested there.
 `build/venv/bin/<program>` and `build/node_modules/.bin/<program>` when the project holds them, prefixes `node`
 with `NODE_PATH=build/node_modules`, and adds one line saying where the libraries are; the test runs the shown
 block with `env -i PATH=/usr/bin:/bin`, and the pandas sandbox test runs the venv's interpreter outside the sandbox.
+
+## 2026-11-26 — Live test of f72833bb in English: every failure was the host's own rule, text or check
+
+Six unseen English requests in the real app (Gemma 4 26B-A4B Q8 in the Heavy slot on f72833bb, then Qwen3.6
+35B-A3B Q8 on the fixed build); evidence and causes per row in `output/collaudo-f72833bb/RISULTATI.md` and
+`output/collaudo-02b1e52a/RISULTATI.md`. One request of six was delivered right. None of the failures was a
+model that could not write the program:
+- **A sandbox that lacks what every Mac has makes the model break correct code.** `mktemp` was not on the job
+  shell's PATH: a script right for a person failed only in the job, and the model rewrote it to keep its
+  temporary files in `build/`, which does not exist outside the job. A tool missing in the sandbox must be
+  told apart from a fault of the code, or be there.
+- **A refusal with no end is a loop.** «Whole rewrites only when the person asks» refused the same 70-line file
+  twelve times; the model's `apply_edit` never found its lines. Every refusal needs a bound and a way that works.
+- **A stale sentence in a prompt outranks the request.** `brief_environment_node.txt` still said «no express or
+  other npm packages» after the offline npm mirror shipped: «Build an Express API» became «an Express-like API
+  using only built-in modules» in the brief. When a capability ships, grep every prompt, skill and tool text for
+  the sentence that denies it (still open: «pytest is not installed» in the brief and the helpers' texts).
+- **A rule keyed on a verb list fails on the next verb.** «Make a Rust tool … with tests that run with cargo
+  test» was `run_only` because «make a» was not among the verbs that ask to create. A structural guard is worth
+  more than the list: an empty project is never run-only.
+- **A fact the contract knows must reach every prompt built from it.** The contract chose an HTML page for «make
+  me a game», but the brief derived its environment from the request's words and wrote «a football game using
+  Python».
+- **A check the host adds for one runtime must know every runtime.** `guard_test_result` covers every
+  profile ending in `_test`; `shell_test` had no summary parser, so a passing shell test was always
+  `no_test_summary` (25 of 30 minutes lost on the fixed build).
+- **A rule that lives only in a skill is not known.** Servers may listen only on `EARENDEL_TEST_PORTS`; the
+  model met «listen EPERM» 27 times without reading the skill. Say the rule in the failure it explains.
+- **Checks must not write the person's files.** A Settings check rewrote
+  `~/Library/Application Support/Earendel/language` to «it» while the live app ran in English: the next delivery
+  came in Italian. Checks get `EARENDEL_SUPPORT_DIR` or a temporary home; `EARENDEL_TEST_ISOLATION=1` refuses the
+  real folder.
+- **Never hold two guards of one mutex in one statement.** `f(&self.st().a, self.st().b)` deadlocks: the first
+  temporary lives until the statement ends. It hung a test binary for eight hours unnoticed; run tests to a log
+  with a timeout.
+- **The chat's 83 s wait during a job was the job's own turn** (79.6 s of a 199 s write_file generation), not
+  the prompt (under 3 s). A question now queues in the engine so the job's slot is saved first, and the chat says
+  Arc is finishing other work; the wait itself stays with one slot.
+- **The OCR test failed under load because Vision compiles its model on a cold start** (50–90 s measured, limit
+  62 s), and a helper killed while compiling caches nothing, so every retry failed too. A limit must cover the
+  slowest measured cold start; a page whose OCR failed now says so.
+- **Setup stops when the default Heavy does not fit** (45.2 GB needed, 40–44 free with the usual apps open),
+  though Medium would: the app opens no chat at all. Open decision.
+- **Live-test tooling**: `tests/live` knows the Italian names of the chat's model selector only; background
+  typing did not reach the composer while the person used the Mac; computer-use access was declined. The
+  driver's foreground mode worked. Its limits are BLOCKED, not defects of the app.
+
+## 2026-11-26 (evening) — Fresh install of the final build on Medium: eight more causes, all the host's
+
+Reset of all Earendel data, first start of ce4ad10e, then b3c3e7b4 and 83bc1000 on the same install; unseen
+requests in English then Italian on Gemma 4 26B-A4B Q8 (Medium, the level a 64 GB Mac works on). Rows, times and
+evidence: `output/collaudo-finale/RISULTATI.md`.
+
+- **Routing by words alone cannot be the last word.** With one model in memory the routing model (Light) is away
+  after the first job, and `route_request` then settled «I'd like a brick breaker…» as a chat because no word in
+  it was on the work list: the chat failed in 11 s («Tool-call limit reached»). Wishes (I'd like, I want, I need,
+  vorrei, mi serve…) now reach the classifier. Any new shortcut that answers «chat» without the model needs a
+  positive sign of a question, never the absence of a work word.
+- **A visual word must not outrank data work.** «use pandas… draw a chart as a PNG» was contracted as one HTML
+  page (`draw`); the script's first `write_file` was then refused as a second implementation and the model
+  believed the file existed. A library names its language (pandas, numpy, matplotlib, pytest, flask…; express,
+  jest, vitest), and draw/plot is visual only when no data file is worked on.
+- **«Stored in a JSON file» is not a JSON deliverable.** A Python project that keeps its data in a file was
+  contracted as the delivery of `output.json` (seen on f72833bb e4 and again on i4). A project in a language or
+  something used from the command line is a program whatever files it keeps.
+- **The repeated-call guard compared project files only.** After `install_package matplotlib` the command that
+  had failed for the missing library was refused thirty times («no file changed since»). Successful commands and
+  installs now count as changes.
+- **Gemma 4 26B repeats an edit it cannot place.** `apply_edit` with an `old` that is not in the file came back
+  nine times at 40 s each (7 of 11 minutes), and an edit that had succeeded came back eight times. After two
+  misses on a file (a repeat counts) the answer names the two ways out and the whole rewrite is taken at once;
+  a repeated edit that had succeeded is answered «already done in turn N, go on». Measured on the same request:
+  654 s → 219 s (game with a correction), 769 s → 258 s (Python project).
+- **`pip install --target` leaves the person without the library.** The model installed pandas that way; the
+  delivery then named `python3 main.py`, which fails on the person's Python. A pip install typed as a command is
+  refused and sent to `install_package`, which prepares `build/venv` with its own Python.
+- **Sandbox gaps cost minutes, not seconds**: `dd` was missing (19 failed commands in a bash job); pytest left a
+  `pytest-cache-files-*` folder per run (now `PYTEST_ADDOPTS=-p no:cacheprovider`).
+- **First start works without the mirrors in the app, for Python only.** Light in under 2 min, chat at 3 min,
+  49 wheels and the voice weights verified by then, Medium at 17 min with one automatic retry after a reset
+  connection. npm and cargo mirrors are not downloaded yet: an Express + vitest request delivered a service on
+  built-in modules with failing tests, and the job was told nothing (session «primo avvio» has the task).
+- **Build traps found on the way**: the onnxruntime licence URL pinned in `bundle-voice.sh` answers 404 upstream
+  (seeded from the previous build after checking its SHA-256: the pin needs a new source); the package check asked
+  for the voice weights even with `EARENDEL_VOICE_WEIGHTS=download`; notarization and Hugging Face both dropped
+  connections during the evening, so every network step needs its retry.
+- **Tests that read the live mirror**: with the app installed, `install_package_through_the_job_workspace…` and
+  three sandbox tests pick up `~/Library/Application Support/Earendel/offline-packages` (cp312 wheels) with
+  Homebrew's Python 3.15 and fail. `scripts/check.sh` is unaffected (isolated HOME); run them with
+  `EARENDEL_OFFLINE_PACKAGES=/nonexistent` on a Mac that has the app.
+- **Second form of the same routing fault, and the general rule.** After the wishes, «Set up a tiny Express
+  server…» was again settled as a chat (no listed verb) and failed in 9.7 s. The shortcut now needs a question
+  mark: with the routing model away, anything that is not a question is decided by the model (about 10-14 s),
+  whatever its words. Word lists of «work» will always miss a wording.
+- **The setup blamed Earendel's own chat for holding its port.** On the second fresh start, with the Mac busy,
+  «port 47322 is held by a program I cannot see (pid 0)» stopped the setup; the listener was the chat the host
+  had just started. `owner` listed the listeners and then probed the port: a chat that began to listen between
+  the two answered on the port with an empty list. The list is asked again first. «Try again» recovered at once.
+- **One missed edit is enough to take the whole rewrite.** On Qwen3.6 35B-A3B (Heavy) a 17 KB rewrite (148 s of
+  generation) was refused after one `edit_source_missing`; the model deleted the file and wrote it again (137 s).
+- **npm and cargo mirrors download at first start** (385 tarballs, 37 MB; 828 crates, 1.1 GB on disk): with
+  Python, all three were ready five minutes after the first start, and live jobs used express + jest and clap from
+  them. A job is told when an ecosystem is still downloading or missing.
+- **Measured on the last build, fresh install, Medium (Gemma 4 26B-A4B Q8)**: guestbook API with real jest 108 s,
+  pandas analysis 131 s, pomodoro page 247 s, Rust CLI with clap 103 s; Heavy (Qwen3.6 35B-A3B Q8) loads on the
+  64 GB Mac after a reboot but took 17 min for a small Rust tool (512 lines, 34 tokens/s).
+- **Still open, seen live**: quitting the app leaves `earendel-engine serve` alive; a new chat proposes «Arc
+  Heavy» on a 64 GB Mac whose working level is Medium; the delivery lists compiler objects (`build/*.rcgu.o`),
+  quotes the model's own shell comments among the facts, and sometimes names a command without its argument or
+  with `--help`; the download error sentence is Italian in the English app; test folders the model makes stay
+  in the project; the language switch from the Settings menu was not clicked today.
+

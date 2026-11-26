@@ -74,6 +74,29 @@ fn key_value(k: &str) -> Value {
     }
 }
 
+/// What a request for Arc Heavy reads when the engine skipped it for this Mac's memory
+/// (`/earendel/downloads`, state «skipped»): it is listed for choice, but it will never download by
+/// itself, so «still downloading» would be false. None when Heavy is not skipped.
+pub fn skipped_heavy_text(downloads: &Value) -> Option<String> {
+    let rows = downloads.get("models")?.as_array()?;
+    let heavy = rows.iter().find(|r| r["role"] == "heavy" && r["state"] == "skipped" && r["usable"] != json!(true))?;
+    let named = |r: &Value| match r["title"].as_str().filter(|t| !t.is_empty()) {
+        Some(title) => format!("{} ({title})", r["label"].as_str().unwrap_or("")),
+        None => r["label"].as_str().unwrap_or("").to_string(),
+    };
+    let usable: Vec<String> = ["medium", "light"]
+        .iter()
+        .filter_map(|role| rows.iter().find(|r| r["role"] == *role && r["usable"] == json!(true)))
+        .map(named)
+        .collect();
+    let heavy = named(heavy);
+    Some(if usable.is_empty() {
+        crate::language::trf!("{} non è su questo Mac: non entra nella sua memoria, quindi non l’ho scaricato, e nessun altro modello è ancora pronto. Riprova quando la preparazione dei modelli è finita.", heavy)
+    } else {
+        crate::language::trf!("{} non è su questo Mac: non entra nella sua memoria, quindi non l’ho scaricato. Scegli {} nel selettore del modello e rimanda il messaggio.", heavy, usable.join(crate::language::tr(" o ")))
+    })
+}
+
 /// An `/api/tags` item the embedded engine lists while the model is still downloading.
 pub fn pending_item(item: &Value) -> bool {
     item["details"]["format"] == "pending"
@@ -480,6 +503,30 @@ mod tests {
         }
         let sys = Manifest(r#"{"config": {"size": true}, "layers": [{"size": 1}]}"#);
         assert_eq!(heavy(&sys, &over).download_metadata().unwrap()["download_bytes"], json!(2));
+    }
+
+    /// First start on a 32 GB Mac (2026-11-26): the engine skips Heavy for memory but lists it in
+    /// /api/tags as «pending», so the chat offered Arc Heavy and answered with Light «still downloading».
+    /// A request for it is answered with what is true: Heavy does not fit, which levels can answer.
+    #[test]
+    fn a_heavy_skipped_for_memory_is_said_so_with_the_levels_that_answer() {
+        let downloads = json!({"models": [
+            {"role": "light", "label": "Arc Light", "title": "Qwen3.5 4B", "usable": true, "state": "loaded"},
+            {"role": "medium", "label": "Arc Medium", "title": "Gemma 4 26B-A4B", "usable": true, "state": "downloaded"},
+            {"role": "heavy", "label": "Arc Heavy", "title": "Qwen3.6 35B-A3B coding", "usable": false, "state": "skipped"},
+        ]});
+        let text = skipped_heavy_text(&downloads).expect("skipped");
+        for word in ["Arc Heavy (Qwen3.6 35B-A3B coding)", "memoria", "Arc Medium (Gemma 4 26B-A4B)", "Arc Light (Qwen3.5 4B)"] {
+            assert!(text.contains(word), "{word}: {text}");
+        }
+        let english = crate::language::FORCED.with(|f| f.replace(Some(true)));
+        let en = skipped_heavy_text(&downloads).unwrap();
+        crate::language::FORCED.with(|f| f.set(english));
+        assert!(en.contains("does not fit") && en.contains("Arc Light (Qwen3.5 4B)") && !en.contains("memoria"), "{en}");
+        let mut downloading = downloads.clone();
+        downloading["models"][2]["state"] = json!("downloading");
+        assert!(skipped_heavy_text(&downloading).is_none(), "a Heavy really downloading keeps the engine's stand-in");
+        assert!(skipped_heavy_text(&json!({})).is_none());
     }
 
     #[test]

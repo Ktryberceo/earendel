@@ -17,6 +17,7 @@ final class FakeMemoryHost {
         calls.append("\(method) \(path)")
         let view = { () -> [String: Any] in ["entries": self.entries, "pending": [], "used": 0, "limit": 1500] }
         let text = body?["text"] as? String ?? ""
+        if method == "GET", path == "/earendel/memory" { return done(200, view()) }
         if method == "POST", path == "/earendel/memory/entries" {
             guard !text.isEmpty, text.count <= 300 else { return done(400, ["reason": "too_long"]) }
             clock += 1
@@ -134,6 +135,7 @@ enum OnboardingCheck {
         skipSavesNothing()
         answersReachSettingsAndMemory()
         redoEditsTheSameEntries()
+        theLanguageSwitchKeepsTheLanguageLine()
         redoKeepsEachVoiceSetting()
         redoKeepsAHandMadeLayout()
         voiceStepOnlyWithThePackage()
@@ -225,12 +227,17 @@ enum OnboardingCheck {
         view.onLanguage = { language = $0 }
         view.onVoice = { voice = $0 }
         expect(!view.primary.isEnabled, "Continua waits for a name")
+        // The step says what it waits for (wiped install 2026-11-26: Continue did nothing, said nothing),
+        // and the fields carry their visible labels for VoiceOver.
+        expect(!view.nameHint.isHiddenOrHasHiddenAncestor && view.nameHint.stringValue == "Scrivi il tuo nome per continuare.", "the step says it needs a name")
+        expect(view.nameField.accessibilityLabel() == "Nome" && view.callField.accessibilityLabel() == "Arc ti chiama", "fields labelled: \(view.nameField.accessibilityLabel() ?? "nil")")
         view.continuePressed(nil)
         expect(view.flow.step == .name, "no name, no next step")
         view.nameField.stringValue = "Giuseppe Albrizio"
         view.callField.stringValue = "Beppe"
         view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         expect(view.primary.isEnabled && view.primary.title == "Continua", "a name enables Continua")
+        expect(view.nameHint.isHidden, "with a name the hint goes")
         view.continuePressed(nil)
         view.dotPressed(view.dots[1]); view.continuePressed(nil)
         view.themeChoice.selectedSegment = 0; view.themeChanged(nil); view.continuePressed(nil)
@@ -267,6 +274,43 @@ enum OnboardingCheck {
         view.onClose = { closed = true }
         view.continuePressed(nil)
         expect(closed, "Inizia closes the presentation")
+    }
+
+    /// Impostazioni › Lingua changes the answer language: the presentation's own line follows it (seen
+    /// live 2026-11-26: English app, «Rispondimi in italiano.» in Memoria, Italian summaries). A line
+    /// the person edited or wrote is never touched.
+    static func theLanguageSwitchKeepsTheLanguageLine() {
+        let defaults = fresh("language-switch")
+        let store = OnboardingStore(defaults: defaults)
+        let host = FakeMemoryHost()
+        host.entries = [["id": "m1", "text": "Rispondimi in italiano.", "source": "page", "added_at": 1.0],
+                        ["id": "m2", "text": "Rispondimi in italiano quando parlo di cucina.", "source": "page", "added_at": 2.0]]
+        store.memoryIDs = ["language": "m1"]
+        let memory = OnboardingMemory(store: store, send: host.send)
+        var changed: Bool?
+        memory.followLanguage(english: true) { changed = $0 }
+        expect(changed == true && host.texts == ["Answer me in English.", "Rispondimi in italiano quando parlo di cucina."], "to English: \(host.texts)")
+        memory.followLanguage(english: true) { changed = $0 }
+        expect(changed == false && host.calls.filter { $0.hasPrefix("POST") }.count == 1, "already true: nothing written")
+        memory.followLanguage(english: false) { changed = $0 }
+        expect(changed == true && host.texts[0] == "Rispondimi in italiano.", "back to Italian: \(host.texts)")
+
+        // The person edited the presentation's line: it is theirs now.
+        host.entries[0]["text"] = "Rispondimi in italiano, con calma."
+        memory.followLanguage(english: true) { changed = $0 }
+        expect(changed == false && host.texts[0] == "Rispondimi in italiano, con calma.", "an edited line stays: \(host.texts)")
+
+        // No saved id (an older install): the presentation's exact sentence, in either language, is still found.
+        let older = OnboardingStore(defaults: fresh("language-switch-older"))
+        let other = FakeMemoryHost()
+        other.entries = [["id": "x1", "text": "Answer me in Italian.", "source": "page", "added_at": 1.0]]
+        OnboardingMemory(store: older, send: other.send).followLanguage(english: true) { changed = $0 }
+        expect(changed == true && other.texts == ["Answer me in English."] && older.memoryIDs["language"] == "x1", "found by its text: \(other.texts)")
+
+        // No such line, or no host: nothing is added.
+        let none = FakeMemoryHost()
+        OnboardingMemory(store: OnboardingStore(defaults: fresh("language-switch-none")), send: none.send).followLanguage(english: true) { changed = $0 }
+        expect(changed == false && none.entries.isEmpty, "no line, nothing added")
     }
 
     static func redoEditsTheSameEntries() {
@@ -437,6 +481,8 @@ enum OnboardingCheck {
         view.loadConnectors = { _, done in done(english.compactMap(ConnectorRow.init)) }
         expect(view.header.stringValue == "Introduction · 1 of 9" && view.primary.title == "Continue", "header and Continue: \(view.header.stringValue)")
         check(view, "name")
+        expect(view.nameHint.stringValue == "Write your name to continue." && view.nameField.accessibilityLabel() == "Name"
+               && view.callField.accessibilityLabel() == "Arc calls you", "the name step in English: \(view.nameHint.stringValue)")
         view.nameField.stringValue = "Giuseppe"
         view.callField.stringValue = "Beppe"
         view.continuePressed(nil)

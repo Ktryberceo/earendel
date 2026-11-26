@@ -131,8 +131,8 @@ func undoThroughText(_ history: [UndoJobSummary], through jobID: String) -> Stri
 /// One file in the list: what Arc did and what undoing does.
 func undoFileLine(_ file: UndoFile) -> String {
     switch file.op {
-    case "added": return "\(file.path) · creato da Arc, verrà tolto"
-    case "deleted": return "\(file.path) · cancellato da Arc, verrà ricreato"
+    case "added": return L("\(file.path) · creato da Arc, verrà tolto")
+    case "deleted": return L("\(file.path) · cancellato da Arc, verrà ricreato")
     default:
         let counts = file.plus.flatMap { plus in file.minus.map { "(+\(plus) −\($0))" } }
         return L("\(file.path) · modificato da Arc, torna com’era") + (counts.map { " " + $0 } ?? "")

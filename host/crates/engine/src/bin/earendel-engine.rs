@@ -230,10 +230,14 @@ fn serve() -> i32 {
         cfg.registry = String::new();
     } else {
         // Progressive start (EAR-132): startup waits only for Light; the rest downloads here in
-        // the background, Heavy first, and Heavy is loaded as soon as it is on disk.
+        // the background, the level the plan keeps for work first, and it is loaded as soon as it is
+        // on disk. A model larger than this Mac's budget is not downloaded (plan::download_order).
         let by_role = |r: Role| c.entries.iter().find(|e| e.role == r).map(|e| e.name.clone());
-        cfg.background = [Role::Light, Role::Heavy, Role::Embedding, Role::Vision, Role::Medium].into_iter().filter_map(by_role).collect();
-        cfg.warm_after_download = by_role(Role::Heavy).into_iter().collect();
+        let (budget, one) = (models_budget(&s), s.memory_mode.one_model(models_budget(&s), &c.entries));
+        cfg.background = earendel_engine::plan::download_order(budget, &c.entries, one);
+        let working = earendel_engine::plan::Plan::with_mode(budget, &c.entries, one).working_level().unwrap_or(Role::Heavy);
+        cfg.warm_after_download = by_role(working).into_iter().collect();
+        log(&format!("downloads in the background, in this order: {}", cfg.background.join(", ")));
     }
     let status_slot: Arc<Mutex<Option<Arc<Supervisor>>>> = Arc::new(Mutex::new(None));
     let slot = status_slot.clone();
@@ -309,9 +313,44 @@ fn serve() -> i32 {
     // Dictation and voice conversation: the servers bundled in `voice/` beside this binary.
     let voice_dir = std::env::var("EARENDEL_VOICE_DIR").ok().filter(|p| !p.is_empty()).map(PathBuf::from)
         .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("voice"))));
-    cfg.voice = voice_dir
-        .and_then(|d| earendel_engine::voice::from_manifest(&d, dir.join("voice-work"), &dir))
-        .map(|v| Arc::new(earendel_engine::voice::Voice::new(v)));
+    // The voice's weights may not be inside the app (bundle-voice.sh with EARENDEL_VOICE_WEIGHTS=download):
+    // they are fetched after the first chat, right after Light, and the voice says how far meanwhile.
+    let progress = cfg.downloads.clone();
+    let percent: Arc<dyn Fn(&str) -> Option<f64> + Send + Sync> = Arc::new(move |id: &str| progress.get(id).and_then(|p| p.percent()));
+    let voice = voice_dir.and_then(|d| earendel_engine::voice::from_manifest_in(&d, dir.join("voice-work"), &dir, &settings::support_dir(), Some(percent)));
+    if let Some(v) = &voice {
+        cfg.pieces = v.pieces.clone();
+        if !cfg.background.is_empty() {
+            let at = cfg.background.len().min(1);
+            for (i, p) in v.pieces.iter().enumerate() {
+                cfg.background.insert(at + i, p.id.clone());
+            }
+        }
+        for p in &v.pieces {
+            log(&format!("{}: {}", p.title(), match p.located(&settings::support_dir()) {
+                Some(at) => format!("used from {}", at.display()),
+                None => "not on this Mac yet: downloaded in the background".to_string(),
+            }));
+        }
+    }
+    cfg.voice = voice.map(|v| Arc::new(earendel_engine::voice::Voice::new(v)));
+    // The package mirror (not in the app: the notary refuses its unsigned binaries), right after Light:
+    // the Python wheels (pandas, pytest in minutes), then npm, then the crates, then the voice.
+    let support = settings::support_dir();
+    let mirror: Vec<earendel_engine::pieces::Piece> = [earendel_engine::mirror::python_piece(), earendel_engine::mirror::npm_piece(), earendel_engine::mirror::cargo_piece()].into_iter().flatten().collect();
+    for (i, p) in mirror.into_iter().enumerate() {
+        if !cfg.background.is_empty() {
+            cfg.background.insert((1 + i).min(cfg.background.len()), p.id.clone());
+        }
+        let eco = earendel_engine::mirror::ecosystem(&p.id).unwrap_or("");
+        log(&format!("{}: {}", p.title(), if p.missing(&support) { "not on this Mac yet: downloaded in the background" } else { "in place" }));
+        if p.verified(&support) {
+            let _ = earendel_engine::mirror::finished(&support, &p);
+        } else if p.missing(&support) {
+            let _ = earendel_engine::mirror::set_status(&support, eco, "queued", 0.0);
+        }
+        cfg.pieces.insert(i, p);
+    }
     let facade = match Facade::start(cfg) {
         Ok(f) => f,
         Err(e) => {
@@ -364,12 +403,17 @@ fn serve() -> i32 {
         }
     }
     log("stopping");
-    facade.stop();
     *status_slot.lock().unwrap() = None;
-    match Arc::try_unwrap(sup) {
+    // llama-server first, then the API's threads, within 20 s: a thread inside a load or a
+    // download never keeps the engine (and the models' memory) alive after the app quit.
+    let models = move || match Arc::try_unwrap(sup) {
         Ok(sup) => sup.stop(),
         Err(_) => log("supervisor still referenced; it stops at exit"),
+    };
+    if !earendel_engine::supervisor::shut_down(models, move || facade.stop(), Duration::from_secs(20)) {
+        log("the API's threads did not end within 20 s (a load or a download was waiting): exiting anyway");
     }
+    log("stopped");
     0
 }
 

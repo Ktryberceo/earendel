@@ -40,6 +40,10 @@
 "Mostra il lavoro in corso" = "Show the running job";
 "Riduci" = "Collapse";
 "ADESSO" = "NOW";
+"OBIETTIVO" = "GOAL";
+"REQUISITI" = "REQUIREMENTS";
+"SERVIZI COLLEGATI" = "CONNECTED SERVICES";
+"QUANTO RAGIONA" = "HOW MUCH IT REASONS";
 "Arc sta lavorando" = "Arc is working";
 "Agenti" = "Agents";
 "Arc e i suoi aiuti, con Ferma per ognuno" = "Arc and its subagents, with Stop for each one";
@@ -103,3 +107,4 @@
 "Fornitori" = "Providers";
 "Tutti i modelli" = "All models";
 "{{spent}} di {{limit}}" = "{{spent}} of {{limit}}";
+"Sul Mac" = "On the Mac";
