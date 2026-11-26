@@ -1935,6 +1935,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     // A request that ends before an answer leaves its slot free (the guard runs on every return).
     let mut slot_guard = SlotGuard(chat.clone(), id.clone());
     if !caller_here() {
+        if chat.as_ref().is_some_and(|(_, lease)| lease.slot.is_none()) {
+            // Never sent: no slot was changed.
+            slot_guard.disarm();
+        }
         return Response::error(499, "the caller went away");
     }
     let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
@@ -3056,9 +3060,9 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("GET", "/earendel/reading") => {
             // With the requests waiting for a busy slot: the host says so under a waiting answer.
             let mut v = inner.reading.value();
-            let queued = inner.cfg.slots.as_ref().map_or(0, |c| c.queued_all());
-            if queued > 0 {
-                v["queued"] = json!(queued);
+            let queued = inner.cfg.slots.as_ref().map(|c| c.queued_ms()).unwrap_or_default();
+            if !queued.is_empty() {
+                v["queued_ms"] = json!(queued);
             }
             Response::json(200, &v)
         }

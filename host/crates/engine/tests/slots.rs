@@ -643,6 +643,7 @@ fn a_question_that_finds_the_only_slot_busy_waits_and_the_job_it_waited_for_keep
     });
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "the question waits while the job's turn holds the slot");
     assert_eq!(cache.queued("heavy"), 1, "one request waits for a slot of this model");
+    assert!(cache.queued_ms().first().is_some_and(|ms| *ms >= 250), "{:?}", cache.queued_ms());
 
     cache.release_with(port, "heavy", &turn2, Usage { prompt: 8_132, cached: Some(7_800) });
     let question = rx.recv_timeout(Duration::from_secs(5)).expect("the question takes the slot once it is free").unwrap();
@@ -666,17 +667,22 @@ fn requests_waiting_for_a_slot_take_it_in_the_order_they_came() {
     let cache = Arc::new(SlotCache::new(dir, 1 << 30, i64::MAX));
     let first = cache.acquire(1, "heavy", "job");
     let (tx, rx) = mpsc::channel();
-    for (name, after) in [("question", 0), ("job-next", 200)] {
+    let queued = |n: usize| {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        while cache.queued("heavy") < n && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(cache.queued("heavy"), n);
+    };
+    for (n, name) in [(1, "question"), (2, "job-next")] {
         let (c, tx) = (cache.clone(), tx.clone());
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(after));
             let request = chat("Arc.", &[name]);
             let lease = c.acquire_request_waiting(1, "heavy", &request, &|| true, Duration::from_secs(30)).unwrap();
             tx.send((name, lease)).unwrap();
         });
+        queued(n);
     }
-    std::thread::sleep(Duration::from_millis(400));
-    assert_eq!(cache.queued("heavy"), 2);
     cache.release(1, "heavy", &first, 10);
     let (name, lease) = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(name, "question", "the one that came first");

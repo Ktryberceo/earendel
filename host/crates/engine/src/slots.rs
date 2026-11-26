@@ -370,7 +370,7 @@ struct State {
     early_variables: HashMap<String, bool>,
     /// Requests waiting for a slot of each model ([`SlotCache::acquire_request_waiting`]), by
     /// ticket, first come first.
-    queue: HashMap<String, std::collections::VecDeque<u64>>,
+    queue: HashMap<String, std::collections::VecDeque<(u64, std::time::Instant)>>,
     next_ticket: u64,
 }
 
@@ -566,9 +566,10 @@ impl SlotCache {
         self.state().queue.get(router_id).map_or(0, |q| q.len())
     }
 
-    /// Requests of every model waiting for a free slot now (`/earendel/reading`'s `queued`).
-    pub fn queued_all(&self) -> usize {
-        self.state().queue.values().map(|q| q.len()).sum()
+    /// How long each request of every model has waited for a free slot, in ms (`/earendel/reading`'s
+    /// `queued_ms`): the host matches an answer's own wait with one of them.
+    pub fn queued_ms(&self) -> Vec<u64> {
+        self.state().queue.values().flatten().map(|(_, at)| at.elapsed().as_millis() as u64).collect()
     }
 
     /// A free slot for `key`, marked busy; with `wait`, the request queues for one (see
@@ -593,23 +594,24 @@ impl SlotCache {
         }
         let ticket = st.next_ticket;
         st.next_ticket += 1;
-        st.queue.entry(router_id.into()).or_default().push_back(ticket);
         let since = std::time::Instant::now();
+        st.queue.entry(router_id.into()).or_default().push_back((ticket, since));
         loop {
-            if st.queue.get(router_id).and_then(|q| q.front()) == Some(&ticket) {
+            // A caller that left takes no slot: nothing saved for a request never sent.
+            if since.elapsed() >= cap || !keep_waiting() {
+                if let Some(q) = st.queue.get_mut(router_id) {
+                    q.retain(|(t, _)| *t != ticket);
+                }
+                self.freed.notify_all();
+                return None;
+            }
+            if st.queue.get(router_id).and_then(|q| q.front()).map(|(t, _)| *t) == Some(ticket) {
                 if let Some(p) = free(&mut st) {
                     st.queue.get_mut(router_id).map(|q| q.pop_front());
                     // The next in line may find another free slot.
                     self.freed.notify_all();
                     return Some(p);
                 }
-            }
-            if since.elapsed() >= cap || !keep_waiting() {
-                if let Some(q) = st.queue.get_mut(router_id) {
-                    q.retain(|t| *t != ticket);
-                }
-                self.freed.notify_all();
-                return None;
             }
             st = self.freed.wait_timeout(st, Duration::from_millis(250)).map(|(g, _)| g).unwrap_or_else(|e| e.into_inner().0);
         }

@@ -256,13 +256,20 @@ pub fn with_reading(live: &mut Value, reading: &Value) {
     }
 }
 
-/// `reading`'s `queued` (the engine's requests waiting for a busy slot) on a chat answer still waiting
-/// for its first text: the status line says Arc is finishing other work. The engine names no chat, so
-/// it is shown only when every chat answer waiting (`chats_waiting`) is among those queued.
-pub fn with_queue(live: &mut Value, reading: &Value, chats_waiting: usize) {
+/// An answer queued for a busy model has waited this long at most before the engine queued it
+/// (routing and sending; the classifier gives up at once when the model is busy).
+pub const QUEUED_AFTER_MS: i64 = 15_000;
+
+/// `reading`'s `queued_ms` (how long each request has waited for a busy slot of the engine) on a chat
+/// answer still waiting for its first text: the status line says Arc is finishing other work. The
+/// engine names no chat: the answer is taken as queued when one wait began within
+/// [`QUEUED_AFTER_MS`] of the answer's own start. A job's next turn queued behind a question that
+/// is being answered began much later than that question, so the question's line stays as it was.
+pub fn with_queue(live: &mut Value, reading: &Value) {
     let waiting = matches!(get(live, "phase").as_str(), Some("inoltro" | "attesa")) && get(live, "developer_progress").is_null();
-    let queued = get(reading, "queued").as_u64().unwrap_or(0) as usize;
-    if waiting && chats_waiting > 0 && queued >= chats_waiting {
+    let Some(elapsed) = get(live, "elapsed_ms").as_i64() else { return };
+    let mine = get(reading, "queued_ms").as_array().into_iter().flatten().filter_map(Value::as_i64).any(|age| (-2_000..=QUEUED_AFTER_MS).contains(&(elapsed - age)));
+    if waiting && mine {
         live["queued"] = json!(true);
     }
 }
@@ -297,12 +304,6 @@ type Target = (String, Option<(String, Value, String)>);
 pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Target> {
     let mut targets: Vec<Target> = Vec::new();
     let waiting = host.active_values().iter().filter(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars")).count();
-    // Chat answers waiting (a job's own turn has its live view): what the engine's queue may be.
-    let chats_waiting = host
-        .active_values()
-        .iter()
-        .filter(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars") && t.get("developer_live").is_null())
-        .count();
     let mut put = |key: String, target| match targets.iter_mut().find(|(k, _)| *k == key) {
         Some(slot) => slot.1 = target,
         None => targets.push((key, target)),
@@ -328,7 +329,7 @@ pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Tar
         }
         let mut live = progress_of(&turn, now, progress);
         with_reading(&mut live, &reading_for(reading, &auth, waiting, super::prewarm::started_by));
-        with_queue(&mut live, reading, chats_waiting);
+        with_queue(&mut live, reading);
         let line = status_line(&live);
         put(key, if line.is_empty() { None } else { Some((chat_id, auth, line)) });
     }
