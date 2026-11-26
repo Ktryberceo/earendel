@@ -1900,6 +1900,17 @@ impl Job {
                             ("detail", s(&format!("The plan is already this since turn {seen_turn}. Do the step marked doing now with its own tool; update the plan only when a step's status changes."))),
                         ]), None));
                     }
+                    // An edit or a write that succeeded and is sent again (i4 on 83bc1000: the same
+                    // applied edit eight times): the answer says it is done, not that it «would give
+                    // the same result».
+                    if matches!(name, "apply_edit" | "write_file") && short.contains("\"ok\": true") {
+                        let path = py::str_or_empty(get(arguments, "path"));
+                        return Ok((dict(vec![
+                            ("ok", json!(false)),
+                            ("reason", s("repeated_call")),
+                            ("detail", s(&format!("Already done in turn {seen_turn}: {path} contains this change now. Do not send it again. Go on to the next step: run the program to see the change, or finish."))),
+                        ]), None));
+                    }
                     // Collaudo 2026-11-25: the refusal carried only {ok, exit_code}; two of its three
                     // refusals in the server job came after 44-51 s of generation each.
                     let earlier = self.st().tl.earlier_results.get(&key).cloned();

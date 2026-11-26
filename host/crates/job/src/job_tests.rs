@@ -3726,6 +3726,29 @@ fn a_pip_install_typed_as_a_command_is_sent_to_install_package() {
     assert_ne!(listed["reason"], json!("use_install_package"), "listing is not installing: {listed}");
 }
 
+/// collaudo 83bc1000 i4: an apply_edit that succeeded was sent again eight times, each answered
+/// «it would give the same result»: the job ended on refused calls with a program that worked.
+#[test]
+fn an_edit_already_applied_is_said_to_be_done() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let edit = json!({"path": "main.py", "old": "print(1)", "new": "print(2)"});
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(1)\n"}))]),
+        turn(vec![call("apply_edit", edit.clone())]),
+        turn(vec![call("apply_edit", edit.clone())]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let again = tool_results(&seen[3]).last().unwrap().clone();
+    let detail = py::str_or_empty(&again["detail"]);
+    assert!(detail.contains("Already done in turn 2") && detail.contains("main.py") && !detail.contains("same result"), "{again}");
+}
+
 /// collaudo b3c3e7b4 i4: one edit missed, then the very same call came back three times.
 #[test]
 fn the_same_missed_edit_sent_again_opens_the_whole_rewrite() {
