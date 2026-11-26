@@ -1449,3 +1449,15 @@ fn a_replay_that_cannot_be_given_says_what_to_do_in_plain_words() {
         earendel_i18n::FORCED.with(|f| f.set(before));
     }
 }
+
+/// A Stop whose closing the chat did not confirm said «la chiusura del lavoro nell’interfaccia non è
+/// confermata»: the host's words, with nothing to do. The person reads what to do.
+#[test]
+fn a_stop_the_chat_did_not_confirm_says_what_to_do() {
+    for (english, step) in [(false, "riaprila"), (true, "open it again")] {
+        let before = earendel_i18n::FORCED.with(|f| f.replace(Some(english)));
+        let text = tr(super::CANCELLED_HOLD);
+        earendel_i18n::FORCED.with(|f| f.set(before));
+        assert!(text.contains(step) && !text.contains("interfac"), "{text}");
+    }
+}

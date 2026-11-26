@@ -56,7 +56,7 @@ pub const SOURCE_FINALIZATION_SECONDS: i64 = 10;
 /// `developer_memory.PREFERENCES_FILE`.
 pub use earendel_core::developer_memory::PREFERENCES_FILE;
 
-const CANCELLED_HOLD: &str = "Il progetto è conservato, ma la chiusura del lavoro nell’interfaccia non è confermata.";
+const CANCELLED_HOLD: &str = "Il progetto è conservato. Se la chat mostra ancora il lavoro in corso, riaprila dall’elenco delle chat.";
 
 // ---------------------------------------------------------------------------------------------
 // Exceptions
