@@ -243,6 +243,15 @@ fn cut_summary(summary: &str, max: usize) -> String {
     format!("{}…", out.trim_end())
 }
 
+/// A command that installs Python libraries with pip («pip install x», «python3 -m pip install …»).
+pub fn pip_install(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    words.windows(2).any(|w| {
+        let program = w[0].rsplit('/').next().unwrap_or(w[0]);
+        (program == "pip" || program == "pip3") && w[1] == "install"
+    }) || words.windows(3).any(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3") && w[2] == "install")
+}
+
 /// What a call showed, kept short, returned with a later `repeated_call` of the same call.
 fn earlier_of(result: &Value) -> Value {
     let mut earlier = Map::new();
@@ -3271,6 +3280,17 @@ impl Job {
         };
         if !stdin.is_null() && !py::is_str(stdin) {
             return Ok(dict(vec![("ok", json!(false)), ("reason", s("invalid_command_input")), ("detail", s("stdin is the text the program reads, as one string."))]));
+        }
+        // A library is installed with install_package: it prepares build/venv with its own Python,
+        // the one the delivery tells the person to use. `pip install --target` (i2) left the person's
+        // python3 without the library.
+        if pip_install(command) {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("use_install_package")), ("command", s(text::head(command, 200)))]));
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("use_install_package")),
+                ("detail", s("Install libraries with the install_package tool (ecosystem \"pip\", one name per call), not with pip in a command: it prepares build/venv with its own Python, and the person is told to run the program with build/venv/bin/python3. Then run your program with build/venv/bin/python3 too.")),
+            ]));
         }
         let mut rebuilt = None;
         if rebuild && dt::runs_app(command) {

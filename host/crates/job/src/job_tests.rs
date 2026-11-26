@@ -3703,6 +3703,29 @@ fn two_edits_that_miss_the_file_open_the_whole_rewrite() {
     assert_eq!(rewrite["ok"], json!(true), "the rewrite is taken at once: {rewrite}");
 }
 
+/// collaudo b3c3e7b4 i2: the job ran `python3 -m pip install --target build/venv pandas matplotlib`,
+/// which leaves no Python in build/venv; the delivery then told the person `python3 main.py`, and
+/// their python3 has no pandas. Libraries are installed with install_package, which prepares the
+/// Python the delivery names.
+#[test]
+fn a_pip_install_typed_as_a_command_is_sent_to_install_package() {
+    let ws = MemWs::with(&[("main.py", "import pandas\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    for command in ["python3 -m pip install --target build/venv pandas matplotlib", "pip install pandas", "build/venv/bin/pip3 install -r requirements.txt", "cd build && pip install requests"] {
+        let refused = block(job.run_command_with(&h, command, 1, &Value::Null, false)).unwrap();
+        assert_eq!(refused["reason"], json!("use_install_package"), "{command}: {refused}");
+        assert!(py::str_or_empty(&refused["detail"]).contains("install_package"), "{refused}");
+    }
+    assert!(ws.shells.lock().unwrap().is_empty(), "nothing ran");
+    let listed = block(job.run_command_with(&h, "python3 -m pip list", 2, &Value::Null, false)).unwrap();
+    assert_ne!(listed["reason"], json!("use_install_package"), "listing is not installing: {listed}");
+}
+
 /// collaudo b3c3e7b4 i4: one edit missed, then the very same call came back three times.
 #[test]
 fn the_same_missed_edit_sent_again_opens_the_whole_rewrite() {
