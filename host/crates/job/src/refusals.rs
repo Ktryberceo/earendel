@@ -178,13 +178,17 @@ mod tests {
         assert_eq!(Reason::ALL.iter().map(|r| r.as_str()).collect::<BTreeSet<_>>().len(), Reason::ALL.len());
     }
 
-    /// A result built with the table is byte-identical to the one built with the literal, key order included.
+    /// A result built with the table is byte-identical to the one built with the literal, key order
+    /// included, for every reason.
     #[test]
     fn a_result_with_the_table_is_byte_identical() {
         use serde_json::json;
-        let old = crate::jobs_py::dict(vec![("ok", json!(false)), ("reason", crate::jobs_py::s("no_change")), ("path", json!("a.py"))]);
+        for reason in Reason::ALL {
+            let old = crate::jobs_py::dict(vec![("ok", json!(false)), ("reason", crate::jobs_py::s(reason.as_str())), ("path", json!("a.py"))]);
+            let new = crate::jobs_py::dict(vec![("ok", json!(false)), ("reason", reason.value()), ("path", json!("a.py"))]);
+            assert_eq!(serde_json::to_string(&old).unwrap(), serde_json::to_string(&new).unwrap(), "{reason:?}");
+        }
         let new = crate::jobs_py::dict(vec![("ok", json!(false)), ("reason", Reason::NoChange.value()), ("path", json!("a.py"))]);
-        assert_eq!(serde_json::to_string(&old).unwrap(), serde_json::to_string(&new).unwrap());
         assert_eq!(serde_json::to_string(&new).unwrap(), r#"{"ok":false,"reason":"no_change","path":"a.py"}"#);
     }
 }
