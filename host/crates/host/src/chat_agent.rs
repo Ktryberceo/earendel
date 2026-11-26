@@ -1918,11 +1918,6 @@ fn has_formula(text: &str) -> bool {
     chars.windows(2).any(|w| w[0] == '^' || (operator(w[0]) && w[1].is_ascii_digit()) || (w[0].is_ascii_digit() && operator(w[1])))
 }
 
-// ---- bridge (test tooling) -------------------------------------------------------------------
-
-mod bridge_impl;
-pub use bridge_impl::bridge;
-
 #[cfg(test)]
 mod tests;
 
