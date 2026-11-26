@@ -43,6 +43,7 @@ BUNDLE_ENV = 'EARENDEL_TEST_CHAT_BUNDLE'
 SETUP_ENV = 'EARENDEL_TEST_SETUP_BIN'
 SENTENCE = 'The stub engine answers this fixed sentence.'
 PAGE_TEXT = 'The stub page says the harbour opens at dawn.'
+VOICE_TEXT = 'The stub voice heard this.'
 MODEL = 'qwen3.5:9b'
 EMBED_DIM = 16
 START_S = 240
@@ -96,8 +97,9 @@ class Stub(BaseHTTPRequestHandler):
 
     def body(self):
         length = int(self.headers.get('Content-Length') or 0)
+        raw = self.rfile.read(length) if length else b''
         try:
-            return json.loads(self.rfile.read(length) or b'{}') if length else {}
+            return json.loads(raw or b'{}')
         except ValueError:
             return {}
 
@@ -126,6 +128,10 @@ class Stub(BaseHTTPRequestHandler):
             hits = [{'link': f'http://127.0.0.1:{self.server.server_port}/page.html', 'title': 'Stub page',
                      'snippet': PAGE_TEXT}]
             return self.reply(hits if ok else {'error': 'key'}, 200 if ok else 401)
+        if self.path.startswith('/v1/audio/transcriptions'):
+            return self.reply({'text': VOICE_TEXT})
+        if self.path.startswith('/v1/audio/speech'):
+            return self.reply(wav_bytes(), kind='audio/wav')
         if self.path.startswith('/api/show'):
             return self.reply({'modelfile': '', 'parameters': '', 'template': '', 'details': self.model()['details'],
                                'model_info': {}, 'capabilities': ['completion', 'tools', 'vision']})
@@ -158,6 +164,13 @@ class Stub(BaseHTTPRequestHandler):
         tail = {**done, **({'message': {'role': 'assistant', 'content': ''}} if chat else {'response': ''})}
         data = b''.join(json.dumps(row).encode() + b'\n' for row in (part, tail))
         self.reply(data, kind='application/x-ndjson')
+
+
+class StubServer(ThreadingHTTPServer):
+    # Open WebUI embeds a large file with many requests at once: the default backlog (5) refused
+    # some, and the file was stored as failed (seen 2026-11-26).
+    request_queue_size = 256
+    daemon_threads = True
 
 
 def child_env(home, data, site, stub, voice):
@@ -195,6 +208,18 @@ def child_env(home, data, site, stub, voice):
     return env
 
 
+def wav_bytes(seconds=0.5):
+    import io
+    import wave
+    out = io.BytesIO()
+    with wave.open(out, 'wb') as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b'\x00\x00' * int(16000 * seconds))
+    return out.getvalue()
+
+
 def png_bytes():
     raw = b'\x00\xff\x00\x00'
     chunk = lambda kind, data: struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
@@ -215,6 +240,43 @@ def xlsx_bytes():
         z.writestr('xl/worksheets/sheet1.xml', '<?xml version="1.0"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>city</t></is></c><c r="B1" t="inlineStr"><is><t>people</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Turin</t></is></c><c r="B2"><v>850000</v></c></row></sheetData></worksheet>')
     return out.getvalue()
 
+
+def xls_bytes(rows):
+    """A one-sheet BIFF8 workbook in an OLE2 container (what xlrd reads), from rows of str/float."""
+    rec = lambda kind, data: struct.pack('<HH', kind, len(data)) + data
+    bof = lambda kind: rec(0x0809, struct.pack('<HHHHII', 0x0600, kind, 0x0DBB, 0x07CC, 0, 0x06))
+    def label(r, c, text):
+        raw = text.encode('utf-16-le')
+        return rec(0x0204, struct.pack('<HHHHB', r, c, 0, len(text), 1) + raw)
+    def number(r, c, value):
+        return rec(0x0203, struct.pack('<HHHd', r, c, 0, float(value)))
+    name = 'Sheet1'
+    sheet = bof(0x10) + rec(0x0200, struct.pack('<IIHHH', 0, len(rows), 0, max(len(r) for r in rows), 0))
+    for r, row in enumerate(rows):
+        for c, value in enumerate(row):
+            sheet += label(r, c, value) if isinstance(value, str) else number(r, c, value)
+    sheet += rec(0x000A, b'')
+    def globals_(offset):
+        return (bof(0x05) + rec(0x0042, struct.pack('<H', 1200))
+                + rec(0x0085, struct.pack('<IBBBB', offset, 0, 0, len(name), 0) + name.encode('latin-1'))
+                + rec(0x000A, b''))
+    head = globals_(0)
+    stream = globals_(len(head)) + sheet
+    stream += b'\x00' * (max(4096, -(-len(stream) // 512) * 512) - len(stream))
+    sectors = len(stream) // 512
+    # Sector 0: FAT, sector 1: directory, sectors 2..: the Workbook stream.
+    fat = [0xFFFFFFFD, 0xFFFFFFFE] + [3 + i for i in range(sectors - 1)] + [0xFFFFFFFE]
+    fat += [0xFFFFFFFF] * (128 - len(fat))
+    def entry(name, kind, start, size, child=0xFFFFFFFF):
+        raw = name.encode('utf-16-le') + b'\x00\x00'
+        return (raw.ljust(64, b'\x00') + struct.pack('<HBB', len(raw), kind, 1)
+                + struct.pack('<III', 0xFFFFFFFF, 0xFFFFFFFF, child) + b'\x00' * 36
+                + struct.pack('<III', start, size, 0))
+    directory = (entry('Root Entry', 5, 0xFFFFFFFE, 0, child=1) + entry('Workbook', 2, 2, len(stream))).ljust(512, b'\x00')
+    header = (b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1' + b'\x00' * 16 + struct.pack('<HHHHH', 0x3E, 3, 0xFFFE, 9, 6)
+              + b'\x00' * 6 + struct.pack('<IIIIIIIII', 0, 1, 1, 0, 4096, 0xFFFFFFFE, 0, 0xFFFFFFFE, 0)
+              + struct.pack('<I', 0) + struct.pack('<I', 0xFFFFFFFF) * 108)
+    return header + struct.pack('<128I', *fat) + directory + stream
 
 def docx_bytes(text):
     """The smallest Word document docx2txt reads."""
@@ -280,7 +342,7 @@ class Chat:
         self.home = tempfile.mkdtemp(prefix='earendel-chat-bundle-')
         self.data = os.path.join(self.home, 'Library/Application Support/Earendel/open-webui')
         os.makedirs(self.data)
-        self.stub = ThreadingHTTPServer(('127.0.0.1', 0), Stub)
+        self.stub = StubServer(('127.0.0.1', 0), Stub)
         self.stub.seen = []
         threading.Thread(target=self.stub.serve_forever, daemon=True).start()
         self.stub_url = f'http://127.0.0.1:{self.stub.server_port}'
@@ -458,6 +520,7 @@ def exercise(chat, check):
         'page.html': (f'<html><body><p>{PAGE_TEXT}</p></body></html>'.encode(), 'text/html'),
         'cities.csv': (b'city,people\nTurin,850000\nMilan,1350000\n', 'text/csv'),
         'cities.xlsx': (xlsx_bytes(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+        'cities.xls': (xls_bytes([['city', 'people'], ['Turin', 850000]]), 'application/vnd.ms-excel'),
         'letter.docx': (docx_bytes('The bundled chat reads this letter.'),
                         'application/vnd.openxmlformats-officedocument.wordprocessingml.document'),
         'slides.pptx': (pptx_bytes(chat.python, chat.site, 'The bundled chat reads this slide.'),
@@ -483,13 +546,25 @@ def exercise(chat, check):
     if isinstance(body, dict) and body.get('id'):
         check(chat.call('GET', f"/api/v1/files/{body['id']}/content")[0] == 200, 'the image is served back')
     if 'notes.txt' in files:
-        before = len(chat.seen('POST', '/api/embed'))
         asked = {'model': MODEL, 'stream': False, 'messages': [{'role': 'user', 'content': 'What is the harbour code?'}],
                  'files': [{'type': 'file', 'id': files['notes.txt'], 'name': 'notes.txt'}]}
         status, body = chat.call('POST', '/api/chat/completions', asked, timeout=180)
-        check(status == 200 and '4417' in text_of(body), f'completion with a file retrieved: {status} {text_of(body)[:300]}')
-        check(len(chat.seen('POST', '/api/embed')) > before or '"context": "full"' in text_of(body),
-              'the question was embedded by the engine, or the file went whole (the pinned full context)')
+        check(status == 200 and '4417' in text_of(body), f'completion with a small file, whole: {status} {text_of(body)[:300]}')
+    # Past WHOLE_FILE_CHARS (context_budget.py) a file is searched: the question is embedded by the
+    # engine and Chroma returns the pieces.
+    big = ''.join(f'Paragraph {n}: the ledger of the harbour, page {n}. The harbour code is 4417.\n\n' for n in range(2600))
+    status, body = chat.upload('ledger.txt', big.encode(), 'text/plain')
+    ledger = body.get('id') if isinstance(body, dict) else None
+    check(status == 200 and ledger and len(big) > 160_000, f'upload a large file: {status} {len(big)} chars')
+    if ledger:
+        before = len(chat.seen('POST', '/api/embed'))
+        asked = {'model': MODEL, 'stream': False, 'messages': [{'role': 'user', 'content': 'What is the harbour code?'}],
+                 'files': [{'type': 'file', 'id': ledger, 'name': 'ledger.txt'}]}
+        status, body = chat.call('POST', '/api/chat/completions', asked, timeout=300)
+        text = text_of(body)
+        check(status == 200 and '4417' in text and '"distances"' in text,
+              f'completion with a large file, searched in the vector store: {status} {text[:300]}')
+        check(len(chat.seen('POST', '/api/embed')) > before, 'the question was embedded by the engine')
     title = f'Lean bundle {uuid.uuid4().hex[:6]}'
     saved = {'chat': {'title': title, 'models': [MODEL], 'messages': [
         {'id': 'u1', 'role': 'user', 'content': 'harbour code'},
@@ -503,6 +578,15 @@ def exercise(chat, check):
     check(status == 200 and title in titles, f'history search: {status} {titles}')
     status, body = chat.call('GET', '/api/v1/chats/?page=1')
     check(status == 200 and isinstance(body, list), f'chat list: {status}')
+    if chat.voice:
+        boundary = uuid.uuid4().hex
+        raw = (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="speech.wav"\r\n'
+               f'Content-Type: audio/wav\r\n\r\n').encode() + wav_bytes() + f'\r\n--{boundary}--\r\n'.encode()
+        status, body = chat.call('POST', '/api/v1/audio/transcriptions', raw=raw, timeout=120,
+                                 headers={'Content-Type': f'multipart/form-data; boundary={boundary}'})
+        check(status == 200 and VOICE_TEXT in text_of(body), f'dictation through the engine: {status} {text_of(body)[:300]}')
+        status, body = chat.call('POST', '/api/v1/audio/speech', {'input': 'Read this aloud.', 'voice': 'default'}, timeout=120)
+        check(status == 200 and isinstance(body, bytes) and body[:4] == b'RIFF', f'speech through the engine: {status} {text_of(body)[:200]}')
 
 
 def host_env_keys():
