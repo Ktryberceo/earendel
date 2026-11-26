@@ -34,7 +34,9 @@ class Presentation(unittest.TestCase):
             self.assertEqual(built.returncode, 0, built.stderr[-4000:])
             for language in ('it', 'en'):
                 # Italian: every behaviour; English: every step's texts (OnboardingCheck.inEnglish).
+                # Never the person's support folder (2026-11-26: a check rewrote the live `language` file).
                 env = dict(os.environ, EARENDEL_LANGUAGE=language, EARENDEL_L10N_DIR=str(PACKAGING / 'en.lproj'),
+                           EARENDEL_TEST_ISOLATION='1', EARENDEL_SUPPORT_DIR=str(Path(directory) / f'support-{language}'),
                            **({'EARENDEL_ONBOARDING_RENDER': render} if render else {}))
                 ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120, env=env)
                 self.assertEqual(ran.returncode, 0, f'{language}: {ran.stderr}')

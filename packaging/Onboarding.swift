@@ -307,6 +307,37 @@ final class OnboardingMemory {
         step(work[...])
     }
 
+    /// The presentation's answer-language line, exactly as it writes it in either app language. A
+    /// Memoria entry is the presentation's own only while its text is one of these.
+    static let languageLines = ["Rispondimi in inglese.", "Rispondimi in italiano.",  // i18n: keep, matched
+                                "Answer me in English.", "Answer me in Italian."]  // i18n: keep, matched
+
+    /// The line for an answer language, written in that language (the model reads it beside an app
+    /// in that language).
+    static func languageLine(english: Bool) -> String {
+        english ? "Answer me in English." : "Rispondimi in italiano."  // i18n: keep, one per language on purpose
+    }
+
+    /// Impostazioni › Lingua changed: the presentation's own language line says the new language. It
+    /// is rewritten only while its text is still one of `languageLines` (the saved entry, or for an
+    /// older install the entry with that exact text); a line the person edited or wrote stays as it
+    /// is, and no line is added. `done(true)` when a line was rewritten.
+    func followLanguage(english: Bool, done: @escaping (Bool) -> Void = { _ in }) {
+        let wanted = Self.languageLine(english: english)
+        send("GET", "/earendel/memory", nil) { code, view in
+            let entries = code == 200 ? (view?["entries"] as? [[String: Any]] ?? []).compactMap(MemoryEntry.init) : []
+            let saved = self.store.memoryIDs["language"]
+            let own = saved.flatMap { id in entries.first { $0.id == id } }
+            // The saved entry decides when it is still there: edited, it is the person's now.
+            let line = own.map { Self.languageLines.contains($0.text) ? $0 : nil } ?? entries.first { Self.languageLines.contains($0.text) }
+            guard let line, line.text != wanted else { return done(false) }
+            self.send("POST", "/earendel/memory/entries/\(line.id)", ["text": wanted]) { code, _ in
+                if code == 200 { var ids = self.store.memoryIDs; ids["language"] = line.id; self.store.memoryIDs = ids }
+                done(code == 200)
+            }
+        }
+    }
+
     /// The new entry's id: the newest confirmed entry with that text.
     static func entryID(_ text: String, in view: [String: Any]?) -> String? {
         let entries = (view?["entries"] as? [[String: Any]] ?? []).compactMap(MemoryEntry.init)
