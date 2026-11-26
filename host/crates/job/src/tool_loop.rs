@@ -543,7 +543,8 @@ impl Generator for BriefGenerator<'_> {
                     .collect(),
             );
             let request = py::idx(&contract, "request")?.clone();
-            let runtime = py::idx(&contract, "runtime")?.clone();
+            // A page is briefed as a page, whatever runtime holds its workspace.
+            let runtime = if get(&contract, "static_format").as_str() == Some("html") { s("html") } else { py::idx(&contract, "runtime")?.clone() };
             match self.h.briefer {
                 Some(briefer) => {
                     let mut kwargs = Map::new();
@@ -4313,7 +4314,10 @@ impl Job {
     }
 
     fn fresh_single_html(&self, h: &Host<'_>) -> bool {
-        crate::static_delivery::single_html_page(self.contract_get("request").as_str().unwrap_or_default())
+        // Also a page the contract chose because the request named no technology («make me a
+        // game»): collaudo-f72833bb 2026-11-26, its brief was told «Python» and asked two questions.
+        (crate::static_delivery::single_html_page(self.contract_get("request").as_str().unwrap_or_default())
+            || (self.contract_get("static_format").as_str() == Some("html") && self.contract_get("role").as_str() != Some("backend")))
             && self.st().tl.inputs.is_empty()
             && h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(Vec::is_empty))
     }

@@ -62,7 +62,9 @@ pub const ENVIRONMENT: [(&str, &str); 4] = [
 ];
 
 fn environment_for(request: &Value, runtime: &Value) -> &'static str {
-    match request.as_str().and_then(crate::static_delivery::format) {
+    let named = request.as_str().and_then(crate::static_delivery::format);
+    // `html` as the runtime: the contract chose a page for a request that names no technology.
+    match named.or((runtime.as_str() == Some("html")).then_some("html")) {
         Some("html") => "Deliver the HTML itself in the project source tree. The person opens the page directly in a browser. The host opens it with check_web.",
         Some(_) => "Deliver the requested data or text file directly in the project source tree. The host reads the delivered file.",
         None => ENVIRONMENT.iter().find(|(name, _)| Some(*name) == runtime.as_str()).map_or("", |(_, text)| *text),
@@ -1108,6 +1110,19 @@ mod tests {
             assert!(!english.contains(italian), "{italian}: {english}");
         }
         assert!(questions_text(&brief).unwrap().starts_with("Ecco cosa preparo: A football game."));
+    }
+
+    /// collaudo-f72833bb, 2026-11-26: «make me an 8-bit football game with physics and sounds» was
+    /// routed to one offline HTML page, but its brief read the Python environment and planned
+    /// «an 8-bit style football game using Python».
+    #[test]
+    fn a_page_chosen_by_the_contract_is_briefed_as_a_page() {
+        let request = json!("make me an 8-bit football game with physics and sounds");
+        assert!(environment_for(&request, &json!("html")).contains("HTML"));
+        assert!(environment_for(&request, &json!("python")).contains("Python"));
+        let brief = brief_messages(&request, &json!("html"), &Value::Null).unwrap();
+        let user = brief[1]["content"].as_str().unwrap();
+        assert!(user.contains("Deliver the HTML itself") && !user.contains("python3 main.py"), "{user}");
     }
 
     #[test]
