@@ -204,8 +204,6 @@ required=(
   voice/bin/whisper-server
   voice/bin/earendel-tts
   voice/lib/libsherpa-onnx-c-api.dylib
-  voice/kokoro/model.onnx
-  voice/ggml-large-v3-turbo-encoder.mlmodelc/model.mil
   licenses/voice-NOTICE.txt
   licenses/llama.cpp-MIT.txt
   earendel-documents
@@ -253,6 +251,10 @@ required=(
   docker-compose.yml
   AppIcon.icns
 )
+# The voice's weights are in the app unless they download after the first chat (bundle-voice.sh).
+if [ "${EARENDEL_VOICE_WEIGHTS:-inside}" = inside ]; then
+  required+=(voice/kokoro/model.onnx voice/ggml-large-v3-turbo-encoder.mlmodelc/model.mil)
+fi
 for name in "${required[@]}"; do
   if [ ! -f "${APP}/Contents/Resources/${name}" ]; then
     printf '%s\n' "Manca ${name} nel pacchetto." >&2
