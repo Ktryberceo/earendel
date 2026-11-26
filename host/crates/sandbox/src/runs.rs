@@ -656,18 +656,24 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
                 // Its caches would go to node_modules/ at the project root, where a source listing refuses them.
                 "--no-cache".into(),
                 "--no-fsModuleCache".into(),
+                // Not the copies the job keeps under build/ (build/try, build/recipe-src); one file at
+                // a time, so servers of two files never race for the same leased port.
+                "--exclude=build/**".into(),
+                "--no-file-parallelism".into(),
                 "--reporter=default".into(),
                 "--reporter=json".into(),
                 format!("--outputFile={report}"),
             ]);
         } else if jest.is_file() && (named("jest") || !imports("node:test")) {
             command.extend([jest.to_string_lossy().into_owned(), "--ci".into(), "--runInBand".into(), "--forceExit".into(), "--json".into(), format!("--outputFile={report}")]);
+            // Not the copies the job keeps under build/ (build/try, build/recipe-src).
+            command.extend(["--testPathIgnorePatterns=/node_modules/".into(), "--testPathIgnorePatterns=<rootDir>/build/".into()]);
             let configured = ["jest.config.js", "jest.config.ts", "jest.config.mjs", "jest.config.cjs", "jest.config.json", "package.json"]
                 .iter()
                 .any(|name| self.root.read(name, false).is_ok());
             if !configured {
                 // Without a config jest climbs above the project looking for one and stops with an error.
-                command.push(format!("--config={}", json!({"rootDir": self.root_text, "testPathIgnorePatterns": ["/node_modules/", "<rootDir>/build/"]})));
+                command.push(format!("--config={}", json!({"rootDir": self.root_text})));
             }
         } else {
             return Ok(None);

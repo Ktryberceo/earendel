@@ -1815,17 +1815,25 @@ fn python_test_runs_pytest_when_the_venv_has_it() {
 /// summary node_test's evidence already reads («ℹ tests N», «ℹ fail N»).
 #[test]
 fn node_test_runs_jest_or_vitest_when_the_project_has_them() {
-    let Some(_packages) = crate::toolchains::offline_packages() else { panic!("the offline mirror is needed: npm installs jest from it") };
+    // Without the mirror (scripts/check.sh runs with a fresh HOME) npm cannot install jest: skipped,
+    // as python_test_runs_pytest_when_the_venv_has_it is. Run it where the mirror is installed.
+    let Some(_packages) = crate::toolchains::offline_packages() else { eprintln!("no offline mirror: skipped"); return };
     let temp = Temp::new();
     let mut workspace = open(&temp.0.join("jest"));
+    // A copy the job keeps under build/ is not one of the project's tests.
+    std::fs::create_dir_all(temp.0.join("jest/build/try")).unwrap();
+    std::fs::write(temp.0.join("jest/build/try/vecchio.test.js"), "test('copia', () => { expect(1).toBe(2); });\n").unwrap();
     workspace.write_file("package.json", "{\"name\": \"somma\", \"private\": true, \"scripts\": {\"test\": \"jest\"}}\n").unwrap();
     workspace.write_file("somma.js", "module.exports = (a, b) => a + b;\n").unwrap();
     workspace.write_file("tests/somma.test.js", "const somma = require('../somma');\ndescribe('somma', () => {\n  test('due numeri', () => { expect(somma(2, 3)).toBe(5); });\n  test('zero', () => { expect(somma(0, 0)).toBe(0); });\n});\n").unwrap();
+    // n3's shape: a jest test that starts the service on any port and calls it.
+    workspace.write_file("tests/servizio.test.js", "const http = require('http');\ntest('servizio vero', async () => {\n  const s = http.createServer((q, r) => r.end('ok')).listen(0);\n  await new Promise((r) => s.once('listening', r));\n  const body = await (await fetch('http://127.0.0.1:' + s.address().port)).text();\n  s.close();\n  expect(body).toBe('ok');\n});\n").unwrap();
     let made = workspace.run_shell(Some("npm install --prefix build --no-audit --no-fund jest vitest"), None, 300.0, &crate::runs::Input::None).unwrap();
     assert!(made.ok, "{made:?}");
     let tested = workspace.run("node_test", "", None, 120.0).unwrap();
     let lines = |r: &crate::runs::Report| format!("{}\n{}", r.stdout, r.stderr).lines().map(str::to_owned).collect::<Vec<_>>();
-    assert!(tested.ok && lines(&tested).contains(&"ℹ tests 2".to_owned()) && lines(&tested).contains(&"ℹ fail 0".to_owned()), "{tested:?}");
+    assert!(tested.ok && lines(&tested).contains(&"ℹ tests 3".to_owned()) && lines(&tested).contains(&"ℹ fail 0".to_owned()), "{tested:?}");
+    workspace.delete_file("tests/servizio.test.js").unwrap();
     workspace.write_file("tests/somma.test.js", "const somma = require('../somma');\ntest('sbagliato', () => { expect(somma(2, 3)).toBe(6); });\n").unwrap();
     let failed = workspace.run("node_test", "", None, 120.0).unwrap();
     assert!(!failed.ok && lines(&failed).contains(&"ℹ fail 1".to_owned()), "{failed:?}");
@@ -1834,8 +1842,14 @@ fn node_test_runs_jest_or_vitest_when_the_project_has_them() {
     workspace.write_file("package.json", "{\"name\": \"somma\", \"private\": true, \"type\": \"module\", \"scripts\": {\"test\": \"vitest run\"}}\n").unwrap();
     workspace.write_file("somma.js", "export const somma = (a, b) => a + b;\n").unwrap();
     workspace.write_file("tests/somma.test.js", "import { test, expect } from 'vitest';\nimport { somma } from '../somma.js';\ntest('due numeri', () => { expect(somma(2, 3)).toBe(5); });\n").unwrap();
+    // Two files that each start a server on any port, as vitest runs them.
+    for name in ["uno", "due"] {
+        workspace.write_file(&format!("tests/{name}.test.js"), &format!("import {{ test, expect }} from 'vitest';\nimport http from 'node:http';\ntest('{name}', async () => {{\n  const s = http.createServer((q, r) => r.end('{name}')).listen(0);\n  await new Promise((r) => s.once('listening', r));\n  await new Promise((r) => setTimeout(r, 300));\n  const body = await (await fetch('http://127.0.0.1:' + s.address().port)).text();\n  s.close();\n  expect(body).toBe('{name}');\n}});\n")).unwrap();
+    }
     let vitest = workspace.run("node_test", "", None, 120.0).unwrap();
-    assert!(vitest.ok && lines(&vitest).contains(&"ℹ tests 1".to_owned()), "{vitest:?}");
+    assert!(vitest.ok && lines(&vitest).contains(&"ℹ tests 3".to_owned()), "{vitest:?}");
+    workspace.delete_file("tests/uno.test.js").unwrap();
+    workspace.delete_file("tests/due.test.js").unwrap();
     // node:test files keep node --test even with jest installed.
     workspace.write_file("tests/somma.test.js", "import test from 'node:test';\nimport assert from 'node:assert';\nimport { somma } from '../somma.js';\ntest('due numeri', () => { assert.equal(somma(2, 3), 5); });\n").unwrap();
     workspace.write_file("package.json", "{\"name\": \"somma\", \"private\": true, \"type\": \"module\"}\n").unwrap();
@@ -1880,6 +1894,20 @@ fn a_command_makes_folders_and_marks_scripts_executable_in_the_project() {
     assert!(ran.ok && ran.stdout.trim() == "fatto", "{ran:?}");
     assert!(temp.0.join("cartelle/tests").is_dir() && temp.0.join("cartelle/data/raw").is_dir());
     assert!(std::fs::metadata(temp.0.join("cartelle/backup.sh")).unwrap().permissions().mode() & 0o100 != 0);
+    // An edit through write_file keeps it executable.
+    workspace.write_file("backup.sh", "#!/bin/bash\necho fatto di nuovo\n").unwrap();
+    assert!(std::fs::metadata(temp.0.join("cartelle/backup.sh")).unwrap().permissions().mode() & 0o100 != 0, "write_file kept +x");
+    workspace.write_file("backup.sh", "#!/bin/bash\necho fatto\n").unwrap();
+    // A folder name the source listing refuses would make every later listing fail, and a command
+    // cannot remove a folder: such names are refused when the folder is made.
+    let long = "a".repeat(200);
+    for refused in ["mkdir 'run 12:30'", "mkdir 'a\\b'"] {
+        let ran = workspace.run_shell(Some(refused), None, 30.0, &crate::runs::Input::None).unwrap();
+        assert!(!ran.ok, "{refused}: {ran:?}");
+    }
+    let deep = workspace.run_shell(Some(&format!("mkdir -p {long}/{long}")), None, 30.0, &crate::runs::Input::None).unwrap();
+    assert!(!deep.ok, "a folder path over 240 characters: {deep:?}");
+    assert!(workspace.sources().is_ok(), "the project is still listed");
     for refused in ["mkdir node_modules", "mkdir .venv", "mkdir Target", "mkdir secrets", "echo x > out.txt", "rm backup.sh", "mv backup.sh b.sh"] {
         let ran = workspace.run_shell(Some(refused), None, 30.0, &crate::runs::Input::None).unwrap();
         assert!(!ran.ok && ran.stderr.to_lowercase().contains("operation not permitted"), "{refused}: {ran:?}");
@@ -1912,4 +1940,12 @@ test('a server per test, one after the other', async () => {\n  for (let i = 0; 
     assert!(fixed.ok && fixed.stdout.starts_with("fixed ok"), "a leased port with no host listens on loopback: {fixed:?}");
     let ran = workspace.run_shell(Some("node any.js"), None, 30.0, &crate::runs::Input::None).unwrap();
     assert!(ran.ok && ran.stdout.trim() == "leased", "{ran:?}");
+    // The app's projects live under «Application Support»: the preload's path has a space.
+    let mut spaced = open(&temp.0.join("Application Support/porta"));
+    spaced.write_file("any.js", script).unwrap();
+    let ran = spaced.run_shell(Some("node any.js && npm --version >/dev/null && echo npm"), None, 60.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.trim_end().ends_with("npm") && ran.stdout.starts_with("leased"), "{ran:?}");
+    spaced.write_file("server.test.js", test).unwrap();
+    let tested = spaced.run("node_test", "", None, 60.0).unwrap();
+    assert!(tested.ok && tested.stdout.contains("ℹ pass 2"), "{tested:?}");
 }

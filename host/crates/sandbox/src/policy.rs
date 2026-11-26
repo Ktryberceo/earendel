@@ -451,7 +451,13 @@ pub fn build_write_additions(root: &str) -> Vec<String> {
         suffixes.join("|")
     );
     vec![
-        format!("(allow file-write-create (require-all (vnode-type DIRECTORY) (subpath {}) (require-not (regex #\"{refused}\"))))", quote(root)),
+        // and none `parts` refuses: a `:` or `\` in the name, a path past 240 characters (the
+        // engine has no counted repetition, so the limit is written out as dots).
+        format!(
+            "(allow file-write-create (require-all (vnode-type DIRECTORY) (subpath {}) (require-not (regex #\"{refused}\")) (require-not (regex #\"/[^/]*[:\\\\][^/]*$\")) (require-not (regex #\"^{}\"))))",
+            quote(root),
+            ".".repeat(root.chars().count() + 1 + 241)
+        ),
         format!("(allow file-write-mode (require-all (subpath {}) (require-not (subpath {}))))", quote(root), quote(&format!("{root}/.earendel-tmp"))),
         format!("(allow process-exec (subpath {}))", quote(root)),
     ]

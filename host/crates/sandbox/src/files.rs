@@ -3,6 +3,7 @@
 //! (`write_output`, `remove_output`, `remove_stray_outputs`) and the project memory `ARC.md`.
 
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
@@ -369,7 +370,10 @@ impl Workspace {
                 .or_default()
                 .push(None),
         }
-        self.root.atomic(relative_path, payload, false, 0o600)?;
+        // A script the job made executable (chmod +x, 2026-11-26) stays executable when rewritten.
+        let executable = old_row.is_some()
+            && self.root.path().join(relative_path).symlink_metadata().is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o100 != 0);
+        self.root.atomic(relative_path, payload, false, if executable { 0o700 } else { 0o600 })?;
         self.invalidate_artifacts();
         Ok(Written {
             path: relative_path.to_owned(),
