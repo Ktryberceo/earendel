@@ -41,7 +41,7 @@ class Wiring(unittest.TestCase):
             self.assertNotIn(internal, window)
         self.assertIn('kind = value["kind"] as? String ?? "other"', window)
         self.assertIn('Self.suggestion(kind: project.kind, id: project.id)', window)
-        self.assertIn('case "python": return "Modifica il programma Python del progetto chiamato', window)
+        self.assertIn('case "python": return L("Modifica il programma Python del progetto chiamato', window)
         host = (ROOT / 'host/crates/host/src/developer_sessions.rs').read_text()
         self.assertIn('pub fn project_kind', host)
 

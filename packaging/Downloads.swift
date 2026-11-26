@@ -65,12 +65,12 @@ struct ModelDownload: Equatable {
             if let percent { parts.append("\(percent)%") }
             if speed > 0 { parts.append(String(format: "%.1f MB/s", speed / 1_000_000).replacingOccurrences(of: ".", with: ",")) }
             if let eta { parts.append(downloadRemaining(eta)) }
-        case "paused": parts.append(percent.map { "in pausa al \($0)%" } ?? "in pausa")
-        case "queued": parts.append("in coda")
-        case "failed": parts.append("riprovo tra un minuto" + (error.map { ": \($0)" } ?? ""))
-        case "loaded": parts.append("in memoria, pronto")
-        case "downloaded": parts.append("scaricato, pronto all’uso")
-        case "missing": parts.append("download disattivati")
+        case "paused": parts.append(percent.map { L("in pausa al \($0)%") } ?? L("in pausa"))
+        case "queued": parts.append(L("in coda"))
+        case "failed": parts.append(L("riprovo tra un minuto") + (error.map { ": \($0)" } ?? ""))
+        case "loaded": parts.append(L("in memoria, pronto"))
+        case "downloaded": parts.append(L("scaricato, pronto all’uso"))
+        case "missing": parts.append(L("download disattivati"))
         default: parts.append(state)
         }
         return parts.joined(separator: " · ")
@@ -130,10 +130,10 @@ struct DownloadsStatus: Equatable {
 func readyNotice(_ model: ModelDownload) -> (title: String, body: String) {
     let body: String
     switch model.role {
-    case "heavy": body = "Da ora risponde \(model.label) nelle chat e nei progetti che lo chiedono."
-    case "medium": body = "\(model.label) è pronto all’uso."
-    case "embedding": body = "La ricerca nei documenti è pronta."
-    case "vision": body = "Arc ora può leggere le immagini."
+    case "heavy": body = L("Da ora risponde \(model.label) nelle chat e nei progetti che lo chiedono.")
+    case "medium": body = L("\(model.label) è pronto all’uso.")
+    case "embedding": body = L("La ricerca nei documenti è pronta.")
+    case "vision": body = L("Arc ora può leggere le immagini.")
     default: body = L("\(model.label) è pronto all’uso.")
     }
     return (L("\(model.label) è pronto"), body)

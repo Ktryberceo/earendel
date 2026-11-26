@@ -275,10 +275,10 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     /// The example request under the name, worded for what the project is.
     static func suggestion(kind: String, id: String) -> String {
         switch kind {
-        case "web": return "Modifica la pagina o il backend del progetto chiamato \(id) …"
-        case "node": return "Modifica il backend Node del progetto chiamato \(id) …"
-        case "python": return "Modifica il programma Python del progetto chiamato \(id) …"
-        case "rust": return "Modifica il programma Rust del progetto chiamato \(id) …"
+        case "web": return L("Modifica la pagina o il backend del progetto chiamato \(id) …")
+        case "node": return L("Modifica il backend Node del progetto chiamato \(id) …")
+        case "python": return L("Modifica il programma Python del progetto chiamato \(id) …")
+        case "rust": return L("Modifica il programma Rust del progetto chiamato \(id) …")
         default: return L("Modifica il progetto chiamato \(id) …")
         }
     }
@@ -878,7 +878,7 @@ struct WebConsoleEntry: Equatable {
 
     var prefix: String {
         switch level {
-        case "error": return "errore"
+        case "error": return L("errore")
         case "warn": return "avviso"
         case "info": return "info"
         case "debug": return "debug"

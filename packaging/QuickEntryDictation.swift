@@ -71,9 +71,9 @@ final class QuickEntryDictation {
 
         var tooltip: String {
             switch self {
-            case .idle: return "Detta"
-            case .recording: return "Sto ascoltando: premi di nuovo per scrivere il testo"
-            case .transcribing: return "Trascrivo…"
+            case .idle: return L("Detta")
+            case .recording: return L("Sto ascoltando: premi di nuovo per scrivere il testo")
+            case .transcribing: return L("Trascrivo…")
             case .failed(let message): return message
             }
         }

@@ -7,14 +7,14 @@ enum SettingsSection: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .general: return "Generale"
-        case .appearance: return "Aspetto"
-        case .models: return "Modelli"
-        case .projects: return "Progetti"
-        case .connections: return "Connessioni"
-        case .memory: return "Memoria e copia"
-        case .diagnostics: return "Diagnostica"
-        case .advanced: return "Avanzate"
+        case .general: return L("Generale")
+        case .appearance: return L("Aspetto")
+        case .models: return L("Modelli")
+        case .projects: return L("Progetti")
+        case .connections: return L("Connessioni")
+        case .memory: return L("Memoria e copia")
+        case .diagnostics: return L("Diagnostica")
+        case .advanced: return L("Avanzate")
         default: return arcSection(self).title
         }
     }
@@ -36,14 +36,14 @@ enum SettingsSection: String, CaseIterable {
     /// What the section is for, under its title.
     var summary: String {
         switch self {
-        case .general: return "La lingua, il lavoro di Arc e come vi vedete in chat."
-        case .appearance: return "Tema, colore, caratteri e spazi: valgono subito per l’app e per la chat."
+        case .general: return L("La lingua, il lavoro di Arc e come vi vedete in chat.")
+        case .appearance: return L("Tema, colore, caratteri e spazi: valgono subito per l’app e per la chat.")
         case .models: return L("I modelli di Arc, sul Mac e nel cloud, i sotto-agenti e la riserva.")
-        case .projects: return "Le cartelle di questo Mac su cui Arc lavora."
-        case .connections: return "I servizi da cui Arc legge e le app che possono usare Arc."
-        case .memory: return "Cosa Arc ricorda di te e la copia di sicurezza di tutto."
-        case .diagnostics: return "Per capire cosa non va, senza mandare niente fuori dal Mac."
-        case .advanced: return "Scelte per chi sa cosa cambiano."
+        case .projects: return L("Le cartelle di questo Mac su cui Arc lavora.")
+        case .connections: return L("I servizi da cui Arc legge e le app che possono usare Arc.")
+        case .memory: return L("Cosa Arc ricorda di te e la copia di sicurezza di tutto.")
+        case .diagnostics: return L("Per capire cosa non va, senza mandare niente fuori dal Mac.")
+        case .advanced: return L("Scelte per chi sa cosa cambiano.")
         default: return arcSection(self).summary
         }
     }
@@ -52,14 +52,14 @@ enum SettingsSection: String, CaseIterable {
     /// page: Nel cloud, Connettori, App collegate, Memoria); otherwise each is a group of the page.
     var subsections: [String] {
         switch self {
-        case .general: return ["Lingua", "Lavoro di Arc", "Il tuo avatar", "Avatar di Arc", "Quick Entry", "Presentazione"]
-        case .appearance: return ["Anteprima", "Tema e colore", "Testo", "Codice", "Densità", "Chat", "Movimento", "Finestra"]
+        case .general: return [L("Lingua"), L("Lavoro di Arc"), L("Il tuo avatar"), L("Avatar di Arc"), "Quick Entry", L("Presentazione")]
+        case .appearance: return [L("Anteprima"), L("Tema e colore"), L("Testo"), L("Codice"), L("Densità"), L("Chat"), L("Movimento"), L("Finestra")]
         case .models: return [L("Sul Mac"), L("Nel cloud"), L("Sotto-agenti"), L("Riserva")]
-        case .projects: return ["Progetti locali"]
-        case .connections: return ["Connettori", "App collegate"]
-        case .memory: return ["Memoria", "Copia di sicurezza"]
-        case .diagnostics: return ["Verifica", "Diagnostica runtime"]
-        case .advanced: return ["Motore dei progetti", "Limiti di Arc"]
+        case .projects: return [L("Progetti locali")]
+        case .connections: return [L("Connettori"), L("App collegate")]
+        case .memory: return [L("Memoria"), L("Copia di sicurezza")]
+        case .diagnostics: return [L("Verifica"), L("Diagnostica runtime")]
+        case .advanced: return [L("Motore dei progetti"), L("Limiti di Arc")]
         default: return arcSection(self).subsections
         }
     }
@@ -413,15 +413,15 @@ struct ArcSectionInfo {
 
 func arcSection(_ section: SettingsSection) -> ArcSectionInfo {
     switch section {
-    case .providers: return ArcSectionInfo(title: "Fornitori", symbol: "server.rack", summary: "Da dove arrivano i modelli di Arc.",
-                                           subsections: ["Fornitori"])
-    case .notifications: return ArcSectionInfo(title: "Notifiche", symbol: "bell", summary: "Quando macOS ti avvisa di cosa fa Arc, una scelta per tipo.", subsections: ["Notifiche di macOS", "Per tipo"])
-    case .shortcuts: return ArcSectionInfo(title: "Scorciatoie", symbol: "keyboard", summary: "Tutte le scorciatoie da tastiera di Earendel. Fai clic su una e premi la nuova combinazione.", subsections: ["Scorciatoie"])
-    case .chat: return ArcSectionInfo(title: "Chat", symbol: "bubble.left.and.bubble.right", summary: "Come risponde Arc e che ora è per lui.", subsections: ["Personalità", "Fuso orario"])
-    case .sessions: return ArcSectionInfo(title: "Sessioni", symbol: "tray.full", summary: "Archivio delle chat e cartella dei progetti nuovi.", subsections: ["Archiviazione", "Archiviate", "Progetti nuovi"])
-    case .workspace: return ArcSectionInfo(title: "Spazio di lavoro", symbol: "terminal", summary: "Le cartelle in cui lavori e il terminale di Earendel.", subsections: ["Cartella di lavoro", "Repository", "Terminale"])
-    case .security: return ArcSectionInfo(title: "Sicurezza", symbol: "lock.shield", summary: "Cosa Arc può fare da solo e cosa vede il modello.", subsections: ["Comandi di Arc", "Segreti"])
-    case .voice: return ArcSectionInfo(title: "Voce", symbol: "waveform", summary: "Dettatura e lettura ad alta voce, sul Mac.", subsections: ["Dettatura", "Lettura ad alta voce"])
+    case .providers: return ArcSectionInfo(title: L("Fornitori"), symbol: "server.rack", summary: L("Da dove arrivano i modelli di Arc."),
+                                           subsections: [L("Fornitori")])
+    case .notifications: return ArcSectionInfo(title: L("Notifiche"), symbol: "bell", summary: L("Quando macOS ti avvisa di cosa fa Arc, una scelta per tipo."), subsections: [L("Notifiche di macOS"), L("Per tipo")])
+    case .shortcuts: return ArcSectionInfo(title: L("Scorciatoie"), symbol: "keyboard", summary: L("Tutte le scorciatoie da tastiera di Earendel. Fai clic su una e premi la nuova combinazione."), subsections: [L("Scorciatoie")])
+    case .chat: return ArcSectionInfo(title: "Chat", symbol: "bubble.left.and.bubble.right", summary: L("Come risponde Arc e che ora è per lui."), subsections: [L("Personalità"), L("Fuso orario")])
+    case .sessions: return ArcSectionInfo(title: L("Sessioni"), symbol: "tray.full", summary: L("Archivio delle chat e cartella dei progetti nuovi."), subsections: [L("Archiviazione"), L("Archiviate"), L("Progetti nuovi")])
+    case .workspace: return ArcSectionInfo(title: L("Spazio di lavoro"), symbol: "terminal", summary: L("Le cartelle in cui lavori e il terminale di Earendel."), subsections: [L("Cartella di lavoro"), "Repository", L("Terminale")])
+    case .security: return ArcSectionInfo(title: L("Sicurezza"), symbol: "lock.shield", summary: L("Cosa Arc può fare da solo e cosa vede il modello."), subsections: [L("Comandi di Arc"), L("Segreti")])
+    case .voice: return ArcSectionInfo(title: L("Voce"), symbol: "waveform", summary: L("Dettatura e lettura ad alta voce, sul Mac."), subsections: [L("Dettatura"), L("Lettura ad alta voce")])
     default: return ArcSectionInfo(title: section.rawValue, symbol: "gearshape", summary: "", subsections: [""])
     }
 }
@@ -569,9 +569,9 @@ struct MachineInfo: Equatable {
 func levelChangeText(_ answer: [String: Any]?, level: String, model: String?) -> String {
     let what = model.map { L("Arc \(level) usa \($0)") } ?? L("Arc \(level) torna al modello di Arc")
     switch answer?["applied"] as? Bool {
-    case true?: return what + " da ora."
-    case false?: return what + ": si applica appena finisce il lavoro in corso."
-    case nil: return what + " dal prossimo avvio di Earendel."
+    case true?: return what + L(" da ora.")
+    case false?: return what + L(": si applica appena finisce il lavoro in corso.")
+    case nil: return what + L(" dal prossimo avvio di Earendel.")
     }
 }
 
@@ -658,9 +658,9 @@ struct ModelOffer: Equatable {
         if installed { return L("Scaricato e verificato") }
         if let d = download {
             switch d.state {
-            case "downloading", "verifying": return d.total > 0 ? "Scarico… \(Int(Double(d.done) / Double(d.total) * 100))%" : "Scarico…"
-            case "failed": return "Non riuscito: " + (d.error ?? "")
-            case "cancelled": return "Annullato"
+            case "downloading", "verifying": return d.total > 0 ? L("Scarico… \(Int(Double(d.done) / Double(d.total) * 100))%") : L("Scarico…")
+            case "failed": return L("Non riuscito: ") + (d.error ?? "")
+            case "cancelled": return L("Annullato")
             default: break
             }
         }

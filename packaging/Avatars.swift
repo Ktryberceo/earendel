@@ -11,8 +11,8 @@ enum ArcAvatar: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .circle: return "Cerchio di Earendel"
-        case .particles: return "Particelle"
+        case .circle: return L("Cerchio di Earendel")
+        case .particles: return L("Particelle")
         }
     }
 }
@@ -22,8 +22,8 @@ enum PersonAvatar: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .initials: return "Iniziali"
-        case .image: return "Immagine"
+        case .initials: return L("Iniziali")
+        case .image: return L("Immagine")
         }
     }
 }

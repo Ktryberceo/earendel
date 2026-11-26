@@ -77,10 +77,10 @@ func artifactCounts(_ rows: [ArtifactRow], query: String) -> [String: Int] {
 
 func artifactKindTitle(_ kind: String) -> String {
     switch kind {
-    case "program": return "Programma"
-    case "image": return "Immagine"
-    case "document": return "Documento"
-    case "web": return "Pagina web"
+    case "program": return L("Programma")
+    case "image": return L("Immagine")
+    case "document": return L("Documento")
+    case "web": return L("Pagina web")
     default: return L("File")
     }
 }
@@ -806,11 +806,11 @@ final class ArtifactsPageView: NSView {
 /// The page's sentence for a refused Desktop copy.
 func desktopFailure(_ reason: String?, name: String) -> String {
     switch reason {
-    case "not_found": return "\(name) non è più dove Arc l’ha consegnato."
-    case "unsafe_bundle": return "\(name) contiene collegamenti a file esterni: per sicurezza non lo copio."
-    case "too_large": return "\(name) è troppo grande per la copia sulla Scrivania."
-    case "name_unavailable": return "Sulla Scrivania ci sono già troppe copie di \(name)."
-    case "desktop_unavailable": return "La Scrivania non è raggiungibile."
+    case "not_found": return L("\(name) non è più dove Arc l’ha consegnato.")
+    case "unsafe_bundle": return L("\(name) contiene collegamenti a file esterni: per sicurezza non lo copio.")
+    case "too_large": return L("\(name) è troppo grande per la copia sulla Scrivania.")
+    case "name_unavailable": return L("Sulla Scrivania ci sono già troppe copie di \(name).")
+    case "desktop_unavailable": return L("La Scrivania non è raggiungibile.")
     default: return L("Non sono riuscito a copiare \(name) sulla Scrivania.")
     }
 }

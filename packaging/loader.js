@@ -1000,8 +1000,10 @@
       var b = document.createElement("button");
       b.type = "button";
       b.setAttribute("data-term", f === "arc" ? "Sul Mac" : label(f));
-      b.setAttribute("aria-label", t(label(f)));
-      b.title = t(label(f));
+      // The tooltip in the page's language; the search term stays the tag the host writes.
+      var shown = f === "arc" ? t("Sul Mac") : label(f);
+      b.setAttribute("aria-label", shown);
+      b.title = shown;
       var img = document.createElement("img");
       img.src = image(id);
       img.alt = "";

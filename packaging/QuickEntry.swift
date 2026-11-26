@@ -178,7 +178,7 @@ enum QuickEntryConflicts {
     static func registration(_ status: OSStatus, _ shortcut: QuickEntryShortcut) -> String? {
         switch status {
         case noErr: return nil
-        case OSStatus(eventHotKeyExistsErr): return "Un’altra app usa già \(shortcut.title). Scegline un’altra."
+        case OSStatus(eventHotKeyExistsErr): return L("Un’altra app usa già \(shortcut.title). Scegline un’altra.")
         default: return L("macOS non ha accettato \(shortcut.title) (errore \(status)). Scegline un’altra.")
         }
     }
@@ -354,8 +354,8 @@ enum QuickEntrySendResult: Equatable {
         if error != nil { return .failed(L("La chat non ha risposto. Il testo è ancora qui: riprova.")) }
         switch answer as? String {
         case "sent": return .sent
-        case "draft": return .failed("Nella sessione c’è già un testo non inviato: non l’ho toccato. Il testo è ancora qui.")
-        case "busy": return .failed("Arc sta ancora rispondendo in quella sessione. Il testo è ancora qui: riprova tra poco.")
+        case "draft": return .failed(L("Nella sessione c’è già un testo non inviato: non l’ho toccato. Il testo è ancora qui."))
+        case "busy": return .failed(L("Arc sta ancora rispondendo in quella sessione. Il testo è ancora qui: riprova tra poco."))
         default: return .failed(L("La chat non era pronta. Il testo è ancora qui: riprova."))
         }
     }

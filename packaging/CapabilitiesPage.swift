@@ -31,16 +31,16 @@ struct CapabilityTool: Equatable {
 
     var placeText: String {
         switch place {
-        case "chat": return "Chat"
-        case "projects": return "Progetti"
+        case "chat": return L("Chat")
+        case "projects": return L("Progetti")
         default: return L("Chat e progetti")
         }
     }
 
     var stateText: String {
         switch state {
-        case "active": return "Attivo"
-        case "off": return "Spento"
+        case "active": return L("Attivo")
+        case "off": return L("Spento")
         default: return L("Non disponibile")
         }
     }

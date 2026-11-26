@@ -143,15 +143,15 @@ enum RoutineText {
 
     static func outcome(_ code: String) -> String {
         switch code {
-        case "running": return "In corso"
-        case "verified": return "Verificato"
-        case "reserved": return "Consegnato con riserve"
-        case "delivered": return "Consegnato"
-        case "answered": return "Risposto in chat"
-        case "failed": return "Non riuscito"
-        case "stopped": return "Arrestato"
-        case "not_started": return "Non partito"
-        case "unchanged": return "Nessun cambiamento"
+        case "running": return L("In corso")
+        case "verified": return L("Verificato")
+        case "reserved": return L("Consegnato con riserve")
+        case "delivered": return L("Consegnato")
+        case "answered": return L("Risposto in chat")
+        case "failed": return L("Non riuscito")
+        case "stopped": return L("Arrestato")
+        case "not_started": return L("Non partito")
+        case "unchanged": return L("Nessun cambiamento")
         default: return L("Sconosciuto")
         }
     }
@@ -169,11 +169,11 @@ enum RoutineText {
 
     static func detail(_ code: String?) -> String? {
         switch code {
-        case "app_not_open"?: return "Earendel non era aperto con l'accesso"
-        case "app_could_not_start"?: return "la chat non si è aperta"
-        case "timeout"?: return "oltre sei ore"
-        case "expired"?: return "la richiesta è scaduta senza una risposta"
-        case "baseline"?: return "prima lettura salvata"
+        case "app_not_open"?: return L("Earendel non era aperto con l'accesso")
+        case "app_could_not_start"?: return L("la chat non si è aperta")
+        case "timeout"?: return L("oltre sei ore")
+        case "expired"?: return L("la richiesta è scaduta senza una risposta")
+        case "baseline"?: return L("prima lettura salvata")
         case let code? where code.hasPrefix("monitor_failed: "):
             let reason = String(code.dropFirst("monitor_failed: ".count))
             return L("il comando di controllo non ha risposto (\(reason))")
@@ -211,15 +211,15 @@ enum RoutineText {
 
     static func failure(_ reason: String?) -> String {
         switch reason {
-        case "invalid_routine_name"?: return "Scrivi un nome (al massimo 80 caratteri)."
-        case "invalid_routine_request"?: return "Scrivi la richiesta da ripetere."
-        case "invalid_project"?, "project_missing"?: return "Scegli un progetto esistente."
-        case "invalid_schedule_time"?: return "L'orario non è valido."
-        case "invalid_schedule_hours"?: return "Scegli da 1 a 168 ore."
-        case "too_many_routines"?: return "Questo progetto ha già 50 routine."
-        case "routine_missing"?: return "La routine non esiste più."
-        case "invalid_monitor_command"?: return "Il comando di controllo va su una riga sola, al massimo 500 caratteri."
-        case "invalid_routine_notes"?: return "Le note possono avere al massimo 2000 caratteri."
+        case "invalid_routine_name"?: return L("Scrivi un nome (al massimo 80 caratteri).")
+        case "invalid_routine_request"?: return L("Scrivi la richiesta da ripetere.")
+        case "invalid_project"?, "project_missing"?: return L("Scegli un progetto esistente.")
+        case "invalid_schedule_time"?: return L("L'orario non è valido.")
+        case "invalid_schedule_hours"?: return L("Scegli da 1 a 168 ore.")
+        case "too_many_routines"?: return L("Questo progetto ha già 50 routine.")
+        case "routine_missing"?: return L("La routine non esiste più.")
+        case "invalid_monitor_command"?: return L("Il comando di controllo va su una riga sola, al massimo 500 caratteri.")
+        case "invalid_routine_notes"?: return L("Le note possono avere al massimo 2000 caratteri.")
         default: return L("Non è stato possibile salvare. Riprova tra poco.")
         }
     }
