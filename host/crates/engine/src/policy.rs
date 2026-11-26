@@ -320,6 +320,10 @@ pub struct Policy {
     log: Vec<String>,
     /// One model in memory ([`crate::plan::MemoryMode`]): Light yields for good.
     one_model: bool,
+    /// One model in memory: the level loaded in place of the planned one while that one does not fit
+    /// (or is not on disk yet), which gives its place back once it fits ([`Policy::tick`]). `None` once
+    /// the person chooses the level loaded.
+    standing_in: Option<String>,
 }
 
 impl Policy {
@@ -330,12 +334,17 @@ impl Policy {
     /// [`Policy::new`]; with `one_model` Light never loads for the classifier and never comes back
     /// beside the working level: its requests go to the level loaded in its place.
     pub fn with_mode(light_return_after: Duration, one_model: bool) -> Policy {
-        Policy { wait_max: WAIT_MAX, light_return_after, yields_since: None, waiting: HashMap::new(), told_long: HashSet::new(), log: Vec::new(), one_model }
+        Policy { wait_max: WAIT_MAX, light_return_after, yields_since: None, waiting: HashMap::new(), told_long: HashSet::new(), log: Vec::new(), one_model, standing_in: None }
     }
 
     /// Whether Light has yielded its room to Heavy: its requests go to Heavy.
     pub fn light_yields(&self) -> bool {
         self.one_model || self.yields_since.is_some()
+    }
+
+    /// The level loaded in place of the planned one ([`Policy::tick`]), if any.
+    pub fn standing_in(&self) -> Option<&str> {
+        self.standing_in.as_deref()
     }
 
     pub fn take_log(&mut self) -> Vec<String> {
@@ -495,7 +504,57 @@ impl Policy {
                 }
             }
         }
+        // One model in memory: a level the person chose is theirs; a level that loads for anything
+        // else in place of the planned one stands in for it until the planned one fits.
+        if let (true, Decision::Use { id, .. }) = (self.one_model, &d) {
+            if let Some(m) = v.model(id).filter(|m| m.role.chat()) {
+                if chosen && *id == asked {
+                    if self.standing_in.take().is_some_and(|s| s == *id) {
+                        self.log.push(format!("{id} chosen by the person: it no longer stands in for the planned level"));
+                    }
+                } else if !m.resident && !m.loaded {
+                    self.standing_in = Some(id.clone());
+                }
+            }
+        }
         d
+    }
+
+    /// One model in memory, the reaper's turn: the planned level takes a stand-in's place once it fits
+    /// with the stand-in gone; with no level loaded and the planned one not fitting, the largest level
+    /// on disk that fits now loads in its place (2026-11-26 00:43: Heavy did not fit, every request was
+    /// refused with its numbers, and the setup stopped with no chat).
+    fn stand_in_tick(&mut self, v: &View) -> Option<Action> {
+        if self.standing_in.as_ref().is_some_and(|s| !v.model(s).is_some_and(|m| m.loaded)) {
+            self.standing_in = None;
+        }
+        let planned = v.models.iter().find(|m| m.resident && m.kept && m.role.chat() && !m.loaded)?.clone();
+        if let Some(s) = self.standing_in.clone() {
+            let f = fit(v, &planned.id, planned.gb, false, |m: &Model| m.id == s);
+            if !f.ok {
+                return None;
+            }
+            self.standing_in = None;
+            self.waiting.remove(&planned.id);
+            self.log.push(format!("{} fits now ({:.1} GB with the margin, {:.1} left once {s} leaves): it takes the place of {s}, which stood in for it", planned.id, planned.gb + AVAILABLE_MARGIN_GB, f.left_gb + AVAILABLE_MARGIN_GB));
+            return Some(Action::Load { id: planned.id, unload: vec![s] });
+        }
+        if v.light_held || v.models.iter().any(|m| m.loaded && m.role.chat()) {
+            return None;
+        }
+        let wanted = fit(v, &planned.id, planned.gb, false, |_: &Model| false);
+        if wanted.ok {
+            return None;
+        }
+        let mut others: Vec<&Model> = v.models.iter().filter(|m| m.role.chat() && m.id != planned.id && !m.loaded && m.gb < planned.gb).collect();
+        others.sort_by(|a, b| b.gb.total_cmp(&a.gb));
+        let m = others.into_iter().find(|m| fit(v, &m.id, m.gb, false, |_: &Model| false).ok)?.clone();
+        self.standing_in = Some(m.id.clone());
+        self.log.push(format!(
+            "{} stands in for {}: {} does not fit in the memory free now ({:.1} GB with the margin, {:.1} free); {} is the largest level that fits, and gives its place back once {} fits",
+            m.id, planned.id, planned.id, wanted.need_gb + AVAILABLE_MARGIN_GB, wanted.left_gb + AVAILABLE_MARGIN_GB, m.id, planned.id
+        ));
+        Some(Action::Load { id: m.id, unload: Vec::new() })
     }
 
     fn decide(&mut self, v: &View, asked: &str, chosen: bool, explicit: bool, preload: bool, now: Instant) -> Decision {
@@ -576,6 +635,11 @@ impl Policy {
     pub fn tick(&mut self, v: &View, now: Instant) -> Option<Action> {
         if v.models.iter().any(|m| m.busy) || v.unruled() {
             return None;
+        }
+        if self.one_model {
+            if let Some(a) = self.stand_in_tick(v) {
+                return Some(a);
+            }
         }
         let light = v.role(Role::Light).cloned();
         if light.as_ref().is_some_and(|l| l.kept) && !self.light_yields() && self.heavy_first_at_start(v, true) {

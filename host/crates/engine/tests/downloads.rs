@@ -64,3 +64,51 @@ fn the_engine_stops_two_checks_after_the_app_is_gone() {
     assert!(!w.observe(false));
     assert!(w.observe(false));
 }
+
+/// 2026-11-26 review of the first start: a background download that failed (the disk too small for
+/// Heavy's 40 GB, the registry down) was retried for ever, and every model after it in the order
+/// (documents, images, Medium) never started. A failed model waits its turn; the others go on.
+#[test]
+fn a_failed_download_does_not_hold_the_ones_after_it() {
+    use earendel_engine::downloads::next_to_download;
+    use std::collections::HashMap;
+    let order: Vec<String> = ["light", "heavy", "embedding", "medium"].iter().map(|s| s.to_string()).collect();
+    let t0 = Instant::now();
+    let retry = Duration::from_secs(60);
+    let missing = |n: &str| n != "light";
+    let mut failed = HashMap::new();
+    assert_eq!(next_to_download(&order, missing, &failed, t0, retry), Some("heavy"));
+    failed.insert("heavy".to_string(), t0);
+    assert_eq!(next_to_download(&order, missing, &failed, t0 + Duration::from_secs(1), retry), Some("embedding"), "the next one starts");
+    failed.insert("embedding".to_string(), t0);
+    failed.insert("medium".to_string(), t0);
+    assert_eq!(next_to_download(&order, missing, &failed, t0 + Duration::from_secs(1), retry), None, "all failed: wait");
+    assert_eq!(next_to_download(&order, missing, &failed, t0 + Duration::from_secs(61), retry), Some("heavy"), "tried again after the wait, in order");
+    assert_eq!(next_to_download(&order, |_| false, &HashMap::new(), t0, retry), None, "nothing missing");
+}
+
+/// The disk check of a level's download, one rule for both sources (Hugging Face and the registry,
+/// which had none: Heavy's 40 GB filled the disk) and one sentence the setup window translates,
+/// naming the level with its model (before: «qwen3.5:9b: 5.3 GB to download, 15.0 GB free on the
+/// disk; at least 20 GB must stay free», in English in the Italian window).
+#[test]
+fn a_download_that_would_fill_the_disk_does_not_start_and_says_so() {
+    use earendel_engine::downloads::disk_short;
+    assert_eq!(disk_short("Arc Heavy (Qwen3.6 35B-A3B)", 40.2, Some(80.0), 20.0), None);
+    let why = disk_short("Arc Heavy (Qwen3.6 35B-A3B)", 40.2, Some(50.0), 20.0).expect("short");
+    assert_eq!(why, "Spazio insufficiente per Arc Heavy (Qwen3.6 35B-A3B): servono circa 61 GB liberi, sul disco ne restano 50. Libera spazio e premi Riprova: i dati già scaricati vengono riutilizzati.");
+    assert_eq!(disk_short("Arc Light (Qwen3.5 4B)", 5.3, None, 20.0), None, "an unreadable disk does not stop a download");
+}
+
+/// No internet at the first start, or a download that stalls (60 s without a byte): before, the
+/// window read «Qwen3.5-4B-Q8_0.gguf: Hugging Face non ha risposto: …», with no word on what to do
+/// and no English. Now the registry's sentence: where, why, and that Try again resumes.
+#[test]
+fn a_network_failure_of_a_level_s_file_says_what_to_do() {
+    use earendel_engine::downloads::hf_failure;
+    for err in ["Hugging Face non ha risposto: failed to lookup address information", "download interrotto: timed out"] {
+        let why = hf_failure("Qwen3.5-4B-Q8_0.gguf", err);
+        assert!(why.starts_with("huggingface.co non raggiungibile (") && why.ends_with("Controlla la connessione a internet e premi Riprova: i dati già scaricati vengono riutilizzati."), "{why}");
+    }
+    assert_eq!(hf_failure("a.gguf", "l'impronta SHA-256 non è quella del catalogo: file scartato"), "a.gguf: l'impronta SHA-256 non è quella del catalogo: file scartato");
+}

@@ -340,3 +340,133 @@ fn auto_follows_the_measured_ram_rule_from_16_to_128_gb() {
     let roles: Vec<Role> = plan.resident.iter().map(|r| r.role).collect();
     assert!(roles.contains(&Role::Light) && roles.contains(&Role::Heavy) && roles.contains(&Role::Medium), "{roles:?}");
 }
+
+/// 2026-11-26 00:43 (~/Library/Logs/Earendel/Setup/20261126-004353-9b52e7f4): «one» on 64 GB, Heavy
+/// (Qwen3.6 35B-A3B Q8, 40.2 GB) planned and on disk, macOS with 44.7 GB free: Heavy needs 45.2 with
+/// the margin. Light (Qwen3.5 4B) and Medium (Gemma 4 26B-A4B) were on disk and would fit, but the
+/// engine refused every request with Heavy's numbers and the setup stopped with no chat. Today's
+/// requirement (founder, 2026-11-26) narrows the rule of 2026-11-24 (Light never loads in «one»): no
+/// request loads another level, but the engine itself loads the largest level that fits while the
+/// planned one waits, says so, and gives its place to the planned level once memory frees.
+fn first_start(light: bool, medium: bool, free: f64) -> View {
+    let mut models = vec![model("heavy", Role::Heavy, 40.2, false, true)];
+    if light {
+        models.push(model("light", Role::Light, 6.5, false, false));
+    }
+    if medium {
+        models.push(model("medium", Role::Medium, 32.67, false, false));
+    }
+    View { budget_gb: Some(45.0), models, reading: Reading { strict_gb: Some(free), macos_gb: Some(free), swap_growth_gb: None }, light_held: false }
+}
+
+#[test]
+fn with_one_model_the_largest_level_that_fits_stands_in_while_the_planned_one_waits() {
+    let now = Instant::now();
+    // Medium fits (32.67 + 5 in 44.7): it stands in, not Light.
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    assert_eq!(p.tick(&first_start(true, true, 44.7), now), Some(Action::Load { id: "medium".into(), unload: vec![] }));
+    assert_eq!(p.standing_in(), Some("medium"));
+    assert!(p.take_log().iter().any(|l| l.contains("medium stands in for heavy")), "engine.log says which level and why");
+    // Only Light on disk (the first start): Light stands in.
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    assert_eq!(p.tick(&first_start(true, false, 44.7), now), Some(Action::Load { id: "light".into(), unload: vec![] }));
+    // Medium does not fit now (30 free), Light does.
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    assert_eq!(p.tick(&first_start(true, true, 30.0), now), Some(Action::Load { id: "light".into(), unload: vec![] }));
+    // Nothing fits (Light needs 11.5 with the margin): nothing loads, the refusal keeps its reason.
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    assert_eq!(p.tick(&first_start(true, true, 10.0), now), None);
+    assert_eq!(p.standing_in(), None);
+    // Heavy fits: Heavy loads, nobody stands in.
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    assert_eq!(p.tick(&first_start(true, true, 50.0), now), Some(Action::Load { id: "heavy".into(), unload: vec![] }));
+    assert_eq!(p.standing_in(), None);
+}
+
+#[test]
+fn with_one_model_the_planned_level_takes_the_stand_in_s_place_once_memory_frees() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    assert!(matches!(p.tick(&first_start(true, true, 44.7), now), Some(Action::Load { ref id, .. }) if id == "medium"));
+    // Medium loaded, 12 GB left beside it: Heavy still does not fit once Medium leaves (44.67 < 45.2).
+    let mut v = first_start(true, true, 12.0);
+    v.models[2].loaded = true;
+    assert_eq!(p.tick(&v, now + Duration::from_secs(10)), None, "the stand-in stays while Heavy does not fit");
+    // While it stands in, the classifier's and the person's requests go to it, with Heavy's reason.
+    match p.admit_level(&v, "heavy", true, false, false, now) {
+        Decision::Use { id, unload, note: Some(n) } => assert_eq!((id.as_str(), unload.len(), n.asked), ("medium", 0, Role::Heavy)),
+        d => panic!("{d:?}"),
+    }
+    assert!(matches!(p.admit(&v, "light", false, false, now), Decision::Use { ref id, .. } if id == "medium"));
+    // The browser closed: 20 GB beside Medium, 52.67 once it leaves.
+    let mut freed = v.clone();
+    freed.reading = Reading { strict_gb: Some(20.0), macos_gb: Some(20.0), swap_growth_gb: None };
+    assert_eq!(p.tick(&freed, now + Duration::from_secs(20)), Some(Action::Load { id: "heavy".into(), unload: vec!["medium".into()] }));
+    assert_eq!(p.standing_in(), None);
+    // A busy stand-in never leaves mid-answer.
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    let _ = p.tick(&first_start(true, true, 44.7), now);
+    let mut busy = freed.clone();
+    busy.models[2].busy = true;
+    assert_eq!(p.tick(&busy, now), None);
+}
+
+#[test]
+fn with_one_model_a_stand_in_the_person_chose_stays() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    let _ = p.tick(&first_start(true, true, 44.7), now);
+    let mut v = first_start(true, true, 20.0);
+    v.models[2].loaded = true;
+    // The person's own chat on Medium: Medium is their level now, not a stand-in.
+    assert!(matches!(p.admit_level(&v, "medium", true, true, false, now), Decision::Use { ref id, .. } if id == "medium"));
+    assert_eq!(p.standing_in(), None);
+    assert_eq!(p.tick(&v, now + Duration::from_secs(60)), None, "Heavy does not replace the level the person chose");
+}
+
+#[test]
+fn with_one_model_a_level_loaded_for_the_classifier_while_heavy_is_missing_stands_in() {
+    // The first start: Heavy still downloading (not in the view), the classifier's call loads Light.
+    // Once Heavy is on disk the engine loads it in Light's place, without a request naming it.
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    let missing = View { models: vec![model("light", Role::Light, 6.5, false, false)], ..first_start(true, false, 44.7) };
+    assert!(matches!(p.admit(&missing, "light", false, false, now), Decision::Use { ref id, .. } if id == "light"));
+    assert_eq!(p.standing_in(), Some("light"));
+    let mut v = first_start(true, false, 46.0);
+    v.models[1].loaded = true;
+    assert_eq!(p.tick(&v, now), Some(Action::Load { id: "heavy".into(), unload: vec!["light".into()] }));
+}
+
+/// The level that works is the largest that fits the budget with its 1.5 GB margin, from the engine's
+/// own numbers: Heavy (42.11 + 1.5 in 45.0) on 64 GB; on 48 GB (33.8) neither Heavy nor Medium (32.67
+/// + 1.5 = 34.17), so Light, as on 32 and 16 GB. Before, «one» planned only Heavy: on 48 GB and less
+/// nothing was planned, and the background downloaded Heavy (40 GB) first on Macs where it can never
+/// load. Medium still downloads on 48 GB: it fits the budget alone, for the person who chooses it.
+#[test]
+fn with_one_model_the_planned_level_is_the_largest_that_fits_the_budget() {
+    let c = Catalog::pinned();
+    for (ram, level) in [(64, Some(Role::Heavy)), (48, Some(Role::Light)), (32, Some(Role::Light)), (16, Some(Role::Light))] {
+        let b = budget_gb(gib(ram), None);
+        let one = MemoryMode::Auto.one_model(b, &c.entries);
+        let plan = Plan::with_mode(b, &c.entries, one);
+        let chat: Vec<Role> = plan.resident.iter().map(|r| r.role).filter(|r| r.chat()).collect();
+        assert_eq!(chat.first().copied(), level, "{ram} GB (budget {b:.1}): {chat:?}");
+        assert!(chat.len() <= 1 || !one, "{ram} GB: one level in «one»");
+        let order = earendel_engine::plan::download_order(b, &c.entries, one);
+        let roles: Vec<Role> = order.iter().filter_map(|n| c.entries.iter().find(|e| &e.name == n)).map(|e| e.role).collect();
+        assert_eq!(roles.first(), Some(&Role::Light), "{ram} GB: Light first, the chat starts on it");
+        if let Some(l) = level.filter(|l| *l != Role::Light) {
+            assert_eq!(roles.get(1), Some(&l), "{ram} GB: the planned level second: {roles:?}");
+        }
+        for r in &roles {
+            assert!(crate_fits(&c, *r, b), "{ram} GB: {r:?} downloaded though it can never load: {roles:?}");
+        }
+        assert_eq!(roles.contains(&Role::Heavy), ram >= 64, "{ram} GB: Heavy (42.1 GB) only where it fits: {roles:?}");
+        assert_eq!(roles.contains(&Role::Medium), ram >= 48, "{ram} GB: Medium (32.7 GB) only where it fits: {roles:?}");
+    }
+}
+
+fn crate_fits(c: &Catalog, r: Role, budget: f64) -> bool {
+    c.entries.iter().find(|e| e.role == r).is_some_and(|e| earendel_engine::catalog::entry_memory_gb(e, 1) <= budget + 1e-9)
+}

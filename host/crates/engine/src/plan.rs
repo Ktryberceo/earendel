@@ -98,6 +98,26 @@ impl MemoryMode {
     }
 }
 
+/// The order the engine downloads the models in the background (names): Light first (the chat
+/// starts on it), then the level the plan keeps for work, then the documents and images models and
+/// the other levels. A model larger than the budget alone is never downloaded by itself: it could
+/// never load on this Mac (2026-11-26: a 32 GB Mac downloaded Heavy's 40 GB first).
+pub fn download_order(budget_gb: f64, entries: &[Entry], one_model: bool) -> Vec<String> {
+    let working = Plan::with_mode(budget_gb, entries, one_model).working_level();
+    let mut roles = vec![Role::Light];
+    roles.extend(working.filter(|r| *r != Role::Light));
+    roles.extend([Role::Embedding, Role::Vision, Role::Heavy, Role::Medium]);
+    let mut out: Vec<String> = Vec::new();
+    for r in roles {
+        if let Some(e) = entries.iter().find(|e| e.role == r && entry_memory_gb(e, 1) <= budget_gb + 1e-9) {
+            if !out.contains(&e.name) {
+                out.push(e.name.clone());
+            }
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     pub budget_gb: f64,
@@ -116,7 +136,13 @@ impl Plan {
     /// together, 2026-11-25).
     pub fn with_mode(budget_gb: f64, entries: &[Entry], one_model: bool) -> Plan {
         let mut plan = Plan { budget_gb, resident: Vec::new() };
-        let roles: &[Role] = if one_model { &[Role::Heavy, Role::Embedding] } else { &[Role::Light, Role::Heavy, Role::Embedding, Role::Medium] };
+        // One model: the level that works is the largest that fits the budget alone (2026-11-26: on
+        // 32 or 48 GB Heavy never fits and nothing was planned), Light when no other does.
+        // Each with [`NEED_MARGIN_GB`], as [`MemoryMode::one_model`] measures them.
+        let level = |r: Role| entries.iter().find(|e| e.role == r && !e.embedding).is_some_and(|e| entry_memory_gb(e, 1) + NEED_MARGIN_GB <= budget_gb + 1e-9);
+        let working = [Role::Heavy, Role::Medium, Role::Light].into_iter().find(|r| level(*r)).unwrap_or(Role::Heavy);
+        let one = [working, Role::Embedding];
+        let roles: &[Role] = if one_model { &one } else { &[Role::Light, Role::Heavy, Role::Embedding, Role::Medium] };
         for &role in roles {
             let Some(e) = entries.iter().find(|e| e.role == role) else { continue };
             let room = budget_gb - plan.resident_gb();
@@ -129,6 +155,11 @@ impl Plan {
             }
         }
         plan
+    }
+
+    /// The chat level the plan keeps for work: Heavy when it fits, else the largest that does.
+    pub fn working_level(&self) -> Option<Role> {
+        [Role::Heavy, Role::Medium, Role::Light].into_iter().find(|r| self.resident.iter().any(|m| m.role == *r))
     }
 
     pub fn resident_gb(&self) -> f64 {
