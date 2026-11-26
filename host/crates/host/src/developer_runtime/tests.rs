@@ -3,8 +3,6 @@
 //! code through tests/rust_port/runtime/run_tests.py.)
 
 use super::*;
-use std::io::{Read, Write as _};
-use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 
 const PROMPT: &str = "costruiscimi un gioco giocabile di snake in rust e mettimi l eseguibile sul desktop";
@@ -430,80 +428,6 @@ fn a_parent_cycle_or_missing_parent_is_unavailable() {
     assert!(ancestor(&dir, &messages, json!({"parentId": "a"})).is_err_and(|e| e.is("KeyError")));
     std::fs::remove_dir_all(&dir).ok();
 }
-
-// ---------------------------------------------------------------------------------------------
-// Open WebUI client
-
-#[test]
-fn requests_are_encoded_as_the_task_loop_encodes_them() {
-    let mut headers = Map::new();
-    headers.insert("authorization".into(), json!("Bearer x"));
-    headers.insert("connection".into(), json!("keep-alive"));
-    headers.insert("content-type".into(), json!("application/json"));
-    headers.insert("content-length".into(), json!("999"));
-    let raw = webui::encode_request("POST", "/api/v1/chats/c%2F1", &headers, Some(b"{}"), "127.0.0.1:47322").unwrap();
-    assert_eq!(
-        raw,
-        b"POST /api/v1/chats/c%2F1 HTTP/1.1\r\nauthorization: Bearer x\r\ncontent-type: application/json\r\nHost: 127.0.0.1:47322\r\nConnection: close\r\nContent-Length: 2\r\n\r\n{}"
-    );
-    let raw = webui::encode_request("GET", "/api/tasks", &Map::new(), None, "h").unwrap();
-    assert_eq!(raw, b"GET /api/tasks HTTP/1.1\r\nHost: h\r\nConnection: close\r\n\r\n");
-    assert_eq!(webui::header_map("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nX-A:  b \r\nbad line"), vec![("content-length".into(), "2".into()), ("x-a".into(), "b".into())]);
-    assert!(webui::OpenWebUi::from_url("http://example.com:47322").is_err());
-    assert_eq!(webui::OpenWebUi::from_url("http://localhost").unwrap(), webui::OpenWebUi { host: "localhost".into(), port: 47322 });
-}
-
-fn serve(reply: &'static [u8]) -> (u16, std::thread::JoinHandle<Vec<u8>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let handle = std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut data = Vec::new();
-        let mut chunk = [0u8; 4096];
-        while !data.windows(4).any(|w| w == b"\r\n\r\n") {
-            let n = stream.read(&mut chunk).unwrap();
-            if n == 0 {
-                break;
-            }
-            data.extend_from_slice(&chunk[..n]);
-        }
-        stream.write_all(reply).unwrap();
-        data
-    });
-    (port, handle)
-}
-
-#[test]
-fn replies_are_read_sized_chunked_or_until_close() {
-    let cases: [(&'static [u8], &[u8]); 3] = [
-        (b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ntrueEXTRA", b"true"),
-        (b"HTTP/1.1 201 Created\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x=1\r\nde\r\n0\r\n\r\n", b"abcde"),
-        (b"HTTP/1.1 404 Not Found\r\n\r\nuntil close", b"until close"),
-    ];
-    for (reply, body) in cases {
-        let (port, server) = serve(reply);
-        let client = webui::OpenWebUi { host: "127.0.0.1".into(), port };
-        let got = client.exchange("GET", "/api/tasks", &Map::new(), None, 5.0).unwrap();
-        assert_eq!(got.body, body);
-        assert!(server.join().unwrap().starts_with(b"GET /api/tasks HTTP/1.1\r\nHost: 127.0.0.1:"));
-    }
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    let client = webui::OpenWebUi { host: "127.0.0.1".into(), port };
-    assert_eq!(client.exchange("GET", "/", &Map::new(), None, 1.0).unwrap().status, 504, "refused connect");
-    let (port, server) = serve(b"");
-    let client = webui::OpenWebUi { host: "127.0.0.1".into(), port };
-    assert_eq!(client.exchange("GET", "/", &Map::new(), None, 1.0).unwrap().status, 502, "closed before a head");
-    server.join().unwrap();
-    let (port, server) = serve(b"HTTP/1.1 abc\r\n\r\n");
-    let client = webui::OpenWebUi { host: "127.0.0.1".into(), port };
-    assert!(client.exchange("GET", "/", &Map::new(), None, 1.0).is_err_and(|e| e.is("ValueError")), "int(status) raises");
-    server.join().unwrap();
-}
-
-// ---------------------------------------------------------------------------------------------
-// Engine choice and live view
 
 #[test]
 fn the_engine_choice_builds_the_classes_python_builds() {

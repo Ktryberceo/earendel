@@ -33,7 +33,6 @@ pub mod queue;
 /// At most this long, at a Stop, for the host's checks on the files written so far (final2,
 /// 2026-11-25: a stopped job was neither built nor checked).
 pub const STOP_FACTS_S: f64 = 30.0;
-pub mod webui;
 #[cfg(test)]
 mod tests;
 
