@@ -392,11 +392,23 @@ pub struct RustWs {
     migrate: Option<PathBuf>,
     /// The job's cancellation event, as every workspace call receives it.
     cancel: Event,
+    /// "strict", "protected", "ask" or "open" ([`RustWs::set_terminal`]).
+    terminal: String,
 }
 
 impl RustWs {
     pub fn open(root: &Path, config: &HostConfig, migrate: Option<&Path>, cancel: Event) -> JR<RustWs> {
-        let mut ws = earendel_sandbox::Workspace::new(root, config).map_err(ws_error)?;
+        RustWs::open_at(root, config, migrate, cancel, "strict")
+    }
+
+    /// [`RustWs::open`] with the terminal at `level` from the start ([`RustWs::set_terminal`]'s words).
+    pub fn open_at(root: &Path, config: &HostConfig, migrate: Option<&Path>, cancel: Event, level: &str) -> JR<RustWs> {
+        use earendel_sandbox::terminal::Terminal;
+        let (name, terminal) = match level {
+            "protected" | "ask" | "open" => (level, Terminal::of_setting(level)),
+            _ => ("strict", Terminal::Strict),
+        };
+        let mut ws = earendel_sandbox::Workspace::new_at(root, config, terminal).map_err(ws_error)?;
         let runner = match migrate {
             Some(path) => Some(path.to_path_buf()),
             None => earendel_data::workspace_store::default_runner().ok(),
@@ -405,13 +417,26 @@ impl RustWs {
             ws.set_data_store_factory(earendel_data::workspace_store::WorkspaceStore::factory(runner.clone()));
         }
         let root = ws.root().to_string_lossy().into_owned();
-        Ok(RustWs { ws: Arc::new(Mutex::new(ws)), root, config: config.clone(), migrate: runner, cancel })
+        Ok(RustWs { ws: Arc::new(Mutex::new(ws)), root, config: config.clone(), migrate: runner, cancel, terminal: name.to_string() })
+    }
+
+    /// How open the job's terminal is, from the person's choice in Settings › Security:
+    /// "protected" (the default of a job), "ask" (protected, and what goes outside is asked) or
+    /// "open". Any other word leaves the workspace strict, as tests and fakes expect it.
+    pub fn set_terminal(&mut self, level: &str) {
+        use earendel_sandbox::terminal::Terminal;
+        let (name, terminal) = match level {
+            "protected" | "ask" | "open" => (level, Terminal::of_setting(level)),
+            _ => ("strict", Terminal::Strict),
+        };
+        self.terminal = name.to_string();
+        self.ws.lock().unwrap_or_else(|e| e.into_inner()).set_terminal(terminal);
     }
 
     /// The same workspace, watching `cancel` instead of the job's own event (the checks run at a Stop,
     /// when the job's event is already set).
     pub fn with_cancel(&self, cancel: Event) -> RustWs {
-        RustWs { ws: self.ws.clone(), root: self.root.clone(), config: self.config.clone(), migrate: self.migrate.clone(), cancel }
+        RustWs { ws: self.ws.clone(), root: self.root.clone(), config: self.config.clone(), migrate: self.migrate.clone(), cancel, terminal: self.terminal.clone() }
     }
 
     fn with<T>(&self, f: impl FnOnce(&mut earendel_sandbox::Workspace) -> Result<T, WsError>) -> JR<T> {
@@ -596,6 +621,19 @@ impl Workspace for RustWs {
         let input = input_arg(&stdin);
         self.blocking(move |ws| ws.run_shell(script.as_deref(), event.as_ref(), timeout, &input).map(|r| r.to_json()))
     }
+    fn terminal(&self) -> String {
+        self.terminal.clone()
+    }
+    fn run_shell_open<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>> {
+        let event = self.event(&cancel);
+        let script = line.as_str().map(str::to_string);
+        let timeout = number(&timeout);
+        let input = input_arg(&stdin);
+        self.blocking(move |ws| ws.run_shell_open(script.as_deref(), event.as_ref(), timeout, &input).map(|r| r.to_json()))
+    }
+    fn list_other_files(&self) -> JR<Value> {
+        self.with(|ws| ws.other_files()).map(|rows| Value::Array(rows.iter().map(|r| r.to_json()).collect()))
+    }
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>> {
         let event = self.event(&cancel);
         let seconds = match &seconds {
@@ -664,7 +702,7 @@ impl Workspace for RustWs {
     }
     fn open_fresh<'a>(&'a self, root: &'a Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> {
         Box::pin(async move {
-            let fresh = RustWs::open(root, &self.config, self.migrate.as_deref(), self.cancel.clone())?;
+            let fresh = RustWs::open_at(root, &self.config, self.migrate.as_deref(), self.cancel.clone(), &self.terminal)?;
             Ok(Box::new(fresh) as Box<dyn Workspace + 'a>)
         })
     }
@@ -787,6 +825,19 @@ impl Workspace for Traced<'_> {
             let outcome = self.inner.run_shell(line, cancel, timeout, stdin).await;
             self.rec("run_shell", key, outcome)
         })
+    }
+    fn terminal(&self) -> String {
+        self.inner.terminal()
+    }
+    fn run_shell_open<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            let key = line.clone();
+            let outcome = self.inner.run_shell_open(line, cancel, timeout, stdin).await;
+            self.rec("run_shell_open", key, outcome)
+        })
+    }
+    fn list_other_files(&self) -> JR<Value> {
+        self.inner.list_other_files()
     }
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
@@ -1208,7 +1259,9 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         },
         None => None,
     };
-    let opened = RustWs::open(&spec.project, &config, spec.migrate.as_deref(), cancel_event.clone());
+    // The level a job has in the app unless the person chose another (EARENDEL_TERMINAL names it here).
+    let level = std::env::var("EARENDEL_TERMINAL").unwrap_or_else(|_| "protected".to_string());
+    let opened = RustWs::open_at(&spec.project, &config, spec.migrate.as_deref(), cancel_event.clone(), &level);
     if let Some(log) = &trace {
         Traced::note(log, "__init__", s(&spec.project.to_string_lossy()), &opened.as_ref().map(|_| Value::Null).map_err(Clone::clone));
     }

@@ -435,7 +435,24 @@ enum SettingsCheck {
         expect(arc.approvalMode.titleOfSelectedItem == "Mai" && arc.approvalMode.itemTitles.contains("Solo rischiosi (consigliato)"), "today's default, the advised one named")
         arc.approvalMode.selectItem(at: 1)
         arc.hostChanged(arc.approvalMode)
+        // Terminale di Arc: protected from the start; «Aperto» only after the one warning.
+        expect(arc.terminalLevel.titleOfSelectedItem == "Protetto (consigliato)" && arc.terminalLevel.itemTitles == ["Protetto (consigliato)", "Chiedi", "Aperto"], "three levels, the first is the default")
+        var asked: [String] = []
+        SettingsConfirm.answer = { title in asked.append(title); return false }
+        arc.terminalLevel.selectItem(at: 2)
+        arc.terminalLevelChanged(arc.terminalLevel)
+        expect(asked == ["Aprire il terminale di Arc?"] && SettingsConfirm.lastText.contains("tutto quello che può il tuo account") && SettingsConfirm.lastText.contains("«Rivedi o annulla» copre solo la cartella del progetto"), "the warning says what opens and what the undo covers: \(SettingsConfirm.lastText)")
+        expect(arc.terminalLevel.indexOfSelectedItem == 0 && ArcHostSettings(url: host).terminalLevel == "protected", "Annulla leaves it protected")
+        SettingsConfirm.answer = { title in asked.append(title); return true }
+        arc.terminalLevel.selectItem(at: 2)
+        arc.terminalLevelChanged(arc.terminalLevel)
+        expect(asked.count == 2 && arc.terminalLevel.indexOfSelectedItem == 2 && ArcHostSettings(url: host).terminalLevel == "open", "confirmed: open, saved")
+        arc.terminalLevel.selectItem(at: 1)
+        arc.terminalLevelChanged(arc.terminalLevel)
+        expect(asked.count == 2 && ArcHostSettings(url: host).terminalLevel == "ask", "the other levels are saved without a question")
+        SettingsConfirm.answer = nil
         var file = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
+        expect(file["terminal_level"] as? String == "ask", "the level is in the host's file: \(file)")
         expect(file["personality"] as? String == "concisa" && file["time_zone"] as? String == "Asia/Tokyo" && file["max_turns"] as? Int == 120
                && file["redact_secrets"] as? Bool == false && file["approval_minutes"] as? Int == 5 && file["max_helpers"] == nil
                && file["approval_mode"] as? String == "risky", "host file: \(file)")

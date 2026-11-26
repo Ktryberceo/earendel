@@ -49,6 +49,9 @@ struct MemWs {
     shell: Mutex<Option<Value>>,
     shells: Mutex<Vec<String>>,
     started: Mutex<Vec<String>>,
+    /// The terminal level (empty: strict, as every fake before the levels), and the lines run open.
+    level: Mutex<String>,
+    opened: Mutex<Vec<String>>,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
@@ -189,6 +192,16 @@ impl Workspace for MemWs {
             let Some(result) = self.shell.lock().unwrap().clone() else { return not_here("run_shell") };
             self.shells.lock().unwrap().push(py::str_of(&l));
             Ok(result)
+        })
+    }
+    fn terminal(&self) -> String {
+        let level = self.level.lock().unwrap().clone();
+        if level.is_empty() { "strict".to_string() } else { level }
+    }
+    fn run_shell_open<'a>(&'a self, l: Value, _c: Value, _t: Value, _s: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            self.opened.lock().unwrap().push(py::str_of(&l));
+            Ok(json!({"ok": true, "exit_code": 0, "stdout": "done open\n", "stderr": "", "backend": "open"}))
         })
     }
     fn observe_app<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
@@ -4147,5 +4160,159 @@ impl Callable for RaiseTimeout {
     }
     fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
         Err(JobError::timeout("developer_deadline"))
+    }
+}
+
+
+// -- The terminal levels (founder decision 2026-11-26) ---------------------------------------
+
+fn level_job(ws: &MemWs, level: &str, language: &str) -> Job {
+    *ws.level.lock().unwrap() = level.to_string();
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": "", "backend": if level == "open" { "open" } else { "protected" }}));
+    tool_job(contract(language))
+}
+
+/// 32 of 103 failed commands on 2026-11-26 were «command not found» (cargo, pip, pytest): in a
+/// normal terminal the command runs as typed, with no detour through a check and no refusal.
+#[test]
+fn in_a_normal_terminal_cargo_and_pip_run_as_typed() {
+    let ws = MemWs::with(&[("Cargo.toml", "[package]\nname = \"x\"\n"), ("src/main.rs", "fn main() {}\n")]);
+    let cancel = Flag::default();
+    let job = level_job(&ws, "protected", "rust");
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    for (turn, command) in ["cargo build --release 2>&1", "cargo init --name x", "pip install pandas", "python3 -m pip install -r requirements.txt", "pytest -q"].iter().enumerate() {
+        let out = block(job.run_command(&h, command, turn as i64 + 1, &Value::Null)).unwrap();
+        assert_eq!(out["ok"], json!(true), "{command}: {out}");
+        assert!(out.get("profile").is_none() && out.get("host_note").is_none(), "{command} ran as typed: {out}");
+    }
+    assert_eq!(ws.shells.lock().unwrap().len(), 5, "{:?}", ws.shells.lock().unwrap());
+    assert!(!job.history().iter().any(|r| r["phase"] == "check"), "no check stood in for cargo");
+    // Only an install that would miss the project's Python is sent back.
+    let elsewhere = block(job.run_command(&h, "pip install --target libs pandas", 9, &Value::Null)).unwrap();
+    assert_eq!(elsewhere["reason"], json!("pip_install_elsewhere"), "{elsewhere}");
+    assert!(py::str_or_empty(&elsewhere["detail"]).contains("build/venv"), "{elsewhere}");
+    assert_eq!(ws.shells.lock().unwrap().len(), 5, "that one did not run");
+}
+
+/// The model must be able to tell the wall from a fault of its code: a refused path and a refused
+/// download each say what the terminal is closed to and what works instead.
+#[test]
+fn the_protected_terminal_names_its_wall_when_a_command_hits_it() {
+    use crate::tool_loop::{goes_outside, pip_elsewhere, wall_sign};
+    assert_eq!(wall_sign("touch: /tmp/x: Operation not permitted"), Some("folder"));
+    assert_eq!(wall_sign("curl: (6) Could not resolve host: example.com"), Some("network"));
+    assert_eq!(wall_sign("getaddrinfo ENOTFOUND registry.npmjs.org"), Some("network"));
+    assert_eq!(wall_sign("ERROR: No matching distribution found for torch"), Some("install"));
+    assert_eq!(wall_sign("npm error code ENOTCACHED"), Some("install"));
+    assert_eq!(wall_sign("AssertionError: 3 != 4"), None);
+    assert_eq!(wall_sign("FileNotFoundError: data.csv"), None);
+    assert!(pip_elsewhere("pip install -t build/x pandas") && pip_elsewhere("pip install --user x") && !pip_elsewhere("pip install pandas --quiet"));
+    let root = "/owned-fixture/project/";
+    for (command, kind) in [("curl -s https://example.com", "network"), ("git clone https://github.com/a/b", "network"), ("cd x && brew install jq", "network"),
+                            ("cp out.csv ~/Desktop/", "folder"), ("ls /Users/someone/Documents", "folder"), ("echo x > /tmp/x.txt", "folder"), ("cat $HOME/.zshrc", "folder")] {
+        assert_eq!(goes_outside(command, root), Some(kind), "{command}");
+    }
+    for command in ["python3 main.py data.csv", "git status", "git init", "curl.py --help", "cat /owned-fixture/project/main.py", "curl -s http://127.0.0.1:51107/items", "ls /usr/bin", "pip install pandas"] {
+        assert_eq!(goes_outside(command, root), None, "{command}");
+    }
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let job = level_job(&ws, "protected", "python");
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "zsh:1: operation not permitted: /tmp/out.txt", "backend": "protected"}));
+    let out = block(job.run_command(&h, "python3 main.py > /tmp/out.txt", 1, &Value::Null)).unwrap();
+    let note = py::str_or_empty(&out["host_note"]);
+    assert!(note.contains("outside the project folder") && note.contains("$TMPDIR") && !note.contains("only in build/"), "{out}");
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 6, "stdout": "", "stderr": "curl: (6) Could not resolve host: example.com", "backend": "protected"}));
+    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null)).unwrap();
+    assert!(py::str_or_empty(&out["host_note"]).contains("no network"), "{out}");
+    assert!(ws.opened.lock().unwrap().is_empty() && job.st().tl.delivery_notes.is_empty(), "protected never runs open");
+}
+
+/// A gate that answers every outside question the same way, and keeps what it was asked.
+struct OutsideGate {
+    yes: bool,
+    asked: Mutex<Vec<(String, String)>>,
+}
+
+impl crate::command_approval::CommandApprovals for OutsideGate {
+    fn ask(&self, _: &[String], _: &str, _: &str) -> crate::command_approval::Ask {
+        crate::command_approval::Ask::Run
+    }
+    fn ask_outside(&self, argv: &[String], why: &str, _: &str, _: &str) -> crate::command_approval::Ask {
+        self.asked.lock().unwrap().push((argv.last().cloned().unwrap_or_default(), why.to_string()));
+        crate::command_approval::Ask::Pending("o1".into())
+    }
+    fn answer(&self, _: &str) -> Option<bool> {
+        Some(self.yes)
+    }
+    fn withdraw(&self, _: &str) {}
+}
+
+/// «Chiedi»: inside the project nothing is asked; what goes outside is asked one command at a time,
+/// before it runs when the command names it, after it stopped at the wall otherwise. A yes runs that
+/// one command open and the delivery says so; a no runs nothing outside.
+#[test]
+fn ask_runs_a_command_open_only_after_the_persons_yes() {
+    let run = |yes: bool| {
+        let gate: &'static OutsideGate = Box::leak(Box::new(OutsideGate { yes, asked: Mutex::new(Vec::new()) }));
+        crate::command_approval::TEST_GATE.with(|g| g.set(Some(gate)));
+        let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+        let cancel = Flag::default();
+        let job = level_job(&ws, "ask", "python");
+        let h = host(&ws, &cancel, None, None, None);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(12);
+        let inside = block(job.run_command(&h, "python3 main.py", 1, &Value::Null)).unwrap();
+        assert_eq!(inside["ok"], json!(true));
+        assert!(gate.asked.lock().unwrap().is_empty(), "work inside the project is never asked");
+        let named = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null)).unwrap();
+        *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "ERROR: No matching distribution found for torch", "backend": "protected"}));
+        let hit = block(job.run_command(&h, "pip install torch", 3, &Value::Null)).unwrap();
+        crate::command_approval::TEST_GATE.with(|g| g.set(None));
+        let (asked, shells, opened) = (gate.asked.lock().unwrap().clone(), ws.shells.lock().unwrap().clone(), ws.opened.lock().unwrap().clone());
+        // Two statements: `job.st()` and `job.history()` lock the same mutex.
+        let notes = job.st().tl.delivery_notes.clone();
+        let history = job.history();
+        (named, hit, asked, shells, opened, notes, history)
+    };
+    let (named, hit, asked, protected, opened, notes, history) = run(true);
+    assert_eq!((named["ok"].clone(), hit["ok"].clone()), (json!(true), json!(true)), "{named} {hit}");
+    assert_eq!(asked.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(), ["curl -sO https://example.com/data.csv", "pip install torch"]);
+    assert!(asked[0].1.contains("rete") && asked[1].1.contains("riparte da capo"), "the card says why, and that it runs again: {asked:?}");
+    assert_eq!(protected.len(), 2, "the named one never ran protected: {protected:?}");
+    assert!(protected[0].contains("main.py") && protected[1] == "pip install torch", "{protected:?}");
+    assert_eq!(opened, ["curl -sO https://example.com/data.csv", "pip install torch"]);
+    assert_eq!(notes.len(), 1, "the delivery says some commands ran open, once: {notes:?}");
+    assert!(notes[0].contains("terminale aperto") && notes[0].contains("Rivedi o annulla"), "{notes:?}");
+    assert_eq!(history.iter().filter(|r| r["phase"] == "command_opened").count(), 2);
+    let (named, hit, asked, protected, opened, notes, _) = run(false);
+    assert_eq!(named["reason"], json!("command_denied"), "{named}");
+    assert_eq!(hit["ok"], json!(false), "the protected result stands: {hit}");
+    assert!(py::str_or_empty(&hit["host_note"]).contains("not in the offline mirror"), "{hit}");
+    assert_eq!((asked.len(), protected.len(), opened.len(), notes.len()), (2, 2, 0, 0), "a no runs nothing outside");
+}
+
+/// The open terminal asks nothing and the delivery says the job ran there.
+#[test]
+fn a_job_in_the_open_terminal_says_so_in_the_delivery() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let job = level_job(&ws, "open", "python");
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv && cp data.csv ~/Desktop/", 1, &Value::Null)).unwrap();
+    assert_eq!(out["ok"], json!(true), "{out}");
+    assert_eq!(ws.shells.lock().unwrap().len(), 1, "it ran through the workspace, whose level is open");
+    let notes = job.st().tl.delivery_notes.clone();
+    assert!(notes.len() == 1 && notes[0].contains("terminale aperto"), "{notes:?}");
+    let system = job.opening(&h).ok().and_then(|m| m[0]["content"].as_str().map(str::to_string));
+    if let Some(system) = system {
+        assert!(system.contains(crate::developer_tools::TERMINAL_OPEN) && !system.contains(crate::developer_tools::TERMINAL_WALL));
     }
 }

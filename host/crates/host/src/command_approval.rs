@@ -176,6 +176,23 @@ impl CommandApprovals for Approvals {
         Ask::Pending(id)
     }
 
+    /// «Chiedi» (Terminale di Arc): always a request, whatever `approval_mode` says, unless the
+    /// person allowed this very command for good.
+    fn ask_outside(&self, argv: &[String], why: &str, origin: &str, chat: &str) -> Ask {
+        let settings = self.settings();
+        let command = shown(argv);
+        if settings.allow_commands.iter().any(|a| *a == command) {
+            return Ask::Run;
+        }
+        let mut list = self.lock();
+        self.expire(&mut list);
+        list.retain(|p| p.answer.is_none() || p.at.elapsed() < Duration::from_secs(settings.approval_minutes * 60 + 60));
+        let id = format!("cmd-{}", &crate::resident_model::io::uuid4_hex()[..12]);
+        let full = list.iter().filter(|p| p.answer.is_none()).count() >= MAX_PENDING;
+        list.push(Pending { id: id.clone(), command, reason: why.to_string(), origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: full.then_some(false) });
+        Ask::Pending(id)
+    }
+
     fn answer(&self, id: &str) -> Option<bool> {
         let mut list = self.lock();
         self.expire(&mut list);
@@ -237,6 +254,25 @@ mod tests {
         let listing = always.listing();
         assert_eq!(listing["pending"][0]["command"], "ls -la");
         assert_eq!(listing["pending"][0]["reason"], "approvi ogni comando");
+    }
+
+    /// Terminale di Arc, «Chiedi»: a command that goes outside the project is a card even with
+    /// «Approvazione dei comandi: Mai», with the reason the job gave; «Consenti sempre» ends it.
+    #[test]
+    fn going_outside_is_asked_whatever_the_approval_mode() {
+        let shell = |s: &str| argv(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", s]);
+        let (gate, file) = store("{}");
+        assert_eq!(gate.ask(&shell("curl -O https://example.com/a.zip"), "lavoro", "c1"), Ask::Run, "the ordinary gate asks nothing by default");
+        let Ask::Pending(id) = gate.ask_outside(&shell("curl -O https://example.com/a.zip"), "usa la rete", "lavoro", "c1") else { panic!("asks") };
+        let listing = gate.listing();
+        assert_eq!((listing["pending"][0]["command"].as_str(), listing["pending"][0]["reason"].as_str(), listing["pending"][0]["chat"].as_str()),
+                   (Some("curl -O https://example.com/a.zip"), Some("usa la rete"), Some("c1")));
+        assert_eq!(CommandApprovals::answer(&gate, &id), None, "waiting for the person");
+        assert_eq!(gate.answer("POST", &format!("{ROUTE}/{id}"), br#"{"allow": true, "always": true}"#).0, 200);
+        assert_eq!(CommandApprovals::answer(&gate, &id), Some(true));
+        assert_eq!(gate.ask_outside(&shell("curl -O https://example.com/a.zip"), "usa la rete", "lavoro", "c1"), Ask::Run, "allowed for good");
+        assert!(matches!(gate.ask_outside(&shell("curl -O https://example.com/b.zip"), "usa la rete", "lavoro", "c1"), Ask::Pending(_)), "only that command");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
     #[test]

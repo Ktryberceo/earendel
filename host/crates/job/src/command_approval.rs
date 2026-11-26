@@ -17,6 +17,11 @@ pub enum Ask {
 pub trait CommandApprovals: Send + Sync {
     /// `origin` is "lavoro" or "chat"; `chat` the chat the command belongs to, when known.
     fn ask(&self, argv: &[String], origin: &str, chat: &str) -> Ask;
+    /// Impostazioni › Sicurezza › Terminale di Arc, «Chiedi»: this command goes outside the project
+    /// (the network, another folder, an install) and would run without the sandbox. Asked whatever
+    /// the approval mode says, unless the person allowed this very command for good; `why` is the
+    /// sentence the card shows.
+    fn ask_outside(&self, argv: &[String], why: &str, origin: &str, chat: &str) -> Ask;
     /// None while waiting; Some(true) allowed; Some(false) denied or expired.
     fn answer(&self, id: &str) -> Option<bool>;
     /// The asker stopped waiting (cancelled, deadline): the request leaves the list as a no.
@@ -31,7 +36,17 @@ pub fn install(gate: &'static dyn CommandApprovals) {
 }
 
 pub fn installed() -> Option<&'static dyn CommandApprovals> {
+    #[cfg(test)]
+    if let Some(gate) = TEST_GATE.with(|g| g.get()) {
+        return Some(gate);
+    }
     GATE.get().copied()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A gate for the test running on this thread only (the process-wide one stays unset).
+    pub static TEST_GATE: std::cell::Cell<Option<&'static dyn CommandApprovals>> = const { std::cell::Cell::new(None) };
 }
 
 /// What the model reads when the person said no (or did not answer in time).
@@ -41,7 +56,16 @@ pub const DENIED_DETAIL: &str = "La persona non ha approvato questo comando (o n
 /// Waits for `gate`'s answer about `argv`: true when it may run. `left` is the seconds the asker
 /// may wait; `cancelled` is checked every second.
 pub async fn approved_with(gate: &dyn CommandApprovals, argv: &[String], origin: &str, chat: &str, left: f64, cancelled: &dyn Fn() -> bool) -> bool {
-    let id = match gate.ask(argv, origin, chat) {
+    waited(gate, gate.ask(argv, origin, chat), left, cancelled).await
+}
+
+/// The same wait for a command that goes outside the project ([`CommandApprovals::ask_outside`]).
+pub async fn approved_outside(gate: &dyn CommandApprovals, argv: &[String], why: &str, origin: &str, chat: &str, left: f64, cancelled: &dyn Fn() -> bool) -> bool {
+    waited(gate, gate.ask_outside(argv, why, origin, chat), left, cancelled).await
+}
+
+async fn waited(gate: &dyn CommandApprovals, asked: Ask, left: f64, cancelled: &dyn Fn() -> bool) -> bool {
+    let id = match asked {
         Ask::Run => return true,
         Ask::Pending(id) => id,
     };
@@ -95,6 +119,9 @@ mod tests {
         fn ask(&self, argv: &[String], _: &str, _: &str) -> Ask {
             if argv[0] == "ls" { Ask::Run } else { Ask::Pending("p1".into()) }
         }
+        fn ask_outside(&self, _: &[String], _: &str, _: &str, _: &str) -> Ask {
+            Ask::Pending("out1".into())
+        }
         fn answer(&self, _: &str) -> Option<bool> {
             if self.looks.fetch_add(1, Ordering::SeqCst) + 1 >= self.after { self.answer } else { None }
         }
@@ -121,6 +148,19 @@ mod tests {
         let no = fake(1, Some(false));
         assert!(!runtime.block_on(approved_with(&no, &argv(&["rm", "x"]), "lavoro", "", 60.0, &|| false)), "Nega");
         assert!(runtime.block_on(approved_with(&no, &argv(&["ls"]), "lavoro", "", 60.0, &|| false)), "nothing to ask: it runs");
+    }
+
+    /// «Chiedi»: a command that goes outside is asked even when ordinary commands run unasked.
+    #[test]
+    fn going_outside_is_asked_whatever_the_command() {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let yes = fake(1, Some(true));
+        assert!(runtime.block_on(approved_outside(&yes, &argv(&["ls"]), "rete", "lavoro", "", 60.0, &|| false)), "yes: it may run open");
+        let no = fake(1, Some(false));
+        assert!(!runtime.block_on(approved_outside(&no, &argv(&["ls"]), "rete", "lavoro", "", 60.0, &|| false)));
+        let silent = fake(usize::MAX, None);
+        assert!(!runtime.block_on(approved_outside(&silent, &argv(&["ls"]), "rete", "lavoro", "", 1.2, &|| false)), "no answer is a no");
+        assert_eq!(*silent.withdrawn.lock().unwrap(), vec!["out1".to_string()]);
     }
 
     #[test]

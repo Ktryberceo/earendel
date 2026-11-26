@@ -252,6 +252,86 @@ pub fn pip_install(command: &str) -> bool {
     }) || words.windows(3).any(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3") && w[2] == "install")
 }
 
+/// A pip install that would put the library somewhere the project's Python does not look.
+pub fn pip_elsewhere(command: &str) -> bool {
+    command.split_whitespace().any(|w| matches!(w, "--target" | "-t" | "--user" | "--prefix" | "--root") || w.starts_with("--target=") || w.starts_with("--prefix=") || w.starts_with("--root="))
+}
+
+/// «Chiedi»: what a command line names that is outside the project, before it runs: "network" for
+/// a program that only talks to another machine, "folder" for a path in the home folder, on
+/// another volume or in the shared temporary folder. `root` is the project folder with its final /.
+pub fn goes_outside(command: &str, root: &str) -> Option<&'static str> {
+    let words: Vec<&str> = command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>' | '`' | '=' | '"' | '\''))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let base = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
+    // A client that talks to this Mac only (the job's own server on a leased port) stays inside.
+    let local = |w: &str| ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| w.contains(host));
+    let only_local = words.iter().any(|w| local(w)) && !words.iter().any(|w| w.contains("://") && !local(w));
+    for (i, word) in words.iter().enumerate() {
+        let program = base(word);
+        if matches!(program.as_str(), "ssh" | "scp" | "sftp" | "rsync" | "ftp" | "brew") && !word.contains('.') {
+            return Some("network");
+        }
+        if matches!(program.as_str(), "curl" | "wget" | "nc" | "ncat" | "telnet" | "ping") && !word.contains('.') && !only_local {
+            return Some("network");
+        }
+        if program == "git" && words.get(i + 1).is_some_and(|next| matches!(*next, "clone" | "fetch" | "pull" | "push" | "ls-remote")) {
+            return Some("network");
+        }
+        if word.contains("://") && !local(word) && !word.starts_with("file://") {
+            return Some("network");
+        }
+    }
+    let outside = |w: &str| {
+        let in_project = !root.is_empty() && root != "/" && (w.starts_with(root) || w == root.trim_end_matches('/'));
+        !in_project && (w.starts_with('~') || w.starts_with("$HOME") || w.starts_with("${HOME}") || ["/Users/", "/Volumes/", "/tmp", "/private/tmp", "/private/var/", "/var/"].iter().any(|p| w.starts_with(p)))
+    };
+    words.iter().any(|w| outside(w)).then_some("folder")
+}
+
+/// What a failed command's output shows of the protected terminal's wall: "folder" (a read or a
+/// write refused), "network" (no host reached) or "install" (a library that is not in the offline
+/// mirror). None when the failure is the program's own.
+pub fn wall_sign(output: &str) -> Option<&'static str> {
+    let lower = output.to_lowercase();
+    let any = |signs: &[&str]| signs.iter().any(|s| lower.contains(s));
+    if any(&["no matching distribution found", "could not find a version that satisfies", "enotcached", "no matching package named", "failed to select a version for the requirement"]) {
+        return Some("install");
+    }
+    // The resolver's codes as written (in lower case «FileNotFoundError» holds «enotfound»).
+    if any(&["could not resolve host", "couldn't resolve host", "name or service not known", "nodename nor servname provided", "temporary failure in name resolution",
+             "network is unreachable", "failed to connect to", "urlopen error"]) || output.contains("ENOTFOUND") || output.contains("EAI_AGAIN") {
+        return Some("network");
+    }
+    any(&["operation not permitted"]).then_some("folder")
+}
+
+/// What the model reads when a command stopped at the protected terminal's wall.
+fn wall_note(kind: &str) -> &'static str {
+    match kind {
+        "install" => "That library is not in the offline mirror and this terminal has no network, so it cannot be downloaded. Use what the mirror has (skill offline-packages lists it) or the standard library, and say so in the delivery. Do not retry the install.",
+        "network" => "This terminal has no network: only the loopback ports in $EARENDEL_TEST_PORTS answer (a server you start listens on 127.0.0.1 at one of them). Do not retry the download: use what is on this Mac and say so in the delivery.",
+        _ => "That is outside the project folder, and this terminal is closed there: nothing is read or written outside the project (not /tmp, not the home folder). Keep every file inside the project folder; temporary files go in $TMPDIR.",
+    }
+}
+
+/// The sentence the «Chiedi» card shows: why this command is asked. `again`: it already ran in the
+/// protected terminal and stopped at the wall, so a yes runs it from the start.
+fn outside_why(kind: &str, again: bool) -> String {
+    let what = match kind {
+        "network" => tr("usa la rete"),
+        "install" => tr("installa una libreria che non è tra quelle offline, quindi dalla rete"),
+        _ => tr("legge o scrive fuori dalla cartella del progetto"),
+    };
+    if again {
+        trf!("{}: nel terminale protetto si è fermato; con il tuo sì riparte da capo senza protezioni, solo questo comando", what)
+    } else {
+        trf!("{}: con il tuo sì gira senza protezioni, solo questo comando", what)
+    }
+}
+
 /// What a call showed, kept short, returned with a later `repeated_call` of the same call.
 fn earlier_of(result: &Value) -> Value {
     let mut earlier = Map::new();
@@ -1474,6 +1554,7 @@ impl Job {
             parts.push("Start now: inspect what you need, implement the request with tests, run the checks, and call finish when it is complete.".to_string());
         }
         let system = if self.a().shell { dt::TOOL_INSTRUCTION } else { dt::NO_SHELL_INSTRUCTION };
+        let system = dt::instruction_for(system, &h.workspace.terminal());
         Ok(json!([{"role": "system", "content": system}, {"role": "user", "content": parts.join("\n\n")}]))
     }
 
@@ -3157,7 +3238,9 @@ impl Job {
     pub async fn run_command(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value) -> JR<Value> {
         // `cargo build|test|run` is not a program the sandbox starts by name (build 22, m3: exit 127):
         // it runs as the cargo checks, offline on the mirror, and `cargo run` then runs build/app.
-        if let Some((verb, rest)) = cargo_verb(command) {
+        // Where the terminal is a normal one (protected, ask, open) cargo is cargo: no detour.
+        let strict = h.workspace.terminal() == "strict";
+        if let Some((verb, rest)) = cargo_verb(command).filter(|_| strict) {
             let profile = if verb == "test" { "cargo_test" } else { "cargo_build" };
             let check = dict(vec![("profile", s(profile)), ("path", s(""))]);
             self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
@@ -3220,6 +3303,10 @@ impl Job {
         let Some(handle) = h.workspace.start_shell(command, limit, stdin_bytes)? else {
             return Ok(refuse("background_unavailable", "This workspace cannot run commands in the background: run the command without background."));
         };
+        // A background command runs at the workspace's level («Chiedi» keeps it protected: it is not asked).
+        if h.workspace.terminal() == "open" {
+            self.delivery_note(tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+        }
         let ports = handle.ports();
         let id = self.tl(|t| {
             t.background_ids += 1;
@@ -3300,6 +3387,35 @@ impl Job {
         Ok(Some(dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(crate::command_approval::DENIED_DETAIL))])))
     }
 
+    /// «Chiedi» (Impostazioni › Sicurezza › Terminale di Arc): the person's yes for one command that
+    /// goes outside the project. No gate (bench, tests) is a no: nobody can be asked.
+    async fn approve_outside(&self, h: &Host<'_>, argv: &[Value], command: &str, turn: i64, why: &str) -> JR<bool> {
+        let words: Vec<String> = argv.iter().map(py::str_of).collect();
+        let left = (self.remaining(h)? - 30.0).max(0.0);
+        let cancel = h.cancel;
+        let chat = self.st().tl.chat_id.clone();
+        let yes = match crate::command_approval::installed() {
+            Some(gate) => crate::command_approval::approved_outside(gate, &words, why, "lavoro", &chat, left, &|| cancel.is_set()).await,
+            None => false,
+        };
+        let phase = if yes { "command_opened" } else { "command_denied" };
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s(phase)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        if !yes && h.cancel.is_set() {
+            return Err(JobError::cancelled());
+        }
+        Ok(yes)
+    }
+
+    /// One command in the open terminal (the open level, or a yes in «Chiedi»).
+    async fn run_argv_open(&self, h: &Host<'_>, argv: &[Value], timeout: Value, stdin: Value) -> JR<Value> {
+        let line = if argv.len() == 3 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]) {
+            py::str_of(&argv[2])
+        } else {
+            argv.iter().map(|a| earendel_sandbox::terminal::shell_quote(&py::str_of(a))).collect::<Vec<_>>().join(" ")
+        };
+        h.workspace.run_shell_open(s(&line), h.cancel.as_value(), timeout, stdin).await
+    }
+
     /// `run_command(command, turn, stdin, rebuild)`.
     pub async fn run_command_with(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, rebuild: bool) -> JR<Value> {
         let argv = match self.command_argv(command) {
@@ -3313,7 +3429,19 @@ impl Job {
         // A library is installed with install_package: it prepares build/venv with its own Python,
         // the one the delivery tells the person to use. `pip install --target` (i2) left the person's
         // python3 without the library.
-        if pip_install(command) {
+        let level = h.workspace.terminal();
+        // In a normal terminal there is one Python (build/venv, first on the PATH): a plain
+        // `pip install x` installs there, as the model expects. Only an install somewhere else
+        // (--target, --user) would leave python3 and the person without the library.
+        if level != "strict" && pip_install(command) && pip_elsewhere(command) {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("pip_install_elsewhere")), ("command", s(text::head(command, 200)))]));
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("pip_install_elsewhere")),
+                ("detail", s("Install with a plain `pip install NAME` (no --target, --user or --prefix): it goes into the project's own Python, build/venv, which is the python3 of this terminal and the one the person is told to use.")),
+            ]));
+        }
+        if level == "strict" && pip_install(command) {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("use_install_package")), ("command", s(text::head(command, 200)))]));
             return Ok(dict(vec![
                 ("ok", json!(false)),
@@ -3336,7 +3464,41 @@ impl Job {
         }
         let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(stdin)?) };
         let timeout = py_min(json!(120), py::float(self.remaining(h)?));
-        let result = self.run_argv(h, &argv, timeout, stdin_bytes).await?;
+        // «Chiedi»: a command that names the network or a folder outside the project is asked
+        // before it runs; one that stops at the wall is asked afterwards. A yes runs that one
+        // command in the open terminal; a no leaves it where the protected terminal left it.
+        let mut opened = level == "open";
+        let denied = |why: &str| dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(&format!("The person did not allow this command outside the project ({why}). Do the work inside the project folder, without the network, or explain in your answer why it is needed.")))]);
+        let result = if level == "ask" {
+            let root = self.root_prefix(h)?;
+            match goes_outside(command, &root) {
+                Some(kind) => {
+                    if !self.approve_outside(h, &argv, command, turn, &outside_why(kind, false)).await? {
+                        return Ok(denied(kind));
+                    }
+                    opened = true;
+                    self.run_argv_open(h, &argv, timeout, stdin_bytes).await?
+                }
+                None => {
+                    let first = self.run_argv(h, &argv, timeout.clone(), stdin_bytes.clone()).await?;
+                    let output = format!("{}\n{}", py::str_or_empty(get(&first, "stdout")), py::str_or_empty(get(&first, "stderr")));
+                    let sign = if py::truthy(get(&first, "ok")) || py::truthy(get(&first, "cancelled")) || h.cancel.is_set() { None } else { wall_sign(&output) };
+                    match sign {
+                        Some(kind) if self.approve_outside(h, &argv, command, turn, &outside_why(kind, true)).await? => {
+                            opened = true;
+                            let left = py_min(json!(120), py::float(self.remaining(h)?));
+                            self.run_argv_open(h, &argv, left, stdin_bytes).await?
+                        }
+                        _ => first,
+                    }
+                }
+            }
+        } else {
+            self.run_argv(h, &argv, timeout, stdin_bytes).await?
+        };
+        if opened && get(&result, "backend").as_str() == Some("open") {
+            self.delivery_note(tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+        }
         let is_shell = argv.len() >= 2 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]);
         let program = if is_shell { s("sh") } else { argv.first().cloned().unwrap_or(s("")) };
         let root = self.root_prefix(h)?;
@@ -3377,9 +3539,17 @@ impl Job {
         if let Some(rebuilt) = &rebuilt {
             py::set(&mut feedback, "rebuilt_first", s(rebuilt));
         }
+        let wall = if level == "strict" || opened || py::truthy(get(&result, "ok")) {
+            None
+        } else {
+            wall_sign(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr"))))
+        };
         if let Some(note) = self.stray_note(h)? {
             py::set(&mut feedback, "host_note", s(&note));
-        } else if get(&result, "reason").as_str() != Some("command_not_allowed")
+        } else if let Some(kind) = wall {
+            py::set(&mut feedback, "host_note", s(wall_note(kind)));
+        } else if level == "strict"
+            && get(&result, "reason").as_str() != Some("command_not_allowed")
             && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
         {
             // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary

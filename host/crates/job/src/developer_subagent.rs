@@ -41,7 +41,7 @@ pub const ARGUMENTS: (&[&str], &[&str]) = (&["task"], &["kind", "files", "check"
 
 pub const RULES: [(&str, &str); 4] = [
     ("explore", "You only read: you cannot change files or run programs."),
-    ("diagnose", "You can read, run checks and run commands; commands write only in build/. You cannot change source files."),
+    ("diagnose", "You can read, run checks and run commands. Do not change source files: no command that writes or deletes them."),
     ("experiment", "You can write and edit files and run them to test an idea. Every file you change is restored when you report: report what you learned, not the code."),
     ("build", "You build one part of the project in your own copy of it: write the code of your part, only in the files listed in <part>, run its check yourself, and report what you built. When the part's check passes, your files are merged into the project."),
 ];

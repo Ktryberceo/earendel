@@ -21,7 +21,7 @@ examples given in prose ("for 3 it prints 6"). Each one becomes a run.
 ## 3. Create real input files
 The user runs the program on files, so test on files, exactly as the example shows them.
 - Small sample inputs that belong to the project: `write_file` them, e.g. `samples/orders.csv`.
-- Throwaway inputs: generate them into `build/` (programs may write only there):
+- Throwaway inputs: generate them into `build/` (what is there is not delivered):
   `python3 -c "open('build/one.txt', 'w').write('a b\nb\n')"`
 - Copy the example text exactly: same delimiter, same header, same blank lines, same final
   newline (or its absence). Do not "clean up" the example.

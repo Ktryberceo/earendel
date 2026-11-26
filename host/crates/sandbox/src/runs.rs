@@ -1074,11 +1074,15 @@ except (SyntaxError, ValueError) as e:
         }
         if self.source_hashes()? != before {
             self.invalidate_artifacts();
-            return Ok(Report {
-                ok: false,
-                artifacts: Some(Vec::new()),
-                ..result.with_reason("sources_changed")
-            });
+            // Where commands may write in the project, so may the tests a check runs (a program
+            // that keeps its data file beside itself): the journal shows what changed.
+            if !self.terminal.tolerant() {
+                return Ok(Report {
+                    ok: false,
+                    artifacts: Some(Vec::new()),
+                    ..result.with_reason("sources_changed")
+                });
+            }
         }
         if result.ok && profile == "cargo_build" {
             // The program is build/app, as with rustc, so the person runs it the same way.

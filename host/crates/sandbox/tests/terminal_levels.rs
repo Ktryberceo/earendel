@@ -81,9 +81,15 @@ fn what_tools_leave_behind_never_breaks_the_listing() {
     // Still a command runs and the writer writes.
     assert!(sh(&mut workspace, "ls").ok);
     workspace.write_file("b.js", "2\n").unwrap();
-    // A strict workspace on the same folder still fails closed.
-    let strict = Workspace::new(&root, &HostConfig { python: "/usr/bin/python3".into(), support_dir: None });
-    assert!(strict.is_err(), "the strict listing refuses this folder");
+    // Whoever opens this project afterwards (the preview, the undo) still lists it; a folder no
+    // job's commands wrote in keeps failing closed on the same content.
+    let later = Workspace::new(&root, &HostConfig { python: "/usr/bin/python3".into(), support_dir: None }).expect("opened again");
+    assert_eq!(later.terminal(), Terminal::Strict);
+    assert_eq!(later.sources().unwrap().len(), 2);
+    let untouched = top.join("untouched");
+    std::fs::create_dir_all(untouched.join("node_modules")).unwrap();
+    std::fs::write(untouched.join("photo.png"), [0u8, 255]).unwrap();
+    assert!(Workspace::new(&untouched, &HostConfig { python: "/usr/bin/python3".into(), support_dir: None }).is_err(), "strict as before");
 }
 
 #[test]

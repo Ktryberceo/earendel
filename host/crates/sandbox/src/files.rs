@@ -160,7 +160,7 @@ impl Workspace {
         rows: &mut Vec<Row>,
         total: &mut u64,
     ) -> Result<()> {
-        if self.terminal.tolerant() {
+        if self.tolerant {
             return self.walk_tolerant(base, relative, rows, total, &mut None);
         }
         let Some((mut dirs, mut names)) = listing(&base)? else {
@@ -277,7 +277,7 @@ impl Workspace {
     /// for a strict workspace. The journal follows them beside the sources, so what a command
     /// created or changed shows in the delivery and can be undone.
     pub fn other_files(&self) -> Result<Vec<Row>> {
-        if !self.terminal.tolerant() {
+        if !self.tolerant {
             return Ok(Vec::new());
         }
         let (mut rows, mut total, mut others) = (Vec::new(), 0u64, Vec::new());
@@ -370,7 +370,7 @@ impl Workspace {
     pub fn remove_stray_outputs(&mut self) -> Result<Vec<String>> {
         let mut removed = Vec::new();
         // A tolerant listing skips a nested build/ instead of failing on it: nothing to remove.
-        if self.terminal.tolerant() {
+        if self.tolerant {
             return Ok(removed);
         }
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;

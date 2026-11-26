@@ -65,7 +65,7 @@ pub fn skipped_folder(name: &str) -> bool {
 /// A file other than a source that the journal still follows, at most this many and this large
 /// (a larger file is listed by size and time, not by content).
 pub const MAX_OTHER_FILES: usize = 512;
-pub const MAX_OTHER_HASH_BYTES: u64 = 256 * 1024 * 1024;
+pub const MAX_OTHER_HASH_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Programs that exist only to act on the Mac or to gain rights: refused by name in `Protected`,
 /// though the sandbox would stop what they try (no Apple events, no launch services, no network).

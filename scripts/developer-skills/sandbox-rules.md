@@ -1,51 +1,53 @@
-description: What the workspace sandbox allows: no network except the run's own loopback ports (EARENDEL_TEST_PORTS) for starting a real server, a POSIX shell with Unix tools in run_command, writes only in build/, no installs; what each run_check profile runs; how to run the built program.
+description: What the job's terminal allows: a normal shell in the project folder (python3, pip, pytest, node, npm, npx, cargo, git, the Unix tools; writes anywhere in the project), closed outside it (no network except the loopback ports in EARENDEL_TEST_PORTS, nothing outside the project, no /tmp); libraries from the offline mirror; what each run_check profile runs; how to test a server.
 
-# Sandbox rules
+# The job's terminal
 
-Every check and command runs in a macOS sandbox on the user's Mac. Knowing its limits saves
-attempts: a limit is not a bug in your code, so work with it instead of retrying.
+`run_command` is a normal terminal in the project folder. What it cannot do is go outside the
+project: that limit is not a bug in your code, so work with it instead of retrying.
 
-## Hard limits
+## What works
+- A POSIX shell: zsh in sh mode. Pipes, redirects, here-documents, globs, `&&`, functions and
+  `$VAR` work; `stdin` is sent to standard input. `bash script.sh` runs macOS's bash 3.2.
+- The Mac's usual programs: `python3`, `pip`, `pytest`, `node`, `npm`, `npx`, `cargo`, `rustc`,
+  `git`, `make`, `ffmpeg` (when installed) and the Unix tools. A program that is not installed
+  answers `command not found`, as in any terminal.
+- Commands may create, change and delete files anywhere in the project, with absolute or
+  relative paths: a program that keeps its data file beside itself just works. Everything a
+  command writes is shown to the person among the job's changes, and they can undo it.
+- One Python: `python3`, `pip` and `pytest` are the project's own environment, `build/venv`
+  (the person is told to run the program with it when it uses a library). `pip install NAME`
+  installs there. A script imports the files beside it as usual.
+- `cargo new`, `cargo build`, `cargo test`, `cargo run` work as usual; the result is in `target/`.
+- `npm install NAME` writes `node_modules/` and `package.json` in the project, as usual.
+
+## The wall
 - No network, except 3 loopback ports leased to each `python_test`, `node_test` and
   `run_command` run. Their numbers are in the environment variable `EARENDEL_TEST_PORTS`
-  (`"51107,51108,51109"`). Listen on one of them on `127.0.0.1`; everything else fails with
-  `EPERM` or `EADDRINUSE`: port 0, other ports, `0.0.0.0`, `localhost`, other machines.
-  Clients connect to `http://127.0.0.1:<port>`. A plain Python socket server needs
-  `SO_REUSEADDR` (`http.server`, `socketserver`, asyncio and Node set it already).
+  (`"51107,51108,51109"`). A server listens on one of them on `127.0.0.1`; clients connect to
+  `http://127.0.0.1:<port>` or `http://localhost:<port>`. Other ports, `0.0.0.0` and other
+  machines fail with `EPERM` or `EADDRINUSE`. A plain Python socket server needs `SO_REUSEADDR`.
+- Nothing is read or written outside the project folder: not the home folder, not `/tmp`
+  (use `$TMPDIR`, or a folder in the project). `HOME` is a private empty folder.
+- Libraries come only from the offline mirror (skill offline-packages lists them): a name that
+  is not there cannot be downloaded. Use what is there and say so in the delivery.
+- Programs that act on the Mac itself (`open`, `osascript`, `pbcopy`, `sudo`) do not run.
+- When the instructions say the terminal is open, none of this section applies: the person
+  opened the Mac's own terminal for the job.
 - A program that serves requests is verified only by starting it and sending it real
   requests: a test starts it on a leased port, as the user would, and stops it at the end
   (see "Testing a server" below and the node-http-server skill).
-- `run_command` runs the line with a POSIX shell: zsh in sh mode (`sh` is the same shell; there
-  is no bash). Pipes, redirects, here-documents, globs, `&&`, functions and `$VAR` work; `stdin`
-  is sent to standard input. Programs: `python3` (or `python`), `node`, `rustc`, `ffmpeg`,
-  `ffprobe`, your own `build/app` and common Unix tools (`ls`, `cat`, `grep`, `sed`, `awk`,
-  `find`, `sort`, `head`, `wc`, `diff`, `mkdir`, `cp`, `mv`, `rm`, ...). Anything else (`cargo`,
-  `bash`, `git`, `curl`, `osascript`) is `command_not_allowed`, with the list of what exists.
-- Only when the run_command description says "no shell" (a comparison run without the shell):
-  it runs ONE program from the list above without the Unix tools, and `|`, `>`, `*`, `$VAR` are
-  literal text.
-- Arguments may not contain absolute paths, `..`, `~` or URLs
-  (`command_path_outside_project`), even inside `key=value` or `python3 -c` code.
-  Use project-relative paths: `samples/a.csv`, `build/out.txt`.
-- Writes: programs may write only under `build/`. `/tmp` is denied. During a test check,
-  creating or changing any file outside `build/` makes the check fail with `sources_changed`.
-- Packages only from the offline mirror (skill offline-packages): pip into `build/venv`, npm into
-  `build/node_modules`, crates through cargo_build; nothing else can be installed.
-- `python3` runs isolated (`-I`): the script's folder is not on `sys.path`, so a script cannot
-  `import` a sibling file by name. Keep a CLI in one file, or load a module by path with
-  `importlib.util.spec_from_file_location`.
 - `run_command` has a time limit of at most 120 s; `stdin` at most 1 MB. A program that waits
   for input that never comes is killed at the limit: pass `stdin` or a file.
 - Feedback is shortened: about 3 KB of stdout/stderr per run, 32 KB per `read_file`. Print
   summaries, not megabytes.
 
 ## Project files (write_file / apply_edit)
-- Paths are relative to the project root. You cannot write into `build/`, `node_modules/`,
-  `target/`, `__pycache__/`, hidden files (`.env`, `.gitignore`) or secret-looking names
-  (`*.pem`, `*.key`, `credentials`).
+- Paths are relative to the project root. write_file does not write into `build/`,
+  `node_modules/`, `target/`, `__pycache__/`, hidden files (`.env`, `.gitignore`) or
+  secret-looking names (`*.pem`, `*.key`, `credentials`); a command can create a hidden file.
 - Up to 128 KB per file, 128 files, 1 MB in total. Keep each write under about 400 lines.
 - Sample inputs that the user should keep go in the project (`samples/`); throwaway inputs go
-  in `build/`, created by a program (`python3 -c "open('build/x.txt', 'w').write('1\n2\n')"`).
+  in `build/` or `$TMPDIR`.
 
 ## run_check profiles
 | Profile | What the host runs | Passes when |
@@ -58,7 +60,7 @@ attempts: a limit is not a bug in your code, so work with it instead of retrying
 | `node_test` | `node --test` on every `*.test.js`, `*.test.cjs`, `*.test.mjs` | at least 1 test ran, none failed |
 | `launch_cli` | runs `build/app` without arguments | exit code 0 |
 | `launch_gui` | runs `build/app` with access to the screen | exit code 0 |
-| `cargo_build`, `cargo_test` | disabled (build scripts could run anything) | never |
+| `cargo_build`, `cargo_test` | `cargo build` / `cargo test`, offline, crates from the mirror | it builds; at least 1 test ran, none failed |
 
 `path` selects another entry file (`rust_build` with `path` `src/main.rs`), or one test file or
 folder. A test check with no tests, or whose summary is missing because the process exited
@@ -105,14 +107,14 @@ class RealServer(unittest.TestCase):
             self.assertEqual((reply.status, reply.read()), (200, b'ok'))
 ```
 
-## When something is refused
-| reason | meaning | do instead |
+## When something fails
+| what you see | meaning | do instead |
 |---|---|---|
-| `command_not_allowed` | program not in the list | python3/node one-liner, or read_file |
-| `command_path_outside_project` | absolute path, `..`, `~` or URL in an argument | project-relative path |
+| `command not found` | the program is not installed on this Mac | another program, or say so |
+| `Operation not permitted` / `EPERM` | a path outside the project, or `/tmp` | a path in the project, `$TMPDIR` |
+| `Could not resolve host`, `ENOTFOUND`, `URLError` | there is no network | what is on this Mac |
+| `No matching distribution`, `ENOTCACHED`, `no matching package` | the library is not in the offline mirror | a library that is (skill offline-packages), or the standard library |
 | `missing_built_program` | no `build/app` yet | `run_check rust_build` first |
-| `sources_changed` | the check wrote outside `build/` | write only under `build/` |
 | `missing_tests` | no tests found for the profile | add `tests/test_*.py` or `*.test.js` |
 | `restricted_file` | write_file to build/, a hidden or secret name | another path |
-| `PermissionError` / `EPERM` at runtime | network, /tmp or outside the project | see the limits above |
 | `EADDRINUSE` on a leased port | wrong address, or no `SO_REUSEADDR` | `127.0.0.1` and `SO_REUSEADDR` |
