@@ -111,9 +111,10 @@ fn with_one_model_light_s_requests_go_to_the_loaded_level_and_light_never_comes_
     assert!(!Policy::with_mode(Duration::from_secs(300), false).light_yields());
 }
 
-/// 2026-11-24: this Mac's `memory_reserve_gb` 23.719 gives a 45 GB budget. A 42.1 GB Heavy file plans with
-/// one slot in «one» and fits «Usa per» within that budget; since 2026-11-25 the default reserve (34.5 %)
-/// gives the same budget, where the old 40 % (41.2) refused it.
+/// 2026-11-24: this Mac's `memory_reserve_gb` 23.719 gives a 45 GB budget, which «Usa per» lets a
+/// 42.1 GB Heavy file use. Founder, 2026-11-26 15:40: on 64 GB the level the app keeps is Medium; a
+/// level is planned only when its cost and the 5 GB load margin fit the budget (42.1 + 5 = 47.1 > 45.0).
+/// «Raising the limit» is the reserve: 21.6 GB or less (budget 47.1) plans this Heavy again.
 #[test]
 fn a_configured_reserve_plans_a_heavy_file_the_default_would_refuse() {
     let budget = budget_gb(gib(64), Some(23.719));
@@ -121,7 +122,9 @@ fn a_configured_reserve_plans_a_heavy_file_the_default_would_refuse() {
     let mut c = Catalog::pinned();
     c.entries.iter_mut().find(|e| e.role == Role::Heavy).unwrap().memory_gb = Some((42.1, 4.7));
     let plan = Plan::with_mode(budget, &c.entries, true);
-    let heavy = plan.resident.iter().find(|r| r.role == Role::Heavy).expect("Heavy resident");
+    assert_eq!(plan.working_level(), Some(Role::Medium), "45.0: Medium is kept, Heavy is the person's pick");
+    let raised = Plan::with_mode(budget_gb(gib(64), Some(21.6)), &c.entries, true);
+    let heavy = raised.resident.iter().find(|r| r.role == Role::Heavy).expect("Heavy resident with the limit raised");
     assert_eq!((heavy.slots, (heavy.gb * 10.0).round() / 10.0), (1, 42.1));
     assert!(role_files::fits_in(Role::Heavy, 42.1, budget, true));
     assert!(role_files::fits_in(Role::Heavy, 42.1, budget_gb(gib(64), None), true), "the default 45.0 holds it");
@@ -331,10 +334,12 @@ fn auto_follows_the_measured_ram_rule_from_16_to_128_gb() {
         assert!((b - budget).abs() < 0.01, "{gib_ram} GB: budget {b}");
         assert_eq!(MemoryMode::Auto.one_model(b, &c.entries), one, "{gib_ram} GB");
     }
-    // 64 GB: Heavy alone (43.6 with its margin) fits the budget; with Light (8.0) it does not.
+    // 64 GB: Heavy alone (43.6 with its margin) fits the budget, but not with the 5 GB every load needs
+    // beside the apps (47.1 > 45.0): the level kept is Medium (founder, 2026-11-26 15:40).
     let b = budget_gb(gib(64), None);
     let plan = Plan::with_mode(b, &c.entries, true);
-    assert_eq!(plan.resident.iter().find(|r| r.role == Role::Heavy).map(|r| r.slots), Some(1));
+    assert_eq!(plan.working_level(), Some(Role::Medium));
+    assert!(plan.resident.iter().all(|r| r.role != Role::Heavy), "{:?}", plan.resident);
     // 128 GB: Light, Heavy and Medium stay loaded together, each with its margin.
     let plan = Plan::with_mode(budget_gb(gib(128), None), &c.entries, false);
     let roles: Vec<Role> = plan.resident.iter().map(|r| r.role).collect();
@@ -444,32 +449,40 @@ fn with_one_model_a_level_loaded_for_the_classifier_while_heavy_is_missing_stand
     assert_eq!(p.tick(&v, now), Some(Action::Load { id: "heavy".into(), unload: vec!["light".into()] }));
 }
 
-/// The level that works is the largest that fits the budget with its 1.5 GB margin, from the engine's
-/// own numbers: Heavy (42.11 + 1.5 in 45.0) on 64 GB; on 48 GB (33.8) neither Heavy nor Medium (32.67
-/// + 1.5 = 34.17), so Light, as on 32 and 16 GB. Before, «one» planned only Heavy: on 48 GB and less
-/// nothing was planned, and the background downloaded Heavy (40 GB) first on Macs where it can never
-/// load. Medium still downloads on 48 GB: it fits the budget alone, for the person who chooses it.
+/// The level that works is the largest whose measured cost plus the margin every load needs
+/// (AVAILABLE_MARGIN_GB, 5 GB beside the apps) fits the budget, from the engine's own numbers. Founder,
+/// 2026-11-26 15:40: no Q4, ever; on a 64 GB Mac the app works on Medium (Gemma 4 26B-A4B Q8_0, 32.67 + 5
+/// in 45.0), Heavy (Qwen3.6 35B-A3B Q8_0, 42.11 + 5 = 47.1 > 45.0) is for Macs with more memory, or the
+/// person's pick. Measured that morning: Heavy needed 45.2 with the margin, macOS had 44.7 with ordinary
+/// apps open, and the planned Heavy never loaded. 48 GB (33.8): Medium needs 37.7, so Light, as on 32
+/// and 16 GB (9.2: Light is the only level, loaded when the reading allows). 96 and 128 GB: Heavy.
+/// Downloads follow: Light, the planned level, then the others that fit the budget alone (Heavy on
+/// 64 GB, for the person who picks it).
 #[test]
 fn with_one_model_the_planned_level_is_the_largest_that_fits_the_budget() {
     let c = Catalog::pinned();
-    for (ram, level) in [(64, Some(Role::Heavy)), (48, Some(Role::Light)), (32, Some(Role::Light)), (16, Some(Role::Light))] {
+    for (ram, level) in [(16, Role::Light), (32, Role::Light), (48, Role::Light), (64, Role::Medium), (96, Role::Heavy), (128, Role::Heavy)] {
         let b = budget_gb(gib(ram), None);
         let one = MemoryMode::Auto.one_model(b, &c.entries);
         let plan = Plan::with_mode(b, &c.entries, one);
+        assert_eq!(plan.working_level(), Some(level), "{ram} GB (budget {b:.1}): {:?}", plan.resident);
         let chat: Vec<Role> = plan.resident.iter().map(|r| r.role).filter(|r| r.chat()).collect();
-        assert_eq!(chat.first().copied(), level, "{ram} GB (budget {b:.1}): {chat:?}");
         assert!(chat.len() <= 1 || !one, "{ram} GB: one level in «one»");
         let order = earendel_engine::plan::download_order(b, &c.entries, one);
         let roles: Vec<Role> = order.iter().filter_map(|n| c.entries.iter().find(|e| &e.name == n)).map(|e| e.role).collect();
         assert_eq!(roles.first(), Some(&Role::Light), "{ram} GB: Light first, the chat starts on it");
-        if let Some(l) = level.filter(|l| *l != Role::Light) {
-            assert_eq!(roles.get(1), Some(&l), "{ram} GB: the planned level second: {roles:?}");
+        if level != Role::Light {
+            assert_eq!(roles.get(1), Some(&level), "{ram} GB: the planned level second: {roles:?}");
         }
         for r in &roles {
             assert!(crate_fits(&c, *r, b), "{ram} GB: {r:?} downloaded though it can never load: {roles:?}");
         }
         assert_eq!(roles.contains(&Role::Heavy), ram >= 64, "{ram} GB: Heavy (42.1 GB) only where it fits: {roles:?}");
         assert_eq!(roles.contains(&Role::Medium), ram >= 48, "{ram} GB: Medium (32.7 GB) only where it fits: {roles:?}");
+        if ram == 64 {
+            let (m, h) = (roles.iter().position(|r| *r == Role::Medium), roles.iter().position(|r| *r == Role::Heavy));
+            assert!(m < h, "64 GB: Medium before Heavy: {roles:?}");
+        }
     }
 }
 

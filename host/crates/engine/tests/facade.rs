@@ -1049,7 +1049,9 @@ fn a_heavy_file_short_of_memory_answers_at_once_with_the_reason() {
             }
         }
         c.one_model = true;
-        c.memory_budget_gb = Some(41.23);
+        // A budget that plans this Heavy (38.8 + the 5 GB margin in 45.0; founder 2026-11-26: a level is
+        // planned only when it can load beside the apps), and a Mac short of memory now.
+        c.memory_budget_gb = Some(45.0);
         c.available_memory = Some(Arc::new(|| Some(30.0)));
     });
     let started = std::time::Instant::now();
@@ -2616,4 +2618,21 @@ fn a_job_never_unloads_a_loaded_heavy_for_slots_or_room() {
     assert_eq!(unloads("qwen3.6-35b-coding"), heavy_unloads, "a loaded Heavy is not reloaded for room");
     let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
     assert_eq!((status, unloads("qwen3.6-35b-coding")), (200, heavy_unloads), "the job's request runs on it");
+}
+
+/// The setup asks the engine which level it keeps for work (`working` in `/earendel/downloads`) and
+/// warms that one, not Heavy by name (founder 2026-11-26: on 64 GB it is Medium; the setup warmed Heavy
+/// and showed «Arc Heavy pronto» on a Mac whose plan keeps another level).
+#[test]
+fn the_downloads_say_which_level_the_engine_keeps_for_work() {
+    let w = world_with(vec![], |c| {
+        c.one_model = true;
+        c.memory_budget_gb = Some(45.0);
+    });
+    let (_, body) = request(w.port, "GET", "/earendel/downloads", None);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    // This world's Heavy takes 25.35 GB (q4_figures): 30.35 with the margin fits 45.0.
+    assert_eq!(v["working"], "qwen3.6:35b-coding", "{v}");
+    let (_, body) = request(world_with(vec![], |_| {}).port, "GET", "/earendel/downloads", None);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["working"], Value::Null, "no budget, no plan");
 }

@@ -1873,3 +1873,7 @@
 "troppo grande per la memoria di questo Mac: non lo scarico" = "too large for this Mac's memory: not downloaded";
 "%@ non entra nella memoria di questo Mac e non lo scarico: rispondo con %@." = "%@ does not fit in this Mac's memory and is not downloaded: %@ answers.";
 "Scrivi il tuo nome per continuare." = "Write your name to continue.";
+"Rispondo con %@, il livello che entra nella memoria di questo Mac. %@ è per i Mac con più memoria: lo uso quando lo scegli." = "%@ answers: the level that fits this Mac's memory. %@ is for Macs with more memory: I use it when you choose it.";
+"Rispondo con %@, il livello che entra nella memoria di questo Mac." = "%@ answers: the level that fits this Mac's memory.";
+"%@ non è pronto in questo avvio: %@. Intanto rispondo con %@." = "%@ is not ready this time: %@. Meanwhile %@ answers.";
+"%@ si scarica in background: intanto rispondo con %@, poi %@ prende il suo posto da solo." = "%@ is downloading in the background: meanwhile %@ answers, then %@ takes its place by itself.";

@@ -258,7 +258,11 @@ enum FirstRunCheck {
                      "Carico il livello più grande che entra adesso nella memoria libera…", "Arc Medium (Gemma 4 26B-A4B) pronto.",
                      "Arc Heavy (Qwen3.6 35B-A3B) non entra adesso nella memoria libera del Mac: rispondo con Arc Medium (Gemma 4 26B-A4B), il livello più grande che entra. Arc Heavy prende il suo posto da solo appena c'è spazio.",
                      "Nessun livello di Arc entra adesso nella memoria libera del Mac: servono 11,5 GB. Chiudi le app che usano più memoria e premi Riprova.",
-                     "Arc Heavy (Qwen3.6 35B-A3B) non entra nella memoria di questo Mac e non lo scarico: rispondo con Arc Light (Qwen3.5 4B)."]
+                     "Arc Heavy (Qwen3.6 35B-A3B) non entra nella memoria di questo Mac e non lo scarico: rispondo con Arc Light (Qwen3.5 4B).",
+                     "Rispondo con Arc Medium (Gemma 4 26B-A4B), il livello che entra nella memoria di questo Mac. Arc Heavy (Qwen3.6 35B-A3B) è per i Mac con più memoria: lo uso quando lo scegli.",
+                     "Rispondo con Arc Light (Qwen3.5 4B), il livello che entra nella memoria di questo Mac.",
+                     "Arc Medium (Gemma 4 26B-A4B) non è pronto in questo avvio: bad file. Intanto rispondo con Arc Light (Qwen3.5 4B).",
+                     "Arc Medium (Gemma 4 26B-A4B) si scarica in background: intanto rispondo con Arc Light (Qwen3.5 4B), poi Arc Medium prende il suo posto da solo."]
         for line in lines {
             let shown = setupText(line)
             expect(english ? shown != line : shown == line, "runner line \(english ? "translated" : "kept"): \(line) -> \(shown)")
