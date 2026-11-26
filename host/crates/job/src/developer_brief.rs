@@ -71,6 +71,30 @@ fn environment_for(request: &Value, runtime: &Value) -> &'static str {
     }
 }
 
+/// `environment` with what the offline mirror lacks right now for `runtime`, read in `mirror`
+/// ([`earendel_sandbox::offline::missing_libraries`]: which libraries, why, what to use instead).
+/// Live, 2026-11-26: the node text promised express and vitest while only the Python wheels had
+/// arrived, and a job searched the disk for them for its whole budget.
+pub fn with_mirror_note(environment: &str, runtime: &Value, mirror: Option<&std::path::Path>) -> String {
+    match (runtime.as_str(), mirror) {
+        (Some(rt), Some(dir)) if !environment.is_empty() => match earendel_sandbox::offline::missing_libraries(dir, rt) {
+            Some(note) => format!("{environment} {note}"),
+            None => environment.to_string(),
+        },
+        _ => environment.to_string(),
+    }
+}
+
+/// The mirror a job reads now; none in a test that did not name one (`EARENDEL_TEST_ISOLATION`
+/// without `EARENDEL_OFFLINE_PACKAGES`), so a brief's text never depends on the Mac it runs on.
+fn mirror_now() -> Option<std::path::PathBuf> {
+    let named = std::env::var_os("EARENDEL_OFFLINE_PACKAGES").is_some_and(|v| !v.is_empty());
+    if std::env::var_os("EARENDEL_TEST_ISOLATION").is_some() && !named {
+        return None;
+    }
+    Some(earendel_sandbox::toolchains::mirror_dir())
+}
+
 const ITALIAN: [&str; 23] = [
     "che", "il", "la", "di", "per", "con", "una", "un", "mi", "non", "voglio", "deve", "gli", "dei", "delle", "nella",
     "sono", "fammi", "scrivi", "serve", "cartella", "quando", "anche",
@@ -128,7 +152,7 @@ pub fn brief_messages(request: &Value, runtime: &Value, files: &Value) -> Result
 /// `written`: the value of `EARENDEL_BRIEF_LANGUAGE`.
 pub fn brief_messages_with(request: &Value, runtime: &Value, files: &Value, written: Option<&str>) -> Result<Value, PyFail> {
     // Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
-    let mut environment = environment_for(request, runtime).to_string();
+    let mut environment = with_mirror_note(environment_for(request, runtime), runtime, mirror_now().as_deref());
     let language = request_language(request);
     // The brief guides the work in English, whatever the person's language: on Italian requests it passed
     // 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
@@ -432,7 +456,7 @@ pub fn numbered_items(brief: &Value) -> Result<Map<String, Value>, PyFail> {
 
 pub fn check_messages(request: &Value, brief: &Value, runtime: &Value) -> Result<Value, PyFail> {
     let rows: Vec<String> = numbered_items(brief)?.iter().map(|(key, t)| format!("{key}. {}", pyv::fstr(t))).collect();
-    let environment = environment_for(request, runtime);
+    let environment = with_mirror_note(environment_for(request, runtime), runtime, mirror_now().as_deref());
     let mut user = format!("<request>\n{}\n</request>\n", pyv::fstr(request));
     if !environment.is_empty() {
         user += &format!("<environment>{environment}</environment>\n");
@@ -976,6 +1000,23 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
 
 #[cfg(test)]
 mod tests {
+    /// What the brief reads for a Node job while npm's part of the mirror downloads, and nothing extra
+    /// once it is there.
+    #[test]
+    fn the_brief_says_which_libraries_are_missing_right_now() {
+        let dir = std::env::temp_dir().join(format!("earendel-brief-mirror-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("status.json"), r#"{"npm": {"state": "downloading", "percent": 37}}"#).unwrap();
+        let node = super::environment_for(&serde_json::json!("an Express API with vitest tests"), &serde_json::json!("node"));
+        let said = super::with_mirror_note(node, &serde_json::json!("node"), Some(&dir));
+        assert!(said.starts_with(node) && said.contains("still downloading, about 37%") && said.contains("Node.js built-in modules"), "{said}");
+        std::fs::create_dir_all(dir.join("npm/cache")).unwrap();
+        assert_eq!(super::with_mirror_note(node, &serde_json::json!("node"), Some(&dir)), node);
+        assert_eq!(super::with_mirror_note(node, &serde_json::json!("node"), None), node, "no mirror read: as before");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     /// Live test 2026-10-31 (final13): two parts split as all the code against all the tests, which

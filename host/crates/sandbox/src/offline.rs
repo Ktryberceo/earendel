@@ -76,8 +76,51 @@ pub fn not_in_place(dir: &Path, ecosystem: &str, name: &str) -> Value {
                    "state": entry.get("state").cloned().unwrap_or(Value::Null), "percent": percent,
                    "detail": earendel_i18n::trf!("Le librerie {} si stanno ancora scaricando ({}%): posso installare {} tra qualche minuto.", label, percent, name)})
         }
-        None => crate::workspace::Workspace::install_package(&name),
+        None => {
+            let runtime = match ecosystem {
+                "pip" => "python",
+                "cargo" => "rust",
+                _ => "node",
+            };
+            let (_, _, _, _, instead) = kind(runtime).unwrap_or(("", &[], "", "", "the standard library"));
+            json!({"ok": false, "reason": "package_mirror_unavailable", "package": name, "ecosystem": ecosystem,
+                   "detail": format!("The offline {label} libraries are not on this Mac, so {name} cannot be installed here. Use only {instead}, and say so in the delivery.")})
+        }
     }
+}
+
+/// A runtime's ecosystem: its name in the mirror, its keys in `status.json`, its label, some of its
+/// libraries, and what a job uses without them.
+fn kind(runtime: &str) -> Option<(&'static str, &'static [&'static str], &'static str, &'static str, &'static str)> {
+    Some(match runtime {
+        "node" => ("npm", &["npm", "node"], "Node", "express, ws, commander, jest, vitest", "Node.js built-in modules (node:http, node:test, node:assert, node:fs)"),
+        "rust" => ("cargo", &["cargo", "crates", "rust"], "Rust", "the crates for Cargo", "the Rust standard library with rustc"),
+        "python" => ("pip", &["python", "pip"], "Python", "numpy, pandas, requests, flask", "the Python standard library"),
+        _ => return None,
+    })
+}
+
+/// What a job of `runtime` (`node`, `rust`, `python`) is told when its ecosystem of the mirror is not
+/// in place: which libraries, why (still downloading and how far, a failed download tried again, not
+/// on this Mac), and what to do instead; `None` when they are there or the runtime has none. Live,
+/// 2026-11-26: a job that was told «express and vitest are in the offline mirror» while only the Python
+/// wheels had arrived searched the disk for them for its whole budget.
+pub fn missing_libraries(dir: &Path, runtime: &str) -> Option<String> {
+    let (eco, keys, label, examples, instead) = kind(runtime)?;
+    let ready = match eco {
+        "pip" => std::fs::read_dir(dir.join("python")).ok().is_some_and(|tags| tags.flatten().any(|t| crate::toolchains::python_ready(dir, &t.path()))),
+        other => crate::toolchains::has_ecosystem(dir, other),
+    };
+    if ready {
+        return None;
+    }
+    let status = crate::toolchains::mirror_status(dir);
+    let why = match keys.iter().find_map(|k| status.get(*k)) {
+        Some(entry) if entry.get("state").and_then(Value::as_str) == Some("failed") => "their download failed and is tried again in a minute".to_string(),
+        Some(entry) => format!("still downloading, about {}%", entry.get("percent").and_then(Value::as_f64).unwrap_or(0.0).floor() as i64),
+        None => "they are not on this Mac".to_string(),
+    };
+    Some(format!("Right now the offline {label} libraries ({examples}) are not available: {why}. Use only {instead}, say so in the delivery, and do not search the disk for them."))
 }
 
 /// The ecosystem a request names (`pip`, `npm`, `cargo`), or None for «any».
@@ -354,6 +397,46 @@ pub fn find(packages: &Path, python: &str, name: &str, ecosystem: &str) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Live, 2026-11-26 16:50 (build ce4ad10e): «an Express API with vitest tests» on Medium found no
+    /// `express` and no `vitest`, spent its turns looking inside offline-packages/ (only python/ was
+    /// there) and delivered failing tests. What a job reads where an ecosystem is not in place: which
+    /// libraries, why, how far, and what to do instead.
+    #[test]
+    fn a_job_is_told_which_libraries_are_missing_and_why() {
+        let dir = std::env::temp_dir().join(format!("earendel-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("python/cp312")).unwrap();
+        std::fs::write(dir.join("status.json"), r#"{"python": {"state": "ready", "percent": 100}, "npm": {"state": "downloading", "percent": 37}, "cargo": {"state": "failed", "percent": 12}}"#).unwrap();
+        std::fs::write(dir.join("python/cp312/.verified"), "x").unwrap();
+        let node = missing_libraries(&dir, "node").expect("npm is not in place");
+        assert!(node.contains("express") && node.contains("vitest") && node.contains("still downloading, about 37%"), "{node}");
+        assert!(node.contains("built-in modules") && node.contains("say so in the delivery") && node.contains("do not search"), "{node}");
+        let rust = missing_libraries(&dir, "rust").expect("crates are not in place");
+        assert!(rust.contains("download failed") && rust.contains("standard library"), "{rust}");
+        assert_eq!(missing_libraries(&dir, "python"), None, "the wheels are there");
+        assert_eq!(missing_libraries(&dir, "shell"), None);
+        // No download tracks it and nothing is there: not on this Mac, no percent.
+        std::fs::write(dir.join("status.json"), r#"{"python": {"state": "ready", "percent": 100}}"#).unwrap();
+        let absent = missing_libraries(&dir, "node").unwrap();
+        assert!(absent.contains("not on this Mac") && !absent.contains('%'), "{absent}");
+        // In place: nothing to say.
+        std::fs::create_dir_all(dir.join("npm/cache")).unwrap();
+        assert_eq!(missing_libraries(&dir, "node"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The refusal for an ecosystem nothing downloads names no script and no internal reason.
+    #[test]
+    fn the_refusal_for_an_absent_mirror_says_what_to_do() {
+        let dir = std::env::temp_dir().join(format!("earendel-absent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let v = not_in_place(&dir, "npm", "express");
+        let detail = v["detail"].as_str().unwrap();
+        assert!(!detail.contains("scripts/") && detail.contains("express") && detail.contains("built-in"), "{detail}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn tags_names_and_urls() {
