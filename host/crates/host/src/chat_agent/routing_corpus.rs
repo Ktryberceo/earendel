@@ -437,3 +437,85 @@ fn the_routing_corpus_reads_each_request_as_a_person_means_it() {
     eprintln!("undecided readings:\n  {}", undecided.join("\n  "));
     assert!(failed.is_empty(), "{} of {} misread:\n  {}", failed.len(), CORPUS.len(), failed.join("\n  "));
 }
+
+/// Wiped install, build a04c2a1c (2026-11-26): «build me a little space shooter … arrow keys … score and
+/// sound» was routed by the classifier with `runtime: python`, and the job wrote a tkinter program instead
+/// of the page a person opens at once. What the person wrote decides, not the classifier's guess: with
+/// no language, technology, native window or terminal named, something visual or interactive is a page
+/// whatever runtime the route proposes. Written for this test only; most avoid the word «game».
+/// (request, guessed runtime, guessed graphical, want a page)
+const CLASSIFIER_GUESSES: &[(&str, Option<&str>, bool, bool)] = &[
+    ("build me a little space shooter with a ship I move with the arrow keys, enemies coming down, a score and sound", Some("python"), false, true),
+    ("build me a little space shooter with a ship I move with the arrow keys, enemies coming down, a score and sound", Some("python"), true, true),
+    ("a platformer where a cat jumps between clouds", Some("python"), true, true),
+    ("a snake I steer with the arrow keys that grows when it eats", Some("python"), false, true),
+    ("something tetris-like with falling blocks and a score", Some("node"), true, true),
+    ("pong for two players on one keyboard", Some("python"), true, true),
+    ("a paint program where I can pick colours and draw with the mouse", Some("python"), false, true),
+    ("a little piano I play with the keyboard, with real sounds", Some("node"), false, true),
+    ("an analog clock with moving hands", Some("python"), true, true),
+    ("an analog clock with moving hands", Some("rust"), true, true),
+    ("a breakout clone with a paddle and bricks", Some("rust"), true, true),
+    ("uno sparatutto spaziale con la navicella che muovo con le frecce, i nemici che scendono, il punteggio e i suoni", Some("python"), false, true),
+    ("un platform dove un gatto salta tra le nuvole", Some("python"), true, true),
+    ("un serpente che guido con le frecce e che si allunga quando mangia", Some("python"), false, true),
+    ("qualcosa tipo tetris con i blocchi che cadono e il punteggio", Some("node"), true, true),
+    ("pong per due giocatori sulla stessa tastiera", Some("python"), true, true),
+    ("un programma per dipingere dove scelgo i colori e disegno col mouse", Some("python"), false, true),
+    ("un piccolo pianoforte da suonare con la tastiera, con suoni veri", Some("node"), false, true),
+    ("un orologio analogico con le lancette che si muovono", Some("rust"), true, true),
+    ("un clone di breakout con la racchetta e i mattoncini", Some("python"), true, true),
+    // A language, a native window or a terminal named by the person still wins.
+    ("a space shooter in Python with pygame", Some("python"), true, false),
+    ("a snake that runs in the terminal", Some("python"), false, false),
+    ("an analog clock in a native Mac window", Some("rust"), true, false),
+    ("uno sparatutto spaziale in Rust con una finestra nativa", Some("rust"), true, false),
+    ("un serpente da giocare nel terminale", Some("python"), false, false),
+    ("un orologio analogico in Node", Some("node"), true, false),
+    // No visual or interactive thing: the guessed runtime stands.
+    ("a script that renames my photos by date", Some("python"), false, false),
+    ("uno strumento che conta le parole di un file", Some("node"), false, false),
+];
+
+#[test]
+fn a_runtime_the_classifier_guessed_does_not_turn_a_page_into_a_program() {
+    let mut failed = Vec::new();
+    for (text, runtime, graphical, page) in CLASSIFIER_GUESSES {
+        let mut routes = Routes::new();
+        routes.remember(text, json!({"route": "develop", "runtime": runtime, "graphical": graphical, "desktop": false, "source": "model"}));
+        let c = di::developer_request(&json!({"messages": [user(text)]}), true, &routes).expect("a contract");
+        let is_page = c.get("static_format").and_then(Value::as_str) == Some("html");
+        let ok = if *page {
+            is_page && c["runtime"] != json!("rust") && c["needs_launch"] == json!(false) && !truthy(c.get("skill_error").unwrap_or(&Value::Null))
+        } else {
+            !is_page && (runtime.is_none() || c["runtime"].as_str() == *runtime)
+        };
+        if !ok {
+            failed.push(format!("{text} (guess {runtime:?}, graphical {graphical}): want page={page}, got rt={} fmt={} launch={}",
+                c["runtime"], c.get("static_format").unwrap_or(&Value::Null), c["needs_launch"]));
+        }
+    }
+    assert!(failed.is_empty(), "{} of {}:\n  {}", failed.len(), CLASSIFIER_GUESSES.len(), failed.join("\n  "));
+}
+
+/// In a follow-up the first request decides: a page whose route carried a guessed runtime stays a page,
+/// and a delivered script stays a script when a later message asks to draw something.
+#[test]
+fn in_a_follow_up_the_first_request_decides_page_or_program() {
+    for (first, guess, next, page) in [
+        ("a snake I steer with the arrow keys that grows when it eats", "python", "add a pause when I press space", true),
+        ("un serpente che guido con le frecce e che si allunga quando mangia", "python", "aggiungi la pausa con la barra spaziatrice", true),
+        ("write a script that sums the expenses of a csv by month", "python", "now draw a chart of the totals", false),
+        ("scrivi uno script che somma le spese di un csv per mese", "python", "adesso disegna un grafico dei totali", false),
+    ] {
+        let mut routes = Routes::new();
+        let route = json!({"route": "develop", "runtime": guess, "graphical": false, "desktop": false, "source": "model"});
+        routes.remember(first, route.clone());
+        routes.remember(next, route);
+        let body = json!({"messages": [user(first), {"role": "assistant", "content": "Done."}, user(next)]});
+        let c = di::developer_request(&body, true, &routes).expect("a contract");
+        assert_eq!(c["continues"], json!(true), "{next}: {c}");
+        assert_eq!(c.get("static_format").and_then(Value::as_str) == Some("html"), page, "{next}: {c}");
+        assert_eq!(c["runtime"], json!("python"), "{next}: {c}");
+    }
+}

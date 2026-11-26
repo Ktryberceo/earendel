@@ -522,7 +522,7 @@ fn visual_without_technology(request: &str, route: &Value) -> bool {
         r"player|editor|selettore|picker|piano|pianoforte|portfolio|landing|",
         // ...or it is clicked, typed into, drawn on, played or charted.
         r"clic\w*|click\w*|mouse|tastiera|keyboard|grafici|charts?|bottone|bottoni|buttons?|suon\w*|sounds?|",
-        r"sketch\w*|spunt\w*|tick\s+off|battitura|typing)\b"), I);
+        r"sketch\w*|spunt\w*|tick\s+off|battitura|typing|arrow\s+keys?|frecce|tasti\s+freccia|score|punteggio)\b"), I);
     if truthy(get(route, "graphical")) || visual.is_search(&intent) {
         return true;
     }
@@ -844,11 +844,19 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     // host can try with the job's tools, with no external dependencies: for something visual or
     // interactive, one offline HTML page (canvas, Web Audio); otherwise a script (coordinator,
     // 2026-11-25: a game with no language became a native Rust window that never compiled in 15 min).
-    if runtime.is_none() && !result.contains_key("static_format") && visual_without_technology(request, route) {
+    // What the person wrote decides, not a runtime the router guessed (wiped install, build a04c2a1c: a
+    // space shooter routed with `runtime: python` became a tkinter program). In a follow-up the first
+    // request decides, so a delivered script never turns into a page because a later message draws.
+    let first = request.split(FOLLOW_LABEL).next().unwrap_or(request);
+    let named_nothing = named_runtimes(&selection_str(request)).is_empty() && !unsupported().is_search(&selection_str(request));
+    let runtime = if named_nothing && !result.contains_key("static_format") && visual_without_technology(first, route) {
         result.insert("static_format".into(), py::s("html"));
         result.insert("needs_build".into(), json!(false));
         result.insert("needs_launch".into(), json!(false));
-    }
+        None
+    } else {
+        runtime
+    };
     // The router may mark interactive browser content as a native Rust window.
     // Its containing workspace can use the ordinary lightweight runtime.
     let web_page = result.get("static_format").and_then(Value::as_str) == Some("html");
