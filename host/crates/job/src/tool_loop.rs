@@ -138,6 +138,16 @@ pub fn failure_signature(output: &str) -> String {
 /// What a failed run waited for in vain, when its output shows it: the first line naming a timeout,
 /// and failing tests that each lasted about as long as one another (at least a second each), the
 /// length of a wait written in the test. None when the output shows neither.
+/// A run that failed because its program could not listen on a port: what the job's sandbox allows,
+/// said with the failure (collaudo-f72833bb 2026-11-26, an Express API with tests on real endpoints:
+/// «listen EPERM: operation not permitted 127.0.0.1» eight times, 22 minutes; the rule was only in
+/// a skill the model had not read).
+pub fn listen_note(output: &str) -> Option<&'static str> {
+    let denied = output.contains("listen EPERM")
+        || (output.contains("Operation not permitted") && ["bind", "listen", "TcpListener", "server_bind"].iter().any(|w| output.contains(w)));
+    denied.then_some("Not a fault of the code: in this sandbox a server may listen only on 127.0.0.1 at the ports listed in the environment variable EARENDEL_TEST_PORTS (three numbers separated by commas), never on port 0 or on a port you choose. Read the port from that variable in the tests (and let the program take its port from PORT or an argument), keeping a default for the person's Mac, where any port works.")
+}
+
 pub fn waited_note(output: &str) -> Option<String> {
     let timeout = pycompat::pyre!(r"(?i)time[ds]?\s?out|timed out|scadut");
     let line = output.lines().map(str::trim).find(|l| timeout.is_search(l)).map(|l| text::head(l, 160).to_string());
@@ -1851,6 +1861,12 @@ impl Job {
         let short = py::dumps_default(&Value::Object(short_map))?;
         if let Some(note) = self.note_same_failure(name, &key, &result, turn) {
             result = py::merge(&result, &dict(vec![("same_failure", s(&note))]));
+        }
+        if matches!(name, "run_check" | "run_command") && !py::truthy(get(&result, "ok")) {
+            let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
+            if let Some(note) = listen_note(&output) {
+                result = py::merge(&result, &dict(vec![("sandbox", s(note))]));
+            }
         }
         let earlier = earlier_of(&result);
         self.tl(|t| {

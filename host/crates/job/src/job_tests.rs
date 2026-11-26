@@ -3664,3 +3664,16 @@ fn a_refused_rewrite_is_not_refused_for_ever() {
     assert_eq!(fourth["ok"], json!(true), "after three refusals the rewrite is taken: {fourth}");
     assert!(job.st().history.iter().any(|r| r["phase"] == json!("rewrite_after_refusals") && r["path"] == json!("game.js")), "the history says why");
 }
+
+/// collaudo-f72833bb, 2026-11-26: the tests of an Express API started a real server and every run
+/// ended in «listen EPERM». The failed run now says which ports the sandbox gives.
+#[test]
+fn a_run_that_could_not_listen_says_which_ports_the_sandbox_gives() {
+    let node = "node:internal/test_runner/harness:124\n      throw err;\nError: listen EPERM: operation not permitted 127.0.0.1\n    at Server.setupListenHandle [as _listen2] (node:net:2368:21)\n";
+    let note = crate::tool_loop::listen_note(node).unwrap();
+    assert!(note.contains("EARENDEL_TEST_PORTS") && note.contains("Not a fault of the code"), "{note}");
+    let python = "  File \"/usr/lib/python3.12/socketserver.py\", line 473, in server_bind\n    self.socket.bind(self.server_address)\nPermissionError: [Errno 1] Operation not permitted\n";
+    assert!(crate::tool_loop::listen_note(python).is_some());
+    assert!(crate::tool_loop::listen_note("mkdir: test_logs: Operation not permitted\n").is_none(), "a write outside build/ is another rule");
+    assert!(crate::tool_loop::listen_note("AssertionError: 1 !== 2\n").is_none());
+}
