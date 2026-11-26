@@ -44,11 +44,6 @@ impl std::fmt::Display for PyErr {
 type Transport = Box<dyn Fn(Value) -> Value + Send + Sync>;
 static TRANSPORT: OnceLock<Transport> = OnceLock::new();
 
-/// Installed once by the bridge binary: sends a callback request, returns Python's answer.
-pub fn set_transport(transport: Transport) {
-    let _ = TRANSPORT.set(transport);
-}
-
 /// A Python object passed by handle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PyObject {
