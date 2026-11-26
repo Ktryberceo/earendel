@@ -48,17 +48,6 @@ pub const REVIEW_BLOCKS_PER_JOB: i64 = 2;
 /// Acceptance by execution likewise: a stated example can be unreliable (cluster numbers in another order,
 /// a file the spec could not describe) and once took all 80 turns of a correct program (2026-10-25 bench).
 pub const ACCEPTANCE_BLOCKS_PER_JOB: i64 = 3;
-/// Failures of the review model itself (not of the program): the job delivers with a concern instead of failing.
-pub const REVIEW_BREAKDOWNS: [&str; 8] = [
-    "local_model_failed",
-    "local_model_invalid",
-    "local_model_truncated",
-    "local_model_incomplete",
-    "model_output_too_large",
-    "review_output_limit",
-    "review_invalid_json",
-    "review_invalid_answer",
-];
 /// ~4k tokens; p99 of real turns is 14 KB, runaways went to 60 KB (M1.15).
 pub const ACTOR_THINK_BUDGET_BYTES: i64 = 16 * 1024;
 /// The model and its prompt cache outlive a person trying the program (M1.15).
@@ -141,9 +130,6 @@ pub const SUMMARY_MAX_CHARS: usize = 2000;
 /// What a run that left files in its own working directory is told (2026-10-29 S4, LEARNINGS).
 /// Rust host only: the host's checks and window runs start in an empty folder of their own.
 pub const WORKING_DIRECTORY_NOTE: &str = "These files were written relative to the working directory. Opened from the Finder an app starts in /, and the host starts each run in a new empty folder: no later run can find them. Keep the person's data in a fixed per-user folder (a window app: earendel_macos::data_dir) and give each test its own new folder (earendel_macos::test_dir, or a unique folder under std::env::temp_dir()).";
-/// Finishes refused because the observed window app saved into its working directory; then the
-/// job goes on (no single host gate may spend the turn budget, LEARNINGS 2026-10-25).
-pub const WORKING_DIRECTORY_BLOCKS_PER_JOB: i64 = 2;
 /// rust_build's command (developer_workspace._commands): no -O, so build/app is an unoptimised build.
 pub const RUST_BUILD_NOTE: &str = include_str!("jobs_texts/tools_rust_build_note.txt");
 pub const PREVIOUS_NOTE: &str = include_str!("jobs_texts/tools_previous_note.txt");
