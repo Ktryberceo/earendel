@@ -972,3 +972,12 @@ cambiato, risultato misurato, prossimo passo.
 - Aperto: Heavy (42 GB) non si carica con il Mac occupato; nessuno Stop nella chat; un gioco senza la parola «game» va a Python; snellimento (app 6 GB scompattata) e refactoring (R0: −9.441 righe) su rami separati.
 - Prossimo: serie su Heavy e in italiano sull'installazione pulita, notarizzazione, unione in main.
 
+## 2026-11-26 sera — Installazione da zero della build finale, inglese poi italiano su Medium (Claude)
+
+- Due reset completi e due primi avvii (ce4ad10e, poi 89a50780 → 6ff8eb92): chat su Light in 3 min, librerie Python, Node e Rust in 5 min, Medium (Gemma 4 26B-A4B Q8) in 16-17 min; benvenuto, pannelli, fornitori, Stop della chat e del pannello provati.
+- Richieste nuove nell'app vera, giudicate usandole (`output/collaudo-finale/RISULTATI.md`): 14 correzioni con test, tutte cause dell'host (instradamento a parole, contratto «pagina» o «file JSON» sbagliato, guardia delle ripetizioni, modifiche mancate, pip, porta della chat, strumenti del sandbox).
+- Ultima build 6ff8eb92, Medium: Express + jest 108 s, pandas 131 s, timer in una pagina 247 s, Rust con clap 103 s, tutte riuscite; in italiano gioco con correzione 219 s (era 654), progetto Python 258 s (era 769); domanda da un'altra chat durante un lavoro 28 s.
+- Heavy (Qwen3.6 35B-A3B Q8) si carica sul Mac da 64 GB dopo un riavvio: programma Rust giusto ma in 17 minuti.
+- Aperto: il motore resta vivo alla chiusura dell'app; la chat nuova propone «Arc Heavy» anche dove il livello di lavoro è Medium; rumore nel testo della consegna; cambio lingua dal menu non cliccato; snellimento della chat e refactoring R0 fermi sui loro rami; strumenti di sviluppo (Node, Rust, Apple CLT) su un Mac che non li ha.
+- Prossimo: unione in main fatta, build notarizzata sull'SSD; poi strumenti di sviluppo scaricati su richiesta e prova su un utente macOS pulito.
+

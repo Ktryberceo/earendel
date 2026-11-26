@@ -3605,4 +3605,25 @@ evidence: `output/collaudo-finale/RISULTATI.md`.
   three sandbox tests pick up `~/Library/Application Support/Earendel/offline-packages` (cp312 wheels) with
   Homebrew's Python 3.15 and fail. `scripts/check.sh` is unaffected (isolated HOME); run them with
   `EARENDEL_OFFLINE_PACKAGES=/nonexistent` on a Mac that has the app.
+- **Second form of the same routing fault, and the general rule.** After the wishes, «Set up a tiny Express
+  server…» was again settled as a chat (no listed verb) and failed in 9.7 s. The shortcut now needs a question
+  mark: with the routing model away, anything that is not a question is decided by the model (about 10-14 s),
+  whatever its words. Word lists of «work» will always miss a wording.
+- **The setup blamed Earendel's own chat for holding its port.** On the second fresh start, with the Mac busy,
+  «port 47322 is held by a program I cannot see (pid 0)» stopped the setup; the listener was the chat the host
+  had just started. `owner` listed the listeners and then probed the port: a chat that began to listen between
+  the two answered on the port with an empty list. The list is asked again first. «Try again» recovered at once.
+- **One missed edit is enough to take the whole rewrite.** On Qwen3.6 35B-A3B (Heavy) a 17 KB rewrite (148 s of
+  generation) was refused after one `edit_source_missing`; the model deleted the file and wrote it again (137 s).
+- **npm and cargo mirrors download at first start** (385 tarballs, 37 MB; 828 crates, 1.1 GB on disk): with
+  Python, all three were ready five minutes after the first start, and live jobs used express + jest and clap from
+  them. A job is told when an ecosystem is still downloading or missing.
+- **Measured on the last build, fresh install, Medium (Gemma 4 26B-A4B Q8)**: guestbook API with real jest 108 s,
+  pandas analysis 131 s, pomodoro page 247 s, Rust CLI with clap 103 s; Heavy (Qwen3.6 35B-A3B Q8) loads on the
+  64 GB Mac after a reboot but took 17 min for a small Rust tool (512 lines, 34 tokens/s).
+- **Still open, seen live**: quitting the app leaves `earendel-engine serve` alive; a new chat proposes «Arc
+  Heavy» on a 64 GB Mac whose working level is Medium; the delivery lists compiler objects (`build/*.rcgu.o`),
+  quotes the model's own shell comments among the facts, and sometimes names a command without its argument or
+  with `--help`; the download error sentence is Italian in the English app; test folders the model makes stay
+  in the project; the language switch from the Settings menu was not clicked today.
 

@@ -12,6 +12,12 @@
 - `pip install` typed as a command is sent to `install_package`; job commands have `dd`; pytest leaves no cache
   folders in the project.
 - Build: the package check asks for the voice weights only when they ship inside the app.
+- With the routing model out of memory only a question (a question mark) is settled as a chat; everything else
+  is decided by the model.
+- First start also downloads the npm and cargo mirrors (after Python, before the voice); a job is told which
+  libraries are missing right now and why.
+- The setup no longer takes Earendel's own chat for another program holding port 47322.
+- One missed edit is enough for the whole rewrite to be taken; the Node libraries have a name in the downloads.
 
 ### Live test of f72833bb in English (2026-11-26)
 - `check_web` says what each canvas draws, in words a text-only model can read: the share of one flat colour,
