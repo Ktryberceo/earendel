@@ -285,6 +285,15 @@ pub fn source_verification_requested(value: &Value) -> bool {
 /// create or fix anything. Live final27, 2026-11-02: «Esegui i test del progetto e dimmi in una riga
 /// se passano» ran the tests, then edited main.py for 10 minutes. Generic: no words of any test request.
 pub fn run_only_requested(text: &str) -> bool {
+    run_only_in(text, false)
+}
+
+/// [`run_only_requested`] for the last message of a chat; `continues`: it follows a project request
+/// of the same chat, so that project is what runs («compilalo», «avvia il server», «puoi verificare
+/// che compili ancora?» name no runnable word but mean it: routing corpus, 2026-11-26).
+/// The person who forbids any change («don't change anything, just tell me…») and a plain question
+/// that asks for no change («what does the parse function do?») ask for nothing to be written either.
+pub fn run_only_in(text: &str, continues: bool) -> bool {
     let intent = normalize_developer_intent(&py::s(text));
     if intent.is_empty() || cancel().is_search(&intent) {
         return false;
@@ -292,9 +301,37 @@ pub fn run_only_requested(text: &str) -> bool {
     if asks_changes(&intent) {
         return false;
     }
-    let runs = pyre!(r"\b(?:esegu\w*|lanci\w*|avvi\w*|run|execute|launch|start|controll\w*|verific\w*|check|verify|testa|compil\w*|compile|build)\b", I);
+    if forbids_changes(&intent) {
+        return true;
+    }
+    // A question about the project («what does the parse function do?», «cosa fa la funzione…?»). Only
+    // one that opens with a question word: «puoi renderlo più veloce?» asks for a change in a verb no
+    // list holds, and a complaint («why doesn't it start?», «perché non parte?») wants it fixed.
+    if continues
+        && intent.ends_with('?')
+        && pyre!(r"^(?:(?:e|ma|and|but|ok)\s+)?(?:what|which|where|who|cosa|cos|che\s+cosa|quale|quali|dove|chi)\b", I).is_search(&intent)
+        && !pyre!(r"\b(?:non|not|no|never|mai)\b|n\W?t\b", I).is_search(&intent)
+    {
+        return true;
+    }
+    let runs = pyre!(r"\b(?:esegu\w*|lanci\w*|rilanci\w*|avvi\w*|run|rerun|execute|launch|start|controll\w*|verific\w*|check|verify|testa|compil\w*|compile|build)\b", I);
+    // «it doesn't start», «il progetto non compila»: a complaint, which wants it fixed.
+    if pyre!(concat!(r"\b(?:non|not|never|mai|doesn\W?t|don\W?t|won\W?t|can\W?t|cannot|isn\W?t|didn\W?t)\s+(?:\w+\s+)?",
+                     r"(?:si\s+)?(?:esegu\w*|lanci\w*|avvi\w*|run\w*|execut\w*|launch\w*|start\w*|compil\w*|build\w*|parte|partire|work\w*|funzion\w*)\b"), I)
+        .is_search(&intent)
+    {
+        return false;
+    }
     let runnable = pyre!(r"\b(?:test|tests|build|compila|compile|compiles|progetto|project|programma|program|app|suite|script|pytest|cargo|npm|make)\b", I);
-    runs.is_search(&intent) && runnable.is_search(&intent)
+    runs.is_search(&intent) && (continues || runnable.is_search(&intent))
+}
+
+/// «senza cambiare nulla», «non modificare niente», «don't change anything»: no file is to change.
+fn forbids_changes(intent: &str) -> bool {
+    pyre!(concat!(
+        r"\b(?:senza|without)\s+(?:\w+\s+)?(?:cambi\w*|modific\w*|toccar\w*|chang\w*|modify\w*|touch\w*|edit\w*)\b|",
+        r"\b(?:non|don\W?t|do\s+not)\s+(?:cambi\w*|modific\w*|toccar\w*|tocc\w*|change|modify|touch|edit)\b"
+    ), I).is_search(intent)
 }
 
 /// Verbs that ask to change, create or fix something, once «senza cambiare nulla» and the like are left out.
@@ -313,7 +350,7 @@ fn asks_changes(intent: &str) -> bool {
         // Asking for a new thing in other words (collaudo-f72833bb 2026-11-26: «Make a Rust
         // command-line tool … Include tests that run with cargo test» was taken as «only run the tests»).
         r"(?:make|build)\s+(?:me\s+)?(?:a|an|one|some|two|three)\b|includ\w*|prepar\w*|produc\w*|costrui\w*|realizz\w*|",
-        r"fammi|fai\s+(?:un|una|uno)\b|mi\s+serv\w+|i\s+(?:need|want|would\s+like)\b|vorrei|voglio)"
+        r"fammi\b(?!\s+\w+(?:are|ere|ire)\b)|fai\s+(?:un|una|uno)\b|mi\s+serv\w+|i\s+(?:need|want|would\s+like)\b|vorrei|voglio)"
     ), I).is_search(&kept)
 }
 
@@ -405,14 +442,16 @@ fn set_invalid(result: &mut Map<String, Value>) {
 }
 
 fn unsupported() -> &'static Re {
-    pyre!(r"\b(?:in|using|con|with)\s+(?:(?:go|golang|java|kotlin|swift|ruby|php)\b|(?:c\+\+|c#)(?!\w))", I)
+    pyre!(concat!(r"\b(?:in|using|con|with)\s+(?:(?:go|golang|java|kotlin|swift|ruby|php)\b|(?:c\+\+|c#)(?!\w))|",
+                  r"(?:\b(?:golang|java|kotlin|swift|ruby|php)\b|\bc(?:\+\+|#))\s+(?:program\w*|app\w*|script|tool|cli|library|server|game|project)\b"), I)
 }
 
 fn named_runtimes(intent: &str) -> Vec<&'static str> {
     [
-        ("rust", pyre!(r"\brust\b", I).is_search(intent)),
+        // A project named by its toolchain («a cargo project», «un pacchetto npm»), not a mention («svuota la cache di npm»).
+        ("rust", pyre!(r"\brust\b|\bcargo\s+(?:project|package|crate|workspace)s?\b|\b(?:progett\w*|pacchett\w*|project|package)\s+cargo\b", I).is_search(intent)),
         ("python", pyre!(r"\bpython(?:3)?\b", I).is_search(intent)),
-        ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b", I).is_search(intent)),
+        ("node", pyre!(r"\b(?:node(?:\.js)?|javascript|typescript|react|vue|svelte)\b|\bnpm\s+(?:project|package|module|library)s?\b|\b(?:progett\w*|pacchett\w*|modul\w*|librer\w*|project|package)\s+npm\b", I).is_search(intent)),
         // A bash, zsh or sh script (collaudo-unica, 2026-11-25: it became Python).
         // The script asked for, not a mention: «uno script bash», «a zsh script», «in bash» (a `.sh` file
         // read by a Python program or «runs bash commands» is not one).
@@ -421,6 +460,17 @@ fn named_runtimes(intent: &str) -> Vec<&'static str> {
     .into_iter()
     .filter_map(|(runtime, found)| found.then_some(runtime))
     .collect()
+}
+
+/// A request for a program with a native window of its own («an app with a native mac window», «un'app
+/// desktop … in una finestra»), not a web page and not a command line. The chat's rule route has no
+/// classifier to say so (routing corpus, 2026-11-26: such requests got a Python script, or a Rust
+/// program with no window to start). «Mostra»/«show» alone is not one (0.2.8: a CLI that shows groups).
+pub fn asks_for_window(request: &str) -> bool {
+    let intent = selection_str(request);
+    pyre!(r"\b(?:finestr\w*|windows?|windowed|desktop|nativ[ao]|native|menu\s*bar|barra\s+dei\s+menu)\b", I).is_search(&intent)
+        && !pyre!(concat!(r"\b(?:html|pagina|page|browser|web|sito|website|webapp|terminale|terminal|riga\s+di\s+comando|",
+                          r"command[- ]line|cli|python|node(?:\.js)?|javascript|typescript|react)\b"), I).is_search(&intent)
 }
 
 /// A visual or interactive request that names no language, no technology and no native window.
@@ -437,7 +487,7 @@ fn visual_without_technology(request: &str, route: &Value) -> bool {
     }
     let visual = pyre!(concat!(
         r"\b(?:gioc\w*|videogioc\w*|games?|animazion\w*|animat\w*|visualizzazion\w*|visuali[sz]\w*|simulazion\w*|simulator\w*|",
-        r"simulat\w*|grafic[oi]\s+interattiv\w*|interattiv\w*|interactive|disegn\w*|draw\w*|quiz)\b"), I);
+        r"simul\w*|grafic[oi]\s+interattiv\w*|interattiv\w*|interactive|disegn\w*|draw\w*|quiz)\b"), I);
     visual.is_search(&intent) || truthy(get(route, "graphical"))
 }
 
@@ -567,7 +617,8 @@ pub fn contract(request: &str) -> Value {
     let request_value = py::s(request);
     result.insert("needs_migration".into(), Value::Bool(migration_requested(&request_value)));
     result.insert("source_readonly".into(), Value::Bool(source_verification_requested(&request_value)));
-    result.insert("run_only".into(), Value::Bool(last_request(request).is_some_and(|r| run_only_requested(r) || inspection_requested(r))));
+    let continues = request.contains(FOLLOW_LABEL);
+    result.insert("run_only".into(), Value::Bool(last_request(request).is_some_and(|r| run_only_in(r, continues) || inspection_requested(r))));
     result.insert("limit_s".into(), json!(DEVELOPER_LIMIT_S));
     result.insert("prerequisites".into(), prerequisites(runtime));
     let names: Vec<String> = pyre!(r#"\b(?:progetto|project)\s+(?:chiamato|denominato|named)\s+("[^"\n]*"|“[^”\n]*”|\S+)"#, I)

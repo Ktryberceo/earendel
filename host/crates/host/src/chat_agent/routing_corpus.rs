@@ -1,0 +1,344 @@
+//! Routing corpus (night of 2026-11-26): requests a person would type, written for this test only (none
+//! taken from the repository's tests, the bench or `output/`), with the reading a person means. Two
+//! of six live requests failed on 2026-11-26 only because nobody had typed their wording before.
+//!
+//! Each request goes through the real [`route_request`] (rules, then the rescues). When the rules leave
+//! it to the classifier, a stand-in classifier answers what a correct one would (the expected path and,
+//! for a job, whether it has a native window) but names no language: the host's reading must then be
+//! right by itself. A follow-up is routed after its earlier request, in the same chat. The contract
+//! comes from [`di::developer_request`], as the job gets it.
+//!
+//! Spec: alternatives separated by ` | `, each `chat`, `file`, `job` or `run` (a job that only runs or
+//! reads, `run_only`), then for a job `rt=<rust|python|node|shell|any>`, and when they apply `fmt=html`,
+//! `role=<backend|frontend>`, `launch` (a native window to start), `err` (the input help, no job).
+//! A line with alternatives is a reading this corpus could not decide; the report names them.
+
+use super::*;
+
+struct Stand {
+    asked: usize,
+    answer: Map<String, Value>,
+}
+
+struct Idle;
+
+impl ModelStream for Idle {
+    fn start(&mut self, _: &Value, _: f64) -> Result<(), StreamError> {
+        panic!("the stand-in classifier answers; no model is asked")
+    }
+    fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {
+        Ok(None)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Want {
+    kind: String,
+    rt: Option<String>,
+    fmt: Option<String>,
+    role: String,
+    launch: bool,
+    err: bool,
+}
+
+fn parse(spec: &str) -> Vec<Want> {
+    spec.split(" | ")
+        .map(|alt| {
+            let mut parts = alt.split_whitespace();
+            let kind = parts.next().unwrap().to_string();
+            assert!(["chat", "file", "job", "run"].contains(&kind.as_str()), "{spec}");
+            let mut want = Want { kind, rt: None, fmt: None, role: "development".into(), launch: false, err: false };
+            for part in parts {
+                match part.split_once('=') {
+                    Some(("rt", v)) => want.rt = Some(v.into()),
+                    Some(("fmt", v)) => want.fmt = Some(v.into()),
+                    Some(("role", v)) => want.role = v.into(),
+                    None if part == "launch" => want.launch = true,
+                    None if part == "err" => want.err = true,
+                    _ => panic!("{spec}: {part}"),
+                }
+            }
+            assert!(!["job", "run"].contains(&want.kind.as_str()) || want.rt.is_some() || want.err, "{spec}: a job names its runtime");
+            want
+        })
+        .collect()
+}
+
+/// What the host made of one turn: the path, and for a job its contract fields.
+#[derive(Debug)]
+struct Got {
+    path: String,
+    by_rule: bool,
+    contract: Option<Value>,
+}
+
+impl Got {
+    fn matches(&self, want: &Want) -> bool {
+        let path = if want.kind == "run" { "job" } else { want.kind.as_str() };
+        if self.path != path {
+            return false;
+        }
+        let Some(c) = &self.contract else { return path != "job" };
+        let err = truthy(&c["skill_error"]);
+        if err || want.err {
+            return err == want.err;
+        }
+        (want.rt.as_deref() == Some("any") || c["runtime"].as_str() == want.rt.as_deref())
+            && c.get("static_format").and_then(Value::as_str) == want.fmt.as_deref()
+            && c["run_only"] == json!(want.kind == "run")
+            && c["role"].as_str() == Some(want.role.as_str())
+            && c["needs_launch"] == json!(want.launch)
+    }
+
+    fn describe(&self) -> String {
+        let rule = if self.by_rule { "rule" } else { "classifier" };
+        match &self.contract {
+            Some(c) if self.path == "job" => format!(
+                "job ({rule}) rt={} fmt={} ro={} role={} launch={} err={}",
+                c["runtime"], c.get("static_format").unwrap_or(&Value::Null), c["run_only"], c["role"], c["needs_launch"],
+                c.get("skill_error").unwrap_or(&Value::Null)
+            ),
+            _ => format!("{} ({rule})", self.path),
+        }
+    }
+}
+
+fn route_turn(messages: &[Value], want: &Want, routes: &mut Routes) -> Got {
+    let mut body = json!({"model": "qwen3.6:35b-coding", "messages": messages});
+    let mut answer = empty_action(match want.kind.as_str() {
+        "run" | "job" => "develop",
+        other => other,
+    });
+    answer.insert("graphical".into(), json!(want.launch));
+    let mut stand = Stand { asked: 0, answer };
+    let mut decide = |_: Value, _: bool| {
+        stand.asked += 1;
+        Ok(Value::Object(stand.answer.clone()))
+    };
+    let route = route_request(&mut body, false, None, Some(&mut decide), routes, None, &mut Idle).unwrap().expect("a route");
+    let path = match route["route"].as_str().unwrap() {
+        "develop" => "job",
+        other => other,
+    }
+    .to_string();
+    let contract = (path == "job").then(|| di::developer_request(&body, true, routes)).flatten();
+    let path = if path == "job" && contract.is_none() { "job without contract".into() } else { path };
+    Got { path, by_rule: stand.asked == 0, contract }
+}
+
+/// Earlier requests a follow-up continues: (key, text, spec).
+const PRIORS: [(&str, &str, &str); 10] = [
+    ("py_en", "write a script that turns a csv of expenses into a json summary", "job rt=python"),
+    ("page_en", "make a breakout game I can play in the browser", "job rt=python fmt=html"),
+    ("rust_en", "create a rust cli that hashes every file in a directory", "job rt=rust"),
+    ("node_en", "write a node.js server that returns the current time as json", "job rt=node role=backend"),
+    ("py_it", "scrivi uno script che trasforma un csv di spese in un riepilogo json", "job rt=python"),
+    ("page_it", "fammi un gioco breakout da giocare nel browser", "job rt=python fmt=html"),
+    ("rust_it", "crea un programma da riga di comando in rust che calcola l'hash di ogni file di una cartella", "job rt=rust"),
+    ("node_it", "scrivi un server node.js che risponde con l'ora corrente in json", "job rt=node role=backend"),
+    ("win_en", "build me a desktop app in rust with a window that shows a stopwatch", "job rt=rust launch"),
+    ("win_it", "fammi un'app desktop in rust con una finestra che mostra un cronometro", "job rt=rust launch"),
+];
+
+/// (language, prior key or "", request, spec).
+const CORPUS: &[(&str, &str, &str, &str)] = &[
+    // English: chat.
+    ("en", "", "hey, how are you?", "chat"),
+    ("en", "", "What's the difference between a process and a thread?", "chat"),
+    ("en", "", "can you explain what a closure is in javascript", "chat"),
+    ("en", "", "how do i reverse a list in python", "chat"),
+    ("en", "", "Why does the Rust compiler complain that a borrowed value does not live long enough?", "chat"),
+    ("en", "", "Show me an example of a for loop in Go", "chat"),
+    ("en", "", "tell me a joke about programmers", "chat"),
+    ("en", "", "Translate good morning into Japanese", "chat"),
+    ("en", "", "how would I build a neural network from scratch?", "chat"),
+    ("en", "", "I'd like to learn how to make games, where do I start?", "chat"),
+    ("en", "", "Is Python or Rust better for a beginner?", "chat"),
+    ("en", "", "What can you do?", "chat"),
+    ("en", "", "answer in JSON: list three primary colours", "chat"),
+    ("en", "", "write a haiku about compilers", "chat"),
+    ("en", "", "I wrote a program that crashes when the list is empty, what could cause that?", "chat"),
+    ("en", "", "what's a good name for a weather app?", "chat"),
+    ("en", "", "Write a shell one-liner to find files bigger than 1GB", "chat | job rt=shell"),
+    // English: files.
+    ("en", "", "Give me a CSV file with the 10 largest countries by area", "file"),
+    ("en", "", "export a PDF with a short summary of the French revolution", "file"),
+    ("en", "", "make a spreadsheet with my monthly budget categories", "file"),
+    ("en", "", "Write a markdown file with a packing list for a ski trip", "file"),
+    ("en", "", "Generate a JSON file listing the planets with their mass and radius", "file"),
+    // English: new jobs.
+    ("en", "", "write me a python script that renames all the jpg files in a folder by the date they were taken", "job rt=python"),
+    ("en", "", "I'd like a small tool that converts celsius to fahrenheit", "job rt=python"),
+    ("en", "", "make a tetris-like game i can play in the browser", "job rt=python fmt=html"),
+    ("en", "", "Build a REST API in Python for a todo list stored in SQLite", "job rt=python role=backend"),
+    ("en", "", "Create a command line app in Rust that counts the words in a file", "job rt=rust"),
+    ("en", "", "Please write a bash script that backs up my Documents folder every night", "job rt=shell"),
+    ("en", "", "Can you make me a snake game?", "job rt=python fmt=html"),
+    ("en", "", "I need a script to merge several CSV files into one", "job rt=python"),
+    ("en", "", "build me a calculator app with a native mac window", "job rt=rust launch"),
+    ("en", "", "Create a desktop app in Rust that shows a clock in a window", "job rt=rust launch"),
+    ("en", "", "Write a Node.js server that serves the files of a folder", "job rt=node role=backend"),
+    ("en", "", "I want a React frontend for a recipe list", "job rt=node role=frontend"),
+    ("en", "", "a React frontend and a Python FastAPI backend for a notes app", "job rt=any | job err"),
+    ("en", "", "Make a website for my bakery with a menu page and a contact page", "job rt=node role=frontend | job rt=python fmt=html"),
+    ("en", "", "Create a single HTML page with an interactive periodic table", "job rt=python fmt=html"),
+    ("en", "", "Write a C++ program that sorts numbers", "job err"),
+    ("en", "", "Could you write a program that simulates a bouncing ball with gravity?", "job rt=python fmt=html"),
+    ("en", "", "Write a python program that draws a fractal tree", "job rt=python"),
+    ("en", "", "create a typescript library for parsing dates, with unit tests", "job rt=node"),
+    ("en", "", "make a cargo project for a tiny key-value store, tests included", "job rt=rust"),
+    ("en", "", "set up an npm package that formats phone numbers", "job rt=node"),
+    ("en", "", "Build a pomodoro timer", "job rt=python | job rt=python fmt=html"),
+    ("en", "", "make a quiz app about world capitals", "job rt=python fmt=html"),
+    ("en", "", "can u make a todo list app thx", "job rt=python | job rt=python fmt=html"),
+    ("en", "", "writ a pyhton scrpit that sums the numbers in a file", "job rt=python"),
+    ("en", "", "a script that sorts my photos into folders by year, could you write that?", "job rt=python"),
+    ("en", "", "Write a script that runs every morning and checks the weather", "job rt=python"),
+    ("en", "", "Write a Rust program and a Python script that both print the primes below 100", "job rt=any | job err"),
+    // English: follow-ups after a delivery.
+    ("en", "py_en", "Run the tests", "run rt=python"),
+    ("en", "page_en", "it doesn't start", "job rt=python fmt=html"),
+    ("en", "page_en", "now add a high score table", "job rt=python fmt=html"),
+    ("en", "page_en", "the score never resets when I lose, fix it", "job rt=python fmt=html"),
+    ("en", "py_en", "can you add a --verbose flag?", "job rt=python"),
+    ("en", "rust_en", "compile it and tell me if there are warnings", "run rt=rust"),
+    ("en", "py_en", "just run it on the sample file and show me the output", "run rt=python"),
+    ("en", "py_en", "What does the parse function in my project do?", "run rt=python | chat"),
+    ("en", "rust_en", "Can you check whether the project still compiles?", "run rt=rust"),
+    ("en", "py_en", "please look at the code and tell me where the config file is read", "run rt=python"),
+    ("en", "py_en", "Don't change anything, just tell me which tests fail", "run rt=python"),
+    ("en", "py_en", "ok go ahead", "job rt=python"),
+    ("en", "py_en", "thanks, that works great", "chat"),
+    ("en", "py_en", "what language did you write it in?", "chat"),
+    ("en", "py_en", "Make it faster", "job rt=python"),
+    ("en", "py_en", "Fix the bug where negative amounts crash the summary", "job rt=python"),
+    ("en", "py_en", "Write unit tests for the project and make sure they pass", "job rt=python"),
+    ("en", "node_en", "start the server", "run rt=node role=backend"),
+    ("en", "py_en", "explain the code you wrote", "run rt=python | chat"),
+    ("en", "win_en", "the window is too small, make it bigger", "job rt=rust launch"),
+    ("en", "win_en", "launch it again", "run rt=rust launch"),
+    ("en", "rust_en", "the project doesn't compile anymore", "job rt=rust"),
+    ("en", "page_en", "why doesn't it start?", "job rt=python fmt=html"),
+    ("en", "py_en", "could you make it print the totals in euros?", "job rt=python"),
+    // Italian: chat.
+    ("it", "", "ciao!", "chat"),
+    ("it", "", "che cos'è una variabile d'ambiente?", "chat"),
+    ("it", "", "mi spieghi la differenza tra git merge e git rebase", "chat"),
+    ("it", "", "come si legge un file json in python?", "chat"),
+    ("it", "", "perchè il mio programma in python va in loop?", "chat"),
+    ("it", "", "mostrami un esempio di classe in Java", "chat"),
+    ("it", "", "raccontami una barzelletta sui programmatori", "chat"),
+    ("it", "", "traduci in inglese: il gatto è sul tavolo", "chat"),
+    ("it", "", "come costruirei una rete neurale da zero?", "chat"),
+    ("it", "", "vorrei imparare a fare videogiochi, da dove comincio?", "chat"),
+    ("it", "", "meglio Python o Rust per iniziare?", "chat"),
+    ("it", "", "cosa sai fare?", "chat"),
+    ("it", "", "rispondi in JSON: tre colori primari", "chat"),
+    ("it", "", "scrivi una poesia sui compilatori", "chat"),
+    ("it", "", "dimmi il comando per trovare i file più grandi di 1GB", "chat"),
+    ("it", "", "il file main.py, cosa fa di solito in un progetto?", "chat"),
+    ("it", "", "voglio capire come funziona un programma che usa i thread", "chat"),
+    ("it", "", "ho fatto un programma che si blocca quando la lista è vuota, secondo te perché?", "chat"),
+    // Italian: files.
+    ("it", "", "fammi un file CSV con le regioni italiane e i loro capoluoghi", "file"),
+    ("it", "", "preparami un PDF con la ricetta della carbonara", "file"),
+    ("it", "", "crea un foglio Excel per le spese di casa", "file"),
+    ("it", "", "scrivi in un file di testo la lista delle cose da portare in vacanza", "file"),
+    ("it", "", "genera un file JSON con i pianeti, la loro massa e il raggio", "file"),
+    // Italian: new jobs.
+    ("it", "", "mi faresti uno script che rinomina le foto con la data dello scatto", "job rt=python"),
+    ("it", "", "serve un programmino per convertire euro in dollari", "job rt=python"),
+    ("it", "", "vorrei un gioco tipo pong da giocare nel browser", "job rt=python fmt=html"),
+    ("it", "", "Scrivimi un'API in Python con FastAPI per gestire le prenotazioni", "job rt=python role=backend"),
+    ("it", "", "crea un'applicazione da riga di comando in Rust che calcola il codice fiscale", "job rt=rust"),
+    ("it", "", "uno script bash che pulisce la cartella dei download, per favore", "job rt=shell"),
+    ("it", "", "fammi il gioco dell'impiccato", "job rt=python fmt=html"),
+    ("it", "", "ho bisogno di uno script per unire dei PDF", "job rt=python"),
+    ("it", "", "fammi una calcolatrice con una finestra per il Mac", "job rt=rust launch"),
+    ("it", "", "crea un'app desktop in Rust che mostra l'ora in una finestra", "job rt=rust launch"),
+    ("it", "", "scrivi un server in Node che serve i file di una cartella", "job rt=node role=backend"),
+    ("it", "", "voglio un frontend React per una lista di ricette", "job rt=node role=frontend"),
+    ("it", "", "un frontend in React e un backend in Python per le note", "job rt=any | job err"),
+    ("it", "", "fammi un sito per la mia pizzeria con il menù e i contatti", "job rt=node role=frontend | job rt=python fmt=html"),
+    ("it", "", "crea una pagina HTML con una tavola periodica interattiva", "job rt=python fmt=html"),
+    ("it", "", "scrivi un programma in C++ che ordina dei numeri", "job err"),
+    ("it", "", "potresti scrivere un programma che simula una palla che rimbalza con la gravità?", "job rt=python fmt=html"),
+    ("it", "", "scrivi un programma python che disegna un albero frattale", "job rt=python"),
+    ("it", "", "crea una libreria typescript per leggere le date, con i test", "job rt=node"),
+    ("it", "", "fammi un progetto cargo per un piccolo database chiave-valore", "job rt=rust"),
+    ("it", "", "prepara un pacchetto npm che formatta i numeri di telefono", "job rt=node"),
+    ("it", "", "fammi un timer pomodoro", "job rt=python | job rt=python fmt=html"),
+    ("it", "", "crea un quiz sulle capitali del mondo", "job rt=python fmt=html"),
+    ("it", "", "mi fai un'app per la lista della spesa?", "job rt=python | job rt=python fmt=html"),
+    ("it", "", "fammi un programa che conta le parole di un testo", "job rt=python"),
+    ("it", "", "un convertitore da metri a piedi, me lo scrivi?", "job rt=python"),
+    ("it", "", "Per favore crea uno script zsh che svuota la cache di npm", "job rt=shell"),
+    ("it", "", "Scrivi uno script Python e uno bash per fare il backup", "job rt=any | job err"),
+    ("it", "", "un programma che ogni mattina controlla il meteo, me lo prepari?", "job rt=python"),
+    // Italian: follow-ups after a delivery.
+    ("it", "py_it", "lancia i test", "run rt=python"),
+    ("it", "page_it", "non parte", "job rt=python fmt=html"),
+    ("it", "page_it", "adesso aggiungi il punteggio massimo", "job rt=python fmt=html"),
+    ("it", "page_it", "quando perdo il punteggio non si azzera, sistemalo", "job rt=python fmt=html"),
+    ("it", "py_it", "aggiungi un'opzione per scegliere la valuta", "job rt=python"),
+    ("it", "rust_it", "compilalo e dimmi se ci sono warning", "run rt=rust"),
+    ("it", "py_it", "eseguilo col file di esempio e fammi vedere l'output", "run rt=python"),
+    ("it", "py_it", "cosa fa la funzione principale del progetto?", "run rt=python | chat"),
+    ("it", "rust_it", "puoi verificare che compili ancora?", "run rt=rust"),
+    ("it", "py_it", "guarda il codice e dimmi dove viene letta la configurazione", "run rt=python"),
+    ("it", "py_it", "non cambiare niente, dimmi solo quali test falliscono", "run rt=python"),
+    ("it", "py_it", "ok procedi", "job rt=python"),
+    ("it", "py_it", "grazie, funziona benissimo", "chat"),
+    ("it", "py_it", "in che linguaggio l'hai scritto?", "chat"),
+    ("it", "py_it", "rendilo più veloce", "job rt=python"),
+    ("it", "py_it", "correggi il bug per cui le spese negative fanno crashare il riepilogo", "job rt=python"),
+    ("it", "py_it", "scrivi i test per il progetto e falli passare", "job rt=python"),
+    ("it", "node_it", "avvia il server", "run rt=node role=backend"),
+    ("it", "py_it", "spiegami il codice che hai scritto", "run rt=python | chat"),
+    ("it", "win_it", "la finestra è troppo piccola, ingrandiscila", "job rt=rust launch"),
+    ("it", "win_it", "rilancialo", "run rt=rust launch"),
+    ("it", "rust_it", "il progetto non compila più", "job rt=rust"),
+    ("it", "page_it", "perché non si avvia?", "job rt=python fmt=html"),
+    ("it", "py_it", "puoi renderlo più veloce?", "job rt=python"),
+];
+
+fn user(text: &str) -> Value {
+    json!({"role": "user", "content": text})
+}
+
+#[test]
+fn the_routing_corpus_reads_each_request_as_a_person_means_it() {
+    let (mut failed, mut undecided, mut deferred) = (Vec::new(), Vec::new(), 0usize);
+    let (en, it) = (CORPUS.iter().filter(|c| c.0 == "en").count(), CORPUS.iter().filter(|c| c.0 == "it").count());
+    assert!(CORPUS.len() >= 120 && en.abs_diff(it) <= 10, "{en} English, {it} Italian");
+    for (_, prior, text, spec) in CORPUS {
+        let wants = parse(spec);
+        let mut routes = Routes::new();
+        let mut messages = Vec::new();
+        if !prior.is_empty() {
+            let (_, prior_text, prior_spec) = PRIORS.iter().find(|p| p.0 == *prior).unwrap_or_else(|| panic!("{prior}"));
+            let prior_want = &parse(prior_spec)[0];
+            messages.push(user(prior_text));
+            let got = route_turn(&messages, prior_want, &mut routes);
+            if !got.matches(prior_want) {
+                failed.push(format!("{prior_text} (earlier request of «{text}»)\n    want {prior_spec}\n    got  {}", got.describe()));
+                continue;
+            }
+            messages.push(json!({"role": "assistant", "content": "Done: here is what ran and what it printed."}));
+        }
+        messages.push(user(text));
+        let got = route_turn(&messages, &wants[0], &mut routes);
+        if !got.by_rule {
+            deferred += 1;
+        }
+        if wants.len() > 1 {
+            undecided.push(format!("{text} -> {}", got.describe()));
+        }
+        if !wants.iter().any(|w| got.matches(w)) {
+            failed.push(format!("{text}\n    want {spec}\n    got  {}", got.describe()));
+        }
+    }
+    eprintln!("routing corpus: {} requests ({en} English, {it} Italian), {deferred} left to the classifier", CORPUS.len());
+    eprintln!("undecided readings:\n  {}", undecided.join("\n  "));
+    assert!(failed.is_empty(), "{} of {} misread:\n  {}", failed.len(), CORPUS.len(), failed.join("\n  "));
+}
