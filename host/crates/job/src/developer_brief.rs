@@ -770,11 +770,18 @@ pub fn blocking_questions(brief: &Value) -> Result<Vec<Value>, PyFail> {
     let brief = if truthy(brief) { brief.clone() } else { json!({}) };
     let mut out = Vec::new();
     for q in questions(&brief)? {
-        if truthy(pyv::get_or_null(&q, "changes_result")?) {
+        if stops_the_job(&q)? {
             out.push(q);
         }
     }
     Ok(out)
+}
+
+/// A question stops the job only when the brief has no default for it: with a default the job goes
+/// on and the delivery says which choice was made, so the person corrects it in the chat instead of
+/// waiting for a round trip before anything exists.
+fn stops_the_job(q: &Value) -> Result<bool, PyFail> {
+    Ok(truthy(pyv::get_or_null(q, "changes_result")?) && !truthy(pyv::get_or_null(q, "default")?))
 }
 
 fn concat(prefix: &str, value: &Value) -> Result<String, PyFail> {
@@ -840,7 +847,7 @@ pub fn understood(brief: &Value, limit: i128) -> Result<String, PyFail> {
     lines.extend(target_notes(brief));
     let mut assumed = Vec::new();
     for q in questions(brief)? {
-        if !truthy(pyv::get_or_null(&q, "changes_result")?) && truthy(pyv::get_or_null(&q, "default")?) {
+        if !stops_the_job(&q)? && truthy(pyv::get_or_null(&q, "default")?) {
             assumed.push(q);
         }
     }
@@ -863,12 +870,7 @@ pub fn questions_text(brief: &Value) -> Result<String, PyFail> {
     let asked = blocking_questions(brief)?;
     let mut lines = vec![understood(brief, 10)?, String::new(), earendel_i18n::tr("Prima di scrivere il codice mi serve sapere:").to_string()];
     for (i, q) in asked.iter().enumerate() {
-        let mut line = format!("{}. {}", i + 1, pyv::fstr(pyv::idx(q, "question")?));
-        let default = pyv::get_or_null(q, "default")?;
-        if truthy(default) {
-            line += &earendel_i18n::trf!(" (altrimenti: {})", pyv::fstr(pyv::idx(q, "default")?));
-        }
-        lines.push(line);
+        lines.push(format!("{}. {}", i + 1, pyv::fstr(pyv::idx(q, "question")?)));
     }
     lines.push(earendel_i18n::tr("Rispondi qui e riprendo da questa richiesta.").to_string());
     Ok(lines.join("\n"))
@@ -1102,11 +1104,11 @@ mod tests {
     #[test]
     fn the_questions_before_a_job_follow_the_apps_language() {
         let brief = json!({"goal": "A football game.", "requirements": ["a", "b"], "interfaces": [], "constraints": [], "acceptance": [], "targets": [],
-            "open_questions": [{"question": "How many players?", "default": "One against one.", "changes_result": true}]});
+            "open_questions": [{"question": "How many players?", "default": "", "changes_result": true}]});
         let english = earendel_i18n::in_english(|| questions_text(&brief).unwrap());
         assert!(english.starts_with("Here is what I will make: A football game."), "{english}");
-        assert!(english.contains("Before I write the code I need to know:") && english.contains("(otherwise: One against one.)") && english.ends_with("Answer here and I carry on from this request."), "{english}");
-        for italian in ["Ecco", "Prima di", "altrimenti", "Rispondi"] {
+        assert!(english.contains("Before I write the code I need to know:") && english.contains("1. How many players?") && english.ends_with("Answer here and I carry on from this request."), "{english}");
+        for italian in ["Ecco", "Prima di", "Rispondi"] {
             assert!(!english.contains(italian), "{italian}: {english}");
         }
         assert!(questions_text(&brief).unwrap().starts_with("Ecco cosa preparo: A football game."));
@@ -1168,6 +1170,18 @@ mod tests {
         assert!(text.starts_with("Ecco cosa preparo: Uno strumento che conta i colori."));
         assert!(text.contains("tema scuro"));
         assert!(blocking_questions(&brief()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_question_with_a_default_never_stops_the_job() {
+        let mut b = brief();
+        b["open_questions"] = json!([
+            {"question": "Si spara o si schiva?", "changes_result": true, "default": "si spara"},
+            {"question": "Quale file leggo?", "changes_result": true, "default": ""}]);
+        let asked = blocking_questions(&b).unwrap();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0]["question"], "Quale file leggo?");
+        assert!(understood(&b, 10).unwrap().contains("si spara"));
     }
 
     #[test]

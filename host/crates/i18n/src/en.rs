@@ -173,7 +173,6 @@ pub static EN: &[(&str, &str)] = &[
     ("… e altri {} requisiti.", "… and {} more requirements."),
     ("Dove non l’hai detto, scelgo: {}.", "Where you did not say, I choose: {}."),
     ("Prima di scrivere il codice mi serve sapere:", "Before I write the code I need to know:"),
-    (" (altrimenti: {})", " (otherwise: {})"),
     ("Rispondi qui e riprendo da questa richiesta.", "Answer here and I carry on from this request."),
     ("Il modulo non ha raggiunto la chat.", "The module did not reach the chat."),
     ("Il progetto appartiene a un’altra finestra.", "The project belongs to another window."),
