@@ -20,7 +20,7 @@
 
 use super::recall::{declare_message, Declare};
 use super::services::{DeveloperRuntime, Writer};
-use super::state::{lock, turn_busy, Host, LocalFuture, Task, Trace, TraceRef, Turn, TurnRef};
+use super::state::{lock, turn_busy, Host, LocalFuture, Task, TraceRef, TurnRef};
 use super::view::{self, Headers};
 use super::{monotonic, Fail};
 use crate::developer_runtime::live::LiveView;
@@ -1735,10 +1735,6 @@ fn slots_in(reply: Option<&[u8]>, model: &str) -> usize {
         .map(|n| n.clamp(1, 4) as usize)
         .unwrap_or(1)
 }
-
-/// `Trace` and `Turn` re-exported for the tests of this module.
-pub type TraceAlias = Trace;
-pub type TurnAlias = Turn;
 
 #[cfg(test)]
 mod delegate_tests {
