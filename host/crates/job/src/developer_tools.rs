@@ -133,7 +133,6 @@ pub const SHELL_ARGV: [&str; 2] = ["/bin/sh", "-c"];
 pub const TOOL_INSTRUCTION: &str = include_str!("jobs_texts/tools_tool_instruction.txt");
 /// The same instruction for jobs without the shell (bench/run.py --no-shell), as before 2026-10-24.
 pub const NO_SHELL_INSTRUCTION: &str = include_str!("jobs_texts/tools_no_shell_instruction.txt");
-pub const ACCEPTANCE_NOTE: &str = include_str!("jobs_texts/tools_acceptance_note.txt");
 pub const REAL_INPUT_REQUIRED_NOTE: &str = include_str!("jobs_texts/tools_real_input_required_note.txt");
 pub const OUTPUT_CHANGED_NOTE: &str = include_str!("jobs_texts/tools_output_changed_note.txt");
 pub const REAL_INPUT_NOTE: &str = include_str!("jobs_texts/tools_real_input_note.txt");
