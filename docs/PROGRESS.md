@@ -974,10 +974,11 @@ cambiato, risultato misurato, prossimo passo.
 
 ## 2026-11-26 sera — Installazione da zero della build finale, inglese poi italiano su Medium (Claude)
 
-- Due reset completi e due primi avvii (ce4ad10e, poi 89a50780 → 6ff8eb92): chat su Light in 3 min, librerie Python, Node e Rust in 5 min, Medium (Gemma 4 26B-A4B Q8) in 16-17 min; benvenuto, pannelli, fornitori, Stop della chat e del pannello provati.
-- Richieste nuove nell'app vera, giudicate usandole (`output/collaudo-finale/RISULTATI.md`): 14 correzioni con test, tutte cause dell'host (instradamento a parole, contratto «pagina» o «file JSON» sbagliato, guardia delle ripetizioni, modifiche mancate, pip, porta della chat, strumenti del sandbox).
-- Ultima build 6ff8eb92, Medium: Express + jest 108 s, pandas 131 s, timer in una pagina 247 s, Rust con clap 103 s, tutte riuscite; in italiano gioco con correzione 219 s (era 654), progetto Python 258 s (era 769); domanda da un'altra chat durante un lavoro 28 s.
+- Tre reset completi e tre primi avvii (ce4ad10e, 89a50780, 363f683f): chat su Light in 3 min, librerie Python, Node e Rust in 5 min, Medium (Gemma 4 26B-A4B Q8) in 16-17 min; benvenuto, pannelli, fornitori, Stop della chat e del pannello provati.
+- Richieste nuove nell'app vera, giudicate usandole (`output/collaudo-finale/RISULTATI.md`): 17 correzioni con test, tutte cause dell'host (instradamento a parole, contratto «pagina» o «file JSON» sbagliato, guardia delle ripetizioni, modifiche mancate, pip, porta della chat, strumenti del sandbox).
+- Richieste nuove su Medium: su f4be57f1 tre riuscite su quattro (pandas 131 s, timer in una pagina 247 s, Rust con clap 103 s) e una fallita in 9,7 s per l'instradamento; su 6ff8eb92, cambiata la regola, quella è riuscita (Express + jest 108 s, riprova) e quattro messaggi mai usati sono stati instradati bene. In italiano (riprove): gioco con correzione 219 s (era 654), progetto Python 258 s (era 769); domanda da un'altra chat durante un lavoro 17-28 s.
+- Build finale 363f683f (in più: un messaggio arrivato mentre il lavoro chiude viene applicato prima della consegna): primo avvio da zero a Mac libero, chat pronta in 2 min 13 s.
 - Heavy (Qwen3.6 35B-A3B Q8) si carica sul Mac da 64 GB dopo un riavvio: programma Rust giusto ma in 17 minuti.
 - Aperto: il motore resta vivo alla chiusura dell'app; la chat nuova propone «Arc Heavy» anche dove il livello di lavoro è Medium; rumore nel testo della consegna; cambio lingua dal menu non cliccato; snellimento della chat e refactoring R0 fermi sui loro rami; strumenti di sviluppo (Node, Rust, Apple CLT) su un Mac che non li ha.
-- Prossimo: unione in main fatta, build notarizzata sull'SSD; poi strumenti di sviluppo scaricati su richiesta e prova su un utente macOS pulito.
+- Non provati: voce, menu della lingua nelle Impostazioni, gran parte delle pagine delle Impostazioni. Prossimo: strumenti di sviluppo scaricati su richiesta e prova su un utente macOS pulito.
 
