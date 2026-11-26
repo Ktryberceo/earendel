@@ -104,8 +104,8 @@ voice (dictation, reading aloud), the language menu in Settings, most Settings p
 tools. The founder copies the app and judges it.
 
 Next, in this order:
-1. `todo` — Developer tools on a Mac that has none (Node, Rust, Apple command line tools): download on request,
-   with the person's yes in the chat, proven on a clean macOS user. Today such a Mac runs Python and page jobs only.
+1. `todo` — Node downloaded at first start when the Mac has none (small, in Earendel's folder), proven on a clean
+   macOS user. Other languages: item 10. Today a Mac without developer tools runs Python and page jobs only.
 2. `todo` — Quitting the app must stop `earendel-engine serve` and `llama-server` (seen live three times today).
 3. `todo` — A new chat on a Mac whose working level is Medium proposes «Arc Heavy»: propose the working level.
 4. `todo` — Delivery text: no compiler objects among the files, no model comments among the facts, the command
@@ -114,6 +114,15 @@ Next, in this order:
 6. `paused` — Slim chat (2,325 → 917 MB, branch `ai/snellimento-chat`): live checks, then merge.
 7. `paused` — Refactoring R0 (−9,441 lines, branch `claude/refactor-tappa-0-fece5d`): merge after the release cut.
 8. `todo` — The language switch from Settings › General › Language clicked live (set through the preference today).
+9. `todo` — Shell work first (founder, 2026-11-26): a job should chain commands the way a terminal agent does
+   (`sed -n`, `rg`, `cat`, pipes, several reads in one turn). Measure it on the saved journals (i1: 41 commands, 19
+   failed) and remove what makes them fail: tools missing from the sandbox PATH, writes outside `build/`, one
+   command per turn.
+10. `todo` — «Protocollo fine del mondo» (founder, 2026-11-26): no fixed list of languages. Asked for a tool or a
+   language the Mac lacks (Go, COBOL, anything), Arc searches the web, proposes the download and each install
+   step in the chat, and after the person's yes installs it in Earendel's own tools folder (no system password)
+   and makes it available to jobs. Node comes with the first start. Needs a job that may reach the network and
+   write outside the project under approval; to be measured per model, not assumed.
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
