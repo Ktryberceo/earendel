@@ -42,6 +42,10 @@ if [ ! -f "${site}/open_webui/__init__.py" ] || [ ! -d "$static" ]; then
 fi
 # The frontend's source maps (74 MB) are read only by a browser's developer tools.
 find "${site}/open_webui/frontend" -name '*.map' -type f -delete
+# The distributions' own test suites (pandas/tests, numpy/*/tests, chromadb/test…, 63 MB): no code
+# the chat runs imports them (tests/test_chat_bundle.py --trace-imports).
+find "$site" -mindepth 2 -type d \( -name tests -o -name test \) -not -path "${site}/open_webui/*" -prune \
+  -exec rm -rf {} +
 # Earendel's fixes to the pinned version (scripts/patch_open_webui.py); a mismatch stops the build.
 "$python" -I -B scripts/patch_open_webui.py "$site"
 cp packaging/loader.js "${static}/loader.js"
