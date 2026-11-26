@@ -702,4 +702,11 @@ pub static EN: &[(&str, &str)] = &[
      "Arc cannot listen right now: the Mac's memory is full. Try again shortly, or type the message."),
     ("Arc non riesce a parlare adesso: la memoria del Mac è piena. La risposta resta scritta nella chat.",
      "Arc cannot speak right now: the Mac's memory is full. The answer stays written in the chat."),
+    // setup/pin_chat_models.rs: the chat's filters, as Open WebUI lists them.
+    ("Vede le foto", "Sees photos"),
+    ("Legge le foto allegate e le passa al modello della chat.",
+     "Reads the attached photos and passes them to the chat's model."),
+    ("Tiene il prompt nella finestra", "Keeps the prompt in the window"),
+    ("Accorcia solo la richiesta inviata al modello. La chat salvata resta intera.",
+     "Shortens only the request sent to the model. The saved chat stays whole."),
 ];
