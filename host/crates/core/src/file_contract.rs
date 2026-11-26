@@ -4,7 +4,7 @@
 use earendel_i18n::tr;
 use crate::developer_intent::{self as di, Routes};
 use crate::frontend_prototype::{
-    bad_contract, frontend_prototype, has_lone_surrogate, is_lone_surrogate, SURROGATE_BASE, py_json_loads, raise, verify_prototype, Loads,
+    bad_contract, frontend_prototype, has_lone_surrogate, is_lone_surrogate, SURROGATE_BASE, py_json_loads, verify_prototype, Loads,
     FRONTEND_ID, FRONTEND_INPUT_ERROR, FRONTEND_INSTRUCTION, FRONTEND_UNAVAILABLE,
 };
 use crate::py::{get, list, truthy};
@@ -492,13 +492,6 @@ pub fn receipts(message: &Value) -> Vec<Value> {
 
 // ---------------------------------------------------------------------------------------------
 // Bridge.
-
-pub fn err_raise(e: &str) -> Value {
-    match e.split_once(": ") {
-        Some((kind @ ("KeyError" | "TypeError" | "AttributeError" | "UnicodeEncodeError"), msg)) => raise(kind, msg),
-        _ => raise("ValueError", e),
-    }
-}
 
 #[cfg(test)]
 mod tests {
