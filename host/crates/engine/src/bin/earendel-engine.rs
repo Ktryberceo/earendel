@@ -334,6 +334,20 @@ fn serve() -> i32 {
         }
     }
     cfg.voice = voice.map(|v| Arc::new(earendel_engine::voice::Voice::new(v)));
+    // The package mirror (not in the app: the notary refuses its unsigned binaries): the Python
+    // wheels first after Light, before the voice, so pandas and pytest come within minutes.
+    if let Some(p) = earendel_engine::mirror::python_piece() {
+        if !cfg.background.is_empty() {
+            cfg.background.insert(cfg.background.len().min(1), p.id.clone());
+        }
+        log(&format!("{}: {}", p.title(), if p.missing(&settings::support_dir()) { "not on this Mac yet: downloaded in the background" } else { "in place" }));
+        if !p.missing(&settings::support_dir()) {
+            let _ = earendel_engine::mirror::finished(&settings::support_dir(), &p);
+        } else {
+            let _ = earendel_engine::mirror::set_status(&settings::support_dir(), "python", "queued", 0.0);
+        }
+        cfg.pieces.insert(0, p);
+    }
     let facade = match Facade::start(cfg) {
         Ok(f) => f,
         Err(e) => {

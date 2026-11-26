@@ -775,6 +775,8 @@ pub static EN: &[(&str, &str)] = &[
     // engine/pieces.rs: the voice's weights, downloaded after the first chat.
     ("Voce: dettatura", "Voice: dictation"),
     ("Voce: lettura ad alta voce", "Voice: reading aloud"),
+    ("Librerie Python", "Python libraries"),
+    ("pacchetti", "packages"),
     ("La voce si sta ancora scaricando ({}%): per ora scrivi il messaggio.",
      "The voice is still downloading ({}%): for now, type your message."),
     ("La voce si sta ancora scaricando ({}%): la risposta resta scritta nella chat.",

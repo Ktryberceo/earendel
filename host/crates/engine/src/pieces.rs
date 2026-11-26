@@ -46,6 +46,11 @@ pub struct Piece {
     pub needs: Vec<String>,
     /// The copy inside the app, when the build put one there.
     pub bundled: Option<PathBuf>,
+    /// Where it goes under the support folder, when not `pieces/<id>` (the package mirror's own
+    /// layout, which the sandbox reads: `offline-packages/python/cp312`).
+    pub place: Option<String>,
+    /// What its files are, for whoever lists them (the mirror's `manifest.json` rows).
+    pub meta: Value,
 }
 
 impl Piece {
@@ -54,6 +59,7 @@ impl Piece {
         let what = match self.id.as_str() {
             "voice-stt" => earendel_i18n::tr("Voce: dettatura"),
             "voice-tts" => earendel_i18n::tr("Voce: lettura ad alta voce"),
+            "packages-python" => earendel_i18n::tr("Librerie Python"),
             _ => self.id.as_str(),
         };
         if self.label.is_empty() {
@@ -63,12 +69,24 @@ impl Piece {
         }
     }
 
+    /// Its row's `role` in `/earendel/downloads`: `voice` or `packages`.
+    pub fn role(&self) -> &'static str {
+        if self.id.starts_with("packages-") {
+            "packages"
+        } else {
+            "voice"
+        }
+    }
+
     pub fn total(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
     }
 
     pub fn dir(&self, support: &Path) -> PathBuf {
-        support.join("pieces").join(&self.id)
+        match &self.place {
+            Some(p) => support.join(p),
+            None => support.join("pieces").join(&self.id),
+        }
     }
 
     /// The pins as one line per file: a copy made under other pins (another app version) is not
@@ -115,6 +133,11 @@ impl Piece {
         for f in &self.files {
             if f.name.contains('/') || f.name.starts_with('.') {
                 return Err(format!("nome non valido nel pin: {}", f.name));
+            }
+            // A plain file already in place under its pin (an interrupted run got that far) stays.
+            if f.unpack == Unpack::Plain && file_sha256(&dir.join(&f.name)).is_some_and(|h| h == f.sha256) {
+                progress(&f.name, f.size);
+                continue;
             }
             let file = match f.unpack {
                 Unpack::Zip => work.join(format!("{}.zip", f.name)),
@@ -173,6 +196,21 @@ impl Piece {
     }
 }
 
+fn file_sha256(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Some(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
 fn run(program: &str, args: &[&std::ffi::OsStr]) -> Result<(), String> {
     let out = std::process::Command::new(program).args(args).output().map_err(|e| format!("{program}: {e}"))?;
     if out.status.success() {
@@ -215,5 +253,7 @@ pub fn from_voice_side(side: &Value, dir: &Path) -> Option<Piece> {
         files,
         needs: p["needs"].as_array().map(|n| n.iter().filter_map(|e| e.as_str().map(str::to_string)).collect()).unwrap_or_default(),
         bundled,
+        place: None,
+        meta: Value::Null,
     })
 }

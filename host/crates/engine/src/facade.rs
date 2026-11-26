@@ -2443,23 +2443,48 @@ fn fetch_piece(inner: &Inner, p: &crate::pieces::Piece, stop: &AtomicBool) -> Re
     }
     let d = inner.cfg.downloads.clone();
     d.set_state(&p.id, State::Downloading);
+    // The package mirror's own status file, which the sandbox reads to say how far it is.
+    let eco = crate::mirror::ecosystem(&p.id);
+    let mut said = -1i64;
+    let mut tell = |state: &str, percent: f64| {
+        if let Some(e) = eco {
+            if let Err(err) = crate::mirror::set_status(support, e, state, percent) {
+                eprintln!("[earendel-engine] {}: status not written: {err}", p.id);
+            }
+        }
+    };
+    tell("downloading", 0.0);
     for f in &p.files {
         d.on_event(&p.id, &json!({"digest": f.name, "total": f.size, "completed": 0}));
     }
     eprintln!("[earendel-engine] downloading {} ({:.2} GB) in the background", p.title(), need);
     let sizes: HashMap<String, u64> = p.files.iter().map(|f| (f.name.clone(), f.size)).collect();
-    let result = p.fetch(support, &mut |file, done| {
+    let mut result = p.fetch(support, &mut |file, done| {
         if !(stop.load(Ordering::SeqCst) && d.paused()) {
             d.on_event(&p.id, &json!({"digest": file, "total": sizes.get(file).copied().unwrap_or(done), "completed": done}));
+            let percent = d.get(&p.id).and_then(|g| g.percent()).unwrap_or(0.0);
+            if percent.floor() as i64 != said {
+                said = percent.floor() as i64;
+                tell("downloading", percent);
+            }
         }
     }, stop);
+    if result.is_ok() {
+        result = crate::mirror::finished(support, p);
+    }
     match &result {
         Ok(()) => {
             d.set_state(&p.id, State::Downloaded);
             eprintln!("[earendel-engine] {} downloaded and verified", p.title());
         }
-        Err(err) if err == crate::pull::PAUSED => d.set_state(&p.id, State::Paused),
-        Err(err) => d.fail(&p.id, err),
+        Err(err) if err == crate::pull::PAUSED => {
+            d.set_state(&p.id, State::Paused);
+            tell("paused", d.get(&p.id).and_then(|g| g.percent()).unwrap_or(0.0));
+        }
+        Err(err) => {
+            d.fail(&p.id, err);
+            tell("failed", d.get(&p.id).and_then(|g| g.percent()).unwrap_or(0.0));
+        }
     }
     result
 }
@@ -2901,13 +2926,13 @@ fn downloads_status(inner: &Inner) -> Response {
         let usable = !p.missing(&inner.cfg.pieces_support);
         let mut row = match (usable, inner.cfg.downloads.get(&p.id)) {
             (true, prog) => {
-                let mut v = json!({"name": p.id, "label": p.title(), "role": "voice", "state": "downloaded", "done_bytes": p.total(), "total_bytes": p.total(),
+                let mut v = json!({"name": p.id, "label": p.title(), "role": p.role(), "state": "downloaded", "done_bytes": p.total(), "total_bytes": p.total(),
                     "percent": 100.0, "speed_bps": 0, "eta_s": null, "error": null});
                 v["ready_at"] = json!(prog.and_then(|g| g.ready_at));
                 v
             }
-            (false, Some(prog)) => prog.to_json(&p.id, &p.title(), "voice"),
-            (false, None) => json!({"name": p.id, "label": p.title(), "role": "voice", "state": if on { "queued" } else { "missing" }, "done_bytes": 0,
+            (false, Some(prog)) => prog.to_json(&p.id, &p.title(), p.role()),
+            (false, None) => json!({"name": p.id, "label": p.title(), "role": p.role(), "state": if on { "queued" } else { "missing" }, "done_bytes": 0,
                 "total_bytes": p.total(), "percent": null, "speed_bps": 0, "eta_s": null, "error": null}),
         };
         row["usable"] = json!(usable);

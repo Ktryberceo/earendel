@@ -99,6 +99,8 @@ fn world() -> (String, Arc<Mutex<Vec<(String, String)>>>, Piece, Piece, Vec<u8>)
         ],
         needs: vec!["model.bin".into(), "enc.mlmodelc".into()],
         bundled: None,
+        place: None,
+        meta: serde_json::Value::Null,
     };
     let tts = Piece {
         id: "voice-tts".into(),
@@ -112,6 +114,8 @@ fn world() -> (String, Arc<Mutex<Vec<(String, String)>>>, Piece, Piece, Vec<u8>)
         }],
         needs: vec!["model.onnx".into(), "voices.bin".into(), "espeak-ng-data".into()],
         bundled: None,
+        place: None,
+        meta: serde_json::Value::Null,
     };
     (base, seen, stt, tts, model)
 }
