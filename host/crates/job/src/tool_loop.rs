@@ -1906,7 +1906,13 @@ impl Job {
                     }
                     if name == "apply_edit" {
                         let path = py::str_or_empty(get(arguments, "path"));
-                        if self.st().tl.edit_misses.get(&path).copied().unwrap_or(0) >= 2 {
+                        // The same edit sent again after it missed is a second miss (i4: one miss, then
+                        // the same call three times).
+                        if self.st().tl.edit_misses.get(&path).copied().unwrap_or(0) >= 1 {
+                            self.tl(|t| {
+                                *t.edit_misses.entry(path.clone()).or_insert(0) += 1;
+                                t.edit_refusals.insert(path.clone(), LONG_REWRITE_REFUSALS);
+                            });
                             py::set(&mut refusal, "way_out", s(&format!(
                                 "This edit of {path} did not match its text and still does not. Quote a short old, one to three lines copied exactly from read_file, or write the whole corrected file with write_file: it is accepted now."
                             )));

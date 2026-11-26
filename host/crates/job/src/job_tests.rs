@@ -3703,6 +3703,31 @@ fn two_edits_that_miss_the_file_open_the_whole_rewrite() {
     assert_eq!(rewrite["ok"], json!(true), "the rewrite is taken at once: {rewrite}");
 }
 
+/// collaudo b3c3e7b4 i4: one edit missed, then the very same call came back three times.
+#[test]
+fn the_same_missed_edit_sent_again_opens_the_whole_rewrite() {
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let edit = json!({"path": "game.js", "old": "const lin7 = 7;", "new": "const line7 = 70;"});
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "game.js", "content": long.clone()}))]),
+        turn(vec![call("apply_edit", edit.clone())]),
+        turn(vec![call("apply_edit", edit.clone())]),
+        turn(vec![call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 99;")}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let again = tool_results(&seen[3]).last().unwrap().clone();
+    assert!(again["way_out"].as_str().unwrap_or_default().contains("write_file"), "{again}");
+    let rewrite = tool_results(&seen[4]).last().unwrap().clone();
+    assert_eq!(rewrite["ok"], json!(true), "{rewrite}");
+}
+
 /// collaudo-f72833bb, 2026-11-26: the tests of an Express API started a real server and every run
 /// ended in «listen EPERM». The failed run now says which ports the sandbox gives.
 #[test]
