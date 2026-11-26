@@ -491,6 +491,25 @@ const DONE: &[&str] = &[
     "engine/src/cloud/usage.rs",
     "engine/src/cloud/anthropic.rs",
     "host/src/cloud_projects.rs",
+    // What the person reads around a job (collaudo 2026-11-26: Italian reached the English app from
+    // files this list did not cover: the Agenti panel's «Nessun agente al lavoro», the reasons an
+    // @file was not read, the connector lines).
+    "host/src/at_references.rs",
+    "host/src/chat_server.rs",
+    "host/src/web_search.rs",
+    "host/src/developer_sessions/control.rs",
+    "host/src/developer_runtime/queue.rs",
+    "host/src/developer_runtime/jobs.rs",
+    "host/src/developer_runtime/learn.rs",
+    "host/src/developer_runtime/bridge_impl.rs",
+    "host/src/task_loop/workspace.rs",
+    "host/src/task_loop/handle.rs",
+    "host/src/task_loop/turns.rs",
+    "host/src/task_loop/runtime_env.rs",
+    "host/src/task_loop/rea_env.rs",
+    "host/src/task_loop/view.rs",
+    "host/src/task_loop/web.rs",
+    "host/src/task_loop/state.rs",
 ];
 
 /// (file, literal prefix) of Italian literals in DONE files that stay Italian on purpose.
@@ -531,6 +550,21 @@ const KEEP: &[(&str, &str)] = &[
     ("host/src/personal_memory.rs", "[earendel] memoria:"),
     ("host/src/developer_runtime/owned.rs", "cannot unpack non-iterable"),
     ("engine/src/policy.rs", "{} was waiting for memory"),
+    // What Arc's chat model reads about an @file (it tells the person in the person's language).
+    ("host/src/at_references.rs", "[@{path}: non letto"),
+    ("host/src/at_references.rs", "[Testo di @{path}"),
+    ("host/src/at_references.rs", " (solo l'inizio)"),
+    ("host/src/at_references.rs", "checked non-empty"),
+    ("host/src/web_search.rs", "[Sito ufficiale del progetto]"),
+    // handle.rs: the job phase's Italian names, matched to their English beside them (`if en`).
+    ("host/src/task_loop/handle.rs", "Progetto: preparo gli strumenti"),
+    ("host/src/task_loop/handle.rs", "Progetto: genero le modifiche"),
+    ("host/src/task_loop/handle.rs", "Progetto: eseguo la review statica"),
+    ("host/src/task_loop/handle.rs", "Progetto: verifico gli artefatti"),
+    ("host/src/task_loop/handle.rs", "tentativo {round} di {limit}"),
+    ("host/src/task_loop/handle.rs", "verifiche totali concluse"),
+    ("host/src/task_loop/handle.rs", "Ultimo dato dal modello"),
+    ("host/src/task_loop/handle.rs", "Arc legge il documento: {} di {} token"),
 ];
 
 fn italian_looking(text: &str) -> bool {
@@ -561,7 +595,8 @@ fn done_files_have_no_untranslated_italian() {
                 continue;
             }
             // `pick("italiano", "English")`: both written at the call site.
-            if s.code[..lit.start].trim_end().ends_with("pick(") {
+            // handle.rs's `say(italian, english)` is the same.
+            if s.code[..lit.start].trim_end().ends_with("pick(") || (*path == "host/src/task_loop/handle.rs" && s.code[..lit.start].trim_end().ends_with("say(")) {
                 continue;
             }
             let line = s.code[..lit.start].matches('\n').count() + 1;

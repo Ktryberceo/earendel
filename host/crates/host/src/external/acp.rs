@@ -369,7 +369,7 @@ impl Agent {
             return Err((-32602, "the prompt has no text".into()));
         }
         if self.job_running.swap(true, Ordering::SeqCst) {
-            self.peer.update(session, text_update("Arc sta già lavorando a un altro progetto su questo Mac: un lavoro alla volta. Riprova quando ha finito."));
+            self.peer.update(session, text_update(crate::language::tr("Arc sta già lavorando a un altro progetto su questo Mac: un lavoro alla volta. Riprova quando ha finito.")));
             return Ok("refusal");
         }
         let outcome = self.job(session, cwd, cancelled, stop, &request);

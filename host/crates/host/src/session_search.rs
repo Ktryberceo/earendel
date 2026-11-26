@@ -679,7 +679,7 @@ pub fn job_parts(records: &[Value]) -> (String, Vec<(String, String)>) {
         parts.push(("file".into(), files.join("\n")));
     }
     if title.is_empty() {
-        title = "Lavoro senza richiesta".into();
+        title = crate::language::tr("Lavoro senza richiesta").into();
     }
     (title, parts)
 }
