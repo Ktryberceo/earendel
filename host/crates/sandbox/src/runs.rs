@@ -1531,6 +1531,15 @@ except (SyntaxError, ValueError) as e:
     /// through run_shell (same sandbox, no network); a crate needs no install, the answer is the
     /// Cargo.toml line. A name not listed: `not_available_offline` with the closest listed names.
     pub fn install_offline(&mut self, name: &str, ecosystem: &str, cancel: Option<&Event>, timeout: f64) -> Result<Value> {
+        // npm runs on Node: without it the answer says so (first-install review, 2026-11-26: it was
+        // «zsh: command not found: npm»).
+        let no_node = |package: &str| {
+            json!({"ok": false, "reason": "missing_node", "package": pycompat::text::head(package, 100),
+                   "detail": "Node.js is not installed on this Mac, so npm packages cannot be installed. Tell the person in one sentence: install Node.js from nodejs.org, then ask again. Or write the program in Python, whose libraries are here."})
+        };
+        if ["npm", "node", "js"].contains(&ecosystem) && !self.shell_programs().contains_key("npm") && self.tool_path("node").is_none() {
+            return Ok(no_node(name));
+        }
         let Some(packages) = crate::toolchains::offline_packages() else {
             return Ok(Workspace::install_package(name));
         };
@@ -1538,6 +1547,9 @@ except (SyntaxError, ValueError) as e:
             Ok(found) => found,
             Err(answer) => return Ok(answer),
         };
+        if ecosystem == "npm" && !self.shell_programs().contains_key("npm") {
+            return Ok(no_node(&found));
+        }
         let quoted = |s: &str| format!("'{}'", s.replace('\'', ""));
         let (line, use_hint) = match ecosystem.as_str() {
             "pip" => {

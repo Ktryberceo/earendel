@@ -114,6 +114,17 @@ fn probe_log(log: &Path) -> String {
     String::from_utf8_lossy(&raw).into_owned()
 }
 
+/// Apple's developer tools are installed: `xcode-select -p` names a folder that exists. Without
+/// them /usr/bin/swiftc is a stub that opens the «install the command line tools» dialog, so it is
+/// not run at all.
+fn developer_tools_installed() -> bool {
+    host::run(&["/usr/bin/xcode-select", "-p"], None, Duration::from_secs(5))
+        .ok()
+        .filter(|output| output.code == 0)
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .is_some_and(|text| Path::new(text.trim()).is_dir())
+}
+
 impl Workspace {
     /// `_screen_pattern_tool()`: the host's screen fixture (developer-support/screen_pattern.swift),
     /// compiled once into `~/Library/Caches/Earendel`.
@@ -124,12 +135,20 @@ impl Workspace {
     /// A host tool written in Swift (`developer-support/<name>.swift`), compiled once per source
     /// digest into `~/Library/Caches/Earendel`; `missing` when the source or swiftc is not there.
     pub(crate) fn swift_tool(&self, name: &str, missing: WorkspaceError) -> Result<PathBuf> {
-        let source = self.support_dir.as_ref().map(|dir| dir.join(format!("{name}.swift")));
-        let swiftc = which("swiftc").or_else(|| Path::new("/usr/bin/swiftc").exists().then(|| "/usr/bin/swiftc".to_owned()));
-        let (Some(source), Some(swiftc)) = (source.filter(|s| s.is_file()), swiftc) else {
+        let Some(source) = self.support_dir.as_ref().map(|dir| dir.join(format!("{name}.swift"))).filter(|s| s.is_file()) else {
             return Err(missing.into());
         };
         let tag = digest(&std::fs::read(&source)?)[..16].to_owned();
+        // The app ships it precompiled for this very source (first-install review, 2026-11-26: a
+        // Mac without Apple's command line tools has only a swiftc stub, so no page could be checked).
+        let shipped = source.with_file_name(format!("bin/{name}-{tag}"));
+        if crate::workspace::executable_file(&shipped.to_string_lossy()) {
+            return Ok(shipped);
+        }
+        let swiftc = which("swiftc").or_else(|| Path::new("/usr/bin/swiftc").exists().then(|| "/usr/bin/swiftc".to_owned()));
+        let Some(swiftc) = swiftc.filter(|path| path != "/usr/bin/swiftc" || developer_tools_installed()) else {
+            return Err(missing.into());
+        };
         let cache = PathBuf::from(PyPath::new(&home()).join("Library/Caches/Earendel").as_string());
         let binary = cache.join(format!("{name}-{tag}"));
         if !binary.is_file() {

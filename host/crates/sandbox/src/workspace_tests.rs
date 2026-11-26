@@ -13,6 +13,8 @@ use crate::exec::{uuid4_hex, Event, Outcome};
 use crate::policy::Options;
 use crate::runs::Report;
 use crate::workspace::{tool, HostConfig, Workspace, MAX_FILES};
+use crate::workspace::digest;
+use crate::WorkspaceError;
 use crate::MAX_FILE_BYTES;
 
 struct Temp(PathBuf);
@@ -1955,4 +1957,39 @@ test('a server per test, one after the other', async () => {\n  for (let i = 0; 
     spaced.write_file("server.test.js", test).unwrap();
     let tested = spaced.run("node_test", "", None, 60.0).unwrap();
     assert!(tested.ok && tested.stdout.contains("ℹ pass 2"), "{tested:?}");
+}
+
+
+/// First-install review, 2026-11-26: the page check's helper (web_check.swift) was compiled with
+/// swiftc at first use, and a Mac without Apple's command line tools has only the stub that asks to
+/// install them, so no page could ever be checked there. A helper the app ships precompiled for the
+/// same source (`<support>/bin/<name>-<digest>`) is used as it is; one built from another source is not.
+#[test]
+fn a_swift_helper_the_app_ships_is_used_without_swiftc() {
+    let temp = Temp::new();
+    let support = temp.0.join("developer-support");
+    std::fs::create_dir_all(support.join("bin")).unwrap();
+    std::fs::write(support.join("web_check.swift"), "print(1)\n").unwrap();
+    let tag = &digest(b"print(1)\n")[..16];
+    let shipped = support.join(format!("bin/web_check-{tag}"));
+    std::fs::write(&shipped, "#!/bin/sh\n").unwrap();
+    std::fs::set_permissions(&shipped, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let workspace = Workspace::new(&temp.0.join("p"), &HostConfig { python: python(), support_dir: Some(support.clone()) }).unwrap();
+    assert_eq!(workspace.swift_tool("web_check", WorkspaceError::WebCheckUnavailable).unwrap(), shipped);
+    // Another source (one that does not compile, so nothing lands in the real cache): the shipped
+    // binary is not for it.
+    std::fs::write(support.join("web_check.swift"), "print(\n").unwrap();
+    assert_ne!(workspace.swift_tool("web_check", WorkspaceError::WebCheckUnavailable).ok(), Some(shipped));
+}
+
+/// First-install review, 2026-11-26: on a Mac without Node.js, install_package for npm answered
+/// «zsh: command not found: npm». It says what is missing and what the person can do.
+#[test]
+fn installing_an_npm_package_without_node_says_node_is_missing() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("senza-node"));
+    workspace.tools.node = None;
+    let answer = workspace.install_offline("express", "npm", None, 60.0).unwrap();
+    assert_eq!(answer["reason"], "missing_node", "{answer}");
+    assert!(answer["detail"].as_str().unwrap().contains("nodejs.org"), "{answer}");
 }
