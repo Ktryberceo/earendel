@@ -1842,3 +1842,25 @@ fn node_test_runs_jest_or_vitest_when_the_project_has_them() {
     let plain = workspace.run("node_test", "", None, 120.0).unwrap();
     assert!(plain.ok && lines(&plain).contains(&"ℹ tests 1".to_owned()), "{plain:?}");
 }
+
+/// collaudo 2026-11-26: after mktemp, the next tools a script written for a Mac calls that the job's
+/// shell lacked. `shasum` is a Perl script (/usr/bin/perl was not allowed to run), `md5` and the
+/// `sha*sum` tools live in /sbin, which the PATH never searched; the others were not listed.
+#[test]
+fn a_script_finds_the_checksum_and_everyday_tools_of_a_mac() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("mac-tools"));
+    let script = "#!/bin/bash\nset -euo pipefail\nprintf x > build/x.txt\n\
+shasum -a 256 build/x.txt | cut -c1-8\nmd5 -q build/x.txt | cut -c1-8\nsha256sum build/x.txt | cut -c1-8\nmd5sum build/x.txt | cut -c1-8\n\
+perl -e 'print \"perl\\n\"'\nbzip2 -k build/x.txt && bunzip2 -c build/x.txt.bz2\necho\nnohup true >/dev/null 2>&1 && echo nohup\n\
+uuidgen | wc -c | tr -d ' '\nid -u >/dev/null && whoami >/dev/null && echo user\nhostname >/dev/null && echo host\nsw_vers -productName\n\
+printenv HOME >/dev/null && echo env\necho 'a b c' | fmt -w 3 | wc -l | tr -d ' '\ntruncate -s 0 build/x.txt && wc -c < build/x.txt | tr -d ' '\n";
+    workspace.write_file("tools.sh", script).unwrap();
+    let ran = workspace.run_shell(Some("bash tools.sh"), None, 60.0, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok, "{ran:?}");
+    assert_eq!(
+        ran.stdout.lines().collect::<Vec<_>>(),
+        vec!["2d711642", "9dd4e461", "2d711642", "9dd4e461", "perl", "x", "nohup", "37", "user", "host", "macOS", "env", "2", "0"],
+        "{ran:?}"
+    );
+}
