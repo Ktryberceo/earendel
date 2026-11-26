@@ -1712,6 +1712,37 @@ fn test_a_long_first_read_shows_how_far_the_model_read() {
     assert!(writing.get("reading").is_none());
 }
 
+/// Collaudo 2026-11-25: a question from another chat waited 80 s for a job's turn to end, under
+/// «In attesa della risposta.» and a clock. When the engine says requests wait for a busy slot and
+/// every chat answer waiting is one of them, the line says Arc is finishing another step and this
+/// answer starts when it ends; in English when the app is in English.
+#[test]
+fn test_a_question_waiting_for_a_busy_model_says_so() {
+    use super::handle::{status_line, with_queue};
+    let waiting = json!({"kind": "chat", "phase": "attesa", "label": "In attesa della risposta.", "elapsed_ms": 31000, "route": "chat", "route_source": "unavailable"});
+    let mut live = waiting.clone();
+    with_queue(&mut live, &json!({"queued": 1}), 1);
+    assert!(status_line(&live).starts_with("Arc sta finendo un passo di un altro lavoro (un progetto o un'altra chat): la risposta parte appena finisce · Tempo trascorso 0:31"), "{}", status_line(&live));
+    crate::language::FORCED.with(|f| f.set(Some(true)));
+    assert!(status_line(&live).starts_with("Arc is finishing a step of other work (a project or another chat): this answer starts as soon as it ends"), "{}", status_line(&live));
+    crate::language::FORCED.with(|f| f.set(None));
+    // Nothing queued, two answers waiting and one queued (whose is it?), an answer already writing,
+    // a job's own turn: the usual line.
+    for (reading, chats) in [(json!({}), 1), (json!({"queued": 1}), 2), (json!({"queued": 1}), 0)] {
+        let mut live = waiting.clone();
+        with_queue(&mut live, &reading, chats);
+        assert!(status_line(&live).starts_with("In attesa della risposta."), "{reading} {chats}");
+    }
+    let mut writing = waiting.clone();
+    writing["phase"] = json!("risposta");
+    with_queue(&mut writing, &json!({"queued": 1}), 1);
+    assert!(writing.get("queued").is_none());
+    let mut job = waiting.clone();
+    job["developer_progress"] = json!({"phase": "generation"});
+    with_queue(&mut job, &json!({"queued": 1}), 1);
+    assert!(job.get("queued").is_none());
+}
+
 /// The prewarm registry is the process's own, and a newer upload cancels the running prewarm: the
 /// tests that upload run one at a time.
 fn prewarm_tests_one_at_a_time() -> std::sync::MutexGuard<'static, ()> {

@@ -204,6 +204,14 @@ pub fn status_line(live: &Value) -> String {
             format!("Arc legge il documento: {} di {} token", grouped(done, '.'), grouped(total, '.'))
         };
     }
+    // Waiting for a model busy with another request (a job's turn writing, another chat).
+    if truthy(get(live, "queued")) && get(live, "reading").is_null() {
+        text = say(
+            "Arc sta finendo un passo di un altro lavoro (un progetto o un'altra chat): la risposta parte appena finisce",
+            "Arc is finishing a step of other work (a project or another chat): this answer starts as soon as it ends",
+        )
+        .into();
+    }
     if text.is_empty() {
         return String::new();
     }
@@ -248,6 +256,17 @@ pub fn with_reading(live: &mut Value, reading: &Value) {
     }
 }
 
+/// `reading`'s `queued` (the engine's requests waiting for a busy slot) on a chat answer still waiting
+/// for its first text: the status line says Arc is finishing other work. The engine names no chat, so
+/// it is shown only when every chat answer waiting (`chats_waiting`) is among those queued.
+pub fn with_queue(live: &mut Value, reading: &Value, chats_waiting: usize) {
+    let waiting = matches!(get(live, "phase").as_str(), Some("inoltro" | "attesa")) && get(live, "developer_progress").is_null();
+    let queued = get(reading, "queued").as_u64().unwrap_or(0) as usize;
+    if waiting && chats_waiting > 0 && queued >= chats_waiting {
+        live["queued"] = json!(true);
+    }
+}
+
 /// What the engine is reading now; `{}` when nothing (or the engine does not answer in time).
 /// Never asked from the unit tests: they must not reach a running engine.
 async fn engine_reading() -> Value {
@@ -278,6 +297,12 @@ type Target = (String, Option<(String, Value, String)>);
 pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Target> {
     let mut targets: Vec<Target> = Vec::new();
     let waiting = host.active_values().iter().filter(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars")).count();
+    // Chat answers waiting (a job's own turn has its live view): what the engine's queue may be.
+    let chats_waiting = host
+        .active_values()
+        .iter()
+        .filter(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars") && t.get("developer_live").is_null())
+        .count();
     let mut put = |key: String, target| match targets.iter_mut().find(|(k, _)| *k == key) {
         Some(slot) => slot.1 = target,
         None => targets.push((key, target)),
@@ -303,6 +328,7 @@ pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Tar
         }
         let mut live = progress_of(&turn, now, progress);
         with_reading(&mut live, &reading_for(reading, &auth, waiting, super::prewarm::started_by));
+        with_queue(&mut live, reading, chats_waiting);
         let line = status_line(&live);
         put(key, if line.is_empty() { None } else { Some((chat_id, auth, line)) });
     }
