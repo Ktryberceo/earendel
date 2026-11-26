@@ -376,6 +376,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
         settings.onLanguage = { [weak self] locale in
             self?.webView?.evaluateJavaScript("localStorage.setItem('locale', '\(jsString(locale))'); location.reload();")
+            // The presentation's «Rispondimi in …» line in Memoria follows the new language (never a
+            // line the person edited or wrote): Arc reads it before every answer.
+            self?.onboardingMemory().followLanguage(english: locale == "en-US")
         }
         settings.onRestart = { relaunch() }
         settings.onWorkSettingsChanged = { [weak self] in self?.arcActivity.settingsChanged() }
@@ -2681,16 +2684,21 @@ extension ChatWindow {
 // MARK: - La presentazione (Onboarding.swift, OnboardingView.swift)
 
 extension ChatWindow {
+    /// The presentation's writer to Memoria, through the host.
+    func onboardingMemory(_ store: OnboardingStore = OnboardingStore()) -> OnboardingMemory {
+        OnboardingMemory(store: store) { [weak self] method, path, body, done in
+            guard let self else { return done(0, nil) }
+            if let body { self.client.send(method, path, body: body, completion: done) } else { self.client.request(method, path, completion: done) }
+        }
+    }
+
     /// Over the chat, under the window's title bar; the sidebar stays. The chat may still be loading
     /// behind it: nothing here needs the page or a model.
     func startOnboarding() {
         window.makeKeyAndOrderFront(nil)
         guard let chat = webView, onboarding == nil else { return }
         let store = OnboardingStore()
-        let memory = OnboardingMemory(store: store) { [weak self] method, path, body, done in
-            guard let self else { return done(0, nil) }
-            if let body { self.client.send(method, path, body: body, completion: done) } else { self.client.request(method, path, completion: done) }
-        }
+        let memory = onboardingMemory(store)
         let voice = Bundle.main.resourceURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("voice/voice.json").path) } ?? false
         let view = OnboardingView(look: .app(), store: store, memory: memory, voice: voice)
         view.translatesAutoresizingMaskIntoConstraints = false
