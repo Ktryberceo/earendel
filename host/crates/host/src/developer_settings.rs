@@ -8,8 +8,8 @@
 //! or unknown file means the default.
 
 use crate::resident_model::io::{self, Overrides, PyExc, PyResult, Val};
-use crate::resident_model::{Bridged, Config, Native, Resident};
-use serde_json::{json, Value};
+use crate::resident_model::{Config, Native, Resident};
+use serde_json::Value;
 use std::path::PathBuf;
 
 pub const FILE: &str = "developer-settings.json";
@@ -62,20 +62,6 @@ pub fn current_path() -> PyResult<PathBuf> {
 pub fn current_engine() -> PyResult<String> {
     let over = Overrides::none();
     engine(&Resident { cfg: Config::from_env()?, sys: &Native, over: &over })
-}
-
-pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String> {
-    io::set_bridge_mode();
-    let over = Overrides::from_params(p);
-    let sys = Bridged(&over);
-    let cfg = Config::from_state(&p["_resident"]).map_err(|e| e.message.clone())?;
-    let r = Resident { cfg, sys: &sys, over: &over };
-    let _ = state;
-    Ok(io::reply(match function {
-        "path" => path(&r).map(|p| json!(p.to_string_lossy())),
-        "engine" => engine(&r).map(Value::String),
-        _ => return Err(format!("developer_settings.{function} is not ported")),
-    }))
 }
 
 #[cfg(test)]
