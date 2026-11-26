@@ -581,7 +581,10 @@ pub fn static_file_format(request: &str) -> Option<&'static str> {
     let executable = pyre!(concat!(
         r"\b(?:script|program(?:ma)?|utility|cli|tool|convertitore|converter|generatore|generator|parser|backend|server)\s+",
         r"(?:in|che|that|which|per|to|for|python|rust|node|genera\w*|reads?|writes?)\b|",
-        r"\b(?:python|node(?:\.js)?|rust)\s+(?:script|program|tool|cli|server)\b|",
+        r"\b(?:python|node(?:\.js)?|rust)\s+(?:script|program|tool|cli|server|project|package|app)\b|",
+        // A project in a language, or something used from the command line, is a program.
+        r"\b(?:progett\w*|pacchett\w*|project|package|applicazion\w*|app)\s+(?:in\s+)?(?:python|node(?:\.js)?|rust|cargo|npm)\b|",
+        r"\b(?:riga\s+di\s+comando|command[\s-]*line|terminale|terminal)\b|",
         r"\b(?:with|using|and|con|e)\s+(?:(?:a|an|un|uno|il|una)\s+)?",
         r"(?:python|node(?:\.js)?|rust|backend|server|react|vue|svelte)\b"), I);
     if executable.is_search(&text) {
@@ -1176,6 +1179,22 @@ mod tests {
         // A drawing with no data to read is still what opens at once.
         let c = routed("Disegnami un albero frattale che cresce piano piano", develop(Value::Null, false));
         assert_eq!(c["static_format"], "html", "{c}");
+    }
+
+    /// collaudo b3c3e7b4 i4 (and f72833bb e4): a Python project «con i dati salvati in un file JSON» was
+    /// contracted as the delivery of one JSON file: the delivery listed «output.json: no» and the
+    /// project's memory said the person opens output.json. A project in a language, or a program used
+    /// from the command line, is a program whatever files it keeps.
+    #[test]
+    fn a_project_that_keeps_its_data_in_a_file_is_not_that_file() {
+        for text in ["Crea un piccolo progetto Python diviso in più moduli per segnare le spese, da riga di comando, con i dati salvati in un file JSON",
+                     "Write a small Python project that tracks my books and stores them in a JSON file",
+                     "Voglio un'app da riga di comando per le note, che le tiene in un file TXT",
+                     "A Rust project for a todo list kept in a CSV file"] {
+            assert_eq!(static_file_format(text), None, "{text}");
+        }
+        assert_eq!(static_file_format("Elenca le capitali europee e salvale in un file CSV"), Some("csv"));
+        assert_eq!(static_file_format("Create a JSON file with the planets and their moons"), Some("json"));
     }
 
     /// collaudo-unica, 2026-11-25: «uno script bash» became a Python script, because the router's
