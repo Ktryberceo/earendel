@@ -355,6 +355,8 @@ pub struct ToolState {
     pub memory_limited: bool,
     /// The build calls the host starts itself in the first turn (developer_builder::host_build_calls).
     pub host_parts: Vec<Value>,
+    /// Files of the shown run whose deletion was refused once (delete_file).
+    pub kept_examples: std::collections::BTreeSet<String>,
     /// The project's own tests that passed before the job, and how long they took (seconds).
     pub existing_tests: Option<(Vec<String>, f64)>,
     /// The existing tests were looked for once.
@@ -1298,8 +1300,12 @@ impl Job {
             // Builder subagents (2026-10-30, founder): a general rule, never a task's content; and the
             // pieces the brief found in this request, when there are two or more.
             parts.push(TEAMWORK.to_string());
+            // The pieces are named only when splitting them pays: a small plan on one slot is Arc's
+            // own work, and naming its pieces as build calls would send it to helpers anyway.
             let host_builds = !self.st().tl.host_parts.is_empty();
-            if let Some(note) = crate::developer_builder::parts_note_for(&self.st().tl.brief, host_builds) {
+            let (brief, parallel) = { let st = self.st(); (st.tl.brief.clone(), st.tl.parallel) };
+            let pays = crate::developer_builder::split_pays(&brief, parallel);
+            if let Some(note) = crate::developer_builder::parts_note_for(&brief, host_builds).filter(|_| host_builds || pays) {
                 parts.push(note);
             }
         }
@@ -2614,6 +2620,20 @@ impl Job {
         }
         if !path.as_str().is_some_and(|p| paths.iter().any(|q| q == p)) {
             return Ok(dict(vec![("ok", json!(false)), ("reason", s("file_missing")), ("files", json!(paths))]));
+        }
+        // The file of the run the person will be shown (the last clean run of the program): said
+        // once before it goes, because the delivery repeats that command and it would fail for them
+        // (collaudo-unica 2026-11-25: sample.txt deleted, «./build/app --top 3 sample.txt» delivered).
+        let wanted = py::str_of(path);
+        let history = Value::Array(self.st().history.clone());
+        let shown = dt::example_from(&history).and_then(|e| e["command"].as_str().map(str::to_string));
+        if let Some(command) = shown.filter(|c| dt::file_arguments(c).iter().any(|f| *f == wanted)) {
+            let first = self.tl(|t| t.kept_examples.insert(wanted.clone()));
+            if first {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s("file_of_the_shown_run"))]));
+                return Ok(dict(vec![("ok", json!(false)), ("reason", s("file_of_the_shown_run")), ("path", path.clone()),
+                    ("detail", s(&format!("The person will be shown your run `{command}` as the example to repeat, and it needs {wanted}. Keep the file, or run the program on a file that stays. To delete it anyway, call delete_file again.")))]));
+            }
         }
         let outcome = if h.workspace.has("delete_file") { h.workspace.delete_file(path).map(|_| ()) } else { Err(JobError::value("delete_unavailable")) };
         match outcome {
@@ -4290,13 +4310,15 @@ impl Job {
         // The brief's independent parts: the host starts a builder for each in the first turn.
         if self.a().delegate && !run_only {
             let runtime = self.contract_get("runtime").as_str().unwrap_or("").to_string();
-            let calls = crate::developer_builder::host_build_calls(&self.st().tl.brief, &runtime).unwrap_or_default();
+            let parallel = self.st().tl.parallel;
+            let brief = self.st().tl.brief.clone();
+            let calls = crate::developer_builder::host_build_calls(&brief, &runtime, parallel).unwrap_or_default();
             let host_builds = !calls.is_empty();
             self.tl(|t| t.host_parts = calls);
             // In the journal at once, not only at the end: the plan the helpers were started from.
-            let brief = self.st().tl.brief.clone();
             if let (Some(journal), true) = (self.journal(), py::truthy(&brief)) {
-                journal.plan(&brief, crate::developer_builder::parts_note_for(&brief, host_builds).as_deref(), host_builds);
+                let pays = host_builds || crate::developer_builder::split_pays(&brief, parallel);
+                journal.plan(&brief, crate::developer_builder::parts_note_for(&brief, host_builds).filter(|_| pays).as_deref(), host_builds);
             }
         }
         let opening = self.opening(h)?;
@@ -4767,7 +4789,7 @@ fn zip_names(bytes: &[u8]) -> Vec<String> {
 }
 
 /// What Arc reads when it may delegate (Rust only; the delegate tool says how).
-pub const TEAMWORK: &str = "<teamwork>When the request has parts that do not depend on each other, or the person asks for agents or subagents: give each part to delegate with kind build (its files and its check), all in the same turn so they are built at the same time; then integrate them, run the checks and finish. Small or tightly coupled work you do yourself.</teamwork>";
+pub const TEAMWORK: &str = "<teamwork>When the request has parts that do not depend on each other, or the person asks for agents or subagents: give each part to delegate with kind build (its files and its check), all in the same turn so they are built at the same time; then integrate them, run the checks and finish. Small or tightly coupled work you do yourself: a project of a few files is faster built by you alone than handed out.</teamwork>";
 
 /// `date.today().isoformat()` (local time).
 fn today() -> String {

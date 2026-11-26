@@ -512,9 +512,13 @@ impl<'e> Rt<'e> {
             None
         };
         let contract = self.item(turn, "developer_contract")?;
-        let example = earendel_job::developer_tools::example_from(&Value::Array(rows.clone())).unwrap_or(Value::Null);
         let concerns = self.get(&result_ref, "review_concerns")?;
         let project_dir = self.project_folder(workspace)?;
+        // The run the delivery quotes must be one the person can repeat: never on a file the job
+        // removed afterwards (collaudo-unica 2026-11-25, sample.txt).
+        let root = project_dir.as_deref().filter(|d| !d.is_empty()).map(|d| super::local_dir(d, &std::env::var("HOME").unwrap_or_default()));
+        let still_there = |path: &str| root.as_ref().is_none_or(|r| r.join(path).exists());
+        let example = earendel_job::developer_tools::example_from_where(&Value::Array(rows.clone()), &still_there).unwrap_or(Value::Null);
         let acceptance = self.get(&result_ref, "acceptance")?;
         let files = self.get(&result_ref, "delivered_files")?;
         let run_only = py::dget(&contract, "run_only")? == json!(true);

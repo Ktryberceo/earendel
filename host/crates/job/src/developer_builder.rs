@@ -200,18 +200,50 @@ pub fn part_check(part: &Value, runtime: &str) -> Option<Value> {
     (plain && runner.iter().any(|r| said.starts_with(r))).then(|| json!({"command": said}))
 }
 
+/// Files across the parts from which a plan counts as large: more than four modules with their
+/// tests. Below it, helpers that run one after the other cost more than they save.
+pub const LARGE_PLAN_FILES: usize = 9;
+
+/// A part that owns the program's entry point (main, __main__, cli, app, index): it connects the
+/// other pieces, so it is the main builder's, never a helper's.
+pub fn owns_entry_point(part: &Value) -> bool {
+    part["files"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|path| {
+        let name = path.rsplit('/').next().unwrap_or(path).to_lowercase();
+        let stem = name.split('.').next().unwrap_or(&name);
+        matches!(stem, "main" | "__main__" | "cli" | "app" | "index")
+    })
+}
+
+/// The brief's parts a helper can build alone: every part but the entry point's.
+fn helper_parts(brief: &Value) -> Vec<&Value> {
+    brief.get("parts").and_then(Value::as_array).into_iter().flatten().filter(|p| !owns_entry_point(p)).collect()
+}
+
+/// Whether splitting this plan among helpers pays (collaudo-unica 2026-11-25: three helpers in a row
+/// on one slot, 318 + 318 + 716 s for a small project, 36 minutes in all). At least two pieces a
+/// helper can build alone, split by module, and either room to build them at the same time
+/// (`parallel` of two or more) or a large plan ([`LARGE_PLAN_FILES`]), where a fresh context per
+/// piece is worth the helpers' turn-taking.
+pub fn split_pays(brief: &Value, parallel: usize) -> bool {
+    let parts = helper_parts(brief);
+    if parts.len() < 2 || crate::developer_brief::parts_problem(brief).is_some() {
+        return false;
+    }
+    let files: usize = parts.iter().map(|p| p["files"].as_array().map_or(0, Vec::len)).sum();
+    parallel >= 2 || files >= LARGE_PLAN_FILES
+}
+
 /// The build calls the host starts itself after the brief (2026-11-01, founder: the orchestrator
 /// starts helpers deterministically; on final15 the model ignored `delegate` even for four separate
-/// programs): one per part, when there are two or more, each one module with its tests
+/// programs): one per part, when the split pays ([`split_pays`]), each one module with its tests
 /// ([`crate::developer_brief::parts_problem`]) and each with a check the host can run. `None`: Arc
 /// builds alone.
-pub fn host_build_calls(brief: &Value, runtime: &str) -> Option<Vec<Value>> {
-    let parts = brief.get("parts")?.as_array()?;
-    if parts.len() < 2 || crate::developer_brief::parts_problem(brief).is_some() {
+pub fn host_build_calls(brief: &Value, runtime: &str, parallel: usize) -> Option<Vec<Value>> {
+    if !split_pays(brief, parallel) {
         return None;
     }
-    parts
-        .iter()
+    helper_parts(brief)
+        .into_iter()
         .enumerate()
         .map(|(i, p)| {
             let check = part_check(p, runtime)?;

@@ -100,6 +100,7 @@ impl Workspace for MemWs {
         (name == "observe_app" && self.observed.lock().unwrap().is_some())
             || (name == "diagnose" && self.diagnose.load(Ordering::SeqCst))
             || (name == "check_web" && self.web.lock().unwrap().is_some())
+            || name == "delete_file"
     }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some("/owned-fixture/project".into()))
@@ -2790,9 +2791,58 @@ fn with_one_slot_the_host_started_builders_wait_in_turn() {
     chat.delay = 0.05;
     let job = builder_job(1);
     job.st().tl.memory_limited = true;
-    run_with_brief(&ws, &chat, &job, three_part_brief(), 2);
+    // A large plan: three pieces of three files each.
+    let mut large = three_part_brief();
+    for (i, part) in large["parts"].as_array_mut().unwrap().iter_mut().enumerate() {
+        part["files"].as_array_mut().unwrap().push(json!(format!("p{i}_data.py")));
+    }
+    run_with_brief(&ws, &chat, &job, large, 2);
     assert_eq!(chat.max_in_flight(), 1);
     assert_eq!(delegate_rows(&job).iter().filter(|r| r["ok"] == json!(true)).count(), 3);
+}
+
+/// collaudo-unica, 2026-11-25 (build d3769b0d, one model, one slot): a small stock-keeping project
+/// was split into three helpers that ran one after the other (318 + 318 + 716 s), each from an
+/// empty context, and the job took 36 minutes. Helpers that cannot run at the same time save no
+/// time: with one slot a small plan is built by Arc alone, and Arc is not told to delegate it.
+#[test]
+fn with_one_slot_a_small_plan_is_built_by_arc_alone() {
+    let ws = builder_ws(&[]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![])]);
+    let reviewer = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    let job = builder_job(1);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.st().tl.brief = three_part_brief();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    assert!(delegate_rows(&job).is_empty(), "no helper for six files on one slot");
+    let seen = chat.seen.lock().unwrap().iter().map(|m| m.to_string()).collect::<Vec<_>>();
+    assert!(!seen.is_empty(), "Arc's first turn was a model call");
+    assert!(seen.iter().all(|m| !m.contains("<parts")), "Arc is not asked to delegate what the host chose not to split: {seen:?}");
+}
+
+/// The entry point connects the other pieces, so it is never a helper's piece (the brief is told so;
+/// collaudo-unica: «Command-line interface and data persistence», main.py, was the third helper and
+/// the slowest). With room for helpers the other pieces still go to them.
+#[test]
+fn the_piece_that_owns_the_entry_point_is_arcs_own() {
+    let mut brief = three_part_brief();
+    brief["parts"].as_array_mut().unwrap().push(json!({"goal": "Command line", "files": ["main.py", "tests/test_main.py"], "check": ""}));
+    let calls = crate::developer_builder::host_build_calls(&brief, "python", 3).unwrap();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert!(!Value::Array(calls).to_string().contains("main.py"));
+    // Two pieces, one of them the entry point: nothing is left to split.
+    let two = json!({"parts": [brief["parts"][0].clone(), brief["parts"][3].clone()]});
+    assert!(crate::developer_builder::host_build_calls(&two, "python", 3).is_none());
+    assert!(!crate::developer_builder::split_pays(&two, 3));
+    for entry in ["src/main.rs", "cli.py", "index.js", "app/__main__.py"] {
+        assert!(crate::developer_builder::owns_entry_point(&json!({"files": [entry]})), "{entry}");
+    }
+    for module in ["maintenance.py", "tests/test_main.py", "indexer.js", "lib/stats.py"] {
+        assert!(!crate::developer_builder::owns_entry_point(&json!({"files": [module]})), "{module}");
+    }
 }
 
 /// A helper whose piece fails its check: not merged, and its result goes back to Arc, who goes on.
@@ -3555,4 +3605,27 @@ fn a_shell_script_job_is_checked_and_tested_as_shell() {
     assert!(user.contains("<runtime>shell</runtime>") && user.contains("shell_check (default), shell_test (default)") && user.contains("<shell>") && user.contains("tests/*.sh"), "{user}");
     let example = crate::developer_tools::example("run_command", &json!({"command": "bash conta.sh mela dati.txt"}), &json!({"ok": true, "exit_code": 0, "stdout": "2\n"}));
     assert_eq!(example, Some(json!({"command": "bash conta.sh mela dati.txt", "output": "2"})));
+}
+
+/// collaudo-unica, 2026-11-25 (Rust word count): the job wrote sample.txt, ran the program on it,
+/// deleted it and delivered «./build/app --top 3 sample.txt», which failed for the person. The file
+/// of the run the delivery will quote is not deleted without a word; a second call deletes it.
+#[test]
+fn the_file_of_the_shown_run_is_kept_until_asked_twice() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n"), ("sample.txt", "a b\n"), ("scratch.txt", "x\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    job.history_push(json!({"step": 1, "phase": "command", "program": "python3", "ok": true, "exit_code": 0,
+                            "command": "python3 main.py --top 3 sample.txt", "with_stdin": false, "stdout_head": "the 7\n"}));
+    let first = job.delete_file(&h, &json!("sample.txt"), 2).unwrap();
+    assert_eq!(first["reason"], json!("file_of_the_shown_run"), "{first}");
+    assert!(first["detail"].as_str().unwrap().contains("python3 main.py --top 3 sample.txt"), "{first}");
+    assert!(ws.files.lock().unwrap().contains_key("sample.txt"));
+    assert_eq!(job.delete_file(&h, &json!("scratch.txt"), 2).unwrap()["ok"], json!(true), "any other file goes at once");
+    assert_eq!(job.delete_file(&h, &json!("sample.txt"), 3).unwrap()["ok"], json!(true), "the model's second word stands");
+    assert!(!ws.files.lock().unwrap().contains_key("sample.txt"));
 }
