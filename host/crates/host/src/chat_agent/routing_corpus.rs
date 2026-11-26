@@ -132,7 +132,9 @@ fn route_turn(messages: &[Value], want: &Want, routes: &mut Routes) -> Got {
 }
 
 /// Earlier requests a follow-up continues: (key, text, spec). A follow-up names a chain as `a>b`.
-const PRIORS: [(&str, &str, &str); 16] = [
+const PRIORS: [(&str, &str, &str); 18] = [
+    ("test_en", "never mind, it was just a test", "chat"),
+    ("test_it", "lascia perdere, era solo una prova", "chat"),
     ("nochange_en", "Don't touch the code, just tell me which tests fail", "run rt=python"),
     ("nochange_it", "non toccare il codice, dimmi solo quali test falliscono", "run rt=python"),
     ("keep_it", "lascia stare i colori, cambia solo il formato delle date", "job rt=python cont"),
@@ -232,6 +234,16 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "py_en>nochange_en", "ok, now fix the failing ones", "job rt=python cont"),
     ("en", "py_en>keep_en", "and add the grand total at the bottom", "job rt=python cont"),
     ("en", "py_en>drop_en", "write a script that counts the lines of a file", "job rt=python new"),
+    ("en", "py_en>test_en", "write a script that lists the empty folders", "job rt=python new"),
+    ("en", "py_en", "when I run it nothing happens", "job rt=python"),
+    ("en", "page_en", "the game should start with three lives", "job rt=python fmt=html"),
+    ("en", "py_en", "it should check the input before saving", "job rt=python"),
+    ("en", "page_en", "what about a pause button?", "job rt=python fmt=html"),
+    ("en", "page_en", "add a new level", "job rt=python fmt=html cont"),
+    ("en", "py_en", "add another column with the average", "job rt=python cont"),
+    ("en", "", "write a script that tidies the files on my desktop", "job rt=python"),
+    ("en", "", "make a tool that works on Windows and Mac", "job rt=python"),
+    ("en", "", "a tool that shows which files are duplicates", "job rt=python"),
     ("en", "page_en", "why doesn't it start?", "job rt=python fmt=html"),
     ("en", "py_en", "could you make it print the totals in euros?", "job rt=python"),
     // Italian: chat.
@@ -315,6 +327,16 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "py_it>nochange_it", "ok, adesso correggi quelli che falliscono", "job rt=python cont"),
     ("it", "py_it>keep_it", "e aggiungi anche il totale in fondo", "job rt=python cont"),
     ("it", "py_it>drop_it", "scrivi uno script che conta le righe di un file", "job rt=python new"),
+    ("it", "py_it>test_it", "scrivi uno script che elenca le cartelle vuote", "job rt=python new"),
+    ("it", "py_it", "quando lo lancio non succede niente", "job rt=python"),
+    ("it", "page_it", "il gioco dovrebbe avviarsi con tre vite", "job rt=python fmt=html"),
+    ("it", "py_it", "deve controllare che il file esista prima di leggerlo", "job rt=python"),
+    ("it", "page_it", "e se ci fosse un tasto pausa?", "job rt=python fmt=html"),
+    ("it", "page_it", "aggiungi un altro nemico", "job rt=python fmt=html cont"),
+    ("it", "py_it", "aggiungi un'altra colonna con la media", "job rt=python cont"),
+    ("it", "", "fammi un convertitore e salvalo sul desktop", "job rt=python"),
+    ("it", "", "uno strumento che funzioni su Windows e su Mac per rinominare le foto", "job rt=python"),
+    ("it", "", "un programmino che elenca i file più grandi", "job rt=python"),
     ("it", "page_it", "perché non si avvia?", "job rt=python fmt=html"),
     ("it", "py_it", "puoi renderlo più veloce?", "job rt=python"),
 ];

@@ -310,6 +310,8 @@ pub fn run_only_in(text: &str, continues: bool) -> bool {
     if continues
         && intent.ends_with('?')
         && pyre!(r"^(?:(?:e|ma|and|but|ok)\s+)?(?:what|which|where|who|cosa|cos|che\s+cosa|quale|quali|dove|chi)\b", I).is_search(&intent)
+        // «what about a pause button?», «what if…»: a proposal, a change.
+        && !pyre!(r"\b(?:what|how)\s+(?:about|if)\b", I).is_search(&intent)
         && !pyre!(r"\b(?:non|not|no|never|mai)\b|n\W?t\b", I).is_search(&intent)
     {
         return true;
@@ -323,7 +325,19 @@ pub fn run_only_in(text: &str, continues: bool) -> bool {
         return false;
     }
     let runnable = pyre!(r"\b(?:test|tests|build|compila|compile|compiles|progetto|project|programma|program|app|suite|script|pytest|cargo|npm|make)\b", I);
-    runs.is_search(&intent) && (continues || runnable.is_search(&intent))
+    if runnable.is_search(&intent) {
+        return runs.is_search(&intent);
+    }
+    // With no runnable word the project is the object only when the run verb is the request itself:
+    // at the start of a clause, or after «can you / puoi»… («compilalo», «start the server»). Told as a
+    // fact or a wish («when I run it nothing happens», «the game should start with three lives») it
+    // describes a change (routing corpus probes, 2026-11-26).
+    continues
+        && pyre!(concat!(
+            r"(?:^|[.;!?,:]\s*|\b(?:e|ed|and|then|poi)\s+)(?:(?:ok|okay|please|per\s+favore|now|ora|adesso|just|solo|again|",
+            r"di\s+nuovo|can\s+you|could\s+you|puoi|potresti|riesci\s+a)\s+)*",
+            r"(?:esegu\w*|lanci\w*|rilanci\w*|avvi\w*|run|rerun|execute|launch|start|controll\w*|verific\w*|check|verify|",
+            r"testa\w*|compil\w*|compile|build)\b"), I).is_search(&intent)
 }
 
 /// «senza cambiare nulla», «non modificare niente», «don't change anything»: no file is to change.
@@ -350,7 +364,8 @@ fn asks_changes(intent: &str) -> bool {
         // Asking for a new thing in other words (collaudo-f72833bb 2026-11-26: «Make a Rust
         // command-line tool … Include tests that run with cargo test» was taken as «only run the tests»).
         r"(?:make|build)\s+(?:me\s+)?(?:a|an|one|some|two|three)\b|includ\w*|prepar\w*|produc\w*|costrui\w*|realizz\w*|",
-        r"fammi\b(?!\s+\w+(?:are|ere|ire)\b)|fai\s+(?:un|una|uno)\b|mi\s+serv\w+|i\s+(?:need|want|would\s+like)\b|vorrei|voglio)"
+        r"fammi\b(?!\s+\w+(?:are|ere|ire)\b)|fai\s+(?:un|una|uno)\b|",
+        r"^(?:(?:un|uno|una|a|an)\s+(?:\w+\s+)?|un\W)(?:programm\w*|script|tool|strument\w*|app\w*|utility|convertitor\w*|program|game|gioc\w*)\b|mi\s+serv\w+|i\s+(?:need|want|would\s+like)\b|vorrei|voglio)"
     ), I).is_search(&kept)
 }
 
@@ -468,7 +483,10 @@ fn named_runtimes(intent: &str) -> Vec<&'static str> {
 /// program with no window to start). «Mostra»/«show» alone is not one (0.2.8: a CLI that shows groups).
 pub fn asks_for_window(request: &str) -> bool {
     let intent = selection_str(request);
-    pyre!(r"\b(?:finestr\w*|windows?|windowed|desktop|nativ[ao]|native|menu\s*bar|barra\s+dei\s+menu)\b", I).is_search(&intent)
+    pyre!(concat!(r"\bfinestr\w*|\b(?:a|an|one|its|own|the|with|separate)\s+(?:\w+\s+){0,2}window\b|\bwindowed\b|\bwindow\s+app|",
+                  r"\b(?:desktop|native|nativ[ao])\s+(?:app\w*|applicazion\w*|program\w*|gui)\b|",
+                  r"\b(?:app\w*|applicazion\w*|programm\w*)\s+(?:desktop|nativ[ao]|native)\b|\bmenu\s*bar\b|\bbarra\s+dei\s+menu\b|\bgui\b"), I)
+        .is_search(&intent)
         && !pyre!(concat!(r"\b(?:html|pagina|page|browser|web|sito|website|webapp|terminale|terminal|riga\s+di\s+comando|",
                           r"command[- ]line|cli|python|node(?:\.js)?|javascript|typescript|react)\b"), I).is_search(&intent)
 }
@@ -862,8 +880,13 @@ fn insert(v: &mut Value, key: &str, value: Value) {
 }
 
 /// "crea un nuovo gioco": a new program, even in a chat that already has one.
+///
+/// «add a new level», «aggiungi un altro nemico» change the program they are in (routing corpus
+/// probes, 2026-11-26): «new/another» names a new program only next to a word for one.
 pub fn asks_for_new_program(current: &str) -> bool {
-    pyre!(r"\b(?:nuov[oaie]|altr[oaie]|un\'altr[oa]|da zero|new|another|from scratch)\b", I).is_search(current)
+    let program = r"(?:programm\w*|program|script|app\w*|applicazion\w*|gioc\w*|game|progett\w*|project|tool|strument\w*|pagin\w*|page|sit[oi]|website|cli|utility|convertitor\w*|calcolatric\w*|calculator)";
+    pyre!(r"\b(?:da\s+zero|from\s+scratch|ricominci\w*|start\s+over)\b", I).is_search(current)
+        || Re::compile(&format!(r"\b(?:nuov[oaie]|altr[oaie]|new|another|different|diversa|diverso)\s+(?:\w+\s+)?{program}\b|\b{program}\s+(?:\w+\s+)?(?:nuov[oaie]|divers[oa])\b"), I).is_search(current)
 }
 
 /// A user turn after a delivery that ends the work on that project: an explicit cancellation or
@@ -889,7 +912,7 @@ pub fn ends_project(text: &str) -> bool {
         || run_only_in(rest, true)
         || inspection_requested(rest)
         || rest.ends_with('?')
-        || pyre!(r"\b(?:solo|soltanto|just|only|dimmi|tell\s+me)\b", I).is_search(rest))
+        || pyre!(r"\b(?:dimmi|tell\s+me|mostrami|show\s+me)\b", I).is_search(rest))
 }
 
 /// A development message in a chat whose previous requests built a project continues that
