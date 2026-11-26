@@ -15,3 +15,28 @@ psycopg-binary  # psycopg's compiled half
 opensearch-py  # VECTOR_DB=opensearch only
 opensearch-protobufs  # opensearch-py only
 pymysql  # MySQL by DATABASE_URL only
+
+# Models run inside the chat (sentence-transformers embedding and reranking, local Whisper, local
+# TTS): Earendel embeds with the engine's qwen3-embedding (RAG_EMBEDDING_ENGINE=ollama since 0.1.0)
+# and speaks through the engine's voice. In the shipped bundle these options already failed: the
+# host sets OFFLINE_MODE and no weights ship, so choosing them in Admin answered "cannot find a
+# cached snapshot" (probe 2026-11-26, output/snellimento-chat/probe-admin-offline.txt).
+torch  # sentence-transformers, accelerate; Open WebUI's CUDA/MPS probe is in a try
+sympy  # torch only
+mpmath  # sympy only
+networkx  # torch only
+transformers  # local TTS, sentence-transformers; langchain_text_splitters imports it in a try
+sentence-transformers  # local embedding and reranking
+accelerate  # transformers only
+safetensors  # transformers and accelerate only
+sentencepiece  # transformers' tokenizers only
+scikit-learn  # sentence-transformers only
+scipy  # scikit-learn and sentence-transformers only
+joblib  # scikit-learn only
+threadpoolctl  # scikit-learn only
+narwhals  # scikit-learn only
+pyarrow  # pandas uses it only if present; nothing in the chat needs it
+faster-whisper  # local Whisper
+ctranslate2  # faster-whisper only
+av  # faster-whisper only
+hf-xet  # Hugging Face downloads only; the chat is offline
