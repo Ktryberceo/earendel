@@ -10,7 +10,7 @@
 //! with `_STREAM_PROGRESS`/`LIVE` set as the job sets them), and answers `{'ok': value}` or
 //! `{'error': {...}}` with the exception's classes, message, id and the attributes the job reads.
 
-use crate::developer_job::{ClassAttrs, Host, Job, Kind, Transport};
+use crate::developer_job::{ClassAttrs, Host, Job, Transport};
 use crate::developer_jobs::JobsConfig;
 use crate::developer_review_v2 as v2;
 use crate::pyshared::{ChatCall, Fut, Generated, PyFail};
@@ -24,7 +24,7 @@ use serde_json::{json, Map, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Mutex, OnceLock};
 
 // ---------------------------------------------------------------------------------------------
 // Exceptions across the bridge
@@ -352,13 +352,6 @@ const STAGE_REF: &str = "\u{0}stage";
 fn stage_object(stage: &Value) -> Value {
     stage.get(STAGE_REF).cloned().unwrap_or_else(|| stage.clone())
 }
-
-
-
-
-
-
-
 
 /// The Python schema object and validator for a named schema (review v2 and acceptance), so an
 /// injected generator receives the objects it would receive from Python.
@@ -821,20 +814,6 @@ fn class_attrs(c: &Value) -> ClassAttrs {
 
 pub struct JobObject {
     pub job: Job,
-}
-
-fn new_job(p: &Value) -> Result<Arc<dyn BridgeObject>, String> {
-    let class = &p["__class__"];
-    let kind = Kind { tool_loop: py::truthy(&class["tool_loop"]), review_v2: py::truthy(&class["review_v2"]) };
-    let (cfg, tools) = configs(&p["__state__"]);
-    let args = &p["args"];
-    let job = Job::new(kind, class_attrs(class), cfg, args["contract"].clone(), args["model"].clone(), args["prepared_support"].clone());
-    job.st().tl.cfg = tools;
-    Ok(Arc::new(JobObject { job }))
-}
-
-pub fn register() {
-    earendel_core::objects::register("developer_jobs.Job", new_job);
 }
 
 fn set_value<'a>(items: impl Iterator<Item = &'a String>) -> Value {
