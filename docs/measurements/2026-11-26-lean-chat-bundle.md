@@ -3,8 +3,9 @@
 Source: the chat part (`Contents/Resources/open-webui`) of `dist-fix-02b1e52a/Earendel.app`, copied read-only.
 Each step was rebuilt with `scripts/bundle-open-webui.sh` (ad hoc signed) and passed `tests/test_chat_bundle.py`,
 with and without the voice: start as the host starts it, pin with the app's `earendel-setup pin-chat-models`,
-sign-in, models, completions (plain, streamed, native tools with web search through the host's route, a file
-retrieved), uploads of txt, md, html, csv, xlsx, docx, pptx, pdf and png, history search.
+sign-in, models, completions (plain, streamed, native tools with web search through the host's route and
+write_file, a small file whole and a 208 KB file searched in Chroma), uploads of txt, md, html, csv, xlsx, xls,
+docx, pptx, pdf and png, history search, and (voice run) dictation and speech through the engine's routes.
 
 | step | commit | what goes | unpacked | zipped |
 |---|---|---|---|---|
@@ -73,17 +74,27 @@ Probe on the shipped chat and on step 3 (same harness, signed in as the admin), 
 | reranking (CrossEncoder) | setting saved; "Error loading reranking model" (no cached snapshot) | the same |
 | local Whisper | transcription 500: no cached snapshot (`HF_HUB_OFFLINE`) | transcription 500: no module `faster_whisper` |
 | local TTS (transformers) | 500 | 500 |
+| text splitter Token (Transformers) | upload fails: "couldn't connect to huggingface.co … cached files" | upload fails: no module `transformers` |
 
+Torch's other import sites on the upload path (`routers/retrieval.py:531`, `:1196`) run only when the device is
+CUDA, never on a Mac.
 The host always sets `OFFLINE_MODE` and no weights ship, so none of these could work for a person. Earendel has
 embedded with the engine since 0.1.0 (`RAG_EMBEDDING_ENGINE=ollama`) and speaks through the engine's voice.
 
 ## Stop items: visible features kept, with their cost
 
-- PDF image OCR in Admin › Documents (rapidocr, OpenCV, onnxruntime, shapely, pyclipper): about 240 MB. It works
-  offline today. The host's OCR covers pages without text; this option also reads pictures inside text pages.
-- pyodide (59 MB): the Run button on Python code blocks, in the browser.
-- frontend/wasm (21 MB): the browser-side speech options in Settings › Audio.
+- PDF image OCR in Admin › Documents (rapidocr, OpenCV, onnxruntime, shapely, pyclipper): about 240 MB. Run
+  offline on the shipped bundle and on step 4 with a scanned page: both read "HARBOUR CODE 4417". The host's OCR
+  covers pages without text; this option also reads pictures inside text pages.
+- pyodide (59 MB): the page's code worker (`$pyodideWorker`: Run on code blocks, code interpreter). Not run here.
+- frontend/wasm (21 MB): onnxruntime-web for Kokoro, the browser TTS in Settings › Audio; it fetches its model
+  from Hugging Face, so it needs internet. Not run here.
 - ddgs and primp (13 MB): DuckDuckGo as a search engine in Admin (needs internet).
+
+## Outside the harness
+
+MCP tool servers (the connectors and the session search) are not running here; Open WebUI's MCP client module
+is imported in the trace, but no tool server was called.
 
 ## Not done
 
