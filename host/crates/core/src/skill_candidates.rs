@@ -351,64 +351,6 @@ pub fn import_skill(skill_dir: &Path, source: &Py, out: &Path, shingles: Option<
     Ok(record)
 }
 
-// ---- bridge ------------------------------------------------------------------------------------
-
-fn plain_str<'a>(p: &'a Value, name: &str) -> PyResult<&'a str> {
-    p[name].as_str().ok_or_else(|| PyErr::unsupported(format!("{name} must be a str without lone surrogates")))
-}
-
-/// The hook's form: {"items": [[word × 8], ...]} or {"not_searchable": "<TypeError message>"}.
-fn shingles_arg(v: &Value) -> PyResult<Shingles> {
-    if let Some(message) = v["not_searchable"].as_str() {
-        return Ok(Shingles { runs: HashSet::new(), not_searchable: Some(message.to_string()) });
-    }
-    let items = v["items"].as_array().ok_or_else(|| PyErr::unsupported("shingles in an unknown form"))?;
-    let runs = items
-        .iter()
-        .filter_map(|run| run.as_array().map(|w| w.iter().filter_map(|x| x.as_str().map(String::from)).collect::<Vec<_>>()))
-        .collect();
-    Ok(Shingles { runs, not_searchable: None })
-}
-
-fn shingles_value(s: &Shingles) -> Value {
-    let mut runs: Vec<&Vec<String>> = s.runs.iter().collect();
-    runs.sort();
-    Value::Array(runs.into_iter().map(|r| Value::Array(r.iter().cloned().map(Value::String).collect())).collect())
-}
-
-pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String> {
-    let result: PyResult<Value> = (|| match function {
-        "parse_skill" => {
-            let (meta, body) = parse_skill(plain_str(p, "text")?)?;
-            Ok(Py::Tuple(vec![meta_py(&meta), Py::Str(body)]).to_value())
-        }
-        "_normalise" => Ok(Value::String(normalise(plain_str(p, "text")?))),
-        "_words" => Ok(Value::Array(words(plain_str(p, "text")?).into_iter().map(Value::String).collect())),
-        "mixed_script_words" => {
-            Ok(Value::Array(mixed_script_words(plain_str(p, "text")?).into_iter().map(Value::String).collect()))
-        }
-        "bench_shingles" => Ok(shingles_value(&bench_shingles(Path::new(plain_str(p, "tasks_dir")?))?)),
-        "check" => {
-            let meta = Py::from_value(&p["meta"])?;
-            let problems = check(&meta, plain_str(p, "body")?, &shingles_arg(&p["shingles"])?)?;
-            Ok(Value::Array(problems.into_iter().map(Value::String).collect()))
-        }
-        "import_skill" => {
-            let shingles = if p["shingles"].is_null() { None } else { Some(shingles_arg(&p["shingles"])?) };
-            let record = import_skill(
-                Path::new(plain_str(p, "skill_dir")?),
-                &Py::from_value(&p["source"])?,
-                Path::new(plain_str(p, "out")?),
-                shingles.as_ref(),
-                Path::new(plain_str(p, "_bench_tasks")?),
-            )?;
-            Ok(record.to_value())
-        }
-        _ => Err(PyErr::unsupported(format!("skill_candidates.{function} is not ported"))),
-    })();
-    pyobj::reply(result)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
