@@ -1872,3 +1872,4 @@
 "%@ pronto." = "%@ ready.";
 "troppo grande per la memoria di questo Mac: non lo scarico" = "too large for this Mac's memory: not downloaded";
 "%@ non entra nella memoria di questo Mac e non lo scarico: rispondo con %@." = "%@ does not fit in this Mac's memory and is not downloaded: %@ answers.";
+"Scrivi il tuo nome per continuare." = "Write your name to continue.";

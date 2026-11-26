@@ -139,7 +139,7 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
             self.freeMemory.isEnabled = true
             let names = value["unloaded"] as? [String] ?? []
             if code == 200 {
-                let freed = String(format: "%.1f", (value["freed_gb"] as? NSNumber)?.doubleValue ?? 0).replacingOccurrences(of: ".", with: ",")
+                let freed = L10n.number((value["freed_gb"] as? NSNumber)?.doubleValue ?? 0, digits: 1)
                 self.notice = names.isEmpty ? L("Nessun modello inattivo da togliere dalla memoria: chiudi qualche app e riprova.")
                     : L("Liberati \(freed) GB: \(names.joined(separator: ", ")). Puoi avviare la verifica.")
                 self.freeMemory.isHidden = !names.isEmpty

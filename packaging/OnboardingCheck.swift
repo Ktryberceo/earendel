@@ -227,12 +227,17 @@ enum OnboardingCheck {
         view.onLanguage = { language = $0 }
         view.onVoice = { voice = $0 }
         expect(!view.primary.isEnabled, "Continua waits for a name")
+        // The step says what it waits for (wiped install 2026-11-26: Continue did nothing, said nothing),
+        // and the fields carry their visible labels for VoiceOver.
+        expect(!view.nameHint.isHiddenOrHasHiddenAncestor && view.nameHint.stringValue == "Scrivi il tuo nome per continuare.", "the step says it needs a name")
+        expect(view.nameField.accessibilityLabel() == "Nome" && view.callField.accessibilityLabel() == "Arc ti chiama", "fields labelled: \(view.nameField.accessibilityLabel() ?? "nil")")
         view.continuePressed(nil)
         expect(view.flow.step == .name, "no name, no next step")
         view.nameField.stringValue = "Giuseppe Albrizio"
         view.callField.stringValue = "Beppe"
         view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         expect(view.primary.isEnabled && view.primary.title == "Continua", "a name enables Continua")
+        expect(view.nameHint.isHidden, "with a name the hint goes")
         view.continuePressed(nil)
         view.dotPressed(view.dots[1]); view.continuePressed(nil)
         view.themeChoice.selectedSegment = 0; view.themeChanged(nil); view.continuePressed(nil)
@@ -476,6 +481,8 @@ enum OnboardingCheck {
         view.loadConnectors = { _, done in done(english.compactMap(ConnectorRow.init)) }
         expect(view.header.stringValue == "Introduction · 1 of 9" && view.primary.title == "Continue", "header and Continue: \(view.header.stringValue)")
         check(view, "name")
+        expect(view.nameHint.stringValue == "Write your name to continue." && view.nameField.accessibilityLabel() == "Name"
+               && view.callField.accessibilityLabel() == "Arc calls you", "the name step in English: \(view.nameHint.stringValue)")
         view.nameField.stringValue = "Giuseppe"
         view.callField.stringValue = "Beppe"
         view.continuePressed(nil)

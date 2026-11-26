@@ -26,6 +26,16 @@ enum DownloadsCheck {
         expect(DownloadsStatus(status: nil) == nil && DownloadsStatus(status: ["line": "Arc pronto"]) == nil,
                "no downloads key (Ollama, engine down): no chip")
         guard let d = DownloadsStatus(status: status(engine)) else { return expect(false, "parsed") }
+        if L10n.isEnglish {
+            // The English app (wiped install, 2026-11-26: «Immagini · 39% · 43,3 MB/s»): the engine's
+            // level names and the numbers follow the app's language, not the Mac's region.
+            expect(d.models.map(\.label) == ["Arc Light", "Arc Heavy", "Images"], "level names: \(d.models.map(\.label))")
+            expect(d.chipText == "Arc Heavy · 45% · 41.0 MB/s · about 5 min · 1 more", "chip: \(d.chipText)")
+            expect(L10n.number(1.26, digits: 1) == "1.3" && L10n.number(36, digits: 1) == "36.0", "a decimal point")
+            print("PASS")
+            return
+        }
+        expect(L10n.number(36, digits: 1) == "36,0", "a decimal comma in Italian")
         expect(d.models.map(\.label) == ["Arc Light", "Arc Heavy", "Immagini"], "the engine's order")
         expect(d.visible && d.pending.map(\.label) == ["Arc Heavy", "Immagini"], "visible while models are on their way")
         expect(d.chipText == "Arc Heavy · 45% · 41,0 MB/s · circa 5 min · altri 1", "chip: \(d.chipText)")

@@ -208,7 +208,7 @@ func shownFacts(_ facts: String) -> String {
 func modelFacts(_ model: ModelDownload) -> String {
     var parts = [model.model ?? model.name]
     if let quant = model.quant { parts.append(quant) }
-    if let size = model.size, size > 0 { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
+    if let size = model.size, size > 0 { parts.append(L10n.size(size)) }
     if let context = model.context, context > 0 { parts.append(L("contesto \(context >= 1024 ? "\(context / 1024)K" : "\(context)")")) }
     if let slots = model.slots { parts.append(slots == 1 ? L("1 richiesta alla volta") : L("\(slots) richieste insieme")) }
     return parts.joined(separator: " · ")
@@ -506,7 +506,7 @@ struct MachineInfo: Equatable {
         usedGB = (value["used_gb"] as? NSNumber)?.doubleValue ?? 0
         loaded = (value["loaded"] as? [[String: Any]] ?? []).compactMap { row in
             guard let label = row["label"] as? String else { return nil }
-            return (label, (row["gb"] as? NSNumber)?.doubleValue ?? 0)
+            return (engineLabel(label), (row["gb"] as? NSNumber)?.doubleValue ?? 0)
         }
         runtime = value["runtime"] as? String
         diskFreeGB = (value["disk_free_gb"] as? NSNumber)?.doubleValue
@@ -549,7 +549,7 @@ struct MachineInfo: Equatable {
         return L("Swap quasi pieno:") + amount + L(" Il Mac rallenta; chiudi qualche app o un modello.")
     }
 
-    static func gb(_ value: Double) -> String { String(format: "%.1f GB", value).replacingOccurrences(of: ".", with: ",") }
+    static func gb(_ value: Double) -> String { L10n.number(value, digits: 1) + " GB" }
 
     /// The rows of «Questo Mac»: (title, what it says).
     var rows: [(String, String)] {
@@ -703,7 +703,7 @@ struct ModelOffer: Equatable {
 
     /// "Di Mistral: veloce… \n Ci sta sul tuo Mac · Contesto 256K pieno \n 6,1 GB · 8,9 miliardi · Apache 2.0"
     var detail: String {
-        let facts = [ByteCountFormatter.string(fromByteCount: size, countStyle: .file), params, license].filter { !$0.isEmpty }.joined(separator: " · ")
+        let facts = [L10n.size(size), params, license].filter { !$0.isEmpty }.joined(separator: " · ")
         return [about, badges.joined(separator: " · "), facts].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }
