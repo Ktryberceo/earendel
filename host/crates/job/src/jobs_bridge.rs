@@ -1179,7 +1179,7 @@ impl JobObject {
                 let (result, final_) = job.deliver(h, int_of(arg(p, "turn"), 0)).await?;
                 py::tuple(vec![result.unwrap_or(Value::Null), final_.unwrap_or(Value::Null)])
             }
-            "finish_at_limit" => job.finish_at_limit(h, int_of(arg(p, "turn"), 0)).await?.unwrap_or(Value::Null),
+            "finish_at_limit" => job.finish_at_limit(h, int_of(arg(p, "turn"), 0), "turn_limit").await?.unwrap_or(Value::Null),
             "make_brief" => job.make_brief(h).await?.unwrap_or(Value::Null),
             "load_memory" => job.load_memory(h).map(|_| Value::Null)?,
             "save_memory" => job.save_memory(h, int_of(arg(p, "turn"), 0)).map(|_| Value::Null)?,
