@@ -156,7 +156,6 @@ pub static EN: &[(&str, &str)] = &[
     ("sul tuo file il programma si è fermato con un errore: {}", "on your file the program stopped with an error: {}"),
     ("non ho eseguito il programma sul tuo file ({})", "I did not run the program on your file ({})"),
     ("l\u{2019}app ha scritto {} nella cartella da cui parte: avviata da un\u{2019}altra cartella non li ritrova", "the app wrote {} in the folder it starts from: started from another folder it does not find them"),
-    ("{} è nel progetto ma non è usato: il programma converte i numeri da sé, e un decimale con la virgola (5,5) potrebbe non essere letto", "{} is in the project but unused: the program converts numbers itself, and a decimal with a comma (5,5) may not be read"),
     ("{} riconosce le parole con sole lettere ASCII: se legge testo di persone, le lettere accentate («città») possono essere tagliate", "{} recognises words with ASCII letters only: if it reads people's text, accented letters («città») can be cut off"),
     ("{} contiene testo in cinese, giapponese o coreano che la richiesta non ha", "{} contains Chinese, Japanese or Korean text the request does not have"),
     ("Fatto.", "Done."),
