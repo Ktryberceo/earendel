@@ -999,8 +999,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         (target.enclosingScrollView as? SettingsPageView)?.reveal(target)
     }
 
-    /// Altri modelli, divisi per ruolo: the catalog under «Per Arc Light», «Per Arc Medium», «Per Arc
-    /// Heavy» (the level from [`arcTier`]), each row with its badges and the one action that says
+    /// Altri modelli, divisi per ruolo: the catalog under «Arc Light», «Arc Medium», «Arc Heavy» (the
+    /// level the engine's catalog gives each model), each row with its badges and the one action that says
     /// what it does: «In uso come Medium», «Usa come Light», «Scarica e usa come Heavy».
     private func showOffers(_ list: [ModelOffer]) {
         offers = list.map { offer in
@@ -1023,13 +1023,26 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         column.spacing = SettingsStyle.groupSpacing
         column.identifier = NSUserInterfaceItemIdentifier("offers")
         head.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
-        let notes = ["light": L("Veloci, per le risposte rapide."), "medium": L("Ragionano di più, per i lavori lunghi."), "heavy": L("Per il codice e i progetti.")]
+        // Prova guidata 2026-11-27 (defect 9): «dividere meglio Arc Light, Medium e Heavy». Each level
+        // is a block of its own: a heading larger than its models' names, what the level is for (the
+        // founder's slots, AGENTS.md §9), the model it uses now, then its models with that one first.
+        let notes = ["light": L("Il livello veloce: risponde in chat e smista le richieste."),
+                     "medium": L("Il livello di lavoro su un Mac da 64 GB: lavori e chat lunghe."),
+                     "heavy": L("Il livello più grande: per i Mac con più memoria e i lavori più difficili.")]
+        let symbols = ["light": "hare", "medium": "gauge.with.dots.needle.50percent", "heavy": "cpu"]
         for role in ["light", "medium", "heavy"] {
-            let members = offers.filter { $0.tier == role }
+            let usesIt = { (offer: ModelOffer) in offer.usedBy == role }
+            let members = offers.filter { $0.tier == role && usesIt($0) } + offers.filter { $0.tier == role && !usesIt($0) }
             guard !members.isEmpty else { continue }
-            let group = SettingsGroup(L("Per Arc \(levelName(role))"), footnote: notes[role],
-                                      style: .list(symbol: nil, tag: tierSizeRange(members), accessory: nil), members.map(offerRow))
+            let current = offers.first(where: usesIt)?.name ?? localRows.first { $0.role == role }?.model ?? ""
+            let note = [notes[role] ?? "", current.isEmpty ? "" : L("In uso: \(current)")].filter { !$0.isEmpty }.joined(separator: "\n")
+            let group = SettingsGroup(L("Arc \(levelName(role))"), footnote: note,
+                                      style: .list(symbol: symbols[role], tag: tierSizeRange(members), accessory: nil), members.map(offerRow))
+            group.header.font = .systemFont(ofSize: 19, weight: .bold)
             group.identifier = NSUserInterfaceItemIdentifier("offers-" + role)
+            let rule = SettingsSeparator()
+            column.addArrangedSubview(rule)
+            rule.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
             column.addArrangedSubview(group)
             group.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
@@ -1078,7 +1091,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         let size = offer.size > 0 ? [SettingsBadge(MachineInfo.gb(Double(offer.size) / 1e9))] : []
         let badges = SettingsBadge.row(size + offer.toned.map { SettingsBadge($0.0, tone: $0.1, symbol: $0.2) })
-        var detail = offer.about
+        var detail = catalogText(offer.about)
         if let d = offer.download, d.state == "failed" { detail = L("Non riuscito: ") + (d.error ?? "") }
         let row = SettingsRow(title: offer.name, detail: detail, control: control, below: badges,
                               accessory: offer.recommended ? SettingsBadge(L("Consigliato"), tone: .accent) : nil)

@@ -325,11 +325,25 @@ def table(path: Path = TABLE) -> dict[str, str]:
     return json.loads(out.stdout)
 
 
+OFFERS = Path(__file__).resolve().parents[1] / 'host/crates/engine/src/offers.rs'
+
+
+def catalog_keys() -> list[str]:
+    """The engine catalog's texts the app shows through `catalogText` (Settings › Models): each
+    model's description and the badges, written in Italian in offers.rs."""
+    src = OFFERS.read_text()
+    abouts = [json.loads('"' + m + '"') for m in re.findall(r'about: "((?:[^"\\]|\\.)*)"', src)]
+    badges = re.findall(r'badges\.push\("([^"]+)"\.into\(\)\)', src) + ['Contesto 256K pieno']
+    return abouts + badges
+
+
 def used_keys() -> dict[str, list[str]]:
     used: dict[str, list[str]] = {}
     for path in app_sources():
         for key in swift_keys(path):
             used.setdefault(key, []).append(path.name)
+    for key in catalog_keys():
+        used.setdefault(key, []).append(OFFERS.name)
     return used
 
 

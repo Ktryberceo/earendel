@@ -693,19 +693,32 @@ enum SettingsCheck {
                && factTexts.contains("Memoria unificata"), "Questo Mac on one line: \(factTexts)")
         let groups = all(page2).compactMap { $0 as? SettingsGroup }
         let tag = { (title: String) in groups.first { $0.title == title }?.headerRow.map { all($0).compactMap { $0 as? SettingsBadge }.map(\.text) } }
-        expect(groups.map(\.title).prefix(7) == ["Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Per Arc Light", "Per Arc Medium", "Per Arc Heavy"]
-               && groups.allSatisfy(\.isList) && tag("Altri modelli, divisi per ruolo") == ["5"] && tag("Per Arc Medium") == ["19,0–91,9 GB"] && tag("Per Arc Heavy") == ["18,0 GB"],
-               "groups: \(groups.map(\.title)), \(tag("Per Arc Medium") ?? [])")
-        expect(groups.first { $0.title == "Per Arc Heavy" }?.rows.compactMap { $0.identifier?.rawValue } == ["offer-coder.gguf", "offer-glm.gguf"], "Heavy's models under Heavy")
+        // Prova guidata 2026-11-27 (defect 9): the three levels read as one list, and Gemma 4 26B-A4B,
+        // Arc Medium's model, sat under Heavy because the page guessed the level from the size and
+        // «esperti misti». Each model sits under the level the engine's catalog gives it; each level
+        // is a block of its own, its heading larger than the models' names, its model in use named
+        // in its note and listed first.
+        expect(groups.map(\.title).prefix(7) == ["Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Arc Light", "Arc Medium", "Arc Heavy"]
+               && groups.allSatisfy(\.isList) && tag("Altri modelli, divisi per ruolo") == ["5"] && tag("Arc Medium") == ["19,0 GB"] && tag("Arc Heavy") == ["18,0–91,9 GB"],
+               "groups: \(groups.map(\.title)), \(tag("Arc Medium") ?? [])")
+        expect(groups.first { $0.title == "Arc Heavy" }?.rows.compactMap { $0.identifier?.rawValue } == ["offer-coder.gguf", "offer-big.gguf", "offer-glm.gguf"], "Heavy's models under Heavy")
+        let lightLevel = groups.first { $0.title == "Arc Light" }!
+        expect(lightLevel.footnote?.stringValue.contains("In uso: Granite 4.2 8B") == true && lightLevel.rows.first?.identifier?.rawValue == "offer-g8.gguf",
+               "the level's model in use first: \(lightLevel.footnote?.stringValue ?? "")")
+        let rowTitle = all(coder).compactMap { $0 as? NSTextField }.first { $0.stringValue == "Qwen3-Coder 30B-A3B" }
+        expect((lightLevel.header.font?.pointSize ?? 0) >= 18 && (lightLevel.header.font?.pointSize ?? 0) > (rowTitle?.font?.pointSize ?? 99),
+               "a level's heading stands above its models: \(lightLevel.header.font?.pointSize ?? 0) vs \(rowTitle?.font?.pointSize ?? 0)")
+        let gemma = ModelOffer(["role": "medium", "name": "Gemma 4 26B-A4B", "file": "gemma.gguf", "params": "25,2 miliardi, 3,8 attivi", "size_bytes": 27_000_000_000])!
+        expect(gemma.tier == "medium", "a catalog model is under the level the engine gives it: \(gemma.tier)")
         // «Cambia» on a card: the page goes to that level's models.
         let arcPage = page2 as! SettingsPageView
         arcPage.reveal(arcPage.stack)
         button("change-heavy")?.performClick(nil)
-        let heavyGroup = groups.first { $0.title == "Per Arc Heavy" }!
+        let heavyGroup = groups.first { $0.title == "Arc Heavy" }!
         let heavyTop = heavyGroup.convert(heavyGroup.bounds, to: arcPage.documentView!).minY - 12
         let lastTop = arcPage.documentView!.bounds.height - arcPage.contentView.bounds.height
         expect(arcPage.contentView.bounds.minY > 0 && abs(arcPage.contentView.bounds.minY - min(heavyTop, lastTop)) < 1,
-               "Cambia scrolls to Per Arc Heavy: \(arcPage.contentView.bounds.minY)")
+               "Cambia scrolls to Arc Heavy: \(arcPage.contentView.bounds.minY)")
         // «Scarica e usa come Heavy» asks first, with the GB and the level; declined, nothing starts.
         SettingsConfirm.answer = { _ in false }
         button("coder.gguf")?.performClick(nil)
