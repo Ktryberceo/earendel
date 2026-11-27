@@ -3680,3 +3680,11 @@ evidence: `output/collaudo-finale/RISULTATI.md`.
 - **A wait loop that greps its own command line never ends**: `until ! pgrep -f "scripts/check.sh"` matches the
   shell that runs it. Wait on a line in the output file instead.
 
+## 2026-11-27 — Untracking files with a merge deletes them from disk
+
+`git rm --cached` on a branch keeps the files, but merging that commit into a checkout where they are still
+tracked removes them from the working tree. On 2026-11-27 this took `output/ear-104` and `output/ear-102`
+(65,482 files) off the disk for a minute; they were restored with `git checkout <commit> -- <paths>` followed by
+`git rm -r --cached`. To stop tracking files that must stay: commit the removal in the checkout that holds them,
+or restore them right after the merge, and count the files before and after.
+

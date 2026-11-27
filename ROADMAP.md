@@ -99,6 +99,12 @@ branches deleted, 26 old unmerged branches kept as tags `archive/<name>`, supers
 `docs/archive/prompts-2026-11/`, the bulk evidence `output/ear-104` and `output/ear-102` no longer tracked (still
 on disk). Next session: [docs/prompts/next-session-2026-11-27.md](docs/prompts/next-session-2026-11-27.md).
 
+**History rewritten on 2026-11-27** (founder's choice, to publish the repository privately at
+`github.com/formray/earendel`): `output/ear-104` and `output/ear-102` were removed from every commit, so commit
+hashes changed. Hashes written in documents before that date (363f683f, c9e551de, b9e512a3 and older) name
+builds and old commits, not commits of this history; the old-to-new map and a bundle of the old history are in
+`/Volumes/M2 990 PRO/Earendel-backup-2026-11-27/`.
+
 **2026-11-26 21:00 (coordinator):** build `dist-finale-363f683f` (branch `ai/fix-collaudo-f728` at 363f683f, on the
 SSD in `/Volumes/M2 990 PRO/Earendel-builds/`; main adds docs and one test to it) was started from wiped data with
 nothing else running: chat ready on Light in 2 min 13 s. The day's builds were installed three times from wiped
