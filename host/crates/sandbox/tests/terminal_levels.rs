@@ -149,6 +149,9 @@ fn one_python_from_the_first_command() {
     assert!(lines[5].contains(&*venv.to_string_lossy()) && lines[6].contains(&*venv.to_string_lossy()), "pip installs there: {report:?}");
     // The checks use the same interpreter (venv_python needs a venv of the host's own Python).
     assert!(earendel_sandbox::offline::venv_python(&top.join("project").to_string_lossy(), &workspace.tools.python).is_some());
+    // Nothing of Homebrew is found by name: its programs may need a daemon or the home folder.
+    let report = sh(&mut workspace, "echo \"$PATH\"");
+    assert!(!report.stdout.contains("/opt/homebrew/bin"), "{report:?}");
     // A job that never touches Python gets no venv.
     let (_temp2, top2, mut bash_only) = project(Terminal::Protected);
     assert!(sh(&mut bash_only, "echo hi | tr a-z A-Z").ok);
@@ -220,4 +223,24 @@ fn a_background_command_runs_at_the_workspaces_level() {
     assert!(report.ok && report.backend == Some("protected"), "{report:?}");
     assert!(top.join("project/made-in-background.txt").is_file());
     assert!(sh(&mut workspace, "true").ok);
+}
+
+/// Live 2026-11-27: `npm install jest` typed in the terminal puts jest in node_modules/ beside
+/// package.json; the test check must run it from there, not `node --test`.
+#[test]
+fn the_node_test_check_runs_jest_where_npm_install_put_it() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    if workspace.tools.node.is_none() {
+        eprintln!("node is not installed: skipped");
+        return;
+    }
+    workspace.write_file("package.json", "{\"scripts\": {\"test\": \"jest\"}}\n").unwrap();
+    workspace.write_file("tests/api.test.js", "describe('x', () => { test('y', () => {}); });\n").unwrap();
+    let (commands, _) = workspace.commands_for("node_test", "").unwrap();
+    assert!(!commands[0].iter().any(|a| a.contains("jest")), "no jest installed: node --test, as before");
+    let jest = top.join("project/node_modules/jest/bin");
+    std::fs::create_dir_all(&jest).unwrap();
+    std::fs::write(jest.join("jest.js"), "").unwrap();
+    let (commands, _) = workspace.commands_for("node_test", "").unwrap();
+    assert!(commands[0].iter().any(|a| a.ends_with("/project/node_modules/jest/bin/jest.js")), "{commands:?}");
 }

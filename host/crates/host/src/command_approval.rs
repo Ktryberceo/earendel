@@ -42,7 +42,9 @@ pub struct Approvals {
 /// shell's script as written, or the argv as a JSON list (argument boundaries kept). Nothing is
 /// collapsed, so an allowed command never stands for a different one.
 pub fn shown(argv: &[String]) -> String {
-    if argv.len() >= 2 && argv[0].ends_with("zsh") && argv.iter().any(|a| a == "-c") {
+    // The sandbox's shell (zsh … -c line) and a job's own shell line (/bin/sh -c line): the line.
+    let shell = argv.first().is_some_and(|program| program.ends_with("zsh") || program == "/bin/sh" || program == "sh");
+    if argv.len() >= 3 && shell && argv.iter().any(|a| a == "-c") {
         return argv.last().cloned().unwrap_or_default();
     }
     serde_json::to_string(argv).unwrap_or_default()
@@ -263,6 +265,9 @@ mod tests {
         let shell = |s: &str| argv(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", s]);
         let (gate, file) = store("{}");
         assert_eq!(gate.ask(&shell("curl -O https://example.com/a.zip"), "lavoro", "c1"), Ask::Run, "the ordinary gate asks nothing by default");
+        // A job's shell line arrives as /bin/sh -c line (live 2026-11-27: the card showed the JSON list).
+        assert_eq!(shown(&argv(&["/bin/sh", "-c", "npm install express jest supertest"])), "npm install express jest supertest");
+        assert_eq!(shown(&argv(&["python3", "main.py", "a b"])), r#"["python3","main.py","a b"]"#, "one program keeps its argument boundaries");
         let Ask::Pending(id) = gate.ask_outside(&shell("curl -O https://example.com/a.zip"), "usa la rete", "lavoro", "c1") else { panic!("asks") };
         let listing = gate.listing();
         assert_eq!((listing["pending"][0]["command"].as_str(), listing["pending"][0]["reason"].as_str(), listing["pending"][0]["chat"].as_str()),

@@ -650,12 +650,16 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
     /// small node wrapper prints «ℹ tests N» and «ℹ fail N», the summary node_test's evidence reads;
     /// the runner's exit code is the check's.
     fn node_runner_command(&self, node: &str, path: &str) -> Result<Option<Vec<String>>> {
-        let modules = self.root.path().join("build/node_modules");
+        // Where the job installed them: `npm install` typed in the project's terminal writes
+        // node_modules/ beside package.json (live 2026-11-27: jest was there, the check ran
+        // `node --test` and failed on «describe is not defined»); install_package writes build/node_modules.
+        let found = ["node_modules", "build/node_modules"]
+            .iter()
+            .map(|dir| self.root.path().join(dir))
+            .find(|modules| !crate::files::is_symlink(modules) && (modules.join("vitest/vitest.mjs").is_file() || modules.join("jest/bin/jest.js").is_file()));
+        let Some(modules) = found else { return Ok(None) };
         let vitest = modules.join("vitest/vitest.mjs");
         let jest = modules.join("jest/bin/jest.js");
-        if !vitest.is_file() && !jest.is_file() {
-            return Ok(None);
-        }
         let script = self
             .root
             .read("package.json", false)

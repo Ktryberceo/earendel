@@ -167,8 +167,12 @@ pub fn person_path() -> String {
     .clone()
 }
 
-/// The Mac's own folders on a `Protected` PATH, after the project's and the host's.
-pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin";
+/// The Mac's own folders on a `Protected` PATH, after the project's and the host's. Homebrew's
+/// folder is not among them: what it holds may need a daemon or the home folder, which the wall
+/// refuses (live 2026-11-27: jest found Homebrew's `watchman`, whose warnings hid every test
+/// result and the model looped). A Homebrew program still starts by its full path, and the open
+/// terminal has the person's whole PATH.
+pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
 /// Scripts put among the shims so `pip` and `pytest` are always the project Python's, never
 /// Apple's or Homebrew's (two Pythons: 13 failed commands on 2026-11-26).
@@ -270,7 +274,7 @@ mod tests {
     #[test]
     fn the_path_puts_the_projects_python_first() {
         let path = path("/w/p", Some("/w/p/.earendel/bin-1"), SYSTEM_PATH);
-        assert_eq!(path, "/w/p/build/venv/bin:/w/p/node_modules/.bin:/w/p/build/node_modules/.bin:/w/p/.earendel/bin-1:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin");
+        assert_eq!(path, "/w/p/build/venv/bin:/w/p/node_modules/.bin:/w/p/build/node_modules/.bin:/w/p/.earendel/bin-1:/usr/bin:/bin:/usr/sbin:/sbin");
     }
 
     #[test]
