@@ -9,6 +9,14 @@
   picked in Settings › Voice is now really used (it was ignored by the chat) and stays when the language changes.
 - A new chat proposes the level the Mac works on (Medium on 64 GB), not Arc Heavy.
 - Arc's voice in the chat reports each sentence (played, ended, refused, error) to `voice.log`.
+- A web page a job delivers opens beside the chat and runs, scripts and sound included, with no click; a ✕
+  closes it.
+- A correction sent while a job is being admitted no longer loses the job's message: the delivery reaches the
+  chat.
+- A job's message is one stream in the order things happened: each reasoning, folded once done, then the
+  actions it led to. The plan is brought back to the model until its steps tick.
+- In the English app a job's rows are English; a stopped job is listed as stopped, not running.
+- The Settings window's ✕ closes it.
 
 ### The person chooses how open Arc's terminal is (2026-11-27)
 - Settings › Security › Arc's terminal, three levels. **Protected** (the default): a job's commands run in a

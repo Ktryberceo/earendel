@@ -21,6 +21,18 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
     processing, voice.log 10:51:31); every silent press came after. Not proven; `voice.log` now has `out` lines.
   - Open WebUI's AudioQueue ends the reading when a sentence finishes before the next one is synthesized
     (`empty-queue` sets `speaking = false`, later sentences are dropped): seen in the WKWebView replay.
+- **2026-11-27 — Whole-chat writes must share the admission lock; a Stop drops a job before its journal ends.**
+  From the guided test (rows 13 and 16): a job's admission reads the chat, sets up the project for seconds,
+  then saves the whole chat with the job's message under `host.admission`; a correction saved the whole chat
+  in between without the lock, and one write erased the other (the job's message gone, its delivery with
+  nowhere to land, «Loading…» for good). Any read-modify-write of a saved chat must take that lock. Test:
+  `a_correction_during_the_jobs_admission_keeps_the_jobs_message`. A Stop cancels the job's future before
+  `finish_job` writes `end`; the job list reads journals, so it showed «Running». `journal::close_dropped`.
+  - A `TitlebarDragArea` laid over a window's top took the clicks of controls under it (Settings' ✕).
+  - `output/ear-102` and `ear-104` are untracked since 2026-11-27 but tests still read them: in a fresh
+    worktree `tests.test_developer_context_feedback` errors until they are linked from the main checkout.
+  - In a WKWebView with `mediaTypesRequiringUserActionForPlayback = []` an AudioContext created by the page's
+    own script is `running` without a gesture (ChatBrowserCheck).
 
 - **2026-11-24 — «Available» memory is not memory free without swap; and a job must not reload Heavy.**
   (motore-difetti, merged on `ai/lavori-veloci`.) Heavy's slots were sized on macOS's «available» figure, which

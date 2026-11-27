@@ -1000,5 +1000,6 @@ cambiato, risultato misurato, prossimo passo.
 - Voce: la predefinita segue la lingua dell'app (Heart in inglese, Sara in italiano); la voce scelta in Impostazioni ora vale davvero (mancava `defaultVoice`) e resta col cambio di lingua.
 - Chat nuova: propone il livello di lavoro del motore (Medium su 64 GB), non più Arc Heavy.
 - «Read aloud» muto: causa non provata. Replica in WKWebView: la coda di Open WebUI suona ogni frase, l'etichetta mp3 non c'entra. Ipotesi: dopo l'uso del microfono l'elaborazione voce di macOS abbassa l'audio. Aggiunte righe `out` in `voice.log` per la prossima prova.
-- Prossimo: prova di Giuseppe nell'app (dettatura, lettura, voce inglese, livello della chat nuova); poi decidere la correzione del «Read aloud» dai registri.
+- Poi, chiesti durante la prova: consegna persa dopo una correzione (scritture dell'intera chat senza lock: corretto), ✕ delle Impostazioni (la striscia di trascinamento prendeva il clic), browser nella chat che apre e fa girare la pagina consegnata, messaggio del lavoro in ordine cronologico, piano ricordato al modello, righe in inglese, lavoro fermato elencato come fermato.
+- Prossimo: prova sulla build `dist-fix-prova-*` sul SSD; il «Read aloud» muto resta da provare a orecchio.
 

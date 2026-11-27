@@ -124,7 +124,10 @@ Next, in this order:
 3. `done on branch ai/fix-prova-guidata-2026-11-27, to review and merge` (2026-11-27) — A new chat on a Mac whose
    working level is Medium proposed «Arc Heavy»: it now proposes the engine's working level. The same branch fixes
    dictation (WebM/Opus), the default voice per language and the chosen voice; «Read aloud» silent after the
-   microphone is not fixed (cause not proven, `voice.log` reports it now): to check live in the app.
+   microphone is not fixed (cause not proven, `voice.log` reports it now): to check live in the app. Also on it:
+   the lost delivery after an early correction, Settings' ✕, the chat's browser for a delivered page, the job's
+   message in chronological order, plan reminders, English job rows, a stopped job listed as stopped. Not done:
+   animations as items arrive in the job's message.
 4. `todo` — Delivery text: no compiler objects among the files, no model comments among the facts, the command
    with its real arguments (never `--help`, never without the argument it needs).
 5. `todo` — Speed of Heavy on small jobs (17 min for a 500-line Rust tool: read the journal turn by turn).
