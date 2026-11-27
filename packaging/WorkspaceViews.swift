@@ -1321,7 +1321,7 @@ final class SessionTabsBar: NSView, TitlebarControl {
 /// bottom panel with Comandi di Arc and the terminals (⌃⌘T) and the project panel (⌥⌘B). Each is
 /// tinted with the accent while what it toggles is shown; the tooltip names the action and its keys.
 final class PanelToggleButton: NSButton, TitlebarControl {
-    enum Kind { case sessions, bottom, panel }
+    enum Kind { case sessions, bottom, panel, browser }
 
     let kind: Kind
     var shown = false { didSet { describe() } }
@@ -1331,6 +1331,7 @@ final class PanelToggleButton: NSButton, TitlebarControl {
         case .sessions: return "sidebar.left"
         case .bottom: return "rectangle.bottomhalf.inset.filled"
         case .panel: return "sidebar.right"
+        case .browser: return "globe"
         }
     }
 
@@ -1358,8 +1359,9 @@ final class PanelToggleButton: NSButton, TitlebarControl {
         case .sessions: (title, keys) = (SidebarToggleButton.title(shown: shown), "⌃⌘S")
         case .bottom: (title, keys) = (Self.bottomTitle(shown: shown), "⌃⌘T")
         case .panel: (title, keys) = (Self.title(shown: shown), "⌥⌘B")
+        case .browser: (title, keys) = (shown ? L("Nascondi il browser") : L("Apri il browser"), "")
         }
-        toolTip = "\(title) (\(keys))"
+        toolTip = keys.isEmpty ? title : "\(title) (\(keys))"
         setAccessibilityLabel(title)
         contentTintColor = shown ? EarendelPalette.accent : SidebarPalette.quiet
     }
@@ -1424,6 +1426,8 @@ final class WorkspaceLayout {
     /// Left of the panel toggle: the bottom panel (⌃⌘T) and the sessions column (⌃⌘S).
     let bottomToggle = PanelToggleButton(.bottom)
     let sessionsToggle = PanelToggleButton(.sessions)
+    /// The chat's browser (ChatBrowser.swift), opened and closed at any time, as in Claude's app.
+    let browserToggle = PanelToggleButton(.browser)
     /// The chat's trailing edge at the window's edge, active while the panel is closed: a hidden
     /// panel keeps its content's minimum width (89 pt on d3769b0d), so the chat must not end at it.
     var chatToEnd: NSLayoutConstraint!
@@ -1721,7 +1725,8 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
     WindowChrome.addDragArea(to: root)
     // Above the drag strip, so a click on them reaches them; the bar's height.
     let tabs = layout.tabs, panelToggle = layout.panelToggle, bottomToggle = layout.bottomToggle, sessionsToggle = layout.sessionsToggle
-    [toggle, sessionsToggle, bottomToggle, panelToggle, tabs].forEach { root.addSubview($0) }
+    let browserToggle = layout.browserToggle
+    [toggle, browserToggle, sessionsToggle, bottomToggle, panelToggle, tabs].forEach { root.addSubview($0) }
     layout.chatToEnd = chat.trailingAnchor.constraint(equalTo: root.trailingAnchor)
     let tabsAtChat = tabs.leadingAnchor.constraint(equalTo: chat.leadingAnchor, constant: 8)
     // Wishes: the tabs follow the chat, never move it (the columns are `.column`).
@@ -1739,6 +1744,7 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
         panelToggle.widthAnchor.constraint(equalToConstant: 28),
         bottomToggle.trailingAnchor.constraint(equalTo: panelToggle.leadingAnchor, constant: -4),
         sessionsToggle.trailingAnchor.constraint(equalTo: bottomToggle.leadingAnchor, constant: -4),
+        browserToggle.trailingAnchor.constraint(equalTo: sessionsToggle.leadingAnchor, constant: -4),
         tabs.topAnchor.constraint(equalTo: root.topAnchor),
         tabs.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),
         tabsAtChat,
@@ -1746,9 +1752,9 @@ func layoutWorkspace(root: NSView, sidebar: NSView, chat: NSView, right: NSView,
         tabs.leadingAnchor.constraint(greaterThanOrEqualTo: toggle.trailingAnchor, constant: 8),
         tabsToEnd,
         tabs.trailingAnchor.constraint(lessThanOrEqualTo: chat.trailingAnchor, constant: -8),
-        tabs.trailingAnchor.constraint(lessThanOrEqualTo: sessionsToggle.leadingAnchor, constant: -8),
+        tabs.trailingAnchor.constraint(lessThanOrEqualTo: browserToggle.leadingAnchor, constant: -8),
     ])
-    for button in [bottomToggle, sessionsToggle] {
+    for button in [bottomToggle, sessionsToggle, browserToggle] {
         NSLayoutConstraint.activate([
             button.topAnchor.constraint(equalTo: root.topAnchor),
             button.bottomAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor),

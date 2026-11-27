@@ -699,6 +699,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         layout.toggle.action = #selector(toggleSessions(_:))
         layout.panelToggle.target = self
         layout.panelToggle.action = #selector(toggleRightColumn(_:))
+        layout.browserToggle.target = self
+        layout.browserToggle.action = #selector(toggleChatBrowser(_:))
+        chatBrowser?.onShown = { [weak layout] shown in layout?.browserToggle.shown = shown }
         layout.bottomToggle.target = self
         layout.bottomToggle.action = #selector(toggleTerminal(_:))
         layout.sessionsToggle.target = self
@@ -1944,6 +1947,17 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self else { return }
             self.browserReading = false
             if code == 200, let list = value?["sessions"] as? [[String: Any]] { self.openDeliveredPages(list.compactMap(SessionRow.init)) }
+        }
+    }
+
+    /// The toolbar's globe: the chat's browser opens (the chat makes room) or closes.
+    @objc func toggleChatBrowser(_ sender: Any?) {
+        guard let browser = chatBrowser else { return }
+        if browser.isHidden {
+            browser.showEmpty()
+            webView?.evaluateJavaScript(chatRoomScript(shown: true))
+        } else {
+            browser.closePressed(nil)
         }
     }
 

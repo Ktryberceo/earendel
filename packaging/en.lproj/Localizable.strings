@@ -1900,3 +1900,5 @@
 "Portachiavi non disponibile: nessun cookie importato." = "Keychain not available: no cookie imported.";
 "1 cookie importato." = "1 cookie imported.";
 "%@ cookie importati." = "%@ cookies imported.";
+"Nascondi il browser" = "Hide the browser";
+"Apri il browser" = "Open the browser";
