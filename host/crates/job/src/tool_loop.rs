@@ -424,6 +424,8 @@ pub struct ToolState {
     pub plan_exchange: usize,
     /// Plans accepted so far: the live view shows a plan only over an older revision.
     pub plan_revision: u64,
+    /// Tool calls since the plan was last sent ([`plan_reminder`]).
+    pub calls_since_plan: u32,
     pub act_now: bool,
     /// False, or the helper's file name.
     pub data_helper: Value,
@@ -1925,7 +1927,35 @@ impl Job {
     /// Loop breaker (2026-10-20): 13 of 15 unfinished runs repeated one call, or toggled two
     /// edits, for dozens of turns. A call identical to an earlier one on the same source cannot
     /// give new information, so it is not run; an edit that restores an earlier source is named.
+    /// Counts the call and, every [`PLAN_REMINDER_CALLS`] calls without a plan update, adds the plan
+    /// to its result ([`plan_reminder`]).
+    pub fn remind_plan(&self, name: &str, result: &mut Value) {
+        let reminder = self.tl(|t| {
+            if name == "update_plan" {
+                t.calls_since_plan = 0;
+                return None;
+            }
+            t.calls_since_plan += 1;
+            let reminder = plan_reminder(&t.plan, t.calls_since_plan);
+            if reminder.is_some() {
+                t.calls_since_plan = 0;
+            }
+            reminder
+        });
+        if let (Some(reminder), true) = (reminder, py::is_dict(result)) {
+            py::set(result, "plan_reminder", s(&reminder));
+        }
+    }
+
     pub async fn guarded_call(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
+        let mut outcome = self.guarded_call_inner(h, name, arguments, turn).await;
+        if let Ok((result, _)) = &mut outcome {
+            self.remind_plan(name, result);
+        }
+        outcome
+    }
+
+    async fn guarded_call_inner(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
         let Some(journal) = self.journal() else {
             self.board().step(name, arguments, None);
             return self.guarded_call_unjournaled(h, name, arguments, turn, None).await;
@@ -5169,7 +5199,29 @@ pub fn checked_plan(steps: &Value) -> Result<(Value, Option<&'static str>), &'st
         }
         plan.push(dict(vec![("step", s(text::head(&py::str_of(get(x, "step")), 200))), ("status", s(status))]));
     }
-    Ok((Value::Array(plan), demoted.then_some("Only one step can be doing: the later ones are todo.")))
+    let open = plan.iter().any(|x| get(x, "status").as_str() == Some("todo"));
+    let note = if demoted {
+        Some("Only one step can be doing: the later ones are todo.")
+    } else if !doing && open {
+        // Prova guidata 2026-11-27: a plan of six todo steps stayed «0 of 6 done» to the end.
+        Some("Mark the step you start now as doing, and each finished step as done, with update_plan.")
+    } else {
+        None
+    };
+    Ok((Value::Array(plan), note))
+}
+
+/// Tool calls without an update after which the plan is shown again.
+pub const PLAN_REMINDER_CALLS: u32 = 3;
+
+/// The plan shown again in a tool result when `calls` calls went by without updating it and a step
+/// is still open: the person reads the plan in the chat, and it ticks only when the model updates it.
+pub fn plan_reminder(plan: &Value, calls: u32) -> Option<String> {
+    let steps = plan.as_array()?;
+    if calls < PLAN_REMINDER_CALLS || !steps.iter().any(|x| get(x, "status").as_str() != Some("done")) {
+        return None;
+    }
+    Some(format!("Your plan, as the person sees it now:\n{}\nIf a step is finished or another started, send update_plan before the next step.", plan_lines(plan)?))
 }
 
 /// The plan as the model reads it again: one `[status] step` line per step.
