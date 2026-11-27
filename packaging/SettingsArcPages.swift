@@ -605,8 +605,10 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         defaults.set(VoiceSettings.durations[max(0, voiceMax.indexOfSelectedItem)], forKey: VoiceSettings.maxSecondsKey)
         defaults.set(readAloud.state == .on, forKey: VoiceSettings.readAloudKey)
         let voice = VoiceSettings.voices[max(0, voiceName.indexOfSelectedItem)].id
-        let picked = (sender as AnyObject?) === voiceName && voice != VoiceSettings.voice(defaults)
-        defaults.set(voice, forKey: VoiceSettings.voiceKey)
+        // Only the voice menu picks a voice: another control leaves the language's default in place.
+        let fromMenu = (sender as AnyObject?) === voiceName
+        let picked = fromMenu && voice != VoiceSettings.voice(defaults)
+        if fromMenu { defaults.set(voice, forKey: VoiceSettings.voiceKey) }
         onVoiceChanged?()
         // Another voice chosen: hear it at once.
         if picked { voicePreview.play(voice: voice) }

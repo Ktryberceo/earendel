@@ -49,8 +49,12 @@ pub const CHAT_PAGES_PER_ANSWER: usize = 2;
 /// only and asks for no key (as Ollama's API), Open WebUI needs a value to send.
 pub const VOICE_MODEL: &str = "earendel";
 pub const VOICE_KEY: &str = "local";
-/// The voice Arc speaks with unless the person picks another (the engine's speech server knows it).
-pub const VOICE_DEFAULT: &str = "it";
+/// The voice Arc speaks with unless the person picks another (the engine's speech server knows
+/// them, engine tts.rs `kokoro_voice`): Sara in Italian, Heart in English, after the app's language
+/// (prova guidata 2026-11-27: English answers were read with the Italian voice).
+pub fn voice_default() -> &'static str {
+    crate::language::pick("it", "af_heart")
+}
 /// Open WebUI's user setting that lets the person interrupt Arc by speaking.
 pub const VOICE_INTERRUPTION: &str = "voiceInterruption";
 
@@ -255,7 +259,7 @@ impl Config {
             set("AUDIO_TTS_OPENAI_API_BASE_URL", &audio);
             set("AUDIO_TTS_OPENAI_API_KEY", VOICE_KEY);
             set("AUDIO_TTS_MODEL", VOICE_MODEL);
-            set("AUDIO_TTS_VOICE", VOICE_DEFAULT);
+            set("AUDIO_TTS_VOICE", voice_default());
         } else {
             set("USER_PERMISSIONS_CHAT_TTS", "false");
             set("USER_PERMISSIONS_CHAT_CALL", "false");
@@ -378,7 +382,7 @@ impl Config {
             values.push(("audio.tts.openai.api_base_url", serde_json::json!(audio)));
             values.push(("audio.tts.openai.api_key", serde_json::json!(VOICE_KEY)));
             values.push(("audio.tts.model", serde_json::json!(VOICE_MODEL)));
-            values.push(("audio.tts.voice", serde_json::json!(VOICE_DEFAULT)));
+            values.push(("audio.tts.voice", serde_json::json!(voice_default())));
         }
         // Open WebUI seeds `tool_server.connections` from the environment only into a new database
         // (LEARNINGS 2026-11-01): Earendel's servers are merged into what is saved, the person's own

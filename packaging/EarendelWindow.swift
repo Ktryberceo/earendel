@@ -892,6 +892,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         navigationFailures = 0
+        // A voice the person picked stays theirs when the chat's default changes with the language
+        // (Open WebUI drops a choice whose defaultVoice is not the chat's default).
+        if webView === self.webView, VoiceSettings.chosenVoice() != nil { webView.evaluateJavaScript(VoiceSettings.chatScript()) }
     }
 
     // macOS may end the page's web process under memory pressure (a large model loaded); the
