@@ -173,6 +173,10 @@ Next, in this order:
    e. The chat needs an integrated browser that opens a delivered page and runs it, with no click and no extra
       play button (founder decision, 11:05-11:12; the Artifacts page with its static preview stays as it is).
    f. The ✕ of the Settings window does not close it.
+   h. A job reads out of order in the chat: plan on top, raw thinking, a summary line, tool rows, raw warnings,
+      then the end. The founder wants one linear stream (thought, action, result) with smooth appearance, like
+      Claude Code; the plan card stays «0 of 6 done» while work is done; after a Stop the job list still says
+      «Running» and keeps counting.
    g. Small: the downloads popover is one word wide; «✓ scrive index.html» in Italian in the English chat; the
       final check of a Python job is the syntax only, so tests are not rerun after a correction; the model's own
       test files stay in the delivered project.
