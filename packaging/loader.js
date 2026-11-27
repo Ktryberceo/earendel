@@ -2125,6 +2125,35 @@
       }).catch(function () { /* no envelope: Arc still speaks, the orb ripples less */ });
     });
   }
+  // Prova guidata 2026-11-27: «Read aloud» was silent after the microphone had been used, while the
+  // host answered every sentence and nothing said what WebKit did with them. From the page's start,
+  // before any call, the element reports each sentence to voice.log: play asked, playing, ended, an
+  // error's code, a refused play()'s name, and the volume, mute and whether the call's context runs.
+  var reported = null;
+  function reportOutput() {
+    var element = document.getElementById("audioElement");
+    if (!element || element === reported || !element.addEventListener) return;
+    reported = element;
+    function say(what, extra) {
+      report("out", Object.assign({what: what, volume: Number(element.volume), muted: !!element.muted, paused: !!element.paused,
+        ready: Number(element.readyState) || 0, running: !!(context && context.state === "running")}, extra || {}));
+    }
+    ["playing", "ended", "stalled"].forEach(function (name) { element.addEventListener(name, function () { say(name); }); });
+    element.addEventListener("error", function () { say("error", {code: element.error ? Number(element.error.code) || 0 : 0}); });
+    if (typeof element.play === "function") {
+      var play = element.play;
+      element.play = function () {
+        var result = play.apply(element, arguments);
+        say("play");
+        if (result && typeof result.then === "function") {
+          result.then(null, function (e) { say("rejected", {name: String(e && e.name || "")}); });
+        }
+        return result;
+      };
+    }
+  }
+  reportOutput();
+  setInterval(reportOutput, 1000);
   function outputLevel() {
     if (!watched || !envelope || watched.paused || watched.muted) return 0;
     return envelope[Math.floor(watched.currentTime * RATE)] || 0;
