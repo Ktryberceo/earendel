@@ -290,6 +290,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var resizeObserver: NSObjectProtocol?
     private var artifactsPage: ArtifactsPageView?
     private var livePreview: LivePreviewWindow?
+    /// The page a job of the chat on screen delivered, running beside the chat (ChatBrowser.swift).
+    private var chatBrowser: ChatBrowserView?
+    /// The sessions' states at the last read, and when each chat was first seen working.
+    private var browserStates: [String: String]?
+    private var workingSince: [String: Double] = [:]
+    private var browserReading = false
     private var workspaceLayout: WorkspaceLayout?
     private var workspaceTimer: Timer?
     private var workspaceTicks = 0
@@ -300,7 +306,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     fileprivate var lastAutoArchive = Date.distantPast
     private var statusPending = false
     private var urlObservation: NSKeyValueObservation?
-    private var shownChat: String?
+    private var shownChat: String? {
+        // Another chat: the page delivered in the one before closes with it.
+        didSet { if oldValue != shownChat, chatBrowser?.isHidden == false { chatBrowser?.closePressed(nil) } }
+    }
     /// The shown chat's project as the host reads it for the turn (`/earendel/chat-files`).
     private var shownProject: String?
     /// A cloud choice made on the new chat (no id yet) and the chats that existed then: the first
@@ -671,6 +680,9 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         view.allowsBackForwardNavigationGestures = false
         let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: view, right: rightColumn, status: statusBar)
         artifactsPage = attachArtifactsPage(root: root, over: view, client: client)
+        let browser = attachChatBrowser(root: root, over: view)
+        browser.onClose = { [weak self] in self?.client.request("POST", "/earendel/artifacts/live/stop") { _, _ in } }
+        chatBrowser = browser
         chatAtEdge = layout.chatAtEdge
         workspaceLayout = layout
         layout.toggle.target = self
@@ -1562,6 +1574,8 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self, self.window.isVisible, !self.window.isMiniaturized else { return }
             self.workspaceTicks += 1
             if self.workspaceTicks % 2 == 0 { self.refreshSessions() }
+            // Without the sidebar the sessions are not read for it: the chat's browser still is told.
+            if self.workspaceTicks % 2 == 0 && !self.sessionsShown { self.readSessionsForBrowser() }
             if self.workspaceTicks % 3 == 0 { self.refreshStatus() }
             if self.workspaceTicks % 10 == 0 {
                 self.pushProjectFiles()
@@ -1762,6 +1776,7 @@ extension ChatWindow: NSMenuItemValidation {
             if code == 200, let list = value?["sessions"] as? [[String: Any]] {
                 let rows = list.compactMap(SessionRow.init)
                 self.arcActivity.sessionsChanged(rows)
+                self.openDeliveredPages(rows)
                 self.chatCards.titles = Dictionary(rows.map { ($0.chatID, $0.title) }, uniquingKeysWith: { a, _ in a })
                 self.autoArchive(rows)
                 self.sidebar.show(rows: rows)
@@ -1882,6 +1897,48 @@ extension ChatWindow: NSMenuItemValidation {
         popover.contentViewController = content
         popover.show(relativeTo: NSRect(x: 8, y: 0, width: 160, height: 24), of: statusBar, preferredEdge: .maxY)
         statusPopover = popover
+    }
+
+    /// A job of the chat on screen ended: the web page it delivered opens beside the chat and runs,
+    /// with no click (founder, prova guidata 2026-11-27). Another chat's job opens nothing here.
+    private func openDeliveredPages(_ rows: [SessionRow]) {
+        let now = Dictionary(rows.map { ($0.chatID, $0.state) }, uniquingKeysWith: { a, _ in a })
+        let clock = Date().timeIntervalSince1970
+        for (chat, state) in now where state == "working" && workingSince[chat] == nil { workingSince[chat] = clock }
+        let finished = chatsThatFinished(before: browserStates, now: now)
+        browserStates = now
+        for chat in finished {
+            let since = (workingSince.removeValue(forKey: chat) ?? clock) - 5
+            guard chat == shownChat else { continue }
+            client.request("GET", "/earendel/artifacts") { [weak self] code, value in
+                guard let self, code == 200, chat == self.shownChat,
+                      let list = value?["artifacts"] as? [[String: Any]],
+                      let page = deliveredWebPage(list, chat: chat, since: since) else { return }
+                self.openInChatBrowser(id: page.id, name: page.name)
+            }
+        }
+    }
+
+    private func readSessionsForBrowser() {
+        guard !browserReading, !client.token.isEmpty else { return }
+        browserReading = true
+        client.request("GET", "/earendel/sessions") { [weak self] code, value in
+            guard let self else { return }
+            self.browserReading = false
+            if code == 200, let list = value?["sessions"] as? [[String: Any]] { self.openDeliveredPages(list.compactMap(SessionRow.init)) }
+        }
+    }
+
+    private func openInChatBrowser(id: String, name: String) {
+        // One server at a time: Artifacts' live window gives way to the chat's browser.
+        livePreview?.onClose = nil
+        livePreview?.panel.close()
+        livePreview = nil
+        client.request("POST", "/earendel/artifacts/\(id)/live") { [weak self] code, value in
+            guard let self, code == 200, let link = value?["url"] as? String, let url = URL(string: link),
+                  url.scheme == "http", url.host == "127.0.0.1", url.port != nil, url.port != 47321 else { return }
+            self.chatBrowser?.open(url, name: name)
+        }
     }
 
     /// A web page Arc delivered, running from a snapshot the host serves on a private port, with its
