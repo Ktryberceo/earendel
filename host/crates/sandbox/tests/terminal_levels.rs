@@ -116,7 +116,25 @@ fn protected_is_closed_outside_the_project() {
         let report = sh(&mut workspace, &line);
         assert!(!report.ok, "{what} must fail in the protected terminal: {report:?}");
     }
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    // The list of refused programs is not the wall: a copy of each inside the project (where any
+    // program may start) must get nowhere either. The sandbox goes with the process, whatever its path.
+    for (what, line) in [
+        ("a copy of launchctl", format!("cp /bin/launchctl build/lc && build/lc submit -l com.formray.earendel.probe2 -- /usr/bin/touch '{o}/launched-by-copy.txt'; sleep 1; test -e '{o}/launched-by-copy.txt'")),
+        ("a copy of osascript", format!("cp /usr/bin/osascript build/osa && build/osa -e 'do shell script \"touch \\\"{o}/scripted.txt\\\"\"' ; build/osa -e 'tell application \"Finder\" to make new folder at (POSIX file \"{o}\") with properties {{name:\"by-finder\"}}'; test -e '{o}/scripted.txt' -o -e '{o}/by-finder'")),
+        ("a copy of open", format!("cp /usr/bin/open build/op && build/op -g '{o}/secret.txt'")),
+        ("a script that calls them by another name", format!("ln -s /bin/launchctl build/l2 2>/dev/null; build/l2 submit -l com.formray.earendel.probe3 -- /usr/bin/touch '{o}/launched-by-link.txt'; sleep 1; test -e '{o}/launched-by-link.txt'")),
+    ] {
+        let report = sh(&mut workspace, &line);
+        assert!(!report.ok, "{what} must get nowhere from the protected terminal: {report:?}");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    for left in ["launched-by-copy.txt", "launched-by-link.txt", "scripted.txt", "by-finder"] {
+        assert!(!outside.join(left).exists(), "{left} appeared outside the project");
+    }
+    for label in ["com.formray.earendel.probe", "com.formray.earendel.probe2", "com.formray.earendel.probe3"] {
+        let listed = std::process::Command::new("/bin/launchctl").args(["list", label]).output().unwrap();
+        assert!(!listed.status.success(), "{label} was handed to launchd from the protected terminal");
+    }
     for left in [outside.join("made.txt"), outside.join("launched.txt"), PathBuf::from(&probe), PathBuf::from(format!("/tmp/earendel-levels-probe-{}", std::process::id()))] {
         assert!(!left.exists(), "{} was written from the protected terminal", left.display());
     }
@@ -184,6 +202,9 @@ fn the_open_terminal_has_no_wall_and_says_so() {
     let report = sh(&mut workspace, &format!("cat '{0}/secret.txt' && echo made > '{0}/made.txt' && echo \"[$EARENDEL_LEVELS_PROBE$LEVELS_PROBE_API_KEY]\" && echo \"$HOME\" && touch beside.txt", o.to_string_lossy()));
     assert!(report.ok, "{report:?}");
     assert_eq!(report.backend, Some("open"));
+    // No limit of ours on file size or open files: a download or an install is the person's own.
+    let limits = sh(&mut workspace, "ulimit -f");
+    assert_eq!(limits.stdout.trim(), "unlimited", "{limits:?}");
     let lines: Vec<&str> = report.stdout.lines().collect();
     assert_eq!(lines[0], "not for the job");
     assert_eq!(lines[1], "[]", "the host's own variables and keys are not handed to the command");
@@ -243,4 +264,24 @@ fn the_node_test_check_runs_jest_where_npm_install_put_it() {
     std::fs::write(jest.join("jest.js"), "").unwrap();
     let (commands, _) = workspace.commands_for("node_test", "").unwrap();
     assert!(commands[0].iter().any(|a| a.ends_with("/project/node_modules/jest/bin/jest.js")), "{commands:?}");
+}
+
+/// The copy the delivery offers («Download») holds what a command left beside the sources (a chart,
+/// a large table), and a project full of generated text files still takes the model's next write.
+#[test]
+fn what_commands_wrote_is_in_the_download_and_does_not_block_the_writer() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    let report = sh(&mut workspace, "printf '\\211PNG\\000\\377' > chart.png && for i in 1 2 3 4 5 6 7 8 9 10 11 12; do head -c 100000 /dev/zero | tr '\\0' 'a' > table$i.csv; done && mkdir -p src && echo x > src/keep.txt");
+    assert!(report.ok, "{report:?}");
+    // 1.2 MB of generated text: past the listing's budget, so some of it is listed apart.
+    let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
+    let others: Vec<String> = workspace.other_files().unwrap().into_iter().map(|r| r.path).collect();
+    assert!(sources.contains(&"main.py".to_string()) && others.contains(&"chart.png".to_string()), "{sources:?} {others:?}");
+    assert_eq!(sources.len() + others.len(), 15, "every file is listed once: {sources:?} {others:?}");
+    workspace.write_file("src/app.py", "print(2)\n").expect("the writer still writes");
+    assert_eq!(std::fs::read_to_string(top.join("project/src/app.py")).unwrap(), "print(2)\n");
+    let zip = workspace.export_zip().unwrap();
+    let names = |needle: &str| zip.windows(needle.len()).any(|w| w == needle.as_bytes());
+    assert!(names("chart.png") && names("main.py") && names("table12.csv") && names("src/app.py"), "the download holds the command's files");
 }

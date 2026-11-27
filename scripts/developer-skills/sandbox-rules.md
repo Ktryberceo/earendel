@@ -12,8 +12,9 @@ project: that limit is not a bug in your code, so work with it instead of retryi
   `git`, `make`, `ffmpeg` (when installed) and the Unix tools. A program that is not installed
   answers `command not found`, as in any terminal.
 - Commands may create, change and delete files anywhere in the project, with absolute or
-  relative paths: a program that keeps its data file beside itself just works. Everything a
-  command writes is shown to the person among the job's changes, and they can undo it.
+  relative paths: a program that keeps its data file beside itself just works. The files a
+  command writes are shown to the person among the job's changes, and they can undo them
+  (not hidden files, nor what is in `node_modules/`, `target/` or a venv).
 - One Python: `python3`, `pip` and `pytest` are the project's own environment, `build/venv`
   (the person is told to run the program with it when it uses a library). `pip install NAME`
   installs there. A script imports the files beside it as usual.

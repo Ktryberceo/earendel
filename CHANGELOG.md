@@ -9,7 +9,9 @@
   written outside the project, no `/tmp`). **Ask**: the same, and a command that goes outside is a card in the
   chat; with a yes that one command runs open. **Open**: the Mac's own terminal, no sandbox, after one warning;
   the delivery says commands ran without protections.
-- «Review or undo» lists and undoes the files a command created or changed, pictures and data files included.
+- «Review or undo» lists and undoes the files a command created or changed, pictures and data files included
+  (up to 32 MB each; not hidden files, nor `node_modules/`, `target/` and venvs), and «Download» holds them.
+- «Ask» has no «Always allow»: what goes outside the project is asked each time.
 - `cargo build`, `cargo test`, `cargo run` typed as commands are cargo itself (crates from the offline mirror);
   `pip install NAME` installs into the project's Python; a build or an install may take ten minutes.
 - A command that stops at the wall is told what the wall is; a failed install names the library that is missing.

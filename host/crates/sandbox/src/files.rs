@@ -463,7 +463,10 @@ impl Workspace {
         let size = rows.iter().map(|row| row.bytes).sum::<u64>()
             - old_row.map_or(0, |row| row.bytes)
             + payload.len() as u64;
-        if size > MAX_SOURCE_BYTES || (old_row.is_none() && rows.len() >= MAX_FILES) {
+        // Where commands write in the project, text files they generated (tables, logs) are listed
+        // as sources too and would use up the writer's budget: there the listing bounds itself
+        // (what is past the limits is listed apart) and the writer keeps only its per-file limit.
+        if !self.tolerant && (size > MAX_SOURCE_BYTES || (old_row.is_none() && rows.len() >= MAX_FILES)) {
             return Err(WorkspaceError::SourceLimit.into());
         }
         let previous = if old_row.is_some() {

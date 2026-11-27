@@ -867,7 +867,9 @@ impl Child {
             stderr: err_w.as_fd(),
             inherit: &request.inherited_fds,
             new_session: true,
-            limits: Some(ffi::Limits {
+            // The open terminal is the person's own: no file size, descriptor or CPU limit of ours
+            // (a download or an install would stop at 64 MB); the run's time limit still ends it.
+            limits: (!request.open).then_some(ffi::Limits {
                 core: 0,
                 file_size: request.file_limit,
                 open_files: 256,

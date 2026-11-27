@@ -3570,8 +3570,14 @@ Founder decision of 2026-11-26 (ROADMAP Now 9), built on `claude/livelli-termina
 - **The wall and the restrictions were two different things.** The deny-default sandbox (network, files outside
   the project, Apple events, launch services) is the wall. The list of programs that may start, «writes only in
   build/», `-I` on Python and the refused argument paths were restrictions inside it, and they caused the failures
-  counted on 2026-11-26. Protected removes the second and keeps the first; twelve ways out are tested for real
-  (`sandbox/tests/terminal_levels.rs`), `launchctl submit` among them.
+  counted on 2026-11-26. Protected removes the second and keeps the first. The ways out are tested for real
+  (`sandbox/tests/terminal_levels.rs`): network, home, `/tmp`, the host's folder, and `launchctl`, `osascript` and
+  `open` both by name and as copies inside the project, where any program may start: the sandbox goes with the
+  process, the list of refused names is only a courtesy.
+- **What the levels cost and do not cover.** Each tool call hashes the project's non-source files again (up to 32
+  MB each, 512 files) and a job's start copies them for the undo: not measured on a project with large data.
+  Hidden files, `node_modules/`, `target/` and venvs are not followed, so not undone. The bench runner now runs
+  jobs in Protected (`EARENDEL_TERMINAL` names another level); the bench was not run.
 - **A listing that fails closed cannot live with commands that write.** One picture or `node_modules/` in the
   project made `sources()` fail, and with it the journal, the preview and the undo. Where commands may write, the
   listing skips what it cannot hold (generated and hidden folders, links, restricted names) and lists files that
