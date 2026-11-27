@@ -555,8 +555,43 @@ fn a_long_reasoning_keeps_its_beginning_live_and_in_the_final_answer() {
     assert!(answer.find("INIZIO").unwrap() < answer.find("type=\"tool_calls\"").unwrap());
     state.take(&json!("turn"), &json!("2")).unwrap();
     state.take(&json!("thinking"), &json!(format!("{}ULTIMO", "x".repeat(13000)))).unwrap();
-    assert!(!state.render("").unwrap().contains("INIZIO"));
+    // The earlier turn's reasoning stays, folded, before the step it led to (one stream).
+    let text = state.render("").unwrap();
+    assert!(text.find("INIZIO").unwrap() < text.find("scrive main.rs").unwrap() && text.find("scrive main.rs").unwrap() < text.find("ULTIMO").unwrap(), "{text}");
     assert_eq!(state.reasoning.chars().count(), 12000);
+}
+
+/// Prova guidata 2026-11-27: the message showed the plan, then one long reasoning block, then the
+/// summary, then every step, then the diffs: not the order things happened. Like a terminal agent,
+/// each turn's reasoning (folded into one line once done) now comes right before the actions it led
+/// to, and the next turn's after them; the plan and the summary stay on top.
+#[test]
+fn the_live_view_is_one_stream_in_the_order_things_happened() {
+    let mut state = live::LiveState::new();
+    state.take(&json!("plan"), &json!({"revision": 1, "steps": [{"step": "conta le lettere", "status": "doing"}]})).unwrap();
+    state.take(&json!("turn"), &json!("1")).unwrap();
+    state.take(&json!("thinking"), &json!("PRIMO pensiero")).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ esegue: cargo init · 1 s", "tool": "run_command", "ok": true, "seconds": 1.0})).unwrap();
+    state.take(&json!("turn"), &json!("2")).unwrap();
+    state.take(&json!("thinking"), &json!("SECONDO pensiero")).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ scrive src/main.rs · 0 s", "tool": "write_file", "ok": true, "seconds": 0.0})).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ controlla: cargo_test · 2 s", "tool": "run_check", "ok": true, "seconds": 2.0})).unwrap();
+    state.take(&json!("turn"), &json!("3")).unwrap();
+    state.take(&json!("thinking"), &json!("TERZO pensiero")).unwrap();
+    let order = |text: &str, marks: &[&str]| marks.iter().map(|m| text.find(m).unwrap_or_else(|| panic!("{m} in {text}"))).collect::<Vec<_>>();
+    let marks = ["Piano", "PRIMO", "cargo init", "SECONDO", "src/main.rs", "cargo_test", "TERZO"];
+    let live = state.render("").unwrap();
+    let at = order(&live, &marks);
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{live}");
+    assert_eq!(live.matches("done=\"false\"").count(), 1, "only the turn in progress is open: {live}");
+    assert_eq!(live.matches("type=\"reasoning\" done=\"true\"").count(), 2, "earlier turns are folded: {live}");
+    let ids: Vec<&str> = live.match_indices("id=\"step-").map(|(i, _)| &live[i..i + 12]).collect();
+    let unique: std::collections::BTreeSet<&&str> = ids.iter().collect();
+    assert_eq!(unique.len(), ids.len(), "each step keeps its own id: {ids:?}");
+    let answer = state.answer_blocks();
+    let at = order(&answer, &marks);
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{answer}");
+    assert!(!answer.contains("done=\"false\""));
 }
 
 const DIR: &str = r"~/Library/Application\ Support/Earendel/Projects/acct/bpm";
