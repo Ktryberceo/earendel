@@ -161,6 +161,96 @@ fn webkit_recording(dir: &Path) -> Vec<u8> {
     std::fs::read(dst).unwrap()
 }
 
+/// Opus packets of a 440 Hz tone (`seconds` long, `channels`), encoded by macOS into CAF and read
+/// back from its packet table: what a recorder hands its container.
+fn opus_packets(dir: &Path, channels: u16, seconds: u32) -> Vec<Vec<u8>> {
+    let src = dir.join("opus-src.wav");
+    let dst = dir.join("opus.caf");
+    std::fs::write(&src, wav(48000, channels, 48000 * seconds)).unwrap();
+    let ok = std::process::Command::new("/usr/bin/afconvert").args(["-f", "caff", "-d", "opus"]).arg(&src).arg(&dst).status().unwrap();
+    assert!(ok.success());
+    let caf = std::fs::read(dst).unwrap();
+    let (mut at, mut sizes, mut data) = (8, Vec::new(), Vec::new());
+    while at + 12 <= caf.len() {
+        let kind = &caf[at..at + 4];
+        let len = i64::from_be_bytes(caf[at + 4..at + 12].try_into().unwrap());
+        let body = if len < 0 { &caf[at + 12..] } else { &caf[at + 12..at + 12 + len as usize] };
+        if kind == b"pakt" {
+            let count = i64::from_be_bytes(body[..8].try_into().unwrap()) as usize;
+            let mut i = 24;
+            for _ in 0..count {
+                let mut v = 0usize;
+                loop {
+                    let b = body[i];
+                    i += 1;
+                    v = (v << 7) | (b & 0x7f) as usize;
+                    if b & 0x80 == 0 { break; }
+                }
+                sizes.push(v);
+            }
+        }
+        if kind == b"data" {
+            data = body[4..].to_vec();
+        }
+        if len < 0 { break; }
+        at += 12 + len as usize;
+    }
+    let mut packets = Vec::new();
+    let mut off = 0;
+    for n in sizes {
+        packets.push(data[off..off + n].to_vec());
+        off += n;
+    }
+    packets
+}
+
+/// An EBML element: id, size as a vint of 8 bytes (`None`: unknown size, as a live recorder
+/// writes the Segment and each Cluster), body.
+fn ebml(id: u32, size: Option<usize>, body: &[u8]) -> Vec<u8> {
+    let mut b: Vec<u8> = id.to_be_bytes().iter().copied().skip_while(|&x| x == 0).collect();
+    match size {
+        Some(n) => { b.push(0x01); b.extend_from_slice(&(n as u64).to_be_bytes()[1..]); }
+        None => b.extend_from_slice(&[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]),
+    }
+    b.extend_from_slice(body);
+    b
+}
+
+fn el(id: u32, body: &[u8]) -> Vec<u8> {
+    ebml(id, Some(body.len()), body)
+}
+
+/// What WebKit's MediaRecorder sends since macOS 27 (prova guidata 2026-11-27, `audio/webm;
+/// codecs=opus`): Opus in WebM, the Segment and its Clusters of unknown size, SimpleBlocks.
+fn webm_recording(dir: &Path, channels: u16, seconds: u32) -> Vec<u8> {
+    let packets = opus_packets(dir, channels, seconds);
+    let mut head = b"OpusHead".to_vec();
+    head.extend_from_slice(&[1, channels as u8]);
+    head.extend_from_slice(&312u16.to_le_bytes());
+    head.extend_from_slice(&48000u32.to_le_bytes());
+    head.extend_from_slice(&[0, 0, 0]);
+    let mut track = el(0xD7, &[1]);
+    track.extend(el(0x86, b"A_OPUS"));
+    track.extend(el(0x63A2, &head));
+    track.extend(el(0xE1, &[el(0xB5, &48000f64.to_be_bytes()), el(0x9F, &[channels as u8])].concat()));
+    let mut segment = el(0x1549A966, &el(0x2AD7B1, &[0x0F, 0x42, 0x40]));
+    segment.extend(el(0x1654AE6B, &el(0xAE, &track)));
+    for (c, chunk) in packets.chunks(50).enumerate() {
+        let mut cluster = el(0xE7, &((c * 50 * 20) as u32).to_be_bytes());
+        for (i, p) in chunk.iter().enumerate() {
+            let mut block = vec![0x81];
+            block.extend_from_slice(&((i * 20) as i16).to_be_bytes());
+            block.push(0x80);
+            block.extend_from_slice(p);
+            cluster.extend(el(0xA3, &block));
+        }
+        segment.extend(ebml(0x1F43B675, None, &cluster));
+    }
+    let mut out = el(0x1A45DFA3, &[el(0x4282, b"webm"), el(0x4287, &[4])].concat());
+    out.extend(ebml(0x18538067, None, &segment));
+    out
+}
+
 fn multipart(fields: &[(&str, Option<&str>, &[u8])]) -> (String, Vec<u8>) {
     let boundary = "----test1234";
     let mut body = Vec::new();
@@ -214,6 +304,31 @@ fn a_webkit_recording_reaches_the_transcriber_as_16k_mono_wav() {
     assert_eq!(u32::from_le_bytes([file[24], file[25], file[26], file[27]]), 16000, "16 kHz");
     // About one second of audio, 16-bit: the decoded tone, not an empty file.
     assert!(file.len() > 28_000, "{} bytes", file.len());
+}
+
+/// Prova guidata 2026-11-27: dictation in the app answered «Formato audio non supportato» (415)
+/// because WebKit now records Opus in WebM and afconvert does not read WebM. The engine moves the
+/// Opus packets into CAF, which afconvert decodes, and the transcriber gets 16 kHz mono WAV.
+#[test]
+fn a_webm_opus_recording_reaches_the_transcriber_as_16k_mono_wav() {
+    let w = world(40.0, Duration::from_secs(300));
+    for channels in [2u16, 1] {
+        let audio = webm_recording(&scratch("voice-webm"), channels, 2);
+        assert_eq!(&audio[..4], &[0x1A, 0x45, 0xDF, 0xA3], "the fixture is WebM, as WebKit records");
+        let (status, v) = transcribe(&w, &audio, "en");
+        assert_eq!(status, 200, "{v}");
+        let seen = w.stt.seen.lock().unwrap();
+        let fields = voice::multipart(seen.last().unwrap().header("content-type").unwrap(), &seen.last().unwrap().body).unwrap();
+        let file = &fields.iter().find(|f| f.name == "file").unwrap().data;
+        assert_eq!(&file[..4], b"RIFF");
+        assert_eq!(u16::from_le_bytes([file[22], file[23]]), 1, "mono");
+        assert_eq!(u32::from_le_bytes([file[24], file[25], file[26], file[27]]), 16000, "16 kHz");
+        // Two seconds at 16 kHz, 16-bit (64,000 bytes) and the encoder's few ms of tail: the tone, not silence.
+        let samples: Vec<i16> = file[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        assert!((60_000..72_000).contains(&(samples.len() * 2)), "{} bytes", samples.len() * 2);
+        let loud = samples.iter().filter(|s| s.unsigned_abs() > 2000).count();
+        assert!(loud > samples.len() / 3, "the tone is heard: {loud} of {}", samples.len());
+    }
 }
 
 /// An attached recording (earendel-media) asks for whisper's times and language; dictation does not.
@@ -342,8 +457,8 @@ fn speech_answers_the_servers_wav() {
 #[test]
 fn unknown_audio_is_refused_before_anything_starts() {
     let w = world(40.0, Duration::from_secs(300));
-    // A WebM header (Chrome's recording): afconvert cannot read it.
-    let (status, _) = transcribe(&w, &[0x1A, 0x45, 0xDF, 0xA3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "it");
+    // A WebM header with no Opus track in it: nothing to decode.
+    let (status, _) = transcribe(&w, &[0x1A, 0x45, 0xDF, 0xA3, 0x80, 0x18, 0x53, 0x80, 0x67, 0x80, 0, 0, 0, 0], "it");
     assert_eq!(status, 415);
     assert_eq!(w.stt.launched.load(Ordering::SeqCst), 0);
 }

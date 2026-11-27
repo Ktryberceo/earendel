@@ -11,8 +11,9 @@
 //! [`VoiceConfig::room_wait`], then is refused with a sentence the person reads; a voice model never
 //! unloads a chat model.
 //!
-//! Audio comes as the page recorded it (WebKit: AAC in MP4, whatever the file is called) and is
-//! decoded to 16 kHz mono PCM with macOS's own `afconvert` before the transcriber sees it.
+//! Audio comes as the page recorded it (WebKit: AAC in MP4, whatever the file is called, or since
+//! macOS 27 Opus in WebM, moved into CAF here) and is decoded to 16 kHz mono PCM with macOS's own
+//! `afconvert` before the transcriber sees it.
 
 use crate::http;
 use crate::policy::Reading;
@@ -328,8 +329,150 @@ pub fn container(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// 16 kHz mono 16-bit WAV of `bytes`, through macOS's `afconvert`.
+/// WebM's first bytes (the EBML header): WebKit records `audio/webm; codecs=opus` since macOS 27.
+fn is_webm(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])
+}
+
+/// An EBML variable-length integer at `at`: (value, length). `mark` keeps the length marker (an
+/// element id); without it the value is a size, `None` for "unknown" (all ones, a live recording).
+fn vint(b: &[u8], at: usize, mark: bool) -> Option<(Option<u64>, usize)> {
+    let first = *b.get(at)?;
+    let len = first.leading_zeros() as usize + 1;
+    if len > 8 || at + len > b.len() {
+        return None;
+    }
+    let mut v = if mark { first as u64 } else { (first as u64) & (0xFF >> len) };
+    for k in 1..len {
+        v = (v << 8) | b[at + k] as u64;
+    }
+    let unknown = !mark && v == (1u64 << (7 * len)) - 1;
+    Some((if unknown { None } else { Some(v) }, len))
+}
+
+/// The samples at 48 kHz one Opus packet holds, from its TOC byte (RFC 6716 §3.1).
+fn opus_frames(packet: &[u8]) -> u32 {
+    let Some(&toc) = packet.first() else { return 0 };
+    let config = toc >> 3;
+    let per_frame = match config {
+        0..=11 => [480, 960, 1920, 2880][(config & 3) as usize],
+        12..=15 => [480, 960][(config & 1) as usize],
+        _ => [120, 240, 480, 960][(config & 3) as usize],
+    };
+    let count = match toc & 3 {
+        0 => 1,
+        1 | 2 => 2,
+        _ => packet.get(1).map_or(0, |c| (c & 0x3F) as u32),
+    };
+    per_frame * count
+}
+
+/// The Opus packets of a WebM recording and its `OpusHead`: the first track, which must be
+/// `A_OPUS`; `None` for anything else, or blocks laced together (no recorder laces Opus).
+fn webm_opus(b: &[u8]) -> Option<(Vec<u8>, Vec<&[u8]>)> {
+    // Segment, Tracks, TrackEntry, Cluster, BlockGroup: looked into. Sizes may be unknown.
+    const MASTERS: [u64; 5] = [0x18538067, 0x1654AE6B, 0xAE, 0x1F43B675, 0xA0];
+    let (mut codec, mut head, mut track, mut packets) = (None, None, None, Vec::new());
+    let mut at = 0;
+    while at < b.len() {
+        let (Some(id), l1) = vint(b, at, true)? else { return None };
+        let (size, l2) = vint(b, at + l1, false)?;
+        at += l1 + l2;
+        if MASTERS.contains(&id) {
+            // Its children follow; a known size changes nothing for a flat walk.
+            continue;
+        }
+        let size = size? as usize;
+        let body = b.get(at..at + size)?;
+        at += size;
+        match id {
+            0x86 if codec.is_none() => codec = Some(body),
+            0x63A2 if head.is_none() => head = Some(body.to_vec()),
+            0xD7 if track.is_none() => track = Some(body.iter().fold(0u64, |v, &x| (v << 8) | x as u64)),
+            // SimpleBlock / Block: track number (vint), timecode (2), flags (1), the packet.
+            0xA3 | 0xA1 => {
+                let (Some(number), l) = vint(body, 0, false)? else { return None };
+                let flags = *body.get(l + 2)?;
+                if flags & 0x06 != 0 {
+                    return None;
+                }
+                if Some(number) == track {
+                    packets.push(body.get(l + 3..)?);
+                }
+            }
+            _ => {}
+        }
+    }
+    let head = head.filter(|h| h.len() >= 19 && h.starts_with(b"OpusHead"))?;
+    (codec == Some(&b"A_OPUS"[..]) && !packets.is_empty()).then_some((head, packets))
+}
+
+/// CAF's variable-length integer (pakt entries): big-endian groups of seven bits.
+fn caf_varint(out: &mut Vec<u8>, mut v: u64) {
+    let mut groups = vec![(v & 0x7F) as u8];
+    v >>= 7;
+    while v > 0 {
+        groups.push(0x80 | (v & 0x7F) as u8);
+        v >>= 7;
+    }
+    out.extend(groups.iter().rev());
+}
+
+/// The Opus of a WebM recording moved, unchanged, into a CAF file, which `afconvert` decodes
+/// (it reads no WebM): `desc` (48 kHz Opus, the channels and pre-skip of `OpusHead`), `pakt` (each
+/// packet's size, and its samples when they differ), `data`. No re-encoding, no library.
+pub fn webm_to_caf(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (head, packets) = webm_opus(bytes)?;
+    let channels = head[9] as u32;
+    let pre_skip = u16::from_le_bytes([head[10], head[11]]) as i64;
+    let frames: Vec<u32> = packets.iter().map(|p| opus_frames(p)).collect();
+    if channels == 0 || frames.contains(&0) {
+        return None;
+    }
+    let fixed = frames.iter().all(|&f| f == frames[0]);
+    let total: i64 = frames.iter().map(|&f| f as i64).sum();
+    let chunk = |out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]| {
+        out.extend_from_slice(kind);
+        out.extend_from_slice(&(body.len() as i64).to_be_bytes());
+        out.extend_from_slice(body);
+    };
+    let mut desc = 48000f64.to_be_bytes().to_vec();
+    desc.extend_from_slice(b"opus");
+    for v in [0, 0, if fixed { frames[0] } else { 0 }, channels, 0] {
+        desc.extend_from_slice(&v.to_be_bytes());
+    }
+    let mut pakt = Vec::new();
+    pakt.extend_from_slice(&(packets.len() as i64).to_be_bytes());
+    pakt.extend_from_slice(&(total - pre_skip).max(0).to_be_bytes());
+    pakt.extend_from_slice(&(pre_skip as i32).to_be_bytes());
+    pakt.extend_from_slice(&0i32.to_be_bytes());
+    for (p, &f) in packets.iter().zip(&frames) {
+        caf_varint(&mut pakt, p.len() as u64);
+        if !fixed {
+            caf_varint(&mut pakt, f as u64);
+        }
+    }
+    let mut data = vec![0u8; 4];
+    for p in &packets {
+        data.extend_from_slice(p);
+    }
+    let mut out = b"caff\x00\x01\x00\x00".to_vec();
+    chunk(&mut out, b"desc", &desc);
+    chunk(&mut out, b"pakt", &pakt);
+    chunk(&mut out, b"data", &data);
+    Some(out)
+}
+
+/// 16 kHz mono 16-bit WAV of `bytes`, through macOS's `afconvert`; a WebM recording goes through
+/// [`webm_to_caf`] first.
 pub fn decode(afconvert: &Path, work: &Path, n: u64, bytes: &[u8]) -> Result<Vec<u8>, Refusal> {
+    let remuxed;
+    let bytes = if is_webm(bytes) {
+        remuxed = webm_to_caf(bytes).ok_or_else(|| Refusal(415, "Formato audio non supportato.".into()))?;
+        &remuxed[..]
+    } else {
+        bytes
+    };
     let Some(ext) = container(bytes) else { return Err(Refusal(415, "Formato audio non supportato.".into())) };
     std::fs::create_dir_all(work).map_err(|e| Refusal(500, e.to_string()))?;
     let tag = format!("{}-{n}", std::process::id());
