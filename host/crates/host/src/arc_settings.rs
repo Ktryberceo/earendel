@@ -49,6 +49,10 @@ pub struct ArcSettings {
     pub approval_mode: String,
     /// Commands the person allowed for good («Consenti sempre»), as command_approval::shown writes them.
     pub allow_commands: Vec<String>,
+    /// How open a job's terminal is (founder decision 2026-11-26): "protected" (default: a normal
+    /// terminal in the project folder, closed outside), "ask" (the same, and what goes outside is
+    /// asked one command at a time) or "open" (the Mac's own terminal, no sandbox).
+    pub terminal_level: String,
     pub max_turns: i64,
     pub generation_retries: usize,
     pub read_limit_bytes: usize,
@@ -85,6 +89,7 @@ impl ArcSettings {
             redact_secrets: v.get("redact_secrets").and_then(Value::as_bool).unwrap_or(true),
             approval_minutes: v.get("approval_minutes").and_then(Value::as_u64).map(|n| n.clamp(2, 30)).unwrap_or(30),
             approval_mode: v.get("approval_mode").and_then(Value::as_str).filter(|m| ["never", "risky", "always"].contains(m)).unwrap_or("never").to_string(),
+            terminal_level: v.get("terminal_level").and_then(Value::as_str).filter(|l| ["protected", "ask", "open"].contains(l)).unwrap_or("protected").to_string(),
             allow_commands: v.get("allow_commands").and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).filter(|c| !c.is_empty() && c.chars().count() <= 300).take(100).map(str::to_string).collect())
                 .unwrap_or_default(),
@@ -143,6 +148,12 @@ mod tests {
         assert_eq!((today.max_turns, today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes), (80, 1, 32 * 1024, 3072));
         // «Oscura i segreti» on from the start (founder decision 2026-11-02).
         assert_eq!((today.max_helpers, today.approval_minutes, today.redact_secrets), (4, 30, true));
+        // Arc's terminal: protected unless the person chose another level; an unknown word is protected.
+        assert_eq!(today.terminal_level, "protected");
+        for (written, read) in [("open", "open"), ("ask", "ask"), ("protected", "protected"), ("wide", "protected")] {
+            assert_eq!(ArcSettings::from_value(&json!({"terminal_level": written})).terminal_level, read);
+        }
+        assert_eq!(ArcSettings::from_value(&json!({"terminal_level": true})).terminal_level, "protected");
         assert_eq!((today.helper_turns, today.helper_wall_s, today.helper_think_bytes), (10, 900.0, 8 * 1024));
         let helpers = ArcSettings::from_value(&json!({"helper_turns": 99, "helper_minutes": 2, "helper_effort": "off"}));
         assert_eq!((helpers.helper_turns, helpers.helper_wall_s, helpers.helper_think_bytes), (40, 300.0, 0));

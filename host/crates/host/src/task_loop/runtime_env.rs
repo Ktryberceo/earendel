@@ -1426,7 +1426,9 @@ impl Env for NativeEnv {
 
     fn workspace(&self, root: &str) -> R<Value> {
         let cancel = earendel_sandbox::exec::Event::new();
-        let rust = RustWs::open(std::path::Path::new(root), &self.0.config, self.0.migrate.as_deref(), cancel.clone()).map_err(rt_job)?;
+        // Impostazioni › Sicurezza › Terminale di Arc, read when the job's workspace opens.
+        let level = crate::arc_settings::ArcSettings::current().terminal_level;
+        let rust = RustWs::open_at(std::path::Path::new(root), &self.0.config, self.0.migrate.as_deref(), cancel.clone(), &level).map_err(rt_job)?;
         Ok(self.put(Obj::Workspace(Arc::new(NativeWs { rust, cancel }))))
     }
 

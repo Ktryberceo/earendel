@@ -499,10 +499,21 @@ impl Workspace {
         if self.busy() {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
-        let rows = self.artifacts()?;
+        let mut rows = self.artifacts()?;
         let (_, _, max_archive) = self.limits();
         if rows.iter().map(|r| r.bytes).sum::<u64>() > max_archive as u64 {
             return Err(WorkspaceError::ArchiveLimit.into());
+        }
+        // What a command left that is no source (a chart, a table past the size of a source) is
+        // part of the delivery too: each one that still fits goes in, smallest first.
+        let mut others = self.other_files()?;
+        others.sort_by(|a, b| a.bytes.cmp(&b.bytes).then(a.path.cmp(&b.path)));
+        let mut total: u64 = rows.iter().map(|r| r.bytes).sum();
+        for row in others.into_iter().filter(|row| row.sha256.len() == 64) {
+            if total + row.bytes <= max_archive as u64 {
+                total += row.bytes;
+                rows.push(row);
+            }
         }
         let mut archive = ZipWriter::default();
         let mut remaining = max_archive;

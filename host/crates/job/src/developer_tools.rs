@@ -131,6 +131,15 @@ pub const COMMAND_TOOLS: [&str; 6] = ["python3", "python", "node", "rustc", "ffm
 pub const SHELL_ARGV: [&str; 2] = ["/bin/sh", "-c"];
 
 pub const TOOL_INSTRUCTION: &str = include_str!("jobs_texts/tools_tool_instruction.txt");
+/// The sentence of [`TOOL_INSTRUCTION`] that states the protected terminal's wall, and what an
+/// open terminal's job reads in its place (Settings › Security › Arc's terminal).
+pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no network except the loopback ports in $EARENDEL_TEST_PORTS, and nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
+pub const TERMINAL_OPEN: &str = "The person opened this terminal for the job: it is the Mac's own, with the network and every folder and program their account reaches, and libraries can be downloaded. Work in the project folder unless the request needs something outside it: what a command changes outside the project the person cannot undo from the app.";
+
+/// The system instruction for a job whose terminal is at `level` ("open" swaps the wall sentence).
+pub fn instruction_for(instruction: &str, level: &str) -> String {
+    if level == "open" { instruction.replace(TERMINAL_WALL, TERMINAL_OPEN) } else { instruction.to_string() }
+}
 /// The same instruction for jobs without the shell (bench/run.py --no-shell), as before 2026-10-24.
 pub const NO_SHELL_INSTRUCTION: &str = include_str!("jobs_texts/tools_no_shell_instruction.txt");
 pub const ACCEPTANCE_NOTE: &str = include_str!("jobs_texts/tools_acceptance_note.txt");
@@ -1082,6 +1091,22 @@ mod environment_gap_tests {
         let stated = format!("at most {MAX_CALLS_PER_TURN} tool calls per turn, and none after finish");
         assert!(TOOL_INSTRUCTION.contains(&stated), "{stated}");
         assert_eq!(ToolsConfig::default().max_calls_per_turn, MAX_CALLS_PER_TURN);
+    }
+
+    /// Founder decision 2026-11-26: the job is told the terminal it really has. The protected one is
+    /// a normal terminal closed outside the project; the open one has no wall, and no text still
+    /// says «writes only in build/».
+    #[test]
+    fn the_instruction_describes_the_terminal_of_the_level() {
+        assert!(TOOL_INSTRUCTION.contains(TERMINAL_WALL), "the wall sentence is in the instruction");
+        assert_eq!(instruction_for(TOOL_INSTRUCTION, "protected"), TOOL_INSTRUCTION);
+        assert_eq!(instruction_for(TOOL_INSTRUCTION, "ask"), TOOL_INSTRUCTION);
+        let open = instruction_for(TOOL_INSTRUCTION, "open");
+        assert!(open.contains(TERMINAL_OPEN) && !open.contains("is closed"), "{open}");
+        let run_command = tools().as_array().unwrap().iter().find(|t| t["function"]["name"] == "run_command").unwrap()["function"]["description"].as_str().unwrap().to_string();
+        for text in [TOOL_INSTRUCTION, run_command.as_str()] {
+            assert!(!text.contains("only in build/") && text.contains("anywhere in the project") && text.contains("pytest") && text.contains("cargo"), "{text}");
+        }
     }
 
     #[test]

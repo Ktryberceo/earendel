@@ -218,6 +218,21 @@ pub trait Workspace {
         Box::pin(async { Ok(serde_json::json!({"ok": false, "reason": "cwd_unavailable", "exit_code": null, "stdout": "", "stderr": ""})) })
     }
     fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>>;
+    /// How open this workspace's terminal is (Settings › Security): "strict" (the workspace as
+    /// it was: bench fakes, the bridge), "protected", "ask" or "open".
+    fn terminal(&self) -> String {
+        "strict".to_string()
+    }
+    /// One command line run in the open terminal whatever the level: the person said yes to this
+    /// one command in «ask». A workspace without levels runs it as any other.
+    fn run_shell_open<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>> {
+        self.run_shell(line, cancel, timeout, stdin)
+    }
+    /// The project files that are no sources (a picture a program drew, a database): rows like
+    /// `list_files`. The journal follows them beside the sources.
+    fn list_other_files(&self) -> JR<Value> {
+        Ok(Value::Array(Vec::new()))
+    }
     /// A shell line started in the background (docs/design/tool-parity.md G4): it runs in the
     /// same sandbox as `run_shell` while the job keeps working. None: this workspace cannot.
     fn start_shell(&self, _line: &str, _timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn Background>>> {

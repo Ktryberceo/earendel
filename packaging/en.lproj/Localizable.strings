@@ -805,7 +805,16 @@
 "Variabili del terminale" = "Terminal variables";
 "Una per riga, NOME=valore. Mai chiavi o password." = "One per line, NAME=value. Never keys or passwords.";
 "Comandi di Arc" = "Arc’s commands";
-"Arc esegue i comandi solo nel suo spazio isolato, senza rete, e solo i programmi permessi." = "Arc runs commands only in its isolated space, without network, and only the allowed programs.";
+"In chat Arc esegue i comandi nel suo spazio isolato, senza rete, e solo i programmi permessi. Nei lavori su un progetto vale il livello del terminale scelto qui sotto." = "In chats Arc runs commands in its isolated space, without network, and only the allowed programs. In work on a project the terminal level chosen below applies.";
+"Terminale di Arc" = "Arc's terminal";
+"Quanto è aperto il terminale in cui Arc lavora a un progetto. Protetto: un terminale normale nella cartella del progetto, chiuso verso l’esterno (niente rete, niente fuori dal progetto). Chiedi: come Protetto, e per uscire chiede il tuo sì, un comando alla volta. Aperto: il terminale del Mac, senza protezioni." = "How open the terminal is where Arc works on a project. Protected: a normal terminal in the project folder, closed towards the outside (no network, nothing outside the project). Ask: like Protected, and to go outside it asks for your yes, one command at a time. Open: the Mac's own terminal, without protections.";
+"Protetto (consigliato)" = "Protected (recommended)";
+"Chiedi" = "Ask";
+"Aperto" = "Open";
+"Aprire il terminale di Arc?" = "Open Arc's terminal?";
+"Nei lavori Arc potrà usare la rete e leggere, cambiare o cancellare tutto quello che può il tuo account su questo Mac, non solo la cartella del progetto. «Rivedi o annulla» copre solo la cartella del progetto." = "In its work Arc will be able to use the network and read, change or delete everything your account can on this Mac, not only the project folder. «Review or undo» covers the project folder only.";
+"Apri il terminale" = "Open the terminal";
+"Vale dal prossimo lavoro." = "It applies from the next job.";
 "Approvazione dei comandi" = "Command approval";
 "Quando Arc chiede il tuo sì prima di eseguire un comando. Rischiosi: cancella, sposta o sovrascrive file." = "When Arc asks for your yes before running a command. Risky: deletes, moves or overwrites files.";
 "Comandi sempre permessi" = "Always-allowed commands";
@@ -1319,7 +1328,7 @@
 "Spazio di lavoro" = "Workspace";
 "Le variabili valgono per i terminali che apri da adesso. PATH, HOME e le variabili di Earendel restano sue." = "The variables apply to terminals you open from now on. PATH, HOME and Earendel’s variables stay its own.";
 "%@ (incluso)" = "%@ (included)";
-"python3, node, rustc, ffmpeg, ffprobe in chat; nei progetti gli strumenti di sviluppo, solo nella cartella del progetto" = "python3, node, rustc, ffmpeg, ffprobe in chats; in projects the development tools, only in the project folder";
+"python3, node, rustc, ffmpeg, ffprobe" = "python3, node, rustc, ffmpeg, ffprobe";
 "Sicurezza" = "Security";
 "Con un’approvazione il lavoro si ferma finché rispondi: Consenti, Nega o Consenti sempre. Una richiesta scaduta vale come Nega." = "With an approval the job stops until you answer: Allow, Deny or Always allow. A request that expires counts as Deny.";
 " Programmi: " = " Programs: ";

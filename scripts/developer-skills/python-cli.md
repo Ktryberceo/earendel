@@ -135,7 +135,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(report.parse_amount("-7,5"), Decimal("-7.5"))
 
     def test_folder(self):
-        folder = ROOT / "build" / "test-data"           # tests write only under build/
+        folder = ROOT / "build" / "test-data"           # tests keep their files under build/
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "a.csv").write_text("date;category;amount\n2024-01-05;food;1.000,50\n"
                                       "bad;food;1\n", encoding="utf-8")

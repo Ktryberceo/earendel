@@ -115,6 +115,15 @@ enum ArcSettingsCheck {
         let odd = ArcHostSettings(url: file)
         expect(odd.personality == "" && odd.timeZone == "" && odd.number("max_helpers") == 1 && odd.redactSecrets && odd.approvalMinutes == 30, "damaged values: \(odd)")
 
+        // Terminale di Arc: protected unless the file names another level; a default is not written.
+        try! #"{"terminal_level": "wide"}"#.write(to: file, atomically: true, encoding: .utf8)
+        var level = ArcHostSettings(url: file)
+        expect(level.terminalLevel == "protected" && level.json["terminal_level"] == nil, "an unknown level is protected")
+        level.terminalLevel = "open"
+        expect(level.save(to: file) && ArcHostSettings(url: file).terminalLevel == "open", "open saved")
+        level.terminalLevel = "protected"
+        expect(level.save(to: file) && (try! String(contentsOf: file, encoding: .utf8)).contains("terminal_level") == false, "back to the default leaves no key")
+
         // 5. Approvazione dei comandi: the mode saved, «Consenti sempre» kept from the host, the card.
         try! #"{"allow_commands": ["rm -rf build"], "approval_mode": "goose"}"#.write(to: file, atomically: true, encoding: .utf8)
         var approvals = ArcHostSettings(url: file)
