@@ -318,12 +318,26 @@ pub fn wall_sign(output: &str) -> Option<&'static str> {
     any(&["operation not permitted"]).then_some("folder")
 }
 
+/// The library a failed install names as missing (npm's registry request, pip's and cargo's own words).
+pub fn missing_library(output: &str) -> Option<String> {
+    let after = |mark: &str| {
+        let rest = &output[output.find(mark)? + mark.len()..];
+        let name: String = rest.trim_start_matches(['`', '\'', '"', ' ']).chars().take_while(|c| c.is_ascii_alphanumeric() || "-_.@/".contains(*c)).collect();
+        let name = name.trim_end_matches('.').to_string();
+        (!name.is_empty() && name.len() <= 80).then_some(name)
+    };
+    after("registry.npmjs.org/").or_else(|| after("No matching distribution found for ")).or_else(|| after("no matching package named "))
+}
+
 /// What the model reads when a command stopped at the protected terminal's wall.
-fn wall_note(kind: &str) -> &'static str {
+fn wall_note(kind: &str, output: &str) -> String {
     match kind {
-        "install" => "That library is not in the offline mirror and this terminal has no network, so it cannot be downloaded. Use what the mirror has (skill offline-packages lists it) or the standard library, and say so in the delivery. Do not retry the install.",
-        "network" => "This terminal has no network: only the loopback ports in $EARENDEL_TEST_PORTS answer (a server you start listens on 127.0.0.1 at one of them). Do not retry the download: use what is on this Mac and say so in the delivery.",
-        _ => "That is outside the project folder, and this terminal is closed there: nothing is read or written outside the project (not /tmp, not the home folder). Keep every file inside the project folder; temporary files go in $TMPDIR.",
+        "install" => {
+            let which = missing_library(output).map(|name| format!("«{name}» is not in the offline mirror")).unwrap_or_else(|| "That library is not in the offline mirror".to_string());
+            format!("{which} and this terminal has no network, so it cannot be downloaded. Install the others without it (one name per command shows which are there; the read_skill tool with name offline-packages lists them all), do without that one, and say so in the delivery. Do not retry the same install.")
+        }
+        "network" => "This terminal has no network: only the loopback ports in $EARENDEL_TEST_PORTS answer (a server you start listens on 127.0.0.1 at one of them). Do not retry the download: use what is on this Mac and say so in the delivery.".to_string(),
+        _ => "That is outside the project folder, and this terminal is closed there: nothing is read or written outside the project (not /tmp, not the home folder). Keep every file inside the project folder; temporary files go in $TMPDIR.".to_string(),
     }
 }
 
@@ -1229,6 +1243,12 @@ impl Job {
             return Ok(None);
         }
         let Some(language) = wd::language(path) else { return Ok(None) };
+        // A cargo package with crates: rustc alone does not see them, and every write came back
+        // with «cannot find crate» (live 2026-11-27: the same right file written six times, 5 min).
+        // Its errors come from cargo build, which the model runs.
+        if language == "rust" && h.workspace.read_file(&s("Cargo.toml")).ok().is_some_and(|text| earendel_sandbox::runs::declares_dependencies(&py::str_or_empty(&text))) {
+            return Ok(None);
+        }
         let over = self.st().tl.diagnose_over_budget.get(language).copied().unwrap_or(0);
         if over >= wd::OVER_BUDGET_LIMIT {
             return Ok(Some(dict(vec![("tool", s(wd::tool(language))), ("skipped", s("over_budget_earlier")), ("budget_seconds", json!(wd::BUDGET_S))])));
@@ -3558,7 +3578,8 @@ impl Job {
         if let Some(note) = self.stray_note(h)? {
             py::set(&mut feedback, "host_note", s(&note));
         } else if let Some(kind) = wall {
-            py::set(&mut feedback, "host_note", s(wall_note(kind)));
+            let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
+            py::set(&mut feedback, "host_note", s(&wall_note(kind, &output)));
         } else if level == "strict"
             && get(&result, "reason").as_str() != Some("command_not_allowed")
             && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")

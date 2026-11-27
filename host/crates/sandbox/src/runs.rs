@@ -31,7 +31,7 @@ const SHASUM_INTERPRETER: &str = "/usr/bin/perl";
 
 /// A Cargo.toml that names a crate: an entry under `[dependencies]`, `[dev-dependencies]` or
 /// `[build-dependencies]`, or a `[dependencies.<name>]` table.
-fn declares_dependencies(manifest: &str) -> bool {
+pub fn declares_dependencies(manifest: &str) -> bool {
     let mut inside = false;
     for line in manifest.lines().map(str::trim) {
         if line.starts_with('[') {

@@ -4208,6 +4208,13 @@ fn the_protected_terminal_names_its_wall_when_a_command_hits_it() {
     assert_eq!(wall_sign("getaddrinfo ENOTFOUND registry.npmjs.org"), Some("network"));
     assert_eq!(wall_sign("ERROR: No matching distribution found for torch"), Some("install"));
     assert_eq!(wall_sign("npm error code ENOTCACHED"), Some("install"));
+    // Live 2026-11-27: `npm install --save-dev jest supertest` failed whole for supertest alone, and
+    // the job then did without jest too. The note names the one that is missing.
+    use crate::tool_loop::missing_library;
+    assert_eq!(missing_library("npm error request to https://registry.npmjs.org/supertest failed: cache mode is 'only-if-cached'").as_deref(), Some("supertest"));
+    assert_eq!(missing_library("ERROR: No matching distribution found for torch").as_deref(), Some("torch"));
+    assert_eq!(missing_library("error: no matching package named `tokio-magic` found").as_deref(), Some("tokio-magic"));
+    assert_eq!(missing_library("AssertionError"), None);
     assert_eq!(wall_sign("AssertionError: 3 != 4"), None);
     assert_eq!(wall_sign("FileNotFoundError: data.csv"), None);
     assert!(pip_elsewhere("pip install -t build/x pandas") && pip_elsewhere("pip install --user x") && !pip_elsewhere("pip install pandas --quiet"));
@@ -4295,7 +4302,7 @@ fn ask_runs_a_command_open_only_after_the_persons_yes() {
     let (named, hit, asked, protected, opened, notes, _) = run(false);
     assert_eq!(named["reason"], json!("command_denied"), "{named}");
     assert_eq!(hit["ok"], json!(false), "the protected result stands: {hit}");
-    assert!(py::str_or_empty(&hit["host_note"]).contains("not in the offline mirror"), "{hit}");
+    assert!(py::str_or_empty(&hit["host_note"]).contains("«torch» is not in the offline mirror"), "the note names the library: {hit}");
     assert_eq!((asked.len(), protected.len(), opened.len(), notes.len()), (2, 2, 0, 0), "a no runs nothing outside");
 }
 
@@ -4317,4 +4324,26 @@ fn a_job_in_the_open_terminal_says_so_in_the_delivery() {
     if let Some(system) = system {
         assert!(system.contains(crate::developer_tools::TERMINAL_OPEN) && !system.contains(crate::developer_tools::TERMINAL_WALL));
     }
+}
+
+
+/// Live 2026-11-27 (Rust with serde_json): after every write the host compiled main.rs with rustc
+/// alone, which cannot see a cargo package's crates, and answered «cannot find crate»: the model
+/// wrote the same right file six times. A package with dependencies gets no rustc diagnosis.
+#[test]
+fn a_cargo_package_with_crates_gets_no_rustc_diagnosis_after_a_write() {
+    let run = |manifest: &str| {
+        let ws = MemWs::with(&[("Cargo.toml", manifest), ("src/main.rs", "fn main() {}\n")]);
+        ws.diagnose.store(true, Ordering::SeqCst);
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("rust"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(8);
+        let found = block(job.write_diagnostics(&h, "src/main.rs")).unwrap();
+        let ran = ws.runs.lock().unwrap().iter().filter(|r| r.0 == "diagnose").count();
+        (found.is_some(), ran)
+    };
+    assert_eq!(run("[package]\nname = \"x\"\n\n[dependencies]\nserde_json = \"1.0\"\n"), (false, 0));
+    assert_eq!(run("[package]\nname = \"x\"\n\n[dependencies]\n"), (true, 1), "std only: rustc sees everything");
 }
