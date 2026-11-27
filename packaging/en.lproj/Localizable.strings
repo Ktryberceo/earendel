@@ -1599,9 +1599,6 @@
 "Anteprima della voce non riuscita." = "The voice sample could not be played.";
 /* Impostazioni › Fornitori › Arc: «Arc oggi usa» cards and the catalog by level (2026-11-04) */
 "Arc oggi usa" = "Arc uses today";
-"risposte rapide" = "quick answers";
-"ragiona di più" = "thinks more";
-"codice e progetti" = "code and projects";
 "in memoria" = "in memory";
 "scaricato" = "downloaded";
 "scarico… %@ %%" = "downloading… %@ %%";
@@ -1920,3 +1917,6 @@
 "Di IBM: denso, quindi più lento per parola delle versioni a esperti." = "By IBM: dense, so slower per word than the mixture-of-experts ones.";
 "Di Thinking Machines: esperti misti a ciclo, vede le immagini; più preciso nel codice, più lento." = "By Thinking Machines: looped mixture of experts, sees images; more precise in code, slower.";
 "Di RecursiveSI: denso, testo soltanto; risolve meno compiti di Qwen3.6." = "By RecursiveSI: dense, text only; solves fewer tasks than Qwen3.6.";
+"veloce, smista le richieste" = "fast, routes requests";
+"livello di lavoro su 64 GB" = "working level on 64 GB";
+"il più grande, lavori difficili" = "the largest, hard jobs";

@@ -179,9 +179,10 @@ struct LocalModelRow: Equatable {
 }
 
 func localModelRows(_ downloads: DownloadsStatus?) -> [LocalModelRow] {
-    let rows = [("light", "Arc Light", L("risposte rapide")),
-                ("medium", "Arc Medium", L("ragiona di più")),
-                ("heavy", "Arc Heavy", L("codice e progetti"))]
+    // The founder's slots (AGENTS.md §9), as the levels' blocks below say them (defect 9).
+    let rows = [("light", "Arc Light", L("veloce, smista le richieste")),
+                ("medium", "Arc Medium", L("livello di lavoro su 64 GB")),
+                ("heavy", "Arc Heavy", L("il più grande, lavori difficili"))]
     return rows.map { role, title, purpose in
         let listed = downloads?.models.first { $0.role == role }
         // The download line without its leading label: "in memoria, pronto".

@@ -132,9 +132,9 @@ enum SettingsCheck {
         // sight; they are a hover away.
         let card = { (role: String) in all(settings.pages[.models]![0]).first { $0.identifier?.rawValue == "model-" + role } }
         let cardTexts = { (role: String) in card(role).map { all($0).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title } } ?? [] }
-        expect(cardTexts("light") == ["Arc Light", "risposte rapide", "qwen3.5:9b", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
+        expect(cardTexts("light") == ["Arc Light", "veloce, smista le richieste", "qwen3.5:9b", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
         expect(cardTexts("medium").contains("scaricato") && cardTexts("heavy").contains("da scaricare") && cardTexts("heavy").contains("Scarica e configura")
-               && cardTexts("heavy").contains("codice e progetti"), "states and the stopped download: \(cardTexts("medium")) \(cardTexts("heavy"))")
+               && cardTexts("heavy").contains("il più grande, lavori difficili") && cardTexts("medium").contains("livello di lavoro su 64 GB"), "states and the stopped download: \(cardTexts("medium")) \(cardTexts("heavy"))")
         expect(!cardTexts("light").contains { $0.contains("/") || $0.contains("Q4_K_M") }, "the card speaks of the model, not its file")
         expect(card("light")?.toolTip?.contains("qwen3.5:9b · Q4_K_M") == true && card("light")?.toolTip?.contains("qwen3.5-9b.gguf") == true,
                "the tag and the file on hover: \(card("light")?.toolTip ?? "none")")
