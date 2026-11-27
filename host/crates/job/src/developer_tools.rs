@@ -930,7 +930,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     // The person's language (prova guidata 2026-11-27: Italian rows in the English app).
     let t = earendel_i18n::pick;
     let what = match name {
-        "list_files" => t("guarda i file del progetto", "looks at the project's files").to_string(),
+        "list_files" => t("guarda i file del progetto", "lists the project files").to_string(),
         "read_file" => format!("{} {}", t("legge", "reads"), code(&arg("path"), 80)),
         "notebook_edit" => match earendel_i18n::english() {
             true => format!("edits cell {} of {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
@@ -1193,7 +1193,7 @@ mod step_row_tests {
             crate::connector_tool::write_step_text(&json!({"connector": "GitHub", "tool": "comment"})),
         ];
         earendel_i18n::FORCED.with(|f| f.set(None));
-        assert_eq!(rows[..5], ["✓ runs: `cargo init`", "✗ checks: cargo_test (failed)", "✓ looks at the project's files", "✓ writes `src/main.rs`",
+        assert_eq!(rows[..5], ["✓ runs: `cargo init`", "✗ checks: cargo_test (failed)", "✓ lists the project files", "✓ writes `src/main.rs`",
                                "✓ updates the plan (now: Write the parser)"].map(String::from));
         assert_eq!(rows[5..], ["reads from GitHub: issues", "looks at what GitHub offers", "changes on GitHub: comment"].map(String::from));
     }
