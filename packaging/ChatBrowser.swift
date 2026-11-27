@@ -32,6 +32,16 @@ func deliveredWebPage(_ rows: [[String: Any]], chat: String, since: Double) -> (
     return (id, best["name"] as? String ?? "")
 }
 
+/// The chat page's own room while the browser is shown: its layout ends where the browser begins,
+/// so no message and no composer lies under it (the browser's width: half the chat, at least
+/// 380 pt, leaving the chat 320 pt, as `attachChatBrowser` lays it).
+func chatRoomScript(shown: Bool) -> String {
+    let css = "body{margin-right:clamp(min(380px, calc(100vw - 320px)), 50vw, calc(100vw - 320px)) !important;width:auto !important}"
+    return shown
+        ? "(function(){var s=document.getElementById('earendel-browser-room');if(!s){s=document.createElement('style');s.id='earendel-browser-room';document.head.appendChild(s);}s.textContent='\(css)';})();"
+        : "(function(){var s=document.getElementById('earendel-browser-room');if(s)s.remove();})();"
+}
+
 /// Only the snapshot's origin (and data:, blob:, about:) loads, as in Artifacts' live preview.
 func chatBrowserRules(origin: String) -> String {
     let escaped = NSRegularExpression.escapedPattern(for: origin + "/").replacingOccurrences(of: "\\", with: "\\\\")

@@ -410,6 +410,13 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
             self?.showShortcutKeys()
         }
         settings.onVoiceChanged = { [weak self] in self?.webView?.evaluateJavaScript(VoiceSettings.chatScript()) }
+        // A voice picked in the menu: the open page reads the person's settings only when it loads,
+        // so it loads again once they are saved (its next reading uses the new voice).
+        settings.onVoicePicked = { [weak self] in
+            self?.webView?.callAsyncJavaScript("return await " + VoiceSettings.chatScript(), arguments: [:], in: nil, in: .page) { result in
+                if case .success(let saved) = result, (saved as? Bool) == true { self?.webView?.reload() }
+            }
+        }
         settings.onImportRepository = { [weak self] folder in self?.importProject(folder) }
         settings.onOpenProjects = { [weak self] in self?.openProjects(nil) }
         settings.onRedoOnboarding = { [weak self] in self?.startOnboarding() }
@@ -681,7 +688,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         let layout = layoutWorkspace(root: root, sidebar: sidebar, chat: view, right: rightColumn, status: statusBar)
         artifactsPage = attachArtifactsPage(root: root, over: view, client: client)
         let browser = attachChatBrowser(root: root, over: view)
-        browser.onClose = { [weak self] in self?.client.request("POST", "/earendel/artifacts/live/stop") { _, _ in } }
+        browser.onClose = { [weak self] in
+            self?.webView?.evaluateJavaScript(chatRoomScript(shown: false))
+            self?.client.request("POST", "/earendel/artifacts/live/stop") { _, _ in }
+        }
         chatBrowser = browser
         chatAtEdge = layout.chatAtEdge
         workspaceLayout = layout
@@ -1910,11 +1920,19 @@ extension ChatWindow: NSMenuItemValidation {
         for chat in finished {
             let since = (workingSince.removeValue(forKey: chat) ?? clock) - 5
             guard chat == shownChat else { continue }
-            client.request("GET", "/earendel/artifacts") { [weak self] code, value in
-                guard let self, code == 200, chat == self.shownChat,
-                      let list = value?["artifacts"] as? [[String: Any]],
-                      let page = deliveredWebPage(list, chat: chat, since: since) else { return }
+            lookForDeliveredPage(chat: chat, since: since, tries: 6)
+        }
+    }
+
+    /// The delivery's receipt may be written a moment after the session stops working: asked again
+    /// every 2 s, a few times.
+    private func lookForDeliveredPage(chat: String, since: Double, tries: Int) {
+        client.request("GET", "/earendel/artifacts") { [weak self] code, value in
+            guard let self, chat == self.shownChat else { return }
+            if code == 200, let list = value?["artifacts"] as? [[String: Any]], let page = deliveredWebPage(list, chat: chat, since: since) {
                 self.openInChatBrowser(id: page.id, name: page.name)
+            } else if tries > 1 {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.lookForDeliveredPage(chat: chat, since: since, tries: tries - 1) }
             }
         }
     }
@@ -1938,6 +1956,7 @@ extension ChatWindow: NSMenuItemValidation {
             guard let self, code == 200, let link = value?["url"] as? String, let url = URL(string: link),
                   url.scheme == "http", url.host == "127.0.0.1", url.port != nil, url.port != 47321 else { return }
             self.chatBrowser?.open(url, name: name)
+            self.webView?.evaluateJavaScript(chatRoomScript(shown: true))
         }
     }
 

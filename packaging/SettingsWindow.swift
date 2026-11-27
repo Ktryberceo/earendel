@@ -1470,6 +1470,10 @@ extension SettingsWindowController {
         get { arc.onShortcutsChanged }
         set { arc.onShortcutsChanged = newValue }
     }
+    var onVoicePicked: (() -> Void)? {
+        get { arc.onVoicePicked }
+        set { arc.onVoicePicked = newValue }
+    }
     var onVoiceChanged: (() -> Void)? {
         get { arc.onVoiceChanged }
         set { arc.onVoiceChanged = newValue }

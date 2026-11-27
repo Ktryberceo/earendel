@@ -94,6 +94,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
     var onShortcutsChanged: (() -> Void)?
     var onVoiceChanged: (() -> Void)?
+    /// A voice picked in the voice menu (the chat applies it at once).
+    var onVoicePicked: (() -> Void)?
     var onImportRepository: ((URL) -> Void)?
     /// One request to the host or the chat (method, path, body); tests replace it.
     var request: (String, String, [String: Any]?, @escaping (Int, [String: Any]?) -> Void) -> Void = { _, _, _, done in done(0, nil) }
@@ -609,7 +611,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         let fromMenu = (sender as AnyObject?) === voiceName
         let picked = fromMenu && voice != VoiceSettings.voice(defaults)
         if fromMenu { defaults.set(voice, forKey: VoiceSettings.voiceKey) }
-        onVoiceChanged?()
+        if fromMenu, let picked = onVoicePicked { picked() } else { onVoiceChanged?() }
         // Another voice chosen: hear it at once.
         if picked { voicePreview.play(voice: voice) }
     }
