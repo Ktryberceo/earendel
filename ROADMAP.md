@@ -91,6 +91,14 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
+**2026-11-27 (coordinator): first alpha.** Build `dist-livelli-c9e551de` on the SSD in
+`/Volumes/M2 990 PRO/Earendel-builds/` (same code as main b9e512a3): yesterday's build plus the terminal levels the
+person chooses (Protected by default, Ask, Open; item 9 below, results in `output/collaudo-livelli/RISULTATI.md`).
+`scripts/check.sh` green on c9e551de (25 groups, 1972 Rust tests). Repository put in order the same day: merged
+branches deleted, 26 old unmerged branches kept as tags `archive/<name>`, superseded session prompts moved to
+`docs/archive/prompts-2026-11/`, the bulk evidence `output/ear-104` and `output/ear-102` no longer tracked (still
+on disk). Next session: [docs/prompts/next-session-2026-11-27.md](docs/prompts/next-session-2026-11-27.md).
+
 **2026-11-26 21:00 (coordinator):** build `dist-finale-363f683f` (branch `ai/fix-collaudo-f728` at 363f683f, on the
 SSD in `/Volumes/M2 990 PRO/Earendel-builds/`; main adds docs and one test to it) was started from wiped data with
 nothing else running: chat ready on Light in 2 min 13 s. The day's builds were installed three times from wiped
@@ -165,7 +173,7 @@ l'ho eseguito». An iteration on the same project («non funziona, cambia X») c
 already had is changed with apply_edit, not rewritten. Builds on the SSD
 (`/Volumes/M2 990 PRO/Earendel-builds/`): 21 = f6920b7a, 22 = 19ad1510, 23 = 540446f9, final =
 261bcf02 (`dist-lavori-veloci-final`), final2 = 33a62f20 (`dist-lavori-veloci-final2`; check.sh green,
-1946 Python + 33 + 21 Node suites + 1797 Rust tests). Next session: `docs/prompts/next-session-2026-11-25.md` (what is in, what is left out and why).
+1946 Python + 33 + 21 Node suites + 1797 Rust tests). Next session: `docs/archive/prompts-2026-11/next-session-2026-11-25.md` (what is in, what is left out and why).
 Done since:
 - 31ca3525, 59301516: routing by rule (make requests → project, a correction reopens the project);
 - d86e4d93: no technology named → an offline HTML page for visual/interactive requests; a long file
@@ -255,8 +263,8 @@ argument (`cargo run -- test_string`), so «ciao» ran as «test_string ciao» a
 Other open items: `check.sh` on the final commit at 00:40 (not run while the
 tester measures); merge into main is the coordinator's and Giuseppe's call.
 
-**Codex, night and morning of 2026-11-24** (handoff [docs/prompts/handoff-codex-2026-11-24.md](docs/prompts/handoff-codex-2026-11-24.md),
-next-session prompt [docs/prompts/next-session-2026-11-24b.md](docs/prompts/next-session-2026-11-24b.md), evidence on
+**Codex, night and morning of 2026-11-24** (handoff [docs/archive/prompts-2026-11/handoff-codex-2026-11-24.md](docs/archive/prompts-2026-11/handoff-codex-2026-11-24.md),
+next-session prompt [docs/archive/prompts-2026-11/next-session-2026-11-24b.md](docs/archive/prompts-2026-11/next-session-2026-11-24b.md), evidence on
 `/Volumes/M2 990 PRO/Earendel-bench-2026-11-24`): final29 notarized and on `main`. Heavy candidates at 256K (8 one-shot
 Arc Bench tasks): Inkling 2 Mini Q8 7/8 (~13 min/task), Qwen3.6 35B Q8 + MTP 6/8 (3 min 45 s; 41.18 GB, at the 41.2 GB
 limit), Gemma 4 26B Q8 6/8 (4 min 24 s, 31 GB), Flint 40B Q6 5/8. `ai/lavori-veloci` (`in_progress`, not merged):
@@ -270,7 +278,7 @@ budget and per-tier choice become rules from the machine's measured RAM (16–19
 bonus Franzon exercises join every model comparison; defaults recommended by the coordinator from the numbers.
 
 **final29, 2026-11-24** (`ai/integrazione-29` → `main`; next-session prompt
-[docs/prompts/next-session-2026-11-24.md](docs/prompts/next-session-2026-11-24.md)): one build with the five
+[docs/archive/prompts-2026-11/next-session-2026-11-24.md](docs/archive/prompts-2026-11/next-session-2026-11-24.md)): one build with the five
 branches of 2026-11-23 — `ai/inkling-2-mini` (llama.cpp b12649, Inkling 2 Mini in the catalog, «Usa per» measured
 by llama-server, ubatch per level), `ai/memoria-modelli` (`memory_mode`, same commit 36891ffc), `ai/final28-difetti`,
 `ai/chat-schede`, `ai/t3code-fornitori` (integrated). The full `scripts/check.sh` on 282f6df0 passed. Python ran 1,938 tests (10 skipped) plus 33,
@@ -293,7 +301,7 @@ are in `output/lavori-veloci/DIARIO.md` and `output/lavori-veloci/live-candidato
 
 The 3D replay on Qwen3.6 35B coding Q4 wrote HTML in 206.6 s. After 23 attempts to finish, the job was stopped at 24 min 40 s. The offline artifact responded to its controls, but its rotor was visually unrecognizable. Commit `4b21910c` corrects the desktop-runtime contract for an explicit static page. Next native verification covers visual fidelity and ZIP delivery. Three CLI runs on Qwen3.5 9B Q4 produced correct local programs and zero downloadable ZIPs. See the feature diary for the remaining review issue.
 
-The first-write and browser-check changes are in 90322ae5 and 1ee87019. The [handoff](docs/prompts/consegna-claude-pagine-statiche-2026-11-24.md) records the previous 29 min 27 s first write and offline interaction checks.
+The first-write and browser-check changes are in 90322ae5 and 1ee87019. The [handoff](docs/archive/prompts-2026-11/consegna-claude-pagine-statiche-2026-11-24.md) records the previous 29 min 27 s first write and offline interaction checks.
 
 **Original timing target:**
 - A single HTML page asked in chat with Inkling 2 Mini Q8 took 36 min to reach `finish`, with review still running at 47 min (start 23:30 on 2026-11-23,
@@ -366,7 +374,7 @@ full-app check: final8). Procedure and evidence of the switch (history):
 [docs/releases/release-0.3.0.md](docs/releases/release-0.3.0.md). Not in Rust: the Docker backend
 (off by default). Subagents run in the Rust host. Next: the 0.3.1 branches
 after review (rust/progress-inline, rust/diff-timeouts, acceptance checks, cwd independence), then
-the disk and order of Fase 3 in [docs/PIANO-2026-10-27.md](docs/PIANO-2026-10-27.md).
+the disk and order of Fase 3 in [docs/archive/PIANO-2026-10-27.md](docs/archive/PIANO-2026-10-27.md).
 
 **0.3.1 on `main` 2026-10-30** (`ai/031-integration` c98d9d7e, fast-forward approved by the founder):
 every finished 0.3.1 branch, native chat and embedded engine by default (no Docker, no Ollama app),
