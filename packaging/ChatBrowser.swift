@@ -8,10 +8,12 @@ import WebKit
 /// /earendel/artifacts/{id}/live`, the server Artifacts' live preview uses); nothing outside that
 /// origin loads, nothing is stored.
 
-/// The chats that stopped working since the last read: their job ended (delivered, or not).
+/// The chats that stopped working since the last read: their job ended (delivered, or not). The
+/// chat on screen reads `done` once it ended (it is seen), another chat `unread` (host
+/// workspace.rs session_state); a chat waiting for an answer has not finished.
 func chatsThatFinished(before: [String: String]?, now: [String: String]) -> [String] {
     guard let before else { return [] }
-    return before.filter { $0.value == "working" && ["idle", "unread"].contains(now[$0.key] ?? "idle") }.map(\.key).sorted()
+    return before.filter { $0.value == "working" && !["working", "needs_input"].contains(now[$0.key] ?? "idle") }.map(\.key).sorted()
 }
 
 /// The web page a job delivered in `chat` at or after `since` (seconds since 1970), from

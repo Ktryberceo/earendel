@@ -16,8 +16,9 @@ enum ChatBrowserCheck {
     static func main() {
         // A chat that was working and is now idle or unread finished; asking, or still working, not.
         expect(chatsThatFinished(before: nil, now: ["a": "idle"]).isEmpty, "the first read starts nothing")
-        expect(chatsThatFinished(before: ["a": "working", "b": "working", "c": "idle", "d": "working"],
-                                 now: ["a": "unread", "b": "needs_input", "c": "idle", "d": "working"]) == ["a"], "only the finished job's chat")
+        expect(chatsThatFinished(before: ["a": "working", "b": "working", "c": "idle", "d": "working", "e": "working"],
+                                 now: ["a": "unread", "b": "needs_input", "c": "idle", "d": "working", "e": "done"]) == ["a", "e"], "only the finished jobs' chats")
+        // Live on dist-fix-prova-a8d84faa: the chat on screen reads `done` when its job delivers (it is seen).
         let id = { (n: Int) in String(repeating: String(n), count: 32) }
         let rows: [[String: Any]] = [
             ["id": id(1), "name": "app.js", "relative": "app.js", "kind": "file", "chat_id": "c1", "delivered_at": 200],
