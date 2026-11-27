@@ -927,32 +927,37 @@ pub fn step_row(name: &str, arguments: &Value, result: &Value, seconds: f64) -> 
 pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let ok = if py::truthy(get(result, "ok")) { "\u{2713}" } else { "\u{2717}" };
     let arg = |key: &str| if py::has(arguments, key) { get(arguments, key).clone() } else { s("") };
+    // The person's language (prova guidata 2026-11-27: Italian rows in the English app).
+    let t = earendel_i18n::pick;
     let what = match name {
-        "list_files" => "guarda i file del progetto".to_string(),
-        "read_file" => format!("legge {}", code(&arg("path"), 80)),
-        "notebook_edit" => format!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
-        "ask_person" => format!("chiede alla persona: {}", code(&arg("question"), 80)),
-        "command_status" => format!("guarda il comando in sottofondo {}", py::str_of(&arg("id"))),
-        "view_image" => format!("guarda l\u{2019}immagine {}", code(&arg("path"), 80)),
-        "query_table" if py::truthy(&arg("sql")) => format!("interroga la tabella {}: {}", code(&arg("path"), 60), code(&arg("sql"), 120)),
-        "query_table" => format!("guarda la tabella {}", code(&arg("path"), 80)),
-        "search_files" => format!("cerca nei file: {}", code(&if py::truthy(&arg("pattern")) { arg("pattern") } else { arg("glob") }, 80)),
-        "write_file" => format!("scrive {}", code(&arg("path"), 80)),
-        "apply_edit" => format!("modifica {}", code(&arg("path"), 80)),
-        "delete_file" => format!("elimina {}", code(&arg("path"), 80)),
-        "run_check" => format!("controlla: {}", py::str_of(&arg("profile"))),
-        "run_command" => format!("esegue: {}", code(&arg("command"), 80)),
-        "try_input_variants" => format!("prova il programma su varianti di {}", code(&arg("input"), 80)),
-        "observe_app" => "apre l\u{2019}app e osserva la finestra".to_string(),
-        "check_web" => "apre la pagina nel browser e la prova".to_string(),
-        "update_plan" => "aggiorna il piano".to_string(),
-        "read_skill" => format!("consulta la guida {}", code(&arg("name"), 80)),
-        "install_package" => "chiede un pacchetto".to_string(),
-        "web_search" => format!("cerca sul web: {}", code(&arg("query"), 80)),
-        "read_web_page" => format!("legge la pagina {}", code(&arg("url"), 80)),
+        "list_files" => t("guarda i file del progetto", "looks at the project's files").to_string(),
+        "read_file" => format!("{} {}", t("legge", "reads"), code(&arg("path"), 80)),
+        "notebook_edit" => match earendel_i18n::english() {
+            true => format!("edits cell {} of {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
+            false => format!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
+        },
+        "ask_person" => format!("{} {}", t("chiede alla persona:", "asks the person:"), code(&arg("question"), 80)),
+        "command_status" => format!("{} {}", t("guarda il comando in sottofondo", "looks at the background command"), py::str_of(&arg("id"))),
+        "view_image" => format!("{} {}", t("guarda l\u{2019}immagine", "looks at the image"), code(&arg("path"), 80)),
+        "query_table" if py::truthy(&arg("sql")) => format!("{} {}: {}", t("interroga la tabella", "queries the table"), code(&arg("path"), 60), code(&arg("sql"), 120)),
+        "query_table" => format!("{} {}", t("guarda la tabella", "looks at the table"), code(&arg("path"), 80)),
+        "search_files" => format!("{} {}", t("cerca nei file:", "searches the files:"), code(&if py::truthy(&arg("pattern")) { arg("pattern") } else { arg("glob") }, 80)),
+        "write_file" => format!("{} {}", t("scrive", "writes"), code(&arg("path"), 80)),
+        "apply_edit" => format!("{} {}", t("modifica", "edits"), code(&arg("path"), 80)),
+        "delete_file" => format!("{} {}", t("elimina", "deletes"), code(&arg("path"), 80)),
+        "run_check" => format!("{} {}", t("controlla:", "checks:"), py::str_of(&arg("profile"))),
+        "run_command" => format!("{} {}", t("esegue:", "runs:"), code(&arg("command"), 80)),
+        "try_input_variants" => format!("{} {}", t("prova il programma su varianti di", "tries the program on variants of"), code(&arg("input"), 80)),
+        "observe_app" => t("apre l\u{2019}app e osserva la finestra", "opens the app and watches its window").to_string(),
+        "check_web" => t("apre la pagina nel browser e la prova", "opens the page in the browser and tries it").to_string(),
+        "update_plan" => t("aggiorna il piano", "updates the plan").to_string(),
+        "read_skill" => format!("{} {}", t("consulta la guida", "reads the guide"), code(&arg("name"), 80)),
+        "install_package" => t("chiede un pacchetto", "asks for a package").to_string(),
+        "web_search" => format!("{} {}", t("cerca sul web:", "searches the web:"), code(&arg("query"), 80)),
+        "read_web_page" => format!("{} {}", t("legge la pagina", "reads the page"), code(&arg("url"), 80)),
         "connector_read" => crate::connector_tool::step_text(arguments),
         "connector_write" => crate::connector_tool::write_step_text(arguments),
-        "finish" => "consegna il lavoro".to_string(),
+        "finish" => t("consegna il lavoro", "delivers the work").to_string(),
         other => other.to_string(),
     };
     let reason = get(result, "reason");
@@ -961,7 +966,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     } else if py::truthy(get(result, "ok")) {
         String::new()
     } else {
-        "non riuscito".to_string()
+        t("non riuscito", "failed").to_string()
     };
     if name == "update_plan" {
         if let Some(steps) = get(arguments, "steps").as_array() {
@@ -971,7 +976,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
                 .map(|x| get(x, "step").clone())
                 .collect();
             detail = match doing.first() {
-                Some(first) => format!("ora: {}", text::head(&py::str_of(first), 80)),
+                Some(first) => format!("{} {}", t("ora:", "now:"), text::head(&py::str_of(first), 80)),
                 None => String::new(),
             };
         }
@@ -1170,6 +1175,27 @@ mod step_row_tests {
         assert!(row["output"].as_str().unwrap().chars().count() <= STEP_TAIL_CHARS);
         let row = step_row("write_file", &json!({"path": "src/`main`.rs", "content": "fn main() {}"}), &json!({"ok": true}), 0.2);
         assert_eq!((row["name"].as_str().unwrap(), &row["arguments"], &row["output"]), ("✓ scrive src/'main'.rs · 0 s", &json!({"path": "src/`main`.rs"}), &json!("")));
+    }
+
+    /// Prova guidata 2026-11-27: the English app showed «aggiorna il piano», «esegue: cargo init»,
+    /// «controlla: cargo_test» in a job's rows. The rows follow the app's language.
+    #[test]
+    fn the_rows_follow_the_apps_language() {
+        earendel_i18n::FORCED.with(|f| f.set(Some(true)));
+        let rows = [
+            step_text("run_command", &json!({"command": "cargo init"}), &json!({"ok": true})),
+            step_text("run_check", &json!({"profile": "cargo_test"}), &json!({"ok": false})),
+            step_text("list_files", &json!({}), &json!({"ok": true})),
+            step_text("write_file", &json!({"path": "src/main.rs"}), &json!({"ok": true})),
+            step_text("update_plan", &json!({"steps": [{"step": "Write the parser", "status": "doing"}]}), &json!({"ok": true})),
+            crate::connector_tool::step_text(&json!({"connector": "GitHub", "tool": "issues"})),
+            crate::connector_tool::step_text(&json!({"connector": "GitHub"})),
+            crate::connector_tool::write_step_text(&json!({"connector": "GitHub", "tool": "comment"})),
+        ];
+        earendel_i18n::FORCED.with(|f| f.set(None));
+        assert_eq!(rows[..5], ["✓ runs: `cargo init`", "✗ checks: cargo_test (failed)", "✓ looks at the project's files", "✓ writes `src/main.rs`",
+                               "✓ updates the plan (now: Write the parser)"].map(String::from));
+        assert_eq!(rows[5..], ["reads from GitHub: issues", "looks at what GitHub offers", "changes on GitHub: comment"].map(String::from));
     }
 }
 

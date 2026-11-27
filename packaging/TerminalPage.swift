@@ -399,7 +399,7 @@ final class TerminalPageView: NSView {
         var below: [NSView] = []
         if let command = step.command {
             let key = command.jobID + "/" + command.callID
-            let raw = NSButton(title: opened.contains(key) ? L("nascondi comando") : "comando", target: nil, action: nil)
+            let raw = NSButton(title: opened.contains(key) ? L("nascondi comando") : L("comando"), target: nil, action: nil)
             raw.isBordered = false
             raw.font = .systemFont(ofSize: 11)
             raw.contentTintColor = EarendelPalette.accent

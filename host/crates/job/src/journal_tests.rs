@@ -262,6 +262,28 @@ fn an_ask_person_result_keeps_the_persons_answer() {
     assert!(summary(&other.call_id).get("answer").is_none(), "only ask_person keeps an answer");
 }
 
+/// Prova guidata 2026-11-27: after a Stop the job list still said «Running» and counted, because the
+/// Stop drops the job before it writes its `end`. A dropped job's journal is closed as cancelled; a
+/// journal that already ended keeps its own end.
+#[test]
+fn a_dropped_job_s_journal_ends_once_as_cancelled() {
+    let t = Temp::new("dropped-end");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    assert!(!opened.ended());
+    journal::close_dropped(&opened, "cancelled");
+    journal::close_dropped(&opened, "failed");
+    let rows = journal::read(opened.path()).unwrap().records;
+    let ends: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "end").collect();
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert_eq!(ends[0]["outcome"], json!("cancelled"));
+    let delivered = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    delivered.end("delivered", &Value::Null, None);
+    journal::close_dropped(&delivered, "cancelled");
+    let rows = journal::read(delivered.path()).unwrap().records;
+    let ends: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "end").collect();
+    assert_eq!((ends.len(), ends[0]["outcome"].clone()), (1, json!("delivered")));
+}
+
 #[test]
 fn a_torn_last_line_is_ignored_and_never_repaired() {
     let t = Temp::new("torn");

@@ -160,6 +160,8 @@ pub struct Journal {
     job_id: String,
     path: PathBuf,
     w: Mutex<Writer>,
+    /// `end` was written: a journal ends once.
+    ended: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for Journal {
@@ -200,6 +202,7 @@ impl Journal {
             job_id: job_id.to_string(),
             path,
             w: Mutex::new(Writer { file, seq: 0, broken: false, calls: (0, 0), current: None, streams: 0 }),
+            ended: std::sync::atomic::AtomicBool::new(false),
         };
         let mut start = Map::new();
         start.insert("job_id".into(), json!(job_id));
@@ -237,6 +240,11 @@ impl Journal {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether `end` was written.
+    pub fn ended(&self) -> bool {
+        self.ended.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The last sequence number written.
@@ -516,6 +524,9 @@ impl Journal {
 
     /// The job's `end`, with the project's final manifest when it could be read (fsynced).
     pub fn end(&self, outcome: &str, reason: &Value, manifest: Option<&Manifest>) {
+        if self.ended.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         let mut row = obj(vec![("outcome", json!(outcome)), ("reason", reason.clone())]);
         if let Some(manifest) = manifest {
             row.insert("manifest".into(), json!(manifest));
@@ -610,6 +621,14 @@ pub fn finish_job(journal: &Journal, result: &JR<Value>, ws: &dyn Workspace) {
         Err(error) => ("failed", json!(format!("{}: {}", error.type_name(), pycompat::text::head(error.message(), 200)))),
     };
     journal.end(outcome, &reason, manifest.as_ref());
+}
+
+/// A job dropped before it wrote its `end` (a Stop cancels its future, a deadline expires): its
+/// journal ends here as `outcome`, so the job list does not show it running for ever.
+pub fn close_dropped(journal: &Journal, outcome: &str) {
+    if !journal.ended() {
+        journal.end(outcome, &json!("dropped"), None);
+    }
 }
 
 /// A background command, recorded in the journal with a stream of its own the first time its end

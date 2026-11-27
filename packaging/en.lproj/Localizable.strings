@@ -1060,6 +1060,7 @@
 "%@ passi prima di questi" = "%@ steps before these";
 " (%@ volte)" = " (%@ times)";
 "nascondi comando" = "hide command";
+"comando" = "command";
 "Mostra il comando di: " = "Show the command of: ";
 "Ferma " = "Stop ";
 "Ferma il lavoro di Arc che esegue questo comando" = "Stop the Arc job that runs this command";
