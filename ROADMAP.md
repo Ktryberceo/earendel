@@ -157,6 +157,30 @@ Next, in this order:
    and makes it available to jobs. Node comes with the first start. Needs a job that may reach the network and
    write outside the project under approval; to be measured per model, not assumed.
 
+11. `todo` — **Founder's guided test of the alpha, 2026-11-27** (clean install from the zip, English UI, Medium Gemma 4
+   26B-A4B Q8; rows in `output/prova-guidata-2026-11-27/RISULTATI.md`). Handed to the session `fix-prova-guidata`
+   (own branch, not merged). New defects, worst first:
+   a. A job's delivery never reaches the chat when a correction is sent in its first seconds (correction at +4 s:
+      the correction's parent is a message that does not exist, the job delivered at 4 min 43 s but the chat shows
+      «Loading…» and «Received…» only; right panel «No project», bottom panel «Arc is not working»). For the person
+      the job failed.
+   b. Dictation never works: the WebView records webm/opus, `BYPASS_PYDUB_PREPROCESSING=true` leaves it unconverted,
+      `/api/v1/audio/transcriptions` answers 415 «unsupported audio format».
+   c. «Read aloud» under an answer: the host returns the audio (WAV bytes cached as `.mp3`) but the person hears
+      nothing; only the automatic playback right after an answer is heard. Cause not found.
+   d. The voice is Italian (Sara) whatever the app language, and the voice chosen in Settings is ignored by the chat
+      (`VoiceSettings.chatScript` sets `tts.voice` but not `tts.defaultVoice`).
+   e. The chat needs an integrated browser that opens a delivered page and runs it, with no click and no extra
+      play button (founder decision, 11:05-11:12; the Artifacts page with its static preview stays as it is).
+   f. The ✕ of the Settings window does not close it.
+   g. Small: the downloads popover is one word wide; «✓ scrive index.html» in Italian in the English chat; the
+      final check of a Python job is the syntax only, so tests are not rerun after a correction; the model's own
+      test files stay in the delivered project.
+   Confirmed again: item 3 (a new chat proposes «Arc Heavy», not downloaded). Worked: first start from the zip to
+   the chat in ~6 min with the nine steps; a page job (metronome) right in 80 s; a question from another chat during
+   a job; Stop; Settings › Security levels. Not tried: the language switch with restart (item 8), a Mac without
+   developer tools.
+
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 **Default models (2026-11-25, `claude/default-modelli-81206b`, code `done`, live check `todo`)**: the founder approved
