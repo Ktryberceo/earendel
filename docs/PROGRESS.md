@@ -982,3 +982,14 @@ cambiato, risultato misurato, prossimo passo.
 - Aperto: il motore resta vivo alla chiusura dell'app; la chat nuova propone «Arc Heavy» anche dove il livello di lavoro è Medium; rumore nel testo della consegna; cambio lingua dal menu non cliccato; snellimento della chat e refactoring R0 fermi sui loro rami; strumenti di sviluppo (Node, Rust, Apple CLT) su un Mac che non li ha.
 - Non provati: voce, menu della lingua nelle Impostazioni, gran parte delle pagine delle Impostazioni. Prossimo: strumenti di sviluppo scaricati su richiesta e prova su un utente macOS pulito.
 
+
+
+## 2026-11-27 notte — Livelli del terminale di Arc: Protetto, Chiedi, Aperto (Claude)
+
+- Decisione del 26/11 (ROADMAP Now 9) costruita sul ramo `claude/livelli-terminale-6290db`, non unito: in Impostazioni › Sicurezza › «Terminale di Arc» la persona sceglie Protetto (default), Chiedi o Aperto (con un avviso), in italiano e in inglese.
+- Protetto: terminale normale nella cartella del progetto (scrive ovunque nel progetto, `cargo`, `pip`, `pytest`, `npm`, `git`, un solo Python in `build/venv`), chiuso fuori dallo stesso sandbox di prima: dodici modi di uscire provati per davvero falliscono.
+- «Rivedi o annulla» segue anche i file scritti dai comandi (immagini comprese); gli elenchi dei file non falliscono più su `node_modules`, `target`, file non di testo.
+- Dal vivo su Medium (Gemma 4 26B-A4B Q8), sette richieste nuove in Protetto: 55 comandi, 22 falliti, zero per programma non trovato, scrittura rifiutata o Python sbagliato (il 26/11, contati allo stesso modo: 239, 85, 54 nostri). Due in Aperto (122 s e 96 s) e una in Chiedi (carta in chat, «Allow once», comando ripartito aperto).
+- Risultati sbagliati: l3 consegnata vuota (contratto «sola esecuzione»), l2 con le frazioni sbagliate (codice del modello), l4 senza supertest (non è tra le librerie offline); righe in `output/collaudo-livelli/RISULTATI.md`.
+- Corretti strada facendo: diagnosi con il solo rustc su un pacchetto con crate (5 minuti persi), nomi di strumenti scritti come comandi, jest non trovato dal controllo, Homebrew sul PATH protetto (watchman copriva l'uscita di jest).
+- Non provati dal vivo: il selettore in italiano, «Deny» e «Always allow» della carta, l'annullamento di file scritti da un comando, la bench. Prossimo: revisione e unione del ramo; poi l3 e il campo della chat che cambia `--` in `—`.

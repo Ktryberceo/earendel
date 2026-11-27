@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### The person chooses how open Arc's terminal is (2026-11-27)
+- Settings › Security › Arc's terminal, three levels. **Protected** (the default): a job's commands run in a
+  normal terminal inside the project folder (`cargo`, `pip`, `pytest`, `npm`, `npx`, `git`, one Python, writes
+  anywhere in the project) and stay closed outside it (no network but the loopback test ports, nothing read or
+  written outside the project, no `/tmp`). **Ask**: the same, and a command that goes outside is a card in the
+  chat; with a yes that one command runs open. **Open**: the Mac's own terminal, no sandbox, after one warning;
+  the delivery says commands ran without protections.
+- «Review or undo» lists and undoes the files a command created or changed, pictures and data files included.
+- `cargo build`, `cargo test`, `cargo run` typed as commands are cargo itself (crates from the offline mirror);
+  `pip install NAME` installs into the project's Python; a build or an install may take ten minutes.
+- A command that stops at the wall is told what the wall is; a failed install names the library that is missing.
+- A cargo package with crates is no longer checked with rustc alone after each write.
+
 ### Fresh install on Medium, English then Italian (2026-11-26, evening)
 - A wish («I'd like…», «vorrei…», «mi serve…») always reaches the routing model: it is never settled as a chat
   by its words when the routing model is out of memory.

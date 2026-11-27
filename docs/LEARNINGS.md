@@ -3562,6 +3562,47 @@ model that could not write the program:
   typing did not reach the composer while the person used the Mac; computer-use access was declined. The
   driver's foreground mode worked. Its limits are BLOCKED, not defects of the app.
 
+## 2026-11-27 — Terminal levels: a normal terminal inside the project, the same wall outside
+
+Founder decision of 2026-11-26 (ROADMAP Now 9), built on `claude/livelli-terminale-6290db`; rows and method in
+`output/collaudo-livelli/RISULTATI.md`.
+
+- **The wall and the restrictions were two different things.** The deny-default sandbox (network, files outside
+  the project, Apple events, launch services) is the wall. The list of programs that may start, «writes only in
+  build/», `-I` on Python and the refused argument paths were restrictions inside it, and they caused the failures
+  counted on 2026-11-26. Protected removes the second and keeps the first; twelve ways out are tested for real
+  (`sandbox/tests/terminal_levels.rs`), `launchctl submit` among them.
+- **A listing that fails closed cannot live with commands that write.** One picture or `node_modules/` in the
+  project made `sources()` fail, and with it the journal, the preview and the undo. Where commands may write, the
+  listing skips what it cannot hold (generated and hidden folders, links, restricted names) and lists files that
+  are no sources apart; a mark in `.earendel/` keeps that for whoever opens the project later.
+- **«One Python» holds only if it exists before the first command.** `build/venv` is made by the host, with the
+  interpreter's real path, before the first command that uses Python; `pip` and `pytest` are shims bound to
+  `python3`, so Apple's and Homebrew's are never picked. Live: `pytest` and `python3 main.py` with pandas worked
+  at the first try.
+- **`/usr/bin/cc` and `/usr/bin/git` are shims that ask xcodebuild**, which a sandbox cannot answer (exit 69,
+  then 72). The real folders of the compiler and of the developer tools go on the PATH before `/usr/bin`.
+- **`localhost` needs `/etc/hosts`** readable (ENOTFOUND otherwise), and the local time zone needs
+  `/var/db/timezone`.
+- **Loopback stays leased.** Opening every local port would let a job talk to Ollama, the host and Postgres; a
+  server on a fixed port (3001) still gets EPERM, and the note says which ports answer.
+- **A name in a prompt is typed as a command.** «skill offline-packages» was run as a shell command in three
+  jobs, `cargo install_package` in one: name the tool as a tool («the read_skill tool with name…»).
+- **A diagnosis that cannot see what the build sees is worse than none.** After each write the host compiled
+  `main.rs` with rustc alone: a cargo package with serde_json got «cannot find crate» every time and the model
+  wrote the same right file six times (5 of 10 minutes).
+- **npm installs all or nothing.** `npm install jest supertest` failed whole because supertest is not in the
+  mirror; the job then did without jest too. The note now names the missing library.
+- **A run-only contract can still deliver nothing** on «Make up a CSV… then with pandas…» (l3): the host's own
+  `leggi_dati.py` is written into the empty project first. Not fixed here.
+- **The chat's composer turns `--` into `—` and quotes into curly quotes** when text is typed (macOS
+  substitutions in the web view): a person typing `--dry-run` sends `—dry-run`. Not fixed here.
+- **Two guards of one mutex in one tuple deadlock too** (`(job.st().x.clone(), job.history())`); only the
+  operands of `&&` and `||` drop their temporaries in between. Run new tests to a log with a time limit.
+- **Live driver**: with a person at the Mac the foreground mode stops by design; the background mode worked for
+  every request once its check ignored the composer's substitutions. A new build shows the nine-step
+  introduction again: «Skip» closes it.
+
 ## 2026-11-26 (evening) — Fresh install of the final build on Medium: eight more causes, all the host's
 
 Reset of all Earendel data, first start of ce4ad10e, then b3c3e7b4 and 83bc1000 on the same install; unseen

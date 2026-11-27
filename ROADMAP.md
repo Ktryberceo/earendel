@@ -114,7 +114,15 @@ Next, in this order:
 6. `paused` — Slim chat (2,325 → 917 MB, branch `ai/snellimento-chat`): live checks, then merge.
 7. `paused` — Refactoring R0 (−9,441 lines, branch `claude/refactor-tappa-0-fece5d`): merge after the release cut.
 8. `todo` — The language switch from Settings › General › Language clicked live (set through the preference today).
-9. `todo` — **The person chooses how open the job's terminal is** (founder decision, 2026-11-26). Three levels in
+9. `done on branch claude/livelli-terminale-6290db, to review and merge` (2026-11-27; rows in
+   `output/collaudo-livelli/RISULTATI.md`) — Protected, Ask and Open are in the code with tests and in Settings ›
+   Security › Arc's terminal. Live on Medium (Gemma 4 26B-A4B Q8), seven unseen requests in Protected: 55
+   commands, 22 failed, none for a program not found, a write refused in the project or the wrong Python (on
+   2026-11-26, counted the same way: 239, 85, 54 ours). Still ours: `supertest` is not in the offline mirror,
+   a server on a port that is not leased gets EPERM. Not clicked live: the level control in Italian, «Deny» and
+   «Always allow» on the Ask card, the undo of a command's files. Follow-ups seen: a run-only contract that
+   delivers nothing (l3), the chat's composer turning `--` into `—`.
+   **The person chooses how open the job's terminal is** (founder decision, 2026-11-26). Three levels in
    Settings › Security, the first is the default: *Protected* (a normal terminal inside the project folder: every
    usual command, `cargo`, `pytest`, `jest`, one Python, writes anywhere in the project; closed outside: no
    network, nothing read or written outside the project); *Ask* (the same, and what goes outside is asked in the
