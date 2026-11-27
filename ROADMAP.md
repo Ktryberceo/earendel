@@ -126,7 +126,9 @@ Next, in this order:
    with its real arguments (never `--help`, never without the argument it needs).
 5. `todo` — Speed of Heavy on small jobs (17 min for a 500-line Rust tool: read the journal turn by turn).
 6. `paused` — Slim chat (2,325 → 917 MB, branch `ai/snellimento-chat`): live checks, then merge.
-7. `paused` — Refactoring R0 (−9,441 lines, branch `claude/refactor-tappa-0-fece5d`): merge after the release cut.
+7. `todo`, **next, as soon as possible (founder, 2026-11-27)** — Refactoring of the Rust host. R0 (code no shipped
+   binary reaches, −9,441 lines) is done on branch `claude/refactor-tappa-0-fece5d` and not merged; R1 (one table
+   of refusals) is started there. How to resume: [docs/prompts/refactoring-rust.md](docs/prompts/refactoring-rust.md).
 8. `todo` — The language switch from Settings › General › Language clicked live (set through the preference today).
 9. `done on branch claude/livelli-terminale-6290db, to review and merge` (2026-11-27; rows in
    `output/collaudo-livelli/RISULTATI.md`) — Protected, Ask and Open are in the code with tests and in Settings ›
