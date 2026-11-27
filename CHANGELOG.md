@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### First alpha's guided test: voice and the new chat's level (2026-11-27)
+- Dictation works with what WebKit records since macOS 27 (Opus in WebM): the engine moves the Opus packets
+  into CAF, which macOS decodes, instead of answering «unsupported audio format».
+- The chat's default reading voice follows the app's language (Heart in English, Sara in Italian); a voice
+  picked in Settings › Voice is now really used (it was ignored by the chat) and stays when the language changes.
+- A new chat proposes the level the Mac works on (Medium on 64 GB), not Arc Heavy.
+- Arc's voice in the chat reports each sentence (played, ended, refused, error) to `voice.log`.
+
 ### The person chooses how open Arc's terminal is (2026-11-27)
 - Settings › Security › Arc's terminal, three levels. **Protected** (the default): a job's commands run in a
   normal terminal inside the project folder (`cargo`, `pip`, `pytest`, `npm`, `npx`, `git`, one Python, writes

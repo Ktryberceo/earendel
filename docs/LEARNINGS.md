@@ -5,6 +5,23 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-27 — Voice in the first alpha: WebKit now records WebM; Open WebUI drops a voice without
+  `defaultVoice`; Read aloud fell silent after the microphone.** From the founder's guided test
+  (output/prova-guidata-2026-11-27/RISULTATI.md, rows 3-7):
+  - WebKit on macOS 27 records `audio/webm; codecs=opus` (a 190 KB recording: stereo Opus, 3441 packets of
+    2.5 ms, Segment and Clusters of unknown size). The 415 «Formato audio non supportato» was the engine's own
+    sniff (`voice::container`), not Open WebUI's pydub bypass, which stays. `afconvert` reads no WebM and could
+    not write Ogg here, but decodes Opus in CAF: the packets are moved unchanged into `desc`/`pakt`/`data`
+    (`voice::webm_to_caf`); no kuki needed. Test: `a_webm_opus_recording_reaches_the_transcriber_as_16k_mono_wav`.
+  - Open WebUI 0.11.4 uses the person's `ui.audio.tts.voice` only while `ui.audio.tts.defaultVoice` equals the
+    admin's `audio.tts.voice` (ResponseMessage.svelte `getVoiceId`): a voice written without it is ignored.
+  - Open WebUI's Read aloud and its autoplay are the same code (autoplay clicks the button). In a WKWebView,
+    its AudioQueue plays every sentence of WAV labelled `audio/mpeg`, cached or not: the label is not why the
+    button was silent. In the logs the only sentence heard came before the first microphone use (Apple's voice
+    processing, voice.log 10:51:31); every silent press came after. Not proven; `voice.log` now has `out` lines.
+  - Open WebUI's AudioQueue ends the reading when a sentence finishes before the next one is synthesized
+    (`empty-queue` sets `speaking = false`, later sentences are dropped): seen in the WKWebView replay.
+
 - **2026-11-24 — «Available» memory is not memory free without swap; and a job must not reload Heavy.**
   (motore-difetti, merged on `ai/lavori-veloci`.) Heavy's slots were sized on macOS's «available» figure, which
   counts inactive app memory that is freed only by swapping: build 8 loaded Heavy with 2–3 slots that did not fit,

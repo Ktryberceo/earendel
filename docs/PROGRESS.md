@@ -993,3 +993,12 @@ cambiato, risultato misurato, prossimo passo.
 - Risultati sbagliati: l3 consegnata vuota (contratto «sola esecuzione»), l2 con le frazioni sbagliate (codice del modello), l4 senza supertest (non è tra le librerie offline); righe in `output/collaudo-livelli/RISULTATI.md`.
 - Corretti strada facendo: diagnosi con il solo rustc su un pacchetto con crate (5 minuti persi), nomi di strumenti scritti come comandi, jest non trovato dal controllo, Homebrew sul PATH protetto (watchman copriva l'uscita di jest).
 - Non provati dal vivo: il selettore in italiano, «Deny» e «Always allow» della carta, l'annullamento di file scritti da un comando, la bench. Prossimo: revisione e unione del ramo; poi l3 e il campo della chat che cambia `--` in `—`.
+
+## 2026-11-27 — Difetti della prova guidata dell'alpha (Claude, ai/fix-prova-guidata-2026-11-27)
+
+- Dettatura: il 415 veniva dal motore, che non riconosceva il WebM/Opus registrato da WebKit su macOS 27. Ora i pacchetti Opus passano in un CAF che macOS decodifica; la registrazione vera di Giuseppe diventa 8,6 s di WAV 16 kHz mono.
+- Voce: la predefinita segue la lingua dell'app (Heart in inglese, Sara in italiano); la voce scelta in Impostazioni ora vale davvero (mancava `defaultVoice`) e resta col cambio di lingua.
+- Chat nuova: propone il livello di lavoro del motore (Medium su 64 GB), non più Arc Heavy.
+- «Read aloud» muto: causa non provata. Replica in WKWebView: la coda di Open WebUI suona ogni frase, l'etichetta mp3 non c'entra. Ipotesi: dopo l'uso del microfono l'elaborazione voce di macOS abbassa l'audio. Aggiunte righe `out` in `voice.log` per la prossima prova.
+- Prossimo: prova di Giuseppe nell'app (dettatura, lettura, voce inglese, livello della chat nuova); poi decidere la correzione del «Read aloud» dai registri.
+

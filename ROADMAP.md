@@ -121,7 +121,10 @@ Next, in this order:
 1. `todo` — Node downloaded at first start when the Mac has none (small, in Earendel's folder), proven on a clean
    macOS user. Other languages: item 10. Today a Mac without developer tools runs Python and page jobs only.
 2. `todo` — Quitting the app must stop `earendel-engine serve` and `llama-server` (seen live three times today).
-3. `todo` — A new chat on a Mac whose working level is Medium proposes «Arc Heavy»: propose the working level.
+3. `done on branch ai/fix-prova-guidata-2026-11-27, to review and merge` (2026-11-27) — A new chat on a Mac whose
+   working level is Medium proposed «Arc Heavy»: it now proposes the engine's working level. The same branch fixes
+   dictation (WebM/Opus), the default voice per language and the chosen voice; «Read aloud» silent after the
+   microphone is not fixed (cause not proven, `voice.log` reports it now): to check live in the app.
 4. `todo` — Delivery text: no compiler objects among the files, no model comments among the facts, the command
    with its real arguments (never `--help`, never without the argument it needs).
 5. `todo` — Speed of Heavy on small jobs (17 min for a 500-line Rust tool: read the journal turn by turn).
