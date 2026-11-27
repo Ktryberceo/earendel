@@ -240,6 +240,14 @@ enum SettingsCheck {
         expect(SettingsWindowController.origin(size: SettingsStyle.windowSize, anchor: NSRect(x: 1700, y: 900, width: 760, height: 650), screen: screen) == NSPoint(x: 628, y: 320),
                "kept on the screen at the far corner")
         expect(settings.close.symbol == "xmark" && settings.close.superview != nil, "✕ at the top right")
+        // Prova guidata 2026-11-27: the ✕ did nothing. The strip that moves the window lies over the
+        // title bar area, above every view, and took the click. A click at the ✕ reaches the ✕.
+        if let window = settings.window, let content = window.contentView, let frameView = content.superview {
+            window.layoutIfNeeded()
+            let centre = settings.close.convert(NSPoint(x: settings.close.bounds.midX, y: settings.close.bounds.midY), to: nil)
+            let hit = content.hitTest(frameView.convert(centre, from: nil))
+            expect(hit === settings.close, "a click at the ✕ reaches it, not \(String(describing: hit))")
+        }
         for section in SettingsSection.allCases {
             for sub in section.subsections.indices {
                 settings.select(section, pane: sub)
