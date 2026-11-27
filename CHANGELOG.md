@@ -9,8 +9,9 @@
   picked in Settings › Voice is now really used (it was ignored by the chat) and stays when the language changes.
 - A new chat proposes the level the Mac works on (Medium on 64 GB), not Arc Heavy.
 - Arc's voice in the chat reports each sentence (played, ended, refused, error) to `voice.log`.
-- A web page a job delivers opens beside the chat and runs, scripts and sound included, with no click; a ✕
-  closes it.
+- A web page a job delivers opens beside the chat and runs, scripts and sound included, with no click. The
+  chat's browser is a real browser: address bar, back, forward, reload, any site and link, its own data kept
+  between launches, and «Import cookies from Chrome/Brave…» (one site or all; macOS asks for the Keychain).
 - A correction sent while a job is being admitted no longer loses the job's message: the delivery reaches the
   chat.
 - A job's message is one stream in the order things happened: each reasoning, folded once done, then the

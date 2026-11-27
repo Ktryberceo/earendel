@@ -1,13 +1,14 @@
 import Cocoa
+import CommonCrypto
+import SQLite3
 import WebKit
 
 /// The chat's browser (founder, prova guidata 2026-11-27): when a job of the chat on screen delivers
 /// a web page, the page opens beside the chat and runs, scripts and sound included, with no click
-/// and no play button. It is a browser: the delivered page, loaded and running, and a ✕ to close it.
-/// The page comes from the host's snapshot on a private 127.0.0.1 port (`POST
-/// /earendel/artifacts/{id}/live`, the server Artifacts' live preview uses); nothing outside that
-/// origin loads, nothing is stored.
-
+/// and no play button. It is a real browser («come quello che hai tu integrato»): an address bar,
+/// back, forward and reload, any site and link, its own data kept between launches (sign-ins stay),
+/// and the cookies of Chrome or Brave imported on request. The delivered page comes from the host's
+/// snapshot on a private 127.0.0.1 port (`POST /earendel/artifacts/{id}/live`).
 /// The chats that stopped working since the last read: their job ended (delivered, or not). The
 /// chat on screen reads `done` once it ended (it is seen), another chat `unread` (host
 /// workspace.rs session_state); a chat waiting for an answer has not finished.
@@ -44,72 +45,229 @@ func chatRoomScript(shown: Bool) -> String {
         : "(function(){var s=document.getElementById('earendel-browser-room');if(s)s.remove();})();"
 }
 
-/// Only the snapshot's origin (and data:, blob:, about:) loads, as in Artifacts' live preview.
-func chatBrowserRules(origin: String) -> String {
-    let escaped = NSRegularExpression.escapedPattern(for: origin + "/").replacingOccurrences(of: "\\", with: "\\\\")
-    return """
-    [{"trigger": {"url-filter": ".*"}, "action": {"type": "block"}},
-     {"trigger": {"url-filter": "^\(escaped)"}, "action": {"type": "ignore-previous-rules"}},
-     {"trigger": {"url-filter": "^data:"}, "action": {"type": "ignore-previous-rules"}},
-     {"trigger": {"url-filter": "^blob:"}, "action": {"type": "ignore-previous-rules"}},
-     {"trigger": {"url-filter": "^about:"}, "action": {"type": "ignore-previous-rules"}}]
-    """
+/// What the address bar turns into a URL: a URL as typed, a host with `https://` put first, else a
+/// search on DuckDuckGo.
+func browserURL(_ typed: String) -> URL? {
+    let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return nil }
+    if let url = URL(string: text), let scheme = url.scheme?.lowercased(), ["http", "https", "file", "about"].contains(scheme) { return url }
+    if !text.contains(" "), text.contains(".") || text.hasPrefix("localhost") {
+        let local = text.hasPrefix("localhost") || text.hasPrefix("127.0.0.1")
+        return URL(string: (local ? "http://" : "https://") + text)
+    }
+    var search = URLComponents(string: "https://duckduckgo.com/")!
+    search.queryItems = [URLQueryItem(name: "q", value: text)]
+    return search.url
 }
 
-/// The browser beside the chat: a title, a ✕, the running page.
-final class ChatBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
-    let title = NSTextField(labelWithString: "")
+// MARK: - Cookies from Chrome and Brave
+
+/// A Chromium browser whose cookies can be imported: its profile folder and its Keychain item.
+struct CookieSource: Equatable {
+    let name: String
+    let folder: String      // under ~/Library/Application Support
+    let keychain: String    // the «… Safe Storage» item that holds the key
+
+    static let all = [CookieSource(name: "Google Chrome", folder: "Google/Chrome", keychain: "Chrome Safe Storage"),
+                      CookieSource(name: "Brave", folder: "BraveSoftware/Brave-Browser", keychain: "Brave Safe Storage")]
+
+    /// The default profile's cookie database, when the browser is on this Mac.
+    func database(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL? {
+        let base = home.appendingPathComponent("Library/Application Support").appendingPathComponent(folder).appendingPathComponent("Default")
+        return ["Network/Cookies", "Cookies"].map { base.appendingPathComponent($0) }.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// The «Safe Storage» password from the Keychain: macOS asks the person once.
+    func password() -> String? {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychain,
+                                    kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess, let data = found as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+}
+
+/// Chromium's cookie key on macOS: PBKDF2-HMAC-SHA1 of the Safe Storage password, salt «saltysalt»,
+/// 1003 rounds, 16 bytes.
+func chromiumCookieKey(password: String) -> Data {
+    var key = Data(count: 16)
+    let salt = Array("saltysalt".utf8)
+    let pass = Array(password.utf8)
+    _ = key.withUnsafeMutableBytes { out in
+        CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), pass.map { Int8(bitPattern: $0) }, pass.count, salt, salt.count,
+                             CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1), 1003, out.bindMemory(to: UInt8.self).baseAddress, 16)
+    }
+    return key
+}
+
+/// AES-128-CBC with Chromium's IV (16 spaces): `encrypt` true seals, false opens (PKCS7).
+func chromiumAES(_ data: Data, key: Data, encrypt: Bool) -> Data? {
+    let iv = Data(repeating: 0x20, count: 16)
+    var out = Data(count: data.count + 16)
+    var moved = 0
+    let outCount = out.count
+    let status = out.withUnsafeMutableBytes { o in data.withUnsafeBytes { d in key.withUnsafeBytes { k in iv.withUnsafeBytes { v in
+        CCCrypt(CCOperation(encrypt ? kCCEncrypt : kCCDecrypt), CCAlgorithm(kCCAlgorithmAES128), CCOptions(kCCOptionPKCS7Padding),
+                k.baseAddress, 16, v.baseAddress, d.baseAddress, data.count, o.baseAddress, outCount, &moved)
+    } } } }
+    guard status == kCCSuccess else { return nil }
+    return out.prefix(moved)
+}
+
+/// A cookie's value from its `encrypted_value`: `v10` and AES; since database version 24 the clear
+/// text begins with the SHA-256 of the cookie's host, which is checked and dropped.
+func chromiumCookieValue(_ encrypted: Data, key: Data, host: String, version: Int) -> String? {
+    guard encrypted.count > 3, encrypted.prefix(3) == Data("v10".utf8), let clear = chromiumAES(encrypted.dropFirst(3), key: key, encrypt: false) else { return nil }
+    var value = clear
+    if version >= 24 {
+        guard value.count >= 32 else { return nil }
+        var digest = [UInt8](repeating: 0, count: 32)
+        let hostBytes = Array(host.utf8)
+        CC_SHA256(hostBytes, CC_LONG(hostBytes.count), &digest)
+        guard Array(value.prefix(32)) == digest else { return nil }
+        value = value.dropFirst(32)
+    }
+    return String(data: Data(value), encoding: .utf8)
+}
+
+/// The cookies of a Chromium cookie database (a copy: the browser keeps it open), only those of
+/// `domain` and its subdomains when one is given. Expired and undecryptable ones are left out.
+func chromiumCookies(database: URL, key: Data, domain: String?, now: Date = Date()) -> [HTTPCookie] {
+    let copy = FileManager.default.temporaryDirectory.appendingPathComponent("earendel-cookies-\(UUID().uuidString).db")
+    defer { try? FileManager.default.removeItem(at: copy) }
+    guard (try? FileManager.default.copyItem(at: database, to: copy)) != nil else { return [] }
+    var db: OpaquePointer?
+    guard sqlite3_open_v2(copy.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return [] }
+    defer { sqlite3_close(db) }
+    var version = 0
+    var meta: OpaquePointer?
+    if sqlite3_prepare_v2(db, "SELECT value FROM meta WHERE key = 'version'", -1, &meta, nil) == SQLITE_OK, sqlite3_step(meta) == SQLITE_ROW,
+       let text = sqlite3_column_text(meta, 0) {
+        version = Int(String(cString: text)) ?? 0
+    }
+    sqlite3_finalize(meta)
+    var row: OpaquePointer?
+    let sql = "SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly FROM cookies"
+    guard sqlite3_prepare_v2(db, sql, -1, &row, nil) == SQLITE_OK else { return [] }
+    defer { sqlite3_finalize(row) }
+    let wanted = domain?.trimmingCharacters(in: CharacterSet(charactersIn: ". ")).lowercased()
+    var cookies: [HTTPCookie] = []
+    while sqlite3_step(row) == SQLITE_ROW {
+        let text = { (i: Int32) in sqlite3_column_text(row, i).map { String(cString: $0) } ?? "" }
+        let host = text(0)
+        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        if let wanted, !wanted.isEmpty, bare != wanted, !bare.hasSuffix("." + wanted) { continue }
+        var value = text(2)
+        if value.isEmpty, let bytes = sqlite3_column_blob(row, 3) {
+            let blob = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 3)))
+            guard let opened = chromiumCookieValue(blob, key: key, host: host, version: version) else { continue }
+            value = opened
+        }
+        let micro = sqlite3_column_int64(row, 5)
+        var properties: [HTTPCookiePropertyKey: Any] = [.domain: host, .name: text(1), .value: value, .path: text(4).isEmpty ? "/" : text(4)]
+        if micro > 0 {
+            let expires = Date(timeIntervalSince1970: Double(micro) / 1_000_000 - 11_644_473_600)
+            if expires < now { continue }
+            properties[.expires] = expires
+        }
+        if sqlite3_column_int(row, 6) != 0 { properties[.secure] = "TRUE" }
+        if sqlite3_column_int(row, 7) != 0 { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
+        if let cookie = HTTPCookie(properties: properties) { cookies.append(cookie) }
+    }
+    return cookies
+}
+
+/// The browser's own data, kept between launches apart from the chat's.
+func chatBrowserStore() -> WKWebsiteDataStore {
+    if #available(macOS 14.0, *) {
+        return WKWebsiteDataStore(forIdentifier: UUID(uuidString: "6B1C4E52-2F2A-4D5E-9B57-1E3A0C7D8F21")!)
+    }
+    return .default()
+}
+
+/// The browser beside the chat: ← → ↻, the address, the menu (import cookies), ✕, the page.
+final class ChatBrowserView: NSView, WKNavigationDelegate, WKUIDelegate, NSTextFieldDelegate {
+    let back = NSButton()
+    let forward = NSButton()
+    let reload = NSButton()
+    let address = NSTextField()
+    let more = NSButton()
     let close = NSButton()
     private(set) var page: WKWebView
-    private(set) var origin = ""
+    private let store: WKWebsiteDataStore
+    private var watched: [NSKeyValueObservation] = []
     /// The ✕ was pressed: the host's server can stop.
     var onClose: (() -> Void)?
+    /// What the import said (shown in the address bar's place for a moment; checks read it).
+    private(set) var lastImport = ""
 
-    override init(frame: NSRect) {
-        page = ChatBrowserView.makePage()
+    init(frame: NSRect, store: WKWebsiteDataStore = chatBrowserStore()) {
+        self.store = store
+        page = ChatBrowserView.makePage(store: store)
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         let edge = NSBox()
         edge.boxType = .separator
-        title.font = .systemFont(ofSize: 12, weight: .semibold)
-        title.lineBreakMode = .byTruncatingMiddle
-        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        close.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: L("Chiudi la pagina"))
-        close.isBordered = false
-        close.imagePosition = .imageOnly
-        close.toolTip = L("Chiudi la pagina")
-        close.target = self
-        close.action = #selector(closePressed(_:))
-        close.identifier = NSUserInterfaceItemIdentifier("chat-browser-close")
-        [edge, title, close].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
+        for (button, symbol, help, action, id) in [(back, "chevron.left", L("Indietro"), #selector(goBack(_:)), "chat-browser-back"),
+                                                   (forward, "chevron.right", L("Avanti"), #selector(goForward(_:)), "chat-browser-forward"),
+                                                   (reload, "arrow.clockwise", L("Ricarica la pagina"), #selector(reloadPage(_:)), "chat-browser-reload"),
+                                                   (more, "ellipsis.circle", L("Altro"), #selector(showMore(_:)), "chat-browser-more"),
+                                                   (close, "xmark", L("Chiudi la pagina"), #selector(closePressed(_:)), "chat-browser-close")] {
+            button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: help)
+            button.isBordered = false
+            button.imagePosition = .imageOnly
+            button.toolTip = help
+            button.target = self
+            button.action = action
+            button.identifier = NSUserInterfaceItemIdentifier(id)
+        }
+        address.font = .systemFont(ofSize: 12)
+        address.lineBreakMode = .byTruncatingMiddle
+        address.placeholderString = L("Indirizzo o ricerca")
+        address.bezelStyle = .roundedBezel
+        address.delegate = self
+        address.identifier = NSUserInterfaceItemIdentifier("chat-browser-address")
+        address.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let bar = NSStackView(views: [back, forward, reload, address, more, close])
+        bar.orientation = .horizontal
+        bar.spacing = 8
+        bar.edgeInsets = NSEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+        [edge, bar].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; addSubview($0) }
         NSLayoutConstraint.activate([
             edge.leadingAnchor.constraint(equalTo: leadingAnchor),
             edge.topAnchor.constraint(equalTo: topAnchor),
             edge.bottomAnchor.constraint(equalTo: bottomAnchor),
             edge.widthAnchor.constraint(equalToConstant: 1),
-            title.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            title.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            title.trailingAnchor.constraint(lessThanOrEqualTo: close.leadingAnchor, constant: -8),
-            close.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            close.centerYAnchor.constraint(equalTo: title.centerYAnchor),
+            bar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+            bar.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bar.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            bar.heightAnchor.constraint(equalToConstant: 28),
         ])
         place(page)
         isHidden = true
     }
 
+    override convenience init(frame: NSRect) { self.init(frame: frame, store: chatBrowserStore()) }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    /// A page that runs everything and plays sound without a click; nothing is stored.
-    static func makePage() -> WKWebView {
+    // The background follows the appearance (a colour taken once stayed black in light mode).
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor }
+
+    /// A page that runs everything and plays sound without a click, on the browser's own data.
+    static func makePage(store: WKWebsiteDataStore) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.userContentController = WKUserContentController()
+        configuration.websiteDataStore = store
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        return WKWebView(frame: .zero, configuration: configuration)
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        configuration.preferences.isElementFullscreenEnabled = true
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.allowsBackForwardNavigationGestures = true
+        view.allowsMagnification = true
+        if #available(macOS 13.3, *) { view.isInspectable = true }
+        return view
     }
 
     private func place(_ view: WKWebView) {
@@ -118,56 +276,136 @@ final class ChatBrowserView: NSView, WKNavigationDelegate, WKUIDelegate {
         view.translatesAutoresizingMaskIntoConstraints = false
         addSubview(view)
         NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 10),
+            view.topAnchor.constraint(equalTo: topAnchor, constant: 44),
             view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
             view.trailingAnchor.constraint(equalTo: trailingAnchor),
             view.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        watched = [view.observe(\.url, options: [.initial, .new]) { [weak self] view, _ in self?.showState(view) },
+                   view.observe(\.canGoBack, options: [.initial, .new]) { [weak self] view, _ in self?.showState(view) },
+                   view.observe(\.canGoForward, options: [.initial, .new]) { [weak self] view, _ in self?.showState(view) }]
     }
 
-    /// Opens `url` (the host's snapshot) titled `name`, replacing any page shown.
+    private func showState(_ view: WKWebView) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, view === self.page else { return }
+            if self.window?.firstResponder !== self.address.currentEditor() { self.address.stringValue = view.url?.absoluteString ?? "" }
+            self.back.isEnabled = view.canGoBack
+            self.forward.isEnabled = view.canGoForward
+        }
+    }
+
+    /// Opens `url` (a delivered page, or any address) in the browser, shown.
     func open(_ url: URL, name: String) {
-        origin = "\(url.scheme ?? "http")://\(url.host ?? "127.0.0.1"):\(url.port ?? 80)"
-        page.removeFromSuperview()
-        page = ChatBrowserView.makePage()
-        place(page)
-        title.stringValue = name
         page.setAccessibilityLabel(L("Pagina consegnata: \(name)"))
         isHidden = false
-        let shown = page
-        WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: "earendel-chat-browser", encodedContentRuleList: chatBrowserRules(origin: origin)) { list, _ in
-            guard let list else { return }
-            shown.configuration.userContentController.add(list)
-            shown.load(URLRequest(url: url))
+        page.load(URLRequest(url: url))
+    }
+
+    @objc func goBack(_ sender: Any?) { page.goBack() }
+    @objc func goForward(_ sender: Any?) { page.goForward() }
+    @objc func reloadPage(_ sender: Any?) { page.reload() }
+
+    /// Return in the address bar goes there.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard control === address, selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+        if let url = browserURL(address.stringValue) { page.load(URLRequest(url: url)) }
+        window?.makeFirstResponder(page)
+        return true
+    }
+
+    @objc func showMore(_ sender: Any?) {
+        let menu = NSMenu()
+        for source in CookieSource.all where source.database() != nil {
+            let item = NSMenuItem(title: L("Importa i cookie da \(source.name)…"), action: #selector(importChosen(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = source.name
+            menu.addItem(item)
+        }
+        if menu.items.isEmpty { menu.addItem(withTitle: L("Nessun Chrome o Brave su questo Mac"), action: nil, keyEquivalent: "") }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.maxY + 4), in: more)
+    }
+
+    @objc private func importChosen(_ item: NSMenuItem) {
+        guard let source = CookieSource.all.first(where: { $0.name == item.representedObject as? String }), let database = source.database() else { return }
+        let ask = NSAlert()
+        ask.messageText = L("Importa i cookie da \(source.name)")
+        ask.informativeText = L("Solo un sito (per esempio github.com), o vuoto per tutti. macOS può chiedere il permesso del Portachiavi.")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        field.stringValue = page.url?.host ?? ""
+        ask.accessoryView = field
+        ask.addButton(withTitle: L("Importa"))
+        ask.addButton(withTitle: L("Annulla"))
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+        guard let password = source.password() else { return report(L("Portachiavi non disponibile: nessun cookie importato.")) }
+        let cookies = chromiumCookies(database: database, key: chromiumCookieKey(password: password), domain: field.stringValue)
+        importCookies(cookies) { [weak self] in self?.page.reload() }
+    }
+
+    /// Puts `cookies` into the browser's own store.
+    func importCookies(_ cookies: [HTTPCookie], done: @escaping () -> Void) {
+        let group = DispatchGroup()
+        for cookie in cookies {
+            group.enter()
+            store.httpCookieStore.setCookie(cookie) { group.leave() }
+        }
+        group.notify(queue: .main) { [weak self] in
+            self?.report(cookies.count == 1 ? L("1 cookie importato.") : L("\(cookies.count) cookie importati."))
+            done()
+        }
+    }
+
+    private func report(_ text: String) {
+        lastImport = text
+        address.placeholderString = text
+        let shown = address.stringValue
+        address.stringValue = ""
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self else { return }
+            self.address.placeholderString = L("Indirizzo o ricerca")
+            if self.address.stringValue.isEmpty { self.address.stringValue = shown }
         }
     }
 
     @objc func closePressed(_ sender: Any?) {
         page.stopLoading()
-        page.loadHTMLString("", baseURL: nil)
         isHidden = true
         onClose?()
     }
 
-    /// The page's own origin only: a link elsewhere never starts.
-    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
-        let same = url.absoluteString.hasPrefix(origin + "/") || url.absoluteString == "about:blank" || url.scheme == "data" || url.scheme == "blob"
-        decisionHandler(same ? .allow : .cancel)
-    }
-
+    /// A link that asks for a new window opens here, as in one tab.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        nil
+        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+        return nil
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.runModal()
         completionHandler()
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: L("Annulla"))
+        completionHandler(alert.runModal() == .alertFirstButtonReturn)
+    }
+
+    /// A file input opens the Mac's open panel.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = parameters.allowsDirectories
+        completionHandler(panel.runModal() == .OK ? panel.urls : nil)
     }
 }
 
 /// The browser over the chat's right half, under nothing else.
-func attachChatBrowser(root: NSView, over chat: NSView) -> ChatBrowserView {
-    let browser = ChatBrowserView(frame: .zero)
+func attachChatBrowser(root: NSView, over chat: NSView, store: WKWebsiteDataStore = chatBrowserStore()) -> ChatBrowserView {
+    let browser = ChatBrowserView(frame: .zero, store: store)
     root.addSubview(browser, positioned: .above, relativeTo: chat)
     let half = browser.widthAnchor.constraint(equalTo: chat.widthAnchor, multiplier: 0.5)
     half.priority = .defaultHigh

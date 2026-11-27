@@ -1889,3 +1889,14 @@
 "%@ si scarica in background: intanto rispondo con %@, poi %@ prende il suo posto da solo." = "%@ is downloading in the background: meanwhile %@ answers, then %@ takes its place by itself.";
 "Chiudi la pagina" = "Close the page";
 "Pagina consegnata: %@" = "Delivered page: %@";
+"Avanti" = "Forward";
+"Ricarica la pagina" = "Reload the page";
+"Altro" = "More";
+"Indirizzo o ricerca" = "Address or search";
+"Importa i cookie da %@…" = "Import cookies from %@…";
+"Nessun Chrome o Brave su questo Mac" = "No Chrome or Brave on this Mac";
+"Importa i cookie da %@" = "Import cookies from %@";
+"Solo un sito (per esempio github.com), o vuoto per tutti. macOS può chiedere il permesso del Portachiavi." = "One site only (for example github.com), or empty for all. macOS may ask for the Keychain's permission.";
+"Portachiavi non disponibile: nessun cookie importato." = "Keychain not available: no cookie imported.";
+"1 cookie importato." = "1 cookie imported.";
+"%@ cookie importati." = "%@ cookies imported.";
