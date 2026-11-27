@@ -783,9 +783,16 @@ async fn to_the_running_job(host: &Arc<Host>, writer: &Writer, headers: &Headers
     }
     eprintln!("[earendel-host] message {message_id} went to the job running in chat {chat_id}");
     let text = tr(CORRECTION_SENT);
-    if save_pair(host, &chat_id, &message_id, headers, body.as_ref().unwrap_or(&Value::Null)).await?
-        && declare_message(host, &chat_id, &message_id, headers, text, Declare::default()).await?
-    {
+    // The job's admission reads the chat, sets up the project and then saves the whole chat with
+    // the job's own message (where its delivery is written), under this lock. Saving the
+    // correction in between lost one write or the other (prova guidata 2026-11-27: the delivery
+    // never reached the chat), so the correction's read and save wait for it. The lock is short:
+    // admission lets it go once the job has started.
+    let admitted = host.admission.clone().lock_owned().await;
+    let saved = save_pair(host, &chat_id, &message_id, headers, body.as_ref().unwrap_or(&Value::Null)).await?
+        && declare_message(host, &chat_id, &message_id, headers, text, Declare::default()).await?;
+    drop(admitted);
+    if saved {
         let mut json_headers = headers.clone();
         json_headers.insert("content-type".into(), json!("application/json"));
         let event = dumps(&json!({"type": "chat:completion", "data": {"content": text, "done": true}}));

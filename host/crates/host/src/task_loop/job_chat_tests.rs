@@ -180,3 +180,47 @@ fn a_message_to_the_job_is_saved_with_its_answer_when_the_chat_lacks_it() {
     assert!(event, "the page is told");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Prova guidata 2026-11-27 (chat 05e35d28): a correction sent 4 s after a job request, while the
+/// job was still being admitted. Admission reads the chat, sets up the project, then saves the
+/// request's answer (the job's own message, where the delivery is written) with the whole chat; the
+/// correction read and saved the whole chat in between. One write lost the other: the job's message
+/// was gone, the delivery found nowhere to land, and the chat showed «Loading…» for good. The
+/// correction now waits for the admission to finish its write, and both stay.
+#[test]
+fn a_correction_during_the_jobs_admission_keeps_the_jobs_message() {
+    let dir = scratch("job-chat-during-admission");
+    let mut services = quiet_services();
+    services.runtime = Box::new(Taking::default());
+    let saved = Arc::new(Mutex::new(json!({"title": "Allenamenti", "models": ["qwen3.6:35b-coding"], "history": {"currentId": "u1", "messages": {
+        "u1": {"id": "u1", "role": "user", "content": "Uno strumento per gli allenamenti.", "childrenIds": []}}}})));
+    let (host, _calls) = host_with(&dir, services, Box::new(saved_chat(saved.clone())));
+    let (_job, _task) = running_job(&host);
+    run(&host, async {
+        // The admission: holds its lock, read the chat before the correction, saves its answer later.
+        let guard = host.admission.clone().lock_owned().await;
+        let snapshot = saved.lock().unwrap().clone();
+        let admitted = saved.clone();
+        tokio::task::spawn_local(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            let mut chat = snapshot;
+            chat["history"]["messages"]["u1"]["childrenIds"] = json!(["a1"]);
+            chat["history"]["messages"]["a1"] = json!({"id": "a1", "parentId": "u1", "role": "assistant",
+                "content": "Preparo il progetto locale.", "done": false, "childrenIds": []});
+            chat["history"]["currentId"] = json!("a1");
+            *admitted.lock().unwrap() = chat;
+            drop(guard);
+        });
+        let writer = Writer::buffer();
+        handle_completion(&host, &writer, "/api/chat/completions", &Headers::new(), follow_up("a2", "chat-a", "Accetta anche le miglia.")).await.unwrap();
+        assert!(writer.written().await.starts_with(b"HTTP/1.1 200"));
+    });
+    let chat = saved.lock().unwrap().clone();
+    let messages = &chat["history"]["messages"];
+    assert_eq!(messages["a1"]["parentId"], json!("u1"), "the job's message stays: {chat}");
+    assert_eq!(messages["u1"]["childrenIds"], json!(["a1"]));
+    assert_eq!(messages["u2"]["parentId"], json!("a1"), "the correction follows it: {chat}");
+    assert!(messages["a1"]["childrenIds"].as_array().unwrap().contains(&json!("u2")));
+    assert!(messages["a2"]["content"].as_str().unwrap().contains("lo passo al lavoro in corso"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
