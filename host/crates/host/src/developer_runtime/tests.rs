@@ -1584,3 +1584,24 @@ fn a_missing_tool_is_named_with_the_way_to_get_it() {
     assert!(english.starts_with("The job did not start. Node.js is not installed on this Mac: install it from nodejs.org"), "{english}");
     assert!(super::broken_job_text("project_prerequisite_missing", "").contains("manca lo strumento"), "the plain reason keeps its text");
 }
+
+/// Prova guidata 2026-11-28 (chat 6aa8291b): «Thought for 5 seconds» opened on «‹|channel›thought»,
+/// Gemma 4's channel marker streamed as text in the reasoning. The model's control markers are not
+/// shown; a reasoning that was only a marker shows no block.
+#[test]
+fn the_models_channel_markers_never_reach_the_reasoning() {
+    let mut state = live::LiveState::new();
+    state.take(&json!("turn"), &json!("1")).unwrap();
+    state.take(&json!("thinking"), &json!("<|chan")).unwrap();
+    state.take(&json!("thinking"), &json!("nel>thought\nI should read the folder first.<channel|>")).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ lists the project files · 0 s", "tool": "list_files", "ok": true, "seconds": 0.0})).unwrap();
+    state.take(&json!("turn"), &json!("2")).unwrap();
+    state.take(&json!("thinking"), &json!("<|channel>thought")).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ updates the plan · 0 s", "tool": "update_plan", "ok": true, "seconds": 0.0})).unwrap();
+    let text = state.render("").unwrap();
+    assert!(!text.contains("channel") && !text.contains("‹|") && !text.contains("|›"), "{text}");
+    assert!(text.contains("> I should read the folder first."), "{text}");
+    assert_eq!(text.matches("type=\"reasoning\"").count(), 1, "the marker-only reasoning shows no block: {text}");
+    let answer = state.answer_blocks();
+    assert!(!answer.contains("channel"), "{answer}");
+}

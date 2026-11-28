@@ -257,8 +257,21 @@ pub struct Thought {
 pub const THOUGHTS: usize = 24;
 pub const THOUGHT_CHARS: usize = 4000;
 
-/// One turn's reasoning as Open WebUI's reasoning block (folded to «Thought for N s» once done).
+/// A model's reasoning without its control markers (prova guidata 2026-11-28: Gemma 4 streamed
+/// «<|channel>thought» as text, and the block opened on it): `<|name>` with the channel's name after
+/// it, `<name|>`, `<|name|>`.
+pub fn readable_reasoning(reasoning: &str) -> String {
+    let markers = pycompat::pyre!(r"<\|channel>\s*[A-Za-z_]*|<\|[A-Za-z_]{1,30}\|?>|<[A-Za-z_]{1,30}\|>");
+    markers.sub("", reasoning, 0).trim().to_string()
+}
+
+/// One turn's reasoning as Open WebUI's reasoning block (folded to «Thought for N s» once done);
+/// nothing for a reasoning that was only markers.
 fn thought_block(reasoning: &str, open: bool, seconds: i64) -> String {
+    let reasoning = readable_reasoning(reasoning);
+    if reasoning.is_empty() {
+        return String::new();
+    }
     let safe = reasoning.replace('<', "\u{2039}").replace('>', "\u{203a}");
     let quoted: Vec<String> = jp::splitlines(&safe)
         .into_iter()
@@ -298,7 +311,7 @@ impl LiveState {
 
     /// The current turn's reasoning joins the stream, folded, where its rows begin.
     fn close_thought(&mut self) {
-        if text::strip(&self.reasoning).is_empty() {
+        if readable_reasoning(&self.reasoning).is_empty() {
             return;
         }
         let seconds = (self.thought_until.unwrap_or_else(monotonic) - self.turn_started) as i64;
@@ -517,7 +530,7 @@ impl LiveState {
     /// kept; S4, 2026-10-28: the live view showed only its last 3,500, so a long one lost its
     /// beginning).
     pub fn reasoning_block(&self, finished: bool) -> String {
-        if text::strip(&self.reasoning).is_empty() {
+        if readable_reasoning(&self.reasoning).is_empty() {
             return String::new();
         }
         let seconds = (self.thought_until.unwrap_or_else(monotonic) - self.turn_started) as i64;
@@ -529,7 +542,7 @@ impl LiveState {
     pub fn stream(&self, finished: bool) -> String {
         // Earlier reasonings of dropped rows' turns go with them; the current turn's always shows.
         let mut marks: Vec<(usize, String)> =
-            self.thoughts.iter().filter(|t| t.at >= self.dropped).map(|t| (t.at, thought_block(&t.text, false, t.seconds))).collect();
+            self.thoughts.iter().filter(|t| t.at >= self.dropped).map(|t| (t.at, thought_block(&t.text, false, t.seconds))).filter(|(_, b)| !b.is_empty()).collect();
         let current = self.reasoning_block(finished);
         if !current.is_empty() {
             marks.push((self.turn_row.max(self.dropped), current));

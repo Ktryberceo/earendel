@@ -16,6 +16,7 @@ pub static EN: &[(&str, &str)] = &[
      "Arc finished without writing an answer{after}. I do not make up a result: ask the question again."),
     (", dopo aver usato {} strumenti", ", after using {} tools"),
     ("Richiesta annullata.", "Request cancelled."),
+    ("Fermata prima della risposta: Arc non aveva ancora scritto niente.", "Stopped before the answer: Arc had not written anything yet."),
     ("Non ho un calcolo verificato per questa richiesta. Non invento il numero.", "I have no verified calculation for this request. I do not make up the number."),
     ("La richiesta non è riuscita.", "The request failed."),
     ("Il progetto non è stato completato e verificato. Non dichiaro una build o un avvio riuscito.",

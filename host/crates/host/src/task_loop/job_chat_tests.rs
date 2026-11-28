@@ -224,3 +224,36 @@ fn a_correction_during_the_jobs_admission_keeps_the_jobs_message() {
     assert!(messages["a2"]["content"].as_str().unwrap().contains("lo passo al lavoro in corso"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Prova guidata 2026-11-28 (chat 6aa8291b): a message sent by accident, then Stop before Arc's first
+/// word (Light was being loaded back beside Medium): Open WebUI saved the answer empty, and the chat
+/// showed an empty bubble. After a chat's Stop that matched no job, an empty answer at the chat's
+/// end says it was stopped before Arc wrote anything; an answer with text, or with an error, stays.
+#[test]
+fn an_answer_stopped_before_its_first_word_says_so() {
+    let dir = scratch("stopped-empty-answer");
+    let mut services = quiet_services();
+    services.runtime = Box::new(Taking::default());
+    let chat = |content: &str, error: Value| json!({"title": "x", "models": ["m"], "history": {"currentId": "a2", "messages": {
+        "u2": {"id": "u2", "role": "user", "content": "E' la mia vita.", "childrenIds": ["a2"]},
+        "a2": {"id": "a2", "parentId": "u2", "role": "assistant", "content": content, "done": true, "error": error, "childrenIds": []}}}});
+    for (content, error, filled) in [("", Value::Null, true), ("Ciao!", Value::Null, false), ("", json!({"content": "boom"}), false)] {
+        let saved = Arc::new(Mutex::new(chat(content, error.clone())));
+        let (host, _calls) = host_with(&dir, services_again(), Box::new(saved_chat(saved.clone())));
+        run(&host, async { super::completion::fill_stopped_answer(&host, "chat-a", &Headers::new()).await.unwrap() });
+        let after = saved.lock().unwrap()["history"]["messages"]["a2"]["content"].clone();
+        if filled {
+            assert_eq!(after, json!("Fermata prima della risposta: Arc non aveva ancora scritto niente."), "{after}");
+        } else {
+            assert_eq!(after, json!(content), "left as it was");
+        }
+    }
+    let _ = services;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn services_again() -> super::services::Services {
+    let mut services = quiet_services();
+    services.runtime = Box::new(Taking::default());
+    services
+}

@@ -731,6 +731,33 @@ pub async fn persist_skill_rejection(host: &Arc<Host>, body: &Value, headers: &H
     }
 }
 
+/// What an answer stopped before its first word says (prova guidata 2026-11-28: an empty bubble).
+pub const STOPPED_EMPTY: &str = "Fermata prima della risposta: Arc non aveva ancora scritto niente.";
+
+/// After a chat's Stop that matched no job: the answer at the chat's end, when Open WebUI saved it
+/// empty and without an error, says it was stopped before Arc wrote anything. Under the admission
+/// lock, as every whole-chat write. True when it wrote.
+pub async fn fill_stopped_answer(host: &Host, chat_id: &str, headers: &Headers) -> Res<bool> {
+    if chat_id.is_empty() {
+        return Ok(false);
+    }
+    let _admitted = host.admission.clone().lock_owned().await;
+    let path = format!("/api/v1/chats/{}", web::quote(chat_id));
+    let ex = host.exchange("GET", &path, headers, None, 10.0).await?;
+    let Ok(parsed) = loads_utf8(&ex.payload) else { return Ok(false) };
+    if ex.status != 200 {
+        return Ok(false);
+    }
+    let history = get(get(&parsed, "chat"), "history");
+    let Some(id) = get(history, "currentId").as_str().map(str::to_string) else { return Ok(false) };
+    let message = get(get(history, "messages"), &id);
+    let empty = get(message, "content").as_str().is_none_or(|c| c.trim().is_empty());
+    if get(message, "role").as_str() != Some("assistant") || !empty || truthy(get(message, "error")) {
+        return Ok(false);
+    }
+    declare_message(host, chat_id, &id, headers, tr(STOPPED_EMPTY), Declare::default()).await
+}
+
 /// What the chat answers when the person's message went to the job running in it.
 pub const CORRECTION_SENT: &str = "Ricevuto: lo passo al lavoro in corso, che ne tiene conto dal prossimo passo.";
 
