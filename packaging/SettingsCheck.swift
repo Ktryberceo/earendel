@@ -810,6 +810,27 @@ enum SettingsCheck {
         openaiCard.open(false)
         expect(providers.cards["chatgpt"]!.header.detailLabel.stringValue == "Collegato · persona@example.com", "ChatGPT: \(providers.cards["chatgpt"]!.header.detailLabel.stringValue)")
         expect(settings.cloudModels.page.row("cloud-model-anthropic/claude-opus-5-5") != nil, "Modelli › Nel cloud lists the chosen models")
+        // Prova guidata 2026-11-27 (defect 10): connected without the plan permission, the row said
+        // «Ricollega e consenti…» and showed only «Gestisci l'utilizzo»: the card had taken the row's
+        // button and, ChatGPT being connected, put it nowhere. The row has Ricollega (which signs in
+        // again asking for the plan) and Scollega, each in a window, and the card its own button.
+        let chatgptRowButtons = { () -> [NSButton] in
+            all(providers.accounts.chatgptRow).compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor && $0.window != nil }
+        }
+        providers.cards["chatgpt"]!.open(true)
+        var sentPaths: [String] = []
+        providers.accounts.send = { path, done in sentPaths.append(path); done(0, nil) }
+        let accountSent = { () -> [String] in sentPaths }
+        providers.accounts.render(CloudState(["enabled": true, "providers": [:], "chatgpt": ["state": "plan_disabled", "email": "persona@example.com", "plan_usage": false]]))
+        expect(chatgptRowButtons().map(\.title) == ["Gestisci l’utilizzo", "Scollega", "Ricollega"], "plan not granted: \(chatgptRowButtons().map(\.title))")
+        chatgptRowButtons().first { $0.title == "Ricollega" }?.performClick(nil)
+        expect(accountSent() == ["/earendel/cloud/chatgpt/connect"], "Ricollega signs in again: \(accountSent())")
+        expect((providers.cards["chatgpt"]!.actions.arrangedSubviews.first as? NSButton)?.title == "Ricollega", "the card says it too")
+        providers.accounts.render(CloudState(["enabled": true, "providers": [:], "chatgpt": ["state": "connected", "email": "persona@example.com", "plan_usage": true]]))
+        expect(chatgptRowButtons().map(\.title) == ["Gestisci l’utilizzo", "Scollega"], "connected: \(chatgptRowButtons().map(\.title))")
+        providers.accounts.render(CloudState(["enabled": true, "providers": [:], "chatgpt": ["state": "needs_sign_in", "email": "persona@example.com"]]))
+        expect(chatgptRowButtons().map(\.title) == ["Ricollega"], "signed out by OpenAI: \(chatgptRowButtons().map(\.title))")
+        providers.cards["chatgpt"]!.open(false)
         providers.accounts.render(nil)
         providers.cards["mac"]!.chevron.performClick(nil)
         expect(settings.current == .models && settings.sub == 0, "Questo Mac opens Modelli › Sul Mac")

@@ -14,8 +14,15 @@ final class ProviderAccounts: NSObject {
     private let reload: () -> Void
     private(set) var state: CloudState?
 
+    /// Sign in, sign in again (no plan permission, signed out by OpenAI) or retry: in the row.
     let chatgptButton = SettingsControl.button(L("Continua con ChatGPT"), role: .primary)
+    /// The same action on Fornitori's ChatGPT card: a view has one place, and the card's taking the
+    /// row's button left the row without it (prova guidata 2026-11-27, defect 10).
+    let cardButton = SettingsControl.button(L("Continua con ChatGPT"), role: .primary)
+    let disconnectButton = SettingsControl.button(L("Scollega"))
     let manageUsage = SettingsControl.button(L("Gestisci l’utilizzo"))
+    /// Checks answer instead of the engine.
+    var send: ((String, @escaping (Int, [String: Any]?) -> Void) -> Void)?
     private(set) var chatgptRow: SettingsRow!
     private(set) var anthropicRow: SettingsRow!
     private(set) var xaiRow: SettingsRow!
@@ -31,11 +38,15 @@ final class ProviderAccounts: NSObject {
         self.host = host
         self.reload = reload
         super.init()
-        chatgptButton.target = self
-        chatgptButton.action = #selector(chatgptAction(_:))
+        for button in [chatgptButton, cardButton] {
+            button.target = self
+            button.action = #selector(chatgptAction(_:))
+        }
+        disconnectButton.target = self
+        disconnectButton.action = #selector(disconnectAction(_:))
         manageUsage.target = self
         manageUsage.action = #selector(openUsage(_:))
-        let controls = NSStackView(views: [manageUsage, chatgptButton])
+        let controls = NSStackView(views: [manageUsage, disconnectButton, chatgptButton])
         controls.orientation = .horizontal
         controls.spacing = 8
         chatgptRow = SettingsRow(title: "ChatGPT (Plus/Pro)", detail: chatgptRowText(nil, cloudOn: false), control: controls,
@@ -55,8 +66,14 @@ final class ProviderAccounts: NSObject {
         state = s
         let a = s?.chatgpt
         chatgptRow.say(chatgptRowText(a, cloudOn: s?.enabled == true), problem: a?.state == "needs_sign_in" || a?.state == "plan_disabled" || (a?.state == "disconnected" && a?.error != nil) || a?.limitReached == true)
-        chatgptButton.title = chatgptButtonTitle(a)
-        chatgptButton.isEnabled = a != nil
+        for button in [chatgptButton, cardButton] {
+            button.title = chatgptButtonTitle(a)
+            button.isEnabled = a != nil
+        }
+        // Fully connected: nothing to sign in to; connected without the plan: sign in again and
+        // allow it, or disconnect.
+        chatgptButton.isHidden = a?.state == "connected"
+        disconnectButton.isHidden = a?.connected != true
         manageUsage.isHidden = a?.connected != true
         chatgptRow.accessory?.isHidden = a?.connected != true
         onState?()
@@ -96,7 +113,8 @@ final class ProviderAccounts: NSObject {
 
     private func post(_ path: String, done: @escaping (CloudState, [String: Any]) -> Void) {
         chatgptButton.isEnabled = false
-        client.send("POST", path, body: [:]) { [weak self] code, value in
+        let send = self.send ?? { [client] path, done in client.send("POST", path, body: [:], completion: done) }
+        send(path) { [weak self] code, value in
             guard let self else { return }
             if code == 200, let s = CloudState(value) {
                 self.render(s)
@@ -111,19 +129,21 @@ final class ProviderAccounts: NSObject {
 
     // MARK: - Actions
 
+    /// Sign in (again): without the plan permission the engine asks for it again (chatgpt.rs connect,
+    /// `prompt=consent`).
     @objc private func chatgptAction(_ sender: NSButton) {
-        if state?.chatgpt?.state == "connected" {
-            SettingsConfirm.ask(host?.window, title: L("Scollegare ChatGPT?"),
-                                text: L("Earendel revoca l’accesso e lo toglie dal Portachiavi. Le chat che usano ChatGPT risponderanno con Arc sul Mac."), action: L("Scollega")) { [weak self] in
-                self?.post("/earendel/cloud/chatgpt/disconnect") { [weak self] _, value in
-                    if value["revoked"] as? Bool == false {
-                        self?.chatgptRow.say(L("Scollegato su questo Mac, ma OpenAI non ha confermato la revoca: scollega Earendel anche in ChatGPT › Impostazioni › Sicurezza e accesso."), problem: true)
-                    }
+        post("/earendel/cloud/chatgpt/connect") { _, _ in }
+    }
+
+    @objc private func disconnectAction(_ sender: NSButton) {
+        SettingsConfirm.ask(host?.window, title: L("Scollegare ChatGPT?"),
+                            text: L("Earendel revoca l’accesso e lo toglie dal Portachiavi. Le chat che usano ChatGPT risponderanno con Arc sul Mac."), action: L("Scollega")) { [weak self] in
+            self?.post("/earendel/cloud/chatgpt/disconnect") { [weak self] _, value in
+                if value["revoked"] as? Bool == false {
+                    self?.chatgptRow.say(L("Scollegato su questo Mac, ma OpenAI non ha confermato la revoca: scollega Earendel anche in ChatGPT › Impostazioni › Sicurezza e accesso."), problem: true)
                 }
             }
-            return
         }
-        post("/earendel/cloud/chatgpt/connect") { _, _ in }
     }
 
     @objc private func openUsage(_ sender: Any?) {

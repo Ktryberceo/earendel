@@ -111,7 +111,7 @@ enum CloudCheck {
                "menu: \(pm.map(\.title))")
         expect(pm[2].header && pm[2].name == nil && !pm[3].header && pm[3].name == "cloud/chatgpt/gpt-test", "heading, then the plan's model")
         expect(!cloudMenuItems(s).contains { $0.header }, "no ChatGPT heading without its models")
-        expect(chatgptButtonTitle(ps.chatgpt) == "Scollega" && chatgptButtonTitle(nil) == "Continua con ChatGPT", "button")
+        expect(chatgptButtonTitle(ps.chatgpt) == "Ricollega" && chatgptButtonTitle(nil) == "Continua con ChatGPT", "button")
         expect(chatgptRowText(ps.chatgpt, cloudOn: true).hasPrefix("Collegato come persona@example.com"), "row: \(chatgptRowText(ps.chatgpt, cloudOn: true))")
         expect(chatgptRowText(ps.chatgpt, cloudOn: false).contains("Usa i modelli cloud"), "says the switch is off")
         for (state, button) in [("disconnected", "Continua con ChatGPT"), ("connecting", "Riprova"), ("plan_disabled", "Ricollega"), ("needs_sign_in", "Ricollega")] {
