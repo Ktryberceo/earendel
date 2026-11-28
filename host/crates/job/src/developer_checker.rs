@@ -280,6 +280,33 @@ pub fn limit_headline(limit: &str) -> &'static str {
     }
 }
 
+/// A run's output as a person reads it in the delivery: of a Python traceback, the error it ends
+/// with; a message repeated over and over, once; the same line twice in a row, once.
+pub fn readable_excerpt(excerpt: &str) -> String {
+    let text = excerpt.trim();
+    if text.contains("Traceback (most recent call last)") {
+        // The last «SomethingError: …» (or Exception, KeyboardInterrupt, SystemExit) to the end.
+        let found = pycompat::pyre!(r"(?:^|\s)([A-Za-z_][\w.]*(?:Error|Exception|Interrupt|Exit)\b(?::[^\n]*)?)");
+        if let Some(last) = found.finditer(text).last() {
+            return last.group(1).unwrap_or(last.as_str()).trim().to_string();
+        }
+    }
+    // One message said n times on one line: «A A A» → «A».
+    let words: Vec<&str> = text.split_whitespace().collect();
+    for size in 1..=words.len() / 2 {
+        if words.len() % size == 0 && words.chunks(size).all(|c| c == &words[..size]) {
+            return words[..size].join(" ");
+        }
+    }
+    let mut lines: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        if lines.last() != Some(&line) {
+            lines.push(line);
+        }
+    }
+    lines.join("\n")
+}
+
 /// One line per fact: what ran, its exit code (or yes/no), and the output excerpt when it failed or the
 /// model ran it.
 pub fn facts_lines(facts: &[Value]) -> Vec<String> {
@@ -287,7 +314,7 @@ pub fn facts_lines(facts: &[Value]) -> Vec<String> {
     for fact in facts {
         let what = py::str_or_empty(get(fact, "what"));
         let ok = py::truthy(get(fact, "ok"));
-        let excerpt = py::str_or_empty(get(fact, "excerpt")).replace('`', "'");
+        let excerpt = readable_excerpt(&py::str_or_empty(get(fact, "excerpt"))).replace('`', "'");
         let profile = what.split_whitespace().next().unwrap_or("");
         let target = what.split_whitespace().nth(1).unwrap_or("");
         let label = if get(fact, "by").as_str() == Some("host") {
@@ -345,6 +372,25 @@ pub fn facts_text(acceptance: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Prova guidata 2026-11-27 (the pong): a failed run's excerpt was the start of a Python
+    /// traceback («Traceback (most recent call last): File "<frozen runpy>"…») cut before its error,
+    /// and «/bin/sh: /usr/bin/osascript: Operation not permitted» three times. The excerpt says the
+    /// error a traceback ends with, and a message repeated over and over once.
+    #[test]
+    fn a_failed_runs_excerpt_says_its_error_once() {
+        let trace = "Traceback (most recent call last): File \"<frozen runpy>\", line 198, in _run_module_as_main File \"<frozen runpy>\", line 88, in _run_code File \"/x/http/server.py\", line 1300, in test OSError: [Errno 1] Operation not permitted";
+        assert_eq!(readable_excerpt(trace), "OSError: [Errno 1] Operation not permitted");
+        let multi = "Traceback (most recent call last):\n  File \"main.py\", line 3, in <module>\n    run()\nValueError: bad port\n";
+        assert_eq!(readable_excerpt(multi), "ValueError: bad port");
+        let repeated = "/bin/sh: /usr/bin/osascript: Operation not permitted /bin/sh: /usr/bin/osascript: Operation not permitted /bin/sh: /usr/bin/osascript: Operation not permitted";
+        assert_eq!(readable_excerpt(repeated), "/bin/sh: /usr/bin/osascript: Operation not permitted");
+        let lines = "warning: x\nwarning: x\nerror: y";
+        assert_eq!(readable_excerpt(lines), "warning: x\nerror: y");
+        assert_eq!(readable_excerpt("AssertionError: 2 != 3"), "AssertionError: 2 != 3");
+        let fact = facts_lines(&[json!({"what": "python3 -m http.server 52776", "by": "model", "ok": false, "exit_code": 7, "excerpt": trace})]);
+        assert_eq!(fact, vec!["- `python3 -m http.server 52776`: uscita 7 — «OSError: [Errno 1] Operation not permitted»".to_string()]);
+    }
 
     /// Founder decision 2026-11-25: no delivery carries a verdict word; what ran is listed as facts.
     #[test]
