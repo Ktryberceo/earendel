@@ -316,7 +316,6 @@ pub fn run_only_in(text: &str, continues: bool) -> bool {
     {
         return true;
     }
-    let runs = pyre!(r"\b(?:esegu\w*|lanci\w*|rilanci\w*|avvi\w*|run|rerun|execute|launch|start|controll\w*|verific\w*|check|verify|testa|compil\w*|compile|build)\b", I);
     // «it doesn't start», «il progetto non compila»: a complaint, which wants it fixed.
     if pyre!(concat!(r"\b(?:non|not|never|mai|doesn\W?t|don\W?t|won\W?t|can\W?t|cannot|isn\W?t|didn\W?t)\s+(?:\w+\s+)?",
                      r"(?:si\s+)?(?:esegu\w*|lanci\w*|avvi\w*|run\w*|execut\w*|launch\w*|start\w*|compil\w*|build\w*|parte|partire|work\w*|funzion\w*)\b"), I)
@@ -325,8 +324,18 @@ pub fn run_only_in(text: &str, continues: bool) -> bool {
         return false;
     }
     let runnable = pyre!(r"\b(?:test|tests|build|compila|compile|compiles|progetto|project|programma|program|app|suite|script|pytest|cargo|npm|make)\b", I);
+    let existing = without_new_things(&intent);
     if runnable.is_search(&intent) {
-        return runs.is_search(&intent);
+        // The run is the request itself only when its verb heads a sentence, after a courtesy at most
+        // (collaudo-livelli l3, 2026-11-27: «Make up a CSV of … check-ins …, then with pandas …» was
+        // run-only on «check» inside a noun and «Make»). A run verb in a later clause of a sentence that
+        // opens on another verb is a step of a request to make something, whatever that verb is.
+        let heads = pyre!(concat!(
+            r"(?:^|[.;!?:]\s+)(?:(?:ok|okay|please|per\s+favore|now|ora|adesso|just|solo|again|di\s+nuovo|",
+            r"can\s+you|could\s+you|would\s+you|puoi|potresti|riesci\s+a)[\s,]+)*",
+            r"(?:esegu\w*|lanci\w*|rilanci\w*|avvi\w*|run|rerun|execute|launch|start|controll\w*|verific\w*|check|verify|",
+            r"testa|compil\w*|compile|build)(?![\w-])"), I);
+        return heads.is_search(&intent) && runnable.is_search(&existing);
     }
     // With no runnable word the project is the object only when the run verb is the request itself:
     // at the start of a clause, or after «can you / puoi»… («compilalo», «start the server»). Told as a
@@ -338,6 +347,16 @@ pub fn run_only_in(text: &str, continues: bool) -> bool {
             r"di\s+nuovo|can\s+you|could\s+you|puoi|potresti|riesci\s+a)\s+)*",
             r"(?:esegu\w*|lanci\w*|rilanci\w*|avvi\w*|run|rerun|execute|launch|start|controll\w*|verific\w*|check|verify|",
             r"testa\w*|compil\w*|compile|build)\b"), I).is_search(&intent)
+}
+
+/// The request without the things it names with an indefinite article («run a script that…», «esegui
+/// uno script che…», «with a Python script find…»): those are new things to make, not the project's own
+/// (collaudo-livelli l3, 2026-11-27).
+fn without_new_things(intent: &str) -> String {
+    // Only things a request authors: «run a build», «run one test», «esegui uno dei test» stay runs.
+    pyre!(concat!(r"\b(?:a|an|un|uno|una|un')\s+(?:[\w'-]+\s+){0,3}?",
+                  r"(?:programma|program|app|script|tool|strumento|file|modul\w*|module|class|funzion\w*|function)\b"), I)
+        .sub(" ", intent, 0)
 }
 
 /// «senza cambiare nulla», «non modificare niente», «don't change anything»: no file is to change.
@@ -385,7 +404,7 @@ pub fn inspection_requested(text: &str) -> bool {
         r"\b(?:progett\w*|project|codice|code|file|righ[ae]|line|lines|funzion\w*|function\w*|class[ei]?|class|modul\w*|module|",
         r"metod\w*|method\w*|variabil\w*|variable\w*|script|sorgent\w*|source)\b"
     ), I);
-    looks.is_search(&intent) && code.is_search(&intent)
+    looks.is_search(&intent) && code.is_search(&without_new_things(&intent))
 }
 
 /// The message the person wrote last: a follow-up's own text; never answers to a project's questions.
@@ -1298,6 +1317,37 @@ mod tests {
         }
         for request in ["Build the existing project", "Run the build for the existing project"] {
             assert_eq!(contract(request)["run_only"], json!(true), "{request}");
+        }
+    }
+
+    /// collaudo-livelli l3, 2026-11-27: «Make up a CSV of three months of check-ins…, then with pandas…»
+    /// was run-only («check» inside «check-ins», «Make» read as the build tool) and delivered nothing.
+    /// A request that asks for something to be made and then worked on writes files, whatever verb
+    /// makes it; a run-only request is headed by its run verb, about the project's existing things.
+    #[test]
+    fn a_request_to_make_something_and_then_work_on_it_is_never_run_only() {
+        for text in [
+            "Make up a week of badge check-ins for an office, then with pandas count visits per day and draw a bar chart as a PNG.",
+            "Fake a month of server logs, then run a Python script over them to find the slowest endpoints.",
+            "Dream up test scores for a class of 30 pupils and then run the program that ranks them.",
+            "We sell bikes. Invent a year of orders, check with a script which month sold most and save it as CSV.",
+            "Inventa un CSV di ordini e poi controlla con uno script pandas quali clienti spendono di più.",
+            "Simula una settimana di letture del termometro, poi lancia un programma Python che calcola la media.",
+            "Inventati gli avvii di un'app per un mese, poi verifica con uno script quale giorno ha più avvii.",
+            "Run a script that counts the words of every file in a folder",
+            "Esegui uno script che rinomina le foto per data",
+        ] {
+            assert!(!run_only_requested(text), "{text}");
+            assert_eq!(contract(text)["run_only"], json!(false), "{text}");
+        }
+        // A follow-up in a project that has files: making new data is still a change.
+        let follow = format!("Crea uno script che stampa la media{FOLLOW_LABEL}inventa dei dati di prova e poi lancia lo script su di essi");
+        assert_eq!(contract(&follow)["run_only"], json!(false));
+        // Runs about what the project has stay run-only, after a sentence of context or a courtesy too.
+        for text in ["Il progetto è in Rust. Esegui i test e dimmi se passano.", "Ok, run the tests and tell me which ones fail",
+                     "Could you please check that the project still compiles?", "Now build the project and tell me the warnings",
+                     "Run a build and tell me if it passes", "Lancia una build", "Run some of the tests", "Esegui uno dei test"] {
+            assert!(run_only_requested(text), "{text}");
         }
     }
 

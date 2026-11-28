@@ -534,7 +534,8 @@ impl<'e> Rt<'e> {
             .unwrap_or(Value::Null);
         let acceptance = self.get(&result_ref, "acceptance")?;
         let files = self.get(&result_ref, "delivered_files")?;
-        let run_only = py::dget(&contract, "run_only")? == json!(true);
+        // The job's own mode when it says it: a run-only contract on an empty project made files.
+        let run_only = py::dget(&contract, "run_only")? == json!(true) && self.dict_get_default(&result_ref, "run_only", json!(true))? != json!(false);
         let mut text = if run_only {
             super::run_only_text(&acceptance, &self.get(&result_ref, "finish_summary")?)
         } else {

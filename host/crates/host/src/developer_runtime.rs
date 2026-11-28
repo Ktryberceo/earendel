@@ -921,68 +921,108 @@ pub fn chained_example(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<
     let file_word = pycompat::pyre!(r"^[\w./-]*[\w-]\.[A-Za-z][A-Za-z0-9]{0,4}$|^[\w.-]+/[\w./-]+$");
     let names_file = |w: &str| !w.starts_with('-') && file_word.is_match(w);
     let found = |cwd: &[String], w: &str| !w.starts_with('/') && inside(cwd, w).is_some_and(|p| exists(&p.join("/")));
-    'rows: for row in rows.iter().rev() {
-        let line = match (row.get("phase").and_then(Value::as_str), row.get("command").and_then(Value::as_str)) {
-            (Some("command"), Some(line)) => line,
-            _ => continue,
-        };
-        if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) {
-            continue;
-        }
-        if line.chars().count() > 200 || pycompat::pyre!(r#"[|;<>()$`*?\[\]{}~#\n'"\\]"#).is_search(line) || line.replace("&&", "").contains('&') {
-            continue;
-        }
-        let mut cwd: Vec<String> = Vec::new();
-        let mut ran = false;
-        for part in line.split("&&") {
-            let words: Vec<&str> = part.split_whitespace().collect();
-            match words.as_slice() {
-                ["mkdir", rest @ ..] if !rest.is_empty() && rest.iter().all(|w| *w == "-p" || (!w.starts_with('/') && inside(&cwd, w).is_some())) => {}
-                ["cd", dir] if !dir.starts_with('/') => match inside(&cwd, dir) {
-                    Some(next) => cwd = next,
-                    None => continue 'rows,
-                },
-                [program, file, rest @ ..] if INTERPRETERS.contains(program) && script.is_match(file) && !file.starts_with('/') && !is_test(file) => {
-                    if !std::iter::once(file).chain(rest.iter()).filter(|w| *w == file || names_file(w)).all(|w| found(&cwd, w)) {
-                        continue 'rows;
-                    }
-                    ran = true;
-                }
-                [program, rest @ ..] if cwd.is_empty() && matches!(*program, "build/app" | "./build/app") => {
-                    if !rest.iter().filter(|w| names_file(w)).all(|w| found(&cwd, w)) {
-                        continue 'rows;
-                    }
-                    ran = true;
-                }
-                _ => continue 'rows,
+    // A part that only writes a file the run then reads (`echo "…" > build/test.txt`, `touch x`), and one
+    // that only looks at what the run wrote (`ls -R .`, `cat out.csv`): collaudo-finale g3, i5 and h4,
+    // 2026-11-26, whose every real run was chained so, and whose delivery showed the program without
+    // its argument. Taken only when no plain chain qualifies; the run is shown without them.
+    let writes_file = pycompat::pyre!(concat!(
+        r#"^(?:(?:echo|printf)\s+(?:-[ne]+\s+)?(?:"[^"$`\\]*"|'[^']*'|[\w.,:!?=+-]+(?:\s+[\w.,:!?=+-]+)*)\s*>>?\s*(?!/)(?![\w./-]*\.\.)[\w./-]+"#,
+        r"|touch(?:\s+(?!/)(?![\w./-]*\.\.)[\w./-]+)+)$"));
+    let looks = pycompat::pyre!(r"^(?:ls|cat|head|tail|wc)(?:\s+[\w./-]+)*$");
+    for lenient in [false, true] {
+        'rows: for row in rows.iter().rev() {
+            let line = match (row.get("phase").and_then(Value::as_str), row.get("command").and_then(Value::as_str)) {
+                (Some("command"), Some(line)) => line,
+                _ => continue,
+            };
+            if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) {
+                continue;
             }
+            // The model's comments are not part of the run (collaudo-finale i1, 2026-11-26).
+            let line = earendel_job::developer_tools::without_comments(line);
+            let mut parts: Vec<&str> = line.split("&&").map(str::trim).collect();
+            let mut looked = false;
+            if lenient {
+                while parts.len() > 1 && parts.last().is_some_and(|p| looks.is_match(p)) {
+                    parts.pop();
+                    looked = true;
+                }
+                while parts.len() > 1 && writes_file.is_match(parts[0]) {
+                    parts.remove(0);
+                }
+            }
+            let line = parts.join(" && ");
+            let line = line.as_str();
+            // A help or a version is not a use of the program (collaudo-finale 2026-11-26).
+            if earendel_job::developer_tools::asks_help(line) {
+                continue;
+            }
+            if line.chars().count() > 200 || pycompat::pyre!(r#"[|;<>()$`*?\[\]{}~#\n'"\\]"#).is_search(line) || line.replace("&&", "").contains('&') {
+                continue;
+            }
+            let mut cwd: Vec<String> = Vec::new();
+            let mut ran = false;
+            for part in line.split("&&") {
+                let words: Vec<&str> = part.split_whitespace().collect();
+                match words.as_slice() {
+                    ["mkdir", rest @ ..] if !rest.is_empty() && rest.iter().all(|w| *w == "-p" || (!w.starts_with('/') && inside(&cwd, w).is_some())) => {}
+                    ["cd", dir] if !dir.starts_with('/') => match inside(&cwd, dir) {
+                        Some(next) => cwd = next,
+                        None => continue 'rows,
+                    },
+                    [program, file, rest @ ..] if INTERPRETERS.contains(program) && script.is_match(file) && !file.starts_with('/') && !is_test(file) => {
+                        if !std::iter::once(file).chain(rest.iter()).filter(|w| *w == file || names_file(w)).all(|w| found(&cwd, w)) {
+                            continue 'rows;
+                        }
+                        ran = true;
+                    }
+                    [program, rest @ ..] if cwd.is_empty() && matches!(*program, "build/app" | "./build/app") => {
+                        if !rest.iter().filter(|w| names_file(w)).all(|w| found(&cwd, w)) {
+                            continue 'rows;
+                        }
+                        ran = true;
+                    }
+                    _ => continue 'rows,
+                }
+            }
+            if !ran {
+                continue;
+            }
+            // After a look the first line out may be the look's: no «printed» then.
+            let output = if looked { "" } else { row.get("stdout_head").and_then(Value::as_str).unwrap_or("").lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("") };
+            let command = pycompat::text::split_ws(line).join(" ");
+            return Some(json!({"command": command, "output": pycompat::text::head(output, 80).replace('`', "'"), "chain": true, "folder": cwd.join("/")}));
         }
-        if !ran {
-            continue;
-        }
-        let output = row.get("stdout_head").and_then(Value::as_str).unwrap_or("").lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-        let command = pycompat::text::split_ws(line).join(" ");
-        return Some(json!({"command": command, "output": pycompat::text::head(output, 80).replace('`', "'"), "chain": true, "folder": cwd.join("/")}));
     }
     None
 }
 
 /// The files under the project's `build/` that a person may look for after a run (results the job's
 /// commands wrote there, since they cannot write in the project folder: job e2, 2026-11-26), sorted;
-/// never the libraries, caches or hidden files, and not `build/app`, the program itself.
+/// never the libraries, caches or hidden files, and not `build/app`, the program itself. Nor what a build
+/// leaves (collaudo-finale g3 and i5, 2026-11-26: `build/*.rcgu.o` listed as delivered): compiler objects
+/// and dependency files, the host's own copy of the cargo sources in `build/cargo`, and other compiled
+/// programs.
 pub fn build_outputs(root: &std::path::Path) -> Vec<String> {
     const SKIP: [&str; 8] = ["venv", "node_modules", "__pycache__", ".pytest_cache", "cache", "target", "site-packages", "dist-info"];
+    const BY_PRODUCTS: [&str; 10] = ["o", "d", "rlib", "rmeta", "a", "pyc", "pyo", "class", "obj", "dylib"];
+    fn compiled(path: &std::path::Path) -> bool {
+        let mut head = [0u8; 4];
+        std::fs::File::open(path).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok()
+            && matches!(head, [0xcf, 0xfa, 0xed, 0xfe] | [0xce, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe] | [0x7f, b'E', b'L', b'F'])
+    }
     fn walk(dir: &std::path::Path, rel: &str, depth: usize, out: &mut Vec<String>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || SKIP.iter().any(|s| name == *s || name.ends_with(s)) || out.len() > 200 {
+            if name.starts_with('.') || SKIP.iter().any(|s| name == *s || name.ends_with(s)) || out.len() > 200 || (rel == "build" && name == "cargo") {
                 continue;
             }
             let path = format!("{rel}/{name}");
+            let by_product = name.rsplit_once('.').is_some_and(|(_, ext)| BY_PRODUCTS.contains(&ext));
             match entry.file_type() {
                 Ok(t) if t.is_dir() && depth < 3 => walk(&entry.path(), &path, depth + 1, out),
-                Ok(t) if t.is_file() && path != "build/app" => out.push(path),
+                Ok(t) if t.is_file() && path != "build/app" && !by_product && !compiled(&entry.path()) => out.push(path),
                 _ => {}
             }
         }
