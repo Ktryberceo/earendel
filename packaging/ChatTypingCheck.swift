@@ -1,18 +1,30 @@
 import Cocoa
 import WebKit
 
-/// The chat's composer keeps what a person types (ChatTyping.swift). Keys are typed into a
-/// textarea of a real WKWebView, as the composer gets them: `--help` and straight quotes must
-/// arrive unchanged. Before the fix macOS's smart dashes and quotes made `—help “x” ‘y’`.
+/// The chat's composer keeps what a person types (ChatTyping.swift). Keys are typed into a real
+/// WKWebView, into a textarea and into a contenteditable editor (Open WebUI's composer is TipTap):
+/// `--help` and straight quotes must arrive unchanged. Before the fix macOS's smart dashes and
+/// quotes made `—help “x” ‘y’` in both.
 final class Typist: NSObject, WKNavigationDelegate {
     let view: WKWebView
     let window: NSWindow
     let text = "cargo run -- --help \"x\" 'y' end "
+    /// Each field and how its text is read.
+    var fields = [("plain", "value"), ("editor", "innerText")]
+    var failed = false
     init(_ view: WKWebView, _ window: NSWindow) { self.view = view; self.window = window }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         window.makeFirstResponder(view)
-        view.evaluateJavaScript("document.getElementById('composer').focus()") { _, _ in
+        nextField()
+    }
+
+    func nextField() {
+        guard let field = fields.first else {
+            print(failed ? "FAIL" : "PASS")
+            exit(failed ? 1 : 0)
+        }
+        view.evaluateJavaScript("document.getElementById('\(field.0)').focus()") { _, _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.type(Array(self.text)) }
         }
     }
@@ -20,15 +32,15 @@ final class Typist: NSObject, WKNavigationDelegate {
     func type(_ rest: [Character]) {
         guard let first = rest.first else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                self.view.evaluateJavaScript("document.getElementById('composer').value") { value, _ in
-                    let typed = value as? String ?? ""
+                let (id, property) = self.fields.removeFirst()
+                self.view.evaluateJavaScript("document.getElementById('\(id)').\(property)") { value, _ in
+                    let typed = (value as? String ?? "").replacingOccurrences(of: "\u{a0}", with: " ")
                     let want = String(self.text.dropLast())
-                    if typed.trimmingCharacters(in: .whitespaces) == want {
-                        print("PASS")
-                        exit(0)
+                    if typed.trimmingCharacters(in: .whitespacesAndNewlines) != want {
+                        print("\(id): typed \(want) and the field holds \(typed)")
+                        self.failed = true
                     }
-                    print("FAIL typed \(want) and the composer holds \(typed)")
-                    exit(1)
+                    self.nextField()
                 }
             }
             return
@@ -57,7 +69,7 @@ enum ChatTypingCheck {
         window.orderFrontRegardless()
         let typist = Typist(view, window)
         view.navigationDelegate = typist
-        view.loadHTMLString("<textarea id=composer></textarea>", baseURL: nil)
+        view.loadHTMLString("<textarea id=plain></textarea><div id=editor contenteditable=true style='min-height:40px'></div>", baseURL: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { print("FAIL timeout"); exit(1) }
         withExtendedLifetime(typist) { app.run() }
     }
