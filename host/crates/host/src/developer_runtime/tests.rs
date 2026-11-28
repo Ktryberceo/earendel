@@ -1677,6 +1677,10 @@ fn the_command_shown_is_a_real_run_with_its_arguments_never_a_help() {
     let shown = dir.to_string_lossy().to_string();
     let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
     assert!(text.contains("python3 ../../main.py runs.csv\n```") && !text.contains("ha stampato"), "{text}");
+    // The model's comments around a chain are not part of it.
+    let rows = vec![command("# try it on the sample\nmkdir -p build/t && cd build/t && python3 ../../main.py runs.csv  # the real run", "km 105")];
+    let example = super::chained_example(&rows, &exists).expect("the chain without its comments");
+    assert_eq!((example["command"].as_str(), example["output"].as_str()), (Some("mkdir -p build/t && cd build/t && python3 ../../main.py runs.csv"), Some("km 105")));
     // A file written somewhere the run does not read from, or a help at the end of a chain, is not shown.
     assert!(super::chained_example(&[command("echo x > build/other.txt && ./build/app build/gone.txt", "x")], &exists).is_none());
     assert!(super::chained_example(&[command("mkdir -p build/t && python3 main.py --help", "usage")], &exists).is_none());

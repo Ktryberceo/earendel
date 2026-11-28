@@ -353,8 +353,9 @@ pub fn run_only_in(text: &str, continues: bool) -> bool {
 /// uno script che…», «with a Python script find…»): those are new things to make, not the project's own
 /// (collaudo-livelli l3, 2026-11-27).
 fn without_new_things(intent: &str) -> String {
-    pyre!(concat!(r"\b(?:a|an|some|one|un|uno|una|un'|dei|degli|delle|qualche)\s+(?:[\w'-]+\s+){0,3}?",
-                  r"(?:test|tests|build|programma|program|app|suite|script|tool|strumento|file|modul\w*|module|class|funzion\w*|function)\b"), I)
+    // Only things a request authors: «run a build», «run one test», «esegui uno dei test» stay runs.
+    pyre!(concat!(r"\b(?:a|an|un|uno|una|un')\s+(?:[\w'-]+\s+){0,3}?",
+                  r"(?:programma|program|app|script|tool|strumento|file|modul\w*|module|class|funzion\w*|function)\b"), I)
         .sub(" ", intent, 0)
 }
 
@@ -1344,7 +1345,8 @@ mod tests {
         assert_eq!(contract(&follow)["run_only"], json!(false));
         // Runs about what the project has stay run-only, after a sentence of context or a courtesy too.
         for text in ["Il progetto è in Rust. Esegui i test e dimmi se passano.", "Ok, run the tests and tell me which ones fail",
-                     "Could you please check that the project still compiles?", "Now build the project and tell me the warnings"] {
+                     "Could you please check that the project still compiles?", "Now build the project and tell me the warnings",
+                     "Run a build and tell me if it passes", "Lancia una build", "Run some of the tests", "Esegui uno dei test"] {
             assert!(run_only_requested(text), "{text}");
         }
     }

@@ -938,6 +938,8 @@ pub fn chained_example(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<
             if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) {
                 continue;
             }
+            // The model's comments are not part of the run (collaudo-finale i1, 2026-11-26).
+            let line = earendel_job::developer_tools::without_comments(line);
             let mut parts: Vec<&str> = line.split("&&").map(str::trim).collect();
             let mut looked = false;
             if lenient {
