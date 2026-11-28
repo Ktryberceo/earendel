@@ -23,6 +23,14 @@ use std::time::Duration;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
+/// How often the engine looks for the app it follows; it stops after two misses in a row, so within
+/// about 2 s of Quit, a crash or Force Quit (was 5 s, 5-10 s).
+const FOLLOW_EVERY: Duration = Duration::from_secs(1);
+/// llama-server's TERM before KILL when the engine stops.
+const STOP_GRACE: Duration = Duration::from_secs(3);
+/// The whole stop (models, then the API's threads); the process exits after it in any case.
+const STOP_LIMIT: Duration = Duration::from_secs(5);
+
 extern "C" fn on_signal(_: libc::c_int) {
     STOP.store(true, Ordering::SeqCst);
 }
@@ -334,6 +342,8 @@ fn serve() -> i32 {
         }
     }
     cfg.voice = voice.map(|v| Arc::new(earendel_engine::voice::Voice::new(v)));
+    // Stopped with the models at Quit: an exit that cannot wait for the API's threads drops nothing.
+    let voice_at_stop = cfg.voice.clone();
     // The package mirror (not in the app: the notary refuses its unsigned binaries), right after Light:
     // the Python wheels (pandas, pytest in minutes), then npm, then the crates, then the voice.
     let support = settings::support_dir();
@@ -362,6 +372,9 @@ fn serve() -> i32 {
     spec.args = router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin, slot_save_path: Some(slot_dir) });
     spec.env = vec![("LLAMA_CACHE".into(), dir.join("cache").display().to_string())];
     spec.env.extend(earendel_engine::slots::debug_env(&|k| std::env::var(k).ok()));
+    // TERM, then KILL after this: llama-server ends within a second when idle (log 2026-11-28); one
+    // that does not must not keep tens of GB after Quit (release notes: everything stops in about 10 s).
+    spec.stop_timeout = STOP_GRACE;
     let sup = Arc::new(Supervisor::start(spec));
     *status_slot.lock().unwrap() = Some(sup.clone());
     log(&format!("serving Ollama's API on 127.0.0.1:{}, llama.cpp {} router on {router_port}", facade.port(), earendel_engine::LLAMA_CPP_RELEASE));
@@ -393,7 +406,7 @@ fn serve() -> i32 {
         std::thread::sleep(Duration::from_millis(200));
         since_check += Duration::from_millis(200);
         if let Some(app) = &follow {
-            if since_check >= Duration::from_secs(5) {
+            if since_check >= FOLLOW_EVERY {
                 since_check = Duration::ZERO;
                 if watch.observe(earendel_engine::downloads::app_running(app)) {
                     log(&format!("{app} is no longer running"));
@@ -404,14 +417,30 @@ fn serve() -> i32 {
     }
     log("stopping");
     *status_slot.lock().unwrap() = None;
-    // llama-server first, then the API's threads, within 20 s: a thread inside a load or a
-    // download never keeps the engine (and the models' memory) alive after the app quit.
-    let models = move || match Arc::try_unwrap(sup) {
-        Ok(sup) => sup.stop(),
-        Err(_) => log("supervisor still referenced; it stops at exit"),
+    let router = sup.status().pid;
+    // llama-server (and the voice servers) first, then the API's threads, within STOP_LIMIT: a
+    // thread inside a load or a download never keeps the engine (and the models' memory) alive
+    // after the app quit (2026-11-28: 20 s for the threads plus 15 s of grace kept them 25-35 s).
+    let models_done = Arc::new(AtomicBool::new(false));
+    let done = models_done.clone();
+    let models = move || {
+        if let Some(v) = &voice_at_stop {
+            v.stop_all();
+        }
+        match Arc::try_unwrap(sup) {
+            Ok(sup) => sup.stop(),
+            Err(_) => log("supervisor still referenced; it stops at exit"),
+        }
+        done.store(true, Ordering::SeqCst);
     };
-    if !earendel_engine::supervisor::shut_down(models, move || facade.stop(), Duration::from_secs(20)) {
-        log("the API's threads did not end within 20 s (a load or a download was waiting): exiting anyway");
+    if !earendel_engine::supervisor::shut_down(models, move || facade.stop(), STOP_LIMIT) {
+        log(&format!("the stop did not end within {} s (a load or a download was waiting): exiting anyway", STOP_LIMIT.as_secs()));
+    }
+    // The router not yet reaped (so its pid is still its own): KILL its whole group, its model
+    // servers with it, before exiting.
+    if let Some(pid) = router.filter(|_| !models_done.load(Ordering::SeqCst)) {
+        unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        log("llama-server killed at exit");
     }
     log("stopped");
     0

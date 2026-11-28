@@ -326,11 +326,20 @@ impl Drop for Supervisor {
 /// The engine's stop, bounded: `models` first (llama-server and its model servers: nothing they run
 /// is wanted once the app is gone, and a request waiting on them ends when they go), then `api`
 /// (the facade's threads, which may be inside a model load or a download). True when both ended
-/// within `limit`; false when `api` still runs, and the caller exits anyway (2026-11-26: after the
+/// within `limit`; false when either still runs, and the caller exits anyway (2026-11-26: after the
 /// app quit, the engine logged «stopping» and stayed, with its llama-server, behind a joined thread).
-pub fn shut_down(models: impl FnOnce(), api: impl FnOnce() + Send + 'static, limit: Duration) -> bool {
+/// `models` is bounded too (2026-11-28: a stop that waited on it and then on `api` kept the engine and
+/// its models 25-35 s after Quit, so a person checking found them still running).
+pub fn shut_down(models: impl FnOnce() + Send + 'static, api: impl FnOnce() + Send + 'static, limit: Duration) -> bool {
     let t = Instant::now();
-    models();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        models();
+        let _ = tx.send(());
+    });
+    if rx.recv_timeout(limit).is_err() {
+        return false;
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         api();

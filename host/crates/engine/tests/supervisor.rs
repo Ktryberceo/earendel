@@ -272,3 +272,12 @@ fn the_engine_s_stop_ends_the_models_first_and_never_waits_past_its_limit() {
     assert_eq!(order.lock().unwrap().first().copied(), Some("models"));
     assert!(earendel_engine::supervisor::shut_down(|| {}, || {}, Duration::from_secs(5)));
 }
+
+#[test]
+fn a_models_stop_that_hangs_is_bounded_too() {
+    // 2026-11-28: the stop waited on the models without a limit, then on the API's threads.
+    let t = Instant::now();
+    let done = earendel_engine::supervisor::shut_down(|| std::thread::sleep(Duration::from_secs(30)), || {}, Duration::from_secs(1));
+    assert!(!done);
+    assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+}
