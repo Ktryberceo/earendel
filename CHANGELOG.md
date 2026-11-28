@@ -30,6 +30,8 @@
   a refused voice request is said in words in the chat, not «External: 503».
 - While Arc works the chat stays at the bottom unless the person scrolls up, and does not jump back up.
 - A job's chat header shows the chat's title, not «New Chat».
+- The voice conversation keeps listening after its first answer in a new chat; a microphone closed under the
+  call is said in the overlay instead of «Listening…».
 - An answer stopped before its first word says so instead of staying empty; the reasoning shows no
   `<|channel>` marker; a step without input or output opens on nothing, not on empty boxes.
 

@@ -5,6 +5,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-28 — `channels=0` in voice.log is normal; the call keeps one microphone stream for all turns.**
+  WebKit never fills `channelCount` (turns that worked logged it too). Open WebUI's CallOverlay asks for the
+  microphone once (`startRecording` only while `audioStream` is null) and reuses that stream, so anything that
+  stops it mid-call leaves «Listening…» on a dead track. loader.js stopped it when the new chat's first question
+  moved «/» to «/c/<id>» (H-030's rule took it for another chat); that move now keeps it.
+
 - **2026-11-28 — Open WebUI's «follow the answer» is recomputed from every scroll event; a job's chat never
   gets the title event.** Second guided test, defect 12. `Chat.svelte` sets `autoScroll` on each scroll of
   `#messages-container` (within 5 px of the bottom), so a scroll the page makes itself (smooth scroll in flight,

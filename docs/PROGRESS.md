@@ -1009,3 +1009,9 @@ cambiato, risultato misurato, prossimo passo.
 - Difetto 9, Impostazioni › Modelli: tre blocchi separati, ogni modello sotto il livello del catalogo (la pagina lo indovinava da dimensione ed «esperti misti»: Gemma finiva sotto Heavy), tutto in inglese; provato in inglese e in italiano su `dist-fix-prova-09b73d75`/`cb6b2612`.
 - Consegna: una pagina web è detta pagina web (non «programma da riga di comando» con il Terminale), il resoconto di Arc tiene titoli ed elenchi, un comando fallito dice il suo errore una volta, «What I planned» in inglese; comparsa animata dei passi. Solo test, nessuna build: il Mac è in uso per la seconda prova guidata.
 
+
+## 2026-11-28 (sera) — Difetti 10-13 della seconda prova guidata (Claude, ai/fix-prova-guidata-2026-11-27)
+- 12 a la chat segue il lavoro in fondo finché la persona non sale; d intestazione col titolo; b, c, e; 13 il microfono della conversazione a voce restava chiuso dopo la prima risposta in una chat nuova (causa: il passaggio «/» → «/c/<id>» preso per un cambio di chat).
+- Test mirati verdi; build `dist-fix-prova-29d2acfc` fatta (firmata, non notarizzata), mai avviata. check.sh verde su 29d2acfc (Python 1969, Rust 1987).
+- Non provati dal vivo: 8 (testo di consegna, animazioni), 10, 11, 12, 13. Non fatto: 14 (vista della conversazione).
+- Prossimo: avviare la build 29d2acfc, provare 10-13 in inglese e italiano, poi il 14.
