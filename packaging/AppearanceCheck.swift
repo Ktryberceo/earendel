@@ -84,9 +84,10 @@ enum AppearanceCheck {
         var chosen = AppearanceSettings()
         chosen.theme = .light; chosen.accent = .sage; chosen.font = .serif; chosen.interfaceScale = 125; chosen.chatText = 150; chosen.codeFont = .menlo
         chosen.codeSize = 16; chosen.lineSpacing = .airy; chosen.density = .compact; chosen.chatWidth = .narrow
-        chosen.reasoningOpen = true; chosen.reduceMotion = true
+        chosen.reasoningOpen = true; chosen.reduceMotion = true; chosen.transcriptView = .detailed
         chosen.save(defaults)
         expect(AppearanceSettings(defaults) == chosen, "round trip")
+        expect(AppearanceSettings().transcriptView == .normal, "the transcript view starts Normale, as Claude's app")
         expect(defaults.string(forKey: WorkspacePrefs.appearanceKey) == "light" && WorkspacePrefs(defaults: defaults).appearance == .light,
                "the theme shares the View › Aspetto menu's key")
         defaults.set("violet", forKey: AppearanceSettings.accentKey)
@@ -228,11 +229,22 @@ enum AppearanceCheck {
         expect(style("a", "color") == "rgb(31, 95, 122)", "Earendel's light accent: \(style("a", "color"))")
 
         checkToolsAndDiffs(web, run: run, style: style)
+        checkTranscript(web, run: run, style: style)
 
         // Reasoning: the script asks Open WebUI's own settings route only when told to.
         let sync = chosen.pageScript(systemReduceMotion: false, syncReasoning: true)
         expect(sync.contains("/api/v1/users/user/settings/update") && sync.contains("expandDetails") && sync.contains("})(true)"), "reasoning sync")
         expect(!chosen.pageScript(systemReduceMotion: false, syncReasoning: false).contains("expandDetails"), "no sync on a plain change")
+        // The transcript level: Dettagliata starts Open WebUI's blocks open; the others closed unless
+        // «Mostra il ragionamento aperto» asks for it.
+        var detailed = AppearanceSettings()
+        detailed.transcriptView = .detailed
+        expect(detailed.pageScript(systemReduceMotion: false, syncReasoning: true).contains("})(true)"), "Dettagliata starts blocks open")
+        var normal = AppearanceSettings()
+        normal.transcriptView = .normal
+        expect(normal.pageScript(systemReduceMotion: false, syncReasoning: true).contains("})(false)"), "Normale starts them closed")
+        expect(detailed.pageScript(systemReduceMotion: false, syncReasoning: false).contains("'data-earendel-transcript-default', 'detailed'"),
+               "the default level reaches the page")
         _ = done
     }
 
@@ -291,6 +303,120 @@ enum AppearanceCheck {
         expect(run("getComputedStyle(\(card)).display") == "block", "cards back")
     }
 
+    /// loader.js's "Transcript view" on Open WebUI 0.11.4's templates (MarkdownTokens.svelte): a group
+    /// of steps ([id$=-detail-group], header with aria-label), steps ([id$=-tc], header div[role=button],
+    /// the bordered box only while open) and a reasoning Collapsible (button[aria-expanded], content only
+    /// while open). The small script below opens and closes them as Svelte does on a click.
+    static func checkTranscript(_ web: WKWebView, run: (String) -> String, style: (String, String) -> String) {
+        let loader = ProcessInfo.processInfo.environment["EARENDEL_LOADER_JS"].flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
+        guard let start = loader.range(of: "// Transcript view") else { return expect(false, "loader.js has the Transcript view section") }
+        let section = loader[start.lowerBound...]
+        let end = section.range(of: "\n})();\n", options: .regularExpression).map { section[..<$0.upperBound] } ?? section
+        let fixture = """
+        <div id="message-m1" class="flex w-full">
+        <div class="w-full space-y-2"><button type="button" aria-expanded="false" id="thinkHead"><div>Thought for 3 seconds</div></button></div>
+        <div id="j-0-detail-group" class="w-full min-w-0"><div class="flex w-full min-w-0 items-center gap-2"><button aria-label="Toggle details" aria-expanded="false" id="groupHead">3 steps</button></div></div>
+        <p id="answer">Done.</p>
+        </div>
+        """
+        let toggles = """
+        (function(){
+          var box = function(empty){ return '<div><div class="border border-gray-50 rounded-2xl my-1.5 p-2.5 space-y-2">' + (empty ? '' : '<div><div>Input</div><div class="px-1 space-y-0.5"><div class="flex gap-2 text-xs py-0.5"><span>command</span> <span>cargo test</span></div></div></div><div><div>Output</div><div class="tool-call-body"><pre>ok</pre></div></div>') + '</div></div>'; };
+          var step = function(id, empty){ return '<div id="' + id + '" class="w-full"><div role="button" tabindex="0"><div class="flex"><div>v</div><div>✓ ' + id + '</div><div class="chev">⌄</div></div></div></div>'; };
+          document.addEventListener('click', function(e){
+            var head = e.target.closest('#thinkHead, #groupHead, [id$="-tc"] > [role=button]');
+            if (!head) return;
+            if (head.id === 'thinkHead') {
+              var open = head.getAttribute('aria-expanded') !== 'true';
+              head.setAttribute('aria-expanded', open ? 'true' : 'false');
+              var c = document.getElementById('thinkBody');
+              if (open && !c) head.insertAdjacentHTML('afterend', '<div id="thinkBody"><blockquote>I read the folder first.</blockquote></div>');
+              if (!open && c) c.remove();
+            } else if (head.id === 'groupHead') {
+              var open = head.getAttribute('aria-expanded') !== 'true';
+              head.setAttribute('aria-expanded', open ? 'true' : 'false');
+              var g = document.getElementById('groupBody');
+              if (open && !g) head.parentNode.insertAdjacentHTML('afterend', '<div id="groupBody">' + step('j-0-0-tc') + step('j-0-1-tc', true) + '</div>');
+              if (!open && g) g.remove();
+            } else {
+              var root = head.parentNode;
+              var shown = root.querySelector('.rounded-2xl');
+              if (shown) shown.parentNode.remove(); else head.insertAdjacentHTML('afterend', box(root.id === 'j-0-1-tc'));
+            }
+          });
+          return 'ok';
+        })()
+        """
+        let json = (try? JSONSerialization.data(withJSONObject: [fixture, String(end)])).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
+        let put = run("""
+        (function(){ var parts = \(json); var box = document.createElement('div'); box.id = 'transcriptFixture';
+          box.innerHTML = parts[0]; document.getElementById('messages-container').appendChild(box);
+          (0, eval)(parts[1]); return 'ok'; })()
+        """)
+        expect(put == "ok" && run(toggles) == "ok", "transcript fixture and loader.js: \(put)")
+        _ = run("window.__earendelTranscript.chat = function () { return 'chat-one'; }; 'ok'")
+        func level(_ view: TranscriptView) {
+            var look = AppearanceSettings()
+            look.transcriptView = view
+            _ = run(look.pageScript(systemReduceMotion: false, syncReasoning: false) + ";window.__earendelTranscript.apply('chat-one');'ok'")
+            _ = run("window.__earendelTranscript.apply('chat-one'); window.__earendelTranscript.apply('chat-one'); 'ok'")
+        }
+        func shown(_ id: String) -> Bool { run("(function(){var e=document.getElementById('\(id)'); return !!e && e.getClientRects().length > 0;})()") == "1" }
+        func boxes() -> String { run("Array.prototype.map.call(document.querySelectorAll('[id$=\"-tc\"]'), function(s){var b=s.querySelector('.rounded-2xl'); return s.id + (b ? (b.getClientRects().length ? ':open' : ':hidden') : ':closed');}).join(' ')") }
+
+        level(.normal)
+        expect(!shown("thinkHead") && !shown("groupBody") && shown("groupHead") && shown("answer"),
+               "Normale: no reasoning, the steps folded in one line: think \(shown("thinkHead")) group \(shown("groupBody"))")
+        level(.reasoning)
+        expect(shown("thinkHead") && !shown("thinkBody") && !shown("groupBody"), "Ragionamento: the reasoning in place, folded; steps folded")
+        level(.detailed)
+        expect(shown("thinkBody") && shown("groupBody"), "Dettagliata: reasoning and steps open")
+        expect(boxes() == "j-0-0-tc:open j-0-1-tc:closed", "every step open on input and output; never an empty box: \(boxes())")
+        expect(run("document.getElementById('j-0-1-tc').getAttribute('data-earendel-empty')") == "true", "the empty step is marked")
+        expect(run("getComputedStyle(document.querySelector('#j-0-1-tc .chev')).display") == "none", "a step with nothing has nothing to open")
+        // The person folds a step: the level does not reopen it.
+        _ = run("document.querySelector('#j-0-0-tc > [role=button]').click(); 'ok'")
+        _ = run("window.__earendelTranscript.apply('chat-one'); 'ok'")
+        expect(boxes() == "j-0-0-tc:closed j-0-1-tc:closed", "a block the person closed stays closed: \(boxes())")
+        // Prodotto hides the tool box; Dettagliata shows input and output all the same.
+        var product = AppearanceSettings()
+        product.toolView = .product
+        product.transcriptView = .detailed
+        _ = run(product.pageScript(systemReduceMotion: false, syncReasoning: false) + ";'ok'")
+        _ = run("document.querySelector('#j-0-0-tc > [role=button]').click(); window.__earendelTools.mark(); 'ok'")
+        expect(boxes() == "j-0-0-tc:open j-0-1-tc:closed", "Dettagliata shows the box under Prodotto too: \(boxes())")
+
+        // A chat of its own: the «…» menu's choice wins over the default, for that chat only.
+        level(.normal)
+        _ = run("window.__earendelTranscript.choose('chat-one', 'detailed'); 'ok'")
+        expect(run("window.__earendelTranscript.level('chat-one') + ' ' + window.__earendelTranscript.level('chat-two')") == "detailed normal",
+               "per chat: \(run("window.__earendelTranscript.level('chat-one')"))")
+        _ = run("window.__earendelTranscript.apply('chat-one'); 'ok'")
+        expect(run("document.documentElement.getAttribute('data-earendel-transcript')") == "detailed" && shown("thinkBody"), "the chat's level is drawn")
+        // A new default in Impostazioni: other chats follow it, this one keeps its own.
+        level(.reasoning)
+        expect(run("window.__earendelTranscript.level('chat-one') + ' ' + window.__earendelTranscript.level('chat-two')") == "detailed reasoning",
+               "the default moves the others only")
+
+        // The «…» menu of the chat's header (Navbar/Menu.svelte's DropdownMenu): the three levels on
+        // top, in the look of its own items, the chat's level ticked; a choice sets it and closes it.
+        _ = run("""
+        (function(){ var m = document.createElement('div'); m.id = 'chatMenu';
+          m.className = 'app-dropdown-menu rounded-xl! p-0.5! select-none min-w-[12.5rem] max-w-[12.5rem] transition';
+          m.innerHTML = '<button id="settingsItem" class="flex h-[1.6875rem] w-full items-center gap-2 rounded-xl px-2"><div class="flex items-center">Settings</div></button><hr id="rule" class="border-gray-50/30 mx-1 my-0.5">';
+          document.body.appendChild(m); window.__escapes = 0;
+          document.addEventListener('keydown', function (e) { if (e.key === 'Escape') window.__escapes++; });
+          window.__earendelTranscript.fill(m); window.__earendelTranscript.fill(m); return 'ok'; })()
+        """)
+        let items = "Array.prototype.map.call(document.querySelectorAll('#chatMenu .earendel-transcript-item'), function(b){return b.querySelector('.tick').textContent + b.lastChild.textContent;}).join('|')"
+        expect(run(items) == "Normale|Ragionamento|✓Dettagliata", "three levels, the chat's ticked, once: \(run(items))")
+        expect(run("document.querySelector('#chatMenu .earendel-transcript-item').className.indexOf('h-[1.6875rem]') >= 0 && document.querySelector('#chatMenu').firstElementChild.className === 'earendel-transcript-label' && document.querySelector('#chatMenu').lastElementChild.id === 'rule'") == "1",
+               "in the menu's own look, above its items")
+        _ = run("document.querySelector('#chatMenu [data-level=reasoning]').click(); 'ok'")
+        expect(run("window.__earendelTranscript.level('chat-one') + ' ' + window.__escapes") == "reasoning 1", "the choice is the chat's and closes the menu")
+        expect(run(items) == "Normale|✓Ragionamento|Dettagliata", "the tick follows: \(run(items))")
+    }
+
     /// The page in Impostazioni: every indexed row is on it, the controls save and apply at once.
     static func checkSettingsPage() {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent("appearance-check-\(UUID().uuidString)")
@@ -305,12 +431,12 @@ enum AppearanceCheck {
         expect(settings.current == .appearance && SettingsSection.allCases[1] == .appearance, "Aspetto after Generale")
         expect(NSImage(systemSymbolName: SettingsSection.appearance.symbol, accessibilityDescription: nil) != nil, "Aspetto's symbol")
         let ids = settingsIndex.filter { $0.section == .appearance }.map(\.id)
-        expect(ids.count == 17, "indexed rows: \(ids)")
+        expect(ids.count == 18, "indexed rows: \(ids)")
         for id in ids where !["appearancePreview", "palette"].contains(id) { expect(settings.row(id)?.control != nil, "row \(id) with its control") }
         expect(settings.row("palette")?.subviews.contains(settings.gallery) == true, "the theme gallery in its row")
         expect(settings.row("appearancePreview")?.subviews.contains(settings.appearancePreview) == true, "the preview on top")
         for (query, id) in [("interlinea", "lineSpacing"), ("chiaro scuro", "theme"), ("solarized", "palette"), ("monospaziato", "codeFont"), ("animazioni", "reduceMotion"),
-                            ("ragionamento", "reasoningOpen"), ("zoom", "interfaceScale"), ("strumenti", "toolView"), ("diff", "diffView"), ("testo messaggi", "chatText"), ("larghezza", "chatWidth"), ("densità", "density"), ("colore", "accent")] {
+                            ("ragionamento", "reasoningOpen"), ("zoom", "interfaceScale"), ("strumenti", "toolView"), ("trascrizione", "transcriptView"), ("diff", "diffView"), ("testo messaggi", "chatText"), ("larghezza", "chatWidth"), ("densità", "density"), ("colore", "accent")] {
             expect(searchSettings(query).first?.id == id, "search \(query): \(searchSettings(query).map(\.id))")
         }
         expect(settings.theme.selectedSegment == 2 && settings.gallery.selected == .earendel && settings.interfaceScale.indexOfSelectedItem == 1 && settings.chatText.indexOfSelectedItem == 1, "the page shows the first look")
@@ -365,6 +491,9 @@ enum AppearanceCheck {
         settings.reasoningOpen.state = .on
         settings.reasoningOpen.sendAction(settings.reasoningOpen.action, to: settings.reasoningOpen.target)
         expect(AppearanceSettings(defaults).reasoningOpen && applied.last?.1 == true, "reasoning asks for the Open WebUI sync")
+        settings.transcriptView.selectedSegment = 2
+        settings.transcriptView.sendAction(settings.transcriptView.action, to: settings.transcriptView.target)
+        expect(AppearanceSettings(defaults).transcriptView == .detailed && applied.last?.1 == true, "the transcript level saves and asks for the sync")
 
         settings.systemReduceMotion = { true }
         settings.load()

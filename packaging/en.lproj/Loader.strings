@@ -19,6 +19,9 @@
 "Profondo" = "Deep";
 "pensa a fondo · fino a 1536 token, il tetto della chat" = "thinks in depth · up to 1536 tokens, the chat’s ceiling";
 "Ragionamento" = "Reasoning";
+"Normale" = "Normal";
+"Dettagliata" = "Detailed";
+"Vista della trascrizione" = "Transcript view";
 "OPZIONI" = "OPTIONS";
 "Spento" = "Off";
 "Ragionamento: {{name}} ({{hint}})" = "Reasoning: {{name}} ({{hint}})";

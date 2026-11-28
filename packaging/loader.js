@@ -1915,6 +1915,205 @@
   window.__earendelTools = {mark: mark, human: human, rename: rename, LINE: LINE};
 })();
 
+// Transcript view (founder request 14, 2026-11-28), as in Claude's desktop app: how much of a job's
+// story the chat shows. Normale folds each step to one line and hides the reasoning; Ragionamento
+// also shows the reasoning, folded in place; Dettagliata opens every step on its input and output,
+// and the reasoning. The default is Impostazioni › Aspetto's (the app's data-earendel-transcript-default
+// on <html>); a chat chooses its own in the «…» menu of its header (kept in this page, per chat).
+// Display only: nothing the host stores or sends changes.
+// Open WebUI 0.11.4 puts a block's content in the page only while it is open (Collapsible.svelte,
+// ToolCallDisplay.svelte), so the level opens and closes blocks with their own header, once per block
+// and level: what the person opens or closes afterwards stays. Blocks (MarkdownTokens.svelte): a group
+// of steps is [id$=-detail-group] (its header button has an aria-label), a step is [id$=-tc] (header
+// div[role=button], its bordered box there only while open), the reasoning is a Collapsible: a
+// button[aria-expanded] without aria-label straight inside its root. A step whose box would be empty
+// (no input, no output) is marked and has nothing to open.
+(function () {
+  if (typeof window !== "undefined" && window.__earendelTranscript) return;
+  var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
+  var KEY = "earendel-transcript:";
+  var LEVELS = ["normal", "reasoning", "detailed"];
+  var NAMES = {normal: t("Normale"), reasoning: t("Ragionamento"), detailed: t("Dettagliata")};
+  var memory = {};
+  var applied = {};
+
+  function chatId() {
+    var match = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9-]{1,64})/);
+    return match ? match[1] : "";
+  }
+  function stored(key) {
+    try { var value = localStorage.getItem(key); if (value !== null) return value; } catch (error) {}
+    return key in memory ? memory[key] : null;
+  }
+  function keep(key, value) {
+    memory[key] = value;
+    try { localStorage.setItem(key, value); } catch (error) {}
+  }
+  function fallback() {
+    var html = document.documentElement;
+    var value = html && html.getAttribute ? html.getAttribute("data-earendel-transcript-default") : null;
+    return LEVELS.indexOf(value) >= 0 ? value : "normal";
+  }
+  function level(id) {
+    var value = id ? stored(KEY + id) : null;
+    return LEVELS.indexOf(value) >= 0 ? value : fallback();
+  }
+
+  function style() {
+    if (document.getElementById("earendel-transcript-style") || !(document.head || document.documentElement)) return;
+    var css = document.createElement("style");
+    css.id = "earendel-transcript-style";
+    css.textContent = [
+      "html[data-earendel-transcript=normal] .earendel-reasoning{display:none!important}",
+      "[id$='-tc'] .rounded-2xl.space-y-2:not(:has(*)){display:none!important}",
+      "[id$='-tc'][data-earendel-empty] > [role=button]{pointer-events:none;cursor:default}",
+      "[id$='-tc'][data-earendel-empty] > [role=button] > div > div:last-child{display:none!important}",
+      "html[data-earendel-tools=product][data-earendel-transcript=detailed] .earendel-tool-detail{display:block!important}",
+      ".earendel-transcript-label{padding:6px 8px 2px;font-size:11px;letter-spacing:.06em;opacity:.6}",
+      ".earendel-transcript-item .tick{width:14px;flex:none}",
+    ].join("\n");
+    (document.head || document.documentElement).appendChild(css);
+  }
+
+  function header(root) {
+    for (var i = 0; i < root.children.length; i++) {
+      if (root.children[i].getAttribute("role") === "button") return root.children[i];
+    }
+    return null;
+  }
+
+  function blocks(root) {
+    var found = [];
+    var groups = root.querySelectorAll("[id$='-detail-group']");
+    for (var i = 0; i < groups.length; i++) {
+      var head = groups[i].querySelector("button[aria-expanded]");
+      if (head) found.push({key: groups[i].id, head: head, open: head.getAttribute("aria-expanded") === "true"});
+    }
+    var steps = root.querySelectorAll("[id$='-tc']");
+    for (var j = 0; j < steps.length; j++) {
+      var line = header(steps[j]);
+      if (!line) continue;
+      var box = steps[j].querySelector(".rounded-2xl.space-y-2");
+      if (box && !box.firstElementChild) steps[j].setAttribute("data-earendel-empty", "true");
+      found.push({key: steps[j].id, head: line, open: !!box, empty: steps[j].getAttribute("data-earendel-empty") === "true"});
+    }
+    var counts = {};
+    var buttons = root.querySelectorAll("button[aria-expanded]:not([aria-label])");
+    for (var k = 0; k < buttons.length; k++) {
+      var button = buttons[k];
+      var holder = button.parentElement;
+      var message = button.closest("[id^='message-']");
+      if (!holder || holder.id || !message || button.closest(".earendel-diff, [id^='earendel']")) continue;
+      holder.classList.add("earendel-reasoning");
+      counts[message.id] = (counts[message.id] || 0) + 1;
+      found.push({key: message.id + ":reasoning-" + counts[message.id], head: button, open: button.getAttribute("aria-expanded") === "true"});
+    }
+    return found;
+  }
+
+  // Each block once per level; a step with nothing inside is closed and stays so.
+  function apply(id) {
+    id = id || api.chat();
+    var chosen = level(id);
+    var html = document.documentElement;
+    if (html && html.getAttribute("data-earendel-transcript") !== chosen) html.setAttribute("data-earendel-transcript", chosen);
+    style();
+    var root = document.getElementById("messages-container");
+    if (!root) return;
+    var list = blocks(root);
+    for (var i = 0; i < list.length; i++) {
+      var block = list[i];
+      var key = id + "|" + block.key;
+      var want = chosen === "detailed" && !block.empty;
+      if (applied[key] === chosen && !(block.empty && block.open)) continue;
+      applied[key] = chosen;
+      if (block.open !== want) block.head.click();
+    }
+  }
+
+  function choose(id, value) {
+    if (!id || LEVELS.indexOf(value) < 0) return;
+    keep(KEY + id, value);
+    apply(id);
+  }
+
+  // The «…» menu of the chat's header (Navbar/Menu.svelte: #chat-context-menu-button opens a
+  // DropdownMenu of 12.5rem): the three levels on top, in its own items' look.
+  function menu() {
+    var all = document.querySelectorAll(".app-dropdown-menu");
+    for (var i = all.length - 1; i >= 0; i--) {
+      if (String(all[i].className).indexOf("max-w-[12.5rem]") >= 0) return all[i];
+    }
+    return null;
+  }
+  function close() {
+    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", code: "Escape", bubbles: true}));
+  }
+  function mark(box, id) {
+    var chosen = level(id);
+    var items = box.querySelectorAll(".earendel-transcript-item");
+    for (var i = 0; i < items.length; i++) {
+      var on = items[i].getAttribute("data-level") === chosen;
+      items[i].setAttribute("aria-checked", on ? "true" : "false");
+      items[i].querySelector(".tick").textContent = on ? "✓" : "";
+    }
+  }
+  function fill(box) {
+    var id = api.chat();
+    if (!id || !box) return;
+    if (box.querySelector(".earendel-transcript-item")) return mark(box, id);
+    var model = box.querySelector("button");
+    var line = box.querySelector("hr");
+    var first = box.firstChild;
+    var label = document.createElement("div");
+    label.className = "earendel-transcript-label";
+    label.textContent = t("Vista della trascrizione");
+    box.insertBefore(label, first);
+    LEVELS.forEach(function (value) {
+      var item = document.createElement("button");
+      item.type = "button";
+      item.className = (model ? model.className + " " : "") + "earendel-transcript-item";
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("data-level", value);
+      var tick = document.createElement("span");
+      tick.className = "tick";
+      var name = document.createElement("div");
+      name.className = "flex items-center";
+      name.textContent = NAMES[value];
+      item.appendChild(tick);
+      item.appendChild(name);
+      item.addEventListener("click", function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        choose(id, value);
+        mark(box, id);
+        close();
+      });
+      box.insertBefore(item, first);
+    });
+    var rule = document.createElement("hr");
+    rule.className = line ? line.className : "";
+    box.insertBefore(rule, first);
+    mark(box, id);
+  }
+  function wait(tries) {
+    setTimeout(function () {
+      var box = menu();
+      if (box) fill(box); else if (tries > 0) wait(tries - 1);
+    }, 50);
+  }
+  document.addEventListener("click", function (event) {
+    var target = event.target;
+    if (target && target.closest && target.closest("#chat-context-menu-button")) wait(20);
+  }, true);
+
+  document.addEventListener("earendel-appearance", function () { apply(); });
+  setInterval(function () { apply(); }, 500);
+  // `chat` is the page's chat; AppearanceCheck names one on its page, which has no /c/ address.
+  var api = {apply: apply, choose: choose, level: level, fill: fill, chat: chatId, LEVELS: LEVELS};
+  window.__earendelTranscript = api;
+})();
+
 // The composer's "+" menu (Open WebUI 0.11.4's InputMenu), checked item by item in its code (final26):
 // - Carica File / Upload Files: the file picker; kept, as "Allega un file dal Mac".
 // - Allega pagina web / Attach Webpage: Open WebUI fetches the address itself; kept, named for it.
@@ -2099,6 +2298,8 @@
   }, true);
   document.addEventListener("pointerup", function () { dragging = false; }, true);
   document.addEventListener("click", function (e) {
+    // The page's own clicks (the transcript level opening blocks) are not the person reading up.
+    if (e.isTrusted === false) return;
     var t = e.target;
     if (inside(t) && t.closest && t.closest("button[aria-expanded], summary")) stop();
   }, true);
