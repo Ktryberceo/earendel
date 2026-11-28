@@ -759,13 +759,58 @@ fn a_failed_delivery_also_says_which_helpers_worked() {
     assert!(!super::failure_with_helpers("developer_deadline", &json!({}), &[], "uno strumento").unwrap().contains("Sotto-agenti"));
 }
 
+/// Prova guidata 2026-11-27 (the «pong», his note: how the final answer is presented): a one-page
+/// game in HTML with a small server.py was delivered as «a command-line program in Python. To use
+/// it, open Terminal and type: cd …», while the page had already opened by itself beside the chat.
+/// A project with a web page at its top is delivered as a web page: where it opens, no Terminal.
+#[test]
+fn a_web_page_is_delivered_as_a_web_page_not_a_terminal_program() {
+    let dir = std::env::temp_dir().join(format!("earendel-web-delivery-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "<!doctype html><title>pong</title>").unwrap();
+    std::fs::write(dir.join("server.py"), "print('serve')\n").unwrap();
+    let shown = dir.to_string_lossy().to_string();
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None,
+        &json!({"command": "python3 server.py", "output": "serving"}), Some(&shown), &Value::Null).unwrap();
+    assert!(text.starts_with("Fatto. È una pagina web: si apre da sola nel browser accanto alla chat"), "{text}");
+    assert!(!text.contains("Terminale") && !text.contains("cd ") && !text.contains("riga di comando"), "{text}");
+    assert!(text.ends_with("Se vuoi una copia, usa Scarica."), "{text}");
+    crate::language::FORCED.with(|f| f.set(Some(true)));
+    let english = super::delivery_text(&json!({"runtime": "node", "role": "frontend"}), &json!("x"), &Value::Null, None, &Value::Null, None, &Value::Null).unwrap();
+    crate::language::FORCED.with(|f| f.set(None));
+    assert!(english.contains("It is a web page: it opens by itself in the browser beside the chat"), "{english}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same delivery's «What I did: Ho realizzato … ### Caratteristiche del gioco: - **Modalità** …»:
+/// Arc's account lost its headings and lists and was cut at 600 characters. Its lines stay, in a
+/// block of their own; a very long one is cut at a line, with «…».
+#[test]
+fn arcs_account_keeps_its_lines_and_lists() {
+    let account = "Ho realizzato un piccolo gioco di Ping Pong.\n\n### Caratteristiche\n- **Modalità**: un giocatore contro la CPU.\n- **Controlli**: il mouse.   \n\n\n\nBuon divertimento!";
+    let done = super::with_summary("Fatto.\n\nSe vuoi una copia, usa Scarica.", &json!(account));
+    assert_eq!(done, "Fatto.\n\nCosa ho fatto:\n\nHo realizzato un piccolo gioco di Ping Pong.\n\n### Caratteristiche\n- **Modalità**: un giocatore contro la CPU.\n- **Controlli**: il mouse.\n\nBuon divertimento!\n\nSe vuoi una copia, usa Scarica.");
+    let long = (0..200).map(|i| format!("- riga {i} del resoconto")).collect::<Vec<_>>().join("\n");
+    let cut = super::with_summary("Fatto.", &json!(long));
+    assert!(cut.ends_with("…") && cut.chars().count() < 2700 && cut.contains("- riga 0 del resoconto\n- riga 1"), "{}", cut.len());
+}
+
+/// «Cosa avevo previsto», the brief folded among the steps, was Italian in the English app.
+#[test]
+fn the_brief_step_follows_the_language() {
+    crate::language::FORCED.with(|f| f.set(Some(true)));
+    let label = super::owned::BRIEF_STEP;
+    assert_eq!(crate::language::tr(label), "What I planned");
+    crate::language::FORCED.with(|f| f.set(None));
+}
+
 #[test]
 fn the_delivery_says_what_arc_changed() {
     let text = "Progetto verificato.\n\nSe vuoi una copia, usa Scarica.";
     let done = super::with_summary(text, &json!("La funzione sottraeva la percentuale dal prezzo; ora applica prezzo * (1 - sconto/100)."));
     assert_eq!(done, "Progetto verificato.\n\nCosa ho fatto: La funzione sottraeva la percentuale dal prezzo; ora applica prezzo * (1 - sconto/100).\n\nSe vuoi una copia, usa Scarica.");
     assert_eq!(super::with_summary(text, &Value::Null), text);
-    assert!(super::with_summary("Fatto.", &json!("x".repeat(700))).ends_with("…"));
+    assert!(super::with_summary("Fatto.", &json!("x".repeat(3000))).ends_with("…"));
 }
 
 /// Live test 2026-10-30, b2: the checker never ran the tools (its command named a main.py nobody

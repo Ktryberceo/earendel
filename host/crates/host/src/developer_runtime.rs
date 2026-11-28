@@ -693,16 +693,54 @@ pub fn shell_path(path: &str, home: &str) -> String {
 
 /// Arc's own account of the change, labelled as such, before the download line (rc1 row 34: a
 /// question about an attached script got the corrected file and no word on what was wrong).
+/// Arc's account keeps its lines (paragraphs, headings, lists: prova guidata 2026-11-27, «pong»),
+/// spaces at line ends and runs of blank lines dropped; a long one is cut at a line, with «…».
+const SUMMARY_CHARS: usize = 2400;
+
 pub fn with_summary(text: &str, summary: &Value) -> String {
-    let summary = pycompat::text::split_ws(summary.as_str().unwrap_or("")).join(" ");
-    if summary.is_empty() {
+    let raw = summary.as_str().unwrap_or("");
+    let mut lines: Vec<String> = Vec::new();
+    for line in raw.lines().map(|l| l.trim_end().to_string()) {
+        if line.trim().is_empty() && lines.last().is_none_or(|l| l.is_empty()) {
+            continue;
+        }
+        lines.push(if line.trim().is_empty() { String::new() } else { line });
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
         return text.to_string();
     }
-    let summary = if summary.chars().count() > 600 { format!("{}…", summary.chars().take(600).collect::<String>()) } else { summary };
+    let one_line = lines.len() == 1;
+    let mut kept = String::new();
+    let mut cut = false;
+    for line in &lines {
+        if kept.chars().count() + line.chars().count() + 1 > SUMMARY_CHARS {
+            cut = true;
+            break;
+        }
+        if !kept.is_empty() {
+            kept.push('\n');
+        }
+        kept.push_str(line);
+    }
+    if kept.is_empty() {
+        kept = lines[0].chars().take(SUMMARY_CHARS).collect();
+        cut = true;
+    }
+    if cut {
+        kept = format!("{}\n…", kept.trim_end());
+        if one_line {
+            kept = kept.replace("\n…", "…");
+        }
+    }
     let tail = tr("\n\nSe vuoi una copia, usa Scarica.");
-    match text.strip_suffix(tail) {
-        Some(head) => trf!("{}\n\nCosa ho fatto: {}{}", head, summary, tail),
-        None => trf!("{}\n\nCosa ho fatto: {}", text, summary),
+    match (text.strip_suffix(tail), one_line) {
+        (Some(head), true) => trf!("{}\n\nCosa ho fatto: {}{}", head, kept, tail),
+        (None, true) => trf!("{}\n\nCosa ho fatto: {}", text, kept),
+        (Some(head), false) => trf!("{}\n\nCosa ho fatto:\n\n{}{}", head, kept, tail),
+        (None, false) => trf!("{}\n\nCosa ho fatto:\n\n{}", text, kept),
     }
 }
 
@@ -1038,6 +1076,19 @@ pub fn person_command(command: &str, root: &std::path::Path) -> (String, Vec<&'s
 pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, acceptance: &Value) -> R<String> {
     let runtime = py::dget(contract, "runtime")?;
     let window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
+    // A web page at the project's top (prova guidata 2026-11-27, «pong»: an index.html and a
+    // small server.py read as a Python command-line program): the page opens by itself beside the
+    // chat (ChatBrowser.swift), so the delivery says that, and no Terminal command.
+    let root = project_dir.filter(|d| !d.is_empty()).map(|d| local_dir(d, &std::env::var("HOME").unwrap_or_default()));
+    let has_page = root.as_ref().and_then(|r| std::fs::read_dir(r).ok()).is_some_and(|entries| {
+        entries.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.to_ascii_lowercase().ends_with(".html")) && e.path().is_file())
+    });
+    if !window && (has_page || py::dget(contract, "role")?.as_str() == Some("frontend")) {
+        return Ok(trf!(
+            "{} È una pagina web: si apre da sola nel browser accanto alla chat; il globo in alto la riapre, e la trovi anche in Artifacts.\n\nSe vuoi una copia, usa Scarica.",
+            delivery_headline(verification, concerns, acceptance)?
+        ));
+    }
     let kind = if window {
         tr("un’app con finestra")
     } else {

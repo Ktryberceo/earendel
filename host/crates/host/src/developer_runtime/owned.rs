@@ -3,6 +3,9 @@
 //! owner directories, job records and replays, the saved chat, the workspace and the job).
 
 use crate::language::{tr, trf};
+
+/// The brief, folded among a delivered job's steps (in the person's language).
+pub const BRIEF_STEP: &str = "Cosa avevo previsto";
 use super::py;
 use super::{finally, kw, s, uuid4, uuid4_hex, window_ok, Mode, Rt, RtErr, R};
 use crate::chat_agent::support::monotonic;
@@ -558,7 +561,7 @@ impl<'e> Rt<'e> {
             // The brief was shown in the future tense while the job started; once done it is a
             // folded step, not a promise above the result (S4, 2026-10-28).
             let understood = earendel_job::developer_brief::understood(&brief, 10).map_err(brief_error)?;
-            self.sync(&live, Some("note"), vec![s("Cosa avevo previsto"), s(&understood)])?;
+            self.sync(&live, Some("note"), vec![s(tr(BRIEF_STEP)), s(&understood)])?;
         }
         if py::truthy(&brief) {
             // A target no code can guarantee is said again with the result (live test 2026-10-30).
