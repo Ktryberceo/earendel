@@ -2033,6 +2033,88 @@
   };
 })();
 
+// Stays at the bottom (prova guidata 2026-11-28, defect 12 a: while Arc worked the chat did not
+// follow, and sometimes jumped back up). Open WebUI recomputes «follow» from every scroll event of
+// #messages-container (within 5 px of the bottom), so a scroll the page made itself — a block
+// re-rendering, a smooth scroll in flight — switched following off and later growth left the view
+// behind. Here only the person's own input stops following: the wheel or a finger moving up, Page
+// Up/Arrow Up/Home outside a text field, the scrollbar dragged up, a step opened to read it. Reaching
+// the bottom again, or opening another chat, follows again; while following, every change of the
+// messages keeps the view at the bottom.
+(function () {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+  var NEAR = 24;
+  var following = true, dragging = false, queued = false, touchY = null;
+  var path = location.pathname;
+  function list() { return document.getElementById("messages-container"); }
+  function gap(el) { return el.scrollHeight - el.scrollTop - el.clientHeight; }
+  function inside(node) { var el = list(); return !!(el && node && el.contains(node)); }
+  function chatChanged() {
+    if (location.pathname === path) return;
+    path = location.pathname;
+    following = true;
+  }
+  function pin() {
+    queued = false;
+    chatChanged();
+    var el = list();
+    if (el && following && gap(el) > 1) el.scrollTop = el.scrollHeight;
+  }
+  function soon() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(pin);
+  }
+  function stop() { chatChanged(); following = false; }
+  // A wheel or key upwards on a list already at its top moves nothing: following goes on.
+  function up() { var el = list(); if (el && el.scrollTop > 0) stop(); }
+  function maybeBack() {
+    requestAnimationFrame(function () { var el = list(); if (el && gap(el) <= NEAR) following = true; });
+  }
+  function typing(t) {
+    return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""));
+  }
+  var opts = {capture: true, passive: true};
+  document.addEventListener("wheel", function (e) {
+    if (!inside(e.target)) return;
+    if (e.deltaY < 0) up(); else maybeBack();
+  }, opts);
+  document.addEventListener("touchstart", function (e) {
+    touchY = e.touches && e.touches[0] ? e.touches[0].clientY : null;
+  }, opts);
+  document.addEventListener("touchmove", function (e) {
+    if (!inside(e.target) || touchY === null || !e.touches || !e.touches[0]) return;
+    var y = e.touches[0].clientY;
+    if (y > touchY + 2) up(); else if (y < touchY - 2) maybeBack();
+    touchY = y;
+  }, opts);
+  document.addEventListener("keydown", function (e) {
+    if (typing(e.target)) return;
+    if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home") up();
+    else if (e.key === "PageDown" || e.key === "ArrowDown" || e.key === "End" || e.key === " ") maybeBack();
+  }, true);
+  document.addEventListener("pointerdown", function (e) {
+    var el = list();
+    if (el && e.target === el) dragging = true; // the scrollbar belongs to the list itself
+  }, true);
+  document.addEventListener("pointerup", function () { dragging = false; }, true);
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    if (inside(t) && t.closest && t.closest("button[aria-expanded], summary")) stop();
+  }, true);
+  document.addEventListener("scroll", function (e) {
+    var el = list();
+    if (!el || e.target !== el) return;
+    if (dragging) following = gap(el) <= NEAR;
+    else if (gap(el) <= 2) following = true;
+  }, true);
+  document.addEventListener("load", soon, true); // an image that arrives grows the list
+  function start() {
+    new MutationObserver(soon).observe(document.body, {childList: true, subtree: true, characterData: true});
+  }
+  if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+})();
+
 // Steps arrive (founder, 2026-11-27: «comparsa fluida» of a job's items, like a terminal agent's).
 // Open WebUI keeps a message's blocks by their position and mounts only the new ones, so a block
 // added to the latest answer gets a short fade and rise once; inline text, earlier answers and the
