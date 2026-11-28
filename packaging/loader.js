@@ -2003,6 +2003,51 @@
   });
 })();
 
+// Steps arrive (founder, 2026-11-27: «comparsa fluida» of a job's items, like a terminal agent's).
+// Open WebUI keeps a message's blocks by their position and mounts only the new ones, so a block
+// added to the latest answer gets a short fade and rise once; inline text, earlier answers and the
+// page's first load stay still. Reduce Motion (the Mac's, or Impostazioni's rule that cancels every
+// animation) leaves it still too.
+(function () {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+  var started = Date.now();
+  var BLOCKS = {DIV: 1, DETAILS: 1, P: 1, UL: 1, OL: 1, LI: 1, PRE: 1, TABLE: 1, H1: 1, H2: 1, H3: 1, H4: 1, BLOCKQUOTE: 1, BUTTON: 1};
+  var CSS = "@keyframes earendel-arrive{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}" +
+    ".earendel-arrive{animation:earendel-arrive .28s ease-out both}" +
+    "@media (prefers-reduced-motion: reduce){.earendel-arrive{animation:none}}";
+  function style() {
+    if (document.getElementById("earendel-arrive-style")) return;
+    var s = document.createElement("style");
+    s.id = "earendel-arrive-style";
+    s.textContent = CSS;
+    (document.head || document.documentElement).appendChild(s);
+  }
+  function inside(node, root) {
+    for (var n = node.parentElement; n && n !== root; n = n.parentElement) {
+      if (n.classList && n.classList.contains("earendel-arrive")) return true;
+    }
+    return false;
+  }
+  function arrive(records) {
+    if (Date.now() - started < 2000) return;
+    var answers = document.getElementsByClassName("chat-assistant");
+    var last = answers.length ? answers[answers.length - 1] : null;
+    if (!last) return;
+    records.forEach(function (record) {
+      for (var i = 0; i < record.addedNodes.length; i++) {
+        var node = record.addedNodes[i];
+        if (node.nodeType !== 1 || !BLOCKS[node.tagName] || !last.contains(node) || inside(node, last)) continue;
+        node.classList.add("earendel-arrive");
+      }
+    });
+  }
+  function start() {
+    style();
+    new MutationObserver(arrive).observe(document.body, {childList: true, subtree: true});
+  }
+  if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+})();
+
 // Voice conversation microphone (final28): Open WebUI 0.11.4's call («In ascolto…», CallOverlay.svelte)
 // asks for the microphone with echoCancellation, so WebKit captures through Apple's voice processing.
 // On the founder's Universal Audio Thunderbolt interface (34 inputs) that processing hands the page
