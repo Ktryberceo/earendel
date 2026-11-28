@@ -456,8 +456,9 @@ fn with_one_model_a_level_loaded_for_the_classifier_while_heavy_is_missing_stand
 /// person's pick. Measured that morning: Heavy needed 45.2 with the margin, macOS had 44.7 with ordinary
 /// apps open, and the planned Heavy never loaded. 48 GB (33.8): Medium needs 37.7, so Light, as on 32
 /// and 16 GB (9.2: Light is the only level, loaded when the reading allows). 96 and 128 GB: Heavy.
-/// Downloads follow: Light, the planned level, then the others that fit the budget alone (Heavy on
-/// 64 GB, for the person who picks it).
+/// Downloads follow: Light, the planned level, then the others that fit the budget alone, Heavy only
+/// where it is the working level (2026-11-28: a 64 GB Mac's first start downloaded Heavy's 42 GB for a
+/// level it does not work on; there it downloads when the person chooses it).
 #[test]
 fn with_one_model_the_planned_level_is_the_largest_that_fits_the_budget() {
     let c = Catalog::pinned();
@@ -477,12 +478,8 @@ fn with_one_model_the_planned_level_is_the_largest_that_fits_the_budget() {
         for r in &roles {
             assert!(crate_fits(&c, *r, b), "{ram} GB: {r:?} downloaded though it can never load: {roles:?}");
         }
-        assert_eq!(roles.contains(&Role::Heavy), ram >= 64, "{ram} GB: Heavy (42.1 GB) only where it fits: {roles:?}");
+        assert_eq!(roles.contains(&Role::Heavy), level == Role::Heavy, "{ram} GB: Heavy (42.1 GB) only where it is the working level: {roles:?}");
         assert_eq!(roles.contains(&Role::Medium), ram >= 48, "{ram} GB: Medium (32.7 GB) only where it fits: {roles:?}");
-        if ram == 64 {
-            let (m, h) = (roles.iter().position(|r| *r == Role::Medium), roles.iter().position(|r| *r == Role::Heavy));
-            assert!(m < h, "64 GB: Medium before Heavy: {roles:?}");
-        }
     }
 }
 

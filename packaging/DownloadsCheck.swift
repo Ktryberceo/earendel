@@ -73,6 +73,10 @@ enum DownloadsCheck {
         // A level too large for this Mac (32 GB: Heavy) is not on its way: no chip for it, said in its row.
         let skipped = DownloadsStatus(status: status(#"{"downloads_on": true, "models": [{"name": "qwen3.5:9b", "label": "Arc Light", "state": "loaded", "usable": true}, {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "state": "skipped", "usable": false}]}"#))!
         expect(!skipped.visible && skipped.details.contains(L("troppo grande per la memoria di questo Mac: non lo scarico")), "skipped: \(skipped.details)")
+        // 64 GB, working on Medium: Heavy fits but downloads when the person chooses it (2026-11-28): no
+        // chip waiting for it, and its row says how to get it.
+        let onRequest = DownloadsStatus(status: status(#"{"downloads_on": true, "models": [{"name": "qwen3.5:9b", "label": "Arc Light", "state": "loaded", "usable": true}, {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "state": "on_request", "usable": false}]}"#))!
+        expect(!onRequest.visible && onRequest.details.contains(L("si scarica quando lo scegli")), "on request: \(onRequest.details)")
         print("PASS")
     }
 }

@@ -537,6 +537,20 @@ enum SettingsCheck {
         let download = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
         download?.performClick(nil)
         expect(sent.contains { $0.0 == "POST" && $0.1 == "/earendel/downloads/resume" }, "download resumed: \(sent.map(\.1))")
+        // 64 GB: Arc Heavy is downloaded when the person chooses it; its card's button starts it.
+        settings.fetch = { path, done in
+            done(path == "/earendel/status" ? 200 : 0, path == "/earendel/status" ? ["downloads": ["models": [
+                ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true],
+                ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "on_request", "usable": false],
+            ]]] : nil)
+        }
+        settings.show(.models, pane: 0)
+        expect(settings.localRows.map(\.canDownload) == [false, false, true], "Heavy on request: \(settings.localRows.map(\.canDownload))")
+        sent.removeAll()
+        let heavyDownload = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }
+        heavyDownload?.performClick(nil)
+        expect(sent.contains { $0.0 == "POST" && $0.1 == "/earendel/models/download" && $0.2?["role"] as? String == "heavy" }, "Heavy's download asked: \(sent.map { ($0.1, $0.2 ?? [:]) })")
+        sent.removeAll()
 
         // Nel cloud (final26 point 25): key, then «Collega», the provider's models with the table's
         // prices, a first choice of the suggested one, a switch per model, the budget at a click.

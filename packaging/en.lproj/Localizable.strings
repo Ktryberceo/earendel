@@ -1875,6 +1875,7 @@
 "Nessun livello di Arc entra adesso nella memoria libera del Mac: %@. Chiudi le app che usano più memoria e premi Riprova." = "No level of Arc fits in the Mac's free memory now: %@. Quit the apps that use the most memory and click Try again.";
 "%@ pronto." = "%@ ready.";
 "troppo grande per la memoria di questo Mac: non lo scarico" = "too large for this Mac's memory: not downloaded";
+"si scarica quando lo scegli" = "downloaded when you choose it";
 "%@ non entra nella memoria di questo Mac e non lo scarico: rispondo con %@." = "%@ does not fit in this Mac's memory and is not downloaded: %@ answers.";
 "Scrivi il tuo nome per continuare." = "Write your name to continue.";
 "Rispondo con %@, il livello che entra nella memoria di questo Mac. %@ è per i Mac con più memoria: lo uso quando lo scegli." = "%@ answers: the level that fits this Mac's memory. %@ is for Macs with more memory: I use it when you choose it.";
