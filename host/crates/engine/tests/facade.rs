@@ -825,6 +825,10 @@ fn recording_registry() -> (String, Arc<Mutex<Vec<String>>>) {
 /// but is not the working level, so it is not in the background's order (plan::download_order). Light
 /// on disk; nothing else.
 fn world_heavy_on_request() -> (Facade, Seen, Arc<Mutex<Vec<String>>>) {
+    world_heavy_on_request_retrying(Duration::from_secs(60))
+}
+
+fn world_heavy_on_request_retrying(retry_after: Duration) -> (Facade, Seen, Arc<Mutex<Vec<String>>>) {
     let dir = scratch("facade-on-request");
     let ollama = FakeOllama::new(&dir.join("ollama"));
     let light = ollama.model_v2("qwen3.5", "9b", b"L", Some(b"LP"), json!({}));
@@ -839,6 +843,7 @@ fn world_heavy_on_request() -> (Facade, Seen, Arc<Mutex<Vec<String>>>) {
     cfg.registry = registry;
     cfg.memory_budget_gb = Some(45.0);
     cfg.background = vec!["qwen3.5:9b".into()];
+    cfg.retry_after = retry_after;
     cfg.cloud = Some(Arc::new(earendel_engine::cloud::Cloud::new(&dir.join("cloud"), Box::new(earendel_engine::cloud::keys::MemoryKeys::default()), "admin-0123456789abcdef".into())));
     (Facade::start(cfg).unwrap(), seen, asked)
 }
@@ -850,9 +855,13 @@ fn heavy_row(port: u16) -> Value {
 }
 
 fn heavy_asked(asked: &Arc<Mutex<Vec<String>>>) -> bool {
+    heavy_asked_times(asked, 1)
+}
+
+fn heavy_asked_times(asked: &Arc<Mutex<Vec<String>>>, times: usize) -> bool {
     let t = std::time::Instant::now();
     while t.elapsed() < Duration::from_secs(5) {
-        if asked.lock().unwrap().iter().any(|p| p.contains("/qwen3.6/manifests/")) {
+        if asked.lock().unwrap().iter().filter(|p| p.contains("/qwen3.6/manifests/")).count() >= times {
             return true;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -887,6 +896,28 @@ fn a_chat_for_heavy_on_request_starts_its_download() {
     assert!(heavy_asked(&asked), "Heavy's download did not start: {:?}", asked.lock().unwrap());
     // The row is no longer «on_request»: the download ran (here it fails: the registry answers 404).
     assert_ne!(heavy_row(f.port())["state"], "on_request");
+}
+
+/// A chosen Heavy whose download failed is tried again after `retry_after`, as the background's
+/// models are (the bar says «riprovo tra un minuto»).
+#[test]
+fn a_failed_download_of_heavy_on_request_is_tried_again() {
+    let (f, _seen, asked) = world_heavy_on_request_retrying(Duration::from_millis(300));
+    request(f.port(), "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert!(heavy_asked_times(&asked, 2), "not tried again: {:?}", asked.lock().unwrap());
+}
+
+/// The bar's pause, then resume: a chosen Heavy goes on (resume used to clear only the flag, and the
+/// background's order has no Heavy on this Mac).
+#[test]
+fn pause_then_resume_goes_on_with_heavy_on_request() {
+    let (f, _seen, asked) = world_heavy_on_request();
+    request(f.port(), "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert!(heavy_asked_times(&asked, 1));
+    request(f.port(), "POST", "/earendel/downloads/pause", Some(json!({})));
+    std::thread::sleep(Duration::from_millis(600));
+    request(f.port(), "POST", "/earendel/downloads/resume", Some(json!({})));
+    assert!(heavy_asked_times(&asked, 2), "not resumed: {:?}", asked.lock().unwrap());
 }
 
 /// Impostazioni › Modelli, «Scarica e configura» on Arc Heavy's card (`/earendel/models/download`

@@ -130,6 +130,8 @@ fn all_gone(run: &mut Run) -> Option<Duration> {
     while t.elapsed() < LIMIT + Duration::from_secs(30) {
         let engine_gone = matches!(run.engine.try_wait(), Ok(Some(_)));
         if engine_gone && !alive(run.router) && !alive(run.model) {
+            // Gone: their pids may be reused, so the test's cleanup must not signal them.
+            (run.router, run.model) = (0, 0);
             return Some(t.elapsed());
         }
         std::thread::sleep(Duration::from_millis(100));

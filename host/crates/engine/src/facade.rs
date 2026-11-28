@@ -278,6 +278,8 @@ struct Inner {
     settle: Mutex<crate::policy::Settle>,
     /// The attached document read before its question ([`prewarm_local`]).
     warming: crate::prewarm::Warming,
+    /// Levels downloading because the person chose them ([`request_download`]): one thread each.
+    chosen: Mutex<std::collections::HashSet<String>>,
     /// The long prompt being read now, for the status line under the message (`/earendel/reading`).
     reading: crate::prewarm::Reading,
 }
@@ -334,6 +336,7 @@ impl Facade {
             policy: Mutex::new(crate::policy::Policy::with_mode(light_return_after, one_model)),
             settle: Mutex::new(crate::policy::Settle::new(room_window, engine_settle)),
             warming: Default::default(),
+            chosen: Default::default(),
             reading: Default::default(),
         });
         let stop = Arc::new(AtomicBool::new(false));
@@ -1331,19 +1334,50 @@ fn on_request(inner: &Inner, e: &Entry) -> bool {
 }
 
 /// The person chose `e` (the chat's model selector, Impostazioni › Modelli): its download starts now,
-/// with its progress in `/earendel/downloads` and in the stand-in's note. Once at a time per model.
+/// with its progress in `/earendel/downloads` and in the stand-in's note. One thread per model; a
+/// failure is tried again after `retry_after`, as the background's models are; a pause ends it, and
+/// the bar's resume starts it again ([`resume_chosen`]).
 fn request_download(inner: &Arc<Inner>, e: &Entry) {
-    if inner.cfg.downloads.lock_for(&e.name).try_lock().is_err() || inner.cfg.downloads.get(&e.name).is_some_and(|p| p.state == State::Downloading) {
+    if !inner.chosen.lock().unwrap_or_else(|p| p.into_inner()).insert(e.name.clone()) {
         return;
     }
-    inner.cfg.downloads.set_state(&e.name, State::Downloading);
+    if !inner.cfg.downloads.paused() {
+        inner.cfg.downloads.set_state(&e.name, State::Downloading);
+    }
     eprintln!("[earendel-engine] {} downloads because the person chose it", e.name);
     let (inner, e) = (inner.clone(), e.clone());
-    let _ = std::thread::Builder::new().name("download on request".into()).spawn(move || {
-        if let Err(err) = pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause) {
-            eprintln!("[earendel-engine] download of {} stopped: {err}", e.name);
+    let spawned = std::thread::Builder::new().name("download on request".into()).spawn({
+        let (inner, e) = (inner.clone(), e.clone());
+        move || {
+            loop {
+                match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause) {
+                    Ok(()) => break,
+                    Err(err) if err == crate::pull::PAUSED || inner.cfg.downloads.paused() => break,
+                    Err(err) => eprintln!("[earendel-engine] download of {} failed: {err}; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs()),
+                }
+                let since = Instant::now();
+                while since.elapsed() < inner.cfg.retry_after && !inner.cfg.downloads.paused() {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if inner.cfg.downloads.paused() {
+                    break;
+                }
+            }
+            inner.chosen.lock().unwrap_or_else(|p| p.into_inner()).remove(&e.name);
         }
     });
+    if spawned.is_err() {
+        inner.chosen.lock().unwrap_or_else(|p| p.into_inner()).remove(&e.name);
+    }
+}
+
+/// The bar's resume: a level the person chose and whose download stopped (paused, failed) goes on.
+fn resume_chosen(inner: &Arc<Inner>) {
+    for e in catalog_now(inner).entries.iter().filter(|e| on_request(inner, e)) {
+        if inner.cfg.downloads.get(&e.name).is_some_and(|p| matches!(p.state, State::Paused | State::Failed | State::Downloading)) {
+            request_download(inner, e);
+        }
+    }
 }
 
 /// "si sta ancora scaricando (45 %, circa 12 min)", "è in coda per il download", …
@@ -3374,6 +3408,9 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         }
         ("POST", "/earendel/downloads/pause") | ("POST", "/earendel/downloads/resume") => {
             inner.cfg.downloads.set_paused(req.path().ends_with("/pause"));
+            if req.path().ends_with("/resume") {
+                resume_chosen(inner);
+            }
             Response::json(200, &json!({"paused": inner.cfg.downloads.paused()}))
         }
         (_, p) if p.starts_with("/v1/") => passthrough(inner, &req),
