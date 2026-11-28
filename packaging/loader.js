@@ -2044,7 +2044,9 @@
   var BLOCKS = {DIV: 1, DETAILS: 1, P: 1, UL: 1, OL: 1, LI: 1, PRE: 1, TABLE: 1, H1: 1, H2: 1, H3: 1, H4: 1, BLOCKQUOTE: 1, BUTTON: 1};
   var CSS = "@keyframes earendel-arrive{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}" +
     ".earendel-arrive{animation:earendel-arrive .28s ease-out both}" +
-    "@media (prefers-reduced-motion: reduce){.earendel-arrive{animation:none}}";
+    "@media (prefers-reduced-motion: reduce){.earendel-arrive{animation:none}}" +
+    // A step without arguments or output opens on nothing: no empty box (defect 12 c).
+    ".rounded-2xl.p-2\\.5:empty{display:none}";
   function style() {
     if (document.getElementById("earendel-arrive-style")) return;
     var s = document.createElement("style");

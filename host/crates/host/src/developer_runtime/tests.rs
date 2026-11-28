@@ -534,8 +534,10 @@ fn the_live_view_quotes_reasoning_and_lists_the_steps_as_tool_call_rows() {
     assert_eq!((state.rows.len(), state.dropped), (live::LIVE_ROWS, 2));
     let text = state.render("").unwrap();
     assert!(text.contains("done=\"true\" duration=\"1\""));
-    assert!(text.contains("id=\"step-1\" name=\"2 passaggi precedenti\" arguments=\"{}\" result=\"&quot;&quot;\""));
-    assert!(text.ends_with(&format!("name=\"✓ passo {}\" arguments=\"{{}}\" result=\"&quot;&quot;\">\n<summary>Tool Executed</summary>\n</details>", live::LIVE_ROWS)));
+    // Prova guidata 2026-11-28 (defect 12 c): a row without arguments or output opened on empty
+    // «Input» and «Output» boxes (Open WebUI shows each when its attribute is not empty: «{}», «""»).
+    assert!(text.contains("id=\"step-1\" name=\"2 passaggi precedenti\" arguments=\"\" result=\"\""));
+    assert!(text.ends_with(&format!("name=\"✓ passo {}\" arguments=\"\" result=\"\">\n<summary>Tool Executed</summary>\n</details>", live::LIVE_ROWS)));
     assert!(!text.contains("passo 0\"") && !text.contains("*"));
     let row = live::step_blocks(&[json!({"name": "✓ esegue: cargo test · 41 s", "arguments": {"command": "cargo test 'a&b'"}, "output": "ok <fine>"})], 0);
     assert_eq!(row, "<details type=\"tool_calls\" done=\"true\" id=\"step-1\" name=\"✓ esegue: cargo test · 41 s\" arguments=\"{&quot;command&quot;: &quot;cargo test &#39;a&amp;b&#39;&quot;}\" result=\"&quot;ok &lt;fine&gt;&quot;\">\n<summary>Tool Executed</summary>\n</details>");

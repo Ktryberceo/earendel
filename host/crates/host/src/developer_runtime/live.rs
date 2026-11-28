@@ -59,24 +59,25 @@ fn step_blocks_from(rows: &[Value], dropped: usize, first: usize) -> String {
         all.push(json!({"name": format!("{dropped} {}", pick("passaggi precedenti", "earlier steps"))}));
     }
     all.extend(rows.iter().cloned());
-    let empty = Value::Object(Default::default());
     all.iter()
         .enumerate()
         .map(|(i, row)| {
+            // Empty arguments and output are left empty, not «{}» and «""»: Open WebUI shows its
+            // «Input» and «Output» boxes for any non-empty attribute (defect 12 c).
             let arguments = match row.get("arguments") {
-                Some(v) if py::truthy(v) => v,
-                _ => &empty,
+                Some(v) if py::truthy(v) => pycompat::json::dumps_utf8(v),
+                _ => String::new(),
             };
             let output = match row.get("output") {
-                Some(v) if py::truthy(v) => v.clone(),
-                _ => json!(""),
+                Some(v) if py::truthy(v) => pycompat::json::dumps_utf8(v),
+                _ => String::new(),
             };
             format!(
                 "<details type=\"tool_calls\" done=\"true\" id=\"step-{}\" name=\"{}\" arguments=\"{}\" result=\"{}\">\n<summary>Tool Executed</summary>\n</details>",
                 i + first,
                 attribute(&py::str_of(row.get("name").unwrap_or(&Value::Null))),
-                attribute(&pycompat::json::dumps_utf8(arguments)),
-                attribute(&pycompat::json::dumps_utf8(&output)),
+                attribute(&arguments),
+                attribute(&output),
             )
         })
         .collect::<Vec<_>>()

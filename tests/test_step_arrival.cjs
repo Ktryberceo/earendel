@@ -40,6 +40,8 @@ test('a new step block in the latest answer arrives with the animation', () => {
   const p = page();
   assert.ok(p.head.appended[0].textContent.includes('@keyframes earendel-arrive'));
   assert.ok(p.head.appended[0].textContent.includes('prefers-reduced-motion: reduce'));
+  // A step without arguments or output (Open WebUI's open box, «rounded-2xl … p-2.5») shows no empty box.
+  assert.ok(p.head.appended[0].textContent.includes('.rounded-2xl.p-2\\.5:empty{display:none}'), p.head.appended[0].textContent);
   p.later(3000);
   const step = el('DIV', p.latest);
   const words = el('SPAN', p.latest);
