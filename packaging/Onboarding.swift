@@ -223,6 +223,14 @@ struct OnboardingStore {
         return !FileManager.default.fileExists(atPath: marker.path)
     }
 
+    /// At the app's launch: true to show the presentation. When it was already done, the marker is
+    /// written too, for Macs that did it before the marker existed (idempotent).
+    func showAtLaunch() -> Bool {
+        if shouldShow { return true }
+        markSeen()
+        return false
+    }
+
     func markSeen() {
         defaults.set(true, forKey: Self.seenKey)
         guard let marker, !L10n.refused(marker) else { return }

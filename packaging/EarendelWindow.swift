@@ -720,7 +720,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         webView = view
         startWorkspace(view)
         // The first meeting with Arc, once after the installation; Impostazioni › Generale redoes it.
-        if OnboardingStore.app().shouldShow { startOnboarding() }
+        if OnboardingStore.app().showAtLaunch() { startOnboarding() }
         // Fetch the local entry page so its versioned input assets cannot stay
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))

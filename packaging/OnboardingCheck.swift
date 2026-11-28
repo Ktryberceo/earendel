@@ -196,6 +196,15 @@ enum OnboardingCheck {
         expect(FileManager.default.fileExists(atPath: marker.path), "Salta or Salva writes the marker beside the data")
         expect(!OnboardingStore(defaults: fresh("data-prefs-lost"), marker: marker).shouldShow,
                "preferences lost, data kept: the presentation is not shown again")
+        // A Mac that did it before the marker existed: seen in its preferences, no marker yet.
+        // The launch writes the marker, so losing the preferences later does not show it again.
+        let earlier = folder.appendingPathComponent("earlier/onboarding-seen")
+        let before = fresh("data-earlier")
+        before.set(true, forKey: OnboardingStore.seenKey)
+        expect(!OnboardingStore(defaults: before, marker: earlier).showAtLaunch(), "seen in the preferences: not shown at launch")
+        expect(FileManager.default.fileExists(atPath: earlier.path), "and the launch keeps it beside the data too")
+        expect(OnboardingStore(defaults: fresh("data-new"), marker: folder.appendingPathComponent("new/onboarding-seen")).showAtLaunch(),
+               "a new person: shown at launch")
         let support = ProcessInfo.processInfo.environment["EARENDEL_SUPPORT_DIR"] ?? ""
         expect(OnboardingStore.app().marker?.path == URL(fileURLWithPath: support).appendingPathComponent("onboarding-seen").path,
                "the app's store keeps the marker in the support folder: \(OnboardingStore.app().marker?.path ?? "none")")
