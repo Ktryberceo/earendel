@@ -4,10 +4,9 @@
 //! Each side is a local server started when the first request needs it and stopped once idle for
 //! [`VoiceConfig::idle`], so its model leaves memory when nobody speaks. The models run on the CPU
 //! or the Neural Engine, never beside the chat models on the GPU: they are not counted in the GPU
-//! budget, but a server starts only when the room the chat models are judged by
-//! ([`crate::policy::Reading::room`]: macOS's own figure while swap is steady, the strict one while it
-//! grows) holds its memory plus [`crate::catalog::AVAILABLE_MARGIN_GB`], decided under the same lock as
-//! the facade's other memory decisions. Without the room a request waits for it for at most
+//! budget, but a server starts only when the room ([`voice_room`]: the larger of the strict figure
+//! and macOS's own, swap growing or not, since a voice server is a gigabyte or so) holds its memory
+//! plus [`VOICE_MARGIN_GB`], decided under the same lock as the facade's other memory decisions. Without the room a request waits for it for at most
 //! [`VoiceConfig::room_wait`], then is refused with a sentence the person reads; a voice model never
 //! unloads a chat model.
 //!
@@ -44,6 +43,22 @@ pub struct Service {
     /// GB the server takes once its model is loaded (measured, docs/voice-comparison.md).
     pub need_gb: f64,
     pub launch: Launch,
+}
+
+/// GB kept free beside a voice server when it starts. The models' margin
+/// ([`crate::catalog::AVAILABLE_MARGIN_GB`], 5 GB) is for loads of 20–30 GB; with it a 1 GB speech
+/// server asked for 6 GB and was refused on a 64 GB Mac working on Medium (prova guidata
+/// 2026-11-27, defect 11).
+pub const VOICE_MARGIN_GB: f64 = 1.0;
+
+/// The room a voice server is judged by: the larger of the strict figure and macOS's own, whether
+/// or not swap grows. The strict figure alone, while swap grows, guards loads of tens of GB from a
+/// swap storm; a voice server is a gigabyte or so (`need_gb` in voice.json).
+pub fn voice_room(r: &Reading) -> Option<f64> {
+    match (r.strict_gb, r.macos_gb) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
 }
 
 pub struct VoiceConfig {
@@ -123,16 +138,17 @@ impl Voice {
             }
             let one = room.lock().unwrap_or_else(|e| e.into_inner());
             let r = reading();
-            let Some(a) = r.room() else { break (s, one) };
-            if service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB <= a {
+            let Some(a) = voice_room(&r) else { break (s, one) };
+            let need = service.need_gb + VOICE_MARGIN_GB;
+            if need <= a {
                 if waited {
                     eprintln!("[earendel-engine] voice: {} starts after waiting {:.1} s for room", service.name, arrived.elapsed().as_secs_f64());
                 }
                 break (s, one);
             }
-            let figure = if r.swap_growth_gb.is_some() { "strict figure, swap growing" } else { "macOS's figure" };
+            let figure = format!("strict {:.1} GB, macOS {:.1} GB{}", r.strict_gb.unwrap_or(0.0), r.macos_gb.unwrap_or(0.0), if r.swap_growth_gb.is_some() { ", swap growing" } else { "" });
             if arrived.elapsed() + pause > self.cfg.room_wait {
-                eprintln!("[earendel-engine] voice: {} not started ({:.1} GB needed with the margin, {a:.1} GB free by the {figure})", service.name, service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB);
+                eprintln!("[earendel-engine] voice: {} not started ({need:.1} GB needed with the margin, {a:.1} GB free: {figure})", service.name);
                 let why = if stt {
                     tr("Arc non riesce ad ascoltare adesso: la memoria del Mac è piena. Riprova tra poco, o scrivi il messaggio.")
                 } else {
@@ -141,7 +157,7 @@ impl Voice {
                 return Err(Refusal(503, why.into()));
             }
             if !waited {
-                eprintln!("[earendel-engine] voice: {} waits for room ({:.1} GB needed with the margin, {a:.1} GB free by the {figure})", service.name, service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB);
+                eprintln!("[earendel-engine] voice: {} waits for room ({need:.1} GB needed with the margin, {a:.1} GB free: {figure})", service.name);
                 waited = true;
             }
             drop(one);

@@ -376,8 +376,8 @@ fn the_transcriber_starts_on_first_use_and_stops_once_idle() {
 
 #[test]
 fn without_the_memory_for_it_no_speech_server_starts() {
-    // 1 GB needed + the 5 GB margin, 4 available.
-    let w = world(4.0, Duration::from_secs(300));
+    // 1 GB needed + the voice's 1 GB margin, 1.5 available.
+    let w = world(1.5, Duration::from_secs(300));
     let (status, v) = transcribe(&w, &wav(16000, 1, 8000), "it");
     assert_eq!(status, 503);
     assert!(v["error"]["message"].as_str().unwrap().starts_with("Arc non riesce ad ascoltare adesso"), "{v}");
@@ -418,14 +418,37 @@ fn a_chunk_waits_briefly_for_room_and_the_transcriber_starts_once_it_is_there() 
     assert_eq!(w.stt.launched.load(Ordering::SeqCst), 1);
 }
 
-/// While swap grows only the strict figure counts, and a refusal reaches the person as a sentence.
+/// Prova guidata 2026-11-27 (defect 11): Medium loaded on the 64 GB Mac, swap growing, the strict
+/// figure 0.0 GB: «speech waits for room (6.0 GB needed with the margin)» and «External: 503» in the
+/// chat. A voice server is a gigabyte or so: the strict figure guards loads of 20–30 GB from swap
+/// storms, so while swap grows the voice still counts macOS's own figure, with a 1 GB margin.
+#[test]
+fn a_voice_server_starts_while_swap_grows_when_macos_has_room_for_it() {
+    let swap = Arc::new(Mutex::new(20.0));
+    let read = swap.clone();
+    let w = world_with(Duration::from_secs(300), move |c| {
+        c.available_memory = Some(Arc::new(|| Some(0.0)));
+        c.macos_available = Some(Arc::new(|| Some(9.5)));
+        c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 16.0))));
+        c.swap_window = Duration::from_secs(5);
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    *swap.lock().unwrap() = 22.0;
+    let body = json!({"model": "earendel", "input": "Ciao.", "voice": "af_heart"}).to_string();
+    let (status, _, _) = post(w.port, "/v1/audio/speech", "application/json", body.as_bytes());
+    assert_eq!(status, 200);
+    assert_eq!(w.tts.launched.load(Ordering::SeqCst), 1);
+}
+
+/// While swap grows and macOS's own figure is short too, the voice does not start, and the refusal
+/// reaches the person as a sentence.
 #[test]
 fn while_swap_grows_the_voice_waits_on_the_strict_figure_and_says_why() {
     let swap = Arc::new(Mutex::new(20.0));
     let read = swap.clone();
     let w = world_with(Duration::from_secs(300), move |c| {
-        c.available_memory = Some(Arc::new(|| Some(2.0)));
-        c.macos_available = Some(Arc::new(|| Some(40.0)));
+        c.available_memory = Some(Arc::new(|| Some(0.5)));
+        c.macos_available = Some(Arc::new(|| Some(1.5)));
         c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 26.6))));
         c.swap_window = Duration::from_secs(5);
     });
