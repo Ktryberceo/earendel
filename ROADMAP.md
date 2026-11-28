@@ -186,6 +186,8 @@ Next, in this order:
    the chat does not stick to the bottom while Arc works and jumps back; `<|channel>thought` shown in the thinking;
    empty «View Result» boxes; «New Chat» header; an empty answer to a chat message; voice mode does not reopen the
    microphone after the first turn (`channels=0`).
+   Founder request 14 (2026-11-28): a transcript view like Claude's desktop app (Normal / Reasoning / Detailed),
+   default in Settings, per chat in its menu. Next session: `docs/prompts/next-session-2026-11-28.md`.
    Confirmed again: item 3 (a new chat proposes «Arc Heavy», not downloaded). Worked: first start from the zip to
    the chat in ~6 min with the nine steps; a page job (metronome) right in 80 s; a question from another chat during
    a job; Stop; Settings › Security levels. Not tried: the language switch with restart (item 8), a Mac without
