@@ -315,6 +315,7 @@ enum AppearanceCheck {
         let fixture = """
         <div id="message-m1" class="flex w-full">
         <div class="w-full space-y-2"><button type="button" aria-expanded="false" id="thinkHead"><div>Thought for 3 seconds</div></button></div>
+        <div class="w-full space-y-2"><button type="button" aria-expanded="false" id="liveHead"><div class="w-full flex shimmer">Thinking...</div></button></div>
         <div id="j-0-detail-group" class="w-full min-w-0"><div class="flex w-full min-w-0 items-center gap-2"><button aria-label="Toggle details" aria-expanded="false" id="groupHead">3 steps</button></div></div>
         <p id="answer">Done.</p>
         </div>
@@ -324,19 +325,19 @@ enum AppearanceCheck {
           var box = function(empty){ return '<div><div class="border border-gray-50 rounded-2xl my-1.5 p-2.5 space-y-2">' + (empty ? '' : '<div><div>Input</div><div class="px-1 space-y-0.5"><div class="flex gap-2 text-xs py-0.5"><span>command</span> <span>cargo test</span></div></div></div><div><div>Output</div><div class="tool-call-body"><pre>ok</pre></div></div>') + '</div></div>'; };
           var step = function(id, empty){ return '<div id="' + id + '" class="w-full"><div role="button" tabindex="0"><div class="flex"><div>v</div><div>✓ ' + id + '</div><div class="chev">⌄</div></div></div></div>'; };
           document.addEventListener('click', function(e){
-            var head = e.target.closest('#thinkHead, #groupHead, [id$="-tc"] > [role=button]');
+            var head = e.target.closest('#thinkHead, #liveHead, #innerThink, #groupHead, [id$="-tc"] > [role=button]');
             if (!head) return;
-            if (head.id === 'thinkHead') {
+            if (head.id !== 'groupHead' && head.tagName === 'BUTTON') {
               var open = head.getAttribute('aria-expanded') !== 'true';
               head.setAttribute('aria-expanded', open ? 'true' : 'false');
-              var c = document.getElementById('thinkBody');
-              if (open && !c) head.insertAdjacentHTML('afterend', '<div id="thinkBody"><blockquote>I read the folder first.</blockquote></div>');
+              var c = document.getElementById(head.id + 'Body');
+              if (open && !c) head.insertAdjacentHTML('afterend', '<div id="' + head.id + 'Body"><blockquote>I read the folder first.</blockquote></div>');
               if (!open && c) c.remove();
             } else if (head.id === 'groupHead') {
               var open = head.getAttribute('aria-expanded') !== 'true';
               head.setAttribute('aria-expanded', open ? 'true' : 'false');
               var g = document.getElementById('groupBody');
-              if (open && !g) head.parentNode.insertAdjacentHTML('afterend', '<div id="groupBody">' + step('j-0-0-tc') + step('j-0-1-tc', true) + '</div>');
+              if (open && !g) head.parentNode.insertAdjacentHTML('afterend', '<div id="groupBody">' + step('j-0-0-tc') + '<div class="w-full"><button type="button" aria-expanded="false" id="innerThink"><div>Thought for 2 seconds</div></button></div>' + step('j-0-1-tc', true) + '</div>');
               if (!open && g) g.remove();
             } else {
               var root = head.parentNode;
@@ -364,13 +365,17 @@ enum AppearanceCheck {
         func shown(_ id: String) -> Bool { run("(function(){var e=document.getElementById('\(id)'); return !!e && e.getClientRects().length > 0;})()") == "1" }
         func boxes() -> String { run("Array.prototype.map.call(document.querySelectorAll('[id$=\"-tc\"]'), function(s){var b=s.querySelector('.rounded-2xl'); return s.id + (b ? (b.getClientRects().length ? ':open' : ':hidden') : ':closed');}).join(' ')") }
 
+        // Open WebUI 0.11.4 groups consecutive reasoning and steps (MarkdownTokens getDisplayTokens): the
+        // group is open at every level, so each step is one line and the reasoning in it can show.
         level(.normal)
-        expect(!shown("thinkHead") && !shown("groupBody") && shown("groupHead") && shown("answer"),
-               "Normale: no reasoning, the steps folded in one line: think \(shown("thinkHead")) group \(shown("groupBody"))")
+        expect(!shown("thinkHead") && !shown("innerThink") && shown("groupBody") && shown("groupHead") && shown("answer") && boxes() == "j-0-0-tc:closed j-0-1-tc:closed",
+               "Normale: no reasoning, each step one line: think \(shown("thinkHead")) inner \(shown("innerThink")) group \(shown("groupBody")) \(boxes())")
+        expect(shown("liveHead"), "Normale still shows that Arc is thinking (its line, not the thoughts)")
         level(.reasoning)
-        expect(shown("thinkHead") && !shown("thinkBody") && !shown("groupBody"), "Ragionamento: the reasoning in place, folded; steps folded")
+        expect(shown("thinkHead") && shown("innerThink") && !shown("thinkHeadBody") && !shown("innerThinkBody") && boxes() == "j-0-0-tc:closed j-0-1-tc:closed",
+               "Ragionamento: the reasoning in place, folded, inside the group too; steps folded: \(boxes())")
         level(.detailed)
-        expect(shown("thinkBody") && shown("groupBody"), "Dettagliata: reasoning and steps open")
+        expect(shown("thinkHeadBody") && shown("innerThinkBody") && shown("groupBody"), "Dettagliata: reasoning and steps open")
         expect(boxes() == "j-0-0-tc:open j-0-1-tc:closed", "every step open on input and output; never an empty box: \(boxes())")
         expect(run("document.getElementById('j-0-1-tc').getAttribute('data-earendel-empty')") == "true", "the empty step is marked")
         expect(run("getComputedStyle(document.querySelector('#j-0-1-tc .chev')).display") == "none", "a step with nothing has nothing to open")
@@ -392,7 +397,7 @@ enum AppearanceCheck {
         expect(run("window.__earendelTranscript.level('chat-one') + ' ' + window.__earendelTranscript.level('chat-two')") == "detailed normal",
                "per chat: \(run("window.__earendelTranscript.level('chat-one')"))")
         _ = run("window.__earendelTranscript.apply('chat-one'); 'ok'")
-        expect(run("document.documentElement.getAttribute('data-earendel-transcript')") == "detailed" && shown("thinkBody"), "the chat's level is drawn")
+        expect(run("document.documentElement.getAttribute('data-earendel-transcript')") == "detailed" && shown("thinkHeadBody"), "the chat's level is drawn")
         // A new default in Impostazioni: other chats follow it, this one keeps its own.
         level(.reasoning)
         expect(run("window.__earendelTranscript.level('chat-one') + ' ' + window.__earendelTranscript.level('chat-two')") == "detailed reasoning",
@@ -404,7 +409,9 @@ enum AppearanceCheck {
         (function(){ var m = document.createElement('div'); m.id = 'chatMenu';
           m.className = 'app-dropdown-menu rounded-xl! p-0.5! select-none min-w-[12.5rem] max-w-[12.5rem] transition';
           m.innerHTML = '<button id="settingsItem" class="flex h-[1.6875rem] w-full items-center gap-2 rounded-xl px-2"><div class="flex items-center">Settings</div></button><hr id="rule" class="border-gray-50/30 mx-1 my-0.5">';
-          document.body.appendChild(m); window.__escapes = 0;
+          document.body.appendChild(m); window.__escapes = 0; window.__closes = 0;
+          var trigger = document.createElement('button'); trigger.id = 'chat-context-menu-button'; document.body.appendChild(trigger);
+          trigger.addEventListener('click', function () { window.__closes++; });
           document.addEventListener('keydown', function (e) { if (e.key === 'Escape') window.__escapes++; });
           window.__earendelTranscript.fill(m); window.__earendelTranscript.fill(m); return 'ok'; })()
         """)
@@ -413,7 +420,8 @@ enum AppearanceCheck {
         expect(run("document.querySelector('#chatMenu .earendel-transcript-item').className.indexOf('h-[1.6875rem]') >= 0 && document.querySelector('#chatMenu').firstElementChild.className === 'earendel-transcript-label' && document.querySelector('#chatMenu').lastElementChild.id === 'rule'") == "1",
                "in the menu's own look, above its items")
         _ = run("document.querySelector('#chatMenu [data-level=reasoning]').click(); 'ok'")
-        expect(run("window.__earendelTranscript.level('chat-one') + ' ' + window.__escapes") == "reasoning 1", "the choice is the chat's and closes the menu")
+        expect(run("window.__earendelTranscript.level('chat-one') + ' ' + window.__closes + ' ' + window.__escapes") == "reasoning 1 0",
+               "the choice is the chat's and closes the menu with its own trigger, no Escape (it stops a recording): \(run("window.__closes + ' ' + window.__escapes"))")
         expect(run(items) == "Normale|✓Ragionamento|Dettagliata", "the tick follows: \(run(items))")
     }
 

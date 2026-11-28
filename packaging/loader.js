@@ -1916,9 +1916,11 @@
 })();
 
 // Transcript view (founder request 14, 2026-11-28), as in Claude's desktop app: how much of a job's
-// story the chat shows. Normale folds each step to one line and hides the reasoning; Ragionamento
-// also shows the reasoning, folded in place; Dettagliata opens every step on its input and output,
-// and the reasoning. The default is Impostazioni › Aspetto's (the app's data-earendel-transcript-default
+// story the chat shows. Normale folds each step to one line and hides the reasoning (a block still
+// thinking keeps its «Thinking…» line, so a slow model does not look stuck); Ragionamento also shows
+// the reasoning, folded in place; Dettagliata opens every step on its input and output, and the
+// reasoning. Open WebUI groups consecutive reasoning and steps under one «Explored …» line
+// (MarkdownTokens getDisplayTokens): that group is open at every level, so each step is its own line. The default is Impostazioni › Aspetto's (the app's data-earendel-transcript-default
 // on <html>); a chat chooses its own in the «…» menu of its header (kept in this page, per chat).
 // Display only: nothing the host stores or sends changes.
 // Open WebUI 0.11.4 puts a block's content in the page only while it is open (Collapsible.svelte,
@@ -1927,7 +1929,8 @@
 // of steps is [id$=-detail-group] (its header button has an aria-label), a step is [id$=-tc] (header
 // div[role=button], its bordered box there only while open), the reasoning is a Collapsible: a
 // button[aria-expanded] without aria-label straight inside its root. A step whose box would be empty
-// (no input, no output) is marked and has nothing to open.
+// (no input, no output) is marked once it is done and has nothing to open. A <details> a model writes
+// in an answer looks the same as reasoning on the page and is treated as reasoning.
 (function () {
   if (typeof window !== "undefined" && window.__earendelTranscript) return;
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
@@ -1964,7 +1967,7 @@
     var css = document.createElement("style");
     css.id = "earendel-transcript-style";
     css.textContent = [
-      "html[data-earendel-transcript=normal] .earendel-reasoning{display:none!important}",
+      "html[data-earendel-transcript=normal] .earendel-reasoning:not(:has(.shimmer)){display:none!important}",
       "[id$='-tc'] .rounded-2xl.space-y-2:not(:has(*)){display:none!important}",
       "[id$='-tc'][data-earendel-empty] > [role=button]{pointer-events:none;cursor:default}",
       "[id$='-tc'][data-earendel-empty] > [role=button] > div > div:last-child{display:none!important}",
@@ -1987,15 +1990,15 @@
     var groups = root.querySelectorAll("[id$='-detail-group']");
     for (var i = 0; i < groups.length; i++) {
       var head = groups[i].querySelector("button[aria-expanded]");
-      if (head) found.push({key: groups[i].id, head: head, open: head.getAttribute("aria-expanded") === "true"});
+      if (head) found.push({key: groups[i].id, kind: "group", head: head, open: head.getAttribute("aria-expanded") === "true"});
     }
     var steps = root.querySelectorAll("[id$='-tc']");
     for (var j = 0; j < steps.length; j++) {
       var line = header(steps[j]);
       if (!line) continue;
       var box = steps[j].querySelector(".rounded-2xl.space-y-2");
-      if (box && !box.firstElementChild) steps[j].setAttribute("data-earendel-empty", "true");
-      found.push({key: steps[j].id, head: line, open: !!box, empty: steps[j].getAttribute("data-earendel-empty") === "true"});
+      if (box && !box.firstElementChild && !line.querySelector(".shimmer")) steps[j].setAttribute("data-earendel-empty", "true");
+      found.push({key: steps[j].id, kind: "step", head: line, open: !!box, empty: steps[j].getAttribute("data-earendel-empty") === "true"});
     }
     var counts = {};
     var buttons = root.querySelectorAll("button[aria-expanded]:not([aria-label])");
@@ -2006,7 +2009,7 @@
       if (!holder || holder.id || !message || button.closest(".earendel-diff, [id^='earendel']")) continue;
       holder.classList.add("earendel-reasoning");
       counts[message.id] = (counts[message.id] || 0) + 1;
-      found.push({key: message.id + ":reasoning-" + counts[message.id], head: button, open: button.getAttribute("aria-expanded") === "true"});
+      found.push({key: message.id + ":reasoning-" + counts[message.id], kind: "reasoning", head: button, open: button.getAttribute("aria-expanded") === "true"});
     }
     return found;
   }
@@ -2024,7 +2027,7 @@
     for (var i = 0; i < list.length; i++) {
       var block = list[i];
       var key = id + "|" + block.key;
-      var want = chosen === "detailed" && !block.empty;
+      var want = block.kind === "group" || (chosen === "detailed" && !block.empty);
       if (applied[key] === chosen && !(block.empty && block.open)) continue;
       applied[key] = chosen;
       if (block.open !== want) block.head.click();
@@ -2046,8 +2049,11 @@
     }
     return null;
   }
+  // Its own trigger closes it (common/Dropdown.svelte toggles on a click); never an Escape, which
+  // Open WebUI also reads as «cancel the recording» (VoiceRecording.svelte) and «close the dialog».
   function close() {
-    document.dispatchEvent(new KeyboardEvent("keydown", {key: "Escape", code: "Escape", bubbles: true}));
+    var trigger = document.getElementById("chat-context-menu-button");
+    if (trigger) trigger.click();
   }
   function mark(box, id) {
     var chosen = level(id);
