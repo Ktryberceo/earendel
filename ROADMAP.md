@@ -180,6 +180,12 @@ Next, in this order:
    g. Small: the downloads popover is one word wide; «✓ scrive index.html» in Italian in the English chat; the
       final check of a Python job is the syntax only, so tests are not rerun after a correction; the model's own
       test files stay in the delivered project.
+   Second guided test, 2026-11-28, on `dist-fix-prova-cb6b2612` (branch `ai/fix-prova-guidata-2026-11-27`): a-f and h
+   seen fixed live; new, handed to the same session: ChatGPT has no Reconnect though its text asks for it; reading
+   aloud refused for memory with a raw «External: 503» (the voice asks ~6 GB of room on a 64 GB Mac running Medium);
+   the chat does not stick to the bottom while Arc works and jumps back; `<|channel>thought` shown in the thinking;
+   empty «View Result» boxes; «New Chat» header; an empty answer to a chat message; voice mode does not reopen the
+   microphone after the first turn (`channels=0`).
    Confirmed again: item 3 (a new chat proposes «Arc Heavy», not downloaded). Worked: first start from the zip to
    the chat in ~6 min with the nine steps; a page job (metronome) right in 80 s; a question from another chat during
    a job; Stop; Settings › Security levels. Not tried: the language switch with restart (item 8), a Mac without
