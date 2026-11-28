@@ -17,23 +17,6 @@ projects. Once the models are downloaded, it keeps working without a network.
 The name is the one given to the most distant single star ever seen. A small light, a long way
 from the data centres.
 
-```text
-                  .                                  *
-        *                    .           your Mac
-             ┌────────────────────────────────────────────────────┐
-   .         │  Earendel.app                                      │        .
-             │                                                    │
-             │   you ── chat ──▶ Arc ──▶ a model, on this Mac     │
-             │                    │       Light · Medium · Heavy  │    *
-     *       │                    ▼                               │
-             │              your project folder                   │
-             │       write · build · test · run · deliver         │
-             │                                                    │
-             └───────────────┬────────────────────────────────────┘
-        .                    │  off until you turn it on            .
-                             ▼
-                  cloud models, under a daily budget
-```
 
 ## Status: alpha
 
@@ -80,13 +63,11 @@ You need a Mac with Apple Silicon and macOS 14 or later.
 4. Write to Arc. Attach a file with + or by dragging it on the chat. Ask for a program, a page or
    an analysis, and Arc makes a project for it.
 
-```text
-   memory        works on         model
-  ─────────────────────────────────────────────────────────
-   any           Light            Qwen3.5 4B         Q8
-   64 GB         Medium           Gemma 4 26B-A4B    Q8
-   more          Heavy            Qwen3.6 35B-A3B    Q8
-```
+| Memory | Arc works on | Model |
+|---|---|---|
+| any | Light | Qwen3.5 4B, Q8 |
+| 64 GB | Medium | Gemma 4 26B-A4B, Q8 |
+| more | Heavy | Qwen3.6 35B-A3B, Q8 |
 
 Nothing else to install for the chat, Python projects and web pages: the model engine, a Python
 and web search are inside the app. Projects in Node, Rust or a compiled language need that
