@@ -641,7 +641,7 @@ The PyO3 bridge costs ≈ 2 agent-days (maturin build, signing the extension in 
 ## 5. Measured gains and costs
 
 No model was run. Measured 2026-10-25 between 02:20 and 02:50 on the development Mac (M2 Max,
-64 GB, macOS 27) while other projects saturated it: load average 270–500 (a Discman simulator,
+64 GB, macOS 27) while other projects saturated it: load average 270–500 (another project's iOS simulator,
 `xcodebuild`, a geometry benchmark, a Heavy bench run in Ollama, three other `check.sh` runs) and
 27 % free memory. Wall-clock times are therefore inflated and noisy; for each I report the minimum
 and the median of repeated runs, and CPU time where it is load-independent. Scripts are in

@@ -3,8 +3,9 @@
 !.env.example
 data/
 dist/
-primo-accesso.txt
-utente-accesso.txt
+*-accesso.txt
+# Sealed requests of the human test gate: kept out of the public repository
+/bench/gate/
 searxng/settings.yml
 .DS_Store
 backups/

@@ -65,7 +65,7 @@ Later starts are `docker compose up -d`. Stop with `docker compose down`.
 
 Chat: [http://127.0.0.1:47321](http://127.0.0.1:47321)
 
-The first account comes from `.env` (`WEBUI_ADMIN_EMAIL` / `WEBUI_ADMIN_PASSWORD`). Signup then closes. Utente's account is `utente@earendel.local`; the password is in `utente-accesso.txt`, mode `600`, and is not in git.
+The first account comes from `.env` (`WEBUI_ADMIN_EMAIL` / `WEBUI_ADMIN_PASSWORD`). Signup then closes. The example account is `utente@earendel.local`; the password is in `utente-accesso.txt`, mode `600`, and is not in git.
 
 Postgres, Qdrant, and SearXNG have no published port. Open WebUI listens only on this Mac. In the chat, attach a file to ask about it. Turn on web search on the message to search the web.
 

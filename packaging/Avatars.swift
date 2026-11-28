@@ -92,7 +92,7 @@ struct AvatarPrefs {
     }
 }
 
-/// "Giuseppe Albrizio" → "GA", "arc" → "A"; `letters` keeps what was typed (for the initials field).
+/// "Ada Rossi" → "AR", "arc" → "A"; `letters` keeps what was typed (for the initials field).
 func avatarInitials(from text: String, letters: Bool = false) -> String {
     let words = text.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
     if letters { return words.joined().uppercased() }

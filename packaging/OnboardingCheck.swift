@@ -233,7 +233,7 @@ enum OnboardingCheck {
         expect(view.nameField.accessibilityLabel() == "Nome" && view.callField.accessibilityLabel() == "Arc ti chiama", "fields labelled: \(view.nameField.accessibilityLabel() ?? "nil")")
         view.continuePressed(nil)
         expect(view.flow.step == .name, "no name, no next step")
-        view.nameField.stringValue = "Giuseppe Albrizio"
+        view.nameField.stringValue = "Ada Rossi"
         view.callField.stringValue = "Beppe"
         view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         expect(view.primary.isEnabled && view.primary.title == "Continua", "a name enables Continua")
@@ -257,7 +257,7 @@ enum OnboardingCheck {
         expect(host.calls.isEmpty && log.saves.isEmpty && OnboardingStore(defaults: defaults).shouldShow, "nothing is saved before Salva")
         view.continuePressed(nil)
 
-        expect(defaults.string(forKey: "EarendelPersonName") == "Giuseppe Albrizio", "the name is Generale's")
+        expect(defaults.string(forKey: "EarendelPersonName") == "Ada Rossi", "the name is Generale's")
         expect(defaults.string(forKey: OnboardingStore.callNameKey) == "Beppe", "the name Arc uses")
         expect(defaults.string(forKey: "chatLocale") == "en-US" && language == "en-US", "the chat's language, and the chat is told")
         expect(defaults.string(forKey: OnboardingStore.aboutKey) == "Sviluppo app per il Mac. Voglio aiuto con i test.", "the about line")
@@ -265,7 +265,7 @@ enum OnboardingCheck {
         expect(defaults.object(forKey: OnboardingStore.readAloudKey) as? Bool == false && !OnboardingStore.dictation(defaults) && voice == false, "voice off")
         expect(laidOut >= 1 && LayoutPreset.current(defaults) == .develop, "Salva keeps the chosen layout in the window's own state")
         expect(log.saves.count == 1 && log.saves[0].0 == "sage" && log.saves[0].1 == .system, "accent and theme through Aspetto: \(log.saves)")
-        expect(host.texts == ["Mi chiamo Giuseppe Albrizio. Chiamami Beppe.", "Rispondimi in inglese.",
+        expect(host.texts == ["Mi chiamo Ada Rossi. Chiamami Beppe.", "Rispondimi in inglese.",
                               "Di me e di Earendel: Sviluppo app per il Mac. Voglio aiuto con i test.",
                               "I miei progetti sono in /Users/someone/Code."], "the memory, confirmed: \(host.texts)")
         expect(host.calls.allSatisfy { $0 == "POST /earendel/memory/entries" }, "added as entries the person wrote, never as proposals")
@@ -352,10 +352,10 @@ enum OnboardingCheck {
         let view = make(fresh("account-name"), host: FakeMemoryHost(), log: LookLog(), voice: false)
         var names: [String] = []
         view.onName = { names.append($0) }
-        view.nameField.stringValue = "  Giuseppe Albrizio "
+        view.nameField.stringValue = "  Ada Rossi "
         go(view, .summary)
         view.continuePressed(nil)
-        expect(names == ["Giuseppe Albrizio"], "Salva renames the chat account: \(names)")
+        expect(names == ["Ada Rossi"], "Salva renames the chat account: \(names)")
         let skipped = make(fresh("account-skip"), host: FakeMemoryHost(), log: LookLog(), voice: false)
         var none: [String] = []
         skipped.onName = { none.append($0) }

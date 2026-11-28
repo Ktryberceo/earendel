@@ -103,7 +103,7 @@ enum WorkspaceExtrasCheck {
                "argv and timeout: \(String(describing: timedOut.commands.first))")
 
         // Avatars: Arc in Night with Ice marks, the person in Ice with Night letters, both AA.
-        expect(avatarInitials(from: "Giuseppe Albrizio") == "GA" && avatarInitials(from: "arc") == "A" && avatarInitials(from: "") == "", "initials")
+        expect(avatarInitials(from: "Ada Rossi") == "AR" && avatarInitials(from: "arc") == "A" && avatarInitials(from: "") == "", "initials")
         expect(contrast(AvatarArt.night, AvatarArt.ice) >= 4.5, "letters on the person's avatar: \(contrast(AvatarArt.night, AvatarArt.ice))")
         for kind in ArcAvatar.allCases {
             let image = AvatarArt.arc(kind, side: 64)
@@ -118,10 +118,10 @@ enum WorkspaceExtrasCheck {
         let defaults = UserDefaults(suiteName: "earendel-extras-\(UUID().uuidString)")!
         let prefs = AvatarPrefs(defaults: defaults, folder: temp.appendingPathComponent("support"))
         expect(prefs.arc == .circle && prefs.person == .initials && prefs.initials == "", "defaults: the Earendel circle, initials")
-        prefs.name = "  Giuseppe Albrizio "
-        expect(prefs.name == "Giuseppe Albrizio" && prefs.initials == "GA", "initials from the name")
-        prefs.initials = "g.a.x"
-        expect(prefs.initials == "GA", "typed initials, two letters: \(prefs.initials)")
+        prefs.name = "  Ada Rossi "
+        expect(prefs.name == "Ada Rossi" && prefs.initials == "AR", "initials from the name")
+        prefs.initials = "a.r.x"
+        expect(prefs.initials == "AR", "typed initials, two letters: \(prefs.initials)")
         let person = AvatarArt.person(prefs, side: 64)
         expect(near(pixel(person, 6, 32), AvatarArt.ice) || near(pixel(person, 10, 32), AvatarArt.ice), "the person's avatar is Ice")
         let picture = NSImage(size: NSSize(width: 300, height: 200), flipped: false) { rect in

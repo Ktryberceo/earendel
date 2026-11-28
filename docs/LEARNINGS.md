@@ -568,7 +568,7 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 - **2026-10-16 — Heavy can run away.** In the single-JSON loop Heavy lost 3 of 12 rounds to
   50–58 KB of unusable output (`model_output_too_large`). Small tool calls avoid it.
 - **2026-10-16 — Docker Desktop returns freed disk space lazily;** the stopped container
-  `discman-qdrant-1` holds Discman's data — never prune it (founder: ask the Disctale/Discman
+  `discman-qdrant-1` holds another project's data — never prune it (founder: ask that project's
   owner first).
 
 - **2026-10-30 — Open WebUI drops the model's system prompt from the call after a tool result.**
@@ -2088,7 +2088,7 @@ within ten minutes from heat.
 
 - **2026-10-24 — A cleanup brief must name only paths this project created.** The disk-cleanup brief
   listed "scratchpads under /private/tmp/claude-501 older than today" as Earendel's disposables;
-  that folder holds every Claude session's scratchpad, of every project. Three Discman scratchpads
+  that folder holds every Claude session's scratchpad, of every project. Three scratchpads of another project
   (~5 GB) went to the Trash and were lost when it was emptied. Scope deletions by this project's
   path prefix and have the session ask before touching anything else.
 

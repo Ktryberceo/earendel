@@ -86,6 +86,7 @@ revert before merging. This is what makes the system improve on its own instead 
 - **Do not open `bench/gate/`** unless you are running the human test gate on a release
   candidate. Those sealed requests decide when the founder is told the product is ready; a session
   that has read them must not tune prompts, tools, routing or the reviewer afterwards.
+  The folder is not in the public repository: it exists only on the founder's Mac.
 - Record failures as failures, with their cause. A partial result is reported as partial.
 
 ## 5. Decision authority
