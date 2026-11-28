@@ -2770,3 +2770,28 @@ fn the_downloads_say_which_level_the_engine_keeps_for_work() {
     let (_, body) = request(world_with(vec![], |_| {}).port, "GET", "/earendel/downloads", None);
     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["working"], Value::Null, "no budget, no plan");
 }
+
+/// The level a chat turn ran at: in the done frame, and kept by the turn id the chat filter puts in
+/// the options so the page can show it beside the answer's model (2026-11-29).
+#[test]
+fn the_level_a_turn_ran_at_is_reported_and_kept_by_turn() {
+    let w = world(vec![]);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "think": true,
+        "options": {"thinking_budget_tokens": 768, "earendel_turn": "msg-1"}, "messages": [{"role": "user", "content": "2+2"}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["earendel_reasoning"]["level"], "medio");
+    let (status, body) = request(w.port, "GET", "/earendel/reasoning/applied?turn=msg-1,msg-2", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["turns"]["msg-1"]["level"], "medio");
+    assert!(v["turns"].get("msg-2").is_none());
+    let seen = w.seen.lock().unwrap();
+    let (_, _, sent) = seen.iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").unwrap();
+    assert!(sent.get("earendel_turn").is_none() && sent["options"].is_null(), "the turn id stays in the engine: {sent}");
+    drop(seen);
+    let (status, body) = request(w.port, "GET", "/earendel/reasoning", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["models"]["qwen3.5:9b"]["levels"].as_array().is_some_and(|l| l.iter().any(|x| x["id"] == "massimo")), "{v}");
+}

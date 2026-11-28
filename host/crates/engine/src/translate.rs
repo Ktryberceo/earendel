@@ -15,6 +15,7 @@
 //! (Ollama emits a call only when it is complete); the last frame is `done: true` with Ollama's
 //! counts and durations (nanoseconds) from llama-server's `timings` and `usage`.
 
+use earendel_core::thinking::{self, Applied, Control};
 use serde_json::{json, Map, Value};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -148,7 +149,7 @@ fn sampling(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, V
     Ok(())
 }
 
-fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Value>, router_model: &str) -> Result<(), String> {
+fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Value>, router_model: &str, control: Control) -> Result<Applied, String> {
     out.insert("model".into(), json!(router_model));
     let stream = body["stream"].as_bool().unwrap_or(true);
     out.insert("stream".into(), json!(stream));
@@ -168,19 +169,13 @@ fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Val
     // Stopping reasoning in the sampler instead was measured unreliable on llama.cpp b12649 for
     // Inkling 2 Mini Q8_0 (budgets 0, 8 and 16 ran to the output cap with no answer; 1 and 64 did
     // not): the template switch stays, the only one that turns reasoning off for every family.
-    match &body["think"] {
-        Value::Bool(b) => {
-            kwargs.insert("enable_thinking".into(), json!(b));
-            if !b {
-                kwargs.insert("reasoning_effort".into(), json!("none"));
-            }
-        }
-        Value::String(level) => {
-            kwargs.insert("enable_thinking".into(), json!(true));
-            kwargs.insert("reasoning_effort".into(), json!(level));
-            out.insert("reasoning_effort".into(), json!(level));
-        }
-        _ => {}
+    // What this template reads (earendel_core::thinking): only that is sent, and the level that
+    // holds is reported back.
+    let cap = body["options"]["thinking_budget_tokens"].as_u64().or_else(|| body["thinking_budget_tokens"].as_u64());
+    let applied = thinking::apply(control, &body["think"], cap, caller_bound(body, defaults).is_some());
+    kwargs.extend(applied.vars.clone());
+    if let Some(effort) = &applied.effort {
+        out.insert("reasoning_effort".into(), json!(effort));
     }
     out.insert("chat_template_kwargs".into(), Value::Object(kwargs));
     // Reuse the slot's cached prefix (llama-server's default, stated so it cannot drift).
@@ -196,7 +191,20 @@ fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Val
         Value::String(s) if s.is_empty() => {}
         other => return Err(format!("invalid format: {other}")),
     }
-    sampling(out, body, defaults)
+    sampling(out, body, defaults)?;
+    // The level's cap holds over the caller's looser one; none when thinking is off.
+    match applied.tokens {
+        Some(tokens) if applied.level != thinking::OFF => {
+            out.insert("thinking_budget_tokens".into(), json!(tokens));
+        }
+        _ if applied.level == thinking::OFF => {
+            if !body["options"]["thinking_budget_tokens"].is_u64() {
+                out.remove("thinking_budget_tokens");
+            }
+        }
+        _ => {}
+    }
+    Ok(applied)
 }
 
 /// One Ollama chat message as an OpenAI one. `pending` holds the ids of the last assistant's
@@ -259,13 +267,19 @@ fn message(m: &Value, index: usize, pending: &mut Vec<String>) -> Result<Value, 
 }
 
 pub fn chat_request(body: &Value, defaults: &Map<String, Value>, router_model: &str) -> Result<Value, String> {
+    chat_request_with(body, defaults, router_model, Control::Unknown).map(|(v, _)| v)
+}
+
+/// [`chat_request`] for a model whose template's reasoning control is known (`control`), with the
+/// level the request runs at.
+pub fn chat_request_with(body: &Value, defaults: &Map<String, Value>, router_model: &str, control: Control) -> Result<(Value, Applied), String> {
     let messages = body["messages"].as_array().ok_or("messages must be a list")?;
     let mut out = Map::new();
-    common(&mut out, body, defaults, router_model)?;
+    let applied = common(&mut out, body, defaults, router_model, control)?;
     // Optional per-chat budget from the developer job. Existing explicit sampling
     // options take precedence over this portable envelope field.
     if let Some(tokens) = body["thinking_budget_tokens"].as_u64() {
-        if body["options"].get("thinking_budget_tokens").is_none() {
+        if body["options"].get("thinking_budget_tokens").is_none() && !out.contains_key("thinking_budget_tokens") {
             out.insert("thinking_budget_tokens".into(), json!(tokens));
         }
     }
@@ -275,11 +289,16 @@ pub fn chat_request(body: &Value, defaults: &Map<String, Value>, router_model: &
     if let Some(tools) = body["tools"].as_array().filter(|t| !t.is_empty()) {
         out.insert("tools".into(), Value::Array(tools.clone()));
     }
-    Ok(Value::Object(out))
+    Ok((Value::Object(out), applied))
 }
 
 /// `/api/generate` with a prompt: the model's template applies, as in Ollama (no `raw`).
 pub fn generate_request(body: &Value, defaults: &Map<String, Value>, router_model: &str) -> Result<Value, String> {
+    generate_request_with(body, defaults, router_model, Control::Unknown).map(|(v, _)| v)
+}
+
+/// [`generate_request`] with the template's reasoning control, as [`chat_request_with`].
+pub fn generate_request_with(body: &Value, defaults: &Map<String, Value>, router_model: &str, control: Control) -> Result<(Value, Applied), String> {
     let mut messages = vec![];
     if let Some(s) = body["system"].as_str().filter(|s| !s.is_empty()) {
         messages.push(json!({"role": "system", "content": s}));
@@ -291,7 +310,7 @@ pub fn generate_request(body: &Value, defaults: &Map<String, Value>, router_mode
     messages.push(user);
     let mut b = body.clone();
     b["messages"] = Value::Array(messages);
-    chat_request(&b, defaults, router_model)
+    chat_request_with(&b, defaults, router_model, control)
 }
 
 pub fn embed_request(body: &Value, router_model: &str) -> Result<Value, String> {
@@ -344,6 +363,8 @@ pub struct Stream {
     prompt_ms: Option<f64>,
     predicted_ms: Option<f64>,
     calls_sent: bool,
+    /// The level the request ran at (`earendel_reasoning` in the done frame).
+    reasoning: Option<Value>,
 }
 
 impl Stream {
@@ -362,7 +383,14 @@ impl Stream {
             prompt_ms: None,
             predicted_ms: None,
             calls_sent: false,
+            reasoning: None,
         }
+    }
+
+    /// The level the request runs at, for the done frame (thinking::Applied::record).
+    pub fn with_reasoning(mut self, record: Option<Value>) -> Stream {
+        self.reasoning = record;
+        self
     }
 
     fn frame(&self, content: &str, thinking: &str, calls: Option<Value>, done: bool) -> Value {
@@ -498,6 +526,9 @@ impl Stream {
         f["prompt_eval_duration"] = json!(ns(self.prompt_ms));
         f["eval_count"] = json!(self.predicted_n.unwrap_or(0));
         f["eval_duration"] = json!(ns(self.predicted_ms));
+        if let Some(r) = &self.reasoning {
+            f["earendel_reasoning"] = r.clone();
+        }
     }
 
     /// The closing `done: true` frame (after any tool calls not sent yet).

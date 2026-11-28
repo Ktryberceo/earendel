@@ -263,3 +263,39 @@ fn the_done_frame_reports_the_reused_prompt_tokens() {
     unknown.push(&json!({"choices": [{"index": 0, "delta": {"content": "Ok"}, "finish_reason": "stop"}]}));
     assert!(unknown.finish().get("prompt_cached_count").is_none(), "not reported is not zero");
 }
+
+/// The engine sends each template only the variable it reads, and says the level that ran
+/// (earendel_core::thinking, 2026-11-29).
+#[test]
+fn each_template_gets_only_its_own_reasoning_variable_and_the_level_is_reported() {
+    use earendel_core::thinking::{Control, FAMILIES};
+    use earendel_engine::translate::chat_request_with;
+    let msg = json!([{"role": "user", "content": "hi"}]);
+    let qwen = Control::Switch { default_on: true };
+    let (off, applied) = chat_request_with(&json!({"model": "m", "messages": msg, "think": false}), &Map::new(), "m", qwen).unwrap();
+    assert_eq!(off["chat_template_kwargs"], json!({"preserve_thinking": true, "enable_thinking": false}));
+    assert_eq!(applied.level, "spento");
+    let inkling = FAMILIES.iter().find(|f| f.id == "inkling2").unwrap().control;
+    let (off, _) = chat_request_with(&json!({"model": "m", "messages": msg, "think": false}), &Map::new(), "m", inkling).unwrap();
+    assert_eq!(off["chat_template_kwargs"], json!({"preserve_thinking": true, "reasoning_effort": "none"}));
+    // Above the chat's old ceiling: the level reaches the model with its own cap.
+    let (deep, applied) = chat_request_with(&json!({"model": "m", "messages": msg, "think": "massimo"}), &Map::new(), "m", qwen).unwrap();
+    assert_eq!(deep["thinking_budget_tokens"], 12_288);
+    assert_eq!(deep["chat_template_kwargs"]["enable_thinking"], true);
+    assert!(deep.get("reasoning_effort").is_none());
+    assert_eq!(applied.level, "massimo");
+    // The chat filter's cap holds and names the level.
+    let body = json!({"model": "m", "messages": msg, "think": true, "options": {"thinking_budget_tokens": 384, "reasoning_budget_message": "x"}});
+    let (capped, applied) = chat_request_with(&body, &Map::new(), "m", qwen).unwrap();
+    assert_eq!((capped["thinking_budget_tokens"].as_i64(), applied.level.as_str()), (Some(384), "basso"));
+}
+
+/// The done frame says the level that ran, so a job's journal and the bench can name it.
+#[test]
+fn the_done_frame_names_the_level_that_ran() {
+    let mut s = Stream::new("m", Mode::Chat).with_reasoning(Some(json!({"model": "Qwen3.6 35B-A3B", "level": "alto", "tokens": 1536, "effort": null})));
+    s.push(&json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}));
+    let done = s.response();
+    assert_eq!(done["earendel_reasoning"]["level"], "alto");
+    assert_eq!(done["earendel_reasoning"]["model"], "Qwen3.6 35B-A3B");
+}

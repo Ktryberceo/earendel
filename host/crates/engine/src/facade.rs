@@ -267,6 +267,9 @@ struct Inner {
     /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
     light_held: AtomicBool,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
+    /// The level each recent chat turn ran at, by the turn id the chat filter puts in the options
+    /// (`earendel_turn`): the page shows it beside the answer's model.
+    applied: Mutex<std::collections::VecDeque<(String, Value)>>,
     /// Models that load without `mlock` since a load with it failed.
     mlock_dropped: Mutex<std::collections::HashSet<String>>,
     /// Swap used (GB) as the reaper read it, within [`FacadeConfig::swap_window`].
@@ -331,6 +334,7 @@ impl Facade {
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
             meta: Mutex::new(HashMap::new()),
+            applied: Mutex::new(std::collections::VecDeque::new()),
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
             swap_seen: Mutex::new(std::collections::VecDeque::new()),
             policy: Mutex::new(crate::policy::Policy::with_mode(light_return_after, one_model)),
@@ -1417,6 +1421,38 @@ fn metadata(inner: &Inner, r: &Resolved) -> Option<Map<String, Value>> {
     cache.entry(r.model.clone()).or_insert_with(|| crate::gguf::metadata(&r.model).ok()).clone()
 }
 
+/// Keep the level a chat turn ran at (the last 200 turns).
+fn remember_applied(inner: &Inner, turn: &str, record: &Value) {
+    let mut list = inner.applied.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|(t, _)| t != turn);
+    list.push_back((turn.to_string(), record.clone()));
+    while list.len() > 200 {
+        list.pop_front();
+    }
+}
+
+/// `GET /earendel/reasoning/applied?turn=a,b`: the level each of these chat turns ran at.
+fn applied_for(inner: &Inner, query: &str) -> Value {
+    let wanted: Vec<&str> = query.split('&').filter_map(|kv| kv.strip_prefix("turn=")).flat_map(|v| v.split(',')).filter(|t| !t.is_empty()).take(100).collect();
+    let list = inner.applied.lock().unwrap_or_else(|e| e.into_inner());
+    let found: Map<String, Value> = list.iter().filter(|(t, _)| wanted.contains(&t.as_str())).map(|(t, v)| (t.clone(), v.clone())).collect();
+    json!({"turns": found})
+}
+
+/// `GET /earendel/reasoning`: for each chat model on this Mac, the levels its template really has
+/// and its defaults (earendel_core::thinking), keyed by the caller's name, with the model's title.
+fn reasoning_table(inner: &Inner) -> Value {
+    let mut models = Map::new();
+    for e in catalog_now(inner).entries.iter().filter(|e| e.role.chat()) {
+        let Ok(r) = inner.cfg.store.resolve(e) else { continue };
+        let family = earendel_core::thinking::family_of(metadata(inner, &r).as_ref());
+        let mut row = earendel_core::thinking::describe(&family);
+        row["title"] = json!(e.title());
+        models.insert(e.name.clone(), row);
+    }
+    json!({"models": models})
+}
+
 fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
     if r.entry.embedding {
         return vec!["embedding"];
@@ -1940,14 +1976,20 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
         return Response::json(200, &f);
     }
+    // What this model's template reads to think more or less (earendel_core::thinking), from its file.
+    let family = earendel_core::thinking::family_of(metadata(inner, &r).as_ref());
     let request = match mode {
-        Mode::Chat => translate::chat_request(&body, &r.params, &id),
-        Mode::Generate => translate::generate_request(&body, &r.params, &id),
+        Mode::Chat => translate::chat_request_with(&body, &r.params, &id, family.control),
+        Mode::Generate => translate::generate_request_with(&body, &r.params, &id, family.control),
     };
-    let request = match request {
+    let (request, applied) = match request {
         Ok(v) => v,
         Err(e) => return Response::error(400, &e),
     };
+    let reasoning = applied.record(&r.entry.title());
+    if let Some(turn) = body["options"]["earendel_turn"].as_str().filter(|t| !t.is_empty() && t.len() <= 80) {
+        remember_applied(inner, turn, &reasoning);
+    }
     if mode == Mode::Chat && crate::prewarm::is_prewarm(&body) {
         if note.is_some() {
             // Another model would stand in: its slot is not the question's.
@@ -2084,7 +2126,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Ok(v) => v,
             Err(e) => return Response::error(500, &format!("llama-server answered something that is not JSON: {e}")),
         };
-        let mut s = Stream::new(&name, mode);
+        let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
         s.push(&v);
         save_slot(&inner.cfg, &id, &chat, slots::Usage::of(&v));
         slot_guard.disarm();
@@ -2108,7 +2150,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             let _guard = InFlight::new(&inner, &id, &body["keep_alive"]);
             // The slot stays taken while the answer streams; freed here on every way out.
             let mut slot_guard = slot_guard;
-            let mut s = Stream::new(&name, mode);
+            let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
             if let Some(n) = &note {
                 out.send(format!("{}\n", text_frame(&name, mode, n, false)).as_bytes())?;
             }
@@ -3257,6 +3299,8 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         // The host: the file was removed, a newer one attached or the window closed.
         ("POST", "/earendel/prewarm/cancel") => Response::json(200, &json!({"cancelled": inner.warming.cancel_all()})),
         ("GET", "/earendel/downloads") => downloads_status(inner),
+        ("GET", "/earendel/reasoning") => Response::json(200, &reasoning_table(inner)),
+        ("GET", "/earendel/reasoning/applied") => Response::json(200, &applied_for(inner, req.target.split_once('?').map_or("", |(_, q)| q))),
         ("GET", "/earendel/machine") => Response::json(200, &machine(inner)),
         ("POST", "/earendel/models/use") => {
             // Changes what a level loads: Earendel's settings only (the cloud gate's admin token).
