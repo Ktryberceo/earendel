@@ -496,6 +496,9 @@ pub struct ToolState {
     /// The vision model could not answer once in this job (in «one» it cannot load beside the worker):
     /// later view_image calls are refused at once instead of waiting again (collaudo-app, build 20: 50 s).
     pub vision_down: bool,
+    /// The model and the level its last turn thought at, as the engine applied them
+    /// (`earendel_reasoning`): the delivery's facts and the bench rows name them.
+    pub reasoning: Option<Value>,
     /// What the model ran itself (run_command, run_check, check_web), the last run per file or
     /// command: the facts the delivery lists (founder decision 2026-11-25: no verdict, only facts).
     pub ran: Vec<Value>,
@@ -4053,10 +4056,12 @@ impl Job {
     /// earlier tests, then the model's own last run per file or command. Never a verdict.
     pub fn facts(&self) -> Vec<Value> {
         let st = self.st();
-        let mut out: Vec<Value> = st.feedback.iter().map(|row| {
+        // First the model and how much it thought, as the engine ran it (2026-11-29).
+        let mut out: Vec<Value> = st.tl.reasoning.iter().map(|r| json!({"what": "reasoning", "by": "engine", "model": r["model"], "level": r["level"], "tokens": r["tokens"]})).collect();
+        out.extend(st.feedback.iter().map(|row| {
             let what = format!("{} {}", py::str_or_empty(get(row, "profile")), py::str_or_empty(get(row, "path"))).trim().to_string();
             ran_entry(&what, row, "host")
-        }).collect();
+        }));
         if let Some((passed, output)) = &st.tl.existing_tests_outcome {
             out.push(json!({"what": "existing_tests", "by": "host", "ok": passed, "exit_code": Value::Null, "excerpt": text::head(output, 200)}));
         }
@@ -4260,6 +4265,7 @@ impl Job {
             ("actor", s("tool_loop")),
             ("turns", json!(turns)),
             ("finish_attempts", json!(st.tl.finish_attempts)),
+            ("reasoning", st.tl.reasoning.clone().unwrap_or(Value::Null)),
             ("tool_counts", Value::Object(st.tl.tool_counts.clone())),
             (
                 "phase_seconds",
@@ -4978,6 +4984,10 @@ impl Job {
             self.tl(|t| t.act_now = false);
             if let Some(journal) = self.journal() {
                 journal.model_call(turn, "actor", &metrics);
+            }
+            if let Some(r) = get(&metrics, "earendel_reasoning").as_object() {
+                let r = Value::Object(r.clone());
+                self.tl(|t| t.reasoning = Some(r));
             }
             let (eval_count, eval_duration) = (get(&metrics, "eval_count").clone(), get(&metrics, "eval_duration").clone());
             if py::truthy(&eval_count) && py::truthy(&eval_duration) {

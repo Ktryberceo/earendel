@@ -4421,3 +4421,21 @@ fn a_plan_left_untouched_is_brought_back_to_the_model() {
     job.remind_plan("update_plan", &mut after);
     assert!(after.get("plan_reminder").is_none(), "the plan call itself resets the count");
 }
+
+/// The delivery's facts and the job's result name the model and the level its turns thought at, as
+/// the engine applied them (2026-11-29).
+#[test]
+fn the_facts_and_the_result_name_the_model_and_the_level_that_ran() {
+    let ws = MemWs::with(&[("main.sh", "echo ok\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("shell"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    assert!(job.facts().iter().all(|f| f["by"] != "engine"), "no turn yet, nothing said");
+    job.st().tl.reasoning = Some(json!({"model": "Gemma 4 26B-A4B", "level": "acceso", "tokens": null, "effort": null}));
+    let facts = job.facts();
+    assert_eq!((facts[0]["by"].clone(), facts[0]["model"].clone(), facts[0]["level"].clone()), (json!("engine"), json!("Gemma 4 26B-A4B"), json!("acceso")));
+    let summary: serde_json::Map<String, Value> = job.summary_fields().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    assert_eq!(summary["reasoning"]["level"], "acceso");
+}

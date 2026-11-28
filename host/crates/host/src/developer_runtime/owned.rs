@@ -1407,6 +1407,9 @@ pub fn stop_facts_text(facts: Option<&Value>) -> String {
     if !notes.is_empty() {
         text.push_str(&trf!("\n\nDa guardare quando lo provi:\n{}", notes.join("\n")));
     }
+    if let Some(line) = earendel_job::developer_checker::reasoning_line(py::items(&facts["facts"]).as_deref().unwrap_or(&[])) {
+        text.push_str(&format!("\n\n{line}"));
+    }
     text
 }
 

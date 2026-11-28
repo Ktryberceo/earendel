@@ -312,6 +312,10 @@ pub fn readable_excerpt(excerpt: &str) -> String {
 pub fn facts_lines(facts: &[Value]) -> Vec<String> {
     let mut lines = Vec::new();
     for fact in facts {
+        // The model's line is said apart ([`reasoning_line`]): it is not something that ran.
+        if get(fact, "by").as_str() == Some("engine") {
+            continue;
+        }
         let what = py::str_or_empty(get(fact, "what"));
         let ok = py::truthy(get(fact, "ok"));
         let excerpt = readable_excerpt(&py::str_or_empty(get(fact, "excerpt"))).replace('`', "'");
@@ -352,6 +356,14 @@ pub fn facts_lines(facts: &[Value]) -> Vec<String> {
 
 /// A delivery's facts as the person reads them (founder decision 2026-11-25): what ran, its exit code
 /// and a short excerpt; no verdict word. Nothing ran: said plainly.
+/// The model and how much it thought, as the engine ran it (earendel_core::thinking): one line
+/// for the delivery, or nothing when the engine did not say.
+pub fn reasoning_line(facts: &[Value]) -> Option<String> {
+    let fact = facts.iter().find(|f| get(f, "by").as_str() == Some("engine"))?;
+    let level = earendel_core::thinking::name(get(fact, "level").as_str().unwrap_or(""), earendel_i18n::english());
+    Some(trf!("Modello: {}, ragionamento: {}.", py::str_or_empty(get(fact, "model")), level))
+}
+
 pub fn facts_text(acceptance: &Value) -> String {
     let lines = facts_lines(py::list(get(acceptance, "facts")));
     let mut text = if lines.is_empty() {
@@ -363,6 +375,9 @@ pub fn facts_text(acceptance: &Value) -> String {
     if !notes.is_empty() {
         text.push_str(&trf!("\n\nDa guardare quando lo provi:\n{}", notes.join("\n")));
     }
+    if let Some(line) = reasoning_line(py::list(get(acceptance, "facts"))) {
+        text.push_str(&format!("\n\n{line}"));
+    }
     text
 }
 
@@ -372,6 +387,17 @@ pub fn facts_text(acceptance: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// The delivery names the model and the level it thought at, apart from what ran.
+    #[test]
+    fn the_delivery_names_the_model_and_the_level_that_ran() {
+        let acceptance = json!({"facts": [{"what": "reasoning", "by": "engine", "model": "Qwen3.6 35B-A3B", "level": "alto", "tokens": 1536}]});
+        let text = earendel_i18n::in_english(|| facts_text(&acceptance));
+        assert!(text.contains("Model: Qwen3.6 35B-A3B, thinking: Deep."), "{text}");
+        assert!(text.contains("did not run it") || text.contains("Non l"), "nothing ran is still said: {text}");
+        let text = facts_text(&acceptance);
+        assert!(text.contains("Modello: Qwen3.6 35B-A3B, ragionamento: Profondo."), "{text}");
+    }
 
     /// Prova guidata 2026-11-27 (the pong): a failed run's excerpt was the start of a Python
     /// traceback («Traceback (most recent call last): File "<frozen runpy>"…») cut before its error,

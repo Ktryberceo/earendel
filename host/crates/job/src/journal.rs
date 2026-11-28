@@ -442,6 +442,13 @@ impl Journal {
             ("prompt_s", seconds("prompt_eval_duration")),
             ("output_s", seconds("eval_duration")),
         ]);
+        let mut row = row;
+        // The model and the level it thought at, as the engine applied them (not as asked).
+        if let Some(r) = metrics.get("earendel_reasoning").filter(|v| v.is_object()) {
+            row.insert("model".into(), r.get("model").cloned().unwrap_or(Value::Null));
+            row.insert("reasoning".into(), r.get("level").cloned().unwrap_or(Value::Null));
+            row.insert("thinking_tokens_cap".into(), r.get("tokens").cloned().unwrap_or(Value::Null));
+        }
         self.append("model", row, false);
     }
 
