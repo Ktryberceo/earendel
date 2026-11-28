@@ -225,6 +225,7 @@ required=(
   licenses/zip-MIT.txt
   licenses/quick-xml-MIT.txt
   licenses/flate2-MIT.txt
+  licenses/sentencepiece-Apache-2.0.txt
   bench_shingles.json
   developer-support/earendel_macos.rs
   developer-support/screen_pattern.swift
