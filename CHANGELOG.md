@@ -18,6 +18,13 @@
   actions it led to. The plan is brought back to the model until its steps tick.
 - In the English app a job's rows are English; a stopped job is listed as stopped, not running.
 - The Settings window's ✕ closes it.
+- A globe in the toolbar opens and closes the chat's browser at any time.
+- Settings › Models: Light, Medium and Heavy are three separate blocks (larger heading, what the level is for,
+  the model in use first); each model sits under the level the engine's catalog gives it (Gemma 4 26B-A4B under
+  Medium); descriptions and badges in English.
+- A delivered web page is presented as a web page (where it opens), not as a Terminal program; Arc's account keeps
+  its paragraphs and lists; a failed run says its error once; «What I planned» in English.
+- A job's steps arrive with a short fade (none with Reduce Motion).
 
 ### The person chooses how open Arc's terminal is (2026-11-27)
 - Settings › Security › Arc's terminal, three levels. **Protected** (the default): a job's commands run in a

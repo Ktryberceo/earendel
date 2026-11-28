@@ -1003,3 +1003,9 @@ cambiato, risultato misurato, prossimo passo.
 - Poi, chiesti durante la prova: consegna persa dopo una correzione (scritture dell'intera chat senza lock: corretto), ✕ delle Impostazioni (la striscia di trascinamento prendeva il clic), browser nella chat che apre e fa girare la pagina consegnata, messaggio del lavoro in ordine cronologico, piano ricordato al modello, righe in inglese, lavoro fermato elencato come fermato.
 - Prossimo: prova sulla build `dist-fix-prova-*` sul SSD; il «Read aloud» muto resta da provare a orecchio.
 
+## 2026-11-28 — Dopo la prova guidata: modelli, consegna, animazioni (Claude, ai/fix-prova-guidata-2026-11-27)
+
+- Browser della chat diventato un browser vero (indirizzo, ←→↻, cookie da Chrome/Brave) con un globo nella barra; provato dal vivo su `dist-fix-prova-4a13adee`.
+- Difetto 9, Impostazioni › Modelli: tre blocchi separati, ogni modello sotto il livello del catalogo (la pagina lo indovinava da dimensione ed «esperti misti»: Gemma finiva sotto Heavy), tutto in inglese; provato in inglese e in italiano su `dist-fix-prova-09b73d75`/`cb6b2612`.
+- Consegna: una pagina web è detta pagina web (non «programma da riga di comando» con il Terminale), il resoconto di Arc tiene titoli ed elenchi, un comando fallito dice il suo errore una volta, «What I planned» in inglese; comparsa animata dei passi. Solo test, nessuna build: il Mac è in uso per la seconda prova guidata.
+
