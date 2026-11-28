@@ -1607,3 +1607,17 @@ fn the_models_channel_markers_never_reach_the_reasoning() {
     let answer = state.answer_blocks();
     assert!(!answer.contains("channel"), "{answer}");
 }
+
+/// Prova guidata 2026-11-28 (defect 12 d): the chat's header read «New Chat» while the tab had the
+/// real title: a job's chat never gets Open WebUI's title event. Admission keeps a real title, names
+/// a «New Chat» after the request, and the page is told either way.
+#[test]
+fn a_jobs_chat_has_a_title_and_the_page_hears_it() {
+    let long = "Write a small Python script that renames all photos in a folder by the date they were taken, with pytest tests.";
+    assert_eq!(super::job_chat_title("", long), crate::chat_commands::titled(long, crate::language::tr("Progetto locale")));
+    assert_eq!(super::job_chat_title("New Chat", "Un metronomo"), crate::chat_commands::titled("Un metronomo", crate::language::tr("Progetto locale")));
+    assert_eq!(super::job_chat_title("Nuova chat", "Un metronomo"), crate::chat_commands::titled("Un metronomo", crate::language::tr("Progetto locale")));
+    assert_eq!(super::job_chat_title("Foto per data", long), "Foto per data", "a real title stays");
+    let owned = include_str!("owned.rs");
+    assert!(owned.contains("super::job_chat_title(") && owned.contains("\"chat:title\""), "admission sets it and sends the event");
+}

@@ -697,6 +697,16 @@ pub fn shell_path(path: &str, home: &str) -> String {
 /// spaces at line ends and runs of blank lines dropped; a long one is cut at a line, with «…».
 const SUMMARY_CHARS: usize = 2400;
 
+/// A job chat's title: a real one stays; Open WebUI's placeholder («New Chat», «Nuova chat») or none
+/// becomes the request's opening words, like a chat the host creates (prova guidata 2026-11-28).
+pub fn job_chat_title(current: &str, request: &str) -> String {
+    let current = current.trim();
+    if current.is_empty() || current.eq_ignore_ascii_case("new chat") || current.eq_ignore_ascii_case("nuova chat") {
+        return crate::chat_commands::titled(request, tr("Progetto locale"));
+    }
+    current.to_string()
+}
+
 pub fn with_summary(text: &str, summary: &Value) -> String {
     let raw = summary.as_str().unwrap_or("");
     let mut lines: Vec<String> = Vec::new();
