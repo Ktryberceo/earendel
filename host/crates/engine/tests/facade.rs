@@ -799,6 +799,109 @@ fn a_model_too_large_for_this_mac_is_skipped_not_queued() {
     assert_eq!((vision["state"].clone(), vision["usable"].clone()), (json!("skipped"), json!(false)), "{vision}");
 }
 
+/// A registry on loopback that records the paths asked and answers 404: proof that a download
+/// started, without any byte of a model.
+fn recording_registry() -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let log = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            if let Some(path) = first.split_whitespace().nth(1) {
+                log.lock().unwrap().push(path.to_string());
+            }
+            let mut stream = stream;
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    (url, asked)
+}
+
+/// A 64 GB Mac (budget 45.0 GB): the engine works on Medium, Heavy (42.1 GB) fits the budget alone
+/// but is not the working level, so it is not in the background's order (plan::download_order). Light
+/// on disk; nothing else.
+fn world_heavy_on_request() -> (Facade, Seen, Arc<Mutex<Vec<String>>>) {
+    let dir = scratch("facade-on-request");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", Some(b"LP"), json!({}));
+    let catalog = Catalog::new(vec![
+        Entry::new("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b-a3b-mtp-q8_0", &"ab".repeat(32)),
+        Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q4_K_M", &light.manifest),
+    ]);
+    let (router, seen, _) = fake_router(vec!["qwen3.5-9b"]);
+    let (registry, asked) = recording_registry();
+    let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
+    cfg.listen_port = 0;
+    cfg.registry = registry;
+    cfg.memory_budget_gb = Some(45.0);
+    cfg.background = vec!["qwen3.5:9b".into()];
+    cfg.cloud = Some(Arc::new(earendel_engine::cloud::Cloud::new(&dir.join("cloud"), Box::new(earendel_engine::cloud::keys::MemoryKeys::default()), "admin-0123456789abcdef".into())));
+    (Facade::start(cfg).unwrap(), seen, asked)
+}
+
+fn heavy_row(port: u16) -> Value {
+    let (_, body) = request(port, "GET", "/earendel/downloads", None);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    v["models"].as_array().unwrap().iter().find(|x| x["name"] == "qwen3.6:35b-coding").cloned().unwrap()
+}
+
+fn heavy_asked(asked: &Arc<Mutex<Vec<String>>>) -> bool {
+    let t = std::time::Instant::now();
+    while t.elapsed() < Duration::from_secs(5) {
+        if asked.lock().unwrap().iter().any(|p| p.contains("/qwen3.6/manifests/")) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// 2026-11-28: a 64 GB Mac's first start downloaded Heavy's 42 GB. Now it waits for the person: its
+/// row says «on_request» (not «skipped», which means «too large for this Mac, never»), and nothing is
+/// fetched until it is chosen.
+#[test]
+fn heavy_that_is_not_the_working_level_waits_for_the_person() {
+    let (f, _seen, asked) = world_heavy_on_request();
+    let heavy = heavy_row(f.port());
+    assert_eq!((heavy["state"].clone(), heavy["usable"].clone()), (json!("on_request"), json!(false)), "{heavy}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(asked.lock().unwrap().is_empty(), "nothing downloaded at start: {:?}", asked.lock().unwrap());
+    // Still listed, so the chat's model selector offers it.
+    let (_, body) = request(f.port(), "GET", "/api/tags", None);
+    assert!(String::from_utf8_lossy(&body).contains("qwen3.6:35b-coding"));
+}
+
+/// Choosing Heavy in the chat: the stand-in answers with the note, and Heavy's download starts.
+#[test]
+fn a_chat_for_heavy_on_request_starts_its_download() {
+    let (f, _seen, asked) = world_heavy_on_request();
+    let (status, body) = request(f.port(), "POST", "/api/chat",
+        Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["message"]["content"].as_str().unwrap().contains("rispondo con Arc Light"), "{v}");
+    assert!(heavy_asked(&asked), "Heavy's download did not start: {:?}", asked.lock().unwrap());
+    // The row is no longer «on_request»: the download ran (here it fails: the registry answers 404).
+    assert_ne!(heavy_row(f.port())["state"], "on_request");
+}
+
+/// Impostazioni › Modelli, «Scarica e configura» on Arc Heavy's card (`/earendel/models/download`
+/// with the level, Earendel's settings only): the download starts.
+#[test]
+fn settings_download_of_heavy_on_request_starts_it() {
+    let (f, _seen, asked) = world_heavy_on_request();
+    let body = json!({"role": "heavy"});
+    assert_eq!(request_with(f.port(), "POST", "/earendel/models/download", Some(body.clone()), &[]).0, 403, "admin only");
+    assert!(asked.lock().unwrap().is_empty());
+    let (status, reply) = request_with(f.port(), "POST", "/earendel/models/download", Some(body), &[("X-Earendel-Admin", "admin-0123456789abcdef")]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
+    assert!(heavy_asked(&asked), "Heavy's download did not start: {:?}", asked.lock().unwrap());
+}
+
 #[test]
 fn background_downloads_can_be_paused_and_resumed() {
     let (port, _seen, _f, d) = world_pending();

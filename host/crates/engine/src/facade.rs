@@ -1319,6 +1319,33 @@ fn pending(inner: &Inner, name: &str) -> Option<Entry> {
     inner.cfg.store.canonical(name, &catalog_now(inner)).filter(|e| inner.cfg.store.resolve(e).is_err()).cloned()
 }
 
+/// A chat level that fits this Mac's budget but is not in the background's order (Heavy where it is
+/// not the working level, plan::download_order): downloaded when the person chooses it, not at start.
+fn on_request(inner: &Inner, e: &Entry) -> bool {
+    !inner.cfg.registry.is_empty()
+        && e.role.chat()
+        && !inner.cfg.background.is_empty()
+        && !inner.cfg.background.contains(&e.name)
+        && inner.cfg.memory_budget_gb.is_some_and(|b| crate::catalog::entry_memory_gb(e, 1) <= b + 1e-9)
+        && inner.cfg.store.resolve(e).is_err()
+}
+
+/// The person chose `e` (the chat's model selector, Impostazioni › Modelli): its download starts now,
+/// with its progress in `/earendel/downloads` and in the stand-in's note. Once at a time per model.
+fn request_download(inner: &Arc<Inner>, e: &Entry) {
+    if inner.cfg.downloads.lock_for(&e.name).try_lock().is_err() || inner.cfg.downloads.get(&e.name).is_some_and(|p| p.state == State::Downloading) {
+        return;
+    }
+    inner.cfg.downloads.set_state(&e.name, State::Downloading);
+    eprintln!("[earendel-engine] {} downloads because the person chose it", e.name);
+    let (inner, e) = (inner.clone(), e.clone());
+    let _ = std::thread::Builder::new().name("download on request".into()).spawn(move || {
+        if let Err(err) = pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause) {
+            eprintln!("[earendel-engine] download of {} stopped: {err}", e.name);
+        }
+    });
+}
+
 /// "si sta ancora scaricando (45 %, circa 12 min)", "è in coda per il download", …
 fn waiting_text(inner: &Inner, e: &Entry) -> String {
     match inner.cfg.downloads.get(&e.name) {
@@ -1752,6 +1779,9 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             Some(e) => match stand_in(inner, &e) {
                 Some(r) => {
+                    if on_request(inner, &e) {
+                        request_download(inner, &e);
+                    }
                     note = Some(trf!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()));
                     // The answer names the model that gives it (the trottola, 2026-11-24).
                     name = r.entry.name.clone();
@@ -2898,7 +2928,8 @@ fn downloads_status(inner: &Inner) -> Response {
                     // Not in the background's order: larger than this Mac's budget, never downloaded by
                     // itself (plan::download_order); «queued» would stay on the bar for good.
                     let skipped = on && !inner.cfg.background.is_empty() && !inner.cfg.background.contains(&e.name);
-                    v["state"] = json!(if !on { "missing" } else if skipped { "skipped" } else { "queued" });
+                    // Fits, but downloaded when the person chooses it (Heavy on a Mac working on Medium).
+                    v["state"] = json!(if !on { "missing" } else if on_request(inner, e) { "on_request" } else if skipped { "skipped" } else { "queued" });
                     v
                 }
             };
@@ -3269,6 +3300,18 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("POST", "/earendel/models/download") | ("POST", "/earendel/models/download/cancel") => {
             if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
                 return Response::error(403, "forbidden: Earendel's settings only");
+            }
+            // «Scarica e configura» on a level's card (`{"role": "heavy"}`): a level downloaded only
+            // when the person chooses it (Heavy on a 64 GB Mac) starts now; its progress is the level's.
+            if let (Some(role), None) = (body["role"].as_str(), body["file"].as_str()) {
+                let cat = catalog_now(inner);
+                let Some(e) = cat.entries.iter().find(|e| e.role.chat() && e.role.as_str() == role) else { return Response::error(400, "unknown level") };
+                if on_request(inner, e) {
+                    inner.cfg.downloads.set_paused(false);
+                    request_download(inner, e);
+                    return Response::json(200, &json!({"role": role, "started": true}));
+                }
+                return Response::json(200, &json!({"role": role, "started": false}));
             }
             let Some(file) = body["file"].as_str() else { return Response::error(400, "file required") };
             let file = &if body["repo"].is_string() { format!("{}/{file}", body["repo"].as_str().unwrap_or("")) } else { file.to_string() };

@@ -1346,10 +1346,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
 
-    /// «Scarica e configura» on Light or Medium: the engine resumes its download, which configures
-    /// the model when it ends; the row shows the new state.
+    /// «Scarica e configura» on a level's card: the engine resumes its downloads, then starts this level's
+    /// when it is downloaded only when chosen (Heavy on a 64 GB Mac); the row shows the new state.
     @objc func downloadModelPressed(_ sender: Any?) {
-        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] _, _ in self?.refreshModels() }
+        let role = (sender as? NSView)?.identifier?.rawValue.replacingOccurrences(of: "download-", with: "") ?? ""
+        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] _, _ in
+            guard let self else { return }
+            guard !role.isEmpty else { return self.refreshModels() }
+            self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] _, _ in self?.refreshModels() }
+        }
     }
     @objc func openProjectsPressed(_ sender: Any?) { onOpenProjects?() }
     @objc func backupPressed(_ sender: Any?) { onBackup?() }

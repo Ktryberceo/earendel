@@ -187,7 +187,7 @@ func localModelRows(_ downloads: DownloadsStatus?) -> [LocalModelRow] {
         let listed = downloads?.models.first { $0.role == role }
         // The download line without its leading label: "in memoria, pronto".
         let state = listed.map { String($0.line.dropFirst($0.label.count + 3)) } ?? L("Stato non disponibile")
-        let stopped = listed.map { !$0.usable && ["paused", "missing", "failed"].contains($0.state) } ?? false
+        let stopped = listed.map { !$0.usable && ["paused", "missing", "failed", "on_request"].contains($0.state) } ?? false
         return LocalModelRow(role: role, title: listed?.label ?? title, purpose: purpose, status: state, canDownload: stopped,
                              facts: listed.map(modelFacts) ?? "", path: listed?.path,
                              model: listed.map { $0.title ?? $0.model ?? $0.name } ?? "", size: listed?.size, context: listed?.context,
