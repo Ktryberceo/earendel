@@ -62,10 +62,10 @@ verdicts, rounds and minutes between the two files.
 | # | Task | Python | Rust | Pair time | Note |
 |---|---|---|---|---|---|
 | 1 | hw-can-dbc-decode-node | fail: developer_deadline at 60.0 min; the verifier on the retained sources also fails | fail: job accepted at 58.3 min, the verifier fails (host false accept) | 09:06–11:05 (2 h) | CPU-contended: R2's leak check until 10:15. Same outcome on both sides (0 PASS each); both programs give the same wrong signal values (WheelFR 325.12 vs 327.67), so the same decoding mistake. Not re-run: the PASS counts are equal |
-| 2 | hw-cobs-rust | fail: job accepted at 47.9 min, the verifier fails (254 non-zero bytes then a zero: 255 bytes printed, 257 expected) | fail: job accepted at 35.5 min, the verifier fails (data ending in a zero: 3 bytes printed, 4 expected) | 11:06–12:31 (1 h 25) | Both are host false accepts, with different encoder bugs from different model runs. 0 PASS each. CPU-contended from 11:25 (DISCTALE) |
-| 3 | hw-modbus-rtu-rust | fail: job accepted at 33.3 min, the verifier fails (a register range past 65535 exits 0 and prints a frame; exit 2 expected) | fail: turn_limit at 22.4 min; the verifier on the retained sources fails (42-register response parsed with exit 0) | 12:32–13:28 (1 h) | CPU-contended (DISCTALE iOS build). turn_limit is a turn count, not a timing outcome. 0 PASS each, so no re-run |
-| 4 | hw-sensor-frames-python | **pass**: 21.3 min, the verifier passes (6 captured streams) | **pass**: 30.2 min, the verifier passes (6 captured streams) | 13:29–14:22 (53 min) | CPU-contended (DISCTALE). 1 PASS each |
-| 5 | ml-kmeans-python | fail: turn_limit at 33.7 min; the verifier on the retained sources fails (a centroid is not the mean of its points) | **pass**: 50.0 min, the verifier passes (2 hidden blob sets, k = 1, k = n, determinism, 7 error cases) | 14:23–15:48 (1 h 25) | **Disputed**: the outcomes differ. The Python half (14:23–14:57) ran under DISCTALE's CPU load, the Rust half (from 14:58) did not. turn_limit counts turns, not time, but the contention is uneven, so this pair is re-run at the end of S2 with the other disputed ones |
+| 2 | hw-cobs-rust | fail: job accepted at 47.9 min, the verifier fails (254 non-zero bytes then a zero: 255 bytes printed, 257 expected) | fail: job accepted at 35.5 min, the verifier fails (data ending in a zero: 3 bytes printed, 4 expected) | 11:06–12:31 (1 h 25) | Both are host false accepts, with different encoder bugs from different model runs. 0 PASS each. CPU-contended from 11:25 (another project) |
+| 3 | hw-modbus-rtu-rust | fail: job accepted at 33.3 min, the verifier fails (a register range past 65535 exits 0 and prints a frame; exit 2 expected) | fail: turn_limit at 22.4 min; the verifier on the retained sources fails (42-register response parsed with exit 0) | 12:32–13:28 (1 h) | CPU-contended (another project's iOS build). turn_limit is a turn count, not a timing outcome. 0 PASS each, so no re-run |
+| 4 | hw-sensor-frames-python | **pass**: 21.3 min, the verifier passes (6 captured streams) | **pass**: 30.2 min, the verifier passes (6 captured streams) | 13:29–14:22 (53 min) | CPU-contended (another project). 1 PASS each |
+| 5 | ml-kmeans-python | fail: turn_limit at 33.7 min; the verifier on the retained sources fails (a centroid is not the mean of its points) | **pass**: 50.0 min, the verifier passes (2 hidden blob sets, k = 1, k = n, determinism, 7 error cases) | 14:23–15:48 (1 h 25) | **Disputed**: the outcomes differ. The Python half (14:23–14:57) ran under another project's CPU load, the Rust half (from 14:58) did not. turn_limit counts turns, not time, but the contention is uneven, so this pair is re-run at the end of S2 with the other disputed ones |
 | 6 | ml-logreg-rust | **pass**: 19.5 min, the verifier passes (2 hidden data sets, 7 error cases) | **pass**: 24.1 min, the verifier passes (same checks) | 15:49–16:33 (45 min) | Helper sessions at nice 19 only. 1 PASS each |
 | 7 | sw-csv-group-report-rust | fail: turn_limit at 33.5 min; the verifier on the retained sources fails (non-ASCII category printed as mojibake: UTF-8 bytes printed as Latin-1) | fail: job accepted at 23.5 min, the verifier fails (the same mojibake) | 16:34–17:32 (58 min) | Same program defect on both sides; 0 PASS each. The Rust host accepted it (a false accept); the Python run hit the turn limit first |
 | 8 | sw-kv-http-node | fail: job accepted at 56.5 min, the verifier fails (PUT with an empty key gives 404, 400 expected) | fail: developer_deadline at 60.0 min; the verifier on the retained sources fails (the same 404) | 17:33–19:31 (2 h) | Same defect on both sides; 0 PASS each. The timing outcome differs (accepted at 56.5 min against the deadline), but the PASS outcome does not, so no re-run |
@@ -98,13 +98,13 @@ defects that pass acceptance: non-ASCII output encoding (7), boundary and error 
 output layout (12, 15), file modes (13), and a panic on a range (14).
 
 The disputed pairs are reported as k/3 per host once the re-runs end. Python's first ml-kmeans
-run counts like any other but is flagged: it ran under DISCTALE's CPU load.
+run counts like any other but is flagged: it ran under another project's CPU load.
 
 ### Re-runs of the disputed pairs (2026-10-27 03:18–06:42, same commit, model and settings)
 
 | Task | Python, 3 runs | Rust, 3 runs |
 |---|---|---|
-| ml-kmeans-python | fail (DISCTALE-contended), pass, fail → **1/3** | pass, pass, pass → **3/3** |
+| ml-kmeans-python | fail (CPU-contended), pass, fail → **1/3** | pass, pass, pass → **3/3** |
 | sys-wordfreq-threads-rust | pass, fail, pass → **2/3** | fail, pass, pass → **2/3** |
 | u05-python-mlp-circle | pass, fail, pass → **2/3** | fail, pass, pass → **2/3** |
 

@@ -2,7 +2,7 @@ import json, sys, urllib.request, time
 names = sys.argv[2:]
 out = {}
 for n in names:
-    req = urllib.request.Request(f'https://crates.io/api/v1/crates/{n}', headers={'User-Agent': 'earendel-migration-research (persona@example.com)'})
+    req = urllib.request.Request(f'https://crates.io/api/v1/crates/{n}', headers={'User-Agent': 'earendel-migration-research'})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             d = json.load(r)

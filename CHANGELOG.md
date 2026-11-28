@@ -2617,7 +2617,7 @@ The window signs in on its own, speaks English and Italian, can back up the chat
 - Web search starts on in every chat. It can be turned off there.
 - Arc can keep a few memories in Postgres on this Mac.
 - Scarica asks where to save the file.
-- The app is signed with the Developer ID of the Disctale team (`G82L8GHKMW`). Apple prints that certificate as Giuseppe Albrizio.
+- The app is signed with the founder's Developer ID (`G82L8GHKMW`). Apple prints that certificate as Giuseppe Albrizio.
 - Apple accepted the notarization and the ticket is stapled to the app. Gatekeeper accepts it.
 
 ## 0.1.5 - 2026-09-23

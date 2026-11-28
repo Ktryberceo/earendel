@@ -107,7 +107,7 @@ cambiato, risultato misurato, prossimo passo.
   `main.js`, revisione lunga). Ramo `ai/lavori-veloci`: trottola, primo HTML a 32 s (Qwen3.6 35B Q8 + MTP) e 263 s
   (Inkling Q8), nessuna consegna autonoma verificata ancora.
 - Decisioni di Giuseppe: livelli ≠ modelli; contesti 256K / 32K / prompt dello smistatore; Q8 e MTP dove ci sono;
-  budget di RAM adattivo alla macchina; esercizi bonus Franzon in ogni confronto.
+  budget di RAM adattivo alla macchina; esercizi bonus in ogni confronto.
 - Prossimo: verificare e unire `ai/lavori-veloci`, finire Medium e Light, proporre i predefiniti
   (`docs/prompts/next-session-2026-11-24b.md`).
 
@@ -458,7 +458,7 @@ cambiato, risultato misurato, prossimo passo.
 - Unione di `rust/migration` in `main` con commit di merge `2d49fa64`, 0 conflitti (provata 4 volte, rc1–rc4).
 - `scripts/check.sh` verde sul commit del passaggio (1.406 + 33 Python, 6 Node, 578 Rust); il file
   delle diagnostiche di Giuseppe non è cambiato (righe, ultimo evento e SHA-256 uguali).
-- 0.3.0: firmata e notarizzata, controlli isolati 10/10, 3/3 lavori verificati; `/Users/user/Repos/Formray/earendel/output/dist-0.3.0/Earendel.app`
+- 0.3.0: firmata e notarizzata, controlli isolati 10/10, 3/3 lavori verificati; `output/dist-0.3.0/Earendel.app`
   (zip SHA-256 `835101eb22000a4b…`).
 - Non ancora in Rust (solo Python, spenti di base): sotto-agenti e Docker. Ritorno a Python:
   `open --env EARENDEL_HOST=python Earendel.app`.
@@ -579,7 +579,7 @@ cambiato, risultato misurato, prossimo passo.
 - Claude Code sullo stesso modello: 0/3 contro Earendel 1/3 (+1 giusto perso per il riavvio di Ollama); più veloce 3–7×.
 - Giro notturno, 5 richieste nuove: Heavy 3 + ½ in 67 min, Qwen3-Coder-Next 1 + ½ in 169 min. Heavy resta; Coder-Next rimosso.
 - Velocità: il revisore buttava 5 minuti di ragionamento oltre il limite; il modello veniva ricaricato a ogni cambio di contesto. Corretti in 0.2.12. Guida sul clustering (riavvii).
-- Errore mio: la sessione di pulizia, con un'istruzione mia sbagliata, ha perso tre scratchpad di Discman (~5 GB). Regola salvata.
+- Errore mio: la sessione di pulizia, con un'istruzione mia sbagliata, ha perso tre scratchpad di un altro progetto (~5 GB). Regola salvata.
 - Prossimo: misura dei tempi della 0.2.12 e prova dalla chat con il fondatore.
 
 ## 2026-10-23 — Prova 0.2.8 dalla chat e correzioni (Claude)

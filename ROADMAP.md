@@ -336,7 +336,7 @@ actions passing before an animation-loop error; prompt cache reporting zero reus
 **Founder decisions of 2026-11-24:** tiers are slots, always name the model; test contexts 256K (Medium/Heavy), 32K
 (Light chat), the router prompt's real size (Light routing); Q8 where available, MTP on where supported; the RAM
 budget and per-tier choice become rules from the machine's measured RAM (16–192 GB), not the fixed 41.2 GB; the
-bonus Franzon exercises join every model comparison; defaults recommended by the coordinator from the numbers.
+bonus exercises join every model comparison; defaults recommended by the coordinator from the numbers.
 
 **final29, 2026-11-24** (`ai/integrazione-29` → `main`; next-session prompt
 [docs/archive/prompts-2026-11/next-session-2026-11-24.md](docs/archive/prompts-2026-11/next-session-2026-11-24.md)): one build with the five

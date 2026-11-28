@@ -57,8 +57,8 @@ pub const LEAD_INS: [&str; 11] = [
     "per favore", "per piacere", "from now on", "please",
 ];
 /// The profile is for answering the person, never content of what they ask for: 2026-11-25 (collaudo-app)
-/// the name from Memoria went into a game's title («Calcio 8-Bit - Giuseppe Albrizio», «GIUSEPPE VS
-/// CPU») and signed an e-mail nobody asked to sign.
+/// the name from Memoria went into a game's title (next to the game's name, and as a player
+/// against the CPU) and signed an e-mail nobody asked to sign.
 pub const CHAT_HEAD: &str = "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei). Serve a risponderle: non scrivere il suo nome né questi dati in titoli, testi, file o firme, se la richiesta non lo chiede:";
 /// [`CHAT_HEAD`] for a job, in the job's language.
 pub const JOB_HEAD: &str = "What the person asked Arc to remember about them (their own words). It is for working with them: never put their name or these details into the files, titles, texts or signatures you make unless the request asks for it (for example \"sign it with my name\"):";
@@ -859,11 +859,11 @@ mod tests {
     #[test]
     fn the_profile_says_the_name_stays_out_of_what_the_person_asks_for() {
         let mut memory = Memory::default();
-        memory.add("Mi chiamo Giuseppe Albrizio", "chat", true, 0).unwrap();
+        memory.add("Mi chiamo Ada Rossi", "chat", true, 0).unwrap();
         let chat = chat_text(&memory);
-        assert!(chat.contains("non scrivere il suo nome") && chat.contains("se la richiesta non lo chiede") && chat.ends_with("- Mi chiamo Giuseppe Albrizio"), "{chat}");
+        assert!(chat.contains("non scrivere il suo nome") && chat.contains("se la richiesta non lo chiede") && chat.ends_with("- Mi chiamo Ada Rossi"), "{chat}");
         let job = job_line(&memory);
-        assert!(job.contains("never put their name") && job.contains("unless the request asks for it") && job.ends_with("- Mi chiamo Giuseppe Albrizio</person>"), "{job}");
+        assert!(job.contains("never put their name") && job.contains("unless the request asks for it") && job.ends_with("- Mi chiamo Ada Rossi</person>"), "{job}");
     }
 
 }

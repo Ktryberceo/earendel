@@ -283,7 +283,7 @@ class FirstName(unittest.TestCase):
             return out.stdout, calls.exists()
 
     def test_the_app_window_asks_nothing(self):
-        self.assertEqual(self.ask('Giuseppe Albrizio'), ('Giuseppe Albrizio', False))
+        self.assertEqual(self.ask('Ada Rossi'), ('Ada Rossi', False))
 
     def test_no_macos_name_gives_a_neutral_one(self):
         self.assertEqual(self.ask(''), ('Utente', False))
