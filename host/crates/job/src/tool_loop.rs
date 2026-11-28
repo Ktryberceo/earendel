@@ -2480,7 +2480,11 @@ impl Job {
                     return Ok((Some(shown), None));
                 }
                 let shown = self.run_command(h, &command, turn, &stdin).await?;
-                self.note_ran(&ran_key(&command), &command, &shown);
+                // The model's own comments are not what ran; a command of comments only is no fact.
+                let ran = dt::without_comments(&command);
+                if !ran.is_empty() {
+                    self.note_ran(&ran_key(&ran), &ran, &shown);
+                }
                 Ok((Some(shown), None))
             }
             "try_input_variants" => {

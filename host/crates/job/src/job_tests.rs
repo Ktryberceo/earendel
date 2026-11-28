@@ -3362,6 +3362,30 @@ fn a_long_file_is_rewritten_whole_only_when_the_person_asked() {
 /// Founder decision 2026-11-25: no verdict. finish runs the host's checks (here the syntax check)
 /// and delivers at once, with what ran as facts: the host's checks and the model's own last run, its
 /// exit code and output. No contract, checker or review runs, and nothing is called verified.
+/// collaudo-finale i1, 2026-11-26: the delivery quoted the model's own shell comments among the facts
+/// («# Wait, why is TOTALE…»). A comment line is not a fact: a command keeps only what ran, and a
+/// command made of comments only is no fact at all.
+#[test]
+fn the_models_shell_comments_are_not_facts() {
+    let ws = MemWs::with(&[("main.sh", "echo ok\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "ok\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("shell"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    for command in ["# Wait, why is the total 1000?\n# I miscounted in my head.\n",
+                    "# Now check the output again.\nmkdir -p build/run && bash main.sh build/run  # the real run\n# done"] {
+        let arguments = job.tool_arguments("run_command", &json!({"command": command})).unwrap();
+        block(job.call_tool(&h, "run_command", &arguments, 1)).unwrap();
+    }
+    let facts = job.facts();
+    let shown: Vec<&str> = facts.iter().filter(|f| f["by"] == "model").map(|f| f["what"].as_str().unwrap()).collect();
+    assert_eq!(shown, vec!["mkdir -p build/run && bash main.sh build/run"], "{facts:?}");
+    assert_eq!(crate::developer_tools::without_comments("echo '# kept' \"a # b\" x#y # gone"), "echo '# kept' \"a # b\" x#y");
+    assert_eq!(crate::developer_tools::without_comments("cat > a.py <<EOF\n# kept in the file\nEOF"), "cat > a.py <<EOF\n# kept in the file\nEOF");
+}
+
 #[test]
 fn finish_delivers_at_once_with_the_facts_of_what_ran() {
     let ws = MemWs::with(&[("main.py", "import sys\nprint('Ciao', sys.argv[1])\n")]);

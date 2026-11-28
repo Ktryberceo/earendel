@@ -831,8 +831,13 @@ pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
     if name != "run_command" || !py::truthy(get(result, "ok")) || get(result, "exit_code") != &json!(0) || py::truthy(get(arguments, "stdin")) {
         return None;
     }
-    let command = text::split_ws(&py::str_of(if get(arguments, "command").is_null() { &Value::Null } else { get(arguments, "command") })).join(" ");
-    let command = if py::truthy(get(arguments, "command")) { command } else { String::new() };
+    let raw = if py::truthy(get(arguments, "command")) { without_comments(&py::str_of(get(arguments, "command"))) } else { String::new() };
+    let command = text::split_ws(&raw).join(" ");
+    // A help or a version is not a use of the program (collaudo-finale 2026-11-26: «python3 main.py
+    // --help» was the delivery's command).
+    if asks_help(&command) {
+        return None;
+    }
     let stdout = if py::truthy(get(result, "stdout")) { py::str_of(get(result, "stdout")) } else { String::new() };
     let output = py::splitlines(&stdout).into_iter().map(text::strip).find(|l| !l.is_empty()).unwrap_or("").to_string();
     let program = pyre!(r"^(?:\./)?build/app(?:\s|$)|^(?:python3?|node)\s+[\w./-]+\.(?:py|mjs|cjs|js)(?:\s|$)|^(?:bash|zsh|sh)\s+[\w./-]+\.(?:sh|bash|zsh)(?:\s|$)");
@@ -840,6 +845,48 @@ pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
         return None;
     }
     Some(json!({"command": command, "output": text::head(&output, 80)}))
+}
+
+/// A run that only asks the program for its help or version (`-h`, `--help`, `--version`).
+pub fn asks_help(command: &str) -> bool {
+    command.split_whitespace().any(|w| matches!(w, "-h" | "--help" | "--version"))
+}
+
+/// A command without the shell comments the model wrote in it (collaudo-finale i1, 2026-11-26: «# Wait,
+/// why is TOTALE…» among the delivery's facts): a `#` that starts a word outside quotes ends its line.
+/// From a here-document on, the lines are the file's, kept as they are. Empty lines are dropped.
+pub fn without_comments(command: &str) -> String {
+    let mut kept: Vec<String> = Vec::new();
+    let mut lines = command.lines();
+    while let Some(line) = lines.next() {
+        let (mut quote, mut escaped, mut previous) = (None::<char>, false, ' ');
+        let mut end = line.len();
+        for (i, c) in line.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' && quote != Some('\'') {
+                escaped = true;
+            } else if let Some(q) = quote {
+                if c == q {
+                    quote = None;
+                }
+            } else if c == '\'' || c == '"' {
+                quote = Some(c);
+            } else if c == '#' && previous.is_whitespace() {
+                end = i;
+                break;
+            }
+            previous = c;
+        }
+        let code = line[..end].trim_end();
+        if !code.trim().is_empty() {
+            kept.push(code.to_string());
+        }
+        if code.contains("<<") {
+            kept.extend(lines.by_ref().map(str::to_string));
+        }
+    }
+    kept.join("\n")
 }
 
 /// The words of a run that name a file: a relative path with an extension or a folder, never an

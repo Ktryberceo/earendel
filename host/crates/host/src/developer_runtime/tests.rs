@@ -1621,3 +1621,64 @@ fn a_jobs_chat_has_a_title_and_the_page_hears_it() {
     let owned = include_str!("owned.rs");
     assert!(owned.contains("super::job_chat_title(") && owned.contains("\"chat:title\""), "admission sets it and sends the event");
 }
+
+/// collaudo-finale g3 and i5, 2026-11-26: the delivery listed compiler objects among the files under
+/// build/ (`build/*.rcgu.o`), the host's own copy of the cargo sources (`build/cargo/…`) and a compiled
+/// test binary. Build by-products are not deliverables; what a run wrote there still is.
+#[test]
+fn build_by_products_are_not_listed_as_delivered_files() {
+    let dir = std::env::temp_dir().join(format!("earendel-byproducts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for path in ["build/word_counter.main.d12cdd95c3dfd23b-cgu.0.rcgu.o", "build/word_counter.d", "build/libword.rlib", "build/libword.rmeta",
+                 "build/cargo/Cargo.toml", "build/cargo/Cargo.lock", "build/cargo/src/main.rs", "build/Main.class", "build/test.txt", "build/run/totals.csv"] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+    }
+    // A compiled program beside build/app (rustc --test wrote build/tests): Mach-O, not a result.
+    std::fs::write(dir.join("build/tests"), [0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]).unwrap();
+    assert_eq!(super::build_outputs(&dir), vec!["build/run/totals.csv".to_string(), "build/test.txt".to_string()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// collaudo-finale, 2026-11-26: the delivery's command was `python3 main.py --help` (the Light job and
+/// i4), `./build/app` without the file it reads (g3, i5: every real run was `echo … > build/test.txt &&
+/// ./build/app build/test.txt`), and `python3 main.py` without its CSV (h4: the run ended in `&& ls -R .`).
+/// The command shown is one that ran, with its real arguments; a help run is not a use.
+#[test]
+fn the_command_shown_is_a_real_run_with_its_arguments_never_a_help() {
+    let dir = std::env::temp_dir().join(format!("earendel-example-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for path in ["main.py", "gen.py", "data.csv", "build/test.txt", "build/t/runs.csv"] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+    }
+    let root = dir.clone();
+    let exists = |p: &str| root.join(p).exists();
+    let command = |line: &str, out: &str| json!({"phase": "command", "command": line, "ok": true, "exit_code": 0, "stdout_head": out, "with_stdin": false});
+    // The last clean run that is not a help.
+    let rows = vec![command("python3 main.py data.csv", "total 3"), command("python3 main.py --help", "usage: main.py [-h] csv")];
+    let example = earendel_job::developer_tools::example_from_where(&Value::Array(rows), &exists).expect("the real run");
+    assert_eq!(example["command"], "python3 main.py data.csv");
+    let only_help = vec![command("python3 main.py -h", "usage: main.py [-h] csv"), command("./build/app --version", "app 0.1")];
+    assert!(earendel_job::developer_tools::example_from_where(&Value::Array(only_help.clone()), &exists).is_none());
+    assert!(super::chained_example(&only_help, &exists).is_none());
+    // A run after the file it reads was written: the run itself, with its file, and what it printed.
+    let rows = vec![command("echo \"Hello, hello! World\" > build/test.txt && ./build/app build/test.txt", "hello: 2")];
+    let example = super::chained_example(&rows, &exists).expect("the run after the setup");
+    assert_eq!((example["command"].as_str(), example["output"].as_str()), (Some("./build/app build/test.txt"), Some("hello: 2")));
+    // A chain that ends by looking at what it wrote: the run without the look, and no «printed», since
+    // the first line out may be the listing's.
+    let rows = vec![command("mkdir -p build/t && cd build/t && python3 ../../gen.py && python3 ../../main.py runs.csv && ls -R .", "runs.csv")];
+    let example = super::chained_example(&rows, &exists).expect("the run without the listing");
+    assert_eq!(example["command"], "mkdir -p build/t && cd build/t && python3 ../../gen.py && python3 ../../main.py runs.csv");
+    assert_eq!(example["output"], "");
+    let shown = dir.to_string_lossy().to_string();
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("python3 ../../main.py runs.csv\n```") && !text.contains("ha stampato"), "{text}");
+    // A file written somewhere the run does not read from, or a help at the end of a chain, is not shown.
+    assert!(super::chained_example(&[command("echo x > build/other.txt && ./build/app build/gone.txt", "x")], &exists).is_none());
+    assert!(super::chained_example(&[command("mkdir -p build/t && python3 main.py --help", "usage")], &exists).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
