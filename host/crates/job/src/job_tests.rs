@@ -3851,6 +3851,25 @@ fn an_empty_project_is_never_run_only() {
     }
 }
 
+/// collaudo-livelli l3, 2026-11-27: in an empty project the host writes its own leggi_dati.py first,
+/// and that file made the project look non-empty, so a run-only contract delivered nothing. The
+/// host's own helper is not the person's project.
+#[test]
+fn the_hosts_own_data_helper_does_not_make_a_project_runnable() {
+    let cancel = Flag::default();
+    let mut only = contract("python");
+    only["run_only"] = json!(true);
+    let ws = MemWs::with(&[("leggi_dati.py", "def load_table(path):\n    return [], []\n")]);
+    let chat = Script::new(vec![turn(vec![])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(only);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    job.st().tl.data_helper = s("leggi_dati.py");
+    let _ = block(job.run_tool_loop(&h));
+    assert!(!job.run_only());
+}
+
 /// collaudo-02b1e52a n1 (2026-11-26): the backup script worked from minute 4, the job ran its 80 turns
 /// without a finish the host took, and ended «failed» with the working script in the folder. At the
 /// turn limit the host delivers what is there with the facts of what ran (a failing check is a fact,

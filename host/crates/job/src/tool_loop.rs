@@ -4122,6 +4122,9 @@ impl Job {
             ("declared_output", s("")),
         ]);
         drop(st);
+        // The job's own mode, which the chat's text follows: a run-only contract on an empty project
+        // made files (run_only()).
+        py::set(&mut final_, "run_only", json!(self.run_only()));
         let mut acceptance = self.delivered_facts(h)?;
         self.unread_corrections(&mut acceptance);
         py::set(&mut final_, "acceptance", acceptance);
@@ -4807,7 +4810,15 @@ impl Job {
         self.capture_previous_output(h).await?;
         if self.st().tl.start_state.is_none() {
             let state = self.source_state(h)?;
-            let files: BTreeSet<String> = py::list(&h.workspace.list_files()?).iter().filter_map(|r| r["path"].as_str().map(str::to_string)).collect();
+            // The host's own data helper, just written by seed_data_helper, is not a file the project had
+            // (collaudo-livelli l3, 2026-11-27: it made an empty project look runnable, and a run-only
+            // contract delivered nothing).
+            let helper = self.st().tl.data_helper.as_str().map(str::to_string);
+            let files: BTreeSet<String> = py::list(&h.workspace.list_files()?)
+                .iter()
+                .filter_map(|r| r["path"].as_str().map(str::to_string))
+                .filter(|p| helper.as_deref() != Some(p.as_str()))
+                .collect();
             self.tl(|t| {
                 t.start_state = Some(state);
                 t.start_files = files;
