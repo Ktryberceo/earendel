@@ -25,6 +25,13 @@
 - A delivered web page is presented as a web page (where it opens), not as a Terminal program; Arc's account keeps
   its paragraphs and lists; a failed run says its error once; «What I planned» in English.
 - A job's steps arrive with a short fade (none with Reduce Motion).
+- Settings › Providers: a ChatGPT account connected without the plan permission shows Reconnect and Disconnect.
+- Reading aloud starts on a 64 GB Mac working on Medium (a voice server needs about 1 GB, not a model's margin);
+  a refused voice request is said in words in the chat, not «External: 503».
+- While Arc works the chat stays at the bottom unless the person scrolls up, and does not jump back up.
+- A job's chat header shows the chat's title, not «New Chat».
+- An answer stopped before its first word says so instead of staying empty; the reasoning shows no
+  `<|channel>` marker; a step without input or output opens on nothing, not on empty boxes.
 
 ### The person chooses how open Arc's terminal is (2026-11-27)
 - Settings › Security › Arc's terminal, three levels. **Protected** (the default): a job's commands run in a

@@ -5,6 +5,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-28 — Open WebUI's «follow the answer» is recomputed from every scroll event; a job's chat never
+  gets the title event.** Second guided test, defect 12. `Chat.svelte` sets `autoScroll` on each scroll of
+  `#messages-container` (within 5 px of the bottom), so a scroll the page makes itself (smooth scroll in flight,
+  a block re-rendering, content shrinking for a frame) turns following off with no person involved. Following
+  is now decided by the person's input only (loader.js «Stays at the bottom»). The chat header is set only by
+  the `chat:title` event, which Open WebUI sends after its own completion: a job's chat had the title in the
+  database and the tab, «New Chat» in the header; admission now sends that event. Open WebUI's Svelte sources
+  are in the bundle's `.js.map` files (`sourcesContent`), the quickest way to read how the page behaves.
+
 - **2026-11-28 — A voice server is not a model load; an AppKit view lives in one place.** From the second guided
   test on `dist-fix-prova-cb6b2612`: with Medium loaded and swap growing, reading aloud asked for its ~1 GB plus the
   models' 5 GB margin by the strict figure alone (0.0 GB) and was refused; Open WebUI keeps only the status and the
