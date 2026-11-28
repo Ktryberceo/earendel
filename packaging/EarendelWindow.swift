@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func main() {
         // The language before any window or menu: AppKit's own texts and the host's file (L10n.swift).
         L10n.bootstrap()
+        // The composer keeps `--` and straight quotes as typed (ChatTyping.swift), before any web view.
+        ChatTyping.typeAsWritten()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
