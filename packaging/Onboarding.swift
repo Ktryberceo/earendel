@@ -205,9 +205,30 @@ struct OnboardingStore {
     static let nameKey = "EarendelPersonName"
 
     var defaults: UserDefaults = .standard
+    /// «Done» kept with the person's data as well (`<support>/onboarding-seen`): the presentation
+    /// comes once per person, not again when the app's macOS preferences are gone but the data is
+    /// not (2026-11-26/28, a new build showed the nine steps again on existing data). Nil in checks
+    /// that only look at their own defaults.
+    var marker: URL? = nil
 
-    var shouldShow: Bool { !defaults.bool(forKey: Self.seenKey) }
-    func markSeen() { defaults.set(true, forKey: Self.seenKey) }
+    /// The app's own store: the standard defaults and the marker in the support folder (the same
+    /// folder as L10n's `language` file, `EARENDEL_SUPPORT_DIR` in checks).
+    static func app() -> OnboardingStore {
+        OnboardingStore(marker: L10n.hostFile().deletingLastPathComponent().appendingPathComponent("onboarding-seen"))
+    }
+
+    var shouldShow: Bool {
+        if defaults.bool(forKey: Self.seenKey) { return false }
+        guard let marker else { return true }
+        return !FileManager.default.fileExists(atPath: marker.path)
+    }
+
+    func markSeen() {
+        defaults.set(true, forKey: Self.seenKey)
+        guard let marker, !L10n.refused(marker) else { return }
+        try? FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("1\n".utf8).write(to: marker, options: .atomic)
+    }
 
     /// The answers to start from: what is already saved, so Rifai shows the current choices.
     func current(accent: String, theme: OnboardingTheme) -> OnboardingAnswers {

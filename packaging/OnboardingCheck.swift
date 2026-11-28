@@ -132,6 +132,7 @@ enum OnboardingCheck {
             exit(failures == 0 ? 0 : 1)
         }
         firstAndSecondLaunch()
+        seenStaysWithThePersonsData()
         skipSavesNothing()
         answersReachSettingsAndMemory()
         redoEditsTheSameEntries()
@@ -180,6 +181,24 @@ enum OnboardingCheck {
         let skipped = fresh("launch-skip")
         make(skipped, host: FakeMemoryHost(), log: LookLog(), voice: false).skipPressed(nil)
         expect(!OnboardingStore(defaults: skipped).shouldShow, "after Salta the second launch does not show it either")
+    }
+
+    /// 2026-11-26/28: a new build showed the nine steps again on a Mac with Earendel's data. «Done» is
+    /// kept with the person's data too (<support>/onboarding-seen), so it holds when the app's macOS
+    /// preferences are gone while the data stays.
+    static func seenStaysWithThePersonsData() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("onboarding-seen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let marker = folder.appendingPathComponent("onboarding-seen")
+        let first = OnboardingStore(defaults: fresh("data"), marker: marker)
+        expect(first.shouldShow, "with neither preference nor marker the presentation shows")
+        first.markSeen()
+        expect(FileManager.default.fileExists(atPath: marker.path), "Salta or Salva writes the marker beside the data")
+        expect(!OnboardingStore(defaults: fresh("data-prefs-lost"), marker: marker).shouldShow,
+               "preferences lost, data kept: the presentation is not shown again")
+        let support = ProcessInfo.processInfo.environment["EARENDEL_SUPPORT_DIR"] ?? ""
+        expect(OnboardingStore.app().marker?.path == URL(fileURLWithPath: support).appendingPathComponent("onboarding-seen").path,
+               "the app's store keeps the marker in the support folder: \(OnboardingStore.app().marker?.path ?? "none")")
     }
 
     static func skipSavesNothing() {
