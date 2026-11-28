@@ -2200,7 +2200,9 @@
   var HOLD = 0.5;             // the gate stays open between syllables
   var ECHO_HOLD = 0.3;        // and stays closed this long after Arc's voice stops
   var PLAIN = {echoCancellation: false, noiseSuppression: false, autoGainControl: false};
-  var voice = {mic: 0, out: 0, live: false, dead: false, plain: false, speaking: false};
+  // closed: the call's microphone was closed under it (another chat, a hidden page, the input gone):
+  // Open WebUI keeps its one stream for the whole call, so it would show «Listening…» on nothing.
+  var voice = {mic: 0, out: 0, live: false, dead: false, plain: false, speaking: false, closed: false};
   var context = null;
   var processingDead = false; // a processed stream was dead in this page: ask without it at once
   // H-030 (live final28p): after «Termina» and ⌘N the log had no «stop»: Open WebUI did not stop the
@@ -2349,12 +2351,14 @@
       source.connect(delay);
       deadFor = 0;
       var input = stream.getAudioTracks ? stream.getAudioTracks()[0] : null;
+      // The input unplugged or taken by macOS: the stream ends on its own.
+      if (input && input.addEventListener) input.addEventListener("ended", function () { if (raw === stream) end("ended"); });
       var settings = input && input.getSettings ? input.getSettings() : {};
       report("open", {plain: voice.plain, label: String(input && input.label || "").slice(0, 80),
         channels: settings.channelCount || 0, rate: settings.sampleRate || 0, context: ctx.sampleRate || 0});
     }
     function stopRaw() { raw.getTracks().forEach(function (track) { track.stop(); }); }
-    voice.live = true; voice.dead = false; voice.plain = !!plainFirst;
+    voice.live = true; voice.dead = false; voice.closed = false; voice.plain = !!plainFirst;
     attach(raw);
     var timer = setInterval(function () {
       if (stopped) return;
@@ -2411,6 +2415,7 @@
       stopRaw();
       if (source) source.disconnect();
       voice.live = false; voice.mic = 0;
+      if (why) voice.closed = true;
       report("stop", why ? {why: why} : {});
     }
     open.push(end);
@@ -2435,11 +2440,17 @@
   };
   wrapped.__earendel = true;
   devices.getUserMedia = wrapped;
-  // Another chat (⌘N, a session in the sidebar) or a hidden page: no microphone stays open.
+  // Another chat (⌘N, a session in the sidebar) or a hidden page: no microphone stays open. A new
+  // chat («/») saved under its id («/c/<id>») by its first question is the same chat (defect 13,
+  // prova guidata 2026-11-28: the call's microphone closed after its first answer).
   if (typeof history !== "undefined" && typeof location !== "undefined") {
     var shown = location.pathname;
     var moved = function () {
-      if (location.pathname !== shown) { shown = location.pathname; stopAll("navigation"); }
+      var now = location.pathname;
+      if (now === shown) return;
+      var saved = shown === "/" && /^\/c\/[^/]+$/.test(now);
+      shown = now;
+      if (!saved) stopAll("navigation");
     };
     ["pushState", "replaceState"].forEach(function (name) {
       var go = history[name];
@@ -2640,7 +2651,8 @@
     var light = !(document.documentElement && document.documentElement.classList &&
       document.documentElement.classList.contains("dark"));
     if (orb) orb.step(orbState(spinner, voice), voice.mic || 0, voice.out || 0, stamp, light);
-    note.textContent = voice.dead ? t("Il microfono non manda suono: scegli l'ingresso giusto in Impostazioni di Sistema › Suono.") : "";
+    note.textContent = voice.dead ? t("Il microfono non manda suono: scegli l'ingresso giusto in Impostazioni di Sistema › Suono.")
+      : voice.closed ? t("Il microfono si è chiuso: chiudi la conversazione e riaprila per parlare ancora.") : "";
     if (!still() && !document.hidden) raf = requestAnimationFrame(frame);
   }
   function mount(found) {

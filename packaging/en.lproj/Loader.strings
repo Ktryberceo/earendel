@@ -100,6 +100,7 @@
 
 /* Voice conversation */
 "Il microfono non manda suono: scegli l'ingresso giusto in Impostazioni di Sistema › Suono." = "The microphone sends no sound: choose the right input in System Settings › Sound.";
+"Il microfono si è chiuso: chiudi la conversazione e riaprila per parlare ancora." = "The microphone closed: end the conversation and open it again to keep talking.";
 
 /* Model selector: providers rail, budget line */
 "= i messaggi escono dal Mac" = "= the messages leave the Mac";
