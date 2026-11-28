@@ -2003,6 +2003,36 @@
   });
 })();
 
+// Voice errors in words (prova guidata 2026-11-27, defect 11): a refused reading aloud showed Open
+// WebUI's «External: 503, message='Service Unavailable', url=…». Open WebUI keeps only the engine's
+// status, not its sentence, so a failed speech or transcription request of this page answers with a
+// sentence the person reads, in the chat's language; every other request passes as it is.
+(function () {
+  if (typeof window === "undefined" || typeof window.fetch !== "function" || typeof Response === "undefined") return;
+  var t = window.__earendelText || function (text) { return text; };
+  var original = window.fetch;
+  function kind(input) {
+    var href = typeof input === "string" ? input : (input && input.url) || "";
+    var path = "";
+    try { path = new URL(href, window.location.href).pathname; } catch (e) { return null; }
+    if (/\/api\/v1\/audio\/speech$/.test(path)) return "speech";
+    if (/\/api\/v1\/audio\/transcriptions$/.test(path)) return "listen";
+    return null;
+  }
+  window.fetch = function (input, init) {
+    var which = kind(input);
+    var answer = original.apply(this, arguments);
+    if (!which) return answer;
+    return answer.then(function (response) {
+      if (response.ok) return response;
+      var words = which === "speech"
+        ? t("Arc non riesce a parlare adesso: la voce non è partita, di solito perché la memoria del Mac è piena. La risposta resta scritta nella chat.")
+        : t("Arc non riesce ad ascoltare adesso: la dettatura non è partita, di solito perché la memoria del Mac è piena. Riprova tra poco, o scrivi il messaggio.");
+      return new Response(JSON.stringify({detail: words}), {status: response.status, headers: {"Content-Type": "application/json"}});
+    });
+  };
+})();
+
 // Steps arrive (founder, 2026-11-27: «comparsa fluida» of a job's items, like a terminal agent's).
 // Open WebUI keeps a message's blocks by their position and mounts only the new ones, so a block
 // added to the latest answer gets a short fade and rise once; inline text, earlier answers and the

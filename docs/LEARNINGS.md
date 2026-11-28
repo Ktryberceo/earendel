@@ -5,6 +5,15 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-28 — A voice server is not a model load; an AppKit view lives in one place.** From the second guided
+  test on `dist-fix-prova-cb6b2612`: with Medium loaded and swap growing, reading aloud asked for its ~1 GB plus the
+  models' 5 GB margin by the strict figure alone (0.0 GB) and was refused; Open WebUI keeps only the status and the
+  chat showed «External: 503». The strict-only rule guards 20–30 GB loads from swap storms; a voice server counts
+  the larger of the strict and macOS figures with a 1 GB margin (`voice::voice_room`, `VOICE_MARGIN_GB`), and the
+  page words a failed voice request itself (loader.js «Voice errors in words»). Separately, Fornitori's ChatGPT card
+  took the account row's button as its action (`setAction` re-parents the view) and, once connected, left it
+  nowhere: «Reconnect» was said and not shown. A view given to two places needs two views.
+
 - **2026-11-27 — Voice in the first alpha: WebKit now records WebM; Open WebUI drops a voice without
   `defaultVoice`; Read aloud fell silent after the microphone.** From the founder's guided test
   (output/prova-guidata-2026-11-27/RISULTATI.md, rows 3-7):
