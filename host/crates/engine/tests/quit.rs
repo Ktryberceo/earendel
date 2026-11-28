@@ -169,3 +169,14 @@ fn sigterm_stops_the_engine_the_router_and_its_model_servers_within_ten_seconds(
     eprintln!("after SIGTERM, all gone in {took:?}");
     assert!(took.is_some_and(|d| d <= LIMIT), "after SIGTERM: {took:?}\n{}", log(&run));
 }
+
+/// An engine killed outright (SIGKILL under memory pressure, a panic that aborts) cannot stop its
+/// router: the router must notice by itself, its model servers with it (coordinator, 2026-11-29).
+#[test]
+fn a_killed_engine_leaves_no_router_or_model_server_within_ten_seconds() {
+    let mut run = start("quit-kill", None);
+    unsafe { libc::kill(run.engine.id() as i32, libc::SIGKILL) };
+    let took = all_gone(&mut run);
+    eprintln!("after SIGKILL of the engine, all gone in {took:?}");
+    assert!(took.is_some_and(|d| d <= LIMIT), "after SIGKILL: {took:?}\n{}", log(&run));
+}

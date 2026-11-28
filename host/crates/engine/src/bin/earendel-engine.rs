@@ -368,8 +368,12 @@ fn serve() -> i32 {
             return 2;
         }
     };
-    let mut spec = ProcessSpec::new(program, router_port, dir.join("llama-server.log"), dir.join("llama-server.pid"));
-    spec.args = router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin, slot_save_path: Some(slot_dir) });
+    // llama-server runs under `earendel-engine guard`, in the router's process group: an engine killed
+    // outright (SIGKILL, an abort) can stop nothing, so the guard stops the group once it is gone.
+    let guard = std::env::current_exe().unwrap_or_default();
+    let mut spec = ProcessSpec::new(guard, router_port, dir.join("llama-server.log"), dir.join("llama-server.pid"));
+    spec.args = vec!["guard".into(), std::process::id().to_string(), "--".into(), program.display().to_string()];
+    spec.args.extend(router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin, slot_save_path: Some(slot_dir) }));
     spec.env = vec![("LLAMA_CACHE".into(), dir.join("cache").display().to_string())];
     spec.env.extend(earendel_engine::slots::debug_env(&|k| std::env::var(k).ok()));
     // TERM, then KILL after this: llama-server ends within a second when idle (log 2026-11-28); one
@@ -446,9 +450,51 @@ fn serve() -> i32 {
     0
 }
 
+/// `earendel-engine guard <engine-pid> -- <program> <args…>`: runs `program` (llama-server) as its
+/// child in the guard's own process group (the supervisor makes it lead one) and ends with it. Once
+/// the engine is no longer its parent (killed outright, crashed), it stops the whole group: llama-server
+/// and the model servers it started, TERM then KILL after [`STOP_GRACE`] (2026-11-29: a router whose
+/// engine was SIGKILLed kept tens of GB until the next start). A TERM to the group from the engine's
+/// own stop ends the guard at once, as before.
+fn guard(args: &[String]) -> i32 {
+    let (Some(parent), Some(at)) = (args.first().and_then(|p| p.parse::<i32>().ok()), args.iter().position(|a| a == "--")) else {
+        eprintln!("usage: earendel-engine guard <engine-pid> -- <program> [args…]");
+        return 2;
+    };
+    let Some(program) = args.get(at + 1) else { return 2 };
+    let mut child = match std::process::Command::new(program).args(&args[at + 2..]).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            log(&format!("guard: cannot start {program}: {e}"));
+            return 1;
+        }
+    };
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            return status.code().unwrap_or(1);
+        }
+        if unsafe { libc::getppid() } != parent {
+            log("the engine is gone: stopping llama-server and its model servers");
+            unsafe {
+                libc::signal(libc::SIGTERM, libc::SIG_IGN);
+                libc::kill(0, libc::SIGTERM);
+            }
+            let t = std::time::Instant::now();
+            while t.elapsed() < STOP_GRACE && !matches!(child.try_wait(), Ok(Some(_))) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            // Whatever is left in the group, this guard with it.
+            unsafe { libc::kill(0, libc::SIGKILL) };
+            return 1;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let code = match args.get(1).map(String::as_str) {
+        Some("guard") => guard(&args[2..]),
         Some("serve") => serve(),
         Some("selected") => {
             println!("{}", settings::choose(&settings_file(), std::env::var("EARENDEL_MODEL_ENGINE").ok().as_deref()).as_str());
