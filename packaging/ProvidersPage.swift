@@ -293,7 +293,7 @@ final class ProvidersPage: NSView {
             card.header.say(a?.connected == true ? L("Collegato") + (a?.email.map { " · \($0)" } ?? "")
                             : a?.state == "connecting" ? L("Collegamento nel browser…") : L("Non collegato"),
                             problem: a?.state == "needs_sign_in" || a?.limitReached == true)
-            card.setAction(a?.connected == true ? nil : accounts.chatgptButton)
+            card.setAction(a?.state == "connected" ? nil : accounts.cardButton)
         }
         for id in ["anthropic", "openai", "xai", "custom"] {
             guard let card = cards[id] else { continue }

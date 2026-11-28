@@ -736,6 +736,15 @@ impl NativeEnv {
             scope,
         );
         close_dropped_board(&job.job.board(), &ran);
+        // The same for its journal, which the job list reads (prova guidata 2026-11-27: «Running»
+        // and counting after a Stop).
+        if let Some(journal) = job.job.journal() {
+            match &ran {
+                Err(RtErr::Cancelled) => earendel_job::journal::close_dropped(&journal, "cancelled"),
+                Err(RtErr::Expired(_)) => earendel_job::journal::close_dropped(&journal, "failed"),
+                _ => {}
+            }
+        }
         record_lesson_job(&self.0.host, job, &ran);
         ran
     }

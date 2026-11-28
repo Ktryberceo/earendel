@@ -141,6 +141,7 @@ swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   packaging/TerminalPage.swift \
   packaging/AgentsPanel.swift \
   packaging/ArtifactsPage.swift \
+  packaging/ChatBrowser.swift \
   packaging/RoutinesView.swift \
   packaging/WorkspacePages.swift \
   packaging/TerminalScreen.swift \

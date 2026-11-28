@@ -29,18 +29,23 @@ global.window = {webkit: {messageHandlers: {earendelVoice: {postMessage: functio
     this.createMediaStreamSource = node;
     this.createMediaStreamDestination = function () { return {stream: {getAudioTracks: function () { return [out]; }}}; };
   }};
-global.location = {pathname: "/c/one"};
+global.location = {pathname: "/"};
 global.history = {pushState: function (s, t, url) { location.pathname = url; }, replaceState: function (s, t, url) { location.pathname = url; }};
 Object.defineProperty(globalThis, "navigator", {configurable: true, value: {mediaDevices: {getUserMedia: function () { return Promise.resolve(raw); }}}});
 global.document = {getElementById: function () { return null; }};
 __VOICE__
 navigator.mediaDevices.getUserMedia({audio: true}).then(function () {
+  // The call's first question saves the new chat: «/» becomes «/c/one», the same chat.
+  history.replaceState({}, "", "/c/one");
+  var saved = rawStopped;
   history.pushState({}, "", "/c/one");
   var before = rawStopped;
+  var closed = window.__earendelVoice.state.closed;
   history.pushState({}, "", "/");
   var after = rawStopped;
+  var closedAfter = window.__earendelVoice.state.closed;
   (listeners.pagehide || []).forEach(function (f) { f(); });
-  console.log(JSON.stringify({before: before, after: after, stops: events.filter(function (e) { return e === "stop"; }).length,
+  console.log(JSON.stringify({saved: saved, closed: closed, closedAfter: closedAfter, before: before, after: after, stops: events.filter(function (e) { return e === "stop"; }).length,
                               pagehide: (listeners.pagehide || []).length}));
 });
 """
@@ -55,6 +60,11 @@ class VoiceStops(unittest.TestCase):
         ran = subprocess.run(['node', '-e', HARNESS.replace('__VOICE__', loader[start:end])], capture_output=True, text=True, timeout=30)
         self.assertEqual(ran.returncode, 0, ran.stderr)
         got = json.loads(ran.stdout.strip().splitlines()[-1])
+        # Defect 13 (prova guidata 2026-11-28): the call's first question in a new chat moved «/» to
+        # «/c/<id>» and this rule closed the call's microphone; Open WebUI kept listening on a dead track.
+        self.assertEqual(got['saved'], 0, 'a new chat saved under its id keeps the call\'s microphone')
+        self.assertFalse(got['closed'])
+        self.assertTrue(got['closedAfter'], 'a microphone closed under the call is said, not «Listening…»')
         self.assertEqual(got['before'], 0, 'the same chat keeps its microphone')
         self.assertGreaterEqual(got['after'], 1, 'another chat closes it')
         self.assertEqual(got['stops'], 1, 'one «stop» in voice.log')

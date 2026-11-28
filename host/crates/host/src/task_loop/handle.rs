@@ -1130,6 +1130,17 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         }
         cancel_turns(host, kind, &value);
         host.record(&step_line(0, "stop"));
+        if kind == "chat" {
+            // Open WebUI stops its own answer and saves it as it is: one stopped before its first
+            // word was an empty bubble (prova guidata 2026-11-28). Once it has saved, say so.
+            let (host, chat, auth) = (host.clone(), value.clone(), auth_from(&headers));
+            tokio::task::spawn_local(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+                if let Err(e) = super::completion::fill_stopped_answer(&host, &chat, &auth).await {
+                    eprintln!("[earendel-host] stopped answer of chat {chat} not filled: {e:?}");
+                }
+            });
+        }
     }
     if method == "POST" && view::completion_path(&path)? {
         return handle_completion(host, writer, &path, &headers, body).await;

@@ -5,6 +5,59 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-28 — `channels=0` in voice.log is normal; the call keeps one microphone stream for all turns.**
+  WebKit never fills `channelCount` (turns that worked logged it too). Open WebUI's CallOverlay asks for the
+  microphone once (`startRecording` only while `audioStream` is null) and reuses that stream, so anything that
+  stops it mid-call leaves «Listening…» on a dead track. loader.js stopped it when the new chat's first question
+  moved «/» to «/c/<id>» (H-030's rule took it for another chat); that move now keeps it.
+
+- **2026-11-28 — Open WebUI's «follow the answer» is recomputed from every scroll event; a job's chat never
+  gets the title event.** Second guided test, defect 12. `Chat.svelte` sets `autoScroll` on each scroll of
+  `#messages-container` (within 5 px of the bottom), so a scroll the page makes itself (smooth scroll in flight,
+  a block re-rendering, content shrinking for a frame) turns following off with no person involved. Following
+  is now decided by the person's input only (loader.js «Stays at the bottom»). The chat header is set only by
+  the `chat:title` event, which Open WebUI sends after its own completion: a job's chat had the title in the
+  database and the tab, «New Chat» in the header; admission now sends that event. Open WebUI's Svelte sources
+  are in the bundle's `.js.map` files (`sourcesContent`), the quickest way to read how the page behaves.
+
+- **2026-11-28 — A voice server is not a model load; an AppKit view lives in one place.** From the second guided
+  test on `dist-fix-prova-cb6b2612`: with Medium loaded and swap growing, reading aloud asked for its ~1 GB plus the
+  models' 5 GB margin by the strict figure alone (0.0 GB) and was refused; Open WebUI keeps only the status and the
+  chat showed «External: 503». The strict-only rule guards 20–30 GB loads from swap storms; a voice server counts
+  the larger of the strict and macOS figures with a 1 GB margin (`voice::voice_room`, `VOICE_MARGIN_GB`), and the
+  page words a failed voice request itself (loader.js «Voice errors in words»). Separately, Fornitori's ChatGPT card
+  took the account row's button as its action (`setAction` re-parents the view) and, once connected, left it
+  nowhere: «Reconnect» was said and not shown. A view given to two places needs two views.
+
+- **2026-11-27 — Voice in the first alpha: WebKit now records WebM; Open WebUI drops a voice without
+  `defaultVoice`; Read aloud fell silent after the microphone.** From the founder's guided test
+  (output/prova-guidata-2026-11-27/RISULTATI.md, rows 3-7):
+  - WebKit on macOS 27 records `audio/webm; codecs=opus` (a 190 KB recording: stereo Opus, 3441 packets of
+    2.5 ms, Segment and Clusters of unknown size). The 415 «Formato audio non supportato» was the engine's own
+    sniff (`voice::container`), not Open WebUI's pydub bypass, which stays. `afconvert` reads no WebM and could
+    not write Ogg here, but decodes Opus in CAF: the packets are moved unchanged into `desc`/`pakt`/`data`
+    (`voice::webm_to_caf`); no kuki needed. Test: `a_webm_opus_recording_reaches_the_transcriber_as_16k_mono_wav`.
+  - Open WebUI 0.11.4 uses the person's `ui.audio.tts.voice` only while `ui.audio.tts.defaultVoice` equals the
+    admin's `audio.tts.voice` (ResponseMessage.svelte `getVoiceId`): a voice written without it is ignored.
+  - Open WebUI's Read aloud and its autoplay are the same code (autoplay clicks the button). In a WKWebView,
+    its AudioQueue plays every sentence of WAV labelled `audio/mpeg`, cached or not: the label is not why the
+    button was silent. In the logs the only sentence heard came before the first microphone use (Apple's voice
+    processing, voice.log 10:51:31); every silent press came after. Not proven; `voice.log` now has `out` lines.
+  - Open WebUI's AudioQueue ends the reading when a sentence finishes before the next one is synthesized
+    (`empty-queue` sets `speaking = false`, later sentences are dropped): seen in the WKWebView replay.
+- **2026-11-27 — Whole-chat writes must share the admission lock; a Stop drops a job before its journal ends.**
+  From the guided test (rows 13 and 16): a job's admission reads the chat, sets up the project for seconds,
+  then saves the whole chat with the job's message under `host.admission`; a correction saved the whole chat
+  in between without the lock, and one write erased the other (the job's message gone, its delivery with
+  nowhere to land, «Loading…» for good). Any read-modify-write of a saved chat must take that lock. Test:
+  `a_correction_during_the_jobs_admission_keeps_the_jobs_message`. A Stop cancels the job's future before
+  `finish_job` writes `end`; the job list reads journals, so it showed «Running». `journal::close_dropped`.
+  - A `TitlebarDragArea` laid over a window's top took the clicks of controls under it (Settings' ✕).
+  - `output/ear-102` and `ear-104` are untracked since 2026-11-27 but tests still read them: in a fresh
+    worktree `tests.test_developer_context_feedback` errors until they are linked from the main checkout.
+  - In a WKWebView with `mediaTypesRequiringUserActionForPlayback = []` an AudioContext created by the page's
+    own script is `running` without a gesture (ChatBrowserCheck).
+
 - **2026-11-24 — «Available» memory is not memory free without swap; and a job must not reload Heavy.**
   (motore-difetti, merged on `ai/lavori-veloci`.) Heavy's slots were sized on macOS's «available» figure, which
   counts inactive app memory that is freed only by swapping: build 8 loaded Heavy with 2–3 slots that did not fit,

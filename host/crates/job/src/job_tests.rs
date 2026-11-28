@@ -4347,3 +4347,34 @@ fn a_cargo_package_with_crates_gets_no_rustc_diagnosis_after_a_write() {
     assert_eq!(run("[package]\nname = \"x\"\n\n[dependencies]\nserde_json = \"1.0\"\n"), (false, 0));
     assert_eq!(run("[package]\nname = \"x\"\n\n[dependencies]\n"), (true, 1), "std only: rustc sees everything");
 }
+
+/// Prova guidata 2026-11-27 (Rust letter counter on Medium): the model wrote a six-step plan, all
+/// `todo`, then initialised the project, wrote main.rs, built it and passed four tests without
+/// touching the plan again; the chat showed «Plan · 0 of 6 done» to the end. A plan with nothing
+/// doing is told to mark the step it starts; after three calls without an update, the next result
+/// shows the plan and asks for its update, at most once every three calls.
+#[test]
+fn a_plan_left_untouched_is_brought_back_to_the_model() {
+    use crate::tool_loop::{checked_plan, plan_reminder};
+    let (_, note) = checked_plan(&json!([{"step": "init", "status": "todo"}, {"step": "code"}])).unwrap();
+    assert!(note.is_some_and(|n| n.contains("doing")), "nothing doing: told to mark the step it starts");
+    let plan = json!([{"step": "Initialise the cargo project", "status": "todo"}, {"step": "Write main.rs", "status": "todo"}]);
+    assert_eq!(plan_reminder(&plan, 2), None, "two calls: not yet");
+    let reminder = plan_reminder(&plan, 3).unwrap();
+    assert!(reminder.contains("- [todo] Initialise the cargo project") && reminder.contains("update_plan"), "{reminder}");
+    let done = json!([{"step": "a", "status": "done"}, {"step": "b", "status": "done"}]);
+    assert_eq!(plan_reminder(&done, 9), None, "a finished plan needs nothing");
+    assert_eq!(plan_reminder(&Value::Null, 9), None, "no plan, no reminder");
+    let job = tool_job(json!({}));
+    job.init_tool_loop(80);
+    job.st().tl.plan = plan.clone();
+    let shown: Vec<bool> = (0..7).map(|_| {
+        let mut result = json!({"ok": true});
+        job.remind_plan("list_files", &mut result);
+        result.get("plan_reminder").is_some()
+    }).collect();
+    assert_eq!(shown, [false, false, true, false, false, true, false]);
+    let mut after = json!({"ok": true});
+    job.remind_plan("update_plan", &mut after);
+    assert!(after.get("plan_reminder").is_none(), "the plan call itself resets the count");
+}

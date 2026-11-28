@@ -27,7 +27,10 @@ function page({levels, reduceMotion = false}) {
   const mics = [];
   const timers = [];
   let streams = levels.slice();
-  const element = {paused: true, muted: false, addEventListener() {}};
+  const element = {paused: true, muted: false, volume: 1, readyState: 0, error: null, listeners: {}, plays: 0,
+    addEventListener(name, fn) { (this.listeners[name] = this.listeners[name] || []).push(fn); },
+    fire(name) { (this.listeners[name] || []).forEach((fn) => fn()); },
+    play() { this.plays++; return this.playResult || Promise.resolve(); }};
   class AudioContext {
     constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
     resume() { this.state = 'running'; }
@@ -294,4 +297,29 @@ test('the page sends the microphone numbers to the app, once a second, numbers o
   const opened = p.posted.filter((m) => m.event === 'open');
   assert.equal(opened[1].label, 'Universal Audio Thunderbolt', 'which input the stream came from');
   assert.equal(opened[1].channels, 1);
+});
+
+// Prova guidata 2026-11-27: «Read aloud» under an answer was silent after the microphone had been
+// used, while the host served every sentence; nothing in any log said what WebKit did with it. Arc's
+// voice element now reports each sentence's fate to voice.log, from the page's start, before any call.
+test("Arc's voice element reports what WebKit did with each sentence, without a call", async () => {
+  const p = page({levels: [0.02]});
+  p.element.readyState = 4;
+  p.element.play();
+  p.element.fire('playing');
+  p.element.fire('ended');
+  p.element.error = {code: 4};
+  p.element.fire('error');
+  p.element.playResult = Promise.reject(Object.assign(new Error('no'), {name: 'NotAllowedError'}));
+  p.element.play().catch(() => {});
+  await flush();
+  const out = p.posted.filter((m) => m.event === 'out');
+  assert.deepEqual(out.map((m) => m.what), ['play', 'playing', 'ended', 'error', 'play', 'rejected']);
+  assert.equal(p.element.plays, 2, 'the page still plays through the element');
+  assert.equal(out[3].code, 4);
+  assert.equal(out[5].name, 'NotAllowedError');
+  assert.equal(out[1].volume, 1);
+  assert.equal(out[1].muted, false);
+  assert.equal(out[1].ready, 4);
+  assert.equal(p.asked.length, 0, 'no microphone was asked for');
 });

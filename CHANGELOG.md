@@ -2,6 +2,39 @@
 
 ## Unreleased
 
+### First alpha's guided test: voice and the new chat's level (2026-11-27)
+- Dictation works with what WebKit records since macOS 27 (Opus in WebM): the engine moves the Opus packets
+  into CAF, which macOS decodes, instead of answering «unsupported audio format».
+- The chat's default reading voice follows the app's language (Heart in English, Sara in Italian); a voice
+  picked in Settings › Voice is now really used (it was ignored by the chat) and stays when the language changes.
+- A new chat proposes the level the Mac works on (Medium on 64 GB), not Arc Heavy.
+- Arc's voice in the chat reports each sentence (played, ended, refused, error) to `voice.log`.
+- A web page a job delivers opens beside the chat and runs, scripts and sound included, with no click. The
+  chat's browser is a real browser: address bar, back, forward, reload, any site and link, its own data kept
+  between launches, and «Import cookies from Chrome/Brave…» (one site or all; macOS asks for the Keychain).
+- A correction sent while a job is being admitted no longer loses the job's message: the delivery reaches the
+  chat.
+- A job's message is one stream in the order things happened: each reasoning, folded once done, then the
+  actions it led to. The plan is brought back to the model until its steps tick.
+- In the English app a job's rows are English; a stopped job is listed as stopped, not running.
+- The Settings window's ✕ closes it.
+- A globe in the toolbar opens and closes the chat's browser at any time.
+- Settings › Models: Light, Medium and Heavy are three separate blocks (larger heading, what the level is for,
+  the model in use first); each model sits under the level the engine's catalog gives it (Gemma 4 26B-A4B under
+  Medium); descriptions and badges in English.
+- A delivered web page is presented as a web page (where it opens), not as a Terminal program; Arc's account keeps
+  its paragraphs and lists; a failed run says its error once; «What I planned» in English.
+- A job's steps arrive with a short fade (none with Reduce Motion).
+- Settings › Providers: a ChatGPT account connected without the plan permission shows Reconnect and Disconnect.
+- Reading aloud starts on a 64 GB Mac working on Medium (a voice server needs about 1 GB, not a model's margin);
+  a refused voice request is said in words in the chat, not «External: 503».
+- While Arc works the chat stays at the bottom unless the person scrolls up, and does not jump back up.
+- A job's chat header shows the chat's title, not «New Chat».
+- The voice conversation keeps listening after its first answer in a new chat; a microphone closed under the
+  call is said in the overlay instead of «Listening…».
+- An answer stopped before its first word says so instead of staying empty; the reasoning shows no
+  `<|channel>` marker; a step without input or output opens on nothing, not on empty boxes.
+
 ### The person chooses how open Arc's terminal is (2026-11-27)
 - Settings › Security › Arc's terminal, three levels. **Protected** (the default): a job's commands run in a
   normal terminal inside the project folder (`cargo`, `pip`, `pytest`, `npm`, `npx`, `git`, one Python, writes

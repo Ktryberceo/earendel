@@ -1212,13 +1212,13 @@ def _local_model(title, purpose):
     return run
 
 
-d074 = _local_model("Arc Light", "risposte rapide")
-d075 = _local_model("Arc Medium", "ragiona di più")
+d074 = _local_model("Arc Light", "veloce, smista le richieste")
+d075 = _local_model("Arc Medium", "livello di lavoro su 64 GB")
 d076 = not_run("lo fa Giuseppe: «Scarica e configura» downloads a model (shown only when a download is paused, missing or failed)")
 
 
 def d077(ctx):
-    status, evidence = _local_model("Arc Heavy", "codice e progetti")(ctx)
+    status, evidence = _local_model("Arc Heavy", "il più grande, lavori difficili")(ctx)
     r, d, L = DRun(ctx), ctx.d, ctx.L
     W = d_settings_window(ctx)
     r.ok("no «Scarica Arc Heavy…» button", d.dry or not d.find("AXButton", "^" + L("Scarica Arc Heavy"), window=W, limit=1))

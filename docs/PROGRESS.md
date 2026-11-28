@@ -993,3 +993,25 @@ cambiato, risultato misurato, prossimo passo.
 - Risultati sbagliati: l3 consegnata vuota (contratto «sola esecuzione»), l2 con le frazioni sbagliate (codice del modello), l4 senza supertest (non è tra le librerie offline); righe in `output/collaudo-livelli/RISULTATI.md`.
 - Corretti strada facendo: diagnosi con il solo rustc su un pacchetto con crate (5 minuti persi), nomi di strumenti scritti come comandi, jest non trovato dal controllo, Homebrew sul PATH protetto (watchman copriva l'uscita di jest).
 - Non provati dal vivo: il selettore in italiano, «Deny» e «Always allow» della carta, l'annullamento di file scritti da un comando, la bench. Prossimo: revisione e unione del ramo; poi l3 e il campo della chat che cambia `--` in `—`.
+
+## 2026-11-27 — Difetti della prova guidata dell'alpha (Claude, ai/fix-prova-guidata-2026-11-27)
+
+- Dettatura: il 415 veniva dal motore, che non riconosceva il WebM/Opus registrato da WebKit su macOS 27. Ora i pacchetti Opus passano in un CAF che macOS decodifica; la registrazione vera di Giuseppe diventa 8,6 s di WAV 16 kHz mono.
+- Voce: la predefinita segue la lingua dell'app (Heart in inglese, Sara in italiano); la voce scelta in Impostazioni ora vale davvero (mancava `defaultVoice`) e resta col cambio di lingua.
+- Chat nuova: propone il livello di lavoro del motore (Medium su 64 GB), non più Arc Heavy.
+- «Read aloud» muto: causa non provata. Replica in WKWebView: la coda di Open WebUI suona ogni frase, l'etichetta mp3 non c'entra. Ipotesi: dopo l'uso del microfono l'elaborazione voce di macOS abbassa l'audio. Aggiunte righe `out` in `voice.log` per la prossima prova.
+- Poi, chiesti durante la prova: consegna persa dopo una correzione (scritture dell'intera chat senza lock: corretto), ✕ delle Impostazioni (la striscia di trascinamento prendeva il clic), browser nella chat che apre e fa girare la pagina consegnata, messaggio del lavoro in ordine cronologico, piano ricordato al modello, righe in inglese, lavoro fermato elencato come fermato.
+- Prossimo: prova sulla build `dist-fix-prova-*` sul SSD; il «Read aloud» muto resta da provare a orecchio.
+
+## 2026-11-28 — Dopo la prova guidata: modelli, consegna, animazioni (Claude, ai/fix-prova-guidata-2026-11-27)
+
+- Browser della chat diventato un browser vero (indirizzo, ←→↻, cookie da Chrome/Brave) con un globo nella barra; provato dal vivo su `dist-fix-prova-4a13adee`.
+- Difetto 9, Impostazioni › Modelli: tre blocchi separati, ogni modello sotto il livello del catalogo (la pagina lo indovinava da dimensione ed «esperti misti»: Gemma finiva sotto Heavy), tutto in inglese; provato in inglese e in italiano su `dist-fix-prova-09b73d75`/`cb6b2612`.
+- Consegna: una pagina web è detta pagina web (non «programma da riga di comando» con il Terminale), il resoconto di Arc tiene titoli ed elenchi, un comando fallito dice il suo errore una volta, «What I planned» in inglese; comparsa animata dei passi. Solo test, nessuna build: il Mac è in uso per la seconda prova guidata.
+
+
+## 2026-11-28 (sera) — Difetti 10-13 della seconda prova guidata (Claude, ai/fix-prova-guidata-2026-11-27)
+- 12 a la chat segue il lavoro in fondo finché la persona non sale; d intestazione col titolo; b, c, e; 13 il microfono della conversazione a voce restava chiuso dopo la prima risposta in una chat nuova (causa: il passaggio «/» → «/c/<id>» preso per un cambio di chat).
+- Test mirati verdi; build `dist-fix-prova-29d2acfc` fatta (firmata, non notarizzata), mai avviata. check.sh verde su 29d2acfc (Python 1969, Rust 1987).
+- Non provati dal vivo: 8 (testo di consegna, animazioni), 10, 11, 12, 13. Non fatto: 14 (vista della conversazione).
+- Prossimo: avviare la build 29d2acfc, provare 10-13 in inglese e italiano, poi il 14.

@@ -89,6 +89,19 @@ final class ListedPanel: NSPanel {
 final class TitlebarDragArea: NSView {
     override var mouseDownCanMoveWindow: Bool { true }
 
+    /// A control placed under the strip (Impostazioni's ✕ at the top right) gets its own click: the
+    /// strip lay above it and moved the window instead (prova guidata 2026-11-27).
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let parent = superview, frame.contains(point) else { return nil }
+        for sibling in parent.subviews.reversed() where sibling !== self && !sibling.isHidden {
+            guard let view = sibling.hitTest(point), view is NSControl else { continue }
+            // A plain label still moves the window.
+            if let label = view as? NSTextField, !label.isEditable, !label.isSelectable { continue }
+            return view
+        }
+        return self
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let window else { return }
         if event.clickCount == 2 {

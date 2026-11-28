@@ -49,12 +49,13 @@ impl Status {
         }
     }
     pub fn text(self) -> &'static str {
+        let t = earendel_i18n::pick;
         match self {
-            Status::Queued => "In coda",
-            Status::Working => "Al lavoro",
-            Status::Done => "Fatto",
-            Status::Failed => "Non riuscito",
-            Status::Stopped => "Fermato",
+            Status::Queued => t("In coda", "Queued"),
+            Status::Working => t("Al lavoro", "Working"),
+            Status::Done => t("Fatto", "Done"),
+            Status::Failed => t("Non riuscito", "Failed"),
+            Status::Stopped => t("Fermato", "Stopped"),
         }
     }
     fn ended(self) -> bool {
@@ -64,13 +65,14 @@ impl Status {
 
 /// The name a person reads for a subagent's kind.
 pub fn role_text(kind: &str) -> &'static str {
+    let t = earendel_i18n::pick;
     match kind {
-        "explore" => "Esplorazione",
+        "explore" => t("Esplorazione", "Exploring"),
         // Plain words (final7 retest): "Controllo", since "verifica" names a part's check.
-        "diagnose" => "Controllo",
-        "experiment" => "Esperimento",
-        "build" => "Costruzione",
-        _ => "Aiuto",
+        "diagnose" => t("Controllo", "Checking"),
+        "experiment" => t("Esperimento", "Experiment"),
+        "build" => t("Costruzione", "Building"),
+        _ => t("Aiuto", "Helper"),
     }
 }
 
@@ -122,7 +124,7 @@ impl Row {
             "stoppable": !self.status.ended() && !self.stop_asked,
         });
         if self.stop_asked && !self.status.ended() {
-            out["status_text"] = json!("Mi fermo\u{2026}");
+            out["status_text"] = json!(earendel_i18n::pick("Mi fermo\u{2026}", "Stopping\u{2026}"));
         }
         out
     }

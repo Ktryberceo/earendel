@@ -431,6 +431,27 @@ fn saved_settings_follow_the_environment_in_an_existing_chat() {
     assert_eq!(ui["voiceInterruption"], true);
 }
 
+/// Prova guidata 2026-11-27: the app in English read English answers with Sara, the Italian voice
+/// ("voice": "it" in every request). The chat's default voice follows the app's language; a voice
+/// the person picks in Impostazioni › Voce is the app's (VoiceSettings.chatScript) and stays.
+#[test]
+fn the_default_voice_follows_the_apps_language() {
+    let temp = Temp::new();
+    for (english, voice) in [(true, "af_heart"), (false, "it")] {
+        crate::language::FORCED.with(|f| f.set(Some(english)));
+        let cfg = Config { voice: Voice { stt: true, tts: true }, ..config(&temp.0, Search::Off) };
+        assert_eq!(get(&cfg.child_env(&[]), "AUDIO_TTS_VOICE"), Some(voice), "english {english}");
+        std::fs::create_dir_all(&cfg.data).unwrap();
+        let path = cfg.data.join("webui.db");
+        let _ = std::fs::remove_file(&path);
+        let db = chat_db(&path);
+        db.execute("INSERT INTO config (key, value, updated_at) VALUES ('audio.tts.voice', '\"it\"', 1)", []).unwrap();
+        assert_eq!(cfg.pin_saved_settings(), Ok(true));
+        assert_eq!(saved(&db, "audio.tts.voice"), Some(serde_json::to_string(voice).unwrap()), "english {english}");
+    }
+    crate::language::FORCED.with(|f| f.set(None));
+}
+
 #[test]
 fn a_saved_interruption_choice_and_other_defaults_are_kept() {
     let temp = Temp::new();

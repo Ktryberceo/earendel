@@ -224,13 +224,16 @@ enum VoiceSettings {
     static let voiceKey = "EarendelVoiceName"
     static let maxSecondsKey = "EarendelVoiceMaxSeconds"
     static let languages: [(id: String, title: String)] = [("auto", L("Automatica")), ("it", "Italiano"), ("en", "English")]
-    /// Kokoro's voices (engine/src/tts.rs kokoro_voice); "it" (Sara) is the chat's default.
+    /// Kokoro's voices (engine/src/tts.rs kokoro_voice). Until the person picks one the chat's default
+    /// speaks: Sara in Italian, Heart in English (host chat_server.rs voice_default).
     static let voices: [(id: String, title: String)] = [("it", L("Sara, italiana")), ("im_nicola", L("Nicola, italiano")),
                                                         ("af_heart", L("Heart, inglese")), ("am_michael", L("Michael, inglese"))]
     static let durations = [0, 30, 60, 120, 300]
 
     static func register(_ defaults: UserDefaults) {
-        defaults.register(defaults: [dictationKey: true, languageKey: "auto", readAloudKey: false, voiceKey: "it", maxSecondsKey: 0])
+        // No voice registered: "never picked" must differ from "picked Sara" (the default follows the
+        // app's language, a choice stays whatever the language).
+        defaults.register(defaults: [dictationKey: true, languageKey: "auto", readAloudKey: false, maxSecondsKey: 0])
     }
 
     /// The language whisper is told, nil for auto-detection (today's behaviour).
@@ -247,10 +250,19 @@ enum VoiceSettings {
         return durations.contains(value) && value > 0 ? value : nil
     }
 
-    static func voice(_ defaults: UserDefaults = .standard) -> String {
+    /// The voice the person picked in Impostazioni › Voce; nil when they never picked a known one.
+    static func chosenVoice(_ defaults: UserDefaults = .standard) -> String? {
         register(defaults)
-        let id = defaults.string(forKey: voiceKey) ?? "it"
-        return voices.contains { $0.id == id } ? id : "it"
+        guard let id = defaults.string(forKey: voiceKey), voices.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
+    /// The chat's default voice for a language: Heart in English, Sara in Italian.
+    static func defaultVoice(language: String = L10n.language) -> String { language == "en" ? "af_heart" : "it" }
+
+    /// The voice Arc reads with: the person's choice, else the language's default.
+    static func voice(_ defaults: UserDefaults = .standard, language: String = L10n.language) -> String {
+        chosenVoice(defaults) ?? defaultVoice(language: language)
     }
 
     /// The chat's own settings for reading aloud and the voice, set in its page the way a person
@@ -259,7 +271,12 @@ enum VoiceSettings {
     static func chatScript(_ defaults: UserDefaults = .standard) -> String {
         register(defaults)
         let auto = defaults.bool(forKey: readAloudKey) ? "true" : "false"
-        let voice = voice(defaults)
+        // Open WebUI reads the person's voice only while `defaultVoice` equals the chat's default
+        // (ResponseMessage.svelte getVoiceId), so a choice carries it; no choice leaves the chat's.
+        let voiceLine = chosenVoice(defaults).map { voice in
+            "const config = await fetch('/api/config', {headers}).then(r => r.ok ? r.json() : {}).catch(() => ({}));\n" +
+            "  ui.audio = Object.assign({}, ui.audio || {}, {tts: Object.assign({}, (ui.audio || {}).tts || {}, {voice: '\(voice)', defaultVoice: (((config || {}).audio || {}).tts || {}).voice || ''})});"
+        } ?? "if (ui.audio && ui.audio.tts) { const tts = Object.assign({}, ui.audio.tts); delete tts.voice; delete tts.defaultVoice; ui.audio = Object.assign({}, ui.audio, {tts}); }"
         return """
         (async () => {
           const token = localStorage.token; if (!token) return false;
@@ -267,7 +284,7 @@ enum VoiceSettings {
           const current = await fetch('/api/v1/users/user/settings', {headers}).then(r => r.ok ? r.json() : {}).catch(() => ({}));
           const ui = Object.assign({}, (current && current.ui) || {});
           ui.responseAutoPlayback = \(auto);
-          ui.audio = Object.assign({}, ui.audio || {}, {tts: Object.assign({}, (ui.audio || {}).tts || {}, {voice: '\(voice)'})});
+          \(voiceLine)
           const saved = await fetch('/api/v1/users/user/settings/update', {method: 'POST', headers, body: JSON.stringify({ui})}).then(r => r.ok).catch(() => false);
           return saved;
         })();

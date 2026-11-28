@@ -120,3 +120,24 @@ class Wiring(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ModelCatalogEnglish(unittest.TestCase):
+    """Prova guidata 2026-11-27 (defect 9): in the English app every catalog model's description and
+    badge was Italian. They come from the engine's catalog keyed by their Italian; the page reads them
+    through the app's English table, so each one must be in it."""
+
+    def test_every_catalog_text_has_english(self):
+        import re
+        root = Path(__file__).resolve().parents[1]
+        offers = (root / 'host/crates/engine/src/offers.rs').read_text()
+        table = (root / 'packaging/en.lproj/Localizable.strings').read_text()
+        abouts = re.findall(r'about: "((?:[^"\\\\]|\\\\.)*)"', offers)
+        self.assertGreaterEqual(len(abouts), 15)
+        badges = ['Ci sta sul tuo Mac', 'Troppo grande per questo Mac', 'Contesto 256K pieno', 'Contesto fino a %@K', 'Vede le immagini', 'Consigliato']
+        missing = [t for t in abouts + badges if f'"{t}" =' not in table]
+        self.assertEqual(missing, [], 'add these to packaging/en.lproj/Localizable.strings')
+        section = (root / 'packaging/SettingsSections.swift').read_text()
+        self.assertIn('func catalogText(', section)
+        window = (root / 'packaging/SettingsWindow.swift').read_text()
+        self.assertIn('catalogText(offer.about)', window)

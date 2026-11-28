@@ -121,7 +121,24 @@ Next, in this order:
 1. `todo` — Node downloaded at first start when the Mac has none (small, in Earendel's folder), proven on a clean
    macOS user. Other languages: item 10. Today a Mac without developer tools runs Python and page jobs only.
 2. `todo` — Quitting the app must stop `earendel-engine serve` and `llama-server` (seen live three times today).
-3. `todo` — A new chat on a Mac whose working level is Medium proposes «Arc Heavy»: propose the working level.
+3. `in_progress on branch ai/fix-prova-guidata-2026-11-27, not merged` (state 2026-11-28, last commit on the
+   branch; last build `/Volumes/M2 990 PRO/Earendel-builds/dist-fix-prova-29d2acfc`, signed, not notarized, never
+   launched; the last build used live was `dist-fix-prova-cb6b2612`). check.sh green on 29d2acfc (Python 1969,
+   Rust 1987); the commits after it are docs only. Guided-test defects:
+   - fixed and proven live: 1 dictation WebM/Opus (engine endpoint, real recording; the page path not separately),
+     2 Read aloud (heard by Giuseppe; first silence's cause not proven), 3 voice per language and chosen voice,
+     4 new chat proposes Medium, 5 delivered page opens in the chat's browser, real browser and globe (cookie
+     import proven only on a fake database), 6 Settings ✕ (Giuseppe confirmed), 7 delivery after an early
+     correction, 8 chronological stream, plan ticks, English rows, stopped job listed as stopped, 9 Models levels.
+   - fixed, not proven live (code and tests only): 8 web-page delivery text, «What I planned», step animations;
+     10 ChatGPT Reconnect/Disconnect; 11 Read aloud on Medium (voice margin) and voice errors in words; 12 a chat
+     follows the work at the bottom (also Giuseppe's «chat follows the project» = graphics only), b no
+     `<|channel>` marker, c no empty input/output boxes, d header shows the title, e stopped-before-first-word
+     answer; 13 voice conversation keeps its microphone after the first answer in a new chat.
+   - not done: 14 transcript view (Normal / Reasoning / Detailed: a default in Settings, an override per chat in the
+     header's «…» menu; display only). Open WebUI's own `$settings.expandDetails` only sets how blocks start and
+     is global; the per-chat level must be done in the page.
+   Next: launch `dist-fix-prova-29d2acfc`, prove 10-13 live in English and Italian, then build 14.
 4. `todo` — Delivery text: no compiler objects among the files, no model comments among the facts, the command
    with its real arguments (never `--help`, never without the argument it needs).
 5. `todo` — Speed of Heavy on small jobs (17 min for a 500-line Rust tool: read the journal turn by turn).

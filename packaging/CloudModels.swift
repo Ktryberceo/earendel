@@ -210,11 +210,11 @@ func chatgptRowText(_ a: ChatGPTAccount?, cloudOn: Bool) -> String {
     }
 }
 
-/// The ChatGPT row's main button: start the sign-in, or disconnect.
+/// The ChatGPT row's sign-in button (hidden while fully connected; «Scollega» is a button of its own).
 func chatgptButtonTitle(_ a: ChatGPTAccount?) -> String {
     guard let a else { return L("Continua con ChatGPT") }
     switch a.state {
-    case "connected": return L("Scollega")
+    case "connected": return L("Ricollega")
     case "connecting": return L("Riprova")
     case "plan_disabled", "needs_sign_in": return L("Ricollega")
     default: return L("Continua con ChatGPT")

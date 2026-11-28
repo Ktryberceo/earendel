@@ -731,6 +731,33 @@ pub async fn persist_skill_rejection(host: &Arc<Host>, body: &Value, headers: &H
     }
 }
 
+/// What an answer stopped before its first word says (prova guidata 2026-11-28: an empty bubble).
+pub const STOPPED_EMPTY: &str = "Fermata prima della risposta: Arc non aveva ancora scritto niente.";
+
+/// After a chat's Stop that matched no job: the answer at the chat's end, when Open WebUI saved it
+/// empty and without an error, says it was stopped before Arc wrote anything. Under the admission
+/// lock, as every whole-chat write. True when it wrote.
+pub async fn fill_stopped_answer(host: &Host, chat_id: &str, headers: &Headers) -> Res<bool> {
+    if chat_id.is_empty() {
+        return Ok(false);
+    }
+    let _admitted = host.admission.clone().lock_owned().await;
+    let path = format!("/api/v1/chats/{}", web::quote(chat_id));
+    let ex = host.exchange("GET", &path, headers, None, 10.0).await?;
+    let Ok(parsed) = loads_utf8(&ex.payload) else { return Ok(false) };
+    if ex.status != 200 {
+        return Ok(false);
+    }
+    let history = get(get(&parsed, "chat"), "history");
+    let Some(id) = get(history, "currentId").as_str().map(str::to_string) else { return Ok(false) };
+    let message = get(get(history, "messages"), &id);
+    let empty = get(message, "content").as_str().is_none_or(|c| c.trim().is_empty());
+    if get(message, "role").as_str() != Some("assistant") || !empty || truthy(get(message, "error")) {
+        return Ok(false);
+    }
+    declare_message(host, chat_id, &id, headers, tr(STOPPED_EMPTY), Declare::default()).await
+}
+
 /// What the chat answers when the person's message went to the job running in it.
 pub const CORRECTION_SENT: &str = "Ricevuto: lo passo al lavoro in corso, che ne tiene conto dal prossimo passo.";
 
@@ -783,9 +810,16 @@ async fn to_the_running_job(host: &Arc<Host>, writer: &Writer, headers: &Headers
     }
     eprintln!("[earendel-host] message {message_id} went to the job running in chat {chat_id}");
     let text = tr(CORRECTION_SENT);
-    if save_pair(host, &chat_id, &message_id, headers, body.as_ref().unwrap_or(&Value::Null)).await?
-        && declare_message(host, &chat_id, &message_id, headers, text, Declare::default()).await?
-    {
+    // The job's admission reads the chat, sets up the project and then saves the whole chat with
+    // the job's own message (where its delivery is written), under this lock. Saving the
+    // correction in between lost one write or the other (prova guidata 2026-11-27: the delivery
+    // never reached the chat), so the correction's read and save wait for it. The lock is short:
+    // admission lets it go once the job has started.
+    let admitted = host.admission.clone().lock_owned().await;
+    let saved = save_pair(host, &chat_id, &message_id, headers, body.as_ref().unwrap_or(&Value::Null)).await?
+        && declare_message(host, &chat_id, &message_id, headers, text, Declare::default()).await?;
+    drop(admitted);
+    if saved {
         let mut json_headers = headers.clone();
         json_headers.insert("content-type".into(), json!("application/json"));
         let event = dumps(&json!({"type": "chat:completion", "data": {"content": text, "done": true}}));

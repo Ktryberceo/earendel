@@ -2003,6 +2003,165 @@
   });
 })();
 
+// Voice errors in words (prova guidata 2026-11-27, defect 11): a refused reading aloud showed Open
+// WebUI's «External: 503, message='Service Unavailable', url=…». Open WebUI keeps only the engine's
+// status, not its sentence, so a failed speech or transcription request of this page answers with a
+// sentence the person reads, in the chat's language; every other request passes as it is.
+(function () {
+  if (typeof window === "undefined" || typeof window.fetch !== "function" || typeof Response === "undefined") return;
+  var t = window.__earendelText || function (text) { return text; };
+  var original = window.fetch;
+  function kind(input) {
+    var href = typeof input === "string" ? input : (input && input.url) || "";
+    var path = "";
+    try { path = new URL(href, window.location.href).pathname; } catch (e) { return null; }
+    if (/\/api\/v1\/audio\/speech$/.test(path)) return "speech";
+    if (/\/api\/v1\/audio\/transcriptions$/.test(path)) return "listen";
+    return null;
+  }
+  window.fetch = function (input, init) {
+    var which = kind(input);
+    var answer = original.apply(this, arguments);
+    if (!which) return answer;
+    return answer.then(function (response) {
+      if (response.ok) return response;
+      var words = which === "speech"
+        ? t("Arc non riesce a parlare adesso: la voce non è partita, di solito perché la memoria del Mac è piena. La risposta resta scritta nella chat.")
+        : t("Arc non riesce ad ascoltare adesso: la dettatura non è partita, di solito perché la memoria del Mac è piena. Riprova tra poco, o scrivi il messaggio.");
+      return new Response(JSON.stringify({detail: words}), {status: response.status, headers: {"Content-Type": "application/json"}});
+    });
+  };
+})();
+
+// Stays at the bottom (prova guidata 2026-11-28, defect 12 a: while Arc worked the chat did not
+// follow, and sometimes jumped back up). Open WebUI recomputes «follow» from every scroll event of
+// #messages-container (within 5 px of the bottom), so a scroll the page made itself — a block
+// re-rendering, a smooth scroll in flight — switched following off and later growth left the view
+// behind. Here only the person's own input stops following: the wheel or a finger moving up, Page
+// Up/Arrow Up/Home outside a text field, the scrollbar dragged up, a step opened to read it. Reaching
+// the bottom again, or opening another chat, follows again; while following, every change of the
+// messages keeps the view at the bottom.
+(function () {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+  var NEAR = 24;
+  var following = true, dragging = false, queued = false, touchY = null;
+  var path = location.pathname;
+  function list() { return document.getElementById("messages-container"); }
+  function gap(el) { return el.scrollHeight - el.scrollTop - el.clientHeight; }
+  function inside(node) { var el = list(); return !!(el && node && el.contains(node)); }
+  function chatChanged() {
+    if (location.pathname === path) return;
+    path = location.pathname;
+    following = true;
+  }
+  function pin() {
+    queued = false;
+    chatChanged();
+    var el = list();
+    if (el && following && gap(el) > 1) el.scrollTop = el.scrollHeight;
+  }
+  function soon() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(pin);
+  }
+  function stop() { chatChanged(); following = false; }
+  // A wheel or key upwards on a list already at its top moves nothing: following goes on.
+  function up() { var el = list(); if (el && el.scrollTop > 0) stop(); }
+  function maybeBack() {
+    requestAnimationFrame(function () { var el = list(); if (el && gap(el) <= NEAR) following = true; });
+  }
+  function typing(t) {
+    return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ""));
+  }
+  var opts = {capture: true, passive: true};
+  document.addEventListener("wheel", function (e) {
+    if (!inside(e.target)) return;
+    if (e.deltaY < 0) up(); else maybeBack();
+  }, opts);
+  document.addEventListener("touchstart", function (e) {
+    touchY = e.touches && e.touches[0] ? e.touches[0].clientY : null;
+  }, opts);
+  document.addEventListener("touchmove", function (e) {
+    if (!inside(e.target) || touchY === null || !e.touches || !e.touches[0]) return;
+    var y = e.touches[0].clientY;
+    if (y > touchY + 2) up(); else if (y < touchY - 2) maybeBack();
+    touchY = y;
+  }, opts);
+  document.addEventListener("keydown", function (e) {
+    if (typing(e.target)) return;
+    if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home") up();
+    else if (e.key === "PageDown" || e.key === "ArrowDown" || e.key === "End" || e.key === " ") maybeBack();
+  }, true);
+  document.addEventListener("pointerdown", function (e) {
+    var el = list();
+    if (el && e.target === el) dragging = true; // the scrollbar belongs to the list itself
+  }, true);
+  document.addEventListener("pointerup", function () { dragging = false; }, true);
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    if (inside(t) && t.closest && t.closest("button[aria-expanded], summary")) stop();
+  }, true);
+  document.addEventListener("scroll", function (e) {
+    var el = list();
+    if (!el || e.target !== el) return;
+    if (dragging) following = gap(el) <= NEAR;
+    else if (gap(el) <= 2) following = true;
+  }, true);
+  document.addEventListener("load", soon, true); // an image that arrives grows the list
+  function start() {
+    new MutationObserver(soon).observe(document.body, {childList: true, subtree: true, characterData: true});
+  }
+  if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+})();
+
+// Steps arrive (founder, 2026-11-27: «comparsa fluida» of a job's items, like a terminal agent's).
+// Open WebUI keeps a message's blocks by their position and mounts only the new ones, so a block
+// added to the latest answer gets a short fade and rise once; inline text, earlier answers and the
+// page's first load stay still. Reduce Motion (the Mac's, or Impostazioni's rule that cancels every
+// animation) leaves it still too.
+(function () {
+  if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+  var started = Date.now();
+  var BLOCKS = {DIV: 1, DETAILS: 1, P: 1, UL: 1, OL: 1, LI: 1, PRE: 1, TABLE: 1, H1: 1, H2: 1, H3: 1, H4: 1, BLOCKQUOTE: 1, BUTTON: 1};
+  var CSS = "@keyframes earendel-arrive{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}" +
+    ".earendel-arrive{animation:earendel-arrive .28s ease-out both}" +
+    "@media (prefers-reduced-motion: reduce){.earendel-arrive{animation:none}}" +
+    // A step without arguments or output opens on nothing: no empty box (defect 12 c).
+    ".rounded-2xl.p-2\\.5:empty{display:none}";
+  function style() {
+    if (document.getElementById("earendel-arrive-style")) return;
+    var s = document.createElement("style");
+    s.id = "earendel-arrive-style";
+    s.textContent = CSS;
+    (document.head || document.documentElement).appendChild(s);
+  }
+  function inside(node, root) {
+    for (var n = node.parentElement; n && n !== root; n = n.parentElement) {
+      if (n.classList && n.classList.contains("earendel-arrive")) return true;
+    }
+    return false;
+  }
+  function arrive(records) {
+    if (Date.now() - started < 2000) return;
+    var answers = document.getElementsByClassName("chat-assistant");
+    var last = answers.length ? answers[answers.length - 1] : null;
+    if (!last) return;
+    records.forEach(function (record) {
+      for (var i = 0; i < record.addedNodes.length; i++) {
+        var node = record.addedNodes[i];
+        if (node.nodeType !== 1 || !BLOCKS[node.tagName] || !last.contains(node) || inside(node, last)) continue;
+        node.classList.add("earendel-arrive");
+      }
+    });
+  }
+  function start() {
+    style();
+    new MutationObserver(arrive).observe(document.body, {childList: true, subtree: true});
+  }
+  if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+})();
+
 // Voice conversation microphone (final28): Open WebUI 0.11.4's call («In ascolto…», CallOverlay.svelte)
 // asks for the microphone with echoCancellation, so WebKit captures through Apple's voice processing.
 // On the founder's Universal Audio Thunderbolt interface (34 inputs) that processing hands the page
@@ -2041,7 +2200,9 @@
   var HOLD = 0.5;             // the gate stays open between syllables
   var ECHO_HOLD = 0.3;        // and stays closed this long after Arc's voice stops
   var PLAIN = {echoCancellation: false, noiseSuppression: false, autoGainControl: false};
-  var voice = {mic: 0, out: 0, live: false, dead: false, plain: false, speaking: false};
+  // closed: the call's microphone was closed under it (another chat, a hidden page, the input gone):
+  // Open WebUI keeps its one stream for the whole call, so it would show «Listening…» on nothing.
+  var voice = {mic: 0, out: 0, live: false, dead: false, plain: false, speaking: false, closed: false};
   var context = null;
   var processingDead = false; // a processed stream was dead in this page: ask without it at once
   // H-030 (live final28p): after «Termina» and ⌘N the log had no «stop»: Open WebUI did not stop the
@@ -2125,6 +2286,35 @@
       }).catch(function () { /* no envelope: Arc still speaks, the orb ripples less */ });
     });
   }
+  // Prova guidata 2026-11-27: «Read aloud» was silent after the microphone had been used, while the
+  // host answered every sentence and nothing said what WebKit did with them. From the page's start,
+  // before any call, the element reports each sentence to voice.log: play asked, playing, ended, an
+  // error's code, a refused play()'s name, and the volume, mute and whether the call's context runs.
+  var reported = null;
+  function reportOutput() {
+    var element = document.getElementById("audioElement");
+    if (!element || element === reported || !element.addEventListener) return;
+    reported = element;
+    function say(what, extra) {
+      report("out", Object.assign({what: what, volume: Number(element.volume), muted: !!element.muted, paused: !!element.paused,
+        ready: Number(element.readyState) || 0, running: !!(context && context.state === "running")}, extra || {}));
+    }
+    ["playing", "ended", "stalled"].forEach(function (name) { element.addEventListener(name, function () { say(name); }); });
+    element.addEventListener("error", function () { say("error", {code: element.error ? Number(element.error.code) || 0 : 0}); });
+    if (typeof element.play === "function") {
+      var play = element.play;
+      element.play = function () {
+        var result = play.apply(element, arguments);
+        say("play");
+        if (result && typeof result.then === "function") {
+          result.then(null, function (e) { say("rejected", {name: String(e && e.name || "")}); });
+        }
+        return result;
+      };
+    }
+  }
+  reportOutput();
+  setInterval(reportOutput, 1000);
   function outputLevel() {
     if (!watched || !envelope || watched.paused || watched.muted) return 0;
     return envelope[Math.floor(watched.currentTime * RATE)] || 0;
@@ -2161,12 +2351,14 @@
       source.connect(delay);
       deadFor = 0;
       var input = stream.getAudioTracks ? stream.getAudioTracks()[0] : null;
+      // The input unplugged or taken by macOS: the stream ends on its own.
+      if (input && input.addEventListener) input.addEventListener("ended", function () { if (raw === stream) end("ended"); });
       var settings = input && input.getSettings ? input.getSettings() : {};
       report("open", {plain: voice.plain, label: String(input && input.label || "").slice(0, 80),
         channels: settings.channelCount || 0, rate: settings.sampleRate || 0, context: ctx.sampleRate || 0});
     }
     function stopRaw() { raw.getTracks().forEach(function (track) { track.stop(); }); }
-    voice.live = true; voice.dead = false; voice.plain = !!plainFirst;
+    voice.live = true; voice.dead = false; voice.closed = false; voice.plain = !!plainFirst;
     attach(raw);
     var timer = setInterval(function () {
       if (stopped) return;
@@ -2223,6 +2415,7 @@
       stopRaw();
       if (source) source.disconnect();
       voice.live = false; voice.mic = 0;
+      if (why) voice.closed = true;
       report("stop", why ? {why: why} : {});
     }
     open.push(end);
@@ -2247,11 +2440,17 @@
   };
   wrapped.__earendel = true;
   devices.getUserMedia = wrapped;
-  // Another chat (⌘N, a session in the sidebar) or a hidden page: no microphone stays open.
+  // Another chat (⌘N, a session in the sidebar) or a hidden page: no microphone stays open. A new
+  // chat («/») saved under its id («/c/<id>») by its first question is the same chat (defect 13,
+  // prova guidata 2026-11-28: the call's microphone closed after its first answer).
   if (typeof history !== "undefined" && typeof location !== "undefined") {
     var shown = location.pathname;
     var moved = function () {
-      if (location.pathname !== shown) { shown = location.pathname; stopAll("navigation"); }
+      var now = location.pathname;
+      if (now === shown) return;
+      var saved = shown === "/" && /^\/c\/[^/]+$/.test(now);
+      shown = now;
+      if (!saved) stopAll("navigation");
     };
     ["pushState", "replaceState"].forEach(function (name) {
       var go = history[name];
@@ -2452,7 +2651,8 @@
     var light = !(document.documentElement && document.documentElement.classList &&
       document.documentElement.classList.contains("dark"));
     if (orb) orb.step(orbState(spinner, voice), voice.mic || 0, voice.out || 0, stamp, light);
-    note.textContent = voice.dead ? t("Il microfono non manda suono: scegli l'ingresso giusto in Impostazioni di Sistema › Suono.") : "";
+    note.textContent = voice.dead ? t("Il microfono non manda suono: scegli l'ingresso giusto in Impostazioni di Sistema › Suono.")
+      : voice.closed ? t("Il microfono si è chiuso: chiudi la conversazione e riaprila per parlare ancora.") : "";
     if (!still() && !document.hidden) raf = requestAnimationFrame(frame);
   }
   function mount(found) {

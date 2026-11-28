@@ -179,9 +179,10 @@ struct LocalModelRow: Equatable {
 }
 
 func localModelRows(_ downloads: DownloadsStatus?) -> [LocalModelRow] {
-    let rows = [("light", "Arc Light", L("risposte rapide")),
-                ("medium", "Arc Medium", L("ragiona di più")),
-                ("heavy", "Arc Heavy", L("codice e progetti"))]
+    // The founder's slots (AGENTS.md §9), as the levels' blocks below say them (defect 9).
+    let rows = [("light", "Arc Light", L("veloce, smista le richieste")),
+                ("medium", "Arc Medium", L("livello di lavoro su 64 GB")),
+                ("heavy", "Arc Heavy", L("il più grande, lavori difficili"))]
     return rows.map { role, title, purpose in
         let listed = downloads?.models.first { $0.role == role }
         // The download line without its leading label: "in memoria, pronto".
@@ -598,6 +599,16 @@ func tierSizeRange(_ offers: [ModelOffer]) -> String {
     return low == high ? lowText : lowText.replacingOccurrences(of: " GB", with: "") + "–" + MachineInfo.gb(Double(high) / 1e9)
 }
 
+/// A text of the engine's catalog (a model's description, a badge) in the app's language: the
+/// catalog writes them in Italian, the app's English table has each one.
+func catalogText(_ italian: String) -> String {
+    if let match = italian.range(of: "^Contesto fino a ([0-9]+)K$", options: .regularExpression) {
+        let number = String(italian[match]).replacingOccurrences(of: "Contesto fino a ", with: "").replacingOccurrences(of: "K", with: "")
+        return L("Contesto fino a \(number)K")
+    }
+    return L10n.text(LocalText(stringLiteral: italian))
+}
+
 struct ModelOffer: Equatable {
     var role: String
     var name: String
@@ -622,8 +633,10 @@ struct ModelOffer: Equatable {
     /// set by the page; nil when no level uses it.
     var usedBy: String?
 
-    /// Its group on the page and the level its action gives it ([`arcTier`]).
-    var tier: String { arcTier(sizeBytes: size, params: params, name: name) }
+    /// Its group on the page and the level its action gives it: the level the engine's catalog
+    /// offers it for (offers.rs `role`). Prova guidata 2026-11-27: guessed from its size and
+    /// «esperti misti» ([`arcTier`]), Gemma 4 26B-A4B, Arc Medium's model, sat under Heavy.
+    var tier: String { role }
 
     static func == (a: ModelOffer, b: ModelOffer) -> Bool { a.file == b.file && a.installed == b.installed && a.inUse == b.inUse && a.arcLevel == b.arcLevel && a.usedBy == b.usedBy && a.download?.done == b.download?.done }
 
@@ -677,9 +690,9 @@ struct ModelOffer: Equatable {
     var toned: [(String, SettingsTone, String?)] {
         var out: [(String, SettingsTone, String?)] = badges.filter { $0 != "Consigliato" }.map { badge in
             switch badge {
-            case "Ci sta sul tuo Mac": return (badge, .good, "checkmark.circle")
-            case "Troppo grande per questo Mac": return (badge, .bad, "xmark.octagon")
-            default: return (badge, .neutral, nil)
+            case "Ci sta sul tuo Mac": return (catalogText(badge), .good, "checkmark.circle")
+            case "Troppo grande per questo Mac": return (catalogText(badge), .bad, "xmark.octagon")
+            default: return (catalogText(badge), .neutral, nil)
             }
         }
         if !license.isEmpty { out.append((license, .neutral, nil)) }

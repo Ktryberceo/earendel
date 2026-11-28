@@ -129,7 +129,7 @@ pub fn parse_arguments(text: &str) -> Result<Value, &'static str> {
 /// The step line of a write.
 pub fn write_step_text(arguments: &Value) -> String {
     let arg = |k: &str| arguments.get(k).and_then(Value::as_str).unwrap_or("").chars().take(60).collect::<String>();
-    format!("modifica su {}: {}", arg("connector"), arg("tool"))
+    format!("{} {}: {}", earendel_i18n::pick("modifica su", "changes on"), arg("connector"), arg("tool"))
 }
 
 /// The step line a person reads in the job's progress.
@@ -137,9 +137,12 @@ pub fn step_text(arguments: &Value) -> String {
     let arg = |k: &str| arguments.get(k).and_then(Value::as_str).unwrap_or("").chars().take(60).collect::<String>();
     let tool = arg("tool");
     if tool.is_empty() {
-        format!("guarda cosa offre {}", arg("connector"))
+        match earendel_i18n::english() {
+            true => format!("looks at what {} offers", arg("connector")),
+            false => format!("guarda cosa offre {}", arg("connector")),
+        }
     } else {
-        format!("legge da {}: {tool}", arg("connector"))
+        format!("{} {}: {tool}", earendel_i18n::pick("legge da", "reads from"), arg("connector"))
     }
 }
 

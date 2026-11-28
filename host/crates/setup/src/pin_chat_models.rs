@@ -448,6 +448,19 @@ impl Pins<'_> {
         Ok(names)
     }
 
+    /// The model a new chat proposes: the level the engine keeps for work (`working` in `GET
+    /// /earendel/downloads`: Medium on 64 GB, Light on smaller Macs, Heavy where it fits) when it is
+    /// listed; from an engine that does not say, Heavy whenever it is listed (a stand-in answers
+    /// while it downloads), Light while Heavy is absent.
+    pub fn default_model<'a>(&self, available: &[&'a str]) -> PyResult<&'a str> {
+        let (status, payload) = self.request("GET", &format!("{}/earendel/downloads", self.ollama_url), None, None, 5.0)?;
+        let working = payload.dict().filter(|_| status == 200).and_then(|d| d.get("working").cloned());
+        if let Some(found) = available.iter().find(|m| working.as_ref().is_some_and(|w| py_eq(w, &s(m)))) {
+            return Ok(found);
+        }
+        Ok(if available.contains(&CHAT_MODELS[2]) { CHAT_MODELS[2] } else { available[0] })
+    }
+
     /// The cloud models the engine lists (`/api/tags`, `format: "cloud"`): id → (label, provider).
     /// Only usable ones are listed: provider on, key saved, price known (engine cloud/mod.rs).
     pub fn cloud_models(&self) -> PyResult<Vec<(String, String, String)>> {
@@ -826,9 +839,7 @@ impl Pins<'_> {
         self.post(
             "/api/v1/configs/models",
             &dict(vec![
-                // Heavy answers the chat whenever it is listed (a stand-in answers while it
-                // downloads); Light only while Heavy is absent.
-                ("DEFAULT_MODELS", s(if available.contains(&CHAT_MODELS[2]) { CHAT_MODELS[2] } else { available[0] })),
+                ("DEFAULT_MODELS", s(self.default_model(&available)?)),
                 ("DEFAULT_PINNED_MODELS", s(&available.join(","))),
                 ("MODEL_ORDER_LIST", order),
                 ("DEFAULT_MODEL_METADATA", Val::Dict(vec![])),
@@ -1254,22 +1265,36 @@ mod tests {
         }
     }
 
-    /// Heavy is the chat's default whenever the engine lists it: installed, or still downloading
-    /// in the embedded engine (it answers with Light and a note until Heavy is on disk, then with
-    /// Heavy, without another setup run). Light is the default only while Heavy is absent.
+    /// A new chat proposes the level the engine keeps for work (`working` in `GET
+    /// /earendel/downloads`: Medium on 64 GB, Light on smaller Macs, Heavy where it fits), when the
+    /// engine lists it. Prova guidata 2026-11-27: on a fresh 64 GB Mac every new chat proposed «Arc
+    /// Heavy», not downloaded and not the working level, and each answer began «Arc Heavy is queued
+    /// for download: answering with Arc Light.». An engine that does not say keeps the old rule:
+    /// Heavy whenever it is listed (installed or still downloading), Light while Heavy is absent.
     #[test]
-    fn heavy_is_the_default_whenever_it_is_listed() {
+    fn the_working_level_is_the_default_and_heavy_only_when_the_engine_does_not_say() {
         use crate::testing::{respond, FakeServer};
-        for (tags, default) in [
-            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\"}]}"[..], "qwen3.6:35b-coding"),
-            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\", \"details\": {\"format\": \"pending\"}}]}"[..], "qwen3.6:35b-coding"),
-            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.8:27b\"}]}"[..], "qwen3.5:9b"),
+        let all = &b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.8:27b\", \"details\": {\"format\": \"pending\"}}, {\"name\": \"qwen3.6:35b-coding\", \"details\": {\"format\": \"pending\"}}]}"[..];
+        for (tags, working, default) in [
+            (all, Some("qwen3.8:27b"), "qwen3.8:27b"),
+            (all, Some("qwen3.5:9b"), "qwen3.5:9b"),
+            (all, Some("qwen3.6:35b-coding"), "qwen3.6:35b-coding"),
+            // A working level the engine does not list (an older catalog): the old rule.
+            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\"}]}"[..], Some("qwen3.8:27b"), "qwen3.6:35b-coding"),
+            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\"}]}"[..], None, "qwen3.6:35b-coding"),
+            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.6:35b-coding\", \"details\": {\"format\": \"pending\"}}]}"[..], None, "qwen3.6:35b-coding"),
+            (&b"{\"models\": [{\"name\": \"qwen3.5:9b\"}, {\"name\": \"qwen3.8:27b\"}]}"[..], None, "qwen3.5:9b"),
         ] {
             let tags = tags.to_vec();
+            let downloads = working.map(|w| format!("{{\"working\": \"{w}\", \"models\": []}}").into_bytes());
             let server = FakeServer::start(move |seen, stream| {
                 let body: Vec<u8> = match seen.path.as_str() {
                     "/api/v1/auths/signin" => b"{\"token\": \"test\"}".to_vec(),
                     "/api/tags" => tags.clone(),
+                    "/earendel/downloads" => match &downloads {
+                        Some(b) => b.clone(),
+                        None => return respond(stream, 404, b"{}"),
+                    },
                     "/api/v1/models/all" => b"[]".to_vec(),
                     "/api/v1/models/create" => b"{\"is_active\": true}".to_vec(),
                     _ => b"{\"data\": [], \"RAG_FULL_CONTEXT\": true, \"BYPASS_EMBEDDING_AND_RETRIEVAL\": true}".to_vec(),
@@ -1291,7 +1316,7 @@ mod tests {
             };
             pins.main().unwrap();
             let config = server.requests().iter().find(|r| r.path.ends_with("/configs/models")).unwrap().json();
-            assert_eq!(config["DEFAULT_MODELS"], default);
+            assert_eq!(config["DEFAULT_MODELS"], default, "working {working:?}");
         }
     }
 
