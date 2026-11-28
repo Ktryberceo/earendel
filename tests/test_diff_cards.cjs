@@ -9,8 +9,11 @@ const vm = require('node:vm');
 const source = fs.readFileSync('packaging/loader.js', 'utf8');
 const start = source.indexOf('// Diff cards');
 assert.ok(start > 0, 'the section exists');
-const code = source.slice(start);
-assert.doesNotMatch(code, /innerHTML|insertAdjacentHTML|outerHTML/, 'diff text is never parsed as markup');
+// The section alone: the fake document below keeps one listener per event, and later sections
+// (the transcript view's «…» menu) add document clicks of their own.
+const end = source.indexOf('// Tool calls, Impostazioni', start);
+const code = source.slice(start, end > start ? end : undefined);
+assert.doesNotMatch(source.slice(start), /innerHTML|insertAdjacentHTML|outerHTML/, 'diff text is never parsed as markup');
 
 // A small DOM: enough of Element for scan() and the click handler.
 class Element {

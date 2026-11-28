@@ -59,7 +59,9 @@ class Wiring(unittest.TestCase):
     def test_shown_once_after_the_installation(self):
         # The chat opens only once setup is done; the presentation follows it while never seen.
         self.assertIn('startWorkspace(view)\n        // The first meeting with Arc', self.window)
-        self.assertIn('if OnboardingStore().shouldShow { startOnboarding() }', self.window)
+        self.assertIn('if OnboardingStore.app().showAtLaunch() { startOnboarding() }', self.window)
+        # Salta and Salva write the marker beside the data through the same store (not only macOS prefs).
+        self.assertIn('let store = OnboardingStore.app()', self.window)
 
     def test_redo_from_generale(self):
         self.assertIn('settings.onRedoOnboarding = { [weak self] in self?.startOnboarding() }', self.window)

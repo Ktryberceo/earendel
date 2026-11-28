@@ -51,6 +51,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let chatWidth = SettingsControl.pills(ChatWidth.allCases.map(\.title))
     let reasoningOpen = SettingsControl.toggle(nil, nil)
     let toolView = SettingsControl.pills(ToolView.allCases.map(\.title))
+    let transcriptView = SettingsControl.pills(TranscriptView.allCases.map(\.title))
     let diffView = SettingsControl.pills(DiffView.allCases.map(\.title))
     let reduceMotion = SettingsControl.toggle(nil, nil)
     private(set) var reduceMotionRow: SettingsRow!
@@ -569,6 +570,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             self?.loadAppearance()
         }
         wire(reasoningOpen, #selector(reasoningChanged(_:)))
+        wire(transcriptView, #selector(reasoningChanged(_:)))
         wire(reduceMotion, #selector(appearanceChanged(_:)))
         reduceMotionRow = SettingsRow("reduceMotion", control: reduceMotion)
         let themeRow = SettingsRow(title: settingsItem("palette").title, detail: settingsItem("palette").detail, control: nil)
@@ -603,7 +605,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             ]),
             SettingsGroup(L("Codice"), [SettingsRow("codeFont", control: codeFont), SettingsRow("codeSize", control: codeSize)]),
             SettingsGroup(L("Densità"), [SettingsRow("density", control: density)]),
-            SettingsGroup("Chat", [SettingsRow("chatWidth", control: chatWidth), SettingsRow("reasoningOpen", control: reasoningOpen),
+            SettingsGroup("Chat", [SettingsRow("chatWidth", control: chatWidth), SettingsRow("transcriptView", control: transcriptView), SettingsRow("reasoningOpen", control: reasoningOpen),
                                      SettingsRow("toolView", control: toolView), SettingsRow("diffView", control: diffView)]),
             SettingsGroup(L("Movimento"), [reduceMotionRow]),
             SettingsGroup(L("Finestra"), footnote: L("Come si dispone la finestra: sessioni, chat e pannello con file e terminale. Le larghezze restano quelle che hai trascinato."), layoutRows()),
@@ -627,6 +629,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         value.reasoningOpen = reasoningOpen.state == .on
         value.reduceMotion = reduceMotion.state == .on
         value.toolView = ToolView.allCases[max(0, toolView.selectedSegment)]
+        value.transcriptView = TranscriptView.allCases[max(0, transcriptView.selectedSegment)]
         value.diffView = DiffView.allCases[max(0, diffView.selectedSegment)]
         return value
     }
@@ -664,6 +667,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         reasoningOpen.state = saved.reasoningOpen ? .on : .off
         reduceMotion.state = saved.reduceMotion ? .on : .off
         toolView.selectedSegment = ToolView.allCases.firstIndex(of: saved.toolView) ?? 0
+        transcriptView.selectedSegment = TranscriptView.allCases.firstIndex(of: saved.transcriptView) ?? 0
         diffView.selectedSegment = DiffView.allCases.firstIndex(of: saved.diffView) ?? 0
         appearancePreview.settings = saved
         gallery.accent = saved.accent

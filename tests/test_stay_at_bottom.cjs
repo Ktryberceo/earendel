@@ -78,6 +78,14 @@ test('Page Up stops following; opening a step to read it does too', () => {
   assert.equal(q.list.scrollTop, 500, 'the opened step stays in view');
 });
 
+test('the page opening a block for the transcript level is not the person reading up', () => {
+  // loader.js "Transcript view" opens and closes blocks with their own header (a click the page makes).
+  const p = page();
+  p.fire('click', {target: p.toggle, isTrusted: false});
+  p.grow(300);
+  assert.ok(p.atBottom(), `scrollTop ${p.list.scrollTop} of ${p.list.scrollHeight}`);
+});
+
 test('a wheel upwards on a chat still too short to scroll keeps following', () => {
   const p = page();
   p.list.scrollHeight = 400; p.list.scrollTop = 0;

@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     static func main() {
         // The language before any window or menu: AppKit's own texts and the host's file (L10n.swift).
         L10n.bootstrap()
+        // The composer keeps `--` and straight quotes as typed (ChatTyping.swift), before any web view.
+        ChatTyping.typeAsWritten()
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -718,7 +720,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         webView = view
         startWorkspace(view)
         // The first meeting with Arc, once after the installation; Impostazioni › Generale redoes it.
-        if OnboardingStore().shouldShow { startOnboarding() }
+        if OnboardingStore.app().showAtLaunch() { startOnboarding() }
         // Fetch the local entry page so its versioned input assets cannot stay
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -2796,7 +2798,7 @@ extension ChatWindow {
 
 extension ChatWindow {
     /// The presentation's writer to Memoria, through the host.
-    func onboardingMemory(_ store: OnboardingStore = OnboardingStore()) -> OnboardingMemory {
+    func onboardingMemory(_ store: OnboardingStore = .app()) -> OnboardingMemory {
         OnboardingMemory(store: store) { [weak self] method, path, body, done in
             guard let self else { return done(0, nil) }
             if let body { self.client.send(method, path, body: body, completion: done) } else { self.client.request(method, path, completion: done) }
@@ -2808,7 +2810,7 @@ extension ChatWindow {
     func startOnboarding() {
         window.makeKeyAndOrderFront(nil)
         guard let chat = webView, onboarding == nil else { return }
-        let store = OnboardingStore()
+        let store = OnboardingStore.app()
         let memory = onboardingMemory(store)
         let voice = Bundle.main.resourceURL.map { FileManager.default.fileExists(atPath: $0.appendingPathComponent("voice/voice.json").path) } ?? false
         let view = OnboardingView(look: .app(), store: store, memory: memory, voice: voice)
