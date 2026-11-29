@@ -48,6 +48,12 @@ struct ArcActivity {
     }
 }
 
+/// Whether quitting Earendel asks first. The host and the engine stop with the app, so every running
+/// turn ends with it; «Riavvia ora» does not ask (its new copy already waits for this one to go).
+func quitNeedsQuestion(runningTurns: Int, relaunching: Bool) -> Bool {
+    runningTurns > 0 && !relaunching
+}
+
 /// One developer job as `GET /earendel/jobs` lists it.
 struct FinishedArcJob: Equatable {
     let seq: Int

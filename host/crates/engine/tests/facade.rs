@@ -73,11 +73,42 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
     };
     match (method.as_str(), path.split('?').next().unwrap()) {
         ("GET", "/models") => {
+            // After "die-load:" and "stale-load:" below: a child that exited while loading is listed
+            // as llama-server's router lists it, `unloaded` with `failed` and `exit_code`.
+            let mut l = loaded.lock().unwrap();
             let data: Vec<Value> = ["qwen3.6-35b-coding", "qwen3.5-9b", "qwen3-vl-8b", "qwen3.8-27b"]
                 .iter()
-                .map(|m| json!({"id": m, "status": {"value": if loaded.lock().unwrap().iter().any(|l| l == m) { "loaded" } else { "unloaded" }}}))
+                .map(|m| {
+                    let failed = json!({"id": m, "status": {"value": "unloaded", "failed": true, "exit_code": 1}});
+                    if let Some(i) = l.iter().position(|x| *x == format!("dying:{m}")) {
+                        l[i] = format!("failed:{m}");
+                        json!({"id": m, "status": {"value": "loading"}})
+                    } else if let Some(i) = l.iter().position(|x| *x == format!("stale:{m}")) {
+                        // Queued: still listed with the earlier failure, loaded at the next look.
+                        l[i] = m.to_string();
+                        failed
+                    } else if l.iter().any(|x| x == m) {
+                        json!({"id": m, "status": {"value": "loaded"}})
+                    } else if l.iter().any(|x| *x == format!("failed:{m}")) {
+                        failed
+                    } else {
+                        json!({"id": m, "status": {"value": "unloaded"}})
+                    }
+                })
                 .collect();
+            drop(l);
             json_reply(&mut stream, "200 OK", json!({"data": data}));
+        }
+        // "die-load:<id>": the load is accepted, then the model's own server exits while loading.
+        // "stale-load:<id>": the load is accepted and queued while an earlier failure is still listed.
+        ("POST", "/models/load") if loaded.lock().unwrap().iter().any(|m| ["die-load", "stale-load"].iter().any(|k| *m == format!("{k}:{}", body["model"].as_str().unwrap_or("")))) => {
+            let id = body["model"].as_str().unwrap_or("").to_string();
+            let mut l = loaded.lock().unwrap();
+            let dies = l.iter().any(|m| *m == format!("die-load:{id}"));
+            l.retain(|m| *m != format!("die-load:{id}") && *m != format!("stale-load:{id}") && *m != format!("failed:{id}"));
+            l.push(if dies { format!("dying:{id}") } else { format!("stale:{id}") });
+            drop(l);
+            json_reply(&mut stream, "200 OK", json!({"success": true}))
         }
         ("GET", "/health") => json_reply(&mut stream, "200 OK", json!({"status": "ok"})),
         // A router started with "fail-load:<id>" among the loaded models fails that model's next load.
@@ -2277,6 +2308,33 @@ fn light_loads_without_its_memory_lock_when_the_locked_load_fails_and_only_once(
     assert_eq!(status, 500);
     assert_eq!(loads("qwen3.6-35b-coding"), 1);
     assert_eq!(dropped.lock().unwrap().len(), 1);
+}
+
+/// Audit 2026-11-29: a model whose own server exits while loading (not enough Metal memory, a bad
+/// file) is listed by the router as `unloaded` with `failed: true`, never as "failed", so the engine
+/// polled for the whole `load_timeout` (15 minutes) holding the memory lock. The load now ends as
+/// soon as the router says so, and the error says what to do.
+#[test]
+fn a_load_whose_server_exits_is_reported_at_once_not_after_the_load_timeout() {
+    let w = world_with(vec!["die-load:qwen3.6-35b-coding"], |c| c.load_timeout = Duration::from_secs(15));
+    let started = std::time::Instant::now();
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 500, "{text}");
+    assert!(started.elapsed() < Duration::from_secs(5), "noticed in {:?}", started.elapsed());
+    assert!(text.contains("exit code 1") && text.contains("qwen3.6-35b-coding"), "{text}");
+    // Another model loads right after: nothing is left held.
+    let (status, _) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    assert_eq!(status, 200);
+}
+
+/// A failure the router still lists from an earlier try is not this load's: the model, queued for a
+/// moment, loads.
+#[test]
+fn a_failure_listed_from_an_earlier_load_does_not_fail_the_next_one() {
+    let w = world_with(vec!["failed:qwen3.6-35b-coding", "stale-load:qwen3.6-35b-coding"], |c| c.load_timeout = Duration::from_secs(15));
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
 }
 
 #[test]

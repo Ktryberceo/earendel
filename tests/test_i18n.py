@@ -62,6 +62,16 @@ class Table(unittest.TestCase):
         info = i18n_strings.table(PACKAGING / 'en.lproj' / 'InfoPlist.strings')
         self.assertIn('microphone', info['NSMicrophoneUsageDescription'])
 
+    def test_a_mac_in_another_language_gets_english_from_macos_too(self):
+        # English is the fallback (L10n.resolve), so macOS's own choice for this bundle must agree:
+        # English as the development region and as the base microphone text, Italian in it.lproj.
+        info = (PACKAGING / 'Info.plist').read_text()
+        self.assertRegex(info, r'<key>CFBundleDevelopmentRegion</key>\s*<string>en</string>')
+        base = re.search(r'<key>NSMicrophoneUsageDescription</key>\s*<string>(.*?)</string>', info, re.S).group(1)
+        self.assertIn('microphone', base)
+        italian = i18n_strings.table(PACKAGING / 'it.lproj' / 'InfoPlist.strings')
+        self.assertIn('microfono', italian['NSMicrophoneUsageDescription'])
+
 
 # A line the setup writes with a value that is itself a sentence of the engine: the whole line as the
 # window gets it (prepare_models.rs `not_loaded`, after the engine's memory plan).
