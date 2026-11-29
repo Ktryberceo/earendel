@@ -306,6 +306,38 @@ pub const NO_PROGRESS_TURNS: usize = 8;
 /// at its latest run, before the job delivers what it has with the facts of what ran (see `run_turns`).
 pub const QUIET_TURNS_AFTER_PASS: usize = 4;
 
+/// What a test profile runs, as the sandbox runs it (crates/sandbox/src/runs.rs `commands_for_with`),
+/// for the opening's `<check_commands>`.
+pub fn check_runs(profile: &str) -> Option<&'static str> {
+    Some(match profile {
+        "node_test" => "node_test runs jest (or vitest) from the project root when it is installed in node_modules/ or build/node_modules/ and the tests use it (any *.test.js or *.spec.js, tests/), else `node --test` on every *.test.js, *.test.cjs, *.test.mjs; it passes when at least 1 test ran and none failed.",
+        "python_test" => "python_test runs pytest -q on tests/ when build/venv has pytest, else unittest discovery in tests/; the project root is on sys.path; at least 1 test must run, none fail.",
+        "rust_test" => "rust_test compiles main.rs with --test and runs it; at least 1 test must run, none fail.",
+        "cargo_test" => "cargo_test runs cargo test; at least 1 test must run, none fail.",
+        "shell_test" => "shell_test runs each script in tests/; every one must exit 0.",
+        _ => return None,
+    })
+}
+
+/// The offline mirror's packages that the request names, for the job's runtime, and where the full
+/// list is (`commands()["mirror_manifest"]`); None without a mirror or for a runtime with no ecosystem.
+fn mirror_note(facts: &Value, runtime: &str, request: &str) -> Option<String> {
+    let manifest_path = facts["mirror_manifest"].as_str()?;
+    let ecosystem = match runtime {
+        "node" => "npm",
+        "python" => "python",
+        "rust" => "crates",
+        _ => return None,
+    };
+    let manifest: Value = serde_json::from_slice(&std::fs::read(manifest_path).ok()?).ok()?;
+    let named = earendel_sandbox::toolchains::mirror_packages_named(&manifest, ecosystem, request, 12);
+    let has = if named.is_empty() { String::new() } else { format!(" It holds what the request names: {}.", named.join(", ")) };
+    let per = if ecosystem == "python" { ", one list per Python" } else { "" };
+    Some(format!(
+        "<packages>The offline mirror's full list is $EARENDEL_OFFLINE_PACKAGES/manifest.json (key \"{ecosystem}\": entries with name and version{per}).{has} install_package (name, ecosystem) installs one of them.</packages>"
+    ))
+}
+
 /// A call that did something: it ran and answered (a failed command that ran counts), and was neither
 /// refused (`reason`), nor not executed, nor an unchanged plan.
 fn made_progress(result: &Value) -> bool {
@@ -1774,20 +1806,36 @@ impl Job {
                 format!("{} {}", py::fstr(get(c, "profile")), if py::truthy(path) { py::fstr(path) } else { "(default)".into() })
             })
             .collect();
-        let commands = if h.workspace.has("commands") { py::idx(&h.workspace.commands()?, "commands")?.clone() } else { json!({}) };
+        let facts = if h.workspace.has("commands") { h.workspace.commands()? } else { json!({}) };
+        let commands = get(&facts, "commands").clone();
+        let versions = get(&facts, "versions").clone();
+        // Job 20261129T221332791Z-fab8adc4 asked node, npm and jest for their versions and searched the
+        // mirror for express and jest in its first turns: the host already knew all of it.
+        let with_version = |name: &str| match versions[name].as_str() {
+            Some(v) => format!("{name} {v}"),
+            None => name.to_string(),
+        };
         let mut installed = Vec::new();
         let mut missing = Vec::new();
         if let Some(m) = py::plain_dict(&commands) {
             for (name, ok) in m {
                 if py::truthy(ok) {
-                    installed.push(name.clone());
+                    installed.push(with_version(name));
                 } else {
                     missing.push(name.clone());
                 }
             }
         }
+        for name in ["npm", "cargo"] {
+            if versions[name].is_string() && !installed.iter().any(|i| i.split(' ').next() == Some(name)) {
+                installed.push(with_version(name));
+            }
+        }
         let or_none = |v: Vec<String>| if v.is_empty() { "none".to_string() } else { v.join(", ") };
         parts.push(format!("<commands>installed: {}; not installed: {}</commands>", or_none(installed), or_none(missing)));
+        if let Some(note) = mirror_note(&facts, py::str_of(py::idx(&contract, "runtime")?).as_str(), &py::str_of(&request)) {
+            parts.push(note);
+        }
         if let Some(today) = &h.today {
             parts.push(today.clone());
         }
@@ -1838,6 +1886,23 @@ impl Job {
         let files_note = if more > 0 { format!(" note=\"{}\"", more_note(more)) } else { String::new() };
         parts.push(format!("<files{files_note}>\n{}\n</files>", py::dumps_utf8(&Value::Array(files))?));
         parts.push(format!("<mandatory_checks>{}</mandatory_checks>", checks.join(", ")));
+        // What a test profile runs, so it is not probed: job 20261129T221332791Z-fab8adc4 thought for
+        // 7.5 minutes and ran two experiments on `node --test` because its guide said node_test ran only
+        // that, while it runs jest when jest is installed.
+        let runs: Vec<&str> = {
+            let mut seen = Vec::new();
+            for c in &mandatory {
+                if let Some(t) = check_runs(&py::str_or_empty(get(c, "profile"))) {
+                    if !seen.contains(&t) {
+                        seen.push(t);
+                    }
+                }
+            }
+            seen
+        };
+        if !runs.is_empty() {
+            parts.push(format!("<check_commands>{}</check_commands>", runs.join(" ")));
+        }
         if self.contract_get("runtime").as_str() == Some("shell") {
             // What shell_check and shell_test run (collaudo-unica, 2026-11-25): the model has no other source.
             parts.push(crate::developer_agents::SHELL_RULES.replace('\n', " ").replace("Runtime: ", "<shell>").to_string() + "</shell>");
