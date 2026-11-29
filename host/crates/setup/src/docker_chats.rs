@@ -71,7 +71,8 @@ pub enum Mode {
 pub struct DockerCli {
     path: PathBuf,
     /// How long a database that does not run or answer yet is waited for (Docker just opened
-    /// starts its containers by itself).
+    /// starts its containers by itself): 15 s, so a start with Postgres stopped on purpose is not
+    /// held up for long.
     patience: Duration,
 }
 
@@ -86,7 +87,7 @@ impl DockerCli {
             .iter()
             .map(PathBuf::from)
             .find(|p| p.is_file())
-            .map(|p| DockerCli::at(p, Duration::from_secs(60)))
+            .map(|p| DockerCli::at(p, Duration::from_secs(15)))
     }
 
     fn run(&self, args: &[&str], input: Option<&str>) -> Result<String, String> {
@@ -227,9 +228,16 @@ pub fn run(support: &Path, chat_url: &str, docker: Option<&DockerCli>, mode: Mod
         return Ok(if m.complete { Outcome::Nothing } else { Outcome::DockerStopped });
     }
     if m.complete {
-        retire(docker)?;
-        m.retired = true;
-        save_marker(support, &m)?;
+        match retire(docker) {
+            Ok(()) => {
+                m.retired = true;
+                save_marker(support, &m)?;
+            }
+            // Before the chat starts the refusal is the answer; after it opened the conversations
+            // are all here, so it is only noted and tried again at the next start.
+            Err(reason) if mode == Mode::Retire => return Err(reason),
+            Err(reason) => eprintln!("{reason}"),
+        }
         return Ok(Outcome::Nothing);
     }
     let rows = export(docker)?;
@@ -558,5 +566,24 @@ mod tests {
         only_the_chat_container_is_changed(&log);
         assert_eq!(log, ["info", "inspect -f {{.State.Running}} earendel-open-webui", "update --restart=no earendel-open-webui", "stop earendel-open-webui"]);
         assert_eq!(marker(&support), Marker { imported: vec!["d-0".into()], complete: true, retired: true });
+    }
+
+    /// The conversations are all here but the old chat refuses to be turned off: the start after
+    /// the chat opened says nothing about missing conversations (it would be false), stops nothing,
+    /// and the next start tries again.
+    #[test]
+    fn a_refused_turn_off_after_an_earlier_import_is_not_a_missing_conversation() {
+        let temp = TempDir::new("docker-chats-earlier-refused");
+        let support = install(temp.path());
+        std::fs::write(support.join(MARKER), r#"{"imported": ["d-0"], "complete": true}"#).unwrap();
+        let docker = fake_docker(temp.path(), &rows(1));
+        std::fs::write(temp.path().join("running"), "").unwrap();
+        std::fs::write(temp.path().join("update-fails"), "").unwrap();
+        assert_eq!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::Import), Ok(Outcome::Nothing));
+        let log = calls(temp.path());
+        only_the_chat_container_is_changed(&log);
+        assert!(log.iter().all(|l| !l.starts_with("stop") && l != "IMPORT" && !l.starts_with("exec")), "{log:?}");
+        assert!(!marker(&support).retired);
+        assert!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::Retire).unwrap_err().contains(OLD_CHAT));
     }
 }
