@@ -316,11 +316,18 @@ fn with_engine_pass(configs: &mut Val, urls: &[Val], port: u16, pass: &str) -> b
         let mut entry = configs.get(&key).cloned().filter(|e| matches!(e, Val::Dict(_))).unwrap_or(Val::Dict(vec![]));
         let mut headers = entry.get("headers").cloned().filter(|h| matches!(h, Val::Dict(_))).unwrap_or(Val::Dict(vec![]));
         let has = headers.get(header).and_then(Val::as_str);
-        if ours && has != Some(pass) {
+        let key_is_pass = entry.get("key").and_then(Val::as_str) == Some(pass);
+        if ours && (has != Some(pass) || !key_is_pass) {
+            // The header on the chat's requests, the key (sent as `Authorization: Bearer`) on every
+            // other request Open WebUI makes to the engine, its text completions included.
             headers.set(header, Val::Str(pass.to_string()));
-        } else if !ours && has.is_some() {
+            entry.set("key", Val::Str(pass.to_string()));
+        } else if !ours && (has.is_some() || key_is_pass) {
             if let Val::Dict(pairs) = &mut headers {
                 pairs.retain(|(k, _)| k != header);
+            }
+            if key_is_pass {
+                entry.set("key", Val::Str(String::new()));
             }
         } else {
             continue;
@@ -1505,11 +1512,11 @@ mod tests {
         let user = "http://10.0.0.5:11434";
         for (configs, expected) in [
             (serde_json::json!({"0": {"prefix_id": ""}, "1": {"prefix_id": "mine"}}),
-             Some(serde_json::json!({"0": {"prefix_id": "", "headers": {"X-Earendel-Cloud": pass}}, "1": {"prefix_id": "mine"}}))),
-            (serde_json::json!({}), Some(serde_json::json!({"0": {"headers": {"X-Earendel-Cloud": pass}}}))),
-            (serde_json::json!({"0": {"headers": {"X-Earendel-Cloud": "old"}}, "1": {"headers": {"X-Earendel-Cloud": pass, "X-Mine": "1"}}}),
-             Some(serde_json::json!({"0": {"headers": {"X-Earendel-Cloud": pass}}, "1": {"headers": {"X-Mine": "1"}}}))),
-            (serde_json::json!({"0": {"headers": {"X-Earendel-Cloud": pass}}}), None),
+             Some(serde_json::json!({"0": {"prefix_id": "", "key": pass, "headers": {"X-Earendel-Cloud": pass}}, "1": {"prefix_id": "mine"}}))),
+            (serde_json::json!({}), Some(serde_json::json!({"0": {"key": pass, "headers": {"X-Earendel-Cloud": pass}}}))),
+            (serde_json::json!({"0": {"headers": {"X-Earendel-Cloud": "old"}}, "1": {"key": pass, "headers": {"X-Earendel-Cloud": pass, "X-Mine": "1"}}}),
+             Some(serde_json::json!({"0": {"key": pass, "headers": {"X-Earendel-Cloud": pass}}, "1": {"key": "", "headers": {"X-Mine": "1"}}}))),
+            (serde_json::json!({"0": {"key": pass, "headers": {"X-Earendel-Cloud": pass}}}), None),
         ] {
             let saved = format!("{{\"ENABLE_OLLAMA_API\": true, \"OLLAMA_BASE_URLS\": [\"http://127.0.0.1:11435\", \"{user}\"], \"OLLAMA_API_CONFIGS\": {configs}}}");
             let server = FakeServer::start(move |seen, stream| {

@@ -1748,6 +1748,11 @@ fn engine_job(what: &str, id: &str) -> Option<Vec<u8>> {
 /// host on its own port). Set when the host starts ([`declare_engine_jobs_in_background`]).
 static ENGINE_OWNER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// This host's name in the engine's job list, once the host has started ([`ENGINE_OWNER`]).
+pub fn engine_owner() -> Option<String> {
+    ENGINE_OWNER.get().cloned()
+}
+
 /// Developer jobs this host has open in the engine, by id (`<pid>-<n>`). Each open and close names
 /// its job, and the whole list is declared when the host starts and every [`DECLARE_EVERY`]
 /// ([`declare_engine_jobs_in_background`]): the engine keeps a job of any length open and ends the

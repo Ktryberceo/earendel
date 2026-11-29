@@ -44,8 +44,14 @@ pub struct Hold {
     /// The cloud model name (`cloud/<provider>/<model>`) whose calls draw from it.
     pub model: String,
     pub left_usd: f64,
-    /// Unix seconds after which the hold lapses (a job that never released it).
+    /// Unix seconds after which the hold lapses (a job that never released it). A hold with a
+    /// [`Hold::job_of`] lapses instead when that host's job is no longer open.
     pub until: u64,
+    /// The host that asked for it: (its owner name, its process id), as it names its open jobs to the
+    /// engine (`<pid>-<n>` under that owner).
+    pub job_of: Option<(String, String)>,
+    /// Unix seconds when it was made: a job opens in the engine just after its hold.
+    pub made: u64,
 }
 
 fn unix_now() -> u64 {
@@ -119,7 +125,7 @@ impl Usage {
             *day = Day { date: today, reserved_usd: reserved, holds, ..Day::default() };
         }
         let now = unix_now();
-        day.holds.retain(|h| h.until > now);
+        day.holds.retain(|h| h.job_of.is_some() || h.until > now);
         day
     }
 
@@ -195,7 +201,7 @@ impl Usage {
             return Err(trf!("la stima del lavoro ({}) supera il budget rimasto oggi ({} di {})", dollars(usd), dollars(free.max(0.0)), dollars(budget)));
         }
         let id = format!("hold-{:016x}", rand_u64());
-        day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: usd, until: unix_now() + seconds.max(1) });
+        day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: usd, until: unix_now() + seconds.max(1), job_of: None, made: unix_now() });
         Ok(id)
     }
 
@@ -204,23 +210,40 @@ impl Usage {
     pub fn hold_without_budget(&self, model: &str, seconds: u64) -> String {
         let mut day = self.current();
         let id = format!("hold-{:016x}", rand_u64());
-        day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: 0.0, until: unix_now() + seconds.max(1) });
+        day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: 0.0, until: unix_now() + seconds.max(1), job_of: None, made: unix_now() });
         id
     }
 
-    /// Whether a job on `model` holds part of the budget now (a hold not yet released or lapsed). A
-    /// job that is still calling keeps it: each hold on `model` then lasts at least `renew_seconds`
-    /// more, so a long job stays in force while it works, and a hold its host forgot (a crash) lapses
-    /// once the calls stop.
-    pub fn in_use(&self, model: &str, renew_seconds: u64) -> bool {
-        let mut day = self.current();
-        let until = unix_now() + renew_seconds.max(1);
-        let mut any = false;
-        for h in day.holds.iter_mut().filter(|h| h.model == model) {
-            h.until = h.until.max(until);
-            any = true;
+    /// Ties hold `id` to the job its host runs: it then stays until released or until `job_open`
+    /// says that host has no such job open any more, however long the job sits idle.
+    pub fn bind(&self, id: &str, owner: &str, host: &str) {
+        if let Some(h) = self.current().holds.iter_mut().find(|h| h.id == id) {
+            h.job_of = Some((owner.to_string(), host.to_string()));
         }
-        any
+    }
+
+    /// Drops the bound holds whose host no longer has a job open (`open(owner, host)` false), once
+    /// `grace_seconds` have passed since they were made (the job opens in the engine just after).
+    pub fn prune(&self, open: &dyn Fn(&str, &str) -> bool, grace_seconds: u64) {
+        let now = unix_now();
+        self.current().holds.retain(|h| match &h.job_of {
+            Some((owner, host)) => now < h.made + grace_seconds || open(owner, host),
+            None => true,
+        });
+    }
+
+    /// Whether a job on `model` holds part of the budget now (a hold not released, lapsed or pruned).
+    pub fn holds(&self, model: &str) -> bool {
+        self.current().holds.iter().any(|h| h.model == model)
+    }
+
+    /// Every hold's time limit and making set far in the past (tests: days of silence).
+    #[doc(hidden)]
+    pub fn age_holds_for_tests(&self) {
+        for h in self.day.lock().unwrap_or_else(|e| e.into_inner()).holds.iter_mut() {
+            h.until = 1;
+            h.made = 1;
+        }
     }
 
     /// The job ended: what it did not spend is free again.
@@ -313,19 +336,25 @@ mod tests {
         assert!(u.reserve(1.0, "other", 0.0, 1e-6, 1000).is_ok());
     }
 
-    /// A job that keeps calling its model keeps its hold past the first time limit (developer jobs
-    /// may run for days); one that stopped calling still lapses, and another model's call renews
-    /// nothing.
+    /// A hold bound to its host's job stays however long the job sits idle, well past any time
+    /// limit; it goes when that host no longer has the job open (after the grace for the job to
+    /// open), and an unbound hold still lapses at its time limit.
     #[test]
-    fn a_hold_in_use_stays_in_force_and_an_idle_one_lapses() {
-        let u = usage("in-use");
-        u.hold(1.0, "m", 0.5, 60).unwrap();
-        u.day.lock().unwrap().holds[0].until = unix_now() + 1;
-        assert!(!u.in_use("other", 3600));
-        assert!(u.in_use("m", 3600));
-        assert!(u.snapshot().holds[0].until >= unix_now() + 3599, "renewed by the call");
+    fn a_bound_hold_lasts_as_long_as_its_job_is_open() {
+        let u = usage("bound");
+        let id = u.hold(1.0, "m", 0.5, 60).unwrap();
+        u.bind(&id, "47321", "123");
         u.day.lock().unwrap().holds[0].until = 1;
-        assert!(!u.in_use("m", 3600), "lapsed before the next call");
+        u.day.lock().unwrap().holds[0].made = 1;
+        assert!(u.holds("m"), "no time limit for a bound hold");
+        u.prune(&|owner, host| owner == "47321" && host == "123", 300);
+        assert!(u.holds("m"), "its job is open");
+        u.prune(&|_, _| false, 300);
+        assert!(!u.holds("m"), "its host's job is gone");
+        let fresh = u.hold(1.0, "m", 0.1, 60).unwrap();
+        u.bind(&fresh, "47321", "456");
+        u.prune(&|_, _| false, 300);
+        assert!(u.holds("m"), "a hold just made waits for its job to open");
     }
 
     #[test]

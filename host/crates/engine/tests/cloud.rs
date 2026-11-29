@@ -1582,3 +1582,61 @@ fn a_cloud_job_request_needs_a_job_on_that_model_in_force() {
     assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 1, true)), &earendel).0, 403);
     assert_eq!(calls.lock().unwrap().len(), 1, "nothing left after the job ended");
 }
+
+/// A job's hold on a cloud model, bound to the job its host opened, keeps that job authorised however
+/// long it sits idle (no time limit): it goes when the job ends (released) or when its host is gone
+/// (its next declaration no longer lists the job, or another host process takes its place).
+#[test]
+fn an_open_cloud_job_stays_authorised_however_long_it_is_idle() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 1.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let good = pass(&w);
+    let earendel = [("X-Earendel-Cloud", good.as_str())];
+    let admin = |path: &str, body: Value| serde_json::from_slice::<Value>(&request(w.port, "POST", path, Some(body), &[("X-Earendel-Admin", ADMIN)]).1).unwrap();
+    let job = |n: u64| tool_turn(SONNET, n as usize % 2, true);
+
+    // The host's job 777-1 is open; its hold names the host (owner 47321, process 777).
+    admin("/earendel/job/open", json!({"id": "777-1", "owner": "47321"}));
+    let hold = admin("/earendel/cloud/job", json!({"model": SONNET, "turns": 2, "seconds": 60, "owner": "47321", "host": "777"}));
+    assert!(hold["id"].as_str().is_some_and(|i| !i.is_empty()), "{hold}");
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job(1)), &earendel).0, 200);
+    // Days of silence: the hold's time limit and its making are long past.
+    w.cloud.usage_for_tests().age_holds_for_tests();
+    admin("/earendel/jobs/declare", json!({"owner": "47321", "ids": ["777-1"]}));
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job(2)), &earendel).0, 200, "the open job is still authorised");
+    assert_eq!(calls.lock().unwrap().len(), 2);
+
+    // The host restarted (another process, no job open): the old hold goes.
+    admin("/earendel/jobs/declare", json!({"owner": "47321", "ids": []}));
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job(3)), &earendel).0, 403);
+    assert_eq!(calls.lock().unwrap().len(), 2, "nothing left once the host's job was gone");
+
+    // A job that ends releases its hold at once.
+    admin("/earendel/job/open", json!({"id": "888-1", "owner": "47321"}));
+    let hold = admin("/earendel/cloud/job", json!({"model": SONNET, "turns": 2, "owner": "47321", "host": "888"}));
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job(4)), &earendel).0, 200);
+    admin("/earendel/cloud/job/release", json!({"id": hold["id"]}));
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job(5)), &earendel).0, 403);
+}
+
+/// Every request the chat makes to the engine carries the pass: Open WebUI sends the connection's key
+/// as `Authorization: Bearer` on all of them (its text completions on /api/generate included), so a
+/// person who picks a cloud model anywhere in the chat gets an answer, never a refusal. Its load and
+/// unload (no prompt) send nothing to the provider, with or without the pass.
+#[test]
+fn the_chats_connection_key_is_the_pass_on_every_request() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let bearer = format!("Bearer {}", pass(&w));
+    let generate = json!({"model": SONNET, "prompt": "Scrivi una riga", "stream": false});
+    let (status, answer) = request(w.port, "POST", "/api/generate", Some(generate.clone()), &[("Authorization", bearer.as_str())]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&answer));
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[("Authorization", bearer.as_str())]).0, 200);
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    assert_eq!(request(w.port, "POST", "/api/generate", Some(generate), &[("Authorization", "Bearer wrong")]).0, 403);
+    for headers in [vec![], vec![("Authorization", bearer.as_str())]] {
+        let (status, _) = request(w.port, "POST", "/api/generate", Some(json!({"model": SONNET, "keep_alive": 0, "prompt": "", "stream": false})), &headers);
+        assert_eq!(status, 200, "an unload is answered at once");
+    }
+    assert_eq!(calls.lock().unwrap().len(), 2, "an unload sends nothing out");
+}
