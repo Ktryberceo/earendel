@@ -280,7 +280,7 @@ enum FirstRunCheck {
                      "Ho portato nella chat 12 conversazioni della versione precedente.",
                      "Gli allegati e i documenti caricati là restano in Application Support/Earendel/data.",
                      "Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.",
-                     "Non sono riuscito a portarle nella chat: la chat non ha preso le conversazioni (busy). Riprovo al prossimo avvio."]
+                     "Non sono riuscito a portarle nella chat: la chat non ha preso le conversazioni (busy). Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente."]
         for line in lines {
             let shown = setupText(line)
             expect(english ? shown != line : shown == line, "runner line \(english ? "translated" : "kept"): \(line) -> \(shown)")
