@@ -388,19 +388,37 @@ pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64)
     kept.sort_by_key(py::str_of);
     kept.dedup();
     let names = kept.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+    // Files the project had before either builder that one of them replaced: the second's copy already
+    // held the first's new files, so those count only when the first replaced them.
+    let list = |r: &Value, key: &str| -> Vec<String> { get(r, key).as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect() };
+    let (first_kept, first_replaced) = (list(&first, "kept"), list(&first, "replaced"));
+    let mut replaced: Vec<String> = first_replaced.clone();
+    replaced.extend(list(&second, "replaced").into_iter().filter(|p| !first_kept.contains(p) || first_replaced.contains(p)));
+    replaced.sort();
+    replaced.dedup();
     let detail = if second.get("ok") == Some(&json!(true)) {
-        // The first builder's drafts of the files left to Arc may already be in the project.
-        let drafts: Vec<&str> = get(&first, "kept").as_array().into_iter().flatten().filter_map(Value::as_str).filter(|p| !smaller.allows(p)).collect();
-        let drafts = if drafts.is_empty() { String::new() } else { format!(" The first builder's drafts are in the project ({}): finish from them.", drafts.join(", ")) };
+        // The first builder's drafts of the files left to Arc may already be in the project; what the
+        // second merged replaced its files as any merge does.
+        let drafts: Vec<String> = first_kept.iter().filter(|p| !smaller.allows(p)).cloned().collect();
+        let drafts_replaced: Vec<String> = drafts.iter().filter(|p| first_replaced.contains(p)).cloned().collect();
+        replaced = drafts_replaced.clone();
+        let drafts = if drafts.is_empty() {
+            String::new()
+        } else {
+            format!(" The first builder's drafts are in the project ({}): finish from them.{}", drafts.join(", "), replaced_note(&drafts_replaced))
+        };
         format!("The first builder ran out of thinking budget; a second one built only {} and it is merged. Write {} yourself.{drafts}",
                 smaller.files.join(", "), left.join(", "))
     } else if kept.is_empty() {
         format!("The first builder ran out of thinking budget, and a second one on {} did not finish it either. Write the part yourself.", smaller.files.join(", "))
     } else {
-        format!("The first builder ran out of thinking budget, and a second one on {} did not finish it either. Their files are in the project as they left them ({names}): finish the part from there.", smaller.files.join(", "))
+        format!("The first builder ran out of thinking budget, and a second one on {} did not finish it either. Their files are in the project as they left them ({names}): finish the part from there.{}", smaller.files.join(", "), replaced_note(&replaced))
     };
     if !kept.is_empty() {
         py::set(&mut second, "kept", Value::Array(kept));
+    }
+    if !replaced.is_empty() {
+        py::set(&mut second, "replaced", json!(replaced));
     }
     py::set(&mut second, "detail", s(&detail));
     Ok(second)
@@ -442,7 +460,7 @@ async fn build_once(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64
         ("started_at", json!(started_at)),
         ("ended_at", json!(crate::journal::now_s())),
     ]);
-    for key in ["reason", "budget_reached", "merged", "conflicts", "kept"] {
+    for key in ["reason", "budget_reached", "merged", "conflicts", "kept", "replaced"] {
         if py::has(&result, key) {
             py::set(&mut row, key, result[key].clone());
         }
@@ -540,8 +558,13 @@ async fn build_in_copy(
     } else {
         "merge_conflict".to_string()
     };
+    // Kept files the project already had: the builder's version is now there in place of the earlier one.
+    let replaced: Vec<String> = changes.clean.iter().filter(|p| base.contains_key(*p)).cloned().collect();
     let mut out = refusal(&reason, vec![("check", check), ("kept", json!(changes.clean)), ("changed", json!(changes.all()))]);
-    py::set(&mut out, "detail", s(&handed_back_detail(&reason, &changes, check_ok)));
+    py::set(&mut out, "detail", s(&handed_back_detail(&reason, &changes, check_ok, &replaced)));
+    if !replaced.is_empty() {
+        py::set(&mut out, "replaced", json!(replaced));
+    }
     if !check_ok {
         py::set(&mut out, "output", s(&excerpt(&checked)));
     }
@@ -636,7 +659,7 @@ pub fn sorted_changes(part: &Part, base: &BTreeMap<String, Value>, copy: &BTreeM
 
 /// What Arc reads about a part that was not merged: what happened, where its files are and what to
 /// do next.
-fn handed_back_detail(reason: &str, changes: &Changes, check_ok: bool) -> String {
+fn handed_back_detail(reason: &str, changes: &Changes, check_ok: bool, replaced: &[String]) -> String {
     let what = match reason {
         "part_check_failed" => "The part's check still fails (see output), so the part is not merged as passed.".to_string(),
         "outside_part" => format!("The builder also changed {}, outside its part, so the part is not merged as passed.", changes.outside.join(", ")),
@@ -647,10 +670,20 @@ fn handed_back_detail(reason: &str, changes: &Changes, check_ok: bool) -> String
         return format!("{what} It left no other file you can use: finish the part yourself.");
     }
     let kept = changes.clean.join(", ");
-    match (reason, check_ok) {
+    let next = match (reason, check_ok) {
         ("part_check_failed", _) => format!("{what} Its files are in the project as it left them ({kept}): fix them there and run the check again."),
         (_, true) => format!("{what} Its files are in the project as it left them ({kept}); the part's check passed in the builder's copy: finish the part from there."),
         (_, false) => format!("{what} Its files are in the project as it left them ({kept}) and the part's check fails on them (see output): fix them there and run the check again."),
+    };
+    format!("{next}{}", replaced_note(replaced))
+}
+
+/// The sentence that names kept files which took the place of the project's earlier version.
+fn replaced_note(replaced: &[String]) -> String {
+    match replaced.len() {
+        0 => String::new(),
+        1 => format!(" {} replaced the version the project had before.", replaced[0]),
+        _ => format!(" {} replaced the versions the project had before.", replaced.join(", ")),
     }
 }
 

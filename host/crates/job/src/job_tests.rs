@@ -2603,6 +2603,26 @@ fn a_part_that_is_not_merged_tells_arc_where_its_files_are() {
     assert!(detail.contains("in the project") && detail.contains("fix") && detail.contains("check"), "{detail}");
 }
 
+/// A part that is not merged and changed a file the project already had: the builder's version is
+/// left in the project, and Arc reads which files replaced an earlier version, apart from the new
+/// ones (review 2026-11-29: a broken edit over a working file was named as if it were new).
+#[test]
+fn a_part_not_merged_names_the_files_it_replaced() {
+    let ws = builder_ws(&[("sums.py", "def total(x):\n    return sum(x)\n")]);
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "AssertionError: 2 != 3"}));
+    let chat = Parts::new(vec![], vec![("Edit sums.py", vec![
+        turn(vec![call("write_file", json!({"path": "sums.py", "content": "def total(x):\n    return 2\n"})),
+                  call("write_file", json!({"path": "tests/test_sums.py", "content": "import sums\n"}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Edit sums.py and test it.", &["sums.py", "tests/"]);
+    assert_eq!((result["reason"].clone(), result["kept"].clone(), result["replaced"].clone()),
+               (json!("part_check_failed"), json!(["sums.py", "tests/test_sums.py"]), json!(["sums.py"])), "{result}");
+    assert_eq!(ws.files.lock().unwrap().get("sums.py").map(String::as_str), Some("def total(x):\n    return 2\n"));
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.contains("sums.py replaced the version the project had before"), "{detail}");
+    assert!(!detail.contains("tests/test_sums.py replaced"), "{detail}");
+}
+
 /// A builder forced to report by its budget (here the conversation's size) gets no second try:
 /// its files stay in the project when the check fails, and are merged when it passes.
 #[test]
@@ -2905,6 +2925,22 @@ fn after_a_smaller_retry_arc_reads_where_the_first_builders_drafts_are() {
     let detail = result["detail"].as_str().unwrap();
     assert!(detail.contains("Write tests/test_fiscal.py yourself. The first builder's drafts are in the project (tests/test_fiscal.py)"), "{detail}");
     assert_eq!(ws.files.lock().unwrap().get("tests/test_fiscal.py").map(String::as_str), Some("import unittest\n"));
+}
+
+/// A draft of the first builder that took the place of a file the project had: Arc reads so.
+#[test]
+fn after_a_smaller_retry_arc_reads_which_drafts_replaced_a_file() {
+    let ws = builder_ws(&[("tests/test_fiscal.py", "import unittest  # the project's own\n")]);
+    let chat = Parts::new(vec![], vec![("Write fiscal.py", vec![
+        turn(vec![call("write_file", json!({"path": "tests/test_fiscal.py", "content": "import unittest\n"}))]),
+        json!({"error": "thinking_budget"}),
+        turn(vec![call("write_file", json!({"path": "fiscal.py", "content": "def valid(code):\n    return len(code) == 16\n"}))]),
+        turn(vec![call("report", json!({"result": "fiscal.py: valid(code)."}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Write fiscal.py with valid(code).", &["fiscal.py", "tests/test_fiscal.py"]);
+    assert_eq!((result["ok"].clone(), result["merged"].clone(), result["replaced"].clone()), (json!(true), json!(["fiscal.py"]), json!(["tests/test_fiscal.py"])), "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.ends_with("finish from them. tests/test_fiscal.py replaced the version the project had before."), "{detail}");
 }
 
 /// The smaller part: sources without tests, compiled as the check; nothing smaller than one file.
