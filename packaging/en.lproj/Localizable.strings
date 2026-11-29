@@ -948,6 +948,8 @@
 "Consigliato" = "Recommended";
 "Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac." = "Open models verified on Hugging Face: file, size and SHA-256 fingerprint pinned. “Fits” comes from this Mac’s memory.";
 "Non partito: %@" = "Not started: %@";
+"Non scaricato: %@" = "Not downloaded: %@";
+"Il motore non ha risposto: il download non è partito. Riprova tra poco." = "The engine did not answer: the download did not start. Try again shortly.";
 "Si liberano %@ sul disco. Puoi scaricarlo di nuovo quando vuoi." = "This frees %@ on disk. You can download it again whenever you want.";
 " Arc %@ lo sta usando: torna prima al modello di Arc e, se sta lavorando, la rimozione aspetta che finisca." = " Arc %@ is using it: first go back to Arc’s model and, if it is working, the removal waits for it to finish.";
 "Rimuovere %@?" = "Remove %@?";

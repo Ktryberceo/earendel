@@ -561,6 +561,16 @@ enum SettingsCheck {
         let heavyDownload = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }
         heavyDownload?.performClick(nil)
         expect(sent.contains { $0.0 == "POST" && $0.1 == "/earendel/models/download" && $0.2?["role"] as? String == "heavy" }, "Heavy's download asked: \(sent.map { ($0.1, $0.2 ?? [:]) })")
+        expect(settings.footerStatus.isHidden || !settings.footerStatus.stringValue.contains("Non scaricato"), "a started download says nothing wrong: \(settings.footerStatus.stringValue)")
+        // The engine refuses, or does not answer: the person reads why, not a card that stays the same.
+        answers["/earendel/models/download"] = (400, ["error": "unknown level"])
+        all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }?.performClick(nil)
+        expect(settings.footerStatus.stringValue == "Non scaricato: unknown level" && !settings.footerStatus.isHidden, "a refused download said: \(settings.footerStatus.stringValue)")
+        answers["/earendel/models/download"] = nil
+        answers["/earendel/downloads/resume"] = (0, nil)
+        all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }?.performClick(nil)
+        expect(settings.footerStatus.stringValue.contains("non ha risposto") && !settings.footerStatus.isHidden, "an engine that does not answer said: \(settings.footerStatus.stringValue)")
+        answers["/earendel/downloads/resume"] = nil
         sent.removeAll()
 
         // Nel cloud (final26 point 25): key, then «Collega», the provider's models with the table's

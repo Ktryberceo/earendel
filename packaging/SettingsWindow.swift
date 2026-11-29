@@ -1395,11 +1395,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// when it is downloaded only when chosen (Heavy on a 64 GB Mac); the row shows the new state.
     @objc func downloadModelPressed(_ sender: Any?) {
         let role = (sender as? NSView)?.identifier?.rawValue.replacingOccurrences(of: "download-", with: "") ?? ""
-        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] _, _ in
+        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] code, value in
             guard let self else { return }
+            guard code == 200 else { self.sayDownloadFailure(code, value); return self.refreshModels() }
             guard !role.isEmpty else { return self.refreshModels() }
-            self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] _, _ in self?.refreshModels() }
+            self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] code, value in
+                if code != 200 { self?.sayDownloadFailure(code, value) }
+                self?.refreshModels()
+            }
         }
+    }
+
+    /// A download the engine refused or did not answer: why, where the person reads it (a 200 with
+    /// `started: false` is a level already downloading or downloaded, not a failure).
+    private func sayDownloadFailure(_ code: Int, _ value: [String: Any]?) {
+        if code == 0 { return say(L("Il motore non ha risposto: il download non è partito. Riprova tra poco."), problem: true) }
+        let reason = value?["error"] as? String ?? value?["reason"] as? String ?? L("errore \(code)")
+        say(L("Non scaricato: \(reason)"), problem: true)
     }
     @objc func openProjectsPressed(_ sender: Any?) { onOpenProjects?() }
     @objc func backupPressed(_ sender: Any?) { onBackup?() }
