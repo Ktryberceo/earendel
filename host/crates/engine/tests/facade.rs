@@ -2325,6 +2325,11 @@ fn world_plan_reading(available: Arc<Mutex<f64>>) -> World {
 }
 
 fn world_plan_with(available: Arc<Mutex<f64>>, tweak: impl FnOnce(&mut FacadeConfig)) -> World {
+    world_plan_loaded(available, vec![], tweak)
+}
+
+/// [`world_plan_with`] with the test router started with `loaded` (models and its markers).
+fn world_plan_loaded(available: Arc<Mutex<f64>>, loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig)) -> World {
     let dir = scratch("facade-plan");
     let ollama = FakeOllama::new(&dir.join("ollama"));
     let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({"draft_num_predict": 2}));
@@ -2337,7 +2342,7 @@ fn world_plan_with(available: Arc<Mutex<f64>>, tweak: impl FnOnce(&mut FacadeCon
     ]);
     catalog.entries[0].slots = 2;
     q4_figures(&mut catalog);
-    let (router, seen, _) = fake_router(vec![]);
+    let (router, seen, _) = fake_router(loaded);
     let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
     cfg.listen_port = 0;
     cfg.reaper_interval = Duration::from_millis(100);
@@ -2851,7 +2856,12 @@ fn swap_grown_earlier_does_not_hold_heavy_and_it_loads_with_one_slot() {
 /// [`world_plan_with`] in «one» with the trottola's sizes (2026-11-24): budget 45 GB, Heavy 25.4 GB
 /// at one slot and 3.6 a slot more, up to 3 (32.6 GB), Medium a 38.0 GB file.
 fn world_one(strict: Arc<Mutex<f64>>, macos: Arc<Mutex<f64>>) -> World {
-    world_plan_with(strict, move |c| {
+    world_one_loaded(strict, macos, vec![])
+}
+
+/// [`world_one`] with the test router started with `loaded`.
+fn world_one_loaded(strict: Arc<Mutex<f64>>, macos: Arc<Mutex<f64>>, loaded: Vec<&'static str>) -> World {
+    world_plan_loaded(strict, loaded, move |c| {
         c.one_model = true;
         c.memory_budget_gb = Some(45.0);
         c.macos_available = Some(Arc::new(move || Some(*macos.lock().unwrap())));
@@ -2965,6 +2975,24 @@ fn with_one_model_choosing_light_unloads_heavy_then_loads_light_and_the_classifi
     let unload_at = order.iter().position(|l| l == "/models/unload qwen3.6-35b-coding").unwrap();
     let load_at = order.iter().rposition(|l| l == "/models/load qwen3.5-9b").expect("Light loaded by the switch itself");
     assert!(unload_at < load_at, "unload, then load: {order:?}");
+}
+
+/// Audit 2026-11-29 (#12): when the model a decision sends away does not leave (the router refused
+/// its unload), the request that needed its room no longer loads beside it: it is refused with what
+/// happened and what to do.
+#[test]
+fn a_level_switch_whose_unload_is_refused_does_not_load_beside_the_model_that_stayed() {
+    let w = world_one_loaded(Arc::new(Mutex::new(50.0)), Arc::new(Mutex::new(50.0)), vec!["refuse-unload:qwen3.6-35b-coding"]);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let calls = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
+    let person = json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(person));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(calls("/models/unload", "qwen3.6-35b-coding"), 1, "Heavy was asked to leave");
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("HTTP 500") && text.contains("Riprova"), "what happened and what to do: {text}");
+    assert_eq!(calls("/models/load", "qwen3.5-9b"), 0, "Light never loads beside the Heavy that stayed");
+    assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/v1/chat/completions" && b["model"] == "qwen3.5-9b"), "nor answers through the router");
 }
 
 /// In «one» an open job holds Light out: a chat on Light during the job goes to the loaded Heavy and

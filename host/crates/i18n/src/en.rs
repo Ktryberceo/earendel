@@ -3,6 +3,8 @@
 //! Values keep the same `{}` / `{N}` / `{name}` placeholders as their key.
 pub static EN: &[(&str, &str)] = &[
     // engine/facade.rs: an unload the router refused
+    ("{} non si carica: {} non ha lasciato la memoria ({}). Riprova tra poco; se succede ancora, riavvia Earendel.",
+     "{} cannot load: {} did not leave memory ({}). Try again shortly; if it happens again, restart Earendel."),
     ("{} non è stato tolto dalla memoria: {}. Riprova tra poco; se succede ancora, riavvia Earendel.",
      "{} was not unloaded from memory: {}. Try again shortly; if it happens again, restart Earendel."),
     // engine/bin/earendel-engine.rs, engine/facade.rs: a model file that failed its checksum

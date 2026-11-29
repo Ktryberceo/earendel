@@ -890,14 +890,15 @@ pub fn internal_call(body: &Value) -> bool {
 
 /// One model in memory: `by`, a chat level not loaded, takes the place of the chat levels in `leave`.
 /// They unload, then `by` loads at once, and engine.log says how long each part took (the person
-/// waits for both). False when this is not a switch of levels: the request loads `by` as usual.
-fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[String]) -> bool {
+/// waits for both). False when this is not a switch of levels: the request loads `by` as usual. Err
+/// when a level did not leave ([`send_away`]): `by` is not loaded beside it.
+fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[String]) -> Result<bool, String> {
     let chat = |id: &str| v.model(id).is_some_and(|m| m.role.chat());
     if !chat(by) || v.model(by).is_some_and(|m| m.loaded) || !leave.iter().any(|m| chat(m)) {
-        return false;
+        return Ok(false);
     }
     let started = Instant::now();
-    send_away(inner, v, by, leave);
+    send_away(inner, v, by, leave)?;
     let unloaded = started.elapsed().as_secs_f64();
     choose_slots(inner, by);
     let loading_from = Instant::now();
@@ -907,11 +908,11 @@ fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[Strin
     match outcome {
         Ok(()) => {
             eprintln!("[earendel-engine] level switch {from} -> {by}: unloaded in {unloaded:.1} s, loaded in {loaded:.1} s, {:.1} s in all", started.elapsed().as_secs_f64());
-            true
+            Ok(true)
         }
         Err(err) => {
             eprintln!("[earendel-engine] level switch {from} -> {by}: unloaded in {unloaded:.1} s, load failed after {loaded:.1} s ({err}); the request loads it");
-            false
+            Ok(false)
         }
     }
 }
@@ -929,15 +930,24 @@ fn policy_log(inner: &Inner) {
 }
 
 /// Unloads the idle models a decision sends away so `id` loads; a resident leaves only for the
-/// person's choice or, Light, for Heavy.
-fn send_away(inner: &Inner, v: &crate::policy::View, id: &str, unload_ids: &[String]) {
+/// person's choice or, Light, for Heavy. Err when one did not leave (the router refused its unload,
+/// audit 2026-11-29 #12): `id` must not load beside it, and the sentence says what happened and what
+/// to do; the model still counts as loaded for the next decision.
+fn send_away(inner: &Inner, v: &crate::policy::View, id: &str, unload_ids: &[String]) -> Result<(), String> {
     for m in unload_ids {
         let how = if v.model(m).is_some_and(|x| x.resident) { "unloaded explicitly" } else { "unloaded" };
         let gb = v.model(m).map_or(0.0, |x| x.gb);
         eprintln!("[earendel-engine] {m} {how} to make room for {id} ({gb:.1} GB; {} GB read)", v.reading.strict_gb.map_or("?".into(), |a| format!("{a:.1}")));
-        // A refusal is in engine.log and `m` still counts as loaded for the next decision.
-        let _ = unload(inner, m);
+        if let Err(why) = unload(inner, m) {
+            return Err(trf!("{} non si carica: {} non ha lasciato la memoria ({}). Riprova tra poco; se succede ancora, riavvia Earendel.", label_of(inner, id), label_of(inner, m), why));
+        }
     }
+    Ok(())
+}
+
+/// What the person calls the catalog model with router id `id` (its level), else the id.
+fn label_of(inner: &Inner, id: &str) -> String {
+    catalog_now(inner).entries.iter().find(|e| e.router_id() == id).map(|e| e.role.label().to_string()).unwrap_or_else(|| id.to_string())
 }
 
 /// A request is about to load `id` (the router loads it with the request): engine.log says so with
@@ -973,7 +983,9 @@ fn make_room(inner: &Inner, id: &str, explicit: bool) {
     }
     let v = view(inner, &models);
     let leave = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).room_for(&v, id, explicit);
-    send_away(inner, &v, id, &leave);
+    // A caller that did not ask the policy first: a refusal is in engine.log and the model that
+    // stayed still counts as loaded; the router decides about this load as it would without room.
+    let _ = send_away(inner, &v, id, &leave);
 }
 
 /// macOS's memory pressure held at "warn" or worse for [`FacadeConfig::pressure_hold`]: an idle
@@ -1356,7 +1368,10 @@ fn rewarm(inner: &Inner) {
     if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).values().any(|k| k.inflight > 0) {
         return;
     }
-    send_away(inner, &v, &id, &leave);
+    if let Err(why) = send_away(inner, &v, &id, &leave) {
+        eprintln!("[earendel-engine] {id} not loaded again: {why}");
+        return;
+    }
     choose_slots(inner, &id);
     let need = v.model(&id).map_or(0.0, |m| m.gb);
     let used: f64 = v.models.iter().filter(|m| m.loaded).map(|m| m.gb).sum();
@@ -2193,11 +2208,17 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         policy_log(inner);
         match decision {
             crate::policy::Decision::Use { id: by, unload: leave, note: why } => {
-                if inner.cfg.one_model && level_switch(inner, &v, &by, &leave) {
+                let switched = if inner.cfg.one_model { level_switch(inner, &v, &by, &leave) } else { Ok(false) };
+                match switched {
                     // Loaded already: nothing left for the request to load.
-                } else {
-                    send_away(inner, &v, &by, &leave);
-                    says_it_loads(&v, &by);
+                    Ok(true) => {}
+                    Ok(false) => {
+                        if let Err(why) = send_away(inner, &v, &by, &leave) {
+                            return Response::error(503, &why);
+                        }
+                        says_it_loads(&v, &by);
+                    }
+                    Err(why) => return Response::error(503, &why),
                 }
                 if let Some(n) = &why {
                     if n.resident {
@@ -2751,7 +2772,9 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
             policy_log(inner);
             match decision {
                 crate::policy::Decision::Use { id: by, unload: leave, .. } if by == id => {
-                    send_away(inner, &v, &id, &leave);
+                    if let Err(why) = send_away(inner, &v, &id, &leave) {
+                        return Response::error(503, &why);
+                    }
                     says_it_loads(&v, &id);
                     if waited {
                         eprintln!("[earendel-engine] {id} loads after waiting {:.0} s for swap to settle", sent.elapsed().as_secs_f64());
