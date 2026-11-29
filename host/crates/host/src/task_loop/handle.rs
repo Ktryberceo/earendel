@@ -109,25 +109,9 @@ pub fn status_line(live: &Value) -> String {
     if let Some(elapsed) = count(get(live, "elapsed_ms"), 3600000) {
         detail.push(format!("{} {}", say("Tempo trascorso", "Time elapsed"), clock(elapsed)));
     }
-    let route = match get(live, "route").as_str() {
-        Some("develop") => Some(say("progetto", "project")),
-        Some("file") => Some("file"),
-        Some("chat") => Some("chat"),
-        _ => None,
-    };
-    let source = match get(live, "route_source").as_str() {
-        Some("model") => Some(say("scelto dal modello", "chosen by the model")),
-        Some("rule") => Some(say("una domanda da chat, riconosciuta dalle regole", "a chat question, recognized by the rules")),
-        Some("keyword") => Some(say("una domanda da chat, riconosciuta dalle parole", "a chat question, recognized by its words")),
-        Some("project") => Some(say("modalità Progetto", "Project mode")),
-        Some("unavailable") => Some(say("il modello non ha scelto in tempo", "the model did not choose in time")),
-        Some("project_unavailable") => Some(say("modalità Progetto, il modello non ha risposto", "Project mode, the model did not answer")),
-        Some("clarification") => Some(say("risposta alle domande del progetto", "answer to the project’s questions")),
-        _ => None,
-    };
-    if let (Some(route), Some(source)) = (route, source) {
-        detail.push(format!("{}: {route} ({source})", say("Percorso", "Path")));
-    }
+    // The route the host chose (and how) is the host's own wording, not the person's: it stays in the
+    // traces (`route`, `route_source`), never in the line (founder, 2026-11-29: «Path: chat (the model
+    // did not choose in time)» under the answer).
     let notice = get(live, "notice");
     let label = get(live, "label");
     let fallback = if truthy(notice) { notice } else { label };

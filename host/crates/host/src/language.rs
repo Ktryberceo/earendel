@@ -33,7 +33,7 @@ mod tests {
         let live = serde_json::json!({"elapsed_ms": 9000, "route": "develop", "route_source": "project", "label": "Thinking.",
             "developer_progress": {"phase": "check", "round": 1, "round_limit": 3}});
         assert_eq!(crate::task_loop::handle::status_line(&live),
-                   "Project: running build and tests · attempt 1 of 3 · Time elapsed 0:09 · Path: project (Project mode)");
+                   "Project: running build and tests · attempt 1 of 3 · Time elapsed 0:09");
         FORCED.with(|f| f.set(Some(false)));
         let italian = crate::task_loop::handle::status_line(&live);
         assert!(italian.starts_with("Progetto: eseguo build e test · tentativo 1 di 3 · Tempo trascorso 0:09"), "{italian}");

@@ -1281,25 +1281,23 @@ fn test_terminal_outcomes_show_their_notice_and_an_answer_shows_nothing() {
     assert_eq!(status_line(&json!({"label": "Rispondo.", "elapsed_ms": 9000})), "Rispondo. · Tempo trascorso 0:09");
 }
 
+/// Founder, 2026-11-29: the line under the answer read «Thinking. · Time elapsed 16:03 · Path: chat (the
+/// model did not choose in time)». The route and who chose it are the host's own wording: they stay in
+/// the traces, never in the person's line (until then this test asked the line to name them).
 #[test]
-fn test_the_route_and_who_chose_it_are_named() {
+fn test_the_route_and_who_chose_it_stay_out_of_the_line() {
     use super::handle::status_line;
     assert_eq!(
         status_line(&json!({"kind": "tool", "phase": "attesa", "label": "File: il modello scrive il contenuto dell'allegato.",
                             "elapsed_ms": 45000, "route": "file", "route_source": "model"})),
-        "File: il modello scrive il contenuto dell'allegato. · Tempo trascorso 0:45 · Percorso: file (scelto dal modello)"
+        "File: il modello scrive il contenuto dell'allegato. · Tempo trascorso 0:45"
     );
-    assert_eq!(
-        status_line(&json!({"kind": "chat", "phase": "attesa", "label": "In attesa della risposta.", "elapsed_ms": 3000, "route": "chat", "route_source": "rule"})),
-        "In attesa della risposta. · Tempo trascorso 0:03 · Percorso: chat (una domanda da chat, riconosciuta dalle regole)"
-    );
+    for source in ["rule", "unavailable", "keyword", "project_unavailable"] {
+        let line = status_line(&json!({"kind": "chat", "phase": "attesa", "label": "In attesa della risposta.", "elapsed_ms": 3000, "route": "chat", "route_source": source}));
+        assert_eq!(line, "In attesa della risposta. · Tempo trascorso 0:03", "{source}");
+    }
     let cleaned = crate::runtime_diagnostics::clean(&[("route_source".into(), crate::resident_model::io::Val::Str("rule".into()))]);
     assert_eq!(cleaned.len(), 1, "the diagnostics keep the rules as a route source");
-    assert_eq!(
-        status_line(&json!({"kind": "routing", "phase": "instradamento", "label": "Arc legge la richiesta e sceglie cosa fare.",
-                            "elapsed_ms": 2000, "route": "bogus", "route_source": "x"})),
-        "Arc legge la richiesta e sceglie cosa fare. · Tempo trascorso 0:02"
-    );
 }
 
 #[test]
@@ -1321,7 +1319,7 @@ fn test_a_waiting_answer_shows_its_line_once_per_change_and_loses_it_when_text_a
     let turn = Turn::new(json!({"chat_id": "c1", "auth": auth, "started_at": 100.0, "phase": "attesa", "kind": "chat", "notice": "", "route": "chat", "route_source": "model"}), true);
     host.active_set("m1", turn.clone());
     run(&host, status_tick(&host, &mut shown, 141.0));
-    assert_eq!(body_json(lock(&calls).last().unwrap())["data"]["description"], json!("In attesa della risposta. · Tempo trascorso 0:41 · Percorso: chat (scelto dal modello)"));
+    assert_eq!(body_json(lock(&calls).last().unwrap())["data"]["description"], json!("In attesa della risposta. · Tempo trascorso 0:41"));
     turn.set("shown_chars", json!(12));
     run(&host, status_tick(&host, &mut shown, 142.0));
     assert_eq!(body_json(lock(&calls).last().unwrap())["data"], json!({"description": "", "done": true, "hidden": true}));
@@ -1813,7 +1811,7 @@ fn test_a_long_first_read_shows_how_far_the_model_read() {
     let waiting = json!({"kind": "chat", "phase": "attesa", "label": "In attesa della risposta.", "elapsed_ms": 31000, "route": "chat", "route_source": "rule"});
     let mut live = waiting.clone();
     with_reading(&mut live, &json!({"model": "qwen3.6-35b-coding", "total": 29035, "cache": 0, "processed": 12000}));
-    assert_eq!(status_line(&live), "Arc legge il documento: 12.000 di 29.035 token · Tempo trascorso 0:31 · Percorso: chat (una domanda da chat, riconosciuta dalle regole)");
+    assert_eq!(status_line(&live), "Arc legge il documento: 12.000 di 29.035 token · Tempo trascorso 0:31");
     // Short prompts, a finished read, no reading, or an answer already writing: the usual line.
     for reading in [json!({"total": 900, "processed": 300}), json!({"total": 29035, "processed": 29035}), json!({})] {
         let mut live = waiting.clone();
