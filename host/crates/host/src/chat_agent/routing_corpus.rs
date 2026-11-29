@@ -172,7 +172,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "", "write a haiku about compilers", "chat"),
     ("en", "", "I wrote a program that crashes when the list is empty, what could cause that?", "chat"),
     ("en", "", "what's a good name for a weather app?", "chat"),
-    ("en", "", "Write a shell one-liner to find files bigger than 1GB", "chat | job rt=shell"),
+    ("en", "", "Write a shell one-liner to find files bigger than 1GB", "chat"),
     // English: files.
     ("en", "", "Give me a CSV file with the 10 largest countries by area", "file"),
     ("en", "", "export a PDF with a short summary of the French revolution", "file"),
@@ -192,8 +192,9 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "", "Create a desktop app in Rust that shows a clock in a window", "job rt=rust launch"),
     ("en", "", "Write a Node.js server that serves the files of a folder", "job rt=node role=backend"),
     ("en", "", "I want a React frontend for a recipe list", "job rt=node role=frontend"),
-    ("en", "", "a React frontend and a Python FastAPI backend for a notes app", "job rt=any | job err"),
-    ("en", "", "Make a website for my bakery with a menu page and a contact page", "job rt=node role=frontend | job rt=python fmt=html"),
+    // Known refusal (coordinator, 2026-11-26): two languages in one request get the input help.
+    ("en", "", "a React frontend and a Python FastAPI backend for a notes app", "job err"),
+    ("en", "", "Make a website for my bakery with a menu page and a contact page", "job rt=python fmt=html role=frontend"),
     ("en", "", "Create a single HTML page with an interactive periodic table", "job rt=python fmt=html"),
     ("en", "", "Write a C++ program that sorts numbers", "job err"),
     ("en", "", "Could you write a program that simulates a bouncing ball with gravity?", "job rt=python fmt=html"),
@@ -201,13 +202,38 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "", "create a typescript library for parsing dates, with unit tests", "job rt=node"),
     ("en", "", "make a cargo project for a tiny key-value store, tests included", "job rt=rust"),
     ("en", "", "set up an npm package that formats phone numbers", "job rt=node"),
-    ("en", "", "Build a pomodoro timer", "job rt=python | job rt=python fmt=html"),
+    ("en", "", "Build a pomodoro timer", "job rt=python fmt=html"),
     ("en", "", "make a quiz app about world capitals", "job rt=python fmt=html"),
-    ("en", "", "can u make a todo list app thx", "job rt=python | job rt=python fmt=html"),
+    ("en", "", "can u make a todo list app thx", "job rt=python fmt=html"),
     ("en", "", "writ a pyhton scrpit that sums the numbers in a file", "job rt=python"),
     ("en", "", "a script that sorts my photos into folders by year, could you write that?", "job rt=python"),
     ("en", "", "Write a script that runs every morning and checks the weather", "job rt=python"),
-    ("en", "", "Write a Rust program and a Python script that both print the primes below 100", "job rt=any | job err"),
+    // Known refusal (coordinator, 2026-11-26): two languages in one request get the input help.
+    ("en", "", "Write a Rust program and a Python script that both print the primes below 100", "job err"),
+    // Looked at or clicked, no technology named (coordinator, 2026-11-26): one offline HTML page.
+    ("en", "", "make me a countdown timer for my workouts", "job rt=python fmt=html"),
+    ("en", "", "I need a simple calculator", "job rt=python fmt=html"),
+    ("en", "", "build a dashboard that shows my monthly expenses as charts", "job rt=python fmt=html"),
+    ("en", "", "a flashcard app to learn spanish words", "job rt=python fmt=html"),
+    ("en", "", "create a color picker that shows the hex code", "job rt=python fmt=html"),
+    ("en", "", "can you make a stopwatch with lap times", "job rt=python fmt=html"),
+    ("en", "", "make a landing page for my podcast", "job rt=python fmt=html"),
+    ("en", "", "build a drawing app where I can sketch with the mouse", "job rt=python fmt=html"),
+    ("en", "", "a habit tracker where I tick off each day", "job rt=python fmt=html"),
+    ("en", "", "make a typing speed test", "job rt=python fmt=html"),
+    ("en", "", "a little piano I can play with the keyboard", "job rt=python fmt=html"),
+    ("en", "", "create a small website for my photography portfolio", "job rt=python fmt=html role=frontend"),
+    // ...unless a language, a terminal or a native window is named, or it works on files.
+    ("en", "", "make a countdown timer in Python", "job rt=python"),
+    ("en", "", "a command-line calculator, please", "job rt=python"),
+    ("en", "", "a habit tracker with a native Mac window", "job rt=rust launch"),
+    ("en", "", "a stopwatch that runs in the terminal", "job rt=python"),
+    ("en", "", "an app that renames the photos in a folder by date", "job rt=python"),
+    ("en", "", "a dashboard in React for my sales numbers", "job rt=node"),
+    // A question about code: a read-only job in a project chat, the chat otherwise; a one-liner is chat.
+    ("en", "", "what does a parse function usually do?", "chat"),
+    ("en", "py_en", "where does it read the input file?", "run rt=python"),
+    ("en", "", "give me a bash one-liner to count the lines of all .py files", "chat"),
     // English: follow-ups after a delivery.
     ("en", "py_en", "Run the tests", "run rt=python"),
     ("en", "page_en", "it doesn't start", "job rt=python fmt=html"),
@@ -216,7 +242,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "py_en", "can you add a --verbose flag?", "job rt=python"),
     ("en", "rust_en", "compile it and tell me if there are warnings", "run rt=rust"),
     ("en", "py_en", "just run it on the sample file and show me the output", "run rt=python"),
-    ("en", "py_en", "What does the parse function in my project do?", "run rt=python | chat"),
+    ("en", "py_en", "What does the parse function in my project do?", "run rt=python"),
     ("en", "rust_en", "Can you check whether the project still compiles?", "run rt=rust"),
     ("en", "py_en", "please look at the code and tell me where the config file is read", "run rt=python"),
     ("en", "py_en", "Don't change anything, just tell me which tests fail", "run rt=python"),
@@ -227,7 +253,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("en", "py_en", "Fix the bug where negative amounts crash the summary", "job rt=python"),
     ("en", "py_en", "Write unit tests for the project and make sure they pass", "job rt=python"),
     ("en", "node_en", "start the server", "run rt=node role=backend"),
-    ("en", "py_en", "explain the code you wrote", "run rt=python | chat"),
+    ("en", "py_en", "explain the code you wrote", "run rt=python"),
     ("en", "win_en", "the window is too small, make it bigger", "job rt=rust launch"),
     ("en", "win_en", "launch it again", "run rt=rust launch"),
     ("en", "rust_en", "the project doesn't compile anymore", "job rt=rust"),
@@ -284,8 +310,9 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "", "crea un'app desktop in Rust che mostra l'ora in una finestra", "job rt=rust launch"),
     ("it", "", "scrivi un server in Node che serve i file di una cartella", "job rt=node role=backend"),
     ("it", "", "voglio un frontend React per una lista di ricette", "job rt=node role=frontend"),
-    ("it", "", "un frontend in React e un backend in Python per le note", "job rt=any | job err"),
-    ("it", "", "fammi un sito per la mia pizzeria con il menù e i contatti", "job rt=node role=frontend | job rt=python fmt=html"),
+    // Known refusal (coordinator, 2026-11-26): two languages in one request get the input help.
+    ("it", "", "un frontend in React e un backend in Python per le note", "job err"),
+    ("it", "", "fammi un sito per la mia pizzeria con il menù e i contatti", "job rt=python fmt=html role=frontend"),
     ("it", "", "crea una pagina HTML con una tavola periodica interattiva", "job rt=python fmt=html"),
     ("it", "", "scrivi un programma in C++ che ordina dei numeri", "job err"),
     ("it", "", "potresti scrivere un programma che simula una palla che rimbalza con la gravità?", "job rt=python fmt=html"),
@@ -293,14 +320,38 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "", "crea una libreria typescript per leggere le date, con i test", "job rt=node"),
     ("it", "", "fammi un progetto cargo per un piccolo database chiave-valore", "job rt=rust"),
     ("it", "", "prepara un pacchetto npm che formatta i numeri di telefono", "job rt=node"),
-    ("it", "", "fammi un timer pomodoro", "job rt=python | job rt=python fmt=html"),
+    ("it", "", "fammi un timer pomodoro", "job rt=python fmt=html"),
     ("it", "", "crea un quiz sulle capitali del mondo", "job rt=python fmt=html"),
-    ("it", "", "mi fai un'app per la lista della spesa?", "job rt=python | job rt=python fmt=html"),
+    ("it", "", "mi fai un'app per la lista della spesa?", "job rt=python fmt=html"),
     ("it", "", "fammi un programa che conta le parole di un testo", "job rt=python"),
     ("it", "", "un convertitore da metri a piedi, me lo scrivi?", "job rt=python"),
     ("it", "", "Per favore crea uno script zsh che svuota la cache di npm", "job rt=shell"),
-    ("it", "", "Scrivi uno script Python e uno bash per fare il backup", "job rt=any | job err"),
+    // Known refusal (coordinator, 2026-11-26): two languages in one request get the input help.
+    ("it", "", "Scrivi uno script Python e uno bash per fare il backup", "job err"),
     ("it", "", "un programma che ogni mattina controlla il meteo, me lo prepari?", "job rt=python"),
+    // Looked at or clicked, no technology named (coordinator, 2026-11-26): one offline HTML page.
+    ("it", "", "fammi un conto alla rovescia per gli allenamenti", "job rt=python fmt=html"),
+    ("it", "", "mi serve una calcolatrice semplice", "job rt=python fmt=html"),
+    ("it", "", "crea una dashboard con le spese del mese in grafici", "job rt=python fmt=html"),
+    ("it", "", "un'app di flashcard per imparare le parole di tedesco", "job rt=python fmt=html"),
+    ("it", "", "fammi un cronometro con i giri", "job rt=python fmt=html"),
+    ("it", "", "prepara una pagina di presentazione per il mio podcast", "job rt=python fmt=html"),
+    ("it", "", "vorrei un'app per disegnare col mouse", "job rt=python fmt=html"),
+    ("it", "", "crea un tracker delle abitudini dove spunto ogni giorno", "job rt=python fmt=html"),
+    ("it", "", "fammi un test di velocità di battitura", "job rt=python fmt=html"),
+    ("it", "", "un piccolo pianoforte da suonare con la tastiera", "job rt=python fmt=html"),
+    ("it", "", "fammi un sito per il mio studio di yoga", "job rt=python fmt=html role=frontend"),
+    ("it", "", "crea un selettore di colori che mostra il codice esadecimale", "job rt=python fmt=html"),
+    // ...unless a language, a terminal or a native window is named, or it works on files.
+    ("it", "", "un timer pomodoro in Python che suona alla fine", "job rt=python"),
+    ("it", "", "fammi una calcolatrice da riga di comando", "job rt=python"),
+    ("it", "", "fammi un cronometro con una finestra nativa per il Mac", "job rt=rust launch"),
+    ("it", "", "un'app che rinomina le foto di una cartella con la data", "job rt=python"),
+    ("it", "", "una dashboard in React per le vendite", "job rt=node"),
+    // A question about code: a read-only job in a project chat, the chat otherwise; a one-liner is chat.
+    ("it", "", "cosa fa di solito la funzione main in un programma Rust?", "chat"),
+    ("it", "py_it", "quale funzione calcola il totale?", "run rt=python"),
+    ("it", "", "scrivimi un comando da una riga per contare i file in una cartella", "chat"),
     // Italian: follow-ups after a delivery.
     ("it", "py_it", "lancia i test", "run rt=python"),
     ("it", "page_it", "non parte", "job rt=python fmt=html"),
@@ -309,7 +360,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "py_it", "aggiungi un'opzione per scegliere la valuta", "job rt=python"),
     ("it", "rust_it", "compilalo e dimmi se ci sono warning", "run rt=rust"),
     ("it", "py_it", "eseguilo col file di esempio e fammi vedere l'output", "run rt=python"),
-    ("it", "py_it", "cosa fa la funzione principale del progetto?", "run rt=python | chat"),
+    ("it", "py_it", "cosa fa la funzione principale del progetto?", "run rt=python"),
     ("it", "rust_it", "puoi verificare che compili ancora?", "run rt=rust"),
     ("it", "py_it", "guarda il codice e dimmi dove viene letta la configurazione", "run rt=python"),
     ("it", "py_it", "non cambiare niente, dimmi solo quali test falliscono", "run rt=python"),
@@ -320,7 +371,7 @@ const CORPUS: &[(&str, &str, &str, &str)] = &[
     ("it", "py_it", "correggi il bug per cui le spese negative fanno crashare il riepilogo", "job rt=python"),
     ("it", "py_it", "scrivi i test per il progetto e falli passare", "job rt=python"),
     ("it", "node_it", "avvia il server", "run rt=node role=backend"),
-    ("it", "py_it", "spiegami il codice che hai scritto", "run rt=python | chat"),
+    ("it", "py_it", "spiegami il codice che hai scritto", "run rt=python"),
     ("it", "win_it", "la finestra è troppo piccola, ingrandiscila", "job rt=rust launch"),
     ("it", "win_it", "rilancialo", "run rt=rust launch"),
     ("it", "rust_it", "il progetto non compila più", "job rt=rust"),
@@ -385,4 +436,86 @@ fn the_routing_corpus_reads_each_request_as_a_person_means_it() {
     eprintln!("routing corpus: {} requests ({en} English, {it} Italian), {deferred} left to the classifier", CORPUS.len());
     eprintln!("undecided readings:\n  {}", undecided.join("\n  "));
     assert!(failed.is_empty(), "{} of {} misread:\n  {}", failed.len(), CORPUS.len(), failed.join("\n  "));
+}
+
+/// Wiped install, build a04c2a1c (2026-11-26): «build me a little space shooter … arrow keys … score and
+/// sound» was routed by the classifier with `runtime: python`, and the job wrote a tkinter program instead
+/// of the page a person opens at once. What the person wrote decides, not the classifier's guess: with
+/// no language, technology, native window or terminal named, something visual or interactive is a page
+/// whatever runtime the route proposes. Written for this test only; most avoid the word «game».
+/// (request, guessed runtime, guessed graphical, want a page)
+const CLASSIFIER_GUESSES: &[(&str, Option<&str>, bool, bool)] = &[
+    ("build me a little space shooter with a ship I move with the arrow keys, enemies coming down, a score and sound", Some("python"), false, true),
+    ("build me a little space shooter with a ship I move with the arrow keys, enemies coming down, a score and sound", Some("python"), true, true),
+    ("a platformer where a cat jumps between clouds", Some("python"), true, true),
+    ("a snake I steer with the arrow keys that grows when it eats", Some("python"), false, true),
+    ("something tetris-like with falling blocks and a score", Some("node"), true, true),
+    ("pong for two players on one keyboard", Some("python"), true, true),
+    ("a paint program where I can pick colours and draw with the mouse", Some("python"), false, true),
+    ("a little piano I play with the keyboard, with real sounds", Some("node"), false, true),
+    ("an analog clock with moving hands", Some("python"), true, true),
+    ("an analog clock with moving hands", Some("rust"), true, true),
+    ("a breakout clone with a paddle and bricks", Some("rust"), true, true),
+    ("uno sparatutto spaziale con la navicella che muovo con le frecce, i nemici che scendono, il punteggio e i suoni", Some("python"), false, true),
+    ("un platform dove un gatto salta tra le nuvole", Some("python"), true, true),
+    ("un serpente che guido con le frecce e che si allunga quando mangia", Some("python"), false, true),
+    ("qualcosa tipo tetris con i blocchi che cadono e il punteggio", Some("node"), true, true),
+    ("pong per due giocatori sulla stessa tastiera", Some("python"), true, true),
+    ("un programma per dipingere dove scelgo i colori e disegno col mouse", Some("python"), false, true),
+    ("un piccolo pianoforte da suonare con la tastiera, con suoni veri", Some("node"), false, true),
+    ("un orologio analogico con le lancette che si muovono", Some("rust"), true, true),
+    ("un clone di breakout con la racchetta e i mattoncini", Some("python"), true, true),
+    // A language, a native window or a terminal named by the person still wins.
+    ("a space shooter in Python with pygame", Some("python"), true, false),
+    ("a snake that runs in the terminal", Some("python"), false, false),
+    ("an analog clock in a native Mac window", Some("rust"), true, false),
+    ("uno sparatutto spaziale in Rust con una finestra nativa", Some("rust"), true, false),
+    ("un serpente da giocare nel terminale", Some("python"), false, false),
+    ("un orologio analogico in Node", Some("node"), true, false),
+    // No visual or interactive thing: the guessed runtime stands.
+    ("a script that renames my photos by date", Some("python"), false, false),
+    ("uno strumento che conta le parole di un file", Some("node"), false, false),
+];
+
+#[test]
+fn a_runtime_the_classifier_guessed_does_not_turn_a_page_into_a_program() {
+    let mut failed = Vec::new();
+    for (text, runtime, graphical, page) in CLASSIFIER_GUESSES {
+        let mut routes = Routes::new();
+        routes.remember(text, json!({"route": "develop", "runtime": runtime, "graphical": graphical, "desktop": false, "source": "model"}));
+        let c = di::developer_request(&json!({"messages": [user(text)]}), true, &routes).expect("a contract");
+        let is_page = c.get("static_format").and_then(Value::as_str) == Some("html");
+        let ok = if *page {
+            is_page && c["runtime"] != json!("rust") && c["needs_launch"] == json!(false) && !truthy(c.get("skill_error").unwrap_or(&Value::Null))
+        } else {
+            !is_page && (runtime.is_none() || c["runtime"].as_str() == *runtime)
+        };
+        if !ok {
+            failed.push(format!("{text} (guess {runtime:?}, graphical {graphical}): want page={page}, got rt={} fmt={} launch={}",
+                c["runtime"], c.get("static_format").unwrap_or(&Value::Null), c["needs_launch"]));
+        }
+    }
+    assert!(failed.is_empty(), "{} of {}:\n  {}", failed.len(), CLASSIFIER_GUESSES.len(), failed.join("\n  "));
+}
+
+/// In a follow-up the first request decides: a page whose route carried a guessed runtime stays a page,
+/// and a delivered script stays a script when a later message asks to draw something.
+#[test]
+fn in_a_follow_up_the_first_request_decides_page_or_program() {
+    for (first, guess, next, page) in [
+        ("a snake I steer with the arrow keys that grows when it eats", "python", "add a pause when I press space", true),
+        ("un serpente che guido con le frecce e che si allunga quando mangia", "python", "aggiungi la pausa con la barra spaziatrice", true),
+        ("write a script that sums the expenses of a csv by month", "python", "now draw a chart of the totals", false),
+        ("scrivi uno script che somma le spese di un csv per mese", "python", "adesso disegna un grafico dei totali", false),
+    ] {
+        let mut routes = Routes::new();
+        let route = json!({"route": "develop", "runtime": guess, "graphical": false, "desktop": false, "source": "model"});
+        routes.remember(first, route.clone());
+        routes.remember(next, route);
+        let body = json!({"messages": [user(first), {"role": "assistant", "content": "Done."}, user(next)]});
+        let c = di::developer_request(&body, true, &routes).expect("a contract");
+        assert_eq!(c["continues"], json!(true), "{next}: {c}");
+        assert_eq!(c.get("static_format").and_then(Value::as_str) == Some("html"), page, "{next}: {c}");
+        assert_eq!(c["runtime"], json!("python"), "{next}: {c}");
+    }
 }

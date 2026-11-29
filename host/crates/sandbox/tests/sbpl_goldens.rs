@@ -73,7 +73,7 @@ fn options(value: &Value) -> Options {
     }
 }
 
-/// D10 (STATE.md, review "Fixes (D10)"): the only lines the Rust text may add to Python's. Each
+/// D10 (STATE.md, the sandbox review's fixes): the only lines the Rust text may add to Python's. Each
 /// must appear exactly once; removing them must give Python's text byte for byte.
 fn without_d10(produced: &str, private: &str, migration: bool, build: bool) -> Result<String, String> {
     // Build writes (run_command, run_shell) may also make project folders with admitted names,

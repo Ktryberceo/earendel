@@ -22,6 +22,8 @@ path = "src/bin/earendel-tts.rs"
 
 [dependencies]
 earendel-i18n = { path = "../i18n" }
+# thinking: what each template reads to change how much a model thinks (shared with the host).
+earendel-core = { path = "../core" }
 # HTTPS model downloads from the pinned registry (rustls, see earendel-setup's http module).
 earendel-setup = { path = "../setup" }
 # log_rotation: the previous runs' llama-server.log is kept (already linked through earendel-setup).

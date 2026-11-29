@@ -165,11 +165,9 @@ In this session: the task-loop agent (task_loop + `earendel-host`), the GPU benc
 - **D9 — host HTTP bodies are bounded while reading** (64 KiB steps; `read_limit` like
   `response.read(n)`, else 64 MiB, 1 MiB for error bodies). Python's `json.load(response)` reads
   without bound. Every host child spawns through `earendel_sandbox::ffi::spawn`, never
-  `std::process::Command` (fd leaks, review L1).
-- **D10 — security review fixes stricter than Python** (H1 stages readable after a rename, M1 sweep
-  evasion, M2 preview/API leases unguarded on the LAN, L2, L4, L5): hardening agent running; each
-  change listed in the review's "Fixes (D10)" section. The Python host on main has H1/M1/M2 too
-  (shared notes).
+  `std::process::Command` (a finding of the sandbox review).
+- **D10 — security review fixes stricter than Python** (findings of the 2026-10-25 sandbox review):
+  hardening agent running; each change tested in `host/crates/sandbox/tests/d10_hardening.rs`.
 
 - **D11 — external agents (opt-in prototype) hardened beyond Python**: the automated review of
   `331522a8` found symlink/TOCTOU reads and writes, an agent-writable SBPL profile, log re-reads by
@@ -270,7 +268,7 @@ the main session, which tracks it in ROADMAP.
 - R2's leak check, 08:55–10:15: its builds at nice 10 and 50+ fake-Ollama jobs at normal priority;
 - the lead's own nice-19 cargo tests and http_diff after 10:30.
 
-Pairs run before 10:15 are marked CPU-contended. The founder also shared the Mac with DISCTALE (iOS simulator and xcodebuild) from about 11:25 to 14:57 on 2026-10-26, per main: pairs 2–5 overlap it and are CPU-contended. Meanwhile the lead runs no cargo, no check.sh and no merges with builds. A pair whose timing-based outcome differs between the hosts (deadline stretch, timeout) is re-run. The fixes cherry-picked during S2 (R2's `82369d12` and b777f683, the /api/show cache `3ce4622b`) are on rust/migration only, not in parity-wt (`ab945ce8`). None changes the bench job path except `3ce4622b`, which is inert with one job per runner process |
+Pairs run before 10:15 are marked CPU-contended. The founder also shared the Mac with another project (iOS simulator and xcodebuild) from about 11:25 to 14:57 on 2026-10-26, per main: pairs 2–5 overlap it and are CPU-contended. Meanwhile the lead runs no cargo, no check.sh and no merges with builds. A pair whose timing-based outcome differs between the hosts (deadline stretch, timeout) is re-run. The fixes cherry-picked during S2 (R2's `82369d12` and b777f683, the /api/show cache `3ce4622b`) are on rust/migration only, not in parity-wt (`ab945ce8`). None changes the bench job path except `3ce4622b`, which is inert with one job per runner process |
 | S3 review bench | 21 scored items; Rust agreement with the labels not lower than Python's, beyond Python's own repeat disagreement | **Passed, 2026-10-27 19:52.** D_rp 0.147 against D_pp 0.258; no consistent flip; score 31/42 on both hosts (repeats 1 + 2). Stage B was cut to u04-tools-medium by founder decision; 4 disputed items remain unresolved (docs/rust-migration/bench/review-plan.md) |
 | S4 app flows | Signed build, earendel-host on 47321: chat, new project, attachment (file and image), correction, restart, each by 5 unseen chat requests | 0/5 model flows. Integration done (`35c47e0f`, see S4-integration.md): signed and notarized build in scratch `agents/appint/dist`, isolated non-model checks 10/10 (start 159–541 ms, ~10 MiB; health; restart keeps state; rollback and back). Fixed since: native verification backend (`24716120`, `3357dc42`; earendel-host is now a binary of earendel-verify: `-p earendel-verify --bin earendel-host`), exact exec of the bundled earendel-migrate (`4137dbca`), isolation guards in every crate (`fd87f0eb`, `2eb3d2af`, `75ab90be`). Also done:
 - REA lane native (`d7a99832`): `rea/scenario_diff.py`, 12 scenarios × 3, 0 differences;
@@ -332,7 +330,7 @@ Order: F2+F3, F4, F5, F6, each measured on the S2 task list on the Rust host. Th
 frozen as the rollback, with today's acceptance.
 
 Main-side work to mirror once it lands on `main` (main session, founder decisions 2026-10-26,
-direction from docs/research/hermes-agent/README.md on main), one main-sync per merge in SYNC.md:
+direction from the Hermes Agent study of 2026-10-26), one main-sync per merge in SYNC.md:
 - session A: skills learned from host-verified jobs (new module + hook in `developer_tools.py`),
   usage tracking, archive instead of delete, `skill_learning` setting;
 - session C: `prepare_models.py` readiness check (a short real answer, not only preload), model

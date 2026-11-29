@@ -1,5 +1,5 @@
 """Supply chain: every third-party artifact the product runs is pinned to exact bytes (Hermes
-Agent's exact-pin rule, docs/research/hermes-agent/ecosystem.md §8 #12)."""
+Agent's exact-pin rule)."""
 import re
 import unittest
 from pathlib import Path

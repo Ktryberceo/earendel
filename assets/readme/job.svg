@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 600" width="1280" height="600" role="img" aria-labelledby="t d">
+<title id="t">The story of a job</title><desc id="d">A person asks Arc for a small tool. Arc plans, writes, runs the tests and the tool, and delivers what ran and what came out. The person asks for a change and Arc makes it.</desc>
+<defs>
+<pattern id="dots" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="6.0" cy="6.0" r="2.4" fill="#fff"/></pattern>
+<pattern id="fine" width="12" height="12" patternUnits="userSpaceOnUse"><circle cx="6.0" cy="6.0" r="1" fill="#C7E6F3"/></pattern>
+<mask id="m"><rect width="1280" height="600" fill="url(#dots)"/></mask>
+<filter id="soft" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="2.5"/></filter>
+<linearGradient id="veil" x1="0" x2="1"><stop offset="0" stop-color="#081321" stop-opacity=".96"/><stop offset=".62" stop-color="#081321" stop-opacity=".9"/><stop offset="1" stop-color="#081321" stop-opacity=".25"/></linearGradient>
+<clipPath id="r"><rect width="1280" height="600" rx="18"/></clipPath>
+</defs>
+<g clip-path="url(#r)"><rect width="1280" height="600" fill="#081321"/><rect width="1280" height="600" fill="url(#fine)" opacity=".10"/>
+<g mask="url(#m)">
+<g filter="url(#soft)" opacity="0.75"><path d="M-640 300.0 L-587 375.0 L-533 429.9 L-480 450.0 L-427 429.9 L-373 375.0 L-320 300.0 L-267 225.0 L-213 170.1 L-160 150.0 L-107 170.1 L-53 225.0 L0 300.0 L53 375.0 L107 429.9 L160 450.0 L213 429.9 L267 375.0 L320 300.0 L373 225.0 L427 170.1 L480 150.0 L533 170.1 L587 225.0 L640 300.0 L693 375.0 L747 429.9 L800 450.0 L853 429.9 L907 375.0 L960 300.0 L1013 225.0 L1067 170.1 L1120 150.0 L1173 170.1 L1227 225.0 L1280 300.0 " fill="none" stroke="#C7E6F3" stroke-width="26"><animateTransform attributeName="transform" type="translate" from="0 0" to="640 0" dur="34s" repeatCount="indefinite"/></path></g>
+<g filter="url(#soft)" opacity="0.5"><path d="M-640 371.9 L-587 428.1 L-533 450.0 L-480 431.6 L-427 378.0 L-373 303.5 L-320 228.1 L-267 171.9 L-213 150.0 L-160 168.4 L-107 222.0 L-53 296.5 L0 371.9 L53 428.1 L107 450.0 L160 431.6 L213 378.0 L267 303.5 L320 228.1 L373 171.9 L427 150.0 L480 168.4 L533 222.0 L587 296.5 L640 371.9 L693 428.1 L747 450.0 L800 431.6 L853 378.0 L907 303.5 L960 228.1 L1013 171.9 L1067 150.0 L1120 168.4 L1173 222.0 L1227 296.5 L1280 371.9 " fill="none" stroke="#C7E6F3" stroke-width="14"><animateTransform attributeName="transform" type="translate" from="0 0" to="640 0" dur="34s" repeatCount="indefinite"/></path></g>
+<g filter="url(#soft)" opacity="0.35"><path d="M-640 426.2 L-587 449.8 L-533 433.3 L-480 381.0 L-427 307.1 L-373 231.2 L-320 173.8 L-267 150.2 L-213 166.7 L-160 219.0 L-107 292.9 L-53 368.8 L0 426.2 L53 449.8 L107 433.3 L160 381.0 L213 307.1 L267 231.2 L320 173.8 L373 150.2 L427 166.7 L480 219.0 L533 292.9 L587 368.8 L640 426.2 L693 449.8 L747 433.3 L800 381.0 L853 307.1 L907 231.2 L960 173.8 L1013 150.2 L1067 166.7 L1120 219.0 L1173 292.9 L1227 368.8 L1280 426.2 " fill="none" stroke="#C7E6F3" stroke-width="8"><animateTransform attributeName="transform" type="translate" from="0 0" to="640 0" dur="34s" repeatCount="indefinite"/></path></g>
+<g filter="url(#soft)" opacity="0.35"><path d="M-640 228.1 L-587 303.5 L-533 378.0 L-480 431.6 L-427 450.0 L-373 428.1 L-320 371.9 L-267 296.5 L-213 222.0 L-160 168.4 L-107 150.0 L-53 171.9 L0 228.1 L53 303.5 L107 378.0 L160 431.6 L213 450.0 L267 428.1 L320 371.9 L373 296.5 L427 222.0 L480 168.4 L533 150.0 L587 171.9 L640 228.1 L693 303.5 L747 378.0 L800 431.6 L853 450.0 L907 428.1 L960 371.9 L1013 296.5 L1067 222.0 L1120 168.4 L1173 150.0 L1227 171.9 L1280 228.1 " fill="none" stroke="#C7E6F3" stroke-width="10"><animateTransform attributeName="transform" type="translate" from="0 0" to="640 0" dur="34s" repeatCount="indefinite"/></path></g>
+</g>
+<rect width="1280" height="600" fill="url(#veil)"/>
+<text x="64" y="58" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="13" letter-spacing="2" fill="#C7E6F3" opacity=".7">THE STORY OF A JOB</text>
+<circle cx="66" cy="113" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="125" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="137" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="149" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="161" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="173" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="185" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="197" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="209" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="221" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="233" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="245" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="257" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="269" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="281" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="293" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="305" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="317" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="329" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="341" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="353" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="365" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="377" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="389" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="401" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="413" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="425" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="437" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="449" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="461" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="473" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<circle cx="66" cy="485" r="1.2" fill="#C7E6F3" opacity=".28"/>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.0353;0.0588;.96;1" dur="17.0s" repeatCount="indefinite"/><circle cx="66" cy="113" r="6" fill="#F2F5F7"/><text x="100" y="118" font-family="-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Helvetica,Arial,sans-serif" font-size="19" font-weight="600" fill="#F2F5F7">Make me a tool that renames my photos by the date they were taken.</text></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.1118;0.1353;.96;1" dur="17.0s" repeatCount="indefinite"/><circle cx="66" cy="153" r="6" fill="#C7E6F3"/><text x="100" y="158" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#C7E6F3">plan</text><text x="196" y="158" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#F2F5F7" opacity=".88">read the dates, build the new names, try it on copies</text></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.1882;0.2118;.96;1" dur="17.0s" repeatCount="indefinite"/><circle cx="66" cy="193" r="3.6" fill="#C7E6F3"/><text x="100" y="198" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#C7E6F3">write</text><text x="196" y="198" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#F2F5F7" opacity=".88">src/main.rs</text></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.2647;0.2882;.96;1" dur="17.0s" repeatCount="indefinite"/><circle cx="66" cy="233" r="3.6" fill="#C7E6F3"/><text x="100" y="238" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#C7E6F3">run</text><text x="196" y="238" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#F2F5F7" opacity=".88">cargo test</text><text x="1216" y="238" text-anchor="end" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#9fdcc0">6 passed</text></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.3412;0.3647;.96;1" dur="17.0s" repeatCount="indefinite"/><circle cx="66" cy="273" r="3.6" fill="#C7E6F3"/><text x="100" y="278" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#C7E6F3">run</text><text x="196" y="278" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#F2F5F7" opacity=".88">photo-rename samples/</text><text x="1216" y="278" text-anchor="end" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#9fdcc0">12 files renamed</text></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.4176;0.4412;.96;1" dur="17.0s" repeatCount="indefinite"/><circle cx="66" cy="313" r="3.6" fill="#C7E6F3"/><text x="100" y="318" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#C7E6F3">deliver</text><text x="196" y="318" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#F2F5F7" opacity=".88">what ran, and what came out</text></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.4941;0.5176;.96;1" dur="17.0s" repeatCount="indefinite"/><circle cx="66" cy="371" r="6" fill="#F2F5F7"/><text x="100" y="376" font-family="-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Helvetica,Arial,sans-serif" font-size="19" font-weight="600" fill="#F2F5F7">Keep the old name at the end.</text></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.5706;0.5941;.96;1" dur="17.0s" repeatCount="indefinite"/><circle cx="66" cy="411" r="6" fill="#C7E6F3"/><text x="100" y="416" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#C7E6F3">edit</text><text x="196" y="416" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#F2F5F7" opacity=".88">src/main.rs</text></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.6471;0.6706;.96;1" dur="17.0s" repeatCount="indefinite"/><circle cx="66" cy="451" r="3.6" fill="#C7E6F3"/><text x="100" y="456" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#C7E6F3">run</text><text x="196" y="456" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#F2F5F7" opacity=".88">cargo test</text><text x="1216" y="456" text-anchor="end" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#9fdcc0">7 passed</text></g>
+<g opacity="0"><animate attributeName="opacity" values="0;0;1;1;0" keyTimes="0;0.7235;0.7471;.96;1" dur="17.0s" repeatCount="indefinite"/><circle cx="66" cy="491" r="3.6" fill="#C7E6F3"/><text x="100" y="496" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#C7E6F3">deliver</text><text x="196" y="496" font-family="ui-monospace,'SF Mono',SFMono-Regular,Menlo,Consolas,monospace" font-size="16" fill="#F2F5F7" opacity=".88">the change, tried on the same photos</text></g>
+<text x="64" y="566" font-family="-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Helvetica,Arial,sans-serif" font-size="16" fill="#7d93a6">Arc shows what ran. You decide whether it is right.</text>
+</g></svg>

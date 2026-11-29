@@ -1,5 +1,5 @@
 #!/bin/bash
-# Model campaign for the 128 GB Mac (docs/research/model-refresh-2026-10/PROCEDURA-128GB.md).
+# Model campaign for the 128 GB Mac (docs/research/model-refresh-2026-10/PROCEDURE-128GB.md).
 #   bash bench/tools/mac128_campaign.sh [model ...]
 # For each model: engine speed, routing held-out set, review benchmark (when its evidence was
 # copied), then the bench quick tier with the model as actor. One model job at a time, serial.

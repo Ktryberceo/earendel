@@ -458,8 +458,10 @@ fn the_live_view_quotes_reasoning_and_lists_the_steps_as_tool_call_rows() {
     assert_eq!((state.rows.len(), state.dropped), (live::LIVE_ROWS, 2));
     let text = state.render("").unwrap();
     assert!(text.contains("done=\"true\" duration=\"1\""));
-    assert!(text.contains("id=\"step-1\" name=\"2 passaggi precedenti\" arguments=\"{}\" result=\"&quot;&quot;\""));
-    assert!(text.ends_with(&format!("name=\"✓ passo {}\" arguments=\"{{}}\" result=\"&quot;&quot;\">\n<summary>Tool Executed</summary>\n</details>", live::LIVE_ROWS)));
+    // Prova guidata 2026-11-28 (defect 12 c): a row without arguments or output opened on empty
+    // «Input» and «Output» boxes (Open WebUI shows each when its attribute is not empty: «{}», «""»).
+    assert!(text.contains("id=\"step-1\" name=\"2 passaggi precedenti\" arguments=\"\" result=\"\""));
+    assert!(text.ends_with(&format!("name=\"✓ passo {}\" arguments=\"\" result=\"\">\n<summary>Tool Executed</summary>\n</details>", live::LIVE_ROWS)));
     assert!(!text.contains("passo 0\"") && !text.contains("*"));
     let row = live::step_blocks(&[json!({"name": "✓ esegue: cargo test · 41 s", "arguments": {"command": "cargo test 'a&b'"}, "output": "ok <fine>"})], 0);
     assert_eq!(row, "<details type=\"tool_calls\" done=\"true\" id=\"step-1\" name=\"✓ esegue: cargo test · 41 s\" arguments=\"{&quot;command&quot;: &quot;cargo test &#39;a&amp;b&#39;&quot;}\" result=\"&quot;ok &lt;fine&gt;&quot;\">\n<summary>Tool Executed</summary>\n</details>");
@@ -479,8 +481,43 @@ fn a_long_reasoning_keeps_its_beginning_live_and_in_the_final_answer() {
     assert!(answer.find("INIZIO").unwrap() < answer.find("type=\"tool_calls\"").unwrap());
     state.take(&json!("turn"), &json!("2")).unwrap();
     state.take(&json!("thinking"), &json!(format!("{}ULTIMO", "x".repeat(13000)))).unwrap();
-    assert!(!state.render("").unwrap().contains("INIZIO"));
+    // The earlier turn's reasoning stays, folded, before the step it led to (one stream).
+    let text = state.render("").unwrap();
+    assert!(text.find("INIZIO").unwrap() < text.find("scrive main.rs").unwrap() && text.find("scrive main.rs").unwrap() < text.find("ULTIMO").unwrap(), "{text}");
     assert_eq!(state.reasoning.chars().count(), 12000);
+}
+
+/// Prova guidata 2026-11-27: the message showed the plan, then one long reasoning block, then the
+/// summary, then every step, then the diffs: not the order things happened. Like a terminal agent,
+/// each turn's reasoning (folded into one line once done) now comes right before the actions it led
+/// to, and the next turn's after them; the plan and the summary stay on top.
+#[test]
+fn the_live_view_is_one_stream_in_the_order_things_happened() {
+    let mut state = live::LiveState::new();
+    state.take(&json!("plan"), &json!({"revision": 1, "steps": [{"step": "conta le lettere", "status": "doing"}]})).unwrap();
+    state.take(&json!("turn"), &json!("1")).unwrap();
+    state.take(&json!("thinking"), &json!("PRIMO pensiero")).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ esegue: cargo init · 1 s", "tool": "run_command", "ok": true, "seconds": 1.0})).unwrap();
+    state.take(&json!("turn"), &json!("2")).unwrap();
+    state.take(&json!("thinking"), &json!("SECONDO pensiero")).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ scrive src/main.rs · 0 s", "tool": "write_file", "ok": true, "seconds": 0.0})).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ controlla: cargo_test · 2 s", "tool": "run_check", "ok": true, "seconds": 2.0})).unwrap();
+    state.take(&json!("turn"), &json!("3")).unwrap();
+    state.take(&json!("thinking"), &json!("TERZO pensiero")).unwrap();
+    let order = |text: &str, marks: &[&str]| marks.iter().map(|m| text.find(m).unwrap_or_else(|| panic!("{m} in {text}"))).collect::<Vec<_>>();
+    let marks = ["Piano", "PRIMO", "cargo init", "SECONDO", "src/main.rs", "cargo_test", "TERZO"];
+    let live = state.render("").unwrap();
+    let at = order(&live, &marks);
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{live}");
+    assert_eq!(live.matches("done=\"false\"").count(), 1, "only the turn in progress is open: {live}");
+    assert_eq!(live.matches("type=\"reasoning\" done=\"true\"").count(), 2, "earlier turns are folded: {live}");
+    let ids: Vec<&str> = live.match_indices("id=\"step-").map(|(i, _)| &live[i..i + 12]).collect();
+    let unique: std::collections::BTreeSet<&&str> = ids.iter().collect();
+    assert_eq!(unique.len(), ids.len(), "each step keeps its own id: {ids:?}");
+    let answer = state.answer_blocks();
+    let at = order(&answer, &marks);
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{answer}");
+    assert!(!answer.contains("done=\"false\""));
 }
 
 const DIR: &str = r"~/Library/Application\ Support/Earendel/Projects/acct/bpm";
@@ -648,13 +685,58 @@ fn a_failed_delivery_also_says_which_helpers_worked() {
     assert!(!super::failure_with_helpers("developer_deadline", &json!({}), &[], "uno strumento").unwrap().contains("Sotto-agenti"));
 }
 
+/// Prova guidata 2026-11-27 (the «pong», his note: how the final answer is presented): a one-page
+/// game in HTML with a small server.py was delivered as «a command-line program in Python. To use
+/// it, open Terminal and type: cd …», while the page had already opened by itself beside the chat.
+/// A project with a web page at its top is delivered as a web page: where it opens, no Terminal.
+#[test]
+fn a_web_page_is_delivered_as_a_web_page_not_a_terminal_program() {
+    let dir = std::env::temp_dir().join(format!("earendel-web-delivery-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("index.html"), "<!doctype html><title>pong</title>").unwrap();
+    std::fs::write(dir.join("server.py"), "print('serve')\n").unwrap();
+    let shown = dir.to_string_lossy().to_string();
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None,
+        &json!({"command": "python3 server.py", "output": "serving"}), Some(&shown), &Value::Null).unwrap();
+    assert!(text.starts_with("Fatto. È una pagina web: si apre da sola nel browser accanto alla chat"), "{text}");
+    assert!(!text.contains("Terminale") && !text.contains("cd ") && !text.contains("riga di comando"), "{text}");
+    assert!(text.ends_with("Se vuoi una copia, usa Scarica."), "{text}");
+    crate::language::FORCED.with(|f| f.set(Some(true)));
+    let english = super::delivery_text(&json!({"runtime": "node", "role": "frontend"}), &json!("x"), &Value::Null, None, &Value::Null, None, &Value::Null).unwrap();
+    crate::language::FORCED.with(|f| f.set(None));
+    assert!(english.contains("It is a web page: it opens by itself in the browser beside the chat"), "{english}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The same delivery's «What I did: Ho realizzato … ### Caratteristiche del gioco: - **Modalità** …»:
+/// Arc's account lost its headings and lists and was cut at 600 characters. Its lines stay, in a
+/// block of their own; a very long one is cut at a line, with «…».
+#[test]
+fn arcs_account_keeps_its_lines_and_lists() {
+    let account = "Ho realizzato un piccolo gioco di Ping Pong.\n\n### Caratteristiche\n- **Modalità**: un giocatore contro la CPU.\n- **Controlli**: il mouse.   \n\n\n\nBuon divertimento!";
+    let done = super::with_summary("Fatto.\n\nSe vuoi una copia, usa Scarica.", &json!(account));
+    assert_eq!(done, "Fatto.\n\nCosa ho fatto:\n\nHo realizzato un piccolo gioco di Ping Pong.\n\n### Caratteristiche\n- **Modalità**: un giocatore contro la CPU.\n- **Controlli**: il mouse.\n\nBuon divertimento!\n\nSe vuoi una copia, usa Scarica.");
+    let long = (0..200).map(|i| format!("- riga {i} del resoconto")).collect::<Vec<_>>().join("\n");
+    let cut = super::with_summary("Fatto.", &json!(long));
+    assert!(cut.ends_with("…") && cut.chars().count() < 2700 && cut.contains("- riga 0 del resoconto\n- riga 1"), "{}", cut.len());
+}
+
+/// «Cosa avevo previsto», the brief folded among the steps, was Italian in the English app.
+#[test]
+fn the_brief_step_follows_the_language() {
+    crate::language::FORCED.with(|f| f.set(Some(true)));
+    let label = super::owned::BRIEF_STEP;
+    assert_eq!(crate::language::tr(label), "What I planned");
+    crate::language::FORCED.with(|f| f.set(None));
+}
+
 #[test]
 fn the_delivery_says_what_arc_changed() {
     let text = "Progetto verificato.\n\nSe vuoi una copia, usa Scarica.";
     let done = super::with_summary(text, &json!("La funzione sottraeva la percentuale dal prezzo; ora applica prezzo * (1 - sconto/100)."));
     assert_eq!(done, "Progetto verificato.\n\nCosa ho fatto: La funzione sottraeva la percentuale dal prezzo; ora applica prezzo * (1 - sconto/100).\n\nSe vuoi una copia, usa Scarica.");
     assert_eq!(super::with_summary(text, &Value::Null), text);
-    assert!(super::with_summary("Fatto.", &json!("x".repeat(700))).ends_with("…"));
+    assert!(super::with_summary("Fatto.", &json!("x".repeat(3000))).ends_with("…"));
 }
 
 /// Live test 2026-10-30, b2: the checker never ran the tools (its command named a main.py nobody
@@ -1384,4 +1466,147 @@ fn a_stop_the_chat_did_not_confirm_says_what_to_do() {
         earendel_i18n::FORCED.with(|f| f.set(before));
         assert!(text.contains(step) && !text.contains("interfac"), "{text}");
     }
+}
+
+/// Job e2 (collaudo-f72833bb, 2026-11-26): the results were in build/run/ and the delivery did not
+/// say so. After the command the person reads which files are under build/, with their path; never the
+/// libraries (build/venv, build/node_modules) or caches, at most eight.
+#[test]
+fn the_files_a_run_left_under_build_are_named_after_the_command() {
+    let dir = std::env::temp_dir().join(format!("earendel-outputs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for path in ["build/venv/bin/python3", "build/node_modules/x/index.js", "build/__pycache__/a.pyc", "build/.hidden", "build/run/totals.csv", "build/run/chart.png", "main.py"] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+    }
+    let shown = dir.to_string_lossy().to_string();
+    let example = json!({"command": "python3 main.py", "output": "ok"});
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("build/run/chart.png, build/run/totals.csv"), "{text}");
+    let listed = text.lines().find(|l| l.starts_with("I file in build/:")).expect("the line");
+    assert_eq!(listed, "I file in build/: build/run/chart.png, build/run/totals.csv.", "{text}");
+    let english = earendel_i18n::FORCED.with(|f| f.replace(Some(true)));
+    let text_en = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    earendel_i18n::FORCED.with(|f| f.set(english));
+    assert!(text_en.contains("The files under build/:") && text_en.contains("build/run/totals.csv"), "{text_en}");
+    for i in 0..10 {
+        std::fs::write(dir.join(format!("build/run/out{i}.txt")), "x").unwrap();
+    }
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("e altri 4"), "eight named, the rest counted: {text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// First install, 2026-11-26: a Mac with no Node, no Rust or no Apple command line tools. The
+/// person reads which tool is missing and how to get it, not a list of every tool of every language.
+#[test]
+fn a_missing_tool_is_named_with_the_way_to_get_it() {
+    let node = super::broken_job_text("project_prerequisite_missing: node", "");
+    assert!(node.contains("Node.js") && node.contains("nodejs.org") && !node.contains("rustc"), "{node}");
+    let rust = super::broken_job_text("project_prerequisite_missing: rustc, clang", "");
+    assert!(rust.contains("rustup.rs") && rust.contains("xcode-select --install") && !rust.contains("Node"), "{rust}");
+    let english = earendel_i18n::in_english(|| super::broken_job_text("project_prerequisite_missing: node", ""));
+    assert!(english.starts_with("The job did not start. Node.js is not installed on this Mac: install it from nodejs.org"), "{english}");
+    assert!(super::broken_job_text("project_prerequisite_missing", "").contains("manca lo strumento"), "the plain reason keeps its text");
+}
+
+/// Prova guidata 2026-11-28 (chat 6aa8291b): «Thought for 5 seconds» opened on «‹|channel›thought»,
+/// Gemma 4's channel marker streamed as text in the reasoning. The model's control markers are not
+/// shown; a reasoning that was only a marker shows no block.
+#[test]
+fn the_models_channel_markers_never_reach_the_reasoning() {
+    let mut state = live::LiveState::new();
+    state.take(&json!("turn"), &json!("1")).unwrap();
+    state.take(&json!("thinking"), &json!("<|chan")).unwrap();
+    state.take(&json!("thinking"), &json!("nel>thought\nI should read the folder first.<channel|>")).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ lists the project files · 0 s", "tool": "list_files", "ok": true, "seconds": 0.0})).unwrap();
+    state.take(&json!("turn"), &json!("2")).unwrap();
+    state.take(&json!("thinking"), &json!("<|channel>thought")).unwrap();
+    state.take(&json!("call"), &json!({"name": "✓ updates the plan · 0 s", "tool": "update_plan", "ok": true, "seconds": 0.0})).unwrap();
+    let text = state.render("").unwrap();
+    assert!(!text.contains("channel") && !text.contains("‹|") && !text.contains("|›"), "{text}");
+    assert!(text.contains("> I should read the folder first."), "{text}");
+    assert_eq!(text.matches("type=\"reasoning\"").count(), 1, "the marker-only reasoning shows no block: {text}");
+    let answer = state.answer_blocks();
+    assert!(!answer.contains("channel"), "{answer}");
+}
+
+/// Prova guidata 2026-11-28 (defect 12 d): the chat's header read «New Chat» while the tab had the
+/// real title: a job's chat never gets Open WebUI's title event. Admission keeps a real title, names
+/// a «New Chat» after the request, and the page is told either way.
+#[test]
+fn a_jobs_chat_has_a_title_and_the_page_hears_it() {
+    let long = "Write a small Python script that renames all photos in a folder by the date they were taken, with pytest tests.";
+    assert_eq!(super::job_chat_title("", long), crate::chat_commands::titled(long, crate::language::tr("Progetto locale")));
+    assert_eq!(super::job_chat_title("New Chat", "Un metronomo"), crate::chat_commands::titled("Un metronomo", crate::language::tr("Progetto locale")));
+    assert_eq!(super::job_chat_title("Nuova chat", "Un metronomo"), crate::chat_commands::titled("Un metronomo", crate::language::tr("Progetto locale")));
+    assert_eq!(super::job_chat_title("Foto per data", long), "Foto per data", "a real title stays");
+    let owned = include_str!("owned.rs");
+    assert!(owned.contains("super::job_chat_title(") && owned.contains("\"chat:title\""), "admission sets it and sends the event");
+}
+
+/// collaudo-finale g3 and i5, 2026-11-26: the delivery listed compiler objects among the files under
+/// build/ (`build/*.rcgu.o`), the host's own copy of the cargo sources (`build/cargo/…`) and a compiled
+/// test binary. Build by-products are not deliverables; what a run wrote there still is.
+#[test]
+fn build_by_products_are_not_listed_as_delivered_files() {
+    let dir = std::env::temp_dir().join(format!("earendel-byproducts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for path in ["build/word_counter.main.d12cdd95c3dfd23b-cgu.0.rcgu.o", "build/word_counter.d", "build/libword.rlib", "build/libword.rmeta",
+                 "build/cargo/Cargo.toml", "build/cargo/Cargo.lock", "build/cargo/src/main.rs", "build/Main.class", "build/test.txt", "build/run/totals.csv"] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+    }
+    // A compiled program beside build/app (rustc --test wrote build/tests): Mach-O, not a result.
+    std::fs::write(dir.join("build/tests"), [0xcf, 0xfa, 0xed, 0xfe, 0x0c, 0x00, 0x00, 0x01]).unwrap();
+    assert_eq!(super::build_outputs(&dir), vec!["build/run/totals.csv".to_string(), "build/test.txt".to_string()]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// collaudo-finale, 2026-11-26: the delivery's command was `python3 main.py --help` (the Light job and
+/// i4), `./build/app` without the file it reads (g3, i5: every real run was `echo … > build/test.txt &&
+/// ./build/app build/test.txt`), and `python3 main.py` without its CSV (h4: the run ended in `&& ls -R .`).
+/// The command shown is one that ran, with its real arguments; a help run is not a use.
+#[test]
+fn the_command_shown_is_a_real_run_with_its_arguments_never_a_help() {
+    let dir = std::env::temp_dir().join(format!("earendel-example-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for path in ["main.py", "gen.py", "data.csv", "build/test.txt", "build/t/runs.csv"] {
+        let file = dir.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "x").unwrap();
+    }
+    let root = dir.clone();
+    let exists = |p: &str| root.join(p).exists();
+    let command = |line: &str, out: &str| json!({"phase": "command", "command": line, "ok": true, "exit_code": 0, "stdout_head": out, "with_stdin": false});
+    // The last clean run that is not a help.
+    let rows = vec![command("python3 main.py data.csv", "total 3"), command("python3 main.py --help", "usage: main.py [-h] csv")];
+    let example = earendel_job::developer_tools::example_from_where(&Value::Array(rows), &exists).expect("the real run");
+    assert_eq!(example["command"], "python3 main.py data.csv");
+    let only_help = vec![command("python3 main.py -h", "usage: main.py [-h] csv"), command("./build/app --version", "app 0.1")];
+    assert!(earendel_job::developer_tools::example_from_where(&Value::Array(only_help.clone()), &exists).is_none());
+    assert!(super::chained_example(&only_help, &exists).is_none());
+    // A run after the file it reads was written: the run itself, with its file, and what it printed.
+    let rows = vec![command("echo \"Hello, hello! World\" > build/test.txt && ./build/app build/test.txt", "hello: 2")];
+    let example = super::chained_example(&rows, &exists).expect("the run after the setup");
+    assert_eq!((example["command"].as_str(), example["output"].as_str()), (Some("./build/app build/test.txt"), Some("hello: 2")));
+    // A chain that ends by looking at what it wrote: the run without the look, and no «printed», since
+    // the first line out may be the listing's.
+    let rows = vec![command("mkdir -p build/t && cd build/t && python3 ../../gen.py && python3 ../../main.py runs.csv && ls -R .", "runs.csv")];
+    let example = super::chained_example(&rows, &exists).expect("the run without the listing");
+    assert_eq!(example["command"], "mkdir -p build/t && cd build/t && python3 ../../gen.py && python3 ../../main.py runs.csv");
+    assert_eq!(example["output"], "");
+    let shown = dir.to_string_lossy().to_string();
+    let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &example, Some(&shown), &Value::Null).unwrap();
+    assert!(text.contains("python3 ../../main.py runs.csv\n```") && !text.contains("ha stampato"), "{text}");
+    // The model's comments around a chain are not part of it.
+    let rows = vec![command("# try it on the sample\nmkdir -p build/t && cd build/t && python3 ../../main.py runs.csv  # the real run", "km 105")];
+    let example = super::chained_example(&rows, &exists).expect("the chain without its comments");
+    assert_eq!((example["command"].as_str(), example["output"].as_str()), (Some("mkdir -p build/t && cd build/t && python3 ../../main.py runs.csv"), Some("km 105")));
+    // A file written somewhere the run does not read from, or a help at the end of a chain, is not shown.
+    assert!(super::chained_example(&[command("echo x > build/other.txt && ./build/app build/gone.txt", "x")], &exists).is_none());
+    assert!(super::chained_example(&[command("mkdir -p build/t && python3 main.py --help", "usage")], &exists).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }

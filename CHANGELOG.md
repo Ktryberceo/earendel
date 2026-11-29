@@ -2,6 +2,72 @@
 
 ## Unreleased
 
+### First alpha's guided test: voice and the new chat's level (2026-11-27)
+- Dictation works with what WebKit records since macOS 27 (Opus in WebM): the engine moves the Opus packets
+  into CAF, which macOS decodes, instead of answering «unsupported audio format».
+- The chat's default reading voice follows the app's language (Heart in English, Sara in Italian); a voice
+  picked in Settings › Voice is now really used (it was ignored by the chat) and stays when the language changes.
+- A new chat proposes the level the Mac works on (Medium on 64 GB), not Arc Heavy.
+- Arc's voice in the chat reports each sentence (played, ended, refused, error) to `voice.log`.
+- A web page a job delivers opens beside the chat and runs, scripts and sound included, with no click. The
+  chat's browser is a real browser: address bar, back, forward, reload, any site and link, its own data kept
+  between launches, and «Import cookies from Chrome/Brave…» (one site or all; macOS asks for the Keychain).
+- A correction sent while a job is being admitted no longer loses the job's message: the delivery reaches the
+  chat.
+- A job's message is one stream in the order things happened: each reasoning, folded once done, then the
+  actions it led to. The plan is brought back to the model until its steps tick.
+- In the English app a job's rows are English; a stopped job is listed as stopped, not running.
+- The Settings window's ✕ closes it.
+- A globe in the toolbar opens and closes the chat's browser at any time.
+- Settings › Models: Light, Medium and Heavy are three separate blocks (larger heading, what the level is for,
+  the model in use first); each model sits under the level the engine's catalog gives it (Gemma 4 26B-A4B under
+  Medium); descriptions and badges in English.
+- A delivered web page is presented as a web page (where it opens), not as a Terminal program; Arc's account keeps
+  its paragraphs and lists; a failed run says its error once; «What I planned» in English.
+- A job's steps arrive with a short fade (none with Reduce Motion).
+- Settings › Providers: a ChatGPT account connected without the plan permission shows Reconnect and Disconnect.
+- Reading aloud starts on a 64 GB Mac working on Medium (a voice server needs about 1 GB, not a model's margin);
+  a refused voice request is said in words in the chat, not «External: 503».
+- While Arc works the chat stays at the bottom unless the person scrolls up, and does not jump back up.
+- A job's chat header shows the chat's title, not «New Chat».
+- The voice conversation keeps listening after its first answer in a new chat; a microphone closed under the
+  call is said in the overlay instead of «Listening…».
+- An answer stopped before its first word says so instead of staying empty; the reasoning shows no
+  `<|channel>` marker; a step without input or output opens on nothing, not on empty boxes.
+
+### The person chooses how open Arc's terminal is (2026-11-27)
+- Settings › Security › Arc's terminal, three levels. **Protected** (the default): a job's commands run in a
+  normal terminal inside the project folder (`cargo`, `pip`, `pytest`, `npm`, `npx`, `git`, one Python, writes
+  anywhere in the project) and stay closed outside it (no network but the loopback test ports, nothing read or
+  written outside the project, no `/tmp`). **Ask**: the same, and a command that goes outside is a card in the
+  chat; with a yes that one command runs open. **Open**: the Mac's own terminal, no sandbox, after one warning;
+  the delivery says commands ran without protections.
+- «Review or undo» lists and undoes the files a command created or changed, pictures and data files included
+  (up to 32 MB each; not hidden files, nor `node_modules/`, `target/` and venvs), and «Download» holds them.
+- «Ask» has no «Always allow»: what goes outside the project is asked each time.
+- `cargo build`, `cargo test`, `cargo run` typed as commands are cargo itself (crates from the offline mirror);
+  `pip install NAME` installs into the project's Python; a build or an install may take ten minutes.
+- A command that stops at the wall is told what the wall is; a failed install names the library that is missing.
+- A cargo package with crates is no longer checked with rustc alone after each write.
+
+### Fresh install on Medium, English then Italian (2026-11-26, evening)
+- A wish («I'd like…», «vorrei…», «mi serve…») always reaches the routing model: it is never settled as a chat
+  by its words when the routing model is out of memory.
+- Data work that draws a chart stays a script; a library names its language; a project that keeps its data in a
+  JSON, CSV or TXT file is a program, not the delivery of that file.
+- A job's call runs again after another command or an install succeeded; two edits that miss a file open its
+  whole rewrite; an edit already applied is said to be done; a question with a default never stops a job.
+- `pip install` typed as a command is sent to `install_package`; job commands have `dd`; pytest leaves no cache
+  folders in the project.
+- Build: the package check asks for the voice weights only when they ship inside the app.
+- With the routing model out of memory only a question (a question mark) is settled as a chat; everything else
+  is decided by the model.
+- First start also downloads the npm and cargo mirrors (after Python, before the voice); a job is told which
+  libraries are missing right now and why.
+- The setup no longer takes Earendel's own chat for another program holding port 47322.
+- One missed edit is enough for the whole rewrite to be taken; the Node libraries have a name in the downloads.
+- A message the person sends while the finishing turn is generating is applied before the delivery.
+
 ### Live test of f72833bb in English (2026-11-26)
 - `check_web` says what each canvas draws, in words a text-only model can read: the share of one flat colour,
   where the paint lies, drawing calls that land beyond the canvas edges, the part outside the window, controls no
@@ -2412,7 +2478,7 @@ Not yet achieved: a meaningful neural network within the 12-round limit on Mediu
 ## [Unreleased]
 
 - Docs: Codex's handoff of 2026-11-24, the Heavy candidates' ranking at 256K, the founder's decisions on tiers,
-  contexts, Q8/MTP and RAM-adaptive model choice, and a new next-session prompt (`docs/prompts/next-session-2026-11-24b.md`).
+  contexts, Q8/MTP and RAM-adaptive model choice, and a new next-session prompt (`docs/archive/prompts-2026-11/next-session-2026-11-24b.md`).
 - Memoria: a short profile of who the person is and how they work, read by every chat (system message,
   after the date) and every job (`<person>`). Only the person's words go in: "salva in memoria che …"
   or the Memoria page; "ricorda che …" and model suggestions wait for confirmation. Capped at 1,500
@@ -2551,7 +2617,7 @@ The window signs in on its own, speaks English and Italian, can back up the chat
 - Web search starts on in every chat. It can be turned off there.
 - Arc can keep a few memories in Postgres on this Mac.
 - Scarica asks where to save the file.
-- The app is signed with the Developer ID of the Disctale team (`G82L8GHKMW`). Apple prints that certificate as Giuseppe Albrizio.
+- The app is signed with the founder's Developer ID (`G82L8GHKMW`). Apple prints that certificate as Giuseppe Albrizio.
 - Apple accepted the notarization and the ticket is stapled to the app. Gatekeeper accepts it.
 
 ## 0.1.5 - 2026-09-23

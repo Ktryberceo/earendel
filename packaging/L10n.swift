@@ -64,9 +64,29 @@ enum L10n {
 
     static var isEnglish: Bool { language == "en" }
 
+    /// A number with `digits` decimals in the app's language: "36,0" in Italian, "36.0" in English,
+    /// whatever the Mac's region says.
+    static func number(_ value: Double, digits: Int) -> String {
+        let text = String(format: "%.\(digits)f", value)
+        return englishNumbers ? text : text.replacingOccurrences(of: ".", with: ",")
+    }
+
+    /// A file size in decimal units (as Finder counts), in the app's language: "5,4 GB" / "5.4 GB".
+    static func size(_ bytes: Int64) -> String {
+        let b = Double(bytes)
+        if b >= 1e9 { return number(b / 1e9, digits: 1) + " GB" }
+        if b >= 1e6 { return number(b / 1e6, digits: 0) + " MB" }
+        if b >= 1e3 { return number(b / 1e3, digits: 0) + " KB" }
+        return L("\(bytes) byte")
+    }
+
     /// "it-IT" or "en-US", for Open WebUI's `locale` and the formatters.
     static var chatLocale: String { isEnglish ? "en-US" : "it-IT" }
-    static var locale: Locale { Locale(identifier: isEnglish ? "en_US" : "it_IT") }
+    static var locale: Locale { Locale(identifier: englishNumbers ? "en_US" : "it_IT") }
+
+    /// Numbers, dates and sizes follow the words: English only when the English texts are there
+    /// (a check without the table keeps the Italian it asserts, whatever the Mac's language).
+    static var englishNumbers: Bool { isEnglish && !table.isEmpty }
 
     /// Saves the choice, and the chat's locale as before, and tells macOS which language this app
     /// uses for its own texts (open and save panels, standard menus) from the next start.
@@ -231,4 +251,15 @@ func L(_ text: LocalText, context: String) -> String {
     var keyed = text
     keyed.key += " #" + context
     return L10n.text(keyed)
+}
+
+/// A level's name as the engine and the setup write it (engine catalog.rs `Role::label`,
+/// setup prepare_models.rs `label`): «Arc Light», «Arc Heavy»… are names; «Immagini» and
+/// «Documenti» are Italian words, shown in the app's language.
+func engineLabel(_ label: String) -> String {
+    switch label {
+    case "Immagini": return L("Immagini")
+    case "Documenti": return L("Documenti")
+    default: return label
+    }
 }

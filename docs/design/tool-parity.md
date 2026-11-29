@@ -7,23 +7,22 @@ fetch, plan and MCP were already at parity (§3). Verified with fakes and, for G
 sandbox; nothing here was run against a model, the running app or the engine. Each Earendel claim
 cites `path:line`; each reference claim cites the page or the source file it comes from.
 
-## Riassunto per Giuseppe
+## Summary for Giuseppe
 
-- Il lavoro sui progetti (il «job») ha già quasi tutto quello che hanno Claude Code e Codex:
-  leggere, scrivere e modificare file, comandi in una sandbox, build e test, piano, ricerca e
-  lettura sul web, sotto-agenti, connettori MCP, guide. Mancano quattro cose che contano per il tuo
-  uso (costruire e verificare software sul Mac): **cercare nei file** (oggi solo `grep` dentro un
-  comando, e gli agenti di esplorazione non possono farlo affatto), **leggere un file lungo a
-  pezzi** (oltre 32 KB oggi si perde il centro), **guardare un'immagine** (lo screenshot della
-  pagina, un grafico prodotto dal programma) e **comandi in sottofondo** (un server da provare
-  mentre si lavora).
-- La chat ha ricerca web, lettura pagine, allegati, documenti, immagini, ricerca nelle sessioni,
-  connettori. Per scelta non legge le cartelle del Mac: per un progetto passa al job.
-- Gli strumenti del job sono una sola tabella: la stessa per Light, Medium, Heavy e per i modelli
-  cloud (il motore la converte per Anthropic, OpenAI, xAI e il piano ChatGPT). Aggiungere uno
-  strumento lì lo dà a tutti i modelli insieme.
-- Da decidere con te più avanti: se un lavoro può fermarsi a farti una domanda (oggi consegna con
-  le riserve scritte).
+- Work on projects (the «job») already has almost everything Claude Code and Codex have: reading,
+  writing and editing files, commands in a sandbox, build and tests, a plan, web search and reading,
+  subagents, MCP connectors, guides. Four things that matter for your use (building and verifying
+  software on the Mac) are missing: **searching in files** (today only `grep` inside a command, and
+  the exploration agents cannot do it at all), **reading a long file in pieces** (beyond 32 KB the
+  middle is lost today), **looking at an image** (the page's screenshot, a chart the program made)
+  and **background commands** (a server to try while working).
+- The chat has web search, page reading, attachments, documents, images, session search,
+  connectors. By choice it does not read the Mac's folders: for a project it hands over to the job.
+- The job's tools are a single table: the same for Light, Medium, Heavy and cloud models (the engine
+  converts it for Anthropic, OpenAI, xAI and the ChatGPT plan). Adding a tool there gives it to every
+  model at once.
+- To decide with you later: whether a job may stop to ask you a question (today it delivers with the
+  reservations written down).
 
 ## 1. The two tool surfaces today
 

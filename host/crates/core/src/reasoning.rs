@@ -36,13 +36,16 @@ pub fn limit_s(kind: &str) -> u64 {
 }
 
 // A plain chat reply streams to the person, so its limit counts silence, not length: each
-// time the visible answer grows it gets its limit again, up to a ceiling that a long answer
-// fits at the slowest measured chat speed (Medium ≈ 8 tokens/s, LEARNINGS 2026-10-16).
-// Reasoning with nothing visible keeps the plain limit (2026-10-24: 7,458 tokens, no answer).
+// time the visible answer, its reasoning or its tool calls grow it gets its limit again, up to a
+// ceiling that a full-length turn fits at the slowest measured chat speed (Medium ≈ 8 tokens/s,
+// LEARNINGS 2026-10-16). Founder, 2026-11-29: a model writes up to its maximum (the largest served
+// context), so streaming reasoning is progress too; before, reasoning with nothing visible kept the
+// plain limit (2026-10-24: 7,458 tokens, no answer) and the ceiling fit 4,800 tokens. A turn now stops
+// only when the model goes silent for its limit, or at the person's Stop.
 pub const STREAMING: [&str; 2] = [EXTRACTION, ANALYSIS];
-pub const ANSWER_TOKENS: u64 = 4800;
+pub const MAX_TURN_TOKENS: u64 = 262_144;
 pub const SLOWEST_TOKENS_PER_S: u64 = 8;
-pub const CEILING_S: f64 = ANSWER_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64;
+pub const CEILING_S: f64 = MAX_TURN_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64;
 // Before its first word the model reads the whole prompt, attachments included. rc1 trial
 // (2026-10-29): a 212 KB register (≈ 76K tokens, 2.8 bytes per token) needed ≈ 160 s of reading at
 // ≈ 480 tokens/s and the 120 s analysis limit stopped it at 52K tokens. The reading time comes from
@@ -362,6 +365,7 @@ pub fn read_s(body: &Value) -> u64 {
     (attachment_bytes(body) as f64 / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64
 }
 
+
 /// `_ensure_system`.
 /// `Err` is the `AttributeError` Python raises when a non-dict message is reached in the second loop.
 pub fn ensure_system(body: &mut Value, text: &str) -> Result<(), String> {
@@ -489,17 +493,36 @@ fn num(v: &Value) -> Option<f64> {
     v.as_f64()
 }
 
+/// The turn's own silence limit (attach_decision's, its reading time aside), else its kind's.
+fn plain_limit(turn: &Value, kind: &str) -> f64 {
+    num(get(turn, "plain_limit_s")).unwrap_or(limit_s(kind) as f64)
+}
+
 fn kind_of(turn: &Value) -> Option<&str> {
     get(turn, "kind").as_str()
 }
 
-/// A growing visible answer is progress: give it its limit again, up to the ceiling.
+/// A growing visible answer, a new tool call or growing reasoning is progress: give the turn its
+/// limit again, up to the ceiling. Reasoning counts for every kind (founder, 2026-11-29: no cap on
+/// thinking, so a calculation or a tool turn that reasons is not silent either); a visible answer
+/// and tool calls only for the streaming kinds, as before. A file-contract turn keeps its limit.
 pub fn extend(turn: &mut Value, prose: &str, now: f64) {
-    let kind = match kind_of(turn) {
-        Some(k) if STREAMING.contains(&k) => k.to_string(),
-        _ => return,
-    };
+    let Some(kind) = kind_of(turn).map(str::to_string) else { return };
     if truthy(get(turn, "file_contract")) {
+        return;
+    }
+    if !STREAMING.contains(&kind.as_str()) {
+        let streamed = num(get(turn, "streamed_chars")).unwrap_or(0.0);
+        let seen = num(get(turn, "streamed_extended")).unwrap_or(0.0);
+        if streamed <= seen {
+            return;
+        }
+        turn["streamed_extended"] = json!(streamed as i64);
+        let started = num(get(turn, "started_at")).unwrap_or(now);
+        let deadline = num(get(turn, "deadline")).unwrap_or(now);
+        let new_deadline = (started + CEILING_S).min(deadline.max(now + plain_limit(turn, &kind)));
+        turn["deadline"] = pycompat::json::float(new_deadline);
+        turn["limit_s"] = pycompat::json::float(new_deadline - started);
         return;
     }
     // Progress is the visible answer growing or a new tool call: a turn still calling tools is
@@ -508,15 +531,19 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
     let chars = len(prose);
     let tools = num(get(turn, "tools_seen")).unwrap_or(0.0);
     let counted = num(get(turn, "tools_extended")).unwrap_or(0.0);
-    if chars as f64 <= shown && tools <= counted {
+    // The whole streamed message, reasoning included (recall.rs sets it).
+    let streamed = num(get(turn, "streamed_chars")).unwrap_or(0.0);
+    let streamed_seen = num(get(turn, "streamed_extended")).unwrap_or(0.0);
+    if chars as f64 <= shown && tools <= counted && streamed <= streamed_seen {
         return;
     }
     turn["shown_chars"] = json!(chars.max(shown as usize));
     turn["tools_extended"] = json!(tools.max(counted) as i64);
+    turn["streamed_extended"] = json!(streamed.max(streamed_seen) as i64);
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let deadline = num(get(turn, "deadline")).unwrap_or(now);
     let read = num(get(turn, "read_s")).unwrap_or(0.0);
-    let new_deadline = (started + CEILING_S + read).min(deadline.max(now + limit_s(&kind) as f64));
+    let new_deadline = (started + CEILING_S + read).min(deadline.max(now + plain_limit(turn, &kind)));
     turn["deadline"] = pycompat::json::float(new_deadline);
     turn["limit_s"] = pycompat::json::float(new_deadline - started);
 }
@@ -644,6 +671,7 @@ pub fn attach_decision(turn: &mut Value, body: &Value, now: f64, routes: &Routes
     let read = if STREAMING.contains(&decision.kind) { read_s(body) } else { 0 };
     let limit = decision.limit_s() + read;
     turn["read_s"] = json!(read);
+    turn["plain_limit_s"] = json!(decision.limit_s());
     turn["developer_contract"] = developer.unwrap_or(Value::Null);
     turn["file_contract"] = contract.unwrap_or(Value::Null);
     turn["route"] = field("route");
@@ -726,8 +754,32 @@ mod tests {
         extend(&mut turn, "", 80.0);
         assert_eq!(turn["deadline"].as_f64(), Some(85.0), "the same tool count is no new progress");
         turn["tools_seen"] = json!(2);
-        extend(&mut turn, "", 590.0);
+        extend(&mut turn, "", CEILING_S - 10.0);
         assert_eq!(turn["deadline"].as_f64(), Some(CEILING_S), "never past the ceiling: {turn}");
+    }
+
+    /// Founder, 2026-11-29: no cap on thinking, so reasoning that streams is progress (before, a
+    /// reasoning with nothing visible was cut at the plain limit); the ceiling fits a full-length turn.
+    #[test]
+    fn streaming_reasoning_gives_the_turn_its_limit_again() {
+        let mut turn = json!({"kind": ANALYSIS, "started_at": 0.0, "deadline": 120.0});
+        turn["streamed_chars"] = json!(5000);
+        extend(&mut turn, "", 110.0);
+        assert_eq!(turn["deadline"].as_f64(), Some(230.0), "{turn}");
+        extend(&mut turn, "", 200.0);
+        assert_eq!(turn["deadline"].as_f64(), Some(230.0), "no new tokens, no new limit");
+        assert!(CEILING_S >= MAX_TURN_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64);
+        // Every kind: a calculation that reasons is not silent either; a visible answer alone does
+        // not extend it (as before).
+        let mut calc = json!({"kind": CALCULATION, "started_at": 0.0, "deadline": 20.0});
+        extend(&mut calc, "12", 15.0);
+        assert_eq!(calc["deadline"].as_f64(), Some(20.0));
+        calc["streamed_chars"] = json!(300);
+        extend(&mut calc, "", 15.0);
+        assert_eq!(calc["deadline"].as_f64(), Some(35.0), "{calc}");
+        let mut file = json!({"kind": ANALYSIS, "started_at": 0.0, "deadline": 120.0, "file_contract": {"x": 1}, "streamed_chars": 900});
+        extend(&mut file, "", 110.0);
+        assert_eq!(file["deadline"].as_f64(), Some(120.0), "a file-contract turn keeps its limit");
     }
 
     /// rc1 trial 2026-10-29 (Q19): a 212 KB register was cut on the 120 s analysis limit while

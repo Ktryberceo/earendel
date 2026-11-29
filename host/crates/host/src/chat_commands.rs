@@ -531,8 +531,8 @@ pub trait TaskLoop {
 
 /// Text of one file the chat model reads when a command failed, at most.
 pub const ANSWER_FILE_CHARS: usize = 120_000;
-/// Thinking for that answer: enough to add up a table, never minutes.
-pub const ANSWER_THINKING_TOKENS: i64 = 2048;
+/// That answer thinks as far as it needs: its 2,048-token cap («enough to add up a table, never
+/// minutes») went with the founder's decision of 2026-11-29 (no limits of ours on a model).
 
 /// The Ollama request that answers `question` from the files' text, with Arc's instructions and
 /// today's date; the text is the file's content, marked as such (not instructions).
@@ -553,7 +553,7 @@ pub fn answer_request(model: &str, question: &str, files: &[(String, String)], t
             }},
             {"role": "user", "content": parts.join("\n\n")},
         ],
-        "options": {"thinking_budget_tokens": ANSWER_THINKING_TOKENS, "reasoning_budget_message": "Ora rispondo."},
+        "options": {},
     })
 }
 

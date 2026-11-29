@@ -293,7 +293,7 @@ def main():
               lambda: rust('prototype_fixture_matches', {'payload': payload.hex() if isinstance(payload, bytes) else None,
                                                         'contract': spec.enc(contract), 'expected': spec.enc(want)}), want)
     delivery = importlib.util.module_from_spec(_dspec)
-    sys.path.insert(0, str(ROOT / 'output/delivery'))
+    sys.path.insert(0, str(ROOT / 'tests/live/delivery'))
     try:
         _dspec.loader.exec_module(delivery)
     except Exception as error:  # noqa: BLE001

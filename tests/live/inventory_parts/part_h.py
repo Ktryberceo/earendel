@@ -1,4 +1,4 @@
-"""Part H: what 2026-11-02/03 added and parts A–G do not cover (output/inventory-H.md).
+"""Part H: what 2026-11-02/03 added and parts A–G do not cover (tests/live/inventory-H.md).
 
 Tables through query_table, the file readers, the voice call, the job's new tools, cloud models with
 tools, routing by rule, saved answers, the prewarm switch, the memory plan, English for the new

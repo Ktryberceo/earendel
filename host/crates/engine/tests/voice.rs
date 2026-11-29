@@ -161,6 +161,96 @@ fn webkit_recording(dir: &Path) -> Vec<u8> {
     std::fs::read(dst).unwrap()
 }
 
+/// Opus packets of a 440 Hz tone (`seconds` long, `channels`), encoded by macOS into CAF and read
+/// back from its packet table: what a recorder hands its container.
+fn opus_packets(dir: &Path, channels: u16, seconds: u32) -> Vec<Vec<u8>> {
+    let src = dir.join("opus-src.wav");
+    let dst = dir.join("opus.caf");
+    std::fs::write(&src, wav(48000, channels, 48000 * seconds)).unwrap();
+    let ok = std::process::Command::new("/usr/bin/afconvert").args(["-f", "caff", "-d", "opus"]).arg(&src).arg(&dst).status().unwrap();
+    assert!(ok.success());
+    let caf = std::fs::read(dst).unwrap();
+    let (mut at, mut sizes, mut data) = (8, Vec::new(), Vec::new());
+    while at + 12 <= caf.len() {
+        let kind = &caf[at..at + 4];
+        let len = i64::from_be_bytes(caf[at + 4..at + 12].try_into().unwrap());
+        let body = if len < 0 { &caf[at + 12..] } else { &caf[at + 12..at + 12 + len as usize] };
+        if kind == b"pakt" {
+            let count = i64::from_be_bytes(body[..8].try_into().unwrap()) as usize;
+            let mut i = 24;
+            for _ in 0..count {
+                let mut v = 0usize;
+                loop {
+                    let b = body[i];
+                    i += 1;
+                    v = (v << 7) | (b & 0x7f) as usize;
+                    if b & 0x80 == 0 { break; }
+                }
+                sizes.push(v);
+            }
+        }
+        if kind == b"data" {
+            data = body[4..].to_vec();
+        }
+        if len < 0 { break; }
+        at += 12 + len as usize;
+    }
+    let mut packets = Vec::new();
+    let mut off = 0;
+    for n in sizes {
+        packets.push(data[off..off + n].to_vec());
+        off += n;
+    }
+    packets
+}
+
+/// An EBML element: id, size as a vint of 8 bytes (`None`: unknown size, as a live recorder
+/// writes the Segment and each Cluster), body.
+fn ebml(id: u32, size: Option<usize>, body: &[u8]) -> Vec<u8> {
+    let mut b: Vec<u8> = id.to_be_bytes().iter().copied().skip_while(|&x| x == 0).collect();
+    match size {
+        Some(n) => { b.push(0x01); b.extend_from_slice(&(n as u64).to_be_bytes()[1..]); }
+        None => b.extend_from_slice(&[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]),
+    }
+    b.extend_from_slice(body);
+    b
+}
+
+fn el(id: u32, body: &[u8]) -> Vec<u8> {
+    ebml(id, Some(body.len()), body)
+}
+
+/// What WebKit's MediaRecorder sends since macOS 27 (prova guidata 2026-11-27, `audio/webm;
+/// codecs=opus`): Opus in WebM, the Segment and its Clusters of unknown size, SimpleBlocks.
+fn webm_recording(dir: &Path, channels: u16, seconds: u32) -> Vec<u8> {
+    let packets = opus_packets(dir, channels, seconds);
+    let mut head = b"OpusHead".to_vec();
+    head.extend_from_slice(&[1, channels as u8]);
+    head.extend_from_slice(&312u16.to_le_bytes());
+    head.extend_from_slice(&48000u32.to_le_bytes());
+    head.extend_from_slice(&[0, 0, 0]);
+    let mut track = el(0xD7, &[1]);
+    track.extend(el(0x86, b"A_OPUS"));
+    track.extend(el(0x63A2, &head));
+    track.extend(el(0xE1, &[el(0xB5, &48000f64.to_be_bytes()), el(0x9F, &[channels as u8])].concat()));
+    let mut segment = el(0x1549A966, &el(0x2AD7B1, &[0x0F, 0x42, 0x40]));
+    segment.extend(el(0x1654AE6B, &el(0xAE, &track)));
+    for (c, chunk) in packets.chunks(50).enumerate() {
+        let mut cluster = el(0xE7, &((c * 50 * 20) as u32).to_be_bytes());
+        for (i, p) in chunk.iter().enumerate() {
+            let mut block = vec![0x81];
+            block.extend_from_slice(&((i * 20) as i16).to_be_bytes());
+            block.push(0x80);
+            block.extend_from_slice(p);
+            cluster.extend(el(0xA3, &block));
+        }
+        segment.extend(ebml(0x1F43B675, None, &cluster));
+    }
+    let mut out = el(0x1A45DFA3, &[el(0x4282, b"webm"), el(0x4287, &[4])].concat());
+    out.extend(ebml(0x18538067, None, &segment));
+    out
+}
+
 fn multipart(fields: &[(&str, Option<&str>, &[u8])]) -> (String, Vec<u8>) {
     let boundary = "----test1234";
     let mut body = Vec::new();
@@ -216,6 +306,31 @@ fn a_webkit_recording_reaches_the_transcriber_as_16k_mono_wav() {
     assert!(file.len() > 28_000, "{} bytes", file.len());
 }
 
+/// Prova guidata 2026-11-27: dictation in the app answered «Formato audio non supportato» (415)
+/// because WebKit now records Opus in WebM and afconvert does not read WebM. The engine moves the
+/// Opus packets into CAF, which afconvert decodes, and the transcriber gets 16 kHz mono WAV.
+#[test]
+fn a_webm_opus_recording_reaches_the_transcriber_as_16k_mono_wav() {
+    let w = world(40.0, Duration::from_secs(300));
+    for channels in [2u16, 1] {
+        let audio = webm_recording(&scratch("voice-webm"), channels, 2);
+        assert_eq!(&audio[..4], &[0x1A, 0x45, 0xDF, 0xA3], "the fixture is WebM, as WebKit records");
+        let (status, v) = transcribe(&w, &audio, "en");
+        assert_eq!(status, 200, "{v}");
+        let seen = w.stt.seen.lock().unwrap();
+        let fields = voice::multipart(seen.last().unwrap().header("content-type").unwrap(), &seen.last().unwrap().body).unwrap();
+        let file = &fields.iter().find(|f| f.name == "file").unwrap().data;
+        assert_eq!(&file[..4], b"RIFF");
+        assert_eq!(u16::from_le_bytes([file[22], file[23]]), 1, "mono");
+        assert_eq!(u32::from_le_bytes([file[24], file[25], file[26], file[27]]), 16000, "16 kHz");
+        // Two seconds at 16 kHz, 16-bit (64,000 bytes) and the encoder's few ms of tail: the tone, not silence.
+        let samples: Vec<i16> = file[44..].chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+        assert!((60_000..72_000).contains(&(samples.len() * 2)), "{} bytes", samples.len() * 2);
+        let loud = samples.iter().filter(|s| s.unsigned_abs() > 2000).count();
+        assert!(loud > samples.len() / 3, "the tone is heard: {loud} of {}", samples.len());
+    }
+}
+
 /// An attached recording (earendel-media) asks for whisper's times and language; dictation does not.
 #[test]
 fn verbose_json_gives_segments_with_times_and_the_language() {
@@ -261,8 +376,8 @@ fn the_transcriber_starts_on_first_use_and_stops_once_idle() {
 
 #[test]
 fn without_the_memory_for_it_no_speech_server_starts() {
-    // 1 GB needed + the 5 GB margin, 4 available.
-    let w = world(4.0, Duration::from_secs(300));
+    // 1 GB needed + the voice's 1 GB margin, 1.5 available.
+    let w = world(1.5, Duration::from_secs(300));
     let (status, v) = transcribe(&w, &wav(16000, 1, 8000), "it");
     assert_eq!(status, 503);
     assert!(v["error"]["message"].as_str().unwrap().starts_with("Arc non riesce ad ascoltare adesso"), "{v}");
@@ -303,14 +418,37 @@ fn a_chunk_waits_briefly_for_room_and_the_transcriber_starts_once_it_is_there() 
     assert_eq!(w.stt.launched.load(Ordering::SeqCst), 1);
 }
 
-/// While swap grows only the strict figure counts, and a refusal reaches the person as a sentence.
+/// Prova guidata 2026-11-27 (defect 11): Medium loaded on the 64 GB Mac, swap growing, the strict
+/// figure 0.0 GB: «speech waits for room (6.0 GB needed with the margin)» and «External: 503» in the
+/// chat. A voice server is a gigabyte or so: the strict figure guards loads of 20–30 GB from swap
+/// storms, so while swap grows the voice still counts macOS's own figure, with a 1 GB margin.
+#[test]
+fn a_voice_server_starts_while_swap_grows_when_macos_has_room_for_it() {
+    let swap = Arc::new(Mutex::new(20.0));
+    let read = swap.clone();
+    let w = world_with(Duration::from_secs(300), move |c| {
+        c.available_memory = Some(Arc::new(|| Some(0.0)));
+        c.macos_available = Some(Arc::new(|| Some(9.5)));
+        c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 16.0))));
+        c.swap_window = Duration::from_secs(5);
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    *swap.lock().unwrap() = 22.0;
+    let body = json!({"model": "earendel", "input": "Ciao.", "voice": "af_heart"}).to_string();
+    let (status, _, _) = post(w.port, "/v1/audio/speech", "application/json", body.as_bytes());
+    assert_eq!(status, 200);
+    assert_eq!(w.tts.launched.load(Ordering::SeqCst), 1);
+}
+
+/// While swap grows and macOS's own figure is short too, the voice does not start, and the refusal
+/// reaches the person as a sentence.
 #[test]
 fn while_swap_grows_the_voice_waits_on_the_strict_figure_and_says_why() {
     let swap = Arc::new(Mutex::new(20.0));
     let read = swap.clone();
     let w = world_with(Duration::from_secs(300), move |c| {
-        c.available_memory = Some(Arc::new(|| Some(2.0)));
-        c.macos_available = Some(Arc::new(|| Some(40.0)));
+        c.available_memory = Some(Arc::new(|| Some(0.5)));
+        c.macos_available = Some(Arc::new(|| Some(1.5)));
         c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 26.6))));
         c.swap_window = Duration::from_secs(5);
     });
@@ -342,8 +480,8 @@ fn speech_answers_the_servers_wav() {
 #[test]
 fn unknown_audio_is_refused_before_anything_starts() {
     let w = world(40.0, Duration::from_secs(300));
-    // A WebM header (Chrome's recording): afconvert cannot read it.
-    let (status, _) = transcribe(&w, &[0x1A, 0x45, 0xDF, 0xA3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], "it");
+    // A WebM header with no Opus track in it: nothing to decode.
+    let (status, _) = transcribe(&w, &[0x1A, 0x45, 0xDF, 0xA3, 0x80, 0x18, 0x53, 0x80, 0x67, 0x80, 0, 0, 0, 0], "it");
     assert_eq!(status, 415);
     assert_eq!(w.stt.launched.load(Ordering::SeqCst), 0);
 }
@@ -482,4 +620,57 @@ fn a_native_float_recording_is_decoded_too() {
     let file = &fields.iter().find(|f| f.name == "file").unwrap().data;
     assert_eq!(u32::from_le_bytes([file[24], file[25], file[26], file[27]]), 16000);
     assert_eq!(u16::from_le_bytes([file[34], file[35]]), 16, "16-bit samples");
+}
+
+/// 2026-11-26 (founder: the app stays a reasonable size): the voice's weights download after the
+/// first chat. Until they are there each side says so, with how far, and starts nothing; once they
+/// are, it works as before.
+#[test]
+fn while_its_weights_download_the_voice_says_how_far_and_starts_nothing() {
+    let dir = scratch("voice-pending");
+    let (stt, stt_c) = service("transcription", 1.0, stt_answer);
+    let (tts, tts_c) = service("speech", 0.5, tts_answer);
+    let mut vc = VoiceConfig::new(dir.join("work"));
+    vc.stt = Some(stt);
+    vc.tts = Some(tts);
+    let pending: Arc<Mutex<Option<f64>>> = Arc::new(Mutex::new(Some(62.4)));
+    let p = pending.clone();
+    vc.waiting = Some(Arc::new(move |_stt: bool| *p.lock().unwrap()));
+    let mut cfg = FacadeConfig::new(Catalog::new(vec![]), Store::new(dir.join("own"), None), 1);
+    cfg.listen_port = 0;
+    cfg.registry = String::new();
+    cfg.available_memory = Some(Arc::new(|| Some(40.0)));
+    cfg.voice = Some(Arc::new(Voice::new(vc)));
+    let facade = Facade::start(cfg).unwrap();
+    let w = World { port: facade.port(), stt: stt_c, tts: tts_c, _facade: facade };
+    let (status, v) = transcribe(&w, &wav(16000, 1, 8000), "it");
+    assert_eq!(status, 503);
+    assert_eq!(v["error"]["message"], "La voce si sta ancora scaricando (62%): per ora scrivi il messaggio.", "{v}");
+    let body = json!({"input": "Ciao.", "voice": "it"}).to_string();
+    let (status, _, said) = post(w.port, "/v1/audio/speech", "application/json", body.as_bytes());
+    assert_eq!(status, 503);
+    let said: Value = serde_json::from_slice(&said).unwrap();
+    assert_eq!(said["error"]["message"], "La voce si sta ancora scaricando (62%): la risposta resta scritta nella chat.", "{said}");
+    assert_eq!((w.stt.launched.load(Ordering::SeqCst), w.tts.launched.load(Ordering::SeqCst)), (0, 0), "nothing starts without its weights");
+    *pending.lock().unwrap() = None;
+    assert_eq!(transcribe(&w, &wav(16000, 1, 8000), "it").0, 200, "arrived: it works");
+}
+
+/// The manifest's sides point at their piece: `{stt}`/`{tts}` in the args are the folder the piece
+/// is used from (the support folder's verified copy, else the app's), resolved when the server starts.
+#[test]
+fn a_side_with_a_piece_starts_on_the_copy_it_finds() {
+    let dir = scratch("voice-piece-manifest");
+    let support = scratch("voice-piece-support");
+    std::fs::write(dir.join("model.bin"), b"shipped").unwrap();
+    std::fs::write(dir.join("voice.json"), json!({
+        "stt": {"name": "whisper.cpp", "program": "bin/missing-server", "args": ["-m", "{stt}/model.bin", "--port", "{port}"], "need_gb": 1.5,
+                "piece": {"id": "voice-stt", "label": "x", "bundled": ".", "needs": ["model.bin"],
+                          "files": [{"name": "model.bin", "url": "http://127.0.0.1:1/model.bin", "size": 7, "sha256": "ab".repeat(32)}]}},
+    }).to_string()).unwrap();
+    let cfg = voice::from_manifest_in(&dir, dir.join("work"), &dir, &support, None).unwrap();
+    assert_eq!(cfg.pieces.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["voice-stt"]);
+    assert_eq!(cfg.waiting.as_ref().map(|w| w(true)), Some(None), "the app's copy is there: nothing to wait for");
+    std::fs::remove_file(dir.join("model.bin")).unwrap();
+    assert_eq!(cfg.waiting.as_ref().map(|w| w(true)), Some(Some(0.0)), "neither copy: still downloading");
 }

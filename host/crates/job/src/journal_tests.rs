@@ -262,6 +262,28 @@ fn an_ask_person_result_keeps_the_persons_answer() {
     assert!(summary(&other.call_id).get("answer").is_none(), "only ask_person keeps an answer");
 }
 
+/// Prova guidata 2026-11-27: after a Stop the job list still said «Running» and counted, because the
+/// Stop drops the job before it writes its `end`. A dropped job's journal is closed as cancelled; a
+/// journal that already ended keeps its own end.
+#[test]
+fn a_dropped_job_s_journal_ends_once_as_cancelled() {
+    let t = Temp::new("dropped-end");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    assert!(!opened.ended());
+    journal::close_dropped(&opened, "cancelled");
+    journal::close_dropped(&opened, "failed");
+    let rows = journal::read(opened.path()).unwrap().records;
+    let ends: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "end").collect();
+    assert_eq!(ends.len(), 1, "{ends:?}");
+    assert_eq!(ends[0]["outcome"], json!("cancelled"));
+    let delivered = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    delivered.end("delivered", &Value::Null, None);
+    journal::close_dropped(&delivered, "cancelled");
+    let rows = journal::read(delivered.path()).unwrap().records;
+    let ends: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "end").collect();
+    assert_eq!((ends.len(), ends[0]["outcome"].clone()), (1, json!("delivered")));
+}
+
 #[test]
 fn a_torn_last_line_is_ignored_and_never_repaired() {
     let t = Temp::new("torn");
@@ -825,4 +847,65 @@ fn node_tests_that_leave_a_server_open_still_finish() {
     }
     assert_eq!(result["ok"], json!(true), "{result}");
     assert!(started.elapsed().as_secs() < 30, "finished when the tests did: {:?}", started.elapsed());
+}
+
+/// Founder decision 2026-11-26: in the protected terminal a command may write anywhere in the
+/// project, and «Review or undo» keeps working by comparing the project before and after each
+/// command: what a command created or changed (a picture too) is among the job's changes like
+/// a file written with write_file, and the undo takes it away.
+#[test]
+fn files_a_command_wrote_are_in_the_review_and_are_undone() {
+    let t = Temp::new("command-files");
+    write(&t.0, "main.py", "print('v1')\n");
+    std::fs::write(t.0.join("logo.png"), [0x89u8, b'P', b'N', b'G', 0, 1]).unwrap();
+    let ws = RustWs::open_at(&t.0, &config(), None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    assert_eq!(Workspace::terminal(&ws), "protected");
+    let cancel = Flag::default();
+    let contract = json!({"request": "Fai un grafico.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let attrs = ClassAttrs { shell: true, ..ClassAttrs::default() };
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, attrs, JobsConfig::default(), contract.clone(), s("fixture-model"), Value::Null);
+    let opened = journal::begin(&ws, json!({"model": "fixture-model", "request": contract["request"], "route": "developer"})).expect("journal");
+    // As the app runs a job: every process the workspace starts is recorded in the journal.
+    let journaled = journal::Journaled::new(&ws, opened.clone());
+    let h = host(&journaled, &cancel);
+    job.attach_journal(opened.clone());
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let line = "printf '\\211PNG\\000\\377' > chart.png && echo '{\"n\": 1}' > state.json && echo \"print('v2')\" >> main.py && printf '\\211PNG\\000\\002' > logo.png";
+    let (result, _) = crate::bridge::block_on(job.guarded_call(&h, "run_command", &json!({"command": line}), 1)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    journal::finish_job(&opened, &Ok(json!({"ok": true})), &ws);
+    let job_id = opened.job_id().to_string();
+    let rows = records(&t.0, &job_id);
+    assert_eq!(rows.iter().find(|r| r["kind"] == "command").expect("command")["backend"], "protected");
+    let changed: Vec<(String, String)> = rows.iter().filter(|r| r["kind"] == "file").map(|r| (r["path"].as_str().unwrap().to_string(), r["op"].as_str().unwrap().to_string())).collect();
+    assert_eq!(changed, [("chart.png", "create"), ("logo.png", "modify"), ("main.py", "modify"), ("state.json", "create")].map(|(p, o)| (p.to_string(), o.to_string())));
+
+    let review = journal::review(&t.0).unwrap();
+    let files: Vec<(&str, &str)> = review["files"].as_array().unwrap().iter().map(|f| (f["path"].as_str().unwrap(), f["op"].as_str().unwrap())).collect();
+    assert_eq!(files, [("chart.png", "added"), ("logo.png", "modified"), ("main.py", "modified"), ("state.json", "added")]);
+    assert_eq!(review["restorable"], json!(true), "{review}");
+    assert!(review["files"][2]["diff"].as_str().unwrap().contains("+print('v2')"), "a text file has its diff: {}", review["files"][2]);
+    assert_eq!(review["files"][0]["diff"], json!(""), "a picture has none");
+
+    // The undo, by the host's own workspace on the project (as the app opens it).
+    drop(ws);
+    let restored = restore(&t.0, &job_id).unwrap();
+    assert_eq!(restored["restored"].as_array().unwrap().len(), 4, "{restored}");
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("print('v1')\n"));
+    assert_eq!(std::fs::read(t.0.join("logo.png")).unwrap(), [0x89u8, b'P', b'N', b'G', 0, 1], "the picture is back byte for byte");
+    assert!(!t.0.join("chart.png").exists() && !t.0.join("state.json").exists());
+}
+
+/// Each model turn names the model and the level it thought at, as the engine applied them
+/// (the done frame's `earendel_reasoning`, 2026-11-29).
+#[test]
+fn each_model_turn_names_the_model_and_the_level_that_ran() {
+    let t = Temp::new("model-levels");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    opened.model_call(1, "actor", &json!({"eval_count": 3, "earendel_reasoning": {"model": "Qwen3.6 35B-A3B", "level": "acceso", "tokens": null, "effort": null}}));
+    let read = journal::read(opened.path()).unwrap();
+    let row = read.records.iter().find(|r| r["kind"] == "model").unwrap();
+    assert_eq!((row["model"].clone(), row["reasoning"].clone()), (json!("Qwen3.6 35B-A3B"), json!("acceso")), "{row}");
+    assert!(read.invalid.is_none() && !read.torn);
 }

@@ -49,8 +49,12 @@ pub const CHAT_PAGES_PER_ANSWER: usize = 2;
 /// only and asks for no key (as Ollama's API), Open WebUI needs a value to send.
 pub const VOICE_MODEL: &str = "earendel";
 pub const VOICE_KEY: &str = "local";
-/// The voice Arc speaks with unless the person picks another (the engine's speech server knows it).
-pub const VOICE_DEFAULT: &str = "it";
+/// The voice Arc speaks with unless the person picks another (the engine's speech server knows
+/// them, engine tts.rs `kokoro_voice`): Sara in Italian, Heart in English, after the app's language
+/// (prova guidata 2026-11-27: English answers were read with the Italian voice).
+pub fn voice_default() -> &'static str {
+    crate::language::pick("it", "af_heart")
+}
 /// Open WebUI's user setting that lets the person interrupt Arc by speaking.
 pub const VOICE_INTERRUPTION: &str = "voiceInterruption";
 
@@ -255,7 +259,7 @@ impl Config {
             set("AUDIO_TTS_OPENAI_API_BASE_URL", &audio);
             set("AUDIO_TTS_OPENAI_API_KEY", VOICE_KEY);
             set("AUDIO_TTS_MODEL", VOICE_MODEL);
-            set("AUDIO_TTS_VOICE", VOICE_DEFAULT);
+            set("AUDIO_TTS_VOICE", voice_default());
         } else {
             set("USER_PERMISSIONS_CHAT_TTS", "false");
             set("USER_PERMISSIONS_CHAT_CALL", "false");
@@ -378,7 +382,7 @@ impl Config {
             values.push(("audio.tts.openai.api_base_url", serde_json::json!(audio)));
             values.push(("audio.tts.openai.api_key", serde_json::json!(VOICE_KEY)));
             values.push(("audio.tts.model", serde_json::json!(VOICE_MODEL)));
-            values.push(("audio.tts.voice", serde_json::json!(VOICE_DEFAULT)));
+            values.push(("audio.tts.voice", serde_json::json!(voice_default())));
         }
         // Open WebUI seeds `tool_server.connections` from the environment only into a new database
         // (LEARNINGS 2026-11-01): Earendel's servers are merged into what is saved, the person's own
@@ -506,12 +510,37 @@ fn command_of(pid: i32) -> String {
 /// The owner of `port`'s listening sockets: `group` is the chat's process group, `None` when no
 /// chat runs (then any listener is another program's).
 pub fn owner(port: u16, group: Option<i32>) -> Owner {
-    let listed = Command::new("/usr/sbin/lsof").args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).output();
-    let pids: Vec<i32> = listed
-        .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect())
-        .unwrap_or_default();
+    let listeners = || {
+        Command::new("/usr/sbin/lsof")
+            .args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect())
+            .unwrap_or_default()
+    };
+    owner_from(listeners, || port_in_use(port), group, Duration::from_millis(300))
+}
+
+/// [`owner`] from what lists the listeners and what says the port answers. The two are asked one
+/// after the other: a chat that starts to listen between them answers on the port while the list
+/// is still empty (first start of 89a50780, 2026-11-26: «held by a program I cannot see (pid 0)»
+/// was Earendel's own chat, and the setup stopped). The list is asked again before anything is
+/// called a program that cannot be seen.
+pub fn owner_from(mut listeners: impl FnMut() -> Vec<i32>, in_use: impl Fn() -> bool, group: Option<i32>, pause: Duration) -> Owner {
+    let mut pids = listeners();
     if pids.is_empty() {
-        return if port_in_use(port) { Owner::Other { pid: 0, name: crate::language::tr("un programma che non vedo").into() } } else { Owner::Nobody };
+        if !in_use() {
+            return Owner::Nobody;
+        }
+        for _ in 0..3 {
+            std::thread::sleep(pause);
+            pids = listeners();
+            if !pids.is_empty() {
+                break;
+            }
+        }
+        if pids.is_empty() {
+            return if in_use() { Owner::Other { pid: 0, name: crate::language::tr("un programma che non vedo").into() } } else { Owner::Nobody };
+        }
     }
     for pid in pids {
         let pgid = unsafe { libc::getpgid(pid) };

@@ -132,9 +132,9 @@ enum SettingsCheck {
         // sight; they are a hover away.
         let card = { (role: String) in all(settings.pages[.models]![0]).first { $0.identifier?.rawValue == "model-" + role } }
         let cardTexts = { (role: String) in card(role).map { all($0).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title } } ?? [] }
-        expect(cardTexts("light") == ["Arc Light", "risposte rapide", "qwen3.5:9b", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
+        expect(cardTexts("light") == ["Arc Light", "veloce, smista le richieste", "qwen3.5:9b", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
         expect(cardTexts("medium").contains("scaricato") && cardTexts("heavy").contains("da scaricare") && cardTexts("heavy").contains("Scarica e configura")
-               && cardTexts("heavy").contains("codice e progetti"), "states and the stopped download: \(cardTexts("medium")) \(cardTexts("heavy"))")
+               && cardTexts("heavy").contains("il più grande, lavori difficili") && cardTexts("medium").contains("livello di lavoro su 64 GB"), "states and the stopped download: \(cardTexts("medium")) \(cardTexts("heavy"))")
         expect(!cardTexts("light").contains { $0.contains("/") || $0.contains("Q4_K_M") }, "the card speaks of the model, not its file")
         expect(card("light")?.toolTip?.contains("qwen3.5:9b · Q4_K_M") == true && card("light")?.toolTip?.contains("qwen3.5-9b.gguf") == true,
                "the tag and the file on hover: \(card("light")?.toolTip ?? "none")")
@@ -240,6 +240,14 @@ enum SettingsCheck {
         expect(SettingsWindowController.origin(size: SettingsStyle.windowSize, anchor: NSRect(x: 1700, y: 900, width: 760, height: 650), screen: screen) == NSPoint(x: 628, y: 320),
                "kept on the screen at the far corner")
         expect(settings.close.symbol == "xmark" && settings.close.superview != nil, "✕ at the top right")
+        // Prova guidata 2026-11-27: the ✕ did nothing. The strip that moves the window lies over the
+        // title bar area, above every view, and took the click. A click at the ✕ reaches the ✕.
+        if let window = settings.window, let content = window.contentView, let frameView = content.superview {
+            window.layoutIfNeeded()
+            let centre = settings.close.convert(NSPoint(x: settings.close.bounds.midX, y: settings.close.bounds.midY), to: nil)
+            let hit = content.hitTest(frameView.convert(centre, from: nil))
+            expect(hit === settings.close, "a click at the ✕ reaches it, not \(String(describing: hit))")
+        }
         for section in SettingsSection.allCases {
             for sub in section.subsections.indices {
                 settings.select(section, pane: sub)
@@ -435,7 +443,24 @@ enum SettingsCheck {
         expect(arc.approvalMode.titleOfSelectedItem == "Mai" && arc.approvalMode.itemTitles.contains("Solo rischiosi (consigliato)"), "today's default, the advised one named")
         arc.approvalMode.selectItem(at: 1)
         arc.hostChanged(arc.approvalMode)
+        // Terminale di Arc: protected from the start; «Aperto» only after the one warning.
+        expect(arc.terminalLevel.titleOfSelectedItem == "Protetto (consigliato)" && arc.terminalLevel.itemTitles == ["Protetto (consigliato)", "Chiedi", "Aperto"], "three levels, the first is the default")
+        var asked: [String] = []
+        SettingsConfirm.answer = { title in asked.append(title); return false }
+        arc.terminalLevel.selectItem(at: 2)
+        arc.terminalLevelChanged(arc.terminalLevel)
+        expect(asked == ["Aprire il terminale di Arc?"] && SettingsConfirm.lastText.contains("tutto quello che può il tuo account") && SettingsConfirm.lastText.contains("«Rivedi o annulla» copre solo la cartella del progetto"), "the warning says what opens and what the undo covers: \(SettingsConfirm.lastText)")
+        expect(arc.terminalLevel.indexOfSelectedItem == 0 && ArcHostSettings(url: host).terminalLevel == "protected", "Annulla leaves it protected")
+        SettingsConfirm.answer = { title in asked.append(title); return true }
+        arc.terminalLevel.selectItem(at: 2)
+        arc.terminalLevelChanged(arc.terminalLevel)
+        expect(asked.count == 2 && arc.terminalLevel.indexOfSelectedItem == 2 && ArcHostSettings(url: host).terminalLevel == "open", "confirmed: open, saved")
+        arc.terminalLevel.selectItem(at: 1)
+        arc.terminalLevelChanged(arc.terminalLevel)
+        expect(asked.count == 2 && ArcHostSettings(url: host).terminalLevel == "ask", "the other levels are saved without a question")
+        SettingsConfirm.answer = nil
         var file = try! JSONSerialization.jsonObject(with: Data(contentsOf: host)) as! [String: Any]
+        expect(file["terminal_level"] as? String == "ask", "the level is in the host's file: \(file)")
         expect(file["personality"] as? String == "concisa" && file["time_zone"] as? String == "Asia/Tokyo" && file["max_turns"] as? Int == 120
                && file["redact_secrets"] as? Bool == false && file["approval_minutes"] as? Int == 5 && file["max_helpers"] == nil
                && file["approval_mode"] as? String == "risky", "host file: \(file)")
@@ -512,6 +537,20 @@ enum SettingsCheck {
         let download = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-medium" }
         download?.performClick(nil)
         expect(sent.contains { $0.0 == "POST" && $0.1 == "/earendel/downloads/resume" }, "download resumed: \(sent.map(\.1))")
+        // 64 GB: Arc Heavy is downloaded when the person chooses it; its card's button starts it.
+        settings.fetch = { path, done in
+            done(path == "/earendel/status" ? 200 : 0, path == "/earendel/status" ? ["downloads": ["models": [
+                ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true],
+                ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "on_request", "usable": false],
+            ]]] : nil)
+        }
+        settings.show(.models, pane: 0)
+        expect(settings.localRows.map(\.canDownload) == [false, false, true], "Heavy on request: \(settings.localRows.map(\.canDownload))")
+        sent.removeAll()
+        let heavyDownload = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }
+        heavyDownload?.performClick(nil)
+        expect(sent.contains { $0.0 == "POST" && $0.1 == "/earendel/models/download" && $0.2?["role"] as? String == "heavy" }, "Heavy's download asked: \(sent.map { ($0.1, $0.2 ?? [:]) })")
+        sent.removeAll()
 
         // Nel cloud (final26 point 25): key, then «Collega», the provider's models with the table's
         // prices, a first choice of the suggested one, a switch per model, the budget at a click.
@@ -668,19 +707,32 @@ enum SettingsCheck {
                && factTexts.contains("Memoria unificata"), "Questo Mac on one line: \(factTexts)")
         let groups = all(page2).compactMap { $0 as? SettingsGroup }
         let tag = { (title: String) in groups.first { $0.title == title }?.headerRow.map { all($0).compactMap { $0 as? SettingsBadge }.map(\.text) } }
-        expect(groups.map(\.title).prefix(7) == ["Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Per Arc Light", "Per Arc Medium", "Per Arc Heavy"]
-               && groups.allSatisfy(\.isList) && tag("Altri modelli, divisi per ruolo") == ["5"] && tag("Per Arc Medium") == ["19,0–91,9 GB"] && tag("Per Arc Heavy") == ["18,0 GB"],
-               "groups: \(groups.map(\.title)), \(tag("Per Arc Medium") ?? [])")
-        expect(groups.first { $0.title == "Per Arc Heavy" }?.rows.compactMap { $0.identifier?.rawValue } == ["offer-coder.gguf", "offer-glm.gguf"], "Heavy's models under Heavy")
+        // Prova guidata 2026-11-27 (defect 9): the three levels read as one list, and Gemma 4 26B-A4B,
+        // Arc Medium's model, sat under Heavy because the page guessed the level from the size and
+        // «esperti misti». Each model sits under the level the engine's catalog gives it; each level
+        // is a block of its own, its heading larger than the models' names, its model in use named
+        // in its note and listed first.
+        expect(groups.map(\.title).prefix(7) == ["Motore locale", "Questo Mac", "Arc oggi usa", "Altri modelli, divisi per ruolo", "Arc Light", "Arc Medium", "Arc Heavy"]
+               && groups.allSatisfy(\.isList) && tag("Altri modelli, divisi per ruolo") == ["5"] && tag("Arc Medium") == ["19,0 GB"] && tag("Arc Heavy") == ["18,0–91,9 GB"],
+               "groups: \(groups.map(\.title)), \(tag("Arc Medium") ?? [])")
+        expect(groups.first { $0.title == "Arc Heavy" }?.rows.compactMap { $0.identifier?.rawValue } == ["offer-coder.gguf", "offer-big.gguf", "offer-glm.gguf"], "Heavy's models under Heavy")
+        let lightLevel = groups.first { $0.title == "Arc Light" }!
+        expect(lightLevel.footnote?.stringValue.contains("In uso: Granite 4.2 8B") == true && lightLevel.rows.first?.identifier?.rawValue == "offer-g8.gguf",
+               "the level's model in use first: \(lightLevel.footnote?.stringValue ?? "")")
+        let rowTitle = all(coder).compactMap { $0 as? NSTextField }.first { $0.stringValue == "Qwen3-Coder 30B-A3B" }
+        expect((lightLevel.header.font?.pointSize ?? 0) >= 18 && (lightLevel.header.font?.pointSize ?? 0) > (rowTitle?.font?.pointSize ?? 99),
+               "a level's heading stands above its models: \(lightLevel.header.font?.pointSize ?? 0) vs \(rowTitle?.font?.pointSize ?? 0)")
+        let gemma = ModelOffer(["role": "medium", "name": "Gemma 4 26B-A4B", "file": "gemma.gguf", "params": "25,2 miliardi, 3,8 attivi", "size_bytes": 27_000_000_000])!
+        expect(gemma.tier == "medium", "a catalog model is under the level the engine gives it: \(gemma.tier)")
         // «Cambia» on a card: the page goes to that level's models.
         let arcPage = page2 as! SettingsPageView
         arcPage.reveal(arcPage.stack)
         button("change-heavy")?.performClick(nil)
-        let heavyGroup = groups.first { $0.title == "Per Arc Heavy" }!
+        let heavyGroup = groups.first { $0.title == "Arc Heavy" }!
         let heavyTop = heavyGroup.convert(heavyGroup.bounds, to: arcPage.documentView!).minY - 12
         let lastTop = arcPage.documentView!.bounds.height - arcPage.contentView.bounds.height
         expect(arcPage.contentView.bounds.minY > 0 && abs(arcPage.contentView.bounds.minY - min(heavyTop, lastTop)) < 1,
-               "Cambia scrolls to Per Arc Heavy: \(arcPage.contentView.bounds.minY)")
+               "Cambia scrolls to Arc Heavy: \(arcPage.contentView.bounds.minY)")
         // «Scarica e usa come Heavy» asks first, with the GB and the level; declined, nothing starts.
         SettingsConfirm.answer = { _ in false }
         button("coder.gguf")?.performClick(nil)
@@ -772,6 +824,27 @@ enum SettingsCheck {
         openaiCard.open(false)
         expect(providers.cards["chatgpt"]!.header.detailLabel.stringValue == "Collegato · persona@example.com", "ChatGPT: \(providers.cards["chatgpt"]!.header.detailLabel.stringValue)")
         expect(settings.cloudModels.page.row("cloud-model-anthropic/claude-opus-5-5") != nil, "Modelli › Nel cloud lists the chosen models")
+        // Prova guidata 2026-11-27 (defect 10): connected without the plan permission, the row said
+        // «Ricollega e consenti…» and showed only «Gestisci l'utilizzo»: the card had taken the row's
+        // button and, ChatGPT being connected, put it nowhere. The row has Ricollega (which signs in
+        // again asking for the plan) and Scollega, each in a window, and the card its own button.
+        let chatgptRowButtons = { () -> [NSButton] in
+            all(providers.accounts.chatgptRow).compactMap { $0 as? NSButton }.filter { !$0.isHiddenOrHasHiddenAncestor && $0.window != nil }
+        }
+        providers.cards["chatgpt"]!.open(true)
+        var sentPaths: [String] = []
+        providers.accounts.send = { path, done in sentPaths.append(path); done(0, nil) }
+        let accountSent = { () -> [String] in sentPaths }
+        providers.accounts.render(CloudState(["enabled": true, "providers": [:], "chatgpt": ["state": "plan_disabled", "email": "persona@example.com", "plan_usage": false]]))
+        expect(chatgptRowButtons().map(\.title) == ["Gestisci l’utilizzo", "Scollega", "Ricollega"], "plan not granted: \(chatgptRowButtons().map(\.title))")
+        chatgptRowButtons().first { $0.title == "Ricollega" }?.performClick(nil)
+        expect(accountSent() == ["/earendel/cloud/chatgpt/connect"], "Ricollega signs in again: \(accountSent())")
+        expect((providers.cards["chatgpt"]!.actions.arrangedSubviews.first as? NSButton)?.title == "Ricollega", "the card says it too")
+        providers.accounts.render(CloudState(["enabled": true, "providers": [:], "chatgpt": ["state": "connected", "email": "persona@example.com", "plan_usage": true]]))
+        expect(chatgptRowButtons().map(\.title) == ["Gestisci l’utilizzo", "Scollega"], "connected: \(chatgptRowButtons().map(\.title))")
+        providers.accounts.render(CloudState(["enabled": true, "providers": [:], "chatgpt": ["state": "needs_sign_in", "email": "persona@example.com"]]))
+        expect(chatgptRowButtons().map(\.title) == ["Ricollega"], "signed out by OpenAI: \(chatgptRowButtons().map(\.title))")
+        providers.cards["chatgpt"]!.open(false)
         providers.accounts.render(nil)
         providers.cards["mac"]!.chevron.performClick(nil)
         expect(settings.current == .models && settings.sub == 0, "Questo Mac opens Modelli › Sul Mac")

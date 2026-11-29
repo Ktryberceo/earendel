@@ -1,6 +1,6 @@
-// Ragionamento in the composer: a switch and four levels beside the model, saved per chat; every chat
-// request carries the choice in X-Earendel-Thinking (the host and the chat filter turn it into the
-// engine's thinking budget: tests/test_chat_thinking.py, task_loop tests).
+// Ragionamento in the composer: a switch, Automatico and On beside the model (founder, 2026-11-29: no
+// token levels for a model with only on and off), saved per chat; every chat request carries the choice
+// in X-Earendel-Thinking (tests/test_chat_thinking.py, task_loop tests). A stored old level is Automatico.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -73,8 +73,8 @@ assert.match(trigger.textContent, /^Automatico/, 'default: on, Automatico (the h
 assert.equal(menu.getAttribute('hidden'), '');
 const toggle = menu.children.find((c) => c.attributes.role === 'menuitemcheckbox');
 const levels = menu.children.filter((c) => c.attributes.role === 'menuitemradio');
-assert.deepEqual(levels.map((row) => row.children[0].textContent), ['Automatico', 'Rapido', 'Equilibrato', 'Accurato', 'Profondo'], 'names in words');
-assert.ok(levels.slice(1).every((row) => /token/.test(row.children[0].children[0].textContent)), 'the tokens as the detail');
+assert.deepEqual(levels.map((row) => row.children[0].textContent), ['Automatico', 'Acceso'], 'names in words, no token caps');
+assert.ok(levels.every((row) => !/token/.test(row.children[0].children[0].textContent)), 'no token cap as a detail');
 assert.equal(toggle.attributes['aria-checked'], 'true');
 
 const chat = 'http://127.0.0.1:47321/api/chat/completions';
@@ -89,21 +89,21 @@ const chat = 'http://127.0.0.1:47321/api/chat/completions';
   assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto');
   storage['earendel-thinking:old-chat'] = JSON.stringify({on: true, level: 'alto', picked: true});
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'alto', 'a picked Profondo stays');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto', 'a picked Profondo only capped thinking: Automatico now');
   location.pathname = '/';
 
   // A new chat: the choice is kept as the next chats' start, and saved for the chat once it has an id.
   click(trigger);
   assert.equal(menu.getAttribute('hidden'), null);
-  click(levels[2]);
+  click(levels[1]);
   assert.equal(menu.getAttribute('hidden'), '', 'picking a level closes the menu');
-  assert.match(trigger.textContent, /^Equilibrato/);
-  assert.equal(levels[2].attributes['aria-checked'], 'true');
+  assert.match(trigger.textContent, /^Acceso/);
+  assert.equal(levels[1].attributes['aria-checked'], 'true');
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'basso');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'acceso');
   location.pathname = '/c/chat-a';
   timers.forEach((tick) => tick());
-  assert.deepEqual(JSON.parse(storage['earendel-thinking:chat-a']), {on: true, level: 'basso', picked: true});
+  assert.deepEqual(JSON.parse(storage['earendel-thinking:chat-a']), {on: true, level: 'acceso', picked: true});
 
   // Off for this chat: every level is unavailable and the request says "spento".
   click(toggle);
@@ -117,9 +117,9 @@ const chat = 'http://127.0.0.1:47321/api/chat/completions';
   storage['earendel-thinking:chat-b'] = JSON.stringify({on: true, level: 'medio'});
   location.pathname = '/c/chat-b';
   timers.forEach((tick) => tick());
-  assert.match(trigger.textContent, /^Accurato/);
+  assert.match(trigger.textContent, /^Automatico/, 'a stored Accurato is Automatico');
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'medio');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto');
   location.pathname = '/c/chat-a';
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'spento');

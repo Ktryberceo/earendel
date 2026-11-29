@@ -23,6 +23,14 @@ use std::time::Duration;
 
 static STOP: AtomicBool = AtomicBool::new(false);
 
+/// How often the engine looks for the app it follows; it stops after two misses in a row, so within
+/// about 2 s of Quit, a crash or Force Quit (was 5 s, 5-10 s).
+const FOLLOW_EVERY: Duration = Duration::from_secs(1);
+/// llama-server's TERM before KILL when the engine stops.
+const STOP_GRACE: Duration = Duration::from_secs(3);
+/// The whole stop (models, then the API's threads); the process exits after it in any case.
+const STOP_LIMIT: Duration = Duration::from_secs(5);
+
 extern "C" fn on_signal(_: libc::c_int) {
     STOP.store(true, Ordering::SeqCst);
 }
@@ -313,9 +321,46 @@ fn serve() -> i32 {
     // Dictation and voice conversation: the servers bundled in `voice/` beside this binary.
     let voice_dir = std::env::var("EARENDEL_VOICE_DIR").ok().filter(|p| !p.is_empty()).map(PathBuf::from)
         .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("voice"))));
-    cfg.voice = voice_dir
-        .and_then(|d| earendel_engine::voice::from_manifest(&d, dir.join("voice-work"), &dir))
-        .map(|v| Arc::new(earendel_engine::voice::Voice::new(v)));
+    // The voice's weights may not be inside the app (bundle-voice.sh with EARENDEL_VOICE_WEIGHTS=download):
+    // they are fetched after the first chat, right after Light, and the voice says how far meanwhile.
+    let progress = cfg.downloads.clone();
+    let percent: Arc<dyn Fn(&str) -> Option<f64> + Send + Sync> = Arc::new(move |id: &str| progress.get(id).and_then(|p| p.percent()));
+    let voice = voice_dir.and_then(|d| earendel_engine::voice::from_manifest_in(&d, dir.join("voice-work"), &dir, &settings::support_dir(), Some(percent)));
+    if let Some(v) = &voice {
+        cfg.pieces = v.pieces.clone();
+        if !cfg.background.is_empty() {
+            let at = cfg.background.len().min(1);
+            for (i, p) in v.pieces.iter().enumerate() {
+                cfg.background.insert(at + i, p.id.clone());
+            }
+        }
+        for p in &v.pieces {
+            log(&format!("{}: {}", p.title(), match p.located(&settings::support_dir()) {
+                Some(at) => format!("used from {}", at.display()),
+                None => "not on this Mac yet: downloaded in the background".to_string(),
+            }));
+        }
+    }
+    cfg.voice = voice.map(|v| Arc::new(earendel_engine::voice::Voice::new(v)));
+    // Stopped with the models at Quit: an exit that cannot wait for the API's threads drops nothing.
+    let voice_at_stop = cfg.voice.clone();
+    // The package mirror (not in the app: the notary refuses its unsigned binaries), right after Light:
+    // the Python wheels (pandas, pytest in minutes), then npm, then the crates, then the voice.
+    let support = settings::support_dir();
+    let mirror: Vec<earendel_engine::pieces::Piece> = [earendel_engine::mirror::python_piece(), earendel_engine::mirror::npm_piece(), earendel_engine::mirror::cargo_piece()].into_iter().flatten().collect();
+    for (i, p) in mirror.into_iter().enumerate() {
+        if !cfg.background.is_empty() {
+            cfg.background.insert((1 + i).min(cfg.background.len()), p.id.clone());
+        }
+        let eco = earendel_engine::mirror::ecosystem(&p.id).unwrap_or("");
+        log(&format!("{}: {}", p.title(), if p.missing(&support) { "not on this Mac yet: downloaded in the background" } else { "in place" }));
+        if p.verified(&support) {
+            let _ = earendel_engine::mirror::finished(&support, &p);
+        } else if p.missing(&support) {
+            let _ = earendel_engine::mirror::set_status(&support, eco, "queued", 0.0);
+        }
+        cfg.pieces.insert(i, p);
+    }
     let facade = match Facade::start(cfg) {
         Ok(f) => f,
         Err(e) => {
@@ -323,10 +368,17 @@ fn serve() -> i32 {
             return 2;
         }
     };
-    let mut spec = ProcessSpec::new(program, router_port, dir.join("llama-server.log"), dir.join("llama-server.pid"));
-    spec.args = router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin, slot_save_path: Some(slot_dir) });
+    // llama-server runs under `earendel-engine guard`, in the router's process group: an engine killed
+    // outright (SIGKILL, an abort) can stop nothing, so the guard stops the group once it is gone.
+    let guard = std::env::current_exe().unwrap_or_default();
+    let mut spec = ProcessSpec::new(guard, router_port, dir.join("llama-server.log"), dir.join("llama-server.pid"));
+    spec.args = vec!["guard".into(), std::process::id().to_string(), "--".into(), program.display().to_string()];
+    spec.args.extend(router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin, slot_save_path: Some(slot_dir) }));
     spec.env = vec![("LLAMA_CACHE".into(), dir.join("cache").display().to_string())];
     spec.env.extend(earendel_engine::slots::debug_env(&|k| std::env::var(k).ok()));
+    // TERM, then KILL after this: llama-server ends within a second when idle (log 2026-11-28); one
+    // that does not must not keep tens of GB after Quit (release notes: everything stops in about 10 s).
+    spec.stop_timeout = STOP_GRACE;
     let sup = Arc::new(Supervisor::start(spec));
     *status_slot.lock().unwrap() = Some(sup.clone());
     log(&format!("serving Ollama's API on 127.0.0.1:{}, llama.cpp {} router on {router_port}", facade.port(), earendel_engine::LLAMA_CPP_RELEASE));
@@ -358,7 +410,7 @@ fn serve() -> i32 {
         std::thread::sleep(Duration::from_millis(200));
         since_check += Duration::from_millis(200);
         if let Some(app) = &follow {
-            if since_check >= Duration::from_secs(5) {
+            if since_check >= FOLLOW_EVERY {
                 since_check = Duration::ZERO;
                 if watch.observe(earendel_engine::downloads::app_running(app)) {
                     log(&format!("{app} is no longer running"));
@@ -369,22 +421,80 @@ fn serve() -> i32 {
     }
     log("stopping");
     *status_slot.lock().unwrap() = None;
-    // llama-server first, then the API's threads, within 20 s: a thread inside a load or a
-    // download never keeps the engine (and the models' memory) alive after the app quit.
-    let models = move || match Arc::try_unwrap(sup) {
-        Ok(sup) => sup.stop(),
-        Err(_) => log("supervisor still referenced; it stops at exit"),
+    let router = sup.status().pid;
+    // llama-server (and the voice servers) first, then the API's threads, within STOP_LIMIT: a
+    // thread inside a load or a download never keeps the engine (and the models' memory) alive
+    // after the app quit (2026-11-28: 20 s for the threads plus 15 s of grace kept them 25-35 s).
+    let models_done = Arc::new(AtomicBool::new(false));
+    let done = models_done.clone();
+    let models = move || {
+        if let Some(v) = &voice_at_stop {
+            v.stop_all();
+        }
+        match Arc::try_unwrap(sup) {
+            Ok(sup) => sup.stop(),
+            Err(_) => log("supervisor still referenced; it stops at exit"),
+        }
+        done.store(true, Ordering::SeqCst);
     };
-    if !earendel_engine::supervisor::shut_down(models, move || facade.stop(), Duration::from_secs(20)) {
-        log("the API's threads did not end within 20 s (a load or a download was waiting): exiting anyway");
+    if !earendel_engine::supervisor::shut_down(models, move || facade.stop(), STOP_LIMIT) {
+        log(&format!("the stop did not end within {} s (a load or a download was waiting): exiting anyway", STOP_LIMIT.as_secs()));
+    }
+    // The router not yet reaped (so its pid is still its own): KILL its whole group, its model
+    // servers with it, before exiting.
+    if let Some(pid) = router.filter(|_| !models_done.load(Ordering::SeqCst)) {
+        unsafe { libc::kill(-(pid as i32), libc::SIGKILL) };
+        log("llama-server killed at exit");
     }
     log("stopped");
     0
 }
 
+/// `earendel-engine guard <engine-pid> -- <program> <args…>`: runs `program` (llama-server) as its
+/// child in the guard's own process group (the supervisor makes it lead one) and ends with it. Once
+/// the engine is no longer its parent (killed outright, crashed), it stops the whole group: llama-server
+/// and the model servers it started, TERM then KILL after [`STOP_GRACE`] (2026-11-29: a router whose
+/// engine was SIGKILLed kept tens of GB until the next start). A TERM to the group from the engine's
+/// own stop ends the guard at once, as before.
+fn guard(args: &[String]) -> i32 {
+    let (Some(parent), Some(at)) = (args.first().and_then(|p| p.parse::<i32>().ok()), args.iter().position(|a| a == "--")) else {
+        eprintln!("usage: earendel-engine guard <engine-pid> -- <program> [args…]");
+        return 2;
+    };
+    let Some(program) = args.get(at + 1) else { return 2 };
+    let mut child = match std::process::Command::new(program).args(&args[at + 2..]).spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            log(&format!("guard: cannot start {program}: {e}"));
+            return 1;
+        }
+    };
+    loop {
+        if let Ok(Some(status)) = child.try_wait() {
+            return status.code().unwrap_or(1);
+        }
+        if unsafe { libc::getppid() } != parent {
+            log("the engine is gone: stopping llama-server and its model servers");
+            unsafe {
+                libc::signal(libc::SIGTERM, libc::SIG_IGN);
+                libc::kill(0, libc::SIGTERM);
+            }
+            let t = std::time::Instant::now();
+            while t.elapsed() < STOP_GRACE && !matches!(child.try_wait(), Ok(Some(_))) {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            // Whatever is left in the group, this guard with it.
+            unsafe { libc::kill(0, libc::SIGKILL) };
+            return 1;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let code = match args.get(1).map(String::as_str) {
+        Some("guard") => guard(&args[2..]),
         Some("serve") => serve(),
         Some("selected") => {
             println!("{}", settings::choose(&settings_file(), std::env::var("EARENDEL_MODEL_ENGINE").ok().as_deref()).as_str());

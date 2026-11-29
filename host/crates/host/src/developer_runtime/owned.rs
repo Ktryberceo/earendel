@@ -3,6 +3,9 @@
 //! owner directories, job records and replays, the saved chat, the workspace and the job).
 
 use crate::language::{tr, trf};
+
+/// The brief, folded among a delivered job's steps (in the person's language).
+pub const BRIEF_STEP: &str = "Cosa avevo previsto";
 use super::py;
 use super::{finally, kw, s, uuid4, uuid4_hex, window_ok, Mode, Rt, RtErr, R};
 use crate::chat_agent::support::monotonic;
@@ -531,7 +534,8 @@ impl<'e> Rt<'e> {
             .unwrap_or(Value::Null);
         let acceptance = self.get(&result_ref, "acceptance")?;
         let files = self.get(&result_ref, "delivered_files")?;
-        let run_only = py::dget(&contract, "run_only")? == json!(true);
+        // The job's own mode when it says it: a run-only contract on an empty project made files.
+        let run_only = py::dget(&contract, "run_only")? == json!(true) && self.dict_get_default(&result_ref, "run_only", json!(true))? != json!(false);
         let mut text = if run_only {
             super::run_only_text(&acceptance, &self.get(&result_ref, "finish_summary")?)
         } else {
@@ -558,7 +562,7 @@ impl<'e> Rt<'e> {
             // The brief was shown in the future tense while the job started; once done it is a
             // folded step, not a promise above the result (S4, 2026-10-28).
             let understood = earendel_job::developer_brief::understood(&brief, 10).map_err(brief_error)?;
-            self.sync(&live, Some("note"), vec![s("Cosa avevo previsto"), s(&understood)])?;
+            self.sync(&live, Some("note"), vec![s(tr(BRIEF_STEP)), s(&understood)])?;
         }
         if py::truthy(&brief) {
             // A target no code can guarantee is said again with the result (live test 2026-10-30).
@@ -1186,10 +1190,20 @@ impl<'e> Rt<'e> {
             );
             saved["history"].as_object_mut().unwrap().insert("currentId".into(), message_id.clone());
         }
+        // The page sets its header only on Open WebUI's title event, which a job's chat never got:
+        // the tab had the title, the header read «New Chat» (prova guidata 2026-11-28).
+        let request_text = py::dget(&user, "content")?;
+        let title = super::job_chat_title(saved["title"].as_str().unwrap_or(""), request_text.as_str().unwrap_or(""));
+        saved.as_object_mut().unwrap().insert("title".into(), json!(title));
         let request = py::dumps(&json!({"chat": saved}), &Dumps::default())?.into_bytes();
         let (status, _) = self.exchange(lp, "POST", &path, &json_headers, Some(request), None)?;
         if !py::eq(&status, &json!(200)) {
             return Err(RtErr::value("project_chat_unavailable"));
+        }
+        let title_event = py::dumps(&json!({"type": "chat:title", "data": title}), &Dumps::default())?.into_bytes();
+        let event_path = format!("{path}/messages/{}/event", py::quote(message_id)?);
+        if let Err(e) = self.exchange(lp, "POST", &event_path, &json_headers, Some(title_event), Some(3.0)) {
+            eprintln!("earendel: chat title event not sent: {e:?}");
         }
         self.set(turn, "chat_id", chat_id.clone())?;
         let binding = self.activity_identity(turn)?;
@@ -1392,6 +1406,9 @@ pub fn stop_facts_text(facts: Option<&Value>) -> String {
     let notes: Vec<String> = py::items(&facts["notes"]).unwrap_or_default().iter().map(|n| format!("- {}", py::str_of(n))).collect();
     if !notes.is_empty() {
         text.push_str(&trf!("\n\nDa guardare quando lo provi:\n{}", notes.join("\n")));
+    }
+    if let Some(line) = earendel_job::developer_checker::reasoning_line(py::items(&facts["facts"]).as_deref().unwrap_or(&[])) {
+        text.push_str(&format!("\n\n{line}"));
     }
     text
 }

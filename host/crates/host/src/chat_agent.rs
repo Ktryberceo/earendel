@@ -99,9 +99,12 @@ pub const TEXT_MAX_BYTES: usize = 64 * 1024;
 pub const READ_IN_CHAT_BYTES: usize = 4 * 1024;
 pub const PROJECT_HEADER: &str = "x-earendel-project";
 /// The composer's Ragionamento level for this chat (loader.js), copied into the body under
-/// THINKING_KEY for the chat filter (context_budget.cap_chat_thinking), which owns the levels.
+/// THINKING_KEY for the chat filter (context_budget.apply_chat_thinking): off, on, a named effort.
 pub const THINKING_HEADER: &str = "x-earendel-thinking";
 pub const THINKING_KEY: &str = "earendel_thinking";
+/// The level the person picked in the composer (never Automatico), for a job this message starts:
+/// developer_runtime::project_request copies it into the contract's `thinking`.
+pub const JOB_THINKING_KEY: &str = "earendel_job_thinking";
 pub const RUNTIMES: [&str; 4] = ["rust", "python", "node", "shell"];
 pub const FILE_FORMATS: [&str; 18] =
     ["pdf", "csv", "txt", "md", "json", "html", "docx", "xlsx", "py", "js", "ts", "css", "xml", "yaml", "yml", "sh", "swift", "rs"];
@@ -1191,7 +1194,10 @@ pub fn route_request(
     // route, then 34k tokens read again). A turn that asks for no work is the chat then; one that does
     // still asks the model (Heavy as classifier also chose projects for read-only requests, see
     // AGENT_MODELS).
-    if !project_mode && decide.is_none() && !asks_for_work(&current) && !shows_other_work(body, &current, history, routes, true)?
+    // The shortcut needs a positive sign of a question (a question mark), never only the absence of a
+    // work word: «Set up a tiny Express server…» and «I'd like a brick breaker…» have none of the
+    // listed words and were taken for a chat (collaudo 2026-11-26: both failed in about 10 s).
+    if !project_mode && decide.is_none() && current.contains('?') && !asks_for_work(&current) && !shows_other_work(body, &current, history, routes, true)?
         && stream.router_away()
     {
         let mut route = empty_action("chat");
@@ -1305,10 +1311,13 @@ const QUESTION_PREPOSITIONS: [&str; 21] = ["in", "a", "ad", "da", "di", "per", "
 /// Words a follow-up question may start with before its question word ("e quale conviene?").
 const QUESTION_LEADS: [&str; 8] = ["e", "ma", "and", "but", "allora", "ok", "okay", "so"];
 /// Phrases that ask Arc to make or do something, also inside a question ("mi fai un'app?").
-const ASKS_FOR_WORK: [&str; 26] = [
+const ASKS_FOR_WORK: [&str; 37] = [
     "puoi", "potresti", "riesci", "riusciresti", "mi fai", "mi crei", "mi scrivi", "mi generi", "mi prepari", "mi esporti",
     "mi converti", "fammi", "creami", "scrivimi", "che ne dici di", "ti va di", "vuoi", "can you", "could you", "would you",
     "will you", "please", "per favore", "how about", "what about", "let s",
+    // A wish («I'd like a brick breaker…») may be for a thing to make: the classifier reads it.
+    "i d like", "i would like", "i want", "i need", "i d love", "vorrei", "voglio", "mi serve", "mi servirebbe", "mi piacerebbe",
+    "ho bisogno",
 ];
 /// Verbs of making or running that turn a lead-in ("Scrivi un programma: …") into a request.
 const WORK_VERBS: [&str; 24] = [
@@ -1767,9 +1776,16 @@ pub fn project_mode_requested(headers: &Value) -> Result<bool, Raise> {
     Ok(text::strip(&py_str(&value)) == "1")
 }
 
-/// The level named by THINKING_HEADER, lower-cased: one plain word of at most 16 letters, else None.
+/// The level named by THINKING_HEADER, lower-cased: one plain word of at most 16 letters, or a
+/// model's named effort as `effort:<value>` (a value of at most 16 of `a-z 0-9 . _ -`,
+/// earendel_core::thinking), else None.
 pub fn thinking_level(headers: &Value) -> Option<String> {
     let level = text::strip(headers.get(THINKING_HEADER)?.as_str()?).to_lowercase();
+    if let Some(value) = level.strip_prefix("effort:") {
+        let ok = !value.is_empty() && value.len() <= 16 && value.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+            && value.as_bytes()[0].is_ascii_alphanumeric();
+        return ok.then_some(level);
+    }
     (!level.is_empty() && level.len() <= 16 && level.bytes().all(|b| b.is_ascii_lowercase())).then_some(level)
 }
 

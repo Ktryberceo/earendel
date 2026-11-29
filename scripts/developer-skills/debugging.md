@@ -41,7 +41,7 @@ If two attempts at the same fix have failed, STOP editing. Then:
    - the input is not what you think (encoding, delimiter, trailing newline, BOM, CRLF);
    - the code that runs is not the code you edited (stale build/app: run rust_build again);
    - the expectation is wrong (re-read the request and its examples literally);
-   - an environment limit (sandbox: no network beyond the leased loopback ports, no /tmp, no sibling imports, no installs);
+   - an environment limit (the terminal is closed outside the project: no network beyond the leased loopback ports, no /tmp, only the libraries of the offline mirror);
    - a type or rounding detail (integer division, float formatting, Decimal from float).
 2. Pick the likeliest and check it with one command that can prove it wrong.
 3. Change one thing based on what the command showed.

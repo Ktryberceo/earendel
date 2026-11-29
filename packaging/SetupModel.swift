@@ -130,7 +130,7 @@ struct SetupState {
         let percentField = number(event["percent"])
         if done == nil, let pair = gigabytePair(event["detail"] as? String ?? "") { (done, total) = pair }
         guard event["phase"] as? String == "downloading", done != nil || percentField != nil else { return nil }
-        let name = (event["label"] as? String) ?? (event["model"] as? String)
+        let name = (event["label"] as? String).map(engineLabel) ?? (event["model"] as? String)
             ?? (message.isEmpty ? download?.name : nil) ?? modelName(in: event["message"] as? String ?? "")
         var progress = DownloadProgress(name: name, done: done, total: total)
         if let done, let total, total > 0 {
@@ -344,6 +344,15 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("Nessun livello di Arc entra adesso nella memoria libera del Mac: \($0[0]). Chiudi le app che usano più memoria e premi Riprova.") }),
     ("%@ non entra nella memoria di questo Mac e non lo scarico: rispondo con %@.",  // i18n: keep, matched, not shown
      { L("\($0[0]) non entra nella memoria di questo Mac e non lo scarico: rispondo con \($0[1]).") }),
+    // 2026-11-26 15:40: the level the engine keeps (Medium on 64 GB, Light on smaller Macs), named with its model.
+    ("Rispondo con %@, il livello che entra nella memoria di questo Mac. %@ è per i Mac con più memoria: lo uso quando lo scegli.",  // i18n: keep, matched, not shown
+     { L("Rispondo con \($0[0]), il livello che entra nella memoria di questo Mac. \($0[1]) è per i Mac con più memoria: lo uso quando lo scegli.") }),
+    ("Rispondo con %@, il livello che entra nella memoria di questo Mac.",  // i18n: keep, matched, not shown
+     { L("Rispondo con \($0[0]), il livello che entra nella memoria di questo Mac.") }),
+    ("%@ non è pronto in questo avvio: %@. Intanto rispondo con %@.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) non è pronto in questo avvio: \($0[1]). Intanto rispondo con \($0[2]).") }),
+    ("%@ si scarica in background: intanto rispondo con %@, poi %@ prende il suo posto da solo.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) si scarica in background: intanto rispondo con \($0[1]), poi \($0[2]) prende il suo posto da solo.") }),
     ("%@ pronto.", { L("\($0[0]) pronto.") }),  // i18n: keep, matched, not shown
 ]
 
@@ -391,7 +400,7 @@ func decimal(_ value: Double, digits: Int) -> String {
 }
 
 /// Numbers follow the words: English only when the English texts are there.
-private var englishNumbers: Bool { L10n.isEnglish && !L10n.table.isEmpty }
+private var englishNumbers: Bool { L10n.englishNumbers }
 
 func remainingText(_ seconds: Double) -> String {
     let s = max(0, Int(seconds.rounded()))

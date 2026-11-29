@@ -57,6 +57,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     let approvalTimeout = SettingsControl.popup(ArcSettingsPages.approvalChoices.map { L("\($0) minuti") }, nil, nil)
     static let approvalChoices = [2, 5, 10, 15, 30]
     let approvalMode = SettingsControl.popup(ArcHostSettings.approvalModes.map(\.title), nil, nil)
+    let terminalLevel = SettingsControl.popup(ArcHostSettings.terminalLevels.map(\.title), nil, nil)
     private let allowedSlot = NSStackView()
     private(set) var allowedRows: [SettingsRow] = []
 
@@ -93,6 +94,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
     var onShortcutsChanged: (() -> Void)?
     var onVoiceChanged: (() -> Void)?
+    /// A voice picked in the voice menu (the chat applies it at once).
+    var onVoicePicked: (() -> Void)?
     var onImportRepository: ((URL) -> Void)?
     /// One request to the host or the chat (method, path, body); tests replace it.
     var request: (String, String, [String: Any]?, @escaping (Int, [String: Any]?) -> Void) -> Void = { _, _, _, done in done(0, nil) }
@@ -246,16 +249,18 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         wire(approvalTimeout, #selector(hostChanged(_:)))
         wire(approvalMode, #selector(hostChanged(_:)))
         hostRows["approvalMode"] = SettingsRow("approvalMode", control: approvalMode)
+        wire(terminalLevel, #selector(terminalLevelChanged(_:)))
+        hostRows["terminalLevel"] = SettingsRow("terminalLevel", control: terminalLevel)
         allowedSlot.orientation = .vertical
         allowedSlot.alignment = .leading
         hostRows["redactSecrets"] = SettingsRow("redactSecrets", control: redactSecrets)
         hostRows["approvalTimeout"] = SettingsRow("approvalTimeout", control: approvalTimeout)
-        let programs = L("python3, node, rustc, ffmpeg, ffprobe in chat; nei progetti gli strumenti di sviluppo, solo nella cartella del progetto")
+        let programs = L("python3, node, rustc, ffmpeg, ffprobe")
         let page = SettingsPageView(title: L("Sicurezza"), summary: SettingsSection.security.summary, groups: [
             SettingsGroup(L("Comandi di Arc"), footnote: L("Con un’approvazione il lavoro si ferma finché rispondi: Consenti, Nega o Consenti sempre. Una richiesta scaduta vale come Nega."), [
                 SettingsRow(title: settingsItem("commandPolicy").title, detail: settingsItem("commandPolicy").detail + L(" Programmi: ") + programs + ".",
                             control: nil, item: settingsItem("commandPolicy")),
-                hostRows["approvalMode"]!, hostRows["approvalTimeout"]!,
+                hostRows["terminalLevel"]!, hostRows["approvalMode"]!, hostRows["approvalTimeout"]!,
             ]),
         ])
         page.stack.addArrangedSubview(allowedSlot)
@@ -293,10 +298,42 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
     }
 
     let helperEffort = SettingsControl.popup(ArcHostSettings.helperEfforts.map(\.title), nil, nil)
+    /// «Quanto pensa Arc mentre lavora», one per level, by the host's name of its model.
+    var jobThinking: [String: NSPopUpButton] = [:]
+    var jobThinkingRows: [String: SettingsRow] = [:]
 
-    /// Modelli › Sotto-agenti: how many at once (never more than the memory allows), steps, minutes, thinking.
+    /// Modelli › Sotto-agenti: how many at once (never more than the memory allows), steps, minutes, thinking;
+    /// and how much Arc thinks while it works, per model (2026-11-29).
     func helpersPage() -> NSView {
         wire(helperEffort, #selector(hostChanged(_:)))
+        let thinkingRows: [NSView] = ArcHostSettings.jobModels.map { model in
+            let popup = SettingsControl.popup(ArcHostSettings.jobLevels.map(\.title), self, #selector(hostChanged(_:)))
+            jobThinking[model.id] = popup
+            let row = SettingsRow("jobThinking." + model.id, control: popup)
+            jobThinkingRows[model.id] = row
+            return row
+        }
+        // Each level's real model name and, where its template reads them, its named efforts, from the
+        // engine's table (earendel_core::thinking).
+        request("GET", "/earendel/reasoning", nil) { [weak self] _, body in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let models = body?["models"] as? [String: Any] ?? [:]
+                let english = L10n.isEnglish
+                for (id, row) in self.jobThinkingRows {
+                    let entry = models[id] as? [String: Any]
+                    if let title = entry?["title"] as? String, !title.isEmpty { row.say(title) }
+                    self.jobThinking[id]?.item(at: 0)?.title = ArcHostSettings.autoTitle(entry?["job_default"] as? String)
+                    guard let popup = self.jobThinking[id], entry?["named_levels"] as? Bool == true else { continue }
+                    for level in entry?["levels"] as? [[String: Any]] ?? [] {
+                        guard let value = level["id"] as? String, value != "spento", value != "acceso" else { continue }
+                        popup.addItem(withTitle: (level[english ? "en" : "it"] as? String) ?? value)
+                        popup.lastItem?.representedObject = "effort:" + value
+                    }
+                }
+                self.load()
+            }
+        }
         return SettingsPageView(title: L("Sotto-agenti"), summary: L("Arc affida parti del lavoro a sotto-agenti che leggono, cercano e scrivono per lui."), groups: [
             SettingsGroup(L("Sotto-agenti"), footnote: L("Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro."), [
                 SettingsRow("maxHelpers", control: limitPopup("max_helpers")),
@@ -304,6 +341,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
                 SettingsRow("limit.helper_minutes", control: limitPopup("helper_minutes")),
                 SettingsRow("helperEffort", control: helperEffort),
             ]),
+            SettingsGroup(L("Quanto pensa Arc mentre lavora"), footnote: L("Vale per i passi del lavoro e i suoi sotto-agenti, dal prossimo lavoro. Il livello scelto nella chat per un lavoro vince su questo."), thinkingRows),
         ])
     }
 
@@ -371,7 +409,12 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         redactSecrets.state = host.redactSecrets ? .on : .off
         approvalTimeout.selectItem(at: Self.approvalChoices.firstIndex(of: host.approvalMinutes) ?? Self.approvalChoices.count - 1)
         approvalMode.selectItem(at: ArcHostSettings.approvalModes.firstIndex { $0.id == host.approvalMode } ?? 0)
+        terminalLevel.selectItem(at: ArcHostSettings.terminalLevels.firstIndex { $0.id == host.terminalLevel } ?? 0)
         helperEffort.selectItem(at: ArcHostSettings.helperEfforts.firstIndex { $0.id == host.helperEffort } ?? 0)
+        for (model, popup) in jobThinking {
+            let level = host.jobThinking[model] ?? "auto"
+            popup.selectItem(at: ArcHostSettings.jobLevels.firstIndex { $0.id == level } ?? popup.itemArray.firstIndex { $0.representedObject as? String == level } ?? 0)
+        }
         showAllowed(host.allowCommands)
         for (key, popup) in limitPopups {
             popup.selectItem(at: max(0, popup.itemArray.firstIndex { $0.representedObject as? Int == host.number(key) } ?? 0))
@@ -400,7 +443,13 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         value.redactSecrets = redactSecrets.state == .on
         value.approvalMinutes = Self.approvalChoices[max(0, approvalTimeout.indexOfSelectedItem)]
         value.approvalMode = ArcHostSettings.approvalModes[max(0, approvalMode.indexOfSelectedItem)].id
+        value.terminalLevel = ArcHostSettings.terminalLevels[max(0, terminalLevel.indexOfSelectedItem)].id
         value.helperEffort = ArcHostSettings.helperEfforts[max(0, helperEffort.indexOfSelectedItem)].id
+        for (model, popup) in jobThinking {
+            let index = max(0, popup.indexOfSelectedItem)
+            let level = index < ArcHostSettings.jobLevels.count ? ArcHostSettings.jobLevels[index].id : (popup.selectedItem?.representedObject as? String ?? "auto")
+            if level == "auto" { value.jobThinking.removeValue(forKey: model) } else { value.jobThinking[model] = level }
+        }
         for (key, popup) in limitPopups { if let n = popup.selectedItem?.representedObject as? Int { value.numbers[key] = n } }
         return value
     }
@@ -435,6 +484,28 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
             return
         }
         row?.say("")
+    }
+
+    /// Terminale di Arc. «Aperto» is chosen knowingly: the control goes back to the saved level
+    /// until the person confirms the one warning; the other levels are saved at once.
+    @objc func terminalLevelChanged(_ sender: Any?) {
+        let saved = ArcHostSettings(url: hostURL).terminalLevel
+        let chosen = ArcHostSettings.terminalLevels[max(0, terminalLevel.indexOfSelectedItem)].id
+        let row = hostRows["terminalLevel"]
+        let save = { [weak self] in
+            guard let self else { return }
+            self.hostChanged(self.terminalLevel)
+            if ArcHostSettings(url: self.hostURL).terminalLevel == chosen && chosen != saved { row?.say(L("Vale dal prossimo lavoro.")) }
+        }
+        guard chosen == "open", saved != "open" else { return save() }
+        terminalLevel.selectItem(at: ArcHostSettings.terminalLevels.firstIndex { $0.id == saved } ?? 0)
+        SettingsConfirm.ask(window, title: L("Aprire il terminale di Arc?"),
+                            text: L("Nei lavori Arc potrà usare la rete e leggere, cambiare o cancellare tutto quello che può il tuo account su questo Mac, non solo la cartella del progetto. «Rivedi o annulla» copre solo la cartella del progetto."),
+                            action: L("Apri il terminale")) { [weak self] in
+            guard let self else { return }
+            self.terminalLevel.selectItem(at: ArcHostSettings.terminalLevels.firstIndex { $0.id == "open" } ?? 0)
+            save()
+        }
     }
 
     @objc func fallbackChanged(_ sender: Any?) {
@@ -578,9 +649,11 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         defaults.set(VoiceSettings.durations[max(0, voiceMax.indexOfSelectedItem)], forKey: VoiceSettings.maxSecondsKey)
         defaults.set(readAloud.state == .on, forKey: VoiceSettings.readAloudKey)
         let voice = VoiceSettings.voices[max(0, voiceName.indexOfSelectedItem)].id
-        let picked = (sender as AnyObject?) === voiceName && voice != VoiceSettings.voice(defaults)
-        defaults.set(voice, forKey: VoiceSettings.voiceKey)
-        onVoiceChanged?()
+        // Only the voice menu picks a voice: another control leaves the language's default in place.
+        let fromMenu = (sender as AnyObject?) === voiceName
+        let picked = fromMenu && voice != VoiceSettings.voice(defaults)
+        if fromMenu { defaults.set(voice, forKey: VoiceSettings.voiceKey) }
+        if fromMenu, let picked = onVoicePicked { picked() } else { onVoiceChanged?() }
         // Another voice chosen: hear it at once.
         if picked { voicePreview.play(voice: voice) }
     }

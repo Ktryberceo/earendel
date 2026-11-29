@@ -1,22 +1,25 @@
 # Rust migration of the Earendel host — analysis (2026-10-25)
 
-## Sintesi per il founder (italiano)
+## Summary for the founder
 
-- **Cosa migra:** l'host è 24.287 righe Python in 55 moduli, solo libreria standard (HTTP, sandbox e
-  stream di Ollama scritti a mano). Swift resta; Open WebUI e i suoi plug-in Python restano.
-- **Stima:** 55–80 giornate-agente (confidenza medio-bassa, ±35 %), più 6–9 di preparazione in Python
-  utili comunque; ≈ 3–4 mesi con un agente alla volta e 30–40 ore di GPU per i confronti sul bench.
-- **Guadagni misurati:** per un job < 0,1 % (il tempo è nel modello). L'avvio costa 0,5 s di CPU perché
-  l'app non ha bytecode: una riga nel build lo porta a 0,07 s già in Python. Memoria 30–45 → 10–20 MiB.
-- **Python non sparisce del tutto:** i programmi Python di Arc, i controlli e le migrazioni girano
-  sull'interprete dell'host; l'app (69 MiB, 96 % Python) scende a ≈ 11–15 MiB solo se quel Python
-  passa nel pacchetto toolchain di M2.
-- **Rischio principale:** deriva di comportamento (byte di prompt e JSON, regex, caratteri contro
-  byte, codici d'errore) e i confini del sandbox. Esempio misurato: un socket Rust ha `SO_REUSEADDR`
-  attivo, Python no, e il lease delle porte di test aprirebbe la porta alla rete locale.
-- **Ordine:** prima i test (golden file, replay dei job), poi strangler: nucleo puro via PyO3, sandbox
-  come binario separato, job runner (lì il bench confronta alla pari), infine il modulo su 47321.
-- **Quando:** oggi no (95 commit in una settimana sugli script); i criteri misurabili sono in §6.2.
+- **What migrates:** the host is 24,287 lines of Python in 55 modules, standard library only (HTTP,
+  sandbox and Ollama streams written by hand). Swift stays; Open WebUI and its Python plug-ins stay.
+- **Estimate:** 55–80 agent-days (medium-low confidence, ±35 %), plus 6–9 of preparation in Python
+  that is useful anyway; ≈ 3–4 months with one agent at a time and 30–40 GPU hours for the bench
+  comparisons.
+- **Measured gains:** for a job < 0.1 % (the time is in the model). Startup costs 0.5 s of CPU because
+  the app has no bytecode: one line in the build brings it to 0.07 s already in Python. Memory
+  30–45 → 10–20 MiB.
+- **Python does not disappear entirely:** Arc's Python programs, the checks and the migrations run on
+  the host's interpreter; the app (69 MiB, 96 % Python) drops to ≈ 11–15 MiB only if that Python
+  moves into M2's toolchain package.
+- **Main risk:** behaviour drift (prompt and JSON bytes, regexes, characters against bytes, error
+  codes) and the sandbox's boundaries. Measured example: a Rust socket has `SO_REUSEADDR` on, Python
+  does not, and the test-port lease would open the port to the local network.
+- **Order:** tests first (golden files, job replay), then strangler: pure core through PyO3, sandbox
+  as a separate binary, job runner (where the bench compares like for like), finally the module on
+  47321.
+- **When:** not today (95 commits in a week on the scripts); the measurable criteria are in §6.2.
 
 ---
 
@@ -641,7 +644,7 @@ The PyO3 bridge costs ≈ 2 agent-days (maturin build, signing the extension in 
 ## 5. Measured gains and costs
 
 No model was run. Measured 2026-10-25 between 02:20 and 02:50 on the development Mac (M2 Max,
-64 GB, macOS 27) while other projects saturated it: load average 270–500 (a Discman simulator,
+64 GB, macOS 27) while other projects saturated it: load average 270–500 (another project's iOS simulator,
 `xcodebuild`, a geometry benchmark, a Heavy bench run in Ollama, three other `check.sh` runs) and
 27 % free memory. Wall-clock times are therefore inflated and noisy; for each I report the minimum
 and the median of repeated runs, and CPU time where it is load-independent. Scripts are in

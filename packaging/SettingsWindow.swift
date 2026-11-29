@@ -51,6 +51,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let chatWidth = SettingsControl.pills(ChatWidth.allCases.map(\.title))
     let reasoningOpen = SettingsControl.toggle(nil, nil)
     let toolView = SettingsControl.pills(ToolView.allCases.map(\.title))
+    let transcriptView = SettingsControl.pills(TranscriptView.allCases.map(\.title))
     let diffView = SettingsControl.pills(DiffView.allCases.map(\.title))
     let reduceMotion = SettingsControl.toggle(nil, nil)
     private(set) var reduceMotionRow: SettingsRow!
@@ -569,6 +570,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             self?.loadAppearance()
         }
         wire(reasoningOpen, #selector(reasoningChanged(_:)))
+        wire(transcriptView, #selector(reasoningChanged(_:)))
         wire(reduceMotion, #selector(appearanceChanged(_:)))
         reduceMotionRow = SettingsRow("reduceMotion", control: reduceMotion)
         let themeRow = SettingsRow(title: settingsItem("palette").title, detail: settingsItem("palette").detail, control: nil)
@@ -603,7 +605,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             ]),
             SettingsGroup(L("Codice"), [SettingsRow("codeFont", control: codeFont), SettingsRow("codeSize", control: codeSize)]),
             SettingsGroup(L("Densità"), [SettingsRow("density", control: density)]),
-            SettingsGroup("Chat", [SettingsRow("chatWidth", control: chatWidth), SettingsRow("reasoningOpen", control: reasoningOpen),
+            SettingsGroup("Chat", [SettingsRow("chatWidth", control: chatWidth), SettingsRow("transcriptView", control: transcriptView), SettingsRow("reasoningOpen", control: reasoningOpen),
                                      SettingsRow("toolView", control: toolView), SettingsRow("diffView", control: diffView)]),
             SettingsGroup(L("Movimento"), [reduceMotionRow]),
             SettingsGroup(L("Finestra"), footnote: L("Come si dispone la finestra: sessioni, chat e pannello con file e terminale. Le larghezze restano quelle che hai trascinato."), layoutRows()),
@@ -627,6 +629,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         value.reasoningOpen = reasoningOpen.state == .on
         value.reduceMotion = reduceMotion.state == .on
         value.toolView = ToolView.allCases[max(0, toolView.selectedSegment)]
+        value.transcriptView = TranscriptView.allCases[max(0, transcriptView.selectedSegment)]
         value.diffView = DiffView.allCases[max(0, diffView.selectedSegment)]
         return value
     }
@@ -664,6 +667,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         reasoningOpen.state = saved.reasoningOpen ? .on : .off
         reduceMotion.state = saved.reduceMotion ? .on : .off
         toolView.selectedSegment = ToolView.allCases.firstIndex(of: saved.toolView) ?? 0
+        transcriptView.selectedSegment = TranscriptView.allCases.firstIndex(of: saved.transcriptView) ?? 0
         diffView.selectedSegment = DiffView.allCases.firstIndex(of: saved.diffView) ?? 0
         appearancePreview.settings = saved
         gallery.accent = saved.accent
@@ -999,8 +1003,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         (target.enclosingScrollView as? SettingsPageView)?.reveal(target)
     }
 
-    /// Altri modelli, divisi per ruolo: the catalog under «Per Arc Light», «Per Arc Medium», «Per Arc
-    /// Heavy» (the level from [`arcTier`]), each row with its badges and the one action that says
+    /// Altri modelli, divisi per ruolo: the catalog under «Arc Light», «Arc Medium», «Arc Heavy» (the
+    /// level the engine's catalog gives each model), each row with its badges and the one action that says
     /// what it does: «In uso come Medium», «Usa come Light», «Scarica e usa come Heavy».
     private func showOffers(_ list: [ModelOffer]) {
         offers = list.map { offer in
@@ -1023,13 +1027,26 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         column.spacing = SettingsStyle.groupSpacing
         column.identifier = NSUserInterfaceItemIdentifier("offers")
         head.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
-        let notes = ["light": L("Veloci, per le risposte rapide."), "medium": L("Ragionano di più, per i lavori lunghi."), "heavy": L("Per il codice e i progetti.")]
+        // Prova guidata 2026-11-27 (defect 9): «dividere meglio Arc Light, Medium e Heavy». Each level
+        // is a block of its own: a heading larger than its models' names, what the level is for (the
+        // founder's slots, AGENTS.md §9), the model it uses now, then its models with that one first.
+        let notes = ["light": L("Il livello veloce: risponde in chat e smista le richieste."),
+                     "medium": L("Il livello di lavoro su un Mac da 64 GB: lavori e chat lunghe."),
+                     "heavy": L("Il livello più grande: per i Mac con più memoria e i lavori più difficili.")]
+        let symbols = ["light": "hare", "medium": "gauge.with.dots.needle.50percent", "heavy": "cpu"]
         for role in ["light", "medium", "heavy"] {
-            let members = offers.filter { $0.tier == role }
+            let usesIt = { (offer: ModelOffer) in offer.usedBy == role }
+            let members = offers.filter { $0.tier == role && usesIt($0) } + offers.filter { $0.tier == role && !usesIt($0) }
             guard !members.isEmpty else { continue }
-            let group = SettingsGroup(L("Per Arc \(levelName(role))"), footnote: notes[role],
-                                      style: .list(symbol: nil, tag: tierSizeRange(members), accessory: nil), members.map(offerRow))
+            let current = offers.first(where: usesIt)?.name ?? localRows.first { $0.role == role }?.model ?? ""
+            let note = [notes[role] ?? "", current.isEmpty ? "" : L("In uso: \(current)")].filter { !$0.isEmpty }.joined(separator: "\n")
+            let group = SettingsGroup(L("Arc \(levelName(role))"), footnote: note,
+                                      style: .list(symbol: symbols[role], tag: tierSizeRange(members), accessory: nil), members.map(offerRow))
+            group.header.font = .systemFont(ofSize: 19, weight: .bold)
             group.identifier = NSUserInterfaceItemIdentifier("offers-" + role)
+            let rule = SettingsSeparator()
+            column.addArrangedSubview(rule)
+            rule.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
             column.addArrangedSubview(group)
             group.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
@@ -1078,7 +1095,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         }
         let size = offer.size > 0 ? [SettingsBadge(MachineInfo.gb(Double(offer.size) / 1e9))] : []
         let badges = SettingsBadge.row(size + offer.toned.map { SettingsBadge($0.0, tone: $0.1, symbol: $0.2) })
-        var detail = offer.about
+        var detail = catalogText(offer.about)
         if let d = offer.download, d.state == "failed" { detail = L("Non riuscito: ") + (d.error ?? "") }
         let row = SettingsRow(title: offer.name, detail: detail, control: control, below: badges,
                               accessory: offer.recommended ? SettingsBadge(L("Consigliato"), tone: .accent) : nil)
@@ -1333,10 +1350,15 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
 
 
-    /// «Scarica e configura» on Light or Medium: the engine resumes its download, which configures
-    /// the model when it ends; the row shows the new state.
+    /// «Scarica e configura» on a level's card: the engine resumes its downloads, then starts this level's
+    /// when it is downloaded only when chosen (Heavy on a 64 GB Mac); the row shows the new state.
     @objc func downloadModelPressed(_ sender: Any?) {
-        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] _, _ in self?.refreshModels() }
+        let role = (sender as? NSView)?.identifier?.rawValue.replacingOccurrences(of: "download-", with: "") ?? ""
+        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] _, _ in
+            guard let self else { return }
+            guard !role.isEmpty else { return self.refreshModels() }
+            self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] _, _ in self?.refreshModels() }
+        }
     }
     @objc func openProjectsPressed(_ sender: Any?) { onOpenProjects?() }
     @objc func backupPressed(_ sender: Any?) { onBackup?() }
@@ -1469,6 +1491,10 @@ extension SettingsWindowController {
     var onShortcutsChanged: (() -> Void)? {
         get { arc.onShortcutsChanged }
         set { arc.onShortcutsChanged = newValue }
+    }
+    var onVoicePicked: (() -> Void)? {
+        get { arc.onVoicePicked }
+        set { arc.onVoicePicked = newValue }
     }
     var onVoiceChanged: (() -> Void)? {
         get { arc.onVoiceChanged }

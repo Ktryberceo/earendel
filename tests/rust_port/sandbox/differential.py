@@ -166,7 +166,7 @@ def policy_case(rng):
             'lease_ports': sorted(rng.randint(1024, 65535) for _ in range(rng.randint(0, 2)))}
 
 
-# D10 (STATE.md; security review "Fixes (D10)"): the only lines Rust's policies may add to Python's,
+# D10 (STATE.md; the sandbox review's fixes): the only lines Rust's policies may add to Python's,
 # as in host/crates/sandbox/tests/sbpl_goldens.rs. Each must appear exactly once; without them the text
 # must be Python's byte for byte. Anything else stays a difference.
 _D10_MARKER = re.compile(r'\(allow mach-lookup \(global-name "com\.formray\.earendel\.run\.[0-9a-f]{32}"\)\)')

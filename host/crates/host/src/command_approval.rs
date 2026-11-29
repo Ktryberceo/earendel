@@ -30,6 +30,8 @@ struct Pending {
     chat: String,
     at: Instant,
     answer: Option<bool>,
+    /// «Chiedi»: the command would run without the sandbox. Asked one at a time: never «Consenti sempre».
+    outside: bool,
 }
 
 pub struct Approvals {
@@ -42,7 +44,9 @@ pub struct Approvals {
 /// shell's script as written, or the argv as a JSON list (argument boundaries kept). Nothing is
 /// collapsed, so an allowed command never stands for a different one.
 pub fn shown(argv: &[String]) -> String {
-    if argv.len() >= 2 && argv[0].ends_with("zsh") && argv.iter().any(|a| a == "-c") {
+    // The sandbox's shell (zsh … -c line) and a job's own shell line (/bin/sh -c line): the line.
+    let shell = argv.first().is_some_and(|program| program.ends_with("zsh") || program == "/bin/sh" || program == "sh");
+    if argv.len() >= 3 && shell && argv.iter().any(|a| a == "-c") {
         return argv.last().cloned().unwrap_or_default();
     }
     serde_json::to_string(argv).unwrap_or_default()
@@ -92,7 +96,7 @@ impl Approvals {
             .filter(|p| p.answer.is_none())
             .map(|p| {
                 json!({"id": p.id, "command": p.command, "reason": p.reason, "origin": p.origin, "chat": p.chat, "chat_id": p.chat,
-                       "seconds_left": wait.saturating_sub(p.at.elapsed().as_secs()), "can_always": can_always(&p.command)})
+                       "seconds_left": wait.saturating_sub(p.at.elapsed().as_secs()), "can_always": !p.outside && can_always(&p.command)})
             })
             .collect();
         json!({"pending": rows})
@@ -105,6 +109,7 @@ impl Approvals {
         let Some(p) = list.iter_mut().find(|p| p.id == id && p.answer.is_none()) else { return Err((404, "not_found")) };
         p.answer = Some(allow);
         let command = p.command.clone();
+        let always = always && !p.outside;
         drop(list);
         if allow && always && can_always(&command) {
             if let Some(file) = &self.file {
@@ -169,10 +174,25 @@ impl CommandApprovals for Approvals {
         list.retain(|p| p.answer.is_none() || p.at.elapsed() < Duration::from_secs(settings.approval_minutes * 60 + 60));
         let id = format!("cmd-{}", &crate::resident_model::io::uuid4_hex()[..12]);
         if list.iter().filter(|p| p.answer.is_none()).count() >= MAX_PENDING {
-            list.push(Pending { id: id.clone(), command, reason, origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: Some(false) });
+            list.push(Pending { id: id.clone(), command, reason, origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: Some(false), outside: false });
         } else {
-            list.push(Pending { id: id.clone(), command, reason, origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: None });
+            list.push(Pending { id: id.clone(), command, reason, origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: None, outside: false });
         }
+        Ask::Pending(id)
+    }
+
+    /// «Chiedi» (Terminale di Arc): always a request, whatever `approval_mode` says and whatever
+    /// the person allowed for good: «Consenti sempre» was said for a command inside the sandbox,
+    /// and this one would run without it. One command at a time.
+    fn ask_outside(&self, argv: &[String], why: &str, origin: &str, chat: &str) -> Ask {
+        let settings = self.settings();
+        let command = shown(argv);
+        let mut list = self.lock();
+        self.expire(&mut list);
+        list.retain(|p| p.answer.is_none() || p.at.elapsed() < Duration::from_secs(settings.approval_minutes * 60 + 60));
+        let id = format!("cmd-{}", &crate::resident_model::io::uuid4_hex()[..12]);
+        let full = list.iter().filter(|p| p.answer.is_none()).count() >= MAX_PENDING;
+        list.push(Pending { id: id.clone(), command, reason: why.to_string(), origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: full.then_some(false), outside: true });
         Ask::Pending(id)
     }
 
@@ -237,6 +257,34 @@ mod tests {
         let listing = always.listing();
         assert_eq!(listing["pending"][0]["command"], "ls -la");
         assert_eq!(listing["pending"][0]["reason"], "approvi ogni comando");
+    }
+
+    /// Terminale di Arc, «Chiedi»: a command that goes outside the project is a card even with
+    /// «Approvazione dei comandi: Mai», with the reason the job gave; «Consenti sempre» ends it.
+    #[test]
+    fn going_outside_is_asked_whatever_the_approval_mode() {
+        let shell = |s: &str| argv(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", s]);
+        let (gate, file) = store("{}");
+        assert_eq!(gate.ask(&shell("curl -O https://example.com/a.zip"), "lavoro", "c1"), Ask::Run, "the ordinary gate asks nothing by default");
+        // A job's shell line arrives as /bin/sh -c line (live 2026-11-27: the card showed the JSON list).
+        assert_eq!(shown(&argv(&["/bin/sh", "-c", "npm install express jest supertest"])), "npm install express jest supertest");
+        assert_eq!(shown(&argv(&["python3", "main.py", "a b"])), r#"["python3","main.py","a b"]"#, "one program keeps its argument boundaries");
+        let Ask::Pending(id) = gate.ask_outside(&shell("curl -O https://example.com/a.zip"), "usa la rete", "lavoro", "c1") else { panic!("asks") };
+        let listing = gate.listing();
+        assert_eq!((listing["pending"][0]["command"].as_str(), listing["pending"][0]["reason"].as_str(), listing["pending"][0]["chat"].as_str()),
+                   (Some("curl -O https://example.com/a.zip"), Some("usa la rete"), Some("c1")));
+        assert_eq!(listing["pending"][0]["can_always"], false, "one command at a time: no «Consenti sempre» on this card");
+        assert_eq!(CommandApprovals::answer(&gate, &id), None, "waiting for the person");
+        let answered = gate.answer("POST", &format!("{ROUTE}/{id}"), br#"{"allow": true, "always": true}"#);
+        assert_eq!((answered.0, answered.1["always"].clone()), (200, json!(false)), "an «always» sent anyway is only this once");
+        assert_eq!(CommandApprovals::answer(&gate, &id), Some(true));
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("allow_commands"), "nothing is remembered");
+        assert!(matches!(gate.ask_outside(&shell("curl -O https://example.com/a.zip"), "usa la rete", "lavoro", "c1"), Ask::Pending(_)), "asked again the next time");
+        // «Consenti sempre» given to a command inside the sandbox does not open it outside, nor the reverse.
+        let (allowed, _) = store(r#"{"approval_mode": "risky", "allow_commands": ["rm -rf build"]}"#);
+        assert_eq!(allowed.ask(&shell("rm -rf build"), "lavoro", ""), Ask::Run);
+        assert!(matches!(allowed.ask_outside(&shell("rm -rf build"), "legge o scrive fuori", "lavoro", ""), Ask::Pending(_)));
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
     #[test]

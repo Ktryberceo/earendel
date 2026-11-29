@@ -34,6 +34,18 @@ struct ArcHostSettings: Equatable {
     /// A helper's thinking (arc_settings.rs HELPER_EFFORTS).
     static let helperEfforts: [(id: String, title: String)] = [("normal", L("Normale")), ("off", L("Spento: risponde subito")), ("deep", L("Profondo: pensa di più"))]
     var helperEffort = "normal"
+    /// How much Arc thinks while it works, per model (host arc_settings.rs `job_thinking`, the levels of
+    /// earendel_core::thinking): Automatico keeps the job's measured rules and is not written.
+    /// Founder, 2026-11-29: a model with only on and off has no levels of ours; one whose template reads
+    /// named efforts adds them, by name, from the engine's table (`effort:<value>`; the page fills them).
+    static let jobLevels: [(id: String, title: String)] = [
+        ("auto", L("Automatico (predefinito)")), ("spento", L("Spento: risponde subito")), ("acceso", L("Acceso: ragiona quanto gli serve")),
+    ]
+    /// The chat's token levels of older builds: they only capped thinking, so a stored one is Automatico.
+    static let oldLevels: Set<String> = ["minimo", "basso", "medio", "alto", "massimo"]
+    /// The three levels by the name the host gives their model; the page shows each model's real name.
+    static let jobModels: [(id: String, slot: String)] = [("qwen3.5:9b", "Arc Light"), ("qwen3.8:27b", "Arc Medium"), ("qwen3.6:35b-coding", "Arc Heavy")]
+    var jobThinking: [String: String] = [:]
 
     var personality = ""
     /// An IANA zone ("Europe/Rome"); "" is the Mac's.
@@ -47,6 +59,10 @@ struct ArcHostSettings: Equatable {
     /// Approvazione dei comandi (host/crates/host/src/command_approval.rs): "never" is today's.
     static let approvalModes: [(id: String, title: String)] = [("never", L("Mai")), ("risky", L("Solo rischiosi (consigliato)")), ("always", L("Sempre"))]
     var approvalMode = "never"
+    /// Terminale di Arc (host arc_settings.rs `terminal_level`, sandbox terminal.rs): how open the
+    /// terminal of a job is. "protected" is the default; the file keeps only another choice.
+    static let terminalLevels: [(id: String, title: String)] = [("protected", L("Protetto (consigliato)")), ("ask", L("Chiedi")), ("open", L("Aperto"))]
+    var terminalLevel = "protected"
     /// «Consenti sempre», written by the host when the person answers a card. Never exported or
     /// imported: only the person's own answers on this Mac add to it.
     var allowCommands: [String] = []
@@ -59,6 +75,23 @@ struct ArcHostSettings: Equatable {
 
     static var defaultURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Earendel/arc-settings.json")
+    }
+
+    /// The Automatico row's title for a model whose table line sets a measured job default (Gemma 4: Off,
+    /// measured 2026-11-29), so the person sees what Automatico does; plain otherwise.
+    static func autoTitle(_ jobDefault: String?) -> String {
+        switch jobDefault {
+        case "spento": return L("Automatico (predefinito: spento)")
+        case "acceso": return L("Automatico (predefinito: acceso)")
+        default: return L("Automatico (predefinito)")
+        }
+    }
+
+    /// A model's named effort (`effort:<value>`), as the host reads it.
+    static func isEffort(_ level: String) -> Bool {
+        guard level.hasPrefix("effort:") else { return false }
+        let value = level.dropFirst("effort:".count)
+        return !value.isEmpty && value.count <= 16 && value.allSatisfy { ($0.isLowercase && $0.isASCII) || $0.isNumber || "._-".contains($0) }
     }
 
     /// Zones the page offers: the Mac's list, which is what the host can read in /usr/share/zoneinfo.
@@ -76,7 +109,14 @@ struct ArcHostSettings: Equatable {
         if let zone = value["time_zone"] as? String, zone.count <= 64, Self.validZone(zone) { timeZone = zone }
         if let on = value["redact_secrets"] as? NSNumber, CFGetTypeID(on) == CFBooleanGetTypeID() { redactSecrets = on.boolValue }
         if let effort = value["helper_effort"] as? String, Self.helperEfforts.contains(where: { $0.id == effort }) { helperEffort = effort }
+        if let levels = value["job_thinking"] as? [String: Any] {
+            for (model, level) in levels {
+                if let level = level as? String, level != "auto", !Self.oldLevels.contains(level), model.count <= 200,
+                   Self.jobLevels.contains(where: { $0.id == level }) || Self.isEffort(level) { jobThinking[model] = level }
+            }
+        }
         if let mode = value["approval_mode"] as? String, Self.approvalModes.contains(where: { $0.id == mode }) { approvalMode = mode }
+        if let level = value["terminal_level"] as? String, Self.terminalLevels.contains(where: { $0.id == level }) { terminalLevel = level }
         if let list = value["allow_commands"] as? [String] { allowCommands = Array(list.filter { !$0.isEmpty && $0.count <= 300 }.prefix(100)) }
         if let n = value["approval_minutes"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID() {
             approvalMinutes = min(max(n.intValue, Self.approvalRange.lowerBound), Self.approvalRange.upperBound)
@@ -97,7 +137,10 @@ struct ArcHostSettings: Equatable {
         let minutes = min(max(approvalMinutes, Self.approvalRange.lowerBound), Self.approvalRange.upperBound)
         if minutes != 30 { value["approval_minutes"] = minutes }
         if approvalMode != "never" { value["approval_mode"] = approvalMode }
+        if terminalLevel != "protected" { value["terminal_level"] = terminalLevel }
         if helperEffort != "normal" { value["helper_effort"] = helperEffort }
+        let chosen = jobThinking.filter { $0.value != "auto" }
+        if !chosen.isEmpty { value["job_thinking"] = chosen }
         for limit in Self.limits where number(limit.key) != limit.standard { value[limit.key] = number(limit.key) }
         return value
     }
@@ -106,7 +149,7 @@ struct ArcHostSettings: Equatable {
     func save(to url: URL = ArcHostSettings.defaultURL) -> Bool {
         var value: [String: Any] = [:]
         if let data = try? Data(contentsOf: url), let old = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { value = old }
-        for key in ["personality", "time_zone", "redact_secrets", "approval_minutes", "approval_mode", "allow_commands", "helper_effort"] + Self.limits.map(\.key) { value.removeValue(forKey: key) }
+        for key in ["personality", "time_zone", "redact_secrets", "approval_minutes", "approval_mode", "terminal_level", "allow_commands", "helper_effort", "job_thinking"] + Self.limits.map(\.key) { value.removeValue(forKey: key) }
         value.merge(json) { _, new in new }
         if !allowCommands.isEmpty { value["allow_commands"] = allowCommands }
         do {
@@ -218,13 +261,16 @@ enum VoiceSettings {
     static let voiceKey = "EarendelVoiceName"
     static let maxSecondsKey = "EarendelVoiceMaxSeconds"
     static let languages: [(id: String, title: String)] = [("auto", L("Automatica")), ("it", "Italiano"), ("en", "English")]
-    /// Kokoro's voices (engine/src/tts.rs kokoro_voice); "it" (Sara) is the chat's default.
+    /// Kokoro's voices (engine/src/tts.rs kokoro_voice). Until the person picks one the chat's default
+    /// speaks: Sara in Italian, Heart in English (host chat_server.rs voice_default).
     static let voices: [(id: String, title: String)] = [("it", L("Sara, italiana")), ("im_nicola", L("Nicola, italiano")),
                                                         ("af_heart", L("Heart, inglese")), ("am_michael", L("Michael, inglese"))]
     static let durations = [0, 30, 60, 120, 300]
 
     static func register(_ defaults: UserDefaults) {
-        defaults.register(defaults: [dictationKey: true, languageKey: "auto", readAloudKey: false, voiceKey: "it", maxSecondsKey: 0])
+        // No voice registered: "never picked" must differ from "picked Sara" (the default follows the
+        // app's language, a choice stays whatever the language).
+        defaults.register(defaults: [dictationKey: true, languageKey: "auto", readAloudKey: false, maxSecondsKey: 0])
     }
 
     /// The language whisper is told, nil for auto-detection (today's behaviour).
@@ -241,10 +287,19 @@ enum VoiceSettings {
         return durations.contains(value) && value > 0 ? value : nil
     }
 
-    static func voice(_ defaults: UserDefaults = .standard) -> String {
+    /// The voice the person picked in Impostazioni › Voce; nil when they never picked a known one.
+    static func chosenVoice(_ defaults: UserDefaults = .standard) -> String? {
         register(defaults)
-        let id = defaults.string(forKey: voiceKey) ?? "it"
-        return voices.contains { $0.id == id } ? id : "it"
+        guard let id = defaults.string(forKey: voiceKey), voices.contains(where: { $0.id == id }) else { return nil }
+        return id
+    }
+
+    /// The chat's default voice for a language: Heart in English, Sara in Italian.
+    static func defaultVoice(language: String = L10n.language) -> String { language == "en" ? "af_heart" : "it" }
+
+    /// The voice Arc reads with: the person's choice, else the language's default.
+    static func voice(_ defaults: UserDefaults = .standard, language: String = L10n.language) -> String {
+        chosenVoice(defaults) ?? defaultVoice(language: language)
     }
 
     /// The chat's own settings for reading aloud and the voice, set in its page the way a person
@@ -253,7 +308,12 @@ enum VoiceSettings {
     static func chatScript(_ defaults: UserDefaults = .standard) -> String {
         register(defaults)
         let auto = defaults.bool(forKey: readAloudKey) ? "true" : "false"
-        let voice = voice(defaults)
+        // Open WebUI reads the person's voice only while `defaultVoice` equals the chat's default
+        // (ResponseMessage.svelte getVoiceId), so a choice carries it; no choice leaves the chat's.
+        let voiceLine = chosenVoice(defaults).map { voice in
+            "const config = await fetch('/api/config', {headers}).then(r => r.ok ? r.json() : {}).catch(() => ({}));\n" +
+            "  ui.audio = Object.assign({}, ui.audio || {}, {tts: Object.assign({}, (ui.audio || {}).tts || {}, {voice: '\(voice)', defaultVoice: (((config || {}).audio || {}).tts || {}).voice || ''})});"
+        } ?? "if (ui.audio && ui.audio.tts) { const tts = Object.assign({}, ui.audio.tts); delete tts.voice; delete tts.defaultVoice; ui.audio = Object.assign({}, ui.audio, {tts}); }"
         return """
         (async () => {
           const token = localStorage.token; if (!token) return false;
@@ -261,7 +321,7 @@ enum VoiceSettings {
           const current = await fetch('/api/v1/users/user/settings', {headers}).then(r => r.ok ? r.json() : {}).catch(() => ({}));
           const ui = Object.assign({}, (current && current.ui) || {});
           ui.responseAutoPlayback = \(auto);
-          ui.audio = Object.assign({}, ui.audio || {}, {tts: Object.assign({}, (ui.audio || {}).tts || {}, {voice: '\(voice)'})});
+          \(voiceLine)
           const saved = await fetch('/api/v1/users/user/settings/update', {method: 'POST', headers, body: JSON.stringify({ui})}).then(r => r.ok).catch(() => false);
           return saved;
         })();

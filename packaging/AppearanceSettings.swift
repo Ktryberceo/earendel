@@ -130,6 +130,22 @@ enum ToolView: String, CaseIterable {
     var title: String { self == .product ? L("Prodotto") : L("Tecnica") }
 }
 
+/// How much of a job's story the chat shows (loader.js "Transcript view"), as in Claude's desktop
+/// app: Normale folds each step to one line and hides the reasoning; Ragionamento also shows the
+/// reasoning, folded in place; Dettagliata opens every step on its input and output, and the
+/// reasoning. The default for every chat; a chat can choose its own in the «…» menu of its header.
+enum TranscriptView: String, CaseIterable {
+    case normal, reasoning, detailed
+
+    var title: String {
+        switch self {
+        case .normal: return L("Normale")
+        case .reasoning: return L("Ragionamento")
+        case .detailed: return L("Dettagliata")
+        }
+    }
+}
+
 /// The cards of the files Arc changed (loader.js "Diff cards"): open, closed on their name and
 /// +N −M, or hidden (the "N file cambiati" card stays).
 enum DiffView: String, CaseIterable {
@@ -169,12 +185,13 @@ struct AppearanceSettings: Equatable {
     static let reduceMotionKey = "EarendelReduceMotion"
     static let toolViewKey = "EarendelToolView"
     static let diffViewKey = "EarendelDiffView"
+    static let transcriptKey = "EarendelTranscriptView"
 
     /// For SettingsArchive: every key of the section with its type.
     static let archiveKeys: [String: SettingsArchive.Kind] = [
         accentKey: .string, paletteKey: .string, fontKey: .string, interfaceScaleKey: .number, chatTextKey: .number, codeFontKey: .string, codeSizeKey: .number,
         lineSpacingKey: .string, densityKey: .string, chatWidthKey: .string, reasoningKey: .bool, reduceMotionKey: .bool,
-        toolViewKey: .string, diffViewKey: .string,
+        toolViewKey: .string, diffViewKey: .string, transcriptKey: .string,
     ]
 
     var theme: Appearance = .dark
@@ -193,6 +210,7 @@ struct AppearanceSettings: Equatable {
     var reduceMotion = false
     var toolView: ToolView = .technical
     var diffView: DiffView = .open
+    var transcriptView: TranscriptView = .normal
 
     init() {}
 
@@ -218,6 +236,7 @@ struct AppearanceSettings: Equatable {
         reduceMotion = defaults.bool(forKey: Self.reduceMotionKey)
         toolView = pick(Self.toolViewKey, .technical)
         diffView = pick(Self.diffViewKey, .open)
+        transcriptView = pick(Self.transcriptKey, .normal)
     }
 
     func save(_ defaults: UserDefaults) {
@@ -236,6 +255,7 @@ struct AppearanceSettings: Equatable {
         defaults.set(reduceMotion, forKey: Self.reduceMotionKey)
         defaults.set(toolView.rawValue, forKey: Self.toolViewKey)
         defaults.set(diffView.rawValue, forKey: Self.diffViewKey)
+        defaults.set(transcriptView.rawValue, forKey: Self.transcriptKey)
     }
 
     /// One step of ⌘+ (up), ⌘− (down) from `scale`; nil at either end.
@@ -353,7 +373,9 @@ struct AppearanceSettings: Equatable {
 
     /// Run in the chat page: puts the style (replacing an earlier one), keeps Open WebUI's dark class
     /// on the window's appearance, and, when asked, saves "expand details" in the person's Open WebUI
-    /// settings (its own route) and reloads once so the open messages follow.
+    /// settings (its own route) and reloads once so the open messages follow. Blocks start open with
+    /// «Mostra il ragionamento aperto» or the Dettagliata transcript level; loader.js then sets each
+    /// chat's level on every block (the level wins).
     func pageScript(systemReduceMotion: Bool, syncReasoning: Bool) -> String {
         let css = (try? JSONSerialization.data(withJSONObject: [chatCSS(systemReduceMotion: systemReduceMotion)]))
             .flatMap { String(data: $0, encoding: .utf8) } ?? "[\"\"]"
@@ -375,6 +397,7 @@ struct AppearanceSettings: Equatable {
           if (!window.__earendelThemeFollow) { window.__earendelThemeFollow = true; dark.addEventListener('change', follow); }
           document.documentElement.setAttribute('data-earendel-tools', '\(toolView == .product ? "product" : "technical")');
           document.documentElement.setAttribute('data-earendel-diffs', '\(diffView.rawValue)');
+          document.documentElement.setAttribute('data-earendel-transcript-default', '\(transcriptView.rawValue)');
           document.dispatchEvent(new Event('earendel-appearance'));
           \(syncReasoning ? reasoningScript : "")
         })();
@@ -397,7 +420,7 @@ struct AppearanceSettings: Equatable {
             return fetch('/api/v1/users/user/settings/update', { method: 'POST', headers: headers, body: JSON.stringify(settings) })
               .then(function(r) { if (r.ok) location.reload(); });
           }).catch(function() {});
-        })(\(reasoningOpen ? "true" : "false"));
+        })(\(reasoningOpen || transcriptView == .detailed ? "true" : "false"));
         """
     }
 }

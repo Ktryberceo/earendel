@@ -776,6 +776,7 @@ fn child_gets_session_rlimits_environment_and_directory() {
         "LC_ALL",
         "OPENSSL_CONF",
         "PATH",
+        "PYTEST_ADDOPTS",
         "PYTHONDONTWRITEBYTECODE",
         "PYTHONNOUSERSITE",
         "TMPDIR",

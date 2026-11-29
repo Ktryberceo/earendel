@@ -3,6 +3,7 @@
 | File | When to use |
 |---|---|
 | [continue.md](continue.md) | **Always.** The universal prompt for any AI session on Earendel |
+| [refactoring-rust.md](refactoring-rust.md) | Resuming the refactoring of the Rust host (R0 done on its branch, not merged) |
 | [M0-consolidate.md](M0-consolidate.md) | M0: one trunk, one verify command |
 | [M1-agent-core-and-bench.md](M1-agent-core-and-bench.md) | M1: default agent loop, Arc Bench v1, release 0.2.0 |
 | [M2-offline-environment.md](M2-offline-environment.md) | M2: mirrors, toolchains, offline docs |
@@ -16,3 +17,5 @@ before writing or rewriting one:
 
 Prompts for local models inside Earendel (developer instructions, reviewer) live in code and
 are measured by Arc Bench; change them only with a bench run before and after.
+
+Superseded session prompts are not kept in the repository.

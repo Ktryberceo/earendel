@@ -38,8 +38,9 @@ const STREAM_TAIL: usize = 192 * 1024;
 /// A `check` record's evidence and a review diff are bounded.
 const EVIDENCE_LIMIT: usize = 4096;
 const DIFF_LIMIT: usize = 64 * 1024;
-/// Source files are at most 128 KB (`MAX_FILE_BYTES`); read a little more to notice a larger one.
-const READ_LIMIT: usize = 1024 * 1024;
+/// Source files are at most 128 KB (`MAX_FILE_BYTES`); a file a command wrote (a picture, a table)
+/// is kept for the undo up to this size. A larger one is named in the changes without a copy.
+const READ_LIMIT: usize = 32 * 1024 * 1024;
 /// History rows of the job that are checks with evidence (`check` records).
 const CHECK_PHASES: [&str; 17] = [
     "check", "real_input", "acceptance", "acceptance_overridden", "checker", "observe", "input_variants", "review_unavailable",
@@ -159,6 +160,8 @@ pub struct Journal {
     job_id: String,
     path: PathBuf,
     w: Mutex<Writer>,
+    /// `end` was written: a journal ends once.
+    ended: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for Journal {
@@ -199,6 +202,7 @@ impl Journal {
             job_id: job_id.to_string(),
             path,
             w: Mutex::new(Writer { file, seq: 0, broken: false, calls: (0, 0), current: None, streams: 0 }),
+            ended: std::sync::atomic::AtomicBool::new(false),
         };
         let mut start = Map::new();
         start.insert("job_id".into(), json!(job_id));
@@ -236,6 +240,11 @@ impl Journal {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether `end` was written.
+    pub fn ended(&self) -> bool {
+        self.ended.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The last sequence number written.
@@ -433,6 +442,13 @@ impl Journal {
             ("prompt_s", seconds("prompt_eval_duration")),
             ("output_s", seconds("eval_duration")),
         ]);
+        let mut row = row;
+        // The model and the level it thought at, as the engine applied them (not as asked).
+        if let Some(r) = metrics.get("earendel_reasoning").filter(|v| v.is_object()) {
+            row.insert("model".into(), r.get("model").cloned().unwrap_or(Value::Null));
+            row.insert("reasoning".into(), r.get("level").cloned().unwrap_or(Value::Null));
+            row.insert("thinking_tokens_cap".into(), r.get("tokens").cloned().unwrap_or(Value::Null));
+        }
         self.append("model", row, false);
     }
 
@@ -515,6 +531,9 @@ impl Journal {
 
     /// The job's `end`, with the project's final manifest when it could be read (fsynced).
     pub fn end(&self, outcome: &str, reason: &Value, manifest: Option<&Manifest>) {
+        if self.ended.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         let mut row = obj(vec![("outcome", json!(outcome)), ("reason", reason.clone())]);
         if let Some(manifest) = manifest {
             row.insert("manifest".into(), json!(manifest));
@@ -557,10 +576,12 @@ pub fn stream_exit(stream: &str) -> Option<i64> {
 
 // -- the job's side --------------------------------------------------------------------------
 
-/// The workspace's source files as path → sha256.
+/// The workspace's source files as path → sha256, and with them the project files that are no
+/// sources (a picture or a data file a command wrote, where commands may write in the project): a
+/// command's files show in the job's changes and are undone like the ones written with write_file.
 pub fn manifest_of(ws: &dyn Workspace) -> JR<Manifest> {
     let mut manifest = Manifest::new();
-    for row in py::list(&ws.list_files()?) {
+    for row in py::list(&ws.list_files()?).iter().chain(py::list(&ws.list_other_files()?).iter()) {
         manifest.insert(py::str_of(py::get(row, "path")), py::str_of(py::get(row, "sha256")));
     }
     Ok(manifest)
@@ -607,6 +628,14 @@ pub fn finish_job(journal: &Journal, result: &JR<Value>, ws: &dyn Workspace) {
         Err(error) => ("failed", json!(format!("{}: {}", error.type_name(), pycompat::text::head(error.message(), 200)))),
     };
     journal.end(outcome, &reason, manifest.as_ref());
+}
+
+/// A job dropped before it wrote its `end` (a Stop cancels its future, a deadline expires): its
+/// journal ends here as `outcome`, so the job list does not show it running for ever.
+pub fn close_dropped(journal: &Journal, outcome: &str) {
+    if !journal.ended() {
+        journal.end(outcome, &json!("dropped"), None);
+    }
 }
 
 /// A background command, recorded in the journal with a stream of its own the first time its end
@@ -742,6 +771,16 @@ impl Workspace for Journaled<'_> {
     fn run_shell<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>> {
         let what = obj(vec![("line", line.clone())]);
         self.recorded(what, ".", self.inner.run_shell(line, cancel, timeout, stdin))
+    }
+    fn terminal(&self) -> String {
+        self.inner.terminal()
+    }
+    fn run_shell_open<'a>(&'a self, line: Value, cancel: Value, timeout: Value, stdin: Value) -> Fut<'a, JR<Value>> {
+        let what = obj(vec![("line", line.clone())]);
+        self.recorded(what, ".", self.inner.run_shell_open(line, cancel, timeout, stdin))
+    }
+    fn list_other_files(&self) -> JR<Value> {
+        self.inner.list_other_files()
     }
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>> {
         self.inner.observe_app(seconds, keys, cancel, screen, screen_after)
@@ -934,6 +973,10 @@ impl Change {
 /// The unified diff from `a` to `b` (`a/<path>`, `b/<path>`), its added and removed lines, cut to
 /// `limit` bytes.
 fn diff_of(path: &str, a: &[u8], b: &[u8], limit: usize) -> (usize, usize, String, bool) {
+    // A file that is not text (a picture a command drew) or is very large has no line diff.
+    if std::str::from_utf8(a).is_err() || std::str::from_utf8(b).is_err() || a.len().max(b.len()) > 2 * 1024 * 1024 {
+        return (0, 0, String::new(), false);
+    }
     let (a, b) = (lines(&String::from_utf8_lossy(a)), lines(&String::from_utf8_lossy(b)));
     let options = pycompat::difflib::UnifiedOptions { fromfile: &format!("a/{path}"), tofile: &format!("b/{path}"), ..Default::default() };
     let diff = pycompat::difflib::unified_diff(&a, &b, &options);
@@ -1195,13 +1238,13 @@ pub fn restore_files(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Works
     if !outside.is_empty() && (!skip_changed || outside.len() == job.changes.len()) {
         return Err(Refusal::ChangedOutside(outside));
     }
-    let mut plan: Vec<(&Change, Option<String>)> = Vec::new();
+    let mut plan: Vec<(&Change, Option<Vec<u8>>)> = Vec::new();
     let mut missing = Vec::new();
     for change in job.changes.iter().filter(|c| !outside.contains(&c.path)) {
         match &change.before {
             None => plan.push((change, None)),
-            Some(digest) => match blob(&fs, digest).and_then(|b| String::from_utf8(b).ok()) {
-                Some(text) => plan.push((change, Some(text))),
+            Some(digest) => match blob(&fs, digest) {
+                Some(bytes) => plan.push((change, Some(bytes))),
                 None => missing.push(change.path.clone()),
             },
         }
@@ -1221,10 +1264,15 @@ pub fn restore_files(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Works
         redo.push(json!({"path": change.path, "after": change.after, "before": change.before}));
     }
     let mut restored = Vec::new();
-    for (change, text) in plan {
-        let done = match &text {
-            Some(text) => ws.write_file(&change.path, text).map(|_| ()),
-            None if change.after.is_some() => ws.delete_file(&change.path).map(|_| ()),
+    for (change, bytes) in plan {
+        // A source goes back through the guarded writer; a file it does not hold (not text, past
+        // its limits, or beside files a command left) is put back byte for byte.
+        let done = match &bytes {
+            Some(bytes) => match std::str::from_utf8(bytes) {
+                Ok(text) => ws.write_file(&change.path, text).map(|_| ()).or_else(|_| ws.restore_bytes(&change.path, Some(bytes))),
+                Err(_) => ws.restore_bytes(&change.path, Some(bytes)),
+            },
+            None if change.after.is_some() => ws.delete_file(&change.path).map(|_| ()).or_else(|_| ws.restore_bytes(&change.path, None)),
             None => Ok(()),
         };
         done.map_err(|e| Refusal::Workspace(e.to_string()))?;
@@ -1302,8 +1350,8 @@ pub fn redo(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Workspace) -> 
     for (path, after, _) in &rows {
         match after {
             None => plan.push((path, None)),
-            Some(digest) => match blob(&fs, digest).and_then(|b| String::from_utf8(b).ok()) {
-                Some(text) => plan.push((path, Some(text))),
+            Some(digest) => match blob(&fs, digest) {
+                Some(bytes) => plan.push((path, Some(bytes))),
                 None => missing.push(path.clone()),
             },
         }
@@ -1312,10 +1360,13 @@ pub fn redo(root: &Path, job_id: &str, ws: &mut earendel_sandbox::Workspace) -> 
         return Err(Refusal::SnapshotMissing(missing));
     }
     let mut redone = Vec::new();
-    for (path, text) in plan {
-        match &text {
-            Some(text) => ws.write_file(path, text).map(|_| ()),
-            None => ws.delete_file(path).map(|_| ()),
+    for (path, bytes) in plan {
+        match &bytes {
+            Some(bytes) => match std::str::from_utf8(bytes) {
+                Ok(text) => ws.write_file(path, text).map(|_| ()).or_else(|_| ws.restore_bytes(path, Some(bytes))),
+                Err(_) => ws.restore_bytes(path, Some(bytes)),
+            },
+            None => ws.delete_file(path).map(|_| ()).or_else(|_| ws.restore_bytes(path, None)),
         }
         .map_err(|e| Refusal::Workspace(e.to_string()))?;
         redone.push(json!(path));

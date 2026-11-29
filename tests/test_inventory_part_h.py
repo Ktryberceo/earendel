@@ -1,4 +1,4 @@
-"""The live inventory's part H without the app: its rows match output/inventory-H.md one for one,
+"""The live inventory's part H without the app: its rows match tests/live/inventory-H.md one for one,
 and the truths its generated files carry are the files' own (tests/live/h_fixtures.py)."""
 
 import random
@@ -19,7 +19,7 @@ from inventory_parts import part_h  # noqa: E402
 
 class PartHRows(unittest.TestCase):
     def test_the_module_has_exactly_the_ids_of_the_inventory(self):
-        doc = (ROOT / "output" / "inventory-H.md").read_text()
+        doc = (ROOT / "tests" / "live" / "inventory-H.md").read_text()
         documented = re.findall(r"^\| (H-\d{3}) \|", doc, re.M)
         coded = [r.id for r in part_h.CHECKS]
         self.assertEqual(len(coded), len(set(coded)), "an ID is used twice in part_h.py")

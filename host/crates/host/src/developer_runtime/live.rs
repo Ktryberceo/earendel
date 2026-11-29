@@ -49,29 +49,35 @@ fn attribute(value: &str) -> String {
 /// (checked in Open WebUI 0.11.4; nested <details> are not: the first inner close ends the outer
 /// block).
 pub fn step_blocks(rows: &[Value], dropped: usize) -> String {
+    step_blocks_from(rows, dropped, 1)
+}
+
+/// [`step_blocks`] numbering its rows from `first`: the stream's segments keep distinct ids.
+fn step_blocks_from(rows: &[Value], dropped: usize, first: usize) -> String {
     let mut all: Vec<Value> = Vec::new();
     if dropped > 0 {
-        all.push(json!({"name": format!("{dropped} passaggi precedenti")}));
+        all.push(json!({"name": format!("{dropped} {}", pick("passaggi precedenti", "earlier steps"))}));
     }
     all.extend(rows.iter().cloned());
-    let empty = Value::Object(Default::default());
     all.iter()
         .enumerate()
         .map(|(i, row)| {
+            // Empty arguments and output are left empty, not «{}» and «""»: Open WebUI shows its
+            // «Input» and «Output» boxes for any non-empty attribute (defect 12 c).
             let arguments = match row.get("arguments") {
-                Some(v) if py::truthy(v) => v,
-                _ => &empty,
+                Some(v) if py::truthy(v) => pycompat::json::dumps_utf8(v),
+                _ => String::new(),
             };
             let output = match row.get("output") {
-                Some(v) if py::truthy(v) => v.clone(),
-                _ => json!(""),
+                Some(v) if py::truthy(v) => pycompat::json::dumps_utf8(v),
+                _ => String::new(),
             };
             format!(
                 "<details type=\"tool_calls\" done=\"true\" id=\"step-{}\" name=\"{}\" arguments=\"{}\" result=\"{}\">\n<summary>Tool Executed</summary>\n</details>",
-                i + 1,
+                i + first,
                 attribute(&py::str_of(row.get("name").unwrap_or(&Value::Null))),
-                attribute(&pycompat::json::dumps_utf8(arguments)),
-                attribute(&pycompat::json::dumps_utf8(&output)),
+                attribute(&arguments),
+                attribute(&output),
             )
         })
         .collect::<Vec<_>>()
@@ -231,6 +237,53 @@ pub struct LiveState {
     /// files were first changed: each edit's diff while Arc works, the job's whole diff per file
     /// once it ended (journal review).
     pub cards: Vec<Value>,
+    /// Earlier turns' reasoning, each before the rows its turn added (one stream, prova guidata
+    /// 2026-11-27): `at` counts rows from the job's start, dropped ones included.
+    pub thoughts: Vec<Thought>,
+    /// Where the current turn's rows begin, counted the same way.
+    pub turn_row: usize,
+    /// When the current turn stopped thinking (its folded line's seconds).
+    pub thought_until: Option<f64>,
+}
+
+/// A finished turn's reasoning, folded in the stream.
+#[derive(Debug, Clone)]
+pub struct Thought {
+    pub at: usize,
+    pub text: String,
+    pub seconds: i64,
+}
+
+/// Earlier reasonings kept, and of each its beginning: the message is posted every second.
+pub const THOUGHTS: usize = 24;
+pub const THOUGHT_CHARS: usize = 4000;
+
+/// A model's reasoning without its control markers (prova guidata 2026-11-28: Gemma 4 streamed
+/// «<|channel>thought» as text, and the block opened on it): `<|name>` with the channel's name after
+/// it, `<name|>`, `<|name|>`.
+pub fn readable_reasoning(reasoning: &str) -> String {
+    let markers = pycompat::pyre!(r"<\|channel>\s*[A-Za-z_]*|<\|[A-Za-z_]{1,30}\|?>|<[A-Za-z_]{1,30}\|>");
+    markers.sub("", reasoning, 0).trim().to_string()
+}
+
+/// One turn's reasoning as Open WebUI's reasoning block (folded to «Thought for N s» once done);
+/// nothing for a reasoning that was only markers.
+fn thought_block(reasoning: &str, open: bool, seconds: i64) -> String {
+    let reasoning = readable_reasoning(reasoning);
+    if reasoning.is_empty() {
+        return String::new();
+    }
+    let safe = reasoning.replace('<', "\u{2039}").replace('>', "\u{203a}");
+    let quoted: Vec<String> = jp::splitlines(&safe)
+        .into_iter()
+        .map(|line| if text::strip(line).is_empty() { ">".to_string() } else { format!("> {line}") })
+        .collect();
+    let quoted = quoted.join("\n");
+    if open {
+        format!("<details type=\"reasoning\" done=\"false\">\n<summary>Sta ragionando\u{2026}</summary>\n{quoted}\n</details>")
+    } else {
+        format!("<details type=\"reasoning\" done=\"true\" duration=\"{}\">\n<summary>Ragionamento</summary>\n{quoted}\n</details>", seconds.max(1))
+    }
 }
 
 impl LiveState {
@@ -251,7 +304,32 @@ impl LiveState {
             last_ended: None,
             changes: Vec::new(),
             cards: Vec::new(),
+            thoughts: Vec::new(),
+            turn_row: 0,
+            thought_until: None,
         }
+    }
+
+    /// The current turn's reasoning joins the stream, folded, where its rows begin.
+    fn close_thought(&mut self) {
+        if readable_reasoning(&self.reasoning).is_empty() {
+            return;
+        }
+        let seconds = (self.thought_until.unwrap_or_else(monotonic) - self.turn_started) as i64;
+        let text = text::head(&self.reasoning, THOUGHT_CHARS).to_string();
+        self.thoughts.push(Thought { at: self.turn_row, text, seconds: seconds.max(1) });
+        if self.thoughts.len() > THOUGHTS {
+            let extra = self.thoughts.len() - THOUGHTS;
+            self.thoughts.drain(..extra);
+        }
+    }
+
+    /// The model stopped thinking for this turn: its reasoning's time ends now.
+    fn stop_thinking(&mut self) {
+        if self.thinking && self.thought_until.is_none() {
+            self.thought_until = Some(monotonic());
+        }
+        self.thinking = false;
     }
 
     pub fn blocks(&self) -> String {
@@ -262,9 +340,12 @@ impl LiveState {
     pub fn take(&mut self, kind: &Value, text: &Value) -> R<()> {
         match kind.as_str() {
             Some("turn") => {
+                self.close_thought();
                 self.reasoning.clear();
                 self.thinking = true;
                 self.turn_started = monotonic();
+                self.thought_until = None;
+                self.turn_row = self.dropped + self.rows.len();
             }
             Some("thinking") => {
                 let Some(more) = text.as_str() else {
@@ -274,7 +355,7 @@ impl LiveState {
                 self.reasoning = text::tail(&joined, 12000).to_string();
                 self.thinking = true;
             }
-            Some("text") => self.thinking = false,
+            Some("text") => self.stop_thinking(),
             Some("plan") => {
                 let revision = text.get("revision").and_then(Value::as_u64).unwrap_or(0);
                 if let Some(steps) = text.get("steps").and_then(Value::as_array).filter(|_| revision > self.plan_revision) {
@@ -314,7 +395,7 @@ impl LiveState {
                     self.dropped += drop;
                     self.rows.drain(..drop);
                 }
-                self.thinking = false;
+                self.stop_thinking();
             }
             _ => {}
         }
@@ -450,45 +531,71 @@ impl LiveState {
     /// kept; S4, 2026-10-28: the live view showed only its last 3,500, so a long one lost its
     /// beginning).
     pub fn reasoning_block(&self, finished: bool) -> String {
-        if text::strip(&self.reasoning).is_empty() {
+        if readable_reasoning(&self.reasoning).is_empty() {
             return String::new();
         }
-        let safe = self.reasoning.replace('<', "\u{2039}").replace('>', "\u{203a}");
-        let quoted: Vec<String> = jp::splitlines(&safe)
-            .into_iter()
-            .map(|line| if text::strip(line).is_empty() { ">".to_string() } else { format!("> {line}") })
-            .collect();
-        let quoted = quoted.join("\n");
-        if self.thinking && !finished {
-            format!("<details type=\"reasoning\" done=\"false\">\n<summary>Sta ragionando\u{2026}</summary>\n{quoted}\n</details>")
-        } else {
-            let seconds = ((monotonic() - self.turn_started) as i64).max(1);
-            format!("<details type=\"reasoning\" done=\"true\" duration=\"{seconds}\">\n<summary>Ragionamento</summary>\n{quoted}\n</details>")
+        let seconds = (self.thought_until.unwrap_or_else(monotonic) - self.turn_started) as i64;
+        thought_block(&self.reasoning, self.thinking && !finished, seconds)
+    }
+
+    /// The steps and the reasonings in the order they happened: each turn's reasoning, then the
+    /// rows that turn added. Rows between two reasonings fold together as before.
+    pub fn stream(&self, finished: bool) -> String {
+        // Earlier reasonings of dropped rows' turns go with them; the current turn's always shows.
+        let mut marks: Vec<(usize, String)> =
+            self.thoughts.iter().filter(|t| t.at >= self.dropped).map(|t| (t.at, thought_block(&t.text, false, t.seconds))).filter(|(_, b)| !b.is_empty()).collect();
+        let current = self.reasoning_block(finished);
+        if !current.is_empty() {
+            marks.push((self.turn_row.max(self.dropped), current));
         }
+        let mut parts: Vec<String> = Vec::new();
+        let mut segment: Vec<Value> = Vec::new();
+        let mut next_id = 1;
+        let mut dropped = self.dropped;
+        let mut flush = |segment: &mut Vec<Value>, dropped: &mut usize, parts: &mut Vec<String>, next_id: &mut usize| {
+            if segment.is_empty() && *dropped == 0 {
+                return;
+            }
+            parts.push(step_blocks_from(segment, *dropped, *next_id));
+            *next_id += segment.len() + usize::from(*dropped > 0);
+            *dropped = 0;
+            segment.clear();
+        };
+        let mut marks = marks.into_iter().peekable();
+        for (i, row) in self.rows.iter().enumerate() {
+            let at = self.dropped + i;
+            while marks.peek().is_some_and(|(m, _)| *m <= at) {
+                flush(&mut segment, &mut dropped, &mut parts, &mut next_id);
+                parts.push(marks.next().unwrap().1);
+            }
+            segment.push(row.clone());
+        }
+        flush(&mut segment, &mut dropped, &mut parts, &mut next_id);
+        parts.extend(marks.map(|(_, block)| block));
+        parts.join("\n\n")
     }
 
     /// `note(name, text)`: a folded row at the top of the steps (the brief, once the work is done).
     pub fn note(&mut self, name: &Value, text: &Value) {
         self.rows.insert(0, json!({"name": name, "output": text}));
+        // Every later position moves by the row put first.
+        self.thoughts.iter_mut().for_each(|t| t.at += 1);
+        self.turn_row += 1;
     }
 
     /// `answer_blocks()`: what the final answer keeps above its text, the last reasoning and the
     /// steps, folded.
     pub fn answer_blocks(&self) -> String {
-        let steps = if !self.rows.is_empty() || self.dropped > 0 { self.blocks() } else { String::new() };
-        [self.plan_block(true), self.reasoning_block(true), self.summary_line(true), steps].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
+        [self.plan_block(true), self.summary_line(true), self.stream(true)].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
 
     /// `render()` with the turn's current live line.
     pub fn render(&self, line: &str) -> R<String> {
         let mut parts = Vec::new();
-        for part in [self.plan_block(false), self.reasoning_block(false), self.summary_line(false)] {
+        for part in [self.plan_block(false), self.summary_line(false), self.stream(false)] {
             if !part.is_empty() {
                 parts.push(part);
             }
-        }
-        if !self.rows.is_empty() || self.dropped > 0 {
-            parts.push(self.blocks());
         }
         let cards = self.files_block();
         if !cards.is_empty() {

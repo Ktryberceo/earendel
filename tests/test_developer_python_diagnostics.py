@@ -20,6 +20,10 @@ def trace(exception='ValueError: invalid value', path='/owned/tests/test_a.py', 
             f'{exception}\n\n')
 
 
+RECORDED_RUNS = (ROOT / 'output/ear-102').is_dir()
+RECORDED_RUNS_ABSENT = 'the recorded EAR-102 runs of 2026-10-10 (output/ear-102) are not in the public repository: they hold the development Mac\'s paths, and these tests check their exact bytes; they run where that folder exists'
+
+
 class PythonDiagnosticsTests(unittest.TestCase):
     def assert_bounded(self, summary, limit=768):
         self.assertLessEqual(len(json.dumps(summary, ensure_ascii=False).encode()), limit)
@@ -49,6 +53,7 @@ class PythonDiagnosticsTests(unittest.TestCase):
         self.assertGreater(result['omitted_test_labels'], 0)
         self.assert_bounded(result)
 
+    @unittest.skipUnless(RECORDED_RUNS, RECORDED_RUNS_ABSENT)
     def test_frozen_full_actual_eight_test_stderr_preserved_read_only(self):
         evidence = ROOT / 'output/ear-102/review-tools-dev-2026-10-10/first-retry/independent-python-checks.json'
         source = json.loads(evidence.read_text())

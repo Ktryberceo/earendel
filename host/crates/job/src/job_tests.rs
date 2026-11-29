@@ -49,6 +49,9 @@ struct MemWs {
     shell: Mutex<Option<Value>>,
     shells: Mutex<Vec<String>>,
     started: Mutex<Vec<String>>,
+    /// The terminal level (empty: strict, as every fake before the levels), and the lines run open.
+    level: Mutex<String>,
+    opened: Mutex<Vec<String>>,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
@@ -189,6 +192,16 @@ impl Workspace for MemWs {
             let Some(result) = self.shell.lock().unwrap().clone() else { return not_here("run_shell") };
             self.shells.lock().unwrap().push(py::str_of(&l));
             Ok(result)
+        })
+    }
+    fn terminal(&self) -> String {
+        let level = self.level.lock().unwrap().clone();
+        if level.is_empty() { "strict".to_string() } else { level }
+    }
+    fn run_shell_open<'a>(&'a self, l: Value, _c: Value, _t: Value, _s: Value) -> Fut<'a, JR<Value>> {
+        Box::pin(async move {
+            self.opened.lock().unwrap().push(py::str_of(&l));
+            Ok(json!({"ok": true, "exit_code": 0, "stdout": "done open\n", "stderr": "", "backend": "open"}))
         })
     }
     fn observe_app<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
@@ -557,8 +570,37 @@ impl Callable for LateCorrection<'_> {
     }
 }
 
-/// A message that arrives while the model's last turn is generating (it calls finish) has no next
-/// turn: the delivery names it as not applied, instead of the chat's «lo passo al lavoro» staying unkept.
+/// collaudo 6ff8eb92 r4: a page written in one 67 s turn; the person's «Put the yearly overview first»
+/// came at second 25 and the delivery said it had not been applied. A message that arrives while the
+/// turn that calls finish is generating is read and applied before the delivery.
+#[test]
+fn a_message_sent_during_the_turn_that_finishes_is_applied_before_the_delivery() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.rs", "content": "fn main() {}\n"}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+        turn(vec![call("apply_edit", json!({"path": "main.rs", "old": "fn main() {}", "new": "fn main() { println!(\"data\"); }"}))]),
+        turn(vec![call("finish", json!({"summary": "Done, with the date."}))]),
+    ]);
+    let job = tool_job(contract("rust"));
+    let text = "Aggiungi anche la data.";
+    let chat = LateCorrection { inner: &script, job: &job, text };
+    let reviewer = Script::new(vec![verdict(true, "ok")]);
+    let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = script.seen.lock().unwrap();
+    let refused = tool_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("person_wrote"), "{refused}");
+    assert!(py::str_or_empty(&refused["detail"]).contains(text), "{refused}");
+    assert!(ws.files.lock().unwrap()["main.rs"].contains("data"), "applied");
+    assert!(!result["acceptance"]["notes"].to_string().contains("non l"), "nothing left unapplied: {result}");
+}
+
+/// A message that arrives while the model's last turn is generating (it calls finish) and no turn is
+/// left: the delivery names it as not applied, instead of the chat's «lo passo al lavoro» staying unkept.
 #[test]
 fn a_message_sent_during_the_last_turn_is_named_in_the_delivery() {
     let ws = MemWs::with(&[]);
@@ -573,7 +615,7 @@ fn a_message_sent_during_the_last_turn_is_named_in_the_delivery() {
     let reviewer = Script::new(vec![verdict(true, "ok")]);
     let h = host(&ws, &cancel, Some(&chat), Some(&reviewer), None);
     block(job.init(&h, Value::Null)).unwrap();
-    job.init_tool_loop(4);
+    job.init_tool_loop(2);
     let result = block(job.run_tool_loop(&h)).unwrap();
     let notes = result["acceptance"]["notes"].to_string();
     assert!(notes.contains(text) && notes.contains("non l"), "{result}");
@@ -1092,9 +1134,13 @@ fn turn_limit_follows_the_measured_speed() {
     let cfg = crate::developer_tools::ToolsConfig::default();
     use crate::developer_tools::{turn_limit_for, ACTOR_TURN_FLOOR_S, ACTOR_TURN_LIMIT_S};
     assert_eq!(turn_limit_for(None, 0, &cfg), ACTOR_TURN_LIMIT_S);
-    assert!(turn_limit_for(Some(40.0), 0, &cfg) < 700);
+    // Long enough for a full-length turn at the measured speed (founder, 2026-11-29: the model's
+    // maximum output), and still below the first turn's limit at a faster speed.
+    let fast = turn_limit_for(Some(40.0), 0, &cfg);
+    assert!(fast as f64 >= crate::developer_tools::ACTOR_OUTPUT_TOKENS as f64 / 40.0 && fast < ACTOR_TURN_LIMIT_S, "{fast}");
     assert_eq!(turn_limit_for(Some(8.0), 0, &cfg), ACTOR_TURN_LIMIT_S);
-    assert_eq!(turn_limit_for(Some(1000.0), 0, &cfg), ACTOR_TURN_FLOOR_S);
+    let quick = turn_limit_for(Some(1000.0), 0, &cfg);
+    assert!(quick >= ACTOR_TURN_FLOOR_S && quick as f64 >= crate::developer_tools::ACTOR_OUTPUT_TOKENS as f64 / 1000.0, "{quick}");
     assert_eq!(turn_limit_for(Some(f64::NAN), 0, &cfg), ACTOR_TURN_LIMIT_S);
 }
 
@@ -3320,6 +3366,30 @@ fn a_long_file_is_rewritten_whole_only_when_the_person_asked() {
 /// Founder decision 2026-11-25: no verdict. finish runs the host's checks (here the syntax check)
 /// and delivers at once, with what ran as facts: the host's checks and the model's own last run, its
 /// exit code and output. No contract, checker or review runs, and nothing is called verified.
+/// collaudo-finale i1, 2026-11-26: the delivery quoted the model's own shell comments among the facts
+/// («# Wait, why is TOTALE…»). A comment line is not a fact: a command keeps only what ran, and a
+/// command made of comments only is no fact at all.
+#[test]
+fn the_models_shell_comments_are_not_facts() {
+    let ws = MemWs::with(&[("main.sh", "echo ok\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "ok\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("shell"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    for command in ["# Wait, why is the total 1000?\n# I miscounted in my head.\n",
+                    "# Now check the output again.\nmkdir -p build/run && bash main.sh build/run  # the real run\n# done"] {
+        let arguments = job.tool_arguments("run_command", &json!({"command": command})).unwrap();
+        block(job.call_tool(&h, "run_command", &arguments, 1)).unwrap();
+    }
+    let facts = job.facts();
+    let shown: Vec<&str> = facts.iter().filter(|f| f["by"] == "model").map(|f| f["what"].as_str().unwrap()).collect();
+    assert_eq!(shown, vec!["mkdir -p build/run && bash main.sh build/run"], "{facts:?}");
+    assert_eq!(crate::developer_tools::without_comments("echo '# kept' \"a # b\" x#y # gone"), "echo '# kept' \"a # b\" x#y");
+    assert_eq!(crate::developer_tools::without_comments("cat > a.py <<EOF\n# kept in the file\nEOF"), "cat > a.py <<EOF\n# kept in the file\nEOF");
+}
+
 #[test]
 fn finish_delivers_at_once_with_the_facts_of_what_ran() {
     let ws = MemWs::with(&[("main.py", "import sys\nprint('Ciao', sys.argv[1])\n")]);
@@ -3675,6 +3745,107 @@ fn a_refused_rewrite_is_not_refused_for_ever() {
     assert!(job.st().history.iter().any(|r| r["phase"] == json!("rewrite_after_refusals") && r["path"] == json!("game.js")), "the history says why");
 }
 
+/// collaudo b3c3e7b4 i6 (Gemma 4 26B-A4B Q8, a 12 KB page): an apply_edit whose `old` did not occur
+/// in the file was sent again nine times, 40 s of generation each, each answered `repeated_call`:
+/// seven of the job's eleven minutes. Two edits that miss the file mean the model cannot quote it:
+/// the answer then names the two ways out, and the whole rewrite is taken at once.
+#[test]
+fn two_edits_that_miss_the_file_open_the_whole_rewrite() {
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("write_file", json!({"path": "game.js", "content": long.clone()}), 1)["ok"], json!(true));
+    let first = call("apply_edit", json!({"path": "game.js", "old": "const lin7 = 7;", "new": "const line7 = 70;"}), 2);
+    assert_eq!(first["ok"], json!(false), "{first}");
+    assert!(first.get("way_out").is_none(), "one miss: did_you_mean is enough: {first}");
+    // i5 on 83bc1000 (Qwen3.6 35B): after one miss the whole rewrite, 148 s of generation, was refused.
+    let after_one = call("write_file", json!({"path": "game.js", "content": long.replace("= 5;", "= 55;")}), 2);
+    assert_eq!(after_one["ok"], json!(true), "after one missed edit the rewrite is taken: {after_one}");
+    let second = call("apply_edit", json!({"path": "game.js", "old": "const lin8 = 8;", "new": "const line8 = 80;"}), 3);
+    let way_out = second["way_out"].as_str().unwrap_or_default();
+    assert!(way_out.contains("write_file") && way_out.contains("one to three lines"), "after two misses the answer names the ways out: {second}");
+    assert!(ws.files.lock().unwrap()["game.js"].contains("const line5 = 55;"));
+}
+
+/// collaudo b3c3e7b4 i2: the job ran `python3 -m pip install --target build/venv pandas matplotlib`,
+/// which leaves no Python in build/venv; the delivery then told the person `python3 main.py`, and
+/// their python3 has no pandas. Libraries are installed with install_package, which prepares the
+/// Python the delivery names.
+#[test]
+fn a_pip_install_typed_as_a_command_is_sent_to_install_package() {
+    let ws = MemWs::with(&[("main.py", "import pandas\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    for command in ["python3 -m pip install --target build/venv pandas matplotlib", "pip install pandas", "build/venv/bin/pip3 install -r requirements.txt", "cd build && pip install requests"] {
+        let refused = block(job.run_command_with(&h, command, 1, &Value::Null, false)).unwrap();
+        assert_eq!(refused["reason"], json!("use_install_package"), "{command}: {refused}");
+        assert!(py::str_or_empty(&refused["detail"]).contains("install_package"), "{refused}");
+    }
+    assert!(ws.shells.lock().unwrap().is_empty(), "nothing ran");
+    let listed = block(job.run_command_with(&h, "python3 -m pip list", 2, &Value::Null, false)).unwrap();
+    assert_ne!(listed["reason"], json!("use_install_package"), "listing is not installing: {listed}");
+}
+
+/// collaudo 83bc1000 i4: an apply_edit that succeeded was sent again eight times, each answered
+/// «it would give the same result»: the job ended on refused calls with a program that worked.
+#[test]
+fn an_edit_already_applied_is_said_to_be_done() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let edit = json!({"path": "main.py", "old": "print(1)", "new": "print(2)"});
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(1)\n"}))]),
+        turn(vec![call("apply_edit", edit.clone())]),
+        turn(vec![call("apply_edit", edit.clone())]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let again = tool_results(&seen[3]).last().unwrap().clone();
+    let detail = py::str_or_empty(&again["detail"]);
+    assert!(detail.contains("Already done in turn 2") && detail.contains("main.py") && !detail.contains("same result"), "{again}");
+}
+
+/// collaudo b3c3e7b4 i4: one edit missed, then the very same call came back three times.
+#[test]
+fn the_same_missed_edit_sent_again_opens_the_whole_rewrite() {
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let edit = json!({"path": "game.js", "old": "const lin7 = 7;", "new": "const line7 = 70;"});
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "game.js", "content": long.clone()}))]),
+        turn(vec![call("apply_edit", edit.clone())]),
+        turn(vec![call("apply_edit", edit.clone())]),
+        turn(vec![call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 99;")}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let again = tool_results(&seen[3]).last().unwrap().clone();
+    assert!(again["way_out"].as_str().unwrap_or_default().contains("write_file"), "{again}");
+    let rewrite = tool_results(&seen[4]).last().unwrap().clone();
+    assert_eq!(rewrite["ok"], json!(true), "{rewrite}");
+}
+
 /// collaudo-f72833bb, 2026-11-26: the tests of an Express API started a real server and every run
 /// ended in «listen EPERM». The failed run now says which ports the sandbox gives.
 #[test]
@@ -3706,6 +3877,25 @@ fn an_empty_project_is_never_run_only() {
         let _ = block(job.run_tool_loop(&h));
         assert_eq!(job.run_only(), expected, "{files:?}");
     }
+}
+
+/// collaudo-livelli l3, 2026-11-27: in an empty project the host writes its own leggi_dati.py first,
+/// and that file made the project look non-empty, so a run-only contract delivered nothing. The
+/// host's own helper is not the person's project.
+#[test]
+fn the_hosts_own_data_helper_does_not_make_a_project_runnable() {
+    let cancel = Flag::default();
+    let mut only = contract("python");
+    only["run_only"] = json!(true);
+    let ws = MemWs::with(&[("leggi_dati.py", "def load_table(path):\n    return [], []\n")]);
+    let chat = Script::new(vec![turn(vec![])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(only);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    job.st().tl.data_helper = s("leggi_dati.py");
+    let _ = block(job.run_tool_loop(&h));
+    assert!(!job.run_only());
 }
 
 /// collaudo-02b1e52a n1 (2026-11-26): the backup script worked from minute 4, the job ran its 80 turns
@@ -3839,6 +4029,33 @@ fn turns_that_change_nothing_end_in_a_delivery() {
     assert!(warned, "the model was told before the end");
     let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
     assert!(first.contains("rifiutate o ripetute di fila"), "{first}");
+}
+
+/// collaudo ce4ad10e g1: `build/venv/bin/python bakery_analysis.py` failed on a missing library, the
+/// library was installed, and the same command was then refused as `repeated_call` thirty times
+/// («no file changed since»): the project's files had not changed, but what the command meets had.
+/// A command or an install that succeeded in between makes the same call worth running again.
+#[test]
+fn a_call_runs_again_after_another_command_or_install_succeeded() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "done\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("run_command", json!({"command": "python3 main.py"}))]),
+        turn(vec![call("run_command", json!({"command": "python3 main.py"}))]),
+        turn(vec![call("run_command", json!({"command": "mkdir -p build/out"}))]),
+        turn(vec![call("run_command", json!({"command": "python3 main.py"}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    assert_eq!(tool_results(&seen[2]).last().unwrap()["reason"], json!("repeated_call"), "at once, the same call is still refused");
+    let again = tool_results(&seen[4]).last().unwrap().clone();
+    assert_eq!(again["ok"], json!(true), "after another command it runs again: {again}");
+    assert_eq!(ws.shells.lock().unwrap().iter().filter(|c| c.contains("main.py")).count(), 2);
 }
 
 /// collaudo-02b1e52a n3: three `node_test` runs killed at 120 s. Every test had failed within 8 s, but
@@ -3990,5 +4207,274 @@ impl Callable for RaiseTimeout {
     }
     fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
         Err(JobError::timeout("developer_deadline"))
+    }
+}
+
+
+// -- The terminal levels (founder decision 2026-11-26) ---------------------------------------
+
+fn level_job(ws: &MemWs, level: &str, language: &str) -> Job {
+    *ws.level.lock().unwrap() = level.to_string();
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": "", "backend": if level == "open" { "open" } else { "protected" }}));
+    tool_job(contract(language))
+}
+
+/// 32 of 103 failed commands on 2026-11-26 were «command not found» (cargo, pip, pytest): in a
+/// normal terminal the command runs as typed, with no detour through a check and no refusal.
+#[test]
+fn in_a_normal_terminal_cargo_and_pip_run_as_typed() {
+    let ws = MemWs::with(&[("Cargo.toml", "[package]\nname = \"x\"\n"), ("src/main.rs", "fn main() {}\n")]);
+    let cancel = Flag::default();
+    let job = level_job(&ws, "protected", "rust");
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    for (turn, command) in ["cargo build --release 2>&1", "cargo init --name x", "pip install pandas", "python3 -m pip install -r requirements.txt", "pytest -q"].iter().enumerate() {
+        let out = block(job.run_command(&h, command, turn as i64 + 1, &Value::Null)).unwrap();
+        assert_eq!(out["ok"], json!(true), "{command}: {out}");
+        assert!(out.get("profile").is_none() && out.get("host_note").is_none(), "{command} ran as typed: {out}");
+    }
+    assert_eq!(ws.shells.lock().unwrap().len(), 5, "{:?}", ws.shells.lock().unwrap());
+    assert!(!job.history().iter().any(|r| r["phase"] == "check"), "no check stood in for cargo");
+    // Only an install that would miss the project's Python is sent back.
+    let elsewhere = block(job.run_command(&h, "pip install --target libs pandas", 9, &Value::Null)).unwrap();
+    assert_eq!(elsewhere["reason"], json!("pip_install_elsewhere"), "{elsewhere}");
+    assert!(py::str_or_empty(&elsewhere["detail"]).contains("build/venv"), "{elsewhere}");
+    assert_eq!(ws.shells.lock().unwrap().len(), 5, "that one did not run");
+}
+
+/// The model must be able to tell the wall from a fault of its code: a refused path and a refused
+/// download each say what the terminal is closed to and what works instead.
+#[test]
+fn the_protected_terminal_names_its_wall_when_a_command_hits_it() {
+    use crate::tool_loop::{builds_or_installs, goes_outside, pip_elsewhere, wall_sign};
+    assert!(builds_or_installs("cargo build --release") && builds_or_installs("cd web && npm install") && builds_or_installs("build/venv/bin/pip install pandas"));
+    assert!(!builds_or_installs("python3 main.py") && !builds_or_installs("./cargo-report.sh") && !builds_or_installs("ls go.mod"));
+    assert_eq!(wall_sign("touch: /tmp/x: Operation not permitted"), Some("folder"));
+    assert_eq!(wall_sign("curl: (6) Could not resolve host: example.com"), Some("network"));
+    assert_eq!(wall_sign("getaddrinfo ENOTFOUND registry.npmjs.org"), Some("network"));
+    assert_eq!(wall_sign("ERROR: No matching distribution found for torch"), Some("install"));
+    assert_eq!(wall_sign("npm error code ENOTCACHED"), Some("install"));
+    // Live 2026-11-27: `npm install --save-dev jest supertest` failed whole for supertest alone, and
+    // the job then did without jest too. The note names the one that is missing.
+    use crate::tool_loop::missing_library;
+    assert_eq!(missing_library("npm error request to https://registry.npmjs.org/supertest failed: cache mode is 'only-if-cached'").as_deref(), Some("supertest"));
+    assert_eq!(missing_library("ERROR: No matching distribution found for torch").as_deref(), Some("torch"));
+    assert_eq!(missing_library("error: no matching package named `tokio-magic` found").as_deref(), Some("tokio-magic"));
+    assert_eq!(missing_library("AssertionError"), None);
+    assert_eq!(wall_sign("AssertionError: 3 != 4"), None);
+    assert_eq!(wall_sign("FileNotFoundError: data.csv"), None);
+    assert!(pip_elsewhere("pip install -t build/x pandas") && pip_elsewhere("pip install --user x") && !pip_elsewhere("pip install pandas --quiet"));
+    let root = "/owned-fixture/project/";
+    for (command, kind) in [("curl -s https://example.com", "network"), ("git clone https://github.com/a/b", "network"), ("cd x && brew install jq", "network"),
+                            ("cp out.csv ~/Desktop/", "folder"), ("ls /Users/someone/Documents", "folder"), ("echo x > /tmp/x.txt", "folder"), ("cat $HOME/.zshrc", "folder")] {
+        assert_eq!(goes_outside(command, root), Some(kind), "{command}");
+    }
+    for command in ["python3 main.py data.csv", "git status", "git init", "curl.py --help", "cat /owned-fixture/project/main.py", "curl -s http://127.0.0.1:51107/items", "ls /usr/bin", "pip install pandas"] {
+        assert_eq!(goes_outside(command, root), None, "{command}");
+    }
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let job = level_job(&ws, "protected", "python");
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "zsh:1: operation not permitted: /tmp/out.txt", "backend": "protected"}));
+    let out = block(job.run_command(&h, "python3 main.py > /tmp/out.txt", 1, &Value::Null)).unwrap();
+    let note = py::str_or_empty(&out["host_note"]);
+    assert!(note.contains("outside the project folder") && note.contains("$TMPDIR") && !note.contains("only in build/"), "{out}");
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 6, "stdout": "", "stderr": "curl: (6) Could not resolve host: example.com", "backend": "protected"}));
+    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null)).unwrap();
+    assert!(py::str_or_empty(&out["host_note"]).contains("no network"), "{out}");
+    assert!(ws.opened.lock().unwrap().is_empty() && job.st().tl.delivery_notes.is_empty(), "protected never runs open");
+}
+
+/// A gate that answers every outside question the same way, and keeps what it was asked.
+struct OutsideGate {
+    yes: bool,
+    asked: Mutex<Vec<(String, String)>>,
+}
+
+impl crate::command_approval::CommandApprovals for OutsideGate {
+    fn ask(&self, _: &[String], _: &str, _: &str) -> crate::command_approval::Ask {
+        crate::command_approval::Ask::Run
+    }
+    fn ask_outside(&self, argv: &[String], why: &str, _: &str, _: &str) -> crate::command_approval::Ask {
+        self.asked.lock().unwrap().push((argv.last().cloned().unwrap_or_default(), why.to_string()));
+        crate::command_approval::Ask::Pending("o1".into())
+    }
+    fn answer(&self, _: &str) -> Option<bool> {
+        Some(self.yes)
+    }
+    fn withdraw(&self, _: &str) {}
+}
+
+/// «Chiedi»: inside the project nothing is asked; what goes outside is asked one command at a time,
+/// before it runs when the command names it, after it stopped at the wall otherwise. A yes runs that
+/// one command open and the delivery says so; a no runs nothing outside.
+#[test]
+fn ask_runs_a_command_open_only_after_the_persons_yes() {
+    let run = |yes: bool| {
+        let gate: &'static OutsideGate = Box::leak(Box::new(OutsideGate { yes, asked: Mutex::new(Vec::new()) }));
+        crate::command_approval::TEST_GATE.with(|g| g.set(Some(gate)));
+        let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+        let cancel = Flag::default();
+        let job = level_job(&ws, "ask", "python");
+        let h = host(&ws, &cancel, None, None, None);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(12);
+        let inside = block(job.run_command(&h, "python3 main.py", 1, &Value::Null)).unwrap();
+        assert_eq!(inside["ok"], json!(true));
+        assert!(gate.asked.lock().unwrap().is_empty(), "work inside the project is never asked");
+        let named = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null)).unwrap();
+        *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "ERROR: No matching distribution found for torch", "backend": "protected"}));
+        let hit = block(job.run_command(&h, "pip install torch", 3, &Value::Null)).unwrap();
+        crate::command_approval::TEST_GATE.with(|g| g.set(None));
+        let (asked, shells, opened) = (gate.asked.lock().unwrap().clone(), ws.shells.lock().unwrap().clone(), ws.opened.lock().unwrap().clone());
+        // Two statements: `job.st()` and `job.history()` lock the same mutex.
+        let notes = job.st().tl.delivery_notes.clone();
+        let history = job.history();
+        (named, hit, asked, shells, opened, notes, history)
+    };
+    let (named, hit, asked, protected, opened, notes, history) = run(true);
+    assert_eq!((named["ok"].clone(), hit["ok"].clone()), (json!(true), json!(true)), "{named} {hit}");
+    assert_eq!(asked.iter().map(|(c, _)| c.as_str()).collect::<Vec<_>>(), ["curl -sO https://example.com/data.csv", "pip install torch"]);
+    assert!(asked[0].1.contains("rete") && asked[1].1.contains("riparte da capo"), "the card says why, and that it runs again: {asked:?}");
+    assert_eq!(protected.len(), 2, "the named one never ran protected: {protected:?}");
+    assert!(protected[0].contains("main.py") && protected[1] == "pip install torch", "{protected:?}");
+    assert_eq!(opened, ["curl -sO https://example.com/data.csv", "pip install torch"]);
+    assert_eq!(notes.len(), 1, "the delivery says some commands ran open, once: {notes:?}");
+    assert!(notes[0].contains("terminale aperto") && notes[0].contains("Rivedi o annulla"), "{notes:?}");
+    assert_eq!(history.iter().filter(|r| r["phase"] == "command_opened").count(), 2);
+    let (named, hit, asked, protected, opened, notes, _) = run(false);
+    assert_eq!(named["reason"], json!("command_denied"), "{named}");
+    assert_eq!(hit["ok"], json!(false), "the protected result stands: {hit}");
+    assert!(py::str_or_empty(&hit["host_note"]).contains("«torch» is not in the offline mirror"), "the note names the library: {hit}");
+    assert_eq!((asked.len(), protected.len(), opened.len(), notes.len()), (2, 2, 0, 0), "a no runs nothing outside");
+}
+
+/// The open terminal asks nothing and the delivery says the job ran there.
+#[test]
+fn a_job_in_the_open_terminal_says_so_in_the_delivery() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let job = level_job(&ws, "open", "python");
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv && cp data.csv ~/Desktop/", 1, &Value::Null)).unwrap();
+    assert_eq!(out["ok"], json!(true), "{out}");
+    assert_eq!(ws.shells.lock().unwrap().len(), 1, "it ran through the workspace, whose level is open");
+    let notes = job.st().tl.delivery_notes.clone();
+    assert!(notes.len() == 1 && notes[0].contains("terminale aperto"), "{notes:?}");
+    let system = job.opening(&h).ok().and_then(|m| m[0]["content"].as_str().map(str::to_string));
+    if let Some(system) = system {
+        assert!(system.contains(crate::developer_tools::TERMINAL_OPEN) && !system.contains(crate::developer_tools::TERMINAL_WALL));
+    }
+}
+
+
+/// Live 2026-11-27 (Rust with serde_json): after every write the host compiled main.rs with rustc
+/// alone, which cannot see a cargo package's crates, and answered «cannot find crate»: the model
+/// wrote the same right file six times. A package with dependencies gets no rustc diagnosis.
+#[test]
+fn a_cargo_package_with_crates_gets_no_rustc_diagnosis_after_a_write() {
+    let run = |manifest: &str| {
+        let ws = MemWs::with(&[("Cargo.toml", manifest), ("src/main.rs", "fn main() {}\n")]);
+        ws.diagnose.store(true, Ordering::SeqCst);
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("rust"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(8);
+        let found = block(job.write_diagnostics(&h, "src/main.rs")).unwrap();
+        let ran = ws.runs.lock().unwrap().iter().filter(|r| r.0 == "diagnose").count();
+        (found.is_some(), ran)
+    };
+    assert_eq!(run("[package]\nname = \"x\"\n\n[dependencies]\nserde_json = \"1.0\"\n"), (false, 0));
+    assert_eq!(run("[package]\nname = \"x\"\n\n[dependencies]\n"), (true, 1), "std only: rustc sees everything");
+}
+
+/// Prova guidata 2026-11-27 (Rust letter counter on Medium): the model wrote a six-step plan, all
+/// `todo`, then initialised the project, wrote main.rs, built it and passed four tests without
+/// touching the plan again; the chat showed «Plan · 0 of 6 done» to the end. A plan with nothing
+/// doing is told to mark the step it starts; after three calls without an update, the next result
+/// shows the plan and asks for its update, at most once every three calls.
+#[test]
+fn a_plan_left_untouched_is_brought_back_to_the_model() {
+    use crate::tool_loop::{checked_plan, plan_reminder};
+    let (_, note) = checked_plan(&json!([{"step": "init", "status": "todo"}, {"step": "code"}])).unwrap();
+    assert!(note.is_some_and(|n| n.contains("doing")), "nothing doing: told to mark the step it starts");
+    let plan = json!([{"step": "Initialise the cargo project", "status": "todo"}, {"step": "Write main.rs", "status": "todo"}]);
+    assert_eq!(plan_reminder(&plan, 2), None, "two calls: not yet");
+    let reminder = plan_reminder(&plan, 3).unwrap();
+    assert!(reminder.contains("- [todo] Initialise the cargo project") && reminder.contains("update_plan"), "{reminder}");
+    let done = json!([{"step": "a", "status": "done"}, {"step": "b", "status": "done"}]);
+    assert_eq!(plan_reminder(&done, 9), None, "a finished plan needs nothing");
+    assert_eq!(plan_reminder(&Value::Null, 9), None, "no plan, no reminder");
+    let job = tool_job(json!({}));
+    job.init_tool_loop(80);
+    job.st().tl.plan = plan.clone();
+    let shown: Vec<bool> = (0..7).map(|_| {
+        let mut result = json!({"ok": true});
+        job.remind_plan("list_files", &mut result);
+        result.get("plan_reminder").is_some()
+    }).collect();
+    assert_eq!(shown, [false, false, true, false, false, true, false]);
+    let mut after = json!({"ok": true});
+    job.remind_plan("update_plan", &mut after);
+    assert!(after.get("plan_reminder").is_none(), "the plan call itself resets the count");
+}
+
+/// The delivery's facts and the job's result name the model and the level its turns thought at, as
+/// the engine applied them (2026-11-29).
+#[test]
+fn the_facts_and_the_result_name_the_model_and_the_level_that_ran() {
+    let ws = MemWs::with(&[("main.sh", "echo ok\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("shell"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    assert!(job.facts().iter().all(|f| f["by"] != "engine"), "no turn yet, nothing said");
+    job.st().tl.reasoning = Some(json!({"model": "Gemma 4 26B-A4B", "level": "acceso", "tokens": null, "effort": null}));
+    let facts = job.facts();
+    assert_eq!((facts[0]["by"].clone(), facts[0]["model"].clone(), facts[0]["level"].clone()), (json!("engine"), json!("Gemma 4 26B-A4B"), json!("acceso")));
+    let summary: serde_json::Map<String, Value> = job.summary_fields().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    assert_eq!(summary["reasoning"]["level"], "acceso");
+}
+
+/// A job's thinking follows the person's level when they chose one (2026-11-29); without a choice
+/// the job's rule stays. The old token levels mean On.
+#[test]
+fn a_chosen_level_sets_the_jobs_thinking_and_no_choice_keeps_the_measured_rules() {
+    use crate::developer_tools::chosen_thinking;
+    for none in ["auto", "ultra", "", "effort:"] {
+        assert_eq!(chosen_thinking(none), None, "{none}");
+    }
+    assert_eq!(chosen_thinking("spento"), Some(json!(false)));
+    assert_eq!(chosen_thinking("acceso"), Some(json!(true)));
+    assert_eq!(chosen_thinking("alto"), None, "an old level only capped thinking: no choice");
+    assert_eq!(chosen_thinking("effort:high"), Some(json!("high")));
+    assert!(crate::developer_tools::ToolsConfig::default().think_level.is_none(), "no choice by default");
+}
+
+/// The person's level reaches the model call of the job's turn; without a choice the turn is sent
+/// as before (2026-11-29). No token cap of Earendel's goes with it.
+#[test]
+fn a_jobs_turn_sends_the_chosen_level_and_none_without_a_choice() {
+    for (level, think) in [(Some("spento"), json!(false)), (Some("effort:high"), json!("high")), (None, json!(true))] {
+        let ws = MemWs::with(&[("main.sh", "echo ok\n")]);
+        let cancel = Flag::default();
+        let actor = Script::new(vec![turn(vec![]), turn(vec![])]);
+        let h = host(&ws, &cancel, Some(&actor), None, None);
+        let job = tool_job(contract("shell"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(2);
+        job.st().tl.cfg.think_level = level.map(str::to_string);
+        let _ = block(job.run_tool_loop(&h));
+        let sent = actor.options.lock().unwrap()[0].clone();
+        assert_eq!(sent["think"], think, "{level:?}: {sent:?}");
+        assert!(sent.get("thinking_budget_tokens").is_none(), "{level:?}: {sent:?}");
     }
 }

@@ -1,6 +1,11 @@
 # Earendel user guide
 
-For Earendel 0.3.1. [Versione italiana](it.md) · [Release notes](../releases/0.3.1.md)
+> **This guide is behind the app in places.** It was written for the candidate of early November 2026.
+> Since then: Arc no longer checks or grades its own work (it shows what ran, you decide); the models
+> and their sizes changed; Arc's terminal has three levels in Settings › Security. The current facts are
+> in [the alpha's notes](../releases/0.3.1-alpha.md). Where this guide and the app differ, the app is right.
+
+For Earendel 0.3.1. [Release notes](../releases/0.3.1.md)
 
 Earendel is a workshop for your Mac. Its assistant, Arc, runs open-weight models on the Mac itself:
 it answers in the chat, reads your documents, and builds or changes programs in your projects,

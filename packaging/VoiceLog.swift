@@ -9,9 +9,11 @@ import WebKit
 /// as numbers, true/false or a short input name: never anything the person said.
 final class VoiceLog: NSObject, WKScriptMessageHandler {
     static let name = "earendelVoice"
-    static let events: Set<String> = ["open", "retry", "dead", "level", "stop"]
-    static let numbers = ["rms", "peak", "floor", "gain", "sent", "after", "channels", "rate", "context"]
-    static let flags = ["plain", "open", "dead", "speaking", "running", "refused"]
+    static let events: Set<String> = ["open", "retry", "dead", "level", "stop", "out"]
+    static let numbers = ["rms", "peak", "floor", "gain", "sent", "after", "channels", "rate", "context", "code", "volume", "ready"]
+    static let flags = ["plain", "open", "dead", "speaking", "running", "refused", "muted", "paused"]
+    /// `out`: what WebKit did with a sentence of Arc's voice (#audioElement, loader.js).
+    static let outcomes: Set<String> = ["play", "playing", "ended", "pause", "error", "rejected", "stalled"]
     /// voice.log is moved to voice.log.1 past this size, so a long call never fills the disk.
     static let limit = 512 * 1024
 
@@ -40,6 +42,11 @@ final class VoiceLog: NSObject, WKScriptMessageHandler {
         if let label = body["label"] as? String {
             let clean = String(label.unicodeScalars.filter { $0.value >= 0x20 && $0 != "\"" }.prefix(80).map(Character.init))
             parts.append("input=\"\(clean)\"")
+        }
+        if let what = body["what"] as? String, outcomes.contains(what) { parts.append("what=\(what)") }
+        if let name = body["name"] as? String {
+            let clean = String(name.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII }.prefix(40).map(Character.init))
+            if !clean.isEmpty { parts.append("name=\(clean)") }
         }
         return parts.joined(separator: " ")
     }

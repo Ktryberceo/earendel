@@ -43,6 +43,7 @@ pub mod runs;
 pub mod sessions;
 pub mod staging;
 pub mod sweep;
+pub mod terminal;
 pub mod web;
 pub mod toolchains;
 pub mod workspace;
@@ -108,6 +109,8 @@ pub enum WorkspaceError {
     MissingTests,
     NoPreviousVersion,
     NodeTestRequiresIsolationNone,
+    PackageMirrorDownloading,
+    PackageMirrorUnavailable,
     ProfilePathForbidden,
     RestrictedFile,
     ScreenPatternUnavailable,
@@ -168,6 +171,8 @@ impl WorkspaceError {
         WorkspaceError::MissingTests,
         WorkspaceError::NoPreviousVersion,
         WorkspaceError::NodeTestRequiresIsolationNone,
+        WorkspaceError::PackageMirrorDownloading,
+        WorkspaceError::PackageMirrorUnavailable,
         WorkspaceError::ProfilePathForbidden,
         WorkspaceError::RestrictedFile,
         WorkspaceError::ScreenPatternUnavailable,
@@ -234,6 +239,8 @@ impl WorkspaceError {
             WorkspaceError::RestrictedFile => "restricted_file",
             WorkspaceError::ScreenPatternUnavailable => "screen_pattern_unavailable",
             WorkspaceError::WebCheckUnavailable => "web_check_unavailable",
+            WorkspaceError::PackageMirrorDownloading => "package_mirror_downloading",
+            WorkspaceError::PackageMirrorUnavailable => "package_mirror_unavailable",
             WorkspaceError::SourceCreationRequired => "source_creation_required",
             WorkspaceError::SourceLimit => "source_limit",
             WorkspaceError::SourcesChanged => "sources_changed",

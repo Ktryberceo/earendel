@@ -28,8 +28,8 @@ pub fn slots_from(spec: &str, role: Role) -> Option<u32> {
 /// M2 Max, llama.cpp b12649): Heavy Qwen3.6 35B-A3B Q8_0 + MTP 42.11 measured (target and head), each
 /// more slot 2.85 GB of KV (the engine's shape estimate, 2.85-2.9 measured); Medium Gemma 4 26B-A4B
 /// Q8_0 + MTP 32.67 measured. Light Qwen3.5 4B Q8_0 + MTP at its [`LIGHT_CTX`] of 32K: 6.5 GB, the
-/// engine's estimate of target and head checked on the receipts (docs/models/classifica-2026-11-25.md,
-/// «Regola della RAM»). Vision and embedding: llama-server b11960's measure (2026-10-31).
+/// engine's estimate of target and head checked on the receipts (docs/models/ranking-2026-11-25.md,
+/// «RAM rule»). Vision and embedding: llama-server b11960's measure (2026-10-31).
 pub fn memory_gb(role: Role, slots: u32) -> f64 {
     match role {
         Role::Light => 6.5,

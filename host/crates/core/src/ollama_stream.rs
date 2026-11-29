@@ -627,6 +627,10 @@ impl ChatStream {
         if let Some(cached) = dict_get(final_frame, "prompt_cached_count") {
             m.insert("prompt_cached_count".into(), metric(Some(cached), false));
         }
+        // The model and the level it thought at, as the engine applied them (earendel_core::thinking).
+        if let Some(reasoning) = dict_get(final_frame, "earendel_reasoning").filter(|v| v.is_object()) {
+            m.insert("earendel_reasoning".into(), reasoning.clone());
+        }
     }
 }
 

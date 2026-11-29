@@ -67,17 +67,17 @@ pub const MAX_COMMAND_ARGS: usize = 64;
 /// exist only to act on the Mac (pbcopy, osascript, open, say) are not on the PATH at all.
 pub const SHELL_TOOLS: &[&str] = &[
     "awk", "base64", "basename", "bash", "bc", "cat", "chmod", "cksum", "cmp", "column", "comm", "cp",
-    "cut", "date", "diff", "dirname", "du", "echo", "egrep", "env", "expand", "expr", "false",
+    "cut", "date", "dd", "diff", "dirname", "du", "echo", "egrep", "env", "expand", "expr", "false",
     "fgrep", "file", "find", "fold", "getconf", "grep", "gunzip", "gzip", "head", "hexdump", "iconv", "jq",
     "join", "ln", "ls", "mkdir", "mktemp", "mv", "nl", "od", "paste", "patch", "printf", "pwd", "readlink",
     "realpath", "rev", "rm", "rmdir", "sed", "seq", "sleep", "sort", "split", "sqlite3", "stat",
     "tail", "tar", "tee", "test", "time", "touch", "tr", "true", "tsort", "uname", "unexpand", "uniq",
     "unzip", "wc", "which", "xargs", "xxd", "yes", "zcat", "zip", "zsh",
     // What scripts written for a Mac call next (collaudo 2026-11-26): checksums (`shasum` is a Perl
-    // script, so perl runs too; md5 and the sha*sum tools are in /sbin), bzip2, nohup, who and where
+    // script: its interpreter may run, perl itself is not on the PATH; md5 and the sha*sum tools are in /sbin), bzip2, nohup, who and where
     // the script runs, and a few text tools. None reaches the network or writes outside the sandbox.
     "bunzip2", "bzcat", "bzip2", "cal", "csplit", "fmt", "hostname", "id", "md5", "md5sum", "mkfifo", "nohup",
-    "perl", "pr", "printenv", "sha1sum", "sha256sum", "sha512sum", "shasum", "sum", "sw_vers", "truncate",
+    "pr", "printenv", "sha1sum", "sha256sum", "sha512sum", "shasum", "sum", "sw_vers", "truncate",
     "uuidgen", "whoami",
 ];
 /// `MAX_SHELL_CHARS = 8192`
@@ -95,6 +95,8 @@ pub const MAX_COMMAND_ARG_CHARS: usize = 4096;
 pub const MEMORY_FILE: &str = ".earendel/ARC.md";
 /// `developer_memory.MAX_BYTES`
 pub const MEMORY_MAX_BYTES: usize = 2048;
+/// Left in a project once its commands may write anywhere in it: see `Workspace::tolerant`.
+pub const TOLERANT_MARK: &str = ".earendel/tolerant-listing";
 /// `developer_data.MAX_SECONDS`
 pub const MIGRATION_SECONDS: f64 = 30.0;
 
@@ -173,6 +175,8 @@ pub fn digest(payload: &[u8]) -> String {
 pub enum Kind {
     Source,
     Artifact,
+    /// A project file that is no source (not text, or past the limits): `Workspace::other_files`.
+    Other,
 }
 
 impl Kind {
@@ -180,6 +184,7 @@ impl Kind {
         match self {
             Kind::Source => "source",
             Kind::Artifact => "artifact",
+            Kind::Other => "other",
         }
     }
 }
@@ -372,6 +377,11 @@ pub struct Workspace {
     pub(crate) abort: Option<Event>,
     /// A command runner's live output ([`Workspace::command_runner`]); None for a workspace.
     pub(crate) live: Option<crate::exec::LiveOutput>,
+    /// How open commands are ([`crate::terminal`]); strict unless the job's host sets it.
+    pub(crate) terminal: crate::terminal::Terminal,
+    /// Listings skip what they cannot hold instead of failing: once commands may write in the
+    /// project (or ever did: [`TOLERANT_MARK`]), a picture, a node_modules/ or a link is expected.
+    pub(crate) tolerant: bool,
     /// What Python tests reach with `patch.object` (crate unit tests only).
     #[cfg(test)]
     pub(crate) hooks: Mutex<Hooks>,
@@ -609,6 +619,12 @@ fn xcrun(arguments: &[&str]) -> Option<(i32, String)> {
 impl Workspace {
     /// `Workspace(root)`.
     pub fn new(root: &Path, config: &HostConfig) -> Result<Workspace> {
+        Workspace::new_at(root, config, crate::terminal::Terminal::Strict)
+    }
+
+    /// A workspace whose terminal is at `terminal` from the start: a folder that already holds
+    /// what a strict listing refuses (a picture, a node_modules/) opens when the level is tolerant.
+    pub fn new_at(root: &Path, config: &HostConfig, terminal: crate::terminal::Terminal) -> Result<Workspace> {
         let root = Root::create(root)?;
         let root_text = root.path().to_string_lossy().into_owned();
         let mut sdk = None;
@@ -665,6 +681,8 @@ impl Workspace {
             data_factory: None,
             abort: None,
             live: None,
+            terminal: crate::terminal::Terminal::Strict,
+            tolerant: false,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -672,6 +690,10 @@ impl Workspace {
         for directory in [".earendel", ".earendel/history", ".earendel-tmp", "build"] {
             workspace.root.mkdir(directory)?;
         }
+        // A project a job's commands wrote in is listed tolerantly by whoever opens it afterwards
+        // (the preview, the undo, the chat): its files are still there.
+        workspace.tolerant = workspace.root.path().join(TOLERANT_MARK).is_file();
+        workspace.set_terminal(terminal);
         workspace.sources()?;
         workspace.seal_receipt = workspace.read_seal_receipt()?;
         if let Some(payload) = workspace.seal_receipt.clone() {
@@ -710,10 +732,26 @@ impl Workspace {
             data_factory: None,
             abort: None,
             live: Some(live),
+            terminal: self.terminal,
+            tolerant: self.tolerant,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
         }
+    }
+
+    /// How open this workspace's commands are; the job's host sets it from the person's choice.
+    pub fn set_terminal(&mut self, terminal: crate::terminal::Terminal) {
+        self.terminal = terminal;
+        if terminal.tolerant() && !self.tolerant {
+            self.tolerant = true;
+            // In the host's own folder, which no command can write.
+            let _ = self.root.atomic(TOLERANT_MARK, b"commands may write in this project\n", true, 0o600);
+        }
+    }
+
+    pub fn terminal(&self) -> crate::terminal::Terminal {
+        self.terminal
     }
 
     /// `self.root`
@@ -898,6 +936,23 @@ impl Workspace {
                 .find(|path| executable_file(path))
             {
                 programs.insert((*name).to_owned(), found);
+            }
+        }
+        programs
+    }
+
+    /// The programs the host puts first on a protected or open command's PATH, name -> path: its
+    /// own Python, node (with npm and npx), rustc, cargo, ffmpeg and ffprobe, where installed.
+    pub fn terminal_programs(&self) -> BTreeMap<String, String> {
+        let mut programs = BTreeMap::new();
+        for (name, tool) in COMMAND_TOOLS.iter().chain([("cargo", "cargo")].iter()) {
+            if let Some(path) = self.tool_path(tool) {
+                programs.insert((*name).to_owned(), path);
+            }
+        }
+        if let Some(node) = self.tool_path("node") {
+            for (name, script) in crate::offline::npm_scripts(&node) {
+                programs.insert(name.to_owned(), script);
             }
         }
         programs

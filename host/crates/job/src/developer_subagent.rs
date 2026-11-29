@@ -32,6 +32,8 @@ pub const TASK_CHARS: usize = 2000;
 pub const RESULT_CHARS: usize = 2000;
 /// The subagent's whole conversation; past it, one last turn may only report (Arc's own view is 144 KB).
 pub const CONTEXT_BYTES: usize = 64 * 1024;
+/// History: a subagent turn wrote at most 8,192 tokens; since 2026-11-29 (founder) it writes up to its
+/// model's maximum, the served context. Kept for the frozen bridge's state table.
 pub const OUTPUT_TOKENS: i64 = 8192;
 pub const THINK_BUDGET_BYTES: i64 = 8 * 1024;
 /// Wall clock per delegation: ten reasoning turns of the dense Medium model (~8-10 tokens/s, M1.15).
@@ -41,7 +43,7 @@ pub const ARGUMENTS: (&[&str], &[&str]) = (&["task"], &["kind", "files", "check"
 
 pub const RULES: [(&str, &str); 4] = [
     ("explore", "You only read: you cannot change files or run programs."),
-    ("diagnose", "You can read, run checks and run commands; commands write only in build/. You cannot change source files."),
+    ("diagnose", "You can read, run checks and run commands. Do not change source files: no command that writes or deletes them."),
     ("experiment", "You can write and edit files and run them to test an idea. Every file you change is restored when you report: report what you learned, not the code."),
     ("build", "You build one part of the project in your own copy of it: write the code of your part, only in the files listed in <part>, run its check yourself, and report what you built. When the part's check passes, your files are merged into the project."),
 ];
@@ -245,6 +247,8 @@ struct SubagentGenerator<'a> {
     h: &'a Host<'a>,
     tools: Value,
     think: Value,
+    /// Whether the person's level for the job may set this turn's thinking.
+    may_choose: bool,
 }
 
 impl Generator for SubagentGenerator<'_> {
@@ -253,11 +257,16 @@ impl Generator for SubagentGenerator<'_> {
             let num_ctx = self.job.st().tl.cfg.actor_num_ctx;
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
-            kwargs.insert("think".into(), self.think.clone());
-            kwargs.insert("num_predict".into(), json!(OUTPUT_TOKENS));
+            let level = self.job.st().tl.cfg.think_level.clone();
+            // The person's level for this job reaches its subagents too, on a turn that would think.
+            let chosen = level.as_deref().filter(|_| self.may_choose).and_then(crate::developer_tools::chosen_thinking);
+            let think = chosen.unwrap_or_else(|| self.think.clone());
+            kwargs.insert("think".into(), think);
+            // The model's maximum output, no stop on its thinking (founder, 2026-11-29); helpers turned
+            // off in Sotto-agenti do not think at all (`think` false).
+            kwargs.insert("num_predict".into(), json!(num_ctx));
             kwargs.insert("num_ctx".into(), json!(num_ctx));
             kwargs.insert("model_sampling".into(), json!(true));
-            kwargs.insert("think_budget".into(), json!(self.job.st().tl.cfg.subagent_think_bytes));
             match self.h.chat {
                 Some(chat) => chat.call(vec![model, messages, self.tools.clone()], kwargs, scope).await,
                 None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
@@ -402,7 +411,9 @@ impl<'a> Subagent<'a> {
             let off = job.st().tl.cfg.subagent_think_bytes == 0;
             let think = if py::truthy(&thinks) { json!(!forced && !off) } else { thinks.clone() };
             let tools = if forced { json!([report().clone()]) } else { self.tools() };
-            let generator = SubagentGenerator { job, h, tools, think };
+            // The person's level for the job applies unless this turn must report or helpers were
+            // turned off (Sotto-agenti › Spento).
+            let generator = SubagentGenerator { job, h, tools, think, may_choose: !forced && !off };
             self.turns += 1;
             self.agent.working();
             // A stop from the panel drops the model call at once.

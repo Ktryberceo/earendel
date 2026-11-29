@@ -108,7 +108,7 @@ const test = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), { spawn } = require('node:child_process');
 const { Readable } = require('node:stream');
 const { openStore, route, readJson, createServer } = require('./server.js');
-const fresh = (name) => {                                   // tests write only under build/
+const fresh = (name) => {                                   // tests keep their files under build/
   const f = path.join(__dirname, 'build', 'test-data', name); fs.rmSync(f, { force: true }); return f; };
 test('route: create, update, persist, errors', () => {
   const file = fresh('a.json'), store = openStore(file);

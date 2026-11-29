@@ -1,8 +1,8 @@
 # Earendel — Roadmap
 
 Single source of truth for goal, milestones, the current task and decisions. How to work
-on it: [AGENTS.md](AGENTS.md). History before 2026-10-17:
-[archived Codex roadmap](docs/archive/codex-2026/ROADMAP-codex-2026-10-17.md).
+on it: [AGENTS.md](AGENTS.md). History before 2026-10-17 (the earlier Codex roadmap) is not
+in the public repository.
 
 ## Goal (2027-10)
 
@@ -91,12 +91,128 @@ may be re-based once, with the reason written here, after their first baseline r
 
 ## Now
 
-**2026-11-25 12:10 (coordinator):** build `dist-unica-f72833bb` (main) holds the night's and morning's fixes, not yet tried live. Next: live test in English first, then the open list at the end of `docs/prompts/next-session-2026-11-25.md` (visual output unseen in one-model mode, chat waiting 83 s during a job, 36 min small project, Rust edge cases, OCR test under load).
+**2026-11-27 (coordinator): first alpha.** Build `dist-livelli-c9e551de` on the SSD in
+`/Volumes/M2 990 PRO/Earendel-builds/` (same code as main b9e512a3): yesterday's build plus the terminal levels the
+person chooses (Protected by default, Ask, Open; item 9 below).
+`scripts/check.sh` green on c9e551de (25 groups, 1972 Rust tests). Repository put in order the same day: merged
+branches deleted, 26 old unmerged branches kept as tags `archive/<name>`, superseded session prompts archived, the bulk evidence `output/ear-104` and `output/ear-102` no longer tracked (still
+on disk). On 2026-11-29, to prepare the public repository, studies of other products, superseded process
+documents and force-added results left the repository; the founder keeps a copy.
+
+**History rewritten on 2026-11-27** (founder's choice, to publish the repository privately at
+`github.com/formray/earendel`): `output/ear-104` and `output/ear-102` were removed from every commit, so commit
+hashes changed. Hashes written in documents before that date (363f683f, c9e551de, b9e512a3 and older) name
+builds and old commits, not commits of this history; the old-to-new map and a bundle of the old history are in
+`/Volumes/M2 990 PRO/Earendel-backup-2026-11-27/`.
+
+**2026-11-26 21:00 (coordinator):** build `dist-finale-363f683f` (branch `ai/fix-collaudo-f728` at 363f683f, on the
+SSD in `/Volumes/M2 990 PRO/Earendel-builds/`; main adds docs and one test to it) was started from wiped data with
+nothing else running: chat ready on Light in 2 min 13 s. The day's builds were installed three times from wiped
+data and tried live in English and Italian on Medium (Gemma 4 26B-A4B Q8), with one job on Heavy (Qwen3.6
+35B-A3B Q8). Rows, times and causes: `output/collaudo-finale/RISULTATI.md`; what was learned:
+`docs/LEARNINGS.md`, the two 2026-11-26 entries. Unseen English requests on Medium: on f4be57f1 three of four
+delivered right (103-247 s) and one failed in 9.7 s on routing; on 6ff8eb92, after the routing rule changed, that
+request was delivered right (a rerun) and four never-used messages were routed right; a correction sent in the
+first seconds of a one-turn job was lost there and is applied on 363f683f (a rerun). Not tried on any build:
+voice (dictation, reading aloud), the language menu in Settings, most Settings pages, a Mac without developer
+tools. The founder copies the app and judges it.
+
+Next, in this order:
+1. `todo` — Node downloaded at first start when the Mac has none (small, in Earendel's folder), proven on a clean
+   macOS user. Other languages: item 10. Today a Mac without developer tools runs Python and page jobs only.
+2. `todo` — Quitting the app must stop `earendel-engine serve` and `llama-server` (seen live three times today).
+3. `in_progress on branch ai/fix-prova-guidata-2026-11-27, not merged` (state 2026-11-28, last commit on the
+   branch; last build `/Volumes/M2 990 PRO/Earendel-builds/dist-fix-prova-29d2acfc`, signed, not notarized, never
+   launched; the last build used live was `dist-fix-prova-cb6b2612`). check.sh green on 29d2acfc (Python 1969,
+   Rust 1987); the commits after it are docs only. Guided-test defects:
+   - fixed and proven live: 1 dictation WebM/Opus (engine endpoint, real recording; the page path not separately),
+     2 Read aloud (heard by Giuseppe; first silence's cause not proven), 3 voice per language and chosen voice,
+     4 new chat proposes Medium, 5 delivered page opens in the chat's browser, real browser and globe (cookie
+     import proven only on a fake database), 6 Settings ✕ (Giuseppe confirmed), 7 delivery after an early
+     correction, 8 chronological stream, plan ticks, English rows, stopped job listed as stopped, 9 Models levels.
+   - fixed, not proven live (code and tests only): 8 web-page delivery text, «What I planned», step animations;
+     10 ChatGPT Reconnect/Disconnect; 11 Read aloud on Medium (voice margin) and voice errors in words; 12 a chat
+     follows the work at the bottom (also Giuseppe's «chat follows the project» = graphics only), b no
+     `<|channel>` marker, c no empty input/output boxes, d header shows the title, e stopped-before-first-word
+     answer; 13 voice conversation keeps its microphone after the first answer in a new chat.
+   - not done: 14 transcript view (Normal / Reasoning / Detailed: a default in Settings, an override per chat in the
+     header's «…» menu; display only). Open WebUI's own `$settings.expandDetails` only sets how blocks start and
+     is global; the per-chat level must be done in the page.
+   Next: launch `dist-fix-prova-29d2acfc`, prove 10-13 live in English and Italian, then build 14.
+4. `todo` — Delivery text: no compiler objects among the files, no model comments among the facts, the command
+   with its real arguments (never `--help`, never without the argument it needs).
+5. `todo` — Speed of Heavy on small jobs (17 min for a 500-line Rust tool: read the journal turn by turn).
+6. `paused` — Slim chat (2,325 → 917 MB, branch `ai/snellimento-chat`): live checks, then merge.
+7. `todo`, **next, as soon as possible (founder, 2026-11-27)** — Refactoring of the Rust host. R0 (code no shipped
+   binary reaches, −9,441 lines) is done on branch `claude/refactor-tappa-0-fece5d` and not merged; R1 (one table
+   of refusals) is started there. How to resume: [docs/prompts/refactoring-rust.md](docs/prompts/refactoring-rust.md).
+8. `todo` — The language switch from Settings › General › Language clicked live (set through the preference today).
+9. `done on branch claude/livelli-terminale-6290db, to review and merge` (2026-11-27) — Protected, Ask and Open are in the code with tests and in Settings ›
+   Security › Arc's terminal. Live on Medium (Gemma 4 26B-A4B Q8), seven unseen requests in Protected: 55
+   commands, 22 failed, none for a program not found, a write refused in the project or the wrong Python (on
+   2026-11-26, counted the same way: 239, 85, 54 ours). Still ours: `supertest` is not in the offline mirror,
+   a server on a port that is not leased gets EPERM. Not clicked live: the level control in Italian, «Deny» and
+   «Always allow» on the Ask card, the undo of a command's files. Follow-ups seen: a run-only contract that
+   delivers nothing (l3), the chat's composer turning `--` into `—`.
+   **The person chooses how open the job's terminal is** (founder decision, 2026-11-26). Three levels in
+   Settings › Security, the first is the default: *Protected* (a normal terminal inside the project folder: every
+   usual command, `cargo`, `pytest`, `jest`, one Python, writes anywhere in the project; closed outside: no
+   network, nothing read or written outside the project); *Ask* (the same, and what goes outside is asked in the
+   chat, one command at a time); *Open* (the Mac's own terminal, no restriction, chosen knowingly by the person,
+   at their own risk, with one plain warning). The aim is that commands stop failing on our own restrictions:
+   on 2026-11-26, 66 of 103 failed commands in 37 saved jobs were ours (32 command not found, 21 writes refused
+   in the project, 13 the wrong Python). «Review or undo» keeps working by comparing the project before and
+   after each command; in *Open* it covers the project only, and says so.
+9b. `todo` — Shell work (founder, 2026-11-26): a job should chain commands the way a terminal agent does
+   (`sed -n`, `rg`, `cat`, pipes, several reads in one turn). Measure it on the saved journals (i1: 41 commands, 19
+   failed) and remove what makes them fail: tools missing from the sandbox PATH, writes outside `build/`, one
+   command per turn.
+10. `todo` — «Protocollo fine del mondo» (founder, 2026-11-26): no fixed list of languages. Asked for a tool or a
+   language the Mac lacks (Go, COBOL, anything), Arc searches the web, proposes the download and each install
+   step in the chat, and after the person's yes installs it in Earendel's own tools folder (no system password)
+   and makes it available to jobs. Node comes with the first start. Needs a job that may reach the network and
+   write outside the project under approval; to be measured per model, not assumed.
+
+11. `todo` — **Founder's guided test of the alpha, 2026-11-27** (clean install from the zip, English UI, Medium Gemma 4
+   26B-A4B Q8). Handed to the session `fix-prova-guidata`
+   (own branch, not merged). New defects, worst first:
+   a. A job's delivery never reaches the chat when a correction is sent in its first seconds (correction at +4 s:
+      the correction's parent is a message that does not exist, the job delivered at 4 min 43 s but the chat shows
+      «Loading…» and «Received…» only; right panel «No project», bottom panel «Arc is not working»). For the person
+      the job failed.
+   b. Dictation never works: the WebView records webm/opus, `BYPASS_PYDUB_PREPROCESSING=true` leaves it unconverted,
+      `/api/v1/audio/transcriptions` answers 415 «unsupported audio format».
+   c. «Read aloud» under an answer: the host returns the audio (WAV bytes cached as `.mp3`) but the person hears
+      nothing; only the automatic playback right after an answer is heard. Cause not found.
+   d. The voice is Italian (Sara) whatever the app language, and the voice chosen in Settings is ignored by the chat
+      (`VoiceSettings.chatScript` sets `tts.voice` but not `tts.defaultVoice`).
+   e. The chat needs an integrated browser that opens a delivered page and runs it, with no click and no extra
+      play button (founder decision, 11:05-11:12; the Artifacts page with its static preview stays as it is).
+   f. The ✕ of the Settings window does not close it.
+   h. A job reads out of order in the chat: plan on top, raw thinking, a summary line, tool rows, raw warnings,
+      then the end. The founder wants one linear stream (thought, action, result) with smooth appearance, like
+      Claude Code; the plan card stays «0 of 6 done» while work is done; after a Stop the job list still says
+      «Running» and keeps counting.
+   g. Small: the downloads popover is one word wide; «✓ scrive index.html» in Italian in the English chat; the
+      final check of a Python job is the syntax only, so tests are not rerun after a correction; the model's own
+      test files stay in the delivered project.
+   Second guided test, 2026-11-28, on `dist-fix-prova-cb6b2612` (branch `ai/fix-prova-guidata-2026-11-27`): a-f and h
+   seen fixed live; new, handed to the same session: ChatGPT has no Reconnect though its text asks for it; reading
+   aloud refused for memory with a raw «External: 503» (the voice asks ~6 GB of room on a 64 GB Mac running Medium);
+   the chat does not stick to the bottom while Arc works and jumps back; `<|channel>thought` shown in the thinking;
+   empty «View Result» boxes; «New Chat» header; an empty answer to a chat message; voice mode does not reopen the
+   microphone after the first turn (`channels=0`).
+   Founder request 14 (2026-11-28): a transcript view like Claude's desktop app (Normal / Reasoning / Detailed),
+   default in Settings, per chat in its menu.
+   Confirmed again: item 3 (a new chat proposes «Arc Heavy», not downloaded). Worked: first start from the zip to
+   the chat in ~6 min with the nine steps; a page job (metronome) right in 80 s; a question from another chat during
+   a job; Stop; Settings › Security levels. Not tried: the language switch with restart (item 8), a Mac without
+   developer tools.
 
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 **Default models (2026-11-25, `claude/default-modelli-81206b`, code `done`, live check `todo`)**: the founder approved
-the ranking of [docs/models/classifica-2026-11-25.md](docs/models/classifica-2026-11-25.md). Light Qwen3.5 4B Q8_0 +
+the ranking of [docs/models/ranking-2026-11-25.md](docs/models/ranking-2026-11-25.md). Light Qwen3.5 4B Q8_0 +
 MTP head at 32K, Medium Gemma 4 26B-A4B Q8_0 + MTP head at 256K (both Hugging Face, pinned by commit, size and
 SHA-256), Heavy Qwen3.6 35B-A3B Q8_0 with its MTP (registry manifest c61138a7). The previous defaults, Flint 40B and
 Inkling 2 Mini stay as choices in Impostazioni › Arc. Engine and setup tests and SettingsCheck green; `memory_mode`
@@ -117,7 +233,7 @@ l'ho eseguito». An iteration on the same project («non funziona, cambia X») c
 already had is changed with apply_edit, not rewritten. Builds on the SSD
 (`/Volumes/M2 990 PRO/Earendel-builds/`): 21 = f6920b7a, 22 = 19ad1510, 23 = 540446f9, final =
 261bcf02 (`dist-lavori-veloci-final`), final2 = 33a62f20 (`dist-lavori-veloci-final2`; check.sh green,
-1946 Python + 33 + 21 Node suites + 1797 Rust tests). Next session: `docs/prompts/next-session-2026-11-25.md` (what is in, what is left out and why).
+1946 Python + 33 + 21 Node suites + 1797 Rust tests).
 Done since:
 - 31ca3525, 59301516: routing by rule (make requests → project, a correction reopens the project);
 - d86e4d93: no technology named → an offline HTML page for visual/interactive requests; a long file
@@ -207,8 +323,7 @@ argument (`cargo run -- test_string`), so «ciao» ran as «test_string ciao» a
 Other open items: `check.sh` on the final commit at 00:40 (not run while the
 tester measures); merge into main is the coordinator's and Giuseppe's call.
 
-**Codex, night and morning of 2026-11-24** (handoff [docs/prompts/handoff-codex-2026-11-24.md](docs/prompts/handoff-codex-2026-11-24.md),
-next-session prompt [docs/prompts/next-session-2026-11-24b.md](docs/prompts/next-session-2026-11-24b.md), evidence on
+**Codex, night and morning of 2026-11-24** (evidence on
 `/Volumes/M2 990 PRO/Earendel-bench-2026-11-24`): final29 notarized and on `main`. Heavy candidates at 256K (8 one-shot
 Arc Bench tasks): Inkling 2 Mini Q8 7/8 (~13 min/task), Qwen3.6 35B Q8 + MTP 6/8 (3 min 45 s; 41.18 GB, at the 41.2 GB
 limit), Gemma 4 26B Q8 6/8 (4 min 24 s, 31 GB), Flint 40B Q6 5/8. `ai/lavori-veloci` (`in_progress`, not merged):
@@ -219,10 +334,9 @@ actions passing before an animation-loop error; prompt cache reporting zero reus
 **Founder decisions of 2026-11-24:** tiers are slots, always name the model; test contexts 256K (Medium/Heavy), 32K
 (Light chat), the router prompt's real size (Light routing); Q8 where available, MTP on where supported; the RAM
 budget and per-tier choice become rules from the machine's measured RAM (16–192 GB), not the fixed 41.2 GB; the
-bonus Franzon exercises join every model comparison; defaults recommended by the coordinator from the numbers.
+bonus exercises join every model comparison; defaults recommended by the coordinator from the numbers.
 
-**final29, 2026-11-24** (`ai/integrazione-29` → `main`; next-session prompt
-[docs/prompts/next-session-2026-11-24.md](docs/prompts/next-session-2026-11-24.md)): one build with the five
+**final29, 2026-11-24** (`ai/integrazione-29` → `main`): one build with the five
 branches of 2026-11-23 — `ai/inkling-2-mini` (llama.cpp b12649, Inkling 2 Mini in the catalog, «Usa per» measured
 by llama-server, ubatch per level), `ai/memoria-modelli` (`memory_mode`, same commit 36891ffc), `ai/final28-difetti`,
 `ai/chat-schede`, `ai/t3code-fornitori` (integrated). The full `scripts/check.sh` on 282f6df0 passed. Python ran 1,938 tests (10 skipped) plus 33,
@@ -245,7 +359,7 @@ are in `output/lavori-veloci/DIARIO.md` and `output/lavori-veloci/live-candidato
 
 The 3D replay on Qwen3.6 35B coding Q4 wrote HTML in 206.6 s. After 23 attempts to finish, the job was stopped at 24 min 40 s. The offline artifact responded to its controls, but its rotor was visually unrecognizable. Commit `4b21910c` corrects the desktop-runtime contract for an explicit static page. Next native verification covers visual fidelity and ZIP delivery. Three CLI runs on Qwen3.5 9B Q4 produced correct local programs and zero downloadable ZIPs. See the feature diary for the remaining review issue.
 
-The first-write and browser-check changes are in 90322ae5 and 1ee87019. The [handoff](docs/prompts/consegna-claude-pagine-statiche-2026-11-24.md) records the previous 29 min 27 s first write and offline interaction checks.
+The first-write and browser-check changes are in 90322ae5 and 1ee87019. The previous first write took 29 min 27 s, with offline interaction checks.
 
 **Original timing target:**
 - A single HTML page asked in chat with Inkling 2 Mini Q8 took 36 min to reach `finish`, with review still running at 47 min (start 23:30 on 2026-11-23,
@@ -270,10 +384,8 @@ the five chat requests with the Mac free (`output/inkling-2-mini/evidence/tools/
 F-015, H-046 (sandbox note + checker that invented a program), H-070…072 (generic rules), H-076, H-082, A-106, each
 with a failing test first. Live on final28s: PASS 600/817 (73.4 %). **Next on final29:** H-076, A-106, H-046, H-060,
 H-082/G-143 (needs Giuseppe's direct yes to delete 10 test proposals), Concisa in chat, 5+2 new routing requests.
-Evidence: `output/live/inventory/final28s-note.md`.
 
-**final28 live inventory, 2026-11-03/05** (`ai/final27`, builds final28m → final28r, results in
-`output/live/inventory/<part>.md` and `output/final27-esiti.md`): 817 controls (final26 inventory A–G,
+**final28 live inventory, 2026-11-03/05** (`ai/final27`, builds final28m → final28r): 817 controls (final26 inventory A–G,
 768, plus part H, 49, for the tools added since) driven live by `tests/live/inventory.py`. Five passes,
 fixes between them: PASS 36.6 % → 47.5 % → 55 % → 60.6 % → 63.8 % (521). 81 rows were CHANGED (the app
 moved on by design: Arc Heavy into Fornitori › Arc, Ferma asks first, …); on 2026-11-05 every one
@@ -318,7 +430,7 @@ full-app check: final8). Procedure and evidence of the switch (history):
 [docs/releases/release-0.3.0.md](docs/releases/release-0.3.0.md). Not in Rust: the Docker backend
 (off by default). Subagents run in the Rust host. Next: the 0.3.1 branches
 after review (rust/progress-inline, rust/diff-timeouts, acceptance checks, cwd independence), then
-the disk and order of Fase 3 in [docs/PIANO-2026-10-27.md](docs/PIANO-2026-10-27.md).
+the disk and order of Fase 3 (plan of 2026-10-27).
 
 **0.3.1 on `main` 2026-10-30** (`ai/031-integration` c98d9d7e, fast-forward approved by the founder):
 every finished 0.3.1 branch, native chat and embedded engine by default (no Docker, no Ollama app),
@@ -326,9 +438,8 @@ every finished 0.3.1 branch, native chat and embedded engine by default (no Dock
 `output/dist-031-final4` (not notarized). **Next, still pending:** the live test of the 10 unseen
 requests in the native app on final4; then notarize and write the release notes.
 
-Research update 2026-10-29: [deep Hermes review](docs/research/hermes-agent/deep-review-2026-10-29.md)
-adds controlled crash/DB/tool-loop/context probes and a separate Python/Rust gap analysis, with
-[reusable evidence](docs/research/hermes-agent/deep-2026-10-29/README.md). Research only: no product,
+Research update 2026-10-29: a review of another agent's architecture
+added controlled crash/DB/tool-loop/context probes and a separate Python/Rust gap analysis. Research only: no product,
 model or personal configuration change; scripted HTTP peer, no new model inference.
 Next operational priority remains the Rust switch's S4 native flows below; the report's proposals
 do not replace the active task order or mark any runtime gate complete.
@@ -357,7 +468,7 @@ do not replace the active task order or mark any runtime gate complete.
 | M1.20 | **done** 2026-10-25 (native chat check pending) | Claude (side session) | **A shell for project jobs**, as Claude Code's main tool. `run_command` sends any line that is not one allowlisted program with plain arguments to `Workspace.run_shell`: zsh in sh emulation in the same sandbox (no network, reads only the project and system folders, writes only `build/`), PATH = run_command programs + 76 Unix tools, exec allowed only for them; pbcopy/osascript/open/curl absent; refusals list what is available | Boundaries covered by real-sandbox tests; bench with and without (`bench/run.py --no-shell`) on 4 tasks, Heavy: does not score lower. Done: refused commands 18 → 0, passes 2/4 vs 0/4 (one run per arm), turns 233 vs 294, 139.6 vs 157.3 min; here-documents fixed (macOS `/bin/sh` writes them to `/tmp`). Note: [docs/research/shell-run-command-2026-10/](docs/research/shell-run-command-2026-10/README.md). **Open:** native chat with unseen requests that make Arc use the shell |
 | M1.23 | **done** 2026-10-26 (native chat check pending) | Claude (side session A) | **Environment gaps found by Claude inside Earendel.** Brief faithful to the request, one voice between guidance and review, honest shell, compiler and observation feedback, delete and run-on-previous tools, stale build/app rebuilt | Done: every gap fixed with a test or recorded as not real ([docs/research/claude-in-earendel/README.md](docs/research/claude-in-earendel/README.md), `tests/test_environment_gaps.py`); bench on 43eb3289: Heavy 2/4 (1/16 before on the same tasks), Medium 1/4 (two losses to the 60-minute deadline) |
 | M1.25 | **in_progress** (code and tests done 2026-10-26; Medium measurement pending a GPU slot) | session A | **Time limits from measured speed for Medium.** Brief and brief-check limits derive from 8 tokens/s; a job whose first measured actor turns are all below 15 tokens/s gets its deadline stretched once by 1.5 (60 to 90 min), and the chat turn allows it; every job reports `phase_seconds` (actor, brief, checks, acceptance, review, observe) | Medium quick subset with the stretch not lower than without; phase times read from real jobs before any further tuning |
-| M1.24 | **in_progress** (code and tests done 2026-10-26; writer measurement on Heavy and Medium pending a GPU slot) | session A | **Skills learned from verified successes** (Hermes P1/P2, docs/research/hermes-agent/): draft only after a native job the host verified, Hermes rules ported under MIT, blocking validation (paths, request and bench overlap, read-before-write), candidates promoted only if the bench does not score lower, usage via `skill_usage.py`, archive never delete; learning off for the human test gate (`skill_learning: false`). Hermes items 6 (untrusted output as data) and 17 (ARC.md declarative facts) done 2026-10-26 on branch claude/nice-haibt-dd04b2 (merge after the S2 hold); item 7 (recipe detection for continued projects) deferred: no measured failure from a continued project Arc did not create | A verified job yields a candidate, a failed one nothing; a draft with bench or request text is refused; promotion blocked by a lower bench score; measured on Heavy and Medium |
+| M1.24 | **in_progress** (code and tests done 2026-10-26; writer measurement on Heavy and Medium pending a GPU slot) | session A | **Skills learned from verified successes** (Hermes P1/P2): draft only after a native job the host verified, Hermes rules ported under MIT, blocking validation (paths, request and bench overlap, read-before-write), candidates promoted only if the bench does not score lower, usage via `skill_usage.py`, archive never delete; learning off for the human test gate (`skill_learning: false`). Hermes items 6 (untrusted output as data) and 17 (ARC.md declarative facts) done 2026-10-26 on branch claude/nice-haibt-dd04b2 (merge after the S2 hold); item 7 (recipe detection for continued projects) deferred: no measured failure from a continued project Arc did not create | A verified job yields a candidate, a failed one nothing; a draft with bench or request text is refused; promotion blocked by a lower bench score; measured on Heavy and Medium |
 | M1.26 | **in_progress** (runner done 2026-10-26; matrix runs queued after Rust, A and C) | Claude (side session B) | **Environment limit next to model limit, permanently.** `bench/tools/claude_actor.py`: a headless Claude agent in the actor's place through the bridge, with no built-in tool (only `show`/`reply`/`write_gaps` over MCP), the hidden verifier run afterwards, an automatic audit that marks any other tool use `invalid`; `bench/tools/claude_matrix.py` for the table | Matrix of the 15 quick tasks (Claude actor, Heavy, Medium on the same commit) with gaps grouped by cause in [docs/research/claude-in-earendel/matrix.md](docs/research/claude-in-earendel/matrix.md). Done: runner, audit, tests (`tests/test_claude_actor.py`, `tests/test_claude_matrix.py`), bench README. **Open (GPU):** the 45 runs on `fa8607c4` |
 | M1.21 | **in_progress** (2026-10-25) | Claude (side session C) | **Model refresh and fine-tuning groundwork.** Survey of open models (Flint 40B-A2.5B, Gemma 4 31B, GLM-4.7-Flash for 64 GB; gpt-oss-120b, Mistral Small 4, Qwen3.5-122B for 128 GB); verified-trajectory dataset; Tinker plan; local LoRA pilot; Medium treated like Heavy | Candidates measured on the quick tier next to Heavy and Medium on the same commit with a decision per role; Medium's failure clusters sent to session A; dataset counts; Tinker plan with authorization; Italian guide. Done: survey and 128 GB plan (`docs/research/model-refresh-2026-10/`), dataset (`training/`), Tinker plan, terms reading and guide (`docs/research/fine-tuning/`). **Open (GPU, queued after session A):** quick tier ×5 models on `8b64ba53`, routing, reviewer benchmark, LoRA pilot |
 | M1.29 | **in_progress** (code, tests and isolated real-model run done 2026-10-29 on `ai/031-project-continuity`; Swift window check open) | Claude (side session) | **Corrections change the project they correct** (S4 rows 20, 23–25). Project selection by the nearest host receipt past questions and commands; language from the sources; copied project names; Arc projects in Progetti locali; delivered program in the chat command sandbox | Done: causes in LEARNINGS 2026-10-29, tests in `developer_intent`, `developer_runtime`, `developer_sessions`, `chat_commands`; check.sh green. Isolated run on the real models (build `output/dist-031-continuity`, `tests/rust_port/app/isolated_stack.py` + `native_chat.py`, own Open WebUI container, scratch HOME): a project from an attachment, then five new follow-ups, a host restart before the third and the fourth from a new chat by pasted id: all five changed `progetto-29a1a69d502f` in place, earlier behaviour kept (run by hand: 6 words, 26 letters, argv, longest word); the command turn ran `progetto/main.py` (6, the attachment gives 7); Progetti locali listed the project. Model note: the third correction also dropped short words' letters from the letter total (17 instead of 19, not asked). **Open:** the Swift window part (WKWebView chat, Progetti locali window, «Copia nome»), which needs the app on 47321 |
@@ -432,14 +543,14 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
   goes in `.ops/tinker.env` (three commands in `docs/research/fine-tuning/tinker-plan.md`).
 - **Claude transcripts as training data (founder question, answered 2026-10-25).** Anthropic's
   Usage Policy forbids using outputs to train an AI model "without prior authorization from
-  Anthropic"; the Consumer Terms (Max plan) restrict it too (`docs/research/fine-tuning/anthropic-terms.md`).
+  Anthropic"; the Consumer Terms (Max plan) restrict it too (both read on 2026-10-25).
   They stay excluded by code unless the founder obtains Anthropic's written authorization. Side flag:
   the EEA Consumer Terms also exclude "commercial or business purposes".
 - **Public leaderboards (session classifiche-pubbliche, 2026-11-24).** Everything outside this Mac waits
   for the founder: a PR to Aider-AI/aider with Earendel's polyglot row and the public evidence; later a
   Harbor Hub account for Terminal-Bench, and an sb-cli key, a public artifacts repo and a tech report for
   SWE-bench. Research and plan: [docs/leaderboards.md](docs/leaderboards.md).
-- **128 GB Mac (founder action).** Follow `docs/research/model-refresh-2026-10/PROCEDURA-128GB.md`
+- **128 GB Mac (founder action).** Follow `docs/research/model-refresh-2026-10/PROCEDURE-128GB.md`
   (no SSH needed; results come back as one zip).
 
 ## Rust switch checklist (proposed by the Rust session 2026-10-26, tracked by the main session)
@@ -483,8 +594,8 @@ Switch = S1 ≥ 90 %, S2 and S3 passed, S4 5/5, S5 100 %.
   score on the same commit, and the native app's main flows working (chat, project, attachments,
   corrections). The remaining 10 % is ported after the switch. The Rust session proposes the exact
   checklist; the main session keeps it in this file and tracks it.
-- **2026-10-26** — Earendel follows Hermes Agent's best approaches (analysis:
-  `docs/research/hermes-agent/README.md`, ecosystem and adoption list: session E). Everything is
+- **2026-10-26** — Earendel follows Hermes Agent's best approaches (analysis and adoption list
+  by session E, not in the public repository). Everything is
   adapted to Earendel's rule that only verified work counts: skills learned only from host-verified
   jobs, subagents for clean context, a Docker execution backend, model choice by machine memory.
   Work runs in parallel sessions (A–F) coordinated by the main session; the Rust session mirrors.

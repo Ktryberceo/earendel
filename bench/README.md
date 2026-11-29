@@ -104,6 +104,10 @@ Lines written by `bench/run.py` also carry `runner`, `domain`, `difficulty`, `mo
 hidden verifier disagree. Only lines with `runner` count in `bench/report.py`; the hand-written
 lines before 2026-10-18 are history.
 
+Since 2026-11-29 runner lines also carry `reasoning`: `{"model", "level", "tokens", "effort"}`, the
+model and how much it thought as the engine applied it (`earendel_core::thinking`; the job's last
+turn), or `null` when the engine did not say.
+
 Since 2026-10-28 runner lines also carry:
 
 - `labelled_verified` (bool): whether the app would have opened the delivery with "Progetto

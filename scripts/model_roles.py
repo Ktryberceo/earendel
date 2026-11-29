@@ -4,7 +4,7 @@
     python3 scripts/model_roles.py            # the role table for this Mac, as JSON
 
 Hermes picks, among catalogue models that fit 80 % of RAM, the best one whose speed estimated from
-a fixed 210 GB/s clears 20 tok/s (docs/research/hermes-agent/README.md §1.6). Earendel keeps the
+a fixed 210 GB/s clears 20 tok/s (Hermes Agent, read 2026-10-26). Earendel keeps the
 rule's shape and changes its inputs:
   - memory: macOS's own GPU wired limit (`sysctl iogpu.wired_limit_mb`; 0 means the default, about
     75 % of RAM on Macs with 64 GB or more, about two thirds below), read only, never changed;

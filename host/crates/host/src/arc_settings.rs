@@ -49,6 +49,10 @@ pub struct ArcSettings {
     pub approval_mode: String,
     /// Commands the person allowed for good («Consenti sempre»), as command_approval::shown writes them.
     pub allow_commands: Vec<String>,
+    /// How open a job's terminal is (founder decision 2026-11-26): "protected" (default: a normal
+    /// terminal in the project folder, closed outside), "ask" (the same, and what goes outside is
+    /// asked one command at a time) or "open" (the Mac's own terminal, no sandbox).
+    pub terminal_level: String,
     pub max_turns: i64,
     pub generation_retries: usize,
     pub read_limit_bytes: usize,
@@ -61,6 +65,25 @@ pub struct ArcSettings {
     /// Read an attached document before its question (task_loop/prewarm.rs). Off by default: live
     /// final28a it made the first answer slower (LEARNINGS 2026-11-03).
     pub prewarm_documents: bool,
+    /// How much Arc thinks while it works, per model (Impostazioni › Modelli; earendel_core::thinking
+    /// level ids, or `effort:<value>`): a model not here keeps its line of the table (Automatico:
+    /// the job's measured rules).
+    pub job_thinking: std::collections::BTreeMap<String, String>,
+}
+
+impl ArcSettings {
+    /// The level a job thinks at: the one the person chose for it in the chat (`chosen`, not
+    /// Automatico), else this model's in Impostazioni › Modelli, else the model's line of the
+    /// engine's table (`table_default`, earendel_core::thinking `job_default`), else none (the
+    /// measured rules).
+    pub fn job_level(&self, chosen: Option<&str>, model: &str, table_default: Option<&str>) -> Option<String> {
+        // The chat's old token levels only capped thinking, never turned it on: no choice.
+        let usable = |l: &&str| level_shape(l) && *l != earendel_core::thinking::AUTO && !earendel_core::thinking::OLD_LEVELS.contains(l);
+        chosen.filter(usable)
+            .or_else(|| self.job_thinking.get(model).map(String::as_str).filter(usable))
+            .or_else(|| table_default.filter(usable))
+            .map(str::to_string)
+    }
 }
 
 impl Default for ArcSettings {
@@ -85,6 +108,7 @@ impl ArcSettings {
             redact_secrets: v.get("redact_secrets").and_then(Value::as_bool).unwrap_or(true),
             approval_minutes: v.get("approval_minutes").and_then(Value::as_u64).map(|n| n.clamp(2, 30)).unwrap_or(30),
             approval_mode: v.get("approval_mode").and_then(Value::as_str).filter(|m| ["never", "risky", "always"].contains(m)).unwrap_or("never").to_string(),
+            terminal_level: v.get("terminal_level").and_then(Value::as_str).filter(|l| ["protected", "ask", "open"].contains(l)).unwrap_or("protected").to_string(),
             allow_commands: v.get("allow_commands").and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).filter(|c| !c.is_empty() && c.chars().count() <= 300).take(100).map(str::to_string).collect())
                 .unwrap_or_default(),
@@ -98,6 +122,10 @@ impl ArcSettings {
             helper_think_bytes: v.get("helper_effort").and_then(Value::as_str).and_then(|e| HELPER_EFFORTS.iter().find(|(id, _)| *id == e))
                 .map(|(_, bytes)| *bytes).unwrap_or(HELPER_EFFORTS[1].1),
             prewarm_documents: v.get("prewarm_documents").and_then(Value::as_bool).unwrap_or(false),
+            job_thinking: v.get("job_thinking").and_then(Value::as_object).map(|m| m.iter()
+                .filter(|(model, _)| !model.is_empty() && model.len() <= 200)
+                .filter_map(|(model, level)| level.as_str().filter(|l| level_shape(l)).map(|l| (model.clone(), l.to_string())))
+                .take(50).collect()).unwrap_or_default(),
         }
     }
 
@@ -131,10 +159,40 @@ pub fn path() -> Option<PathBuf> {
     crate::developer_settings::current_path().ok()?.parent().map(|d| d.join(FILE))
 }
 
+/// A level id of earendel_core::thinking (letters, at most 16) or `effort:<value>`.
+fn level_shape(level: &str) -> bool {
+    match level.strip_prefix("effort:") {
+        Some(v) => !v.is_empty() && v.len() <= 16 && v.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b)),
+        None => !level.is_empty() && level.len() <= 16 && level.bytes().all(|b| b.is_ascii_lowercase()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Impostazioni › Modelli › «Quanto pensa Arc mentre lavora» (2026-11-29): the chat's choice for the
+    /// job first, then the model's, else the measured rules.
+    #[test]
+    fn a_jobs_level_is_the_chats_choice_then_the_models_then_none() {
+        let s = ArcSettings::from_value(&json!({"job_thinking": {"qwen3.6:35b-coding": "acceso", "qwen3.5:9b": "auto", "x": "../etc", "y": 3}}));
+        assert_eq!(s.job_level(None, "qwen3.6:35b-coding", None).as_deref(), Some("acceso"));
+        assert_eq!(s.job_level(Some("spento"), "qwen3.6:35b-coding", None).as_deref(), Some("spento"));
+        assert_eq!(s.job_level(Some("auto"), "qwen3.6:35b-coding", None).as_deref(), Some("acceso"), "Automatico in the chat: the model's");
+        assert_eq!(s.job_level(None, "qwen3.5:9b", None), None, "Automatico: the measured rules");
+        assert_eq!(s.job_level(None, "qwen3.8:27b", None), None);
+        // The table's line, set from the measurements, when the person chose nothing.
+        assert_eq!(s.job_level(None, "qwen3.8:27b", Some("acceso")).as_deref(), Some("acceso"));
+        assert_eq!(s.job_level(None, "qwen3.8:27b", Some("auto")), None);
+        // Gemma 4 (Medium) jobs: Off by the table (measured 2026-11-29); the chat's On for the job wins.
+        assert_eq!(s.job_level(None, "qwen3.8:27b", Some("spento")).as_deref(), Some("spento"));
+        assert_eq!(s.job_level(Some("acceso"), "qwen3.8:27b", Some("spento")).as_deref(), Some("acceso"));
+        assert_eq!(s.job_level(None, "qwen3.6:35b-coding", Some("spento")).as_deref(), Some("acceso"), "the person's setting wins");
+        assert!(!s.job_thinking.contains_key("x") && !s.job_thinking.contains_key("y"));
+        assert!(ArcSettings::default().job_thinking.is_empty());
+        assert_eq!(s.job_level(Some("alto"), "qwen3.5:9b", None), None, "an old level picked in an older chat: no choice");
+    }
 
     #[test]
     fn no_file_or_damaged_values_are_todays_behaviour() {
@@ -143,6 +201,12 @@ mod tests {
         assert_eq!((today.max_turns, today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes), (80, 1, 32 * 1024, 3072));
         // «Oscura i segreti» on from the start (founder decision 2026-11-02).
         assert_eq!((today.max_helpers, today.approval_minutes, today.redact_secrets), (4, 30, true));
+        // Arc's terminal: protected unless the person chose another level; an unknown word is protected.
+        assert_eq!(today.terminal_level, "protected");
+        for (written, read) in [("open", "open"), ("ask", "ask"), ("protected", "protected"), ("wide", "protected")] {
+            assert_eq!(ArcSettings::from_value(&json!({"terminal_level": written})).terminal_level, read);
+        }
+        assert_eq!(ArcSettings::from_value(&json!({"terminal_level": true})).terminal_level, "protected");
         assert_eq!((today.helper_turns, today.helper_wall_s, today.helper_think_bytes), (10, 900.0, 8 * 1024));
         let helpers = ArcSettings::from_value(&json!({"helper_turns": 99, "helper_minutes": 2, "helper_effort": "off"}));
         assert_eq!((helpers.helper_turns, helpers.helper_wall_s, helpers.helper_think_bytes), (40, 300.0, 0));

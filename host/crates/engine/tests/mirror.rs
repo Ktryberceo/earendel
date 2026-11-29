@@ -1,0 +1,233 @@
+//! The package mirror, fetched after the first chat (2026-11-26: the notary refused it inside the app,
+//! 374 unsigned `.so` in the wheels, 12 binaries in npm's cache): the pinned wheels from PyPI into the
+//! layout the sandbox reads (`offline-packages/python/cp312`, `manifest.json`), with a status file the
+//! sandbox reads to say how far. A local server and two tiny fake wheels.
+
+use earendel_engine::mirror;
+use earendel_engine::pieces::Unpack;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+
+fn scratch(name: &str) -> PathBuf {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("mirror-{name}-{}-{n}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn sha(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn serve(files: Vec<(&'static str, Vec<u8>)>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            let path = first.split_whitespace().nth(1).unwrap_or("/").to_string();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            let mut out = stream;
+            match files.iter().find(|(p, _)| *p == path) {
+                Some((_, data)) => {
+                    let _ = write!(out, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", data.len());
+                    let _ = out.write_all(data);
+                }
+                None => {
+                    let _ = write!(out, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                }
+            }
+        }
+    });
+    base
+}
+
+fn sources(base: &str, a: &[u8], b: &[u8]) -> Value {
+    json!([
+        {"name": "pandas", "version": "3.1.1", "file": "pandas-3.1.1-cp312-cp312-macosx_11_0_arm64.whl", "url": format!("{base}/pandas.whl"), "size": a.len(), "sha256": sha(a), "license": "BSD-3-Clause"},
+        {"name": "six", "version": "1.17.0", "file": "six-1.17.0-py2.py3-none-any.whl", "url": format!("{base}/six.whl"), "size": b.len(), "sha256": sha(b), "license": "MIT"},
+    ])
+}
+
+#[test]
+fn the_shipped_python_sources_are_every_pinned_wheel_with_its_pin() {
+    let piece = mirror::python_piece().expect("the app carries the wheels' sources");
+    let pins = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/offline-packages/python/wheels-cp312.txt")).unwrap();
+    let pinned: Vec<(String, String)> = pins.lines().filter_map(|l| {
+        let file = l.split('#').nth(1)?.split('|').next()?.trim().to_string();
+        let sha = l.split("--hash=sha256:").nth(1)?.split_whitespace().next()?.to_string();
+        Some((file, sha))
+    }).collect();
+    assert_eq!(piece.files.len(), pinned.len());
+    for (file, sha) in &pinned {
+        let f = piece.files.iter().find(|f| &f.name == file).unwrap_or_else(|| panic!("{file} has no source"));
+        assert_eq!(&f.sha256, sha, "{file}: the source's SHA-256 is the pin");
+        assert!(f.url.starts_with("https://files.pythonhosted.org/"), "{}", f.url);
+        assert_eq!(f.unpack, Unpack::Plain);
+    }
+    assert_eq!(piece.place.as_deref(), Some("offline-packages/python/cp312"));
+    assert_eq!(piece.id, "packages-python");
+}
+
+#[test]
+fn the_wheels_land_where_the_sandbox_reads_them_with_their_manifest() {
+    let (a, b) = (b"pandas wheel".to_vec(), b"six wheel".to_vec());
+    let base = serve(vec![("/pandas.whl", a.clone()), ("/six.whl", b.clone())]);
+    let piece = mirror::python_piece_from(&sources(&base, &a, &b)).unwrap();
+    let support = scratch("support");
+    // A crate mirror already there keeps its manifest rows.
+    std::fs::create_dir_all(support.join("offline-packages")).unwrap();
+    std::fs::write(support.join("offline-packages/manifest.json"), json!({"crates": [{"name": "serde", "version": "1.0.0", "license": "MIT", "ok": true}]}).to_string()).unwrap();
+    piece.fetch(&support, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    mirror::finished(&support, &piece).unwrap();
+    let wheels = support.join("offline-packages/python/cp312");
+    assert_eq!(std::fs::read(wheels.join("pandas-3.1.1-cp312-cp312-macosx_11_0_arm64.whl")).unwrap(), a);
+    assert_eq!(std::fs::read(wheels.join("six-1.17.0-py2.py3-none-any.whl")).unwrap(), b);
+    let m: Value = serde_json::from_slice(&std::fs::read(support.join("offline-packages/manifest.json")).unwrap()).unwrap();
+    assert_eq!(m["python"]["cp312"][0], json!({"name": "pandas", "version": "3.1.1", "file": "pandas-3.1.1-cp312-cp312-macosx_11_0_arm64.whl", "license": "BSD-3-Clause", "ok": true}));
+    assert_eq!(m["crates"][0]["name"], "serde", "the other ecosystems' rows stay");
+    assert_eq!(mirror::status(&support)["python"], json!({"state": "ready", "percent": 100}));
+    // A second run finds them in place and downloads nothing (the server is gone for it).
+    let offline = mirror::python_piece_from(&sources("http://127.0.0.1:1", &a, &b)).unwrap();
+    offline.fetch(&support, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+}
+
+/// The sandbox reads `offline-packages/status.json` to say how far the libraries are («the Python
+/// libraries are still downloading (40%)»), never an internal reason.
+#[test]
+fn the_status_file_says_how_far_each_ecosystem_is() {
+    let support = scratch("status");
+    assert_eq!(mirror::status(&support), json!({}));
+    mirror::set_status(&support, "python", "downloading", 40.6).unwrap();
+    mirror::set_status(&support, "cargo", "queued", 0.0).unwrap();
+    assert_eq!(mirror::status(&support), json!({"python": {"state": "downloading", "percent": 40}, "cargo": {"state": "queued", "percent": 0}}));
+}
+
+/// The crates: each pinned `.crate` from static.crates.io, unpacked into `cargo/vendor` as `cargo vendor
+/// --versioned-dirs` leaves it (with `.cargo-checksum.json`), the folder appearing only whole (the sandbox
+/// takes any `cargo/vendor` as ready). Real cargo builds a project against it offline.
+#[test]
+fn the_crates_land_in_a_vendor_folder_cargo_builds_from_offline() {
+    let src = scratch("crate-src");
+    std::fs::create_dir_all(src.join("tinyfake-0.1.0/src")).unwrap();
+    std::fs::write(src.join("tinyfake-0.1.0/Cargo.toml"), "[package]\nname = \"tinyfake\"\nversion = \"0.1.0\"\nedition = \"2021\"\n").unwrap();
+    std::fs::write(src.join("tinyfake-0.1.0/src/lib.rs"), "pub fn answer() -> u32 { 42 }\n").unwrap();
+    assert!(std::process::Command::new("/usr/bin/tar").args(["-czf", "tinyfake-0.1.0.crate", "tinyfake-0.1.0"]).current_dir(&src).status().unwrap().success());
+    let archive = std::fs::read(src.join("tinyfake-0.1.0.crate")).unwrap();
+    let base = serve(vec![("/tinyfake-0.1.0.crate", archive.clone())]);
+    let sources = json!([{"name": "tinyfake", "version": "0.1.0", "url": format!("{base}/tinyfake-0.1.0.crate"), "size": archive.len(), "sha256": sha(&archive)}]);
+    let piece = mirror::cargo_piece_from(&sources).unwrap();
+    assert_eq!((piece.id.as_str(), piece.place.as_deref()), ("packages-cargo", Some("offline-packages/cargo/vendor")));
+    let support = scratch("crate-support");
+    piece.fetch(&support, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    mirror::finished(&support, &piece).unwrap();
+    let vendor = support.join("offline-packages/cargo/vendor");
+    assert!(!support.join("offline-packages/cargo/vendor.partial").exists(), "the staging folder is gone");
+    let sums: Value = serde_json::from_slice(&std::fs::read(vendor.join("tinyfake-0.1.0/.cargo-checksum.json")).unwrap()).unwrap();
+    assert_eq!(sums["package"], sha(&archive));
+    assert_eq!(sums["files"]["src/lib.rs"], sha(b"pub fn answer() -> u32 { 42 }\n"));
+    assert_eq!(piece.located(&support), Some(vendor.clone()));
+    let m: Value = serde_json::from_slice(&std::fs::read(support.join("offline-packages/manifest.json")).unwrap()).unwrap();
+    assert_eq!(m["crates"][0]["name"], "tinyfake");
+    assert_eq!(mirror::status(&support)["cargo"]["state"], "ready");
+    // Real cargo, offline, with the vendor folder as crates.io (as the sandbox runs it).
+    let cargo = ["/opt/homebrew/bin/cargo", "/usr/local/bin/cargo"].iter().map(PathBuf::from).chain(std::env::var_os("CARGO").map(PathBuf::from)).find(|p| p.exists());
+    let Some(cargo) = cargo else { return eprintln!("no cargo: build check skipped") };
+    let app = scratch("crate-app");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(app.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n[dependencies]\ntinyfake = \"0.1.0\"\n").unwrap();
+    std::fs::write(app.join("src/main.rs"), "fn main() { println!(\"{}\", tinyfake::answer()); }\n").unwrap();
+    let out = std::process::Command::new(&cargo)
+        .args(["build", "--offline", "--config", "source.crates-io.replace-with=\"earendel-offline\"", "--config", &format!("source.earendel-offline.directory=\"{}\"", vendor.display())])
+        .env("CARGO_TARGET_DIR", app.join("target"))
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// One real download of the mirror's pieces into `EARENDEL_REAL_MIRROR_DIR` (a temporary folder, never
+/// the person's): `cargo test -p earendel-engine --test mirror real_ -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_download_of_the_mirror_into_a_temporary_folder() {
+    let Some(dir) = std::env::var_os("EARENDEL_REAL_MIRROR_DIR").map(PathBuf::from) else { return };
+    let which = std::env::var("EARENDEL_REAL_MIRROR_PIECES").unwrap_or_else(|_| "python,npm,cargo".into());
+    for piece in [mirror::python_piece(), mirror::npm_piece(), mirror::cargo_piece()].into_iter().flatten() {
+        if !which.split(',').any(|w| piece.id.ends_with(w)) {
+            continue;
+        }
+        let started = std::time::Instant::now();
+        piece.fetch(&dir, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+        mirror::finished(&dir, &piece).unwrap();
+        eprintln!("{}: {} files, {:.1} MB downloaded in {:.0} s into {}", piece.id, piece.files.len(), piece.total() as f64 / 1e6, started.elapsed().as_secs_f64(), piece.dir(&dir).display());
+        assert_eq!(piece.located(&dir), Some(piece.dir(&dir)));
+    }
+}
+
+/// npm's cache written without npm: the tarball by the lock's sha512 with its index entry, and the
+/// registry document from the lock. Real npm then installs the package offline from it.
+#[test]
+fn the_npm_cache_lets_real_npm_install_offline() {
+    let src = scratch("npm-src");
+    std::fs::create_dir_all(src.join("package")).unwrap();
+    std::fs::write(src.join("package/package.json"), r#"{"name": "tinynpm", "version": "1.2.0", "main": "index.js", "license": "MIT"}"#).unwrap();
+    std::fs::write(src.join("package/index.js"), "module.exports = () => 42;\n").unwrap();
+    assert!(std::process::Command::new("/usr/bin/tar").args(["-czf", "tinynpm-1.2.0.tgz", "package"]).current_dir(&src).status().unwrap().success());
+    let tgz = std::fs::read(src.join("tinynpm-1.2.0.tgz")).unwrap();
+    let integrity = {
+        use sha2::Sha512;
+        let d = Sha512::digest(&tgz);
+        format!("sha512-{}", base64(&d))
+    };
+    let base = serve(vec![("/tinynpm-1.2.0.tgz", tgz.clone())]);
+    let resolved = "https://registry.npmjs.org/tinynpm/-/tinynpm-1.2.0.tgz";
+    let sources = json!([{"name": "tinynpm", "version": "1.2.0", "url": format!("{base}/tinynpm-1.2.0.tgz"), "resolved": resolved, "size": tgz.len(), "sha256": sha(&tgz), "integrity": integrity}]);
+    let lock = json!({"packages": {"": {"name": "x"}, "node_modules/tinynpm": {"version": "1.2.0", "resolved": resolved, "integrity": integrity, "license": "MIT"}}});
+    let piece = mirror::npm_piece_from(&sources, &lock).unwrap();
+    let support = scratch("npm-support");
+    piece.fetch(&support, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    mirror::finished(&support, &piece).unwrap();
+    let cache = support.join("offline-packages/npm/cache");
+    assert!(cache.join("_cacache/index-v5").is_dir() && !support.join("offline-packages/npm/cache.partial").exists());
+    assert_eq!(piece.located(&support), Some(cache.clone()));
+    assert_eq!(mirror::status(&support)["npm"]["state"], "ready");
+    let m: Value = serde_json::from_slice(&std::fs::read(support.join("offline-packages/manifest.json")).unwrap()).unwrap();
+    assert_eq!(m["npm"][0]["name"], "tinynpm");
+    let npm = std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("npm")).find(|p| p.exists()));
+    let Some(npm) = npm else { return eprintln!("no npm: install check skipped") };
+    let app = scratch("npm-app");
+    std::fs::write(app.join("package.json"), r#"{"name": "app", "version": "1.0.0", "dependencies": {"tinynpm": "^1.0.0"}}"#).unwrap();
+    let out = std::process::Command::new(&npm)
+        .args(["install", "--offline", "--no-audit", "--no-fund", "--ignore-scripts", "--cache"]).arg(&cache)
+        .current_dir(&app)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert_eq!(std::fs::read_to_string(app.join("node_modules/tinynpm/index.js")).unwrap(), "module.exports = () => 42;\n");
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const B: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for c in bytes.chunks(3) {
+        let n = (u32::from(c[0]) << 16) | (u32::from(*c.get(1).unwrap_or(&0)) << 8) | u32::from(*c.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            out.push(if i <= c.len() { B[((n >> (18 - 6 * i)) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}

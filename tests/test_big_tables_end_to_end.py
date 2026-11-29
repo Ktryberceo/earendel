@@ -39,7 +39,9 @@ def check_binary():
     given = os.environ.get('EARENDEL_TABLES_CHECK_BIN')
     if given:
         return Path(given)
-    built = ROOT / 'host/target/debug/earendel-tables-check'
+    # CARGO_TARGET_DIR when the build goes elsewhere (the check of 2026-11-26 built on another disk).
+    target = Path(os.environ.get('CARGO_TARGET_DIR') or ROOT / 'host/target')
+    built = target / 'debug/earendel-tables-check'
     if not built.exists():
         subprocess.run(['nice', '-n', '10', 'cargo', 'build', '-q', '-p', 'earendel-host', '--bin', 'earendel-tables-check'],
                        cwd=ROOT / 'host', check=True, env={**os.environ, 'CARGO_BUILD_JOBS': '4'})

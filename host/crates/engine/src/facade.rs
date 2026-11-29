@@ -54,6 +54,10 @@ pub struct FacadeConfig {
     pub downloads: Arc<Downloads>,
     /// Models downloaded in the background, in this order, when missing (needs `registry`).
     pub background: Vec<String>,
+    /// Large pieces the first chat does not need (the voice's weights, [`crate::pieces`]), named in
+    /// `background` by their id and fetched into `pieces_support` like the levels.
+    pub pieces: Vec<crate::pieces::Piece>,
+    pub pieces_support: std::path::PathBuf,
     /// Loaded (kept) as soon as their background download ends: Heavy.
     pub warm_after_download: Vec<String>,
     /// Wait after a failed background download before trying it again.
@@ -158,11 +162,14 @@ impl FacadeConfig {
             slots: None,
             downloads: Downloads::new(),
             background: Vec::new(),
+            pieces: Vec::new(),
+            pieces_support: crate::settings::support_dir(),
             warm_after_download: Vec::new(),
             retry_after: Duration::from_secs(60),
-            // 15 minutes: the longest real answer took about 2 (8,000 tokens at 60 tokens/s), and
-            // Medium's 8-10 tokens/s fills the token bound in about 30, past the chat's own timeout.
-            answer_time_limit: Duration::from_secs(900),
+            // Long enough for a full-length answer (founder, 2026-11-29: the model's maximum output,
+            // the largest served context) at the slowest measured speed, 8 tokens/s, plus two minutes of
+            // reading; a caller that leaves or a Stop ends it sooner.
+            answer_time_limit: ANSWER_TIME_LIMIT,
             cloud: None,
             memory_budget_gb: None,
             memory_bytes: None,
@@ -261,6 +268,9 @@ struct Inner {
     /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
     light_held: AtomicBool,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
+    /// The level each recent chat turn ran at, by the turn id the chat filter puts in the options
+    /// (`earendel_turn`): the page shows it beside the answer's model.
+    applied: Mutex<std::collections::VecDeque<(String, Value)>>,
     /// Models that load without `mlock` since a load with it failed.
     mlock_dropped: Mutex<std::collections::HashSet<String>>,
     /// Swap used (GB) as the reaper read it, within [`FacadeConfig::swap_window`].
@@ -272,6 +282,8 @@ struct Inner {
     settle: Mutex<crate::policy::Settle>,
     /// The attached document read before its question ([`prewarm_local`]).
     warming: crate::prewarm::Warming,
+    /// Levels downloading because the person chose them ([`request_download`]): one thread each.
+    chosen: Mutex<std::collections::HashSet<String>>,
     /// The long prompt being read now, for the status line under the message (`/earendel/reading`).
     reading: crate::prewarm::Reading,
 }
@@ -323,11 +335,13 @@ impl Facade {
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
             meta: Mutex::new(HashMap::new()),
+            applied: Mutex::new(std::collections::VecDeque::new()),
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
             swap_seen: Mutex::new(std::collections::VecDeque::new()),
             policy: Mutex::new(crate::policy::Policy::with_mode(light_return_after, one_model)),
             settle: Mutex::new(crate::policy::Settle::new(room_window, engine_settle)),
             warming: Default::default(),
+            chosen: Default::default(),
             reading: Default::default(),
         });
         let stop = Arc::new(AtomicBool::new(false));
@@ -994,7 +1008,7 @@ fn step_down_when_idle(inner: &Inner) -> bool {
 /// A request for `id` while it waits to step down: it starts once the running ones end and the
 /// model is unloaded, so the router loads it again with one slot (at most the answer's time limit).
 fn wait_for_step_down(inner: &Inner, id: &str) {
-    let until = Instant::now() + inner.cfg.answer_time_limit;
+    let until = Instant::now() + WAIT_LIMIT;
     while inner.step_down.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(m, _)| m == id) {
         if step_down_when_idle(inner) || Instant::now() >= until {
             return;
@@ -1313,6 +1327,64 @@ fn pending(inner: &Inner, name: &str) -> Option<Entry> {
     inner.cfg.store.canonical(name, &catalog_now(inner)).filter(|e| inner.cfg.store.resolve(e).is_err()).cloned()
 }
 
+/// A chat level that fits this Mac's budget but is not in the background's order (Heavy where it is
+/// not the working level, plan::download_order): downloaded when the person chooses it, not at start.
+fn on_request(inner: &Inner, e: &Entry) -> bool {
+    !inner.cfg.registry.is_empty()
+        && e.role.chat()
+        && !inner.cfg.background.is_empty()
+        && !inner.cfg.background.contains(&e.name)
+        && inner.cfg.memory_budget_gb.is_some_and(|b| crate::catalog::entry_memory_gb(e, 1) <= b + 1e-9)
+        && inner.cfg.store.resolve(e).is_err()
+}
+
+/// The person chose `e` (the chat's model selector, Impostazioni › Modelli): its download starts now,
+/// with its progress in `/earendel/downloads` and in the stand-in's note. One thread per model; a
+/// failure is tried again after `retry_after`, as the background's models are; a pause ends it, and
+/// the bar's resume starts it again ([`resume_chosen`]).
+fn request_download(inner: &Arc<Inner>, e: &Entry) {
+    if !inner.chosen.lock().unwrap_or_else(|p| p.into_inner()).insert(e.name.clone()) {
+        return;
+    }
+    if !inner.cfg.downloads.paused() {
+        inner.cfg.downloads.set_state(&e.name, State::Downloading);
+    }
+    eprintln!("[earendel-engine] {} downloads because the person chose it", e.name);
+    let (inner, e) = (inner.clone(), e.clone());
+    let spawned = std::thread::Builder::new().name("download on request".into()).spawn({
+        let (inner, e) = (inner.clone(), e.clone());
+        move || {
+            loop {
+                match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause) {
+                    Ok(()) => break,
+                    Err(err) if err == crate::pull::PAUSED || inner.cfg.downloads.paused() => break,
+                    Err(err) => eprintln!("[earendel-engine] download of {} failed: {err}; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs()),
+                }
+                let since = Instant::now();
+                while since.elapsed() < inner.cfg.retry_after && !inner.cfg.downloads.paused() {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                if inner.cfg.downloads.paused() {
+                    break;
+                }
+            }
+            inner.chosen.lock().unwrap_or_else(|p| p.into_inner()).remove(&e.name);
+        }
+    });
+    if spawned.is_err() {
+        inner.chosen.lock().unwrap_or_else(|p| p.into_inner()).remove(&e.name);
+    }
+}
+
+/// The bar's resume: a level the person chose and whose download stopped (paused, failed) goes on.
+fn resume_chosen(inner: &Arc<Inner>) {
+    for e in catalog_now(inner).entries.iter().filter(|e| on_request(inner, e)) {
+        if inner.cfg.downloads.get(&e.name).is_some_and(|p| matches!(p.state, State::Paused | State::Failed | State::Downloading)) {
+            request_download(inner, e);
+        }
+    }
+}
+
 /// "si sta ancora scaricando (45 %, circa 12 min)", "è in coda per il download", …
 fn waiting_text(inner: &Inner, e: &Entry) -> String {
     match inner.cfg.downloads.get(&e.name) {
@@ -1350,6 +1422,45 @@ fn metadata(inner: &Inner, r: &Resolved) -> Option<Map<String, Value>> {
     cache.entry(r.model.clone()).or_insert_with(|| crate::gguf::metadata(&r.model).ok()).clone()
 }
 
+/// Keep the level a chat turn ran at (the last 200 turns).
+fn remember_applied(inner: &Inner, turn: &str, record: &Value) {
+    let mut list = inner.applied.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|(t, _)| t != turn);
+    list.push_back((turn.to_string(), record.clone()));
+    while list.len() > 200 {
+        list.pop_front();
+    }
+}
+
+/// `GET /earendel/reasoning/applied?turn=a,b`: the level each of these chat turns ran at.
+fn applied_for(inner: &Inner, query: &str) -> Value {
+    let wanted: Vec<&str> = query.split('&').filter_map(|kv| kv.strip_prefix("turn=")).flat_map(|v| v.split(',')).filter(|t| !t.is_empty()).take(100).collect();
+    let list = inner.applied.lock().unwrap_or_else(|e| e.into_inner());
+    let found: Map<String, Value> = list.iter().filter(|(t, _)| wanted.contains(&t.as_str())).map(|(t, v)| (t.clone(), v.clone())).collect();
+    json!({"turns": found})
+}
+
+/// `GET /earendel/reasoning`: for each chat model on this Mac, the levels its template really has
+/// and its defaults (earendel_core::thinking), keyed by the caller's name, with the model's title.
+fn reasoning_table(inner: &Inner) -> Value {
+    let mut models = Map::new();
+    for e in catalog_now(inner).entries.iter().filter(|e| e.role.chat()) {
+        let Ok(r) = inner.cfg.store.resolve(e) else { continue };
+        let family = earendel_core::thinking::family_of(metadata(inner, &r).as_ref());
+        let mut row = earendel_core::thinking::describe(&family);
+        row["title"] = json!(e.title());
+        models.insert(e.name.clone(), row);
+    }
+    json!({"models": models})
+}
+
+/// How long a request waits for a slot, a model to step down, or an embedding: 15 minutes, as the
+/// answer limit was before 2026-11-29 (a wait, not the length of an answer).
+pub const WAIT_LIMIT: Duration = Duration::from_secs(900);
+
+/// A full-length answer's time (see FacadeConfig::answer_time_limit).
+pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(crate::catalog::NATIVE_CTX as u64 / 8 + 120);
+
 fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
     if r.entry.embedding {
         return vec!["embedding"];
@@ -1360,7 +1471,9 @@ fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
     if template.as_deref().map_or(chat, |t| t.contains("tools")) {
         caps.push("tools");
     }
-    if template.as_deref().map_or(chat, |t| t.contains("<think>")) {
+    // From what the template reads (earendel_core::thinking), never a literal marker: Gemma 4 writes
+    // `<|think|>` and was reported as not thinking, so its jobs sent think: false (2026-11-29).
+    if earendel_core::thinking::can_think(metadata(inner, r).as_ref(), template.as_deref().map_or(chat, |t| t.contains("<think>"))) {
         caps.push("thinking");
     }
     if r.projector.is_some() {
@@ -1746,6 +1859,9 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             Some(e) => match stand_in(inner, &e) {
                 Some(r) => {
+                    if on_request(inner, &e) {
+                        request_download(inner, &e);
+                    }
                     note = Some(trf!("_{} {}: rispondo con {}._\n\n", e.role.label(), waiting_text(inner, &e), r.entry.role.label()));
                     // The answer names the model that gives it (the trottola, 2026-11-24).
                     name = r.entry.name.clone();
@@ -1870,14 +1986,30 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
         return Response::json(200, &f);
     }
+    // What this model's template reads to think more or less (earendel_core::thinking), from its file.
+    let family = earendel_core::thinking::family_of(metadata(inner, &r).as_ref());
     let request = match mode {
-        Mode::Chat => translate::chat_request(&body, &r.params, &id),
-        Mode::Generate => translate::generate_request(&body, &r.params, &id),
+        Mode::Chat => translate::chat_request_with(&body, &r.params, &id, family.control),
+        Mode::Generate => translate::generate_request_with(&body, &r.params, &id, family.control),
     };
-    let request = match request {
+    let (mut request, applied) = match request {
         Ok(v) => v,
         Err(e) => return Response::error(400, &e),
     };
+    // The model's maximum output is the context this level is served with.
+    if r.entry.ctx > 0 && request["max_tokens"].as_i64().is_some_and(|n| n > i64::from(r.entry.ctx)) {
+        request["max_tokens"] = json!(r.entry.ctx);
+    }
+    // The model that ran: a level given a person's own file («Usa per») names that file's model.
+    let ran = match &r.entry.file {
+        Some(_) => metadata(inner, &r).and_then(|m| m.get("general.name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string))
+            .unwrap_or_else(|| r.model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| r.entry.title())),
+        None => r.entry.title(),
+    };
+    let reasoning = applied.record(&ran);
+    if let Some(turn) = body["options"]["earendel_turn"].as_str().filter(|t| !t.is_empty() && t.len() <= 80) {
+        remember_applied(inner, turn, &reasoning);
+    }
     if mode == Mode::Chat && crate::prewarm::is_prewarm(&body) {
         if note.is_some() {
             // Another model would stand in: its slot is not the question's.
@@ -1913,7 +2045,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     // chat in that slot is saved before this one replaces it (collaudo 2026-11-25, `slots`).
     let caller_here = || !peer.as_deref().is_some_and(http::gone);
     let chat = match (&inner.cfg.slots, mode) {
-        (Some(c), Mode::Chat) => c.acquire_request_waiting(inner.cfg.router_port, &id, &request, &caller_here, inner.cfg.answer_time_limit).map(|lease| {
+        (Some(c), Mode::Chat) => c.acquire_request_waiting(inner.cfg.router_port, &id, &request, &caller_here, WAIT_LIMIT).map(|lease| {
             if let Some(what) = &lease.note {
                 eprintln!("[earendel-engine] {what}");
             }
@@ -2014,7 +2146,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Ok(v) => v,
             Err(e) => return Response::error(500, &format!("llama-server answered something that is not JSON: {e}")),
         };
-        let mut s = Stream::new(&name, mode);
+        let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
         s.push(&v);
         save_slot(&inner.cfg, &id, &chat, slots::Usage::of(&v));
         slot_guard.disarm();
@@ -2038,7 +2170,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             let _guard = InFlight::new(&inner, &id, &body["keep_alive"]);
             // The slot stays taken while the answer streams; freed here on every way out.
             let mut slot_guard = slot_guard;
-            let mut s = Stream::new(&name, mode);
+            let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
             if let Some(n) = &note {
                 out.send(format!("{}\n", text_frame(&name, mode, n, false)).as_bytes())?;
             }
@@ -2351,7 +2483,7 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     let _guard = InFlight::new(inner, &id, &body["keep_alive"]);
     // A whole document's pieces on the CPU take longer than a command (final22: the 30 s of a
     // command cut the embedding twice, "os error 35", and the attached file was never indexed).
-    let within = inner.cfg.answer_time_limit;
+    let within = WAIT_LIMIT;
     let mut answer = router_post_within(inner, "/v1/embeddings", &request, within);
     if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
         // A refused connection may be a busy server: ask once more before reloading it.
@@ -2419,6 +2551,68 @@ fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &Ato
     }
     progress(json!({"status": "success"}));
     Ok(())
+}
+
+/// A piece ([`crate::pieces`]) downloaded under its lock, its bytes and state in `/earendel/downloads`
+/// as a level's: every file announced first, so the whole total shows from the start.
+fn fetch_piece(inner: &Inner, p: &crate::pieces::Piece, stop: &AtomicBool) -> Result<(), String> {
+    let lock = inner.cfg.downloads.lock_for(&p.id);
+    let _held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    let support = &inner.cfg.pieces_support;
+    if !p.missing(support) {
+        return Ok(());
+    }
+    let need = p.total() as f64 / 1e9;
+    if let Some(why) = crate::downloads::disk_short(&p.title(), need, disk_free_gb(support), DOWNLOAD_DISK_FLOOR_GB) {
+        inner.cfg.downloads.fail(&p.id, &why);
+        return Err(why);
+    }
+    let d = inner.cfg.downloads.clone();
+    d.set_state(&p.id, State::Downloading);
+    // The package mirror's own status file, which the sandbox reads to say how far it is.
+    let eco = crate::mirror::ecosystem(&p.id);
+    let mut said = -1i64;
+    let tell = |state: &str, percent: f64| {
+        if let Some(e) = eco {
+            if let Err(err) = crate::mirror::set_status(support, e, state, percent) {
+                eprintln!("[earendel-engine] {}: status not written: {err}", p.id);
+            }
+        }
+    };
+    tell("downloading", 0.0);
+    for f in &p.files {
+        d.on_event(&p.id, &json!({"digest": f.name, "total": f.size, "completed": 0}));
+    }
+    eprintln!("[earendel-engine] downloading {} ({:.2} GB) in the background", p.title(), need);
+    let sizes: HashMap<String, u64> = p.files.iter().map(|f| (f.name.clone(), f.size)).collect();
+    let mut result = p.fetch(support, &mut |file, done| {
+        if !(stop.load(Ordering::SeqCst) && d.paused()) {
+            d.on_event(&p.id, &json!({"digest": file, "total": sizes.get(file).copied().unwrap_or(done), "completed": done}));
+            let percent = d.get(&p.id).and_then(|g| g.percent()).unwrap_or(0.0);
+            if percent.floor() as i64 != said {
+                said = percent.floor() as i64;
+                tell("downloading", percent);
+            }
+        }
+    }, stop);
+    if result.is_ok() {
+        result = crate::mirror::finished(support, p);
+    }
+    match &result {
+        Ok(()) => {
+            d.set_state(&p.id, State::Downloaded);
+            eprintln!("[earendel-engine] {} downloaded and verified", p.title());
+        }
+        Err(err) if err == crate::pull::PAUSED => {
+            d.set_state(&p.id, State::Paused);
+            tell("paused", d.get(&p.id).and_then(|g| g.percent()).unwrap_or(0.0));
+        }
+        Err(err) => {
+            d.fail(&p.id, err);
+            tell("failed", d.get(&p.id).and_then(|g| g.percent()).unwrap_or(0.0));
+        }
+    }
+    result
 }
 
 fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
@@ -2525,7 +2719,8 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             inner.cfg.downloads.set_state(&e.name, State::Queued);
         }
     }
-    let order: Vec<String> = entries.iter().map(|e| e.name.clone()).collect();
+    let pieces: Vec<&crate::pieces::Piece> = inner.cfg.background.iter().filter_map(|n| inner.cfg.pieces.iter().find(|p| &p.id == n)).collect();
+    let order: Vec<String> = inner.cfg.background.iter().filter(|n| entries.iter().any(|e| &e.name == *n) || pieces.iter().any(|p| &p.id == *n)).cloned().collect();
     // When each model last failed: it waits `retry_after` while the ones after it go on (a disk too
     // small for Heavy no longer keeps the documents model and Medium from downloading).
     let mut failed: HashMap<String, Instant> = HashMap::new();
@@ -2533,7 +2728,10 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        let missing = |n: &str| entries.iter().find(|e| e.name == n).is_some_and(|e| inner.cfg.store.resolve(e).is_err());
+        let missing = |n: &str| match entries.iter().find(|e| e.name == n) {
+            Some(e) => inner.cfg.store.resolve(e).is_err(),
+            None => pieces.iter().find(|p| p.id == n).is_some_and(|p| p.missing(&inner.cfg.pieces_support)),
+        };
         if !order.iter().any(|n| missing(n)) {
             return;
         }
@@ -2545,6 +2743,19 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             std::thread::sleep(Duration::from_millis(200));
             continue;
         };
+        if let Some(p) = pieces.iter().find(|p| p.id == name) {
+            match fetch_piece(inner, p, &inner.cfg.downloads.pause) {
+                Ok(()) => {
+                    failed.remove(&p.id);
+                }
+                Err(err) if err == crate::pull::PAUSED => {}
+                Err(err) => {
+                    eprintln!("[earendel-engine] background download of {} failed: {err}; the others go on, it is tried again in {} s", p.id, inner.cfg.retry_after.as_secs());
+                    failed.insert(p.id.clone(), Instant::now());
+                }
+            }
+            continue;
+        }
         let Some(e) = entries.iter().find(|e| e.name == name) else { return };
         match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
             Ok(()) if inner.cfg.store.resolve(e).is_err() => {
@@ -2813,7 +3024,8 @@ fn downloads_status(inner: &Inner) -> Response {
                     // Not in the background's order: larger than this Mac's budget, never downloaded by
                     // itself (plan::download_order); «queued» would stay on the bar for good.
                     let skipped = on && !inner.cfg.background.is_empty() && !inner.cfg.background.contains(&e.name);
-                    v["state"] = json!(if !on { "missing" } else if skipped { "skipped" } else { "queued" });
+                    // Fits, but downloaded when the person chooses it (Heavy on a Mac working on Medium).
+                    v["state"] = json!(if !on { "missing" } else if on_request(inner, e) { "on_request" } else if skipped { "skipped" } else { "queued" });
                     v
                 }
             };
@@ -2835,8 +3047,30 @@ fn downloads_status(inner: &Inner) -> Response {
             row
         })
         .collect();
+    let mut models = models;
+    // The pieces the first chat does not need, beside the levels (the bar and its list show them).
+    for p in &inner.cfg.pieces {
+        let usable = !p.missing(&inner.cfg.pieces_support);
+        let mut row = match (usable, inner.cfg.downloads.get(&p.id)) {
+            (true, prog) => {
+                let mut v = json!({"name": p.id, "label": p.title(), "role": p.role(), "state": "downloaded", "done_bytes": p.total(), "total_bytes": p.total(),
+                    "percent": 100.0, "speed_bps": 0, "eta_s": null, "error": null});
+                v["ready_at"] = json!(prog.and_then(|g| g.ready_at));
+                v
+            }
+            (false, Some(prog)) => prog.to_json(&p.id, &p.title(), p.role()),
+            (false, None) => json!({"name": p.id, "label": p.title(), "role": p.role(), "state": if on { "queued" } else { "missing" }, "done_bytes": 0,
+                "total_bytes": p.total(), "percent": null, "speed_bps": 0, "eta_s": null, "error": null}),
+        };
+        row["usable"] = json!(usable);
+        row["title"] = json!(p.label);
+        models.push(row);
+    }
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
-    Response::json(200, &json!({"downloads_on": on, "paused": inner.cfg.downloads.paused(), "updated_at": now, "active": inner.cfg.downloads.active(), "models": models}))
+    // The level the plan keeps for work (Heavy, or Medium on 64 GB, Light on smaller Macs): the
+    // setup warms that one.
+    let working = plan(inner).and_then(|p| p.working_level()).and_then(|r| catalog_now(inner).entries.iter().find(|e| e.role == r).map(|e| e.name.clone()));
+    Response::json(200, &json!({"working": working, "downloads_on": on, "paused": inner.cfg.downloads.paused(), "updated_at": now, "active": inner.cfg.downloads.active(), "models": models}))
 }
 
 /// What a level's card calls its model: the catalog name, or for a file chosen with «Usa per» the
@@ -3085,6 +3319,8 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         // The host: the file was removed, a newer one attached or the window closed.
         ("POST", "/earendel/prewarm/cancel") => Response::json(200, &json!({"cancelled": inner.warming.cancel_all()})),
         ("GET", "/earendel/downloads") => downloads_status(inner),
+        ("GET", "/earendel/reasoning") => Response::json(200, &reasoning_table(inner)),
+        ("GET", "/earendel/reasoning/applied") => Response::json(200, &applied_for(inner, req.target.split_once('?').map_or("", |(_, q)| q))),
         ("GET", "/earendel/machine") => Response::json(200, &machine(inner)),
         ("POST", "/earendel/models/use") => {
             // Changes what a level loads: Earendel's settings only (the cloud gate's admin token).
@@ -3163,6 +3399,18 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             if !inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER))) {
                 return Response::error(403, "forbidden: Earendel's settings only");
             }
+            // «Scarica e configura» on a level's card (`{"role": "heavy"}`): a level downloaded only
+            // when the person chooses it (Heavy on a 64 GB Mac) starts now; its progress is the level's.
+            if let (Some(role), None) = (body["role"].as_str(), body["file"].as_str()) {
+                let cat = catalog_now(inner);
+                let Some(e) = cat.entries.iter().find(|e| e.role.chat() && e.role.as_str() == role) else { return Response::error(400, "unknown level") };
+                if on_request(inner, e) {
+                    inner.cfg.downloads.set_paused(false);
+                    request_download(inner, e);
+                    return Response::json(200, &json!({"role": role, "started": true}));
+                }
+                return Response::json(200, &json!({"role": role, "started": false}));
+            }
             let Some(file) = body["file"].as_str() else { return Response::error(400, "file required") };
             let file = &if body["repo"].is_string() { format!("{}/{file}", body["repo"].as_str().unwrap_or("")) } else { file.to_string() };
             if req.path().ends_with("/cancel") {
@@ -3224,6 +3472,9 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         }
         ("POST", "/earendel/downloads/pause") | ("POST", "/earendel/downloads/resume") => {
             inner.cfg.downloads.set_paused(req.path().ends_with("/pause"));
+            if req.path().ends_with("/resume") {
+                resume_chosen(inner);
+            }
             Response::json(200, &json!({"paused": inner.cfg.downloads.paused()}))
         }
         (_, p) if p.starts_with("/v1/") => passthrough(inner, &req),

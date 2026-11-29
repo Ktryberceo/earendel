@@ -1,9 +1,5 @@
 # Subagents and a Docker backend for Arc (2026-10-26)
 
-## Sintesi (italiano)
-
-_Da completare con i risultati misurati._
-
 ## Question
 
 Founder decisions of 2026-10-26: (1) Arc may hand a focused job to a subagent with a fresh, short

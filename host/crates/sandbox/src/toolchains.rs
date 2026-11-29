@@ -28,14 +28,68 @@ pub const PACK_TOOLS: &[&str] = &["rustc", "cargo", "node", "ffmpeg", "ffprobe"]
 /// The pack folder: `$EARENDEL_TOOLCHAINS`, else `~/Library/Application Support/Earendel/toolchains`.
 /// The curated offline libraries (ambiente-offline, 2026-11-25): `EARENDEL_OFFLINE_PACKAGES`, else
 /// `$EARENDEL_SUPPORT_DIR/offline-packages`, else the support folder's; only when its crate mirror is
-/// there. Read only for jobs: the sandbox never writes in it.
+/// there; else the copy the app ships beside the host (`Contents/Resources/offline-packages`, see
+/// [`bundled_offline_packages`]). Read only for jobs: the sandbox never writes in it.
 pub fn offline_packages() -> Option<PathBuf> {
+    mirror(&mirror_dir()).or_else(|| bundled_offline_packages(&std::env::current_exe().ok()?))
+}
+
+/// Where the mirror is or will be: `EARENDEL_OFFLINE_PACKAGES`, else `$EARENDEL_SUPPORT_DIR/offline-packages`,
+/// else the support folder's. The engine downloads into it after the first chat and keeps
+/// `status.json` there (first start, 2026-11-26).
+pub fn mirror_dir() -> PathBuf {
     let from_env = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let dir = from_env("EARENDEL_OFFLINE_PACKAGES")
+    from_env("EARENDEL_OFFLINE_PACKAGES")
         .or_else(|| from_env("EARENDEL_SUPPORT_DIR").map(|d| d.join("offline-packages")))
-        .unwrap_or_else(|| PathBuf::from(PyPath::new(&home()).join("Library/Application Support/Earendel/offline-packages").as_string()));
-    let dir = std::fs::canonicalize(&dir).ok()?;
-    dir.join("cargo/vendor").is_dir().then_some(dir)
+        .unwrap_or_else(|| PathBuf::from(PyPath::new(&home()).join("Library/Application Support/Earendel/offline-packages").as_string()))
+}
+
+/// A mirror counts when any of its ecosystems is in place; each user then asks for its own
+/// ([`has_ecosystem`]): the first start downloads the Python wheels first, the rest later.
+fn mirror(dir: &Path) -> Option<PathBuf> {
+    let dir = std::fs::canonicalize(dir).ok()?;
+    let python = std::fs::read_dir(dir.join("python")).ok().is_some_and(|tags| {
+        tags.flatten().any(|tag| python_ready(&dir, &tag.path()))
+    });
+    (python || has_ecosystem(&dir, "cargo") || has_ecosystem(&dir, "npm")).then_some(dir)
+}
+
+/// `offline-packages/status.json`: `{"python": {"state", "percent"}, ...}` as the engine writes it
+/// (`queued`, `downloading`, `paused`, `failed`, `ready`); `Null` when there is none.
+pub fn mirror_status(dir: &Path) -> Value {
+    std::fs::read(dir.join("status.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+}
+
+/// A Python wheel folder is usable: the download marked it complete (`.verified`, written last), or
+/// no download tracks Python here (a mirror made by scripts/offline-packages.sh).
+pub fn python_ready(dir: &Path, wheels: &Path) -> bool {
+    wheels.is_dir() && (wheels.join(".verified").is_file() || mirror_status(dir).get("python").is_none())
+}
+
+/// The crates (`cargo/vendor`) or the npm cache (`npm/cache`) are in place. Python is per
+/// interpreter: [`crate::offline::wheelhouse`].
+pub fn has_ecosystem(dir: &Path, ecosystem: &str) -> bool {
+    match ecosystem {
+        "cargo" => dir.join("cargo/vendor").is_dir(),
+        "npm" => dir.join("npm/cache").is_dir(),
+        _ => false,
+    }
+}
+
+/// The mirror the app ships (first-install review, 2026-11-26: a person's Mac has no support-folder
+/// mirror, so no pandas, Express or crates): `offline-packages` beside a host that runs from an app
+/// bundle's `Contents/Resources` (scripts/offline-packages-bundle.sh copies it there, verified).
+pub fn bundled_offline_packages(exe: &Path) -> Option<PathBuf> {
+    let exe = std::fs::canonicalize(exe).ok()?;
+    let resources = exe.parent()?;
+    let contents = resources.parent()?;
+    let in_bundle = resources.file_name()? == "Resources"
+        && contents.file_name()? == "Contents"
+        && contents.parent()?.extension().is_some_and(|e| e == "app");
+    if !in_bundle {
+        return None;
+    }
+    mirror(&resources.join("offline-packages"))
 }
 
 pub fn pack_dir() -> PathBuf {
@@ -83,6 +137,24 @@ pub fn pack_read(path: &str, pack: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    /// A first install has no mirror in the support folder: the one the app ships beside the
+    /// host is used; a host outside an app bundle, or a bundle without it, has none.
+    #[test]
+    fn the_mirror_the_app_ships_is_found_beside_the_host() {
+        let temp = std::env::temp_dir().join(format!("earendel-bundle-{}", crate::exec::uuid4_hex()));
+        let resources = temp.join("Earendel.app/Contents/Resources");
+        std::fs::create_dir_all(resources.join("offline-packages/cargo/vendor")).unwrap();
+        std::fs::write(resources.join("earendel-host"), b"").unwrap();
+        let found = bundled_offline_packages(&resources.join("earendel-host"));
+        assert_eq!(found, Some(std::fs::canonicalize(resources.join("offline-packages")).unwrap()));
+        std::fs::create_dir_all(temp.join("loose/offline-packages/cargo/vendor")).unwrap();
+        std::fs::write(temp.join("loose/earendel-host"), b"").unwrap();
+        assert_eq!(bundled_offline_packages(&temp.join("loose/earendel-host")), None, "not in an app bundle");
+        std::fs::remove_dir_all(resources.join("offline-packages/cargo")).unwrap();
+        assert_eq!(bundled_offline_packages(&resources.join("earendel-host")), None, "a bundle without the mirror");
+        let _ = std::fs::remove_dir_all(&temp);
+    }
+
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 

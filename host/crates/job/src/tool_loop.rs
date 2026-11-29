@@ -244,6 +244,119 @@ fn cut_summary(summary: &str, max: usize) -> String {
     format!("{}…", out.trim_end())
 }
 
+/// A command that installs Python libraries with pip («pip install x», «python3 -m pip install …»).
+pub fn pip_install(command: &str) -> bool {
+    let words: Vec<&str> = command.split_whitespace().collect();
+    words.windows(2).any(|w| {
+        let program = w[0].rsplit('/').next().unwrap_or(w[0]);
+        (program == "pip" || program == "pip3") && w[1] == "install"
+    }) || words.windows(3).any(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3") && w[2] == "install")
+}
+
+/// A command line that builds or installs (cargo, npm, pip, make…): in a normal terminal these
+/// run for real and a first build with dependencies takes minutes, so they get the checks' time
+/// limit instead of the 120 s of a program run.
+pub fn builds_or_installs(command: &str) -> bool {
+    command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')'))
+        .map(|w| w.rsplit('/').next().unwrap_or(w))
+        .any(|w| matches!(w, "cargo" | "npm" | "npx" | "pip" | "pip3" | "make" | "cmake" | "swift" | "go" | "rustc"))
+}
+
+/// A pip install that would put the library somewhere the project's Python does not look.
+pub fn pip_elsewhere(command: &str) -> bool {
+    command.split_whitespace().any(|w| matches!(w, "--target" | "-t" | "--user" | "--prefix" | "--root") || w.starts_with("--target=") || w.starts_with("--prefix=") || w.starts_with("--root="))
+}
+
+/// «Chiedi»: what a command line names that is outside the project, before it runs: "network" for
+/// a program that only talks to another machine, "folder" for a path in the home folder, on
+/// another volume or in the shared temporary folder. `root` is the project folder with its final /.
+pub fn goes_outside(command: &str, root: &str) -> Option<&'static str> {
+    let words: Vec<&str> = command
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')' | '<' | '>' | '`' | '=' | '"' | '\''))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let base = |w: &str| w.rsplit('/').next().unwrap_or(w).to_string();
+    // A client that talks to this Mac only (the job's own server on a leased port) stays inside.
+    let local = |w: &str| ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| w.contains(host));
+    let only_local = words.iter().any(|w| local(w)) && !words.iter().any(|w| w.contains("://") && !local(w));
+    for (i, word) in words.iter().enumerate() {
+        let program = base(word);
+        if matches!(program.as_str(), "ssh" | "scp" | "sftp" | "rsync" | "ftp" | "brew") && !word.contains('.') {
+            return Some("network");
+        }
+        if matches!(program.as_str(), "curl" | "wget" | "nc" | "ncat" | "telnet" | "ping") && !word.contains('.') && !only_local {
+            return Some("network");
+        }
+        if program == "git" && words.get(i + 1).is_some_and(|next| matches!(*next, "clone" | "fetch" | "pull" | "push" | "ls-remote")) {
+            return Some("network");
+        }
+        if word.contains("://") && !local(word) && !word.starts_with("file://") {
+            return Some("network");
+        }
+    }
+    let outside = |w: &str| {
+        let in_project = !root.is_empty() && root != "/" && (w.starts_with(root) || w == root.trim_end_matches('/'));
+        !in_project && (w.starts_with('~') || w.starts_with("$HOME") || w.starts_with("${HOME}") || ["/Users/", "/Volumes/", "/tmp", "/private/tmp", "/private/var/", "/var/"].iter().any(|p| w.starts_with(p)))
+    };
+    words.iter().any(|w| outside(w)).then_some("folder")
+}
+
+/// What a failed command's output shows of the protected terminal's wall: "folder" (a read or a
+/// write refused), "network" (no host reached) or "install" (a library that is not in the offline
+/// mirror). None when the failure is the program's own.
+pub fn wall_sign(output: &str) -> Option<&'static str> {
+    let lower = output.to_lowercase();
+    let any = |signs: &[&str]| signs.iter().any(|s| lower.contains(s));
+    if any(&["no matching distribution found", "could not find a version that satisfies", "enotcached", "no matching package named", "failed to select a version for the requirement"]) {
+        return Some("install");
+    }
+    // The resolver's codes as written (in lower case «FileNotFoundError» holds «enotfound»).
+    if any(&["could not resolve host", "couldn't resolve host", "name or service not known", "nodename nor servname provided", "temporary failure in name resolution",
+             "network is unreachable", "failed to connect to", "urlopen error"]) || output.contains("ENOTFOUND") || output.contains("EAI_AGAIN") {
+        return Some("network");
+    }
+    any(&["operation not permitted"]).then_some("folder")
+}
+
+/// The library a failed install names as missing (npm's registry request, pip's and cargo's own words).
+pub fn missing_library(output: &str) -> Option<String> {
+    let after = |mark: &str| {
+        let rest = &output[output.find(mark)? + mark.len()..];
+        let name: String = rest.trim_start_matches(['`', '\'', '"', ' ']).chars().take_while(|c| c.is_ascii_alphanumeric() || "-_.@/".contains(*c)).collect();
+        let name = name.trim_end_matches('.').to_string();
+        (!name.is_empty() && name.len() <= 80).then_some(name)
+    };
+    after("registry.npmjs.org/").or_else(|| after("No matching distribution found for ")).or_else(|| after("no matching package named "))
+}
+
+/// What the model reads when a command stopped at the protected terminal's wall.
+fn wall_note(kind: &str, output: &str) -> String {
+    match kind {
+        "install" => {
+            let which = missing_library(output).map(|name| format!("«{name}» is not in the offline mirror")).unwrap_or_else(|| "That library is not in the offline mirror".to_string());
+            format!("{which} and this terminal has no network, so it cannot be downloaded. Install the others without it (one name per command shows which are there; the read_skill tool with name offline-packages lists them all), do without that one, and say so in the delivery. Do not retry the same install.")
+        }
+        "network" => "This terminal has no network: only the loopback ports in $EARENDEL_TEST_PORTS answer (a server you start listens on 127.0.0.1 at one of them). Do not retry the download: use what is on this Mac and say so in the delivery.".to_string(),
+        _ => "That is outside the project folder, and this terminal is closed there: nothing is read or written outside the project (not /tmp, not the home folder). Keep every file inside the project folder; temporary files go in $TMPDIR.".to_string(),
+    }
+}
+
+/// The sentence the «Chiedi» card shows: why this command is asked. `again`: it already ran in the
+/// protected terminal and stopped at the wall, so a yes runs it from the start.
+fn outside_why(kind: &str, again: bool) -> String {
+    let what = match kind {
+        "network" => tr("usa la rete"),
+        "install" => tr("installa una libreria che non è tra quelle offline, quindi dalla rete"),
+        _ => tr("legge o scrive fuori dalla cartella del progetto"),
+    };
+    if again {
+        trf!("{}: nel terminale protetto si è fermato; con il tuo sì riparte da capo senza protezioni, solo questo comando", what)
+    } else {
+        trf!("{}: con il tuo sì gira senza protezioni, solo questo comando", what)
+    }
+}
+
 /// What a call showed, kept short, returned with a later `repeated_call` of the same call.
 fn earlier_of(result: &Value) -> Value {
     let mut earlier = Map::new();
@@ -312,6 +425,8 @@ pub struct ToolState {
     pub plan_exchange: usize,
     /// Plans accepted so far: the live view shows a plan only over an older revision.
     pub plan_revision: u64,
+    /// Tool calls since the plan was last sent ([`plan_reminder`]).
+    pub calls_since_plan: u32,
     pub act_now: bool,
     /// False, or the helper's file name.
     pub data_helper: Value,
@@ -325,6 +440,9 @@ pub struct ToolState {
     pub failing_checks: i64,
     /// (tool, arguments) -> (source state, turn, short result).
     pub calls_seen: HashMap<(String, String), (String, i64, String)>,
+    /// Commands and installs that succeeded so far: they change what a later call meets (a library
+    /// installed, a folder made under build/) without changing a project file.
+    pub outside_changes: u64,
     /// source state -> first turn it existed.
     pub states_seen: HashMap<String, i64>,
     /// (tool, arguments) -> what the last run of that call showed, returned with a `repeated_call`.
@@ -364,6 +482,10 @@ pub struct ToolState {
     pub edit_refused: BTreeSet<String>,
     /// Whole rewrites refused per file in this job (rewrite_during_rework).
     pub edit_refusals: HashMap<String, usize>,
+    /// apply_edit calls whose `old` did not occur in the file, per file in this job.
+    pub edit_misses: HashMap<String, usize>,
+    /// Finish calls sent back because the person had written during that turn.
+    pub finish_deferred: usize,
     /// The project's files when this job started: on an iteration («non funziona, cambia X») they are
     /// changed with apply_edit, not rewritten (founder decision 2026-11-25: the person iterates in the chat).
     pub start_files: BTreeSet<String>,
@@ -375,6 +497,9 @@ pub struct ToolState {
     /// The vision model could not answer once in this job (in «one» it cannot load beside the worker):
     /// later view_image calls are refused at once instead of waiting again (collaudo-app, build 20: 50 s).
     pub vision_down: bool,
+    /// The model and the level its last turn thought at, as the engine applied them
+    /// (`earendel_reasoning`): the delivery's facts and the bench rows name them.
+    pub reasoning: Option<Value>,
     /// What the model ran itself (run_command, run_check, check_web), the last run per file or
     /// command: the facts the delivery lists (founder decision 2026-11-25: no verdict, only facts).
     pub ran: Vec<Value>,
@@ -573,16 +698,26 @@ impl Generator for ActorGenerator<'_> {
             };
             // ACTOR_THINK and not self._act_now and thinks
             let think = if !cfg.actor_think || act_now || self.direct_html { json!(false) } else { self.thinks.clone() };
+            // The person's level for this job, on a turn that would think (an «act now» turn and the
+            // direct page keep their own rules).
+            // The person's level for this job, on a turn that would think by the job's rules (an «act
+            // now» turn and the direct page keep theirs).
+            let chosen = cfg.think_level.as_deref().filter(|_| cfg.actor_think && !act_now && !self.direct_html)
+                .and_then(crate::developer_tools::chosen_thinking);
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             if self.direct_html {
                 kwargs.insert("thinking_budget_tokens".into(), json!(0));
             }
+            let think = chosen.unwrap_or(think);
+            let think_bytes = cfg.actor_think_budget_bytes;
             kwargs.insert("think".into(), think);
-            kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens));
-            kwargs.insert("num_ctx".into(), json!(cfg.num_ctx_for(model.as_str().unwrap_or(""))));
+            // The model's maximum output: the context it is served with (founder, 2026-11-29).
+            let num_ctx = cfg.num_ctx_for(model.as_str().unwrap_or(""));
+            kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens.min(num_ctx)));
+            kwargs.insert("num_ctx".into(), json!(num_ctx));
             kwargs.insert("model_sampling".into(), json!(true));
-            kwargs.insert("think_budget".into(), json!(cfg.actor_think_budget_bytes));
+            kwargs.insert("think_budget".into(), json!(think_bytes));
             match self.h.chat {
                 Some(chat) => chat.call(vec![model, messages, self.tools()], kwargs, scope).await,
                 None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
@@ -1124,6 +1259,12 @@ impl Job {
             return Ok(None);
         }
         let Some(language) = wd::language(path) else { return Ok(None) };
+        // A cargo package with crates: rustc alone does not see them, and every write came back
+        // with «cannot find crate» (live 2026-11-27: the same right file written six times, 5 min).
+        // Its errors come from cargo build, which the model runs.
+        if language == "rust" && h.workspace.read_file(&s("Cargo.toml")).ok().is_some_and(|text| earendel_sandbox::runs::declares_dependencies(&py::str_or_empty(&text))) {
+            return Ok(None);
+        }
         let over = self.st().tl.diagnose_over_budget.get(language).copied().unwrap_or(0);
         if over >= wd::OVER_BUDGET_LIMIT {
             return Ok(Some(dict(vec![("tool", s(wd::tool(language))), ("skipped", s("over_budget_earlier")), ("budget_seconds", json!(wd::BUDGET_S))])));
@@ -1459,6 +1600,7 @@ impl Job {
             parts.push("Start now: inspect what you need, implement the request with tests, run the checks, and call finish when it is complete.".to_string());
         }
         let system = if self.a().shell { dt::TOOL_INSTRUCTION } else { dt::NO_SHELL_INSTRUCTION };
+        let system = dt::instruction_for(system, &h.workspace.terminal());
         Ok(json!([{"role": "system", "content": system}, {"role": "user", "content": parts.join("\n\n")}]))
     }
 
@@ -1799,7 +1941,35 @@ impl Job {
     /// Loop breaker (2026-10-20): 13 of 15 unfinished runs repeated one call, or toggled two
     /// edits, for dozens of turns. A call identical to an earlier one on the same source cannot
     /// give new information, so it is not run; an edit that restores an earlier source is named.
+    /// Counts the call and, every [`PLAN_REMINDER_CALLS`] calls without a plan update, adds the plan
+    /// to its result ([`plan_reminder`]).
+    pub fn remind_plan(&self, name: &str, result: &mut Value) {
+        let reminder = self.tl(|t| {
+            if name == "update_plan" {
+                t.calls_since_plan = 0;
+                return None;
+            }
+            t.calls_since_plan += 1;
+            let reminder = plan_reminder(&t.plan, t.calls_since_plan);
+            if reminder.is_some() {
+                t.calls_since_plan = 0;
+            }
+            reminder
+        });
+        if let (Some(reminder), true) = (reminder, py::is_dict(result)) {
+            py::set(result, "plan_reminder", s(&reminder));
+        }
+    }
+
     pub async fn guarded_call(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
+        let mut outcome = self.guarded_call_inner(h, name, arguments, turn).await;
+        if let Ok((result, _)) = &mut outcome {
+            self.remind_plan(name, result);
+        }
+        outcome
+    }
+
+    async fn guarded_call_inner(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> JR<(Value, Option<Value>)> {
         let Some(journal) = self.journal() else {
             self.board().step(name, arguments, None);
             return self.guarded_call_unjournaled(h, name, arguments, turn, None).await;
@@ -1871,10 +2041,12 @@ impl Job {
         }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
+        let met = |files: &str, outside: u64| format!("{files}:{outside}");
+        let state_met = met(&state, self.st().tl.outside_changes);
         let seen = self.st().tl.calls_seen.get(&key).cloned();
         if name != "finish" {
             if let Some((seen_state, seen_turn, short)) = &seen {
-                if *seen_state == state {
+                if *seen_state == state_met {
                     self.history_push(dict(vec![("step", json!(turn)), ("phase", s("repeat")), ("tool", s(name)), ("of_turn", json!(seen_turn))]));
                     if name == "update_plan" {
                         // e5: 39 identical plans answered `repeated_call`, which reads as an error to fix
@@ -1885,6 +2057,17 @@ impl Job {
                             ("detail", s(&format!("The plan is already this since turn {seen_turn}. Do the step marked doing now with its own tool; update the plan only when a step's status changes."))),
                         ]), None));
                     }
+                    // An edit or a write that succeeded and is sent again (i4 on 83bc1000: the same
+                    // applied edit eight times): the answer says it is done, not that it «would give
+                    // the same result».
+                    if matches!(name, "apply_edit" | "write_file") && short.contains("\"ok\": true") {
+                        let path = py::str_or_empty(get(arguments, "path"));
+                        return Ok((dict(vec![
+                            ("ok", json!(false)),
+                            ("reason", s("repeated_call")),
+                            ("detail", s(&format!("Already done in turn {seen_turn}: {path} contains this change now. Do not send it again. Go on to the next step: run the program to see the change, or finish."))),
+                        ]), None));
+                    }
                     // Collaudo 2026-11-25: the refusal carried only {ok, exit_code}; two of its three
                     // refusals in the server job came after 44-51 s of generation each.
                     let earlier = self.st().tl.earlier_results.get(&key).cloned();
@@ -1893,10 +2076,24 @@ impl Job {
                     let mut refusal = dict(vec![
                         ("ok", json!(false)),
                         ("reason", Reason::RepeatedCall.value()),
-                        ("detail", s(&format!("Identical to your call in turn {seen_turn}, and no file changed since: it would give the same result ({short}){where_}. Change the code or do something different."))),
+                        ("detail", s(&format!("Identical to your call in turn {seen_turn}, and nothing changed since (no file, no command that succeeded): it would give the same result ({short}){where_}. Change the code or do something different."))),
                     ]);
                     if let (Some(earlier), true) = (earlier, shown) {
                         py::set(&mut refusal, "earlier", earlier);
+                    }
+                    if name == "apply_edit" {
+                        let path = py::str_or_empty(get(arguments, "path"));
+                        // The same edit sent again after it missed is a second miss (i4: one miss, then
+                        // the same call three times).
+                        if self.st().tl.edit_misses.get(&path).copied().unwrap_or(0) >= 1 {
+                            self.tl(|t| {
+                                *t.edit_misses.entry(path.clone()).or_insert(0) += 1;
+                                t.edit_refusals.insert(path.clone(), LONG_REWRITE_REFUSALS);
+                            });
+                            py::set(&mut refusal, "way_out", s(&format!(
+                                "This edit of {path} did not match its text and still does not. Quote a short old, one to three lines copied exactly from read_file, or write the whole corrected file with write_file: it is accepted now."
+                            )));
+                        }
                     }
                     return Ok((refusal, None));
                 }
@@ -1949,9 +2146,13 @@ impl Job {
             }
         }
         let earlier = earlier_of(&result);
+        let changed_outside = matches!(name, "run_command" | "install_package") && py::truthy(get(&result, "ok"));
         self.tl(|t| {
+            if changed_outside {
+                t.outside_changes += 1;
+            }
             t.earlier_results.insert(key.clone(), earlier);
-            t.calls_seen.insert(key, (after.clone(), turn, short));
+            t.calls_seen.insert(key, (met(&after, t.outside_changes), turn, short));
         });
         if name == "run_check" {
             if py::truthy(get(&result, "ok")) {
@@ -2156,11 +2357,32 @@ impl Job {
                 if let Some(mut failure) = self.write(h, &plan)? {
                     let current = h.workspace.read_file(&path)?;
                     let closest = dt::closest_fragment(&py::str_of(&current), &py::str_of(&arg("old")), 1);
-                    if !closest.is_empty() && py::dumps_default(&failure)?.contains("missing") {
+                    let missed = py::dumps_default(&failure)?.contains("missing");
+                    if !closest.is_empty() && missed {
                         failure = py::merge(&failure, &dict(vec![
                             ("did_you_mean", s(&closest)),
                             ("detail", s("old does not occur in the file. These are the actual lines that look most like it: copy old exactly from them.")),
                         ]));
+                    }
+                    if missed {
+                        // Two misses on a file: the model cannot quote it. The whole rewrite is then the
+                        // way out and is taken at once (rewrite_during_rework reads edit_refusals).
+                        let shown = py::str_of(&path);
+                        let misses = self.tl(|t| {
+                            let n = t.edit_misses.entry(shown.clone()).or_insert(0);
+                            *n += 1;
+                            *n
+                        });
+                        // One miss is enough to take the whole rewrite next: refusing it cost 148 s of
+                        // generation on Qwen3.6 35B (i5 on 83bc1000), and the model then deleted the file.
+                        self.tl(|t| {
+                            t.edit_refusals.insert(shown.clone(), LONG_REWRITE_REFUSALS);
+                        });
+                        if misses >= 2 {
+                            failure = py::merge(&failure, &dict(vec![("way_out", s(&format!(
+                                "{misses} edits of {shown} did not match its text. Do not send the same edit again. Either quote a short old, one to three lines copied exactly from did_you_mean or from read_file, or write the whole corrected file with write_file: it is accepted now."
+                            )))]));
+                        }
                     }
                     return Ok((Some(failure), None));
                 }
@@ -2272,7 +2494,11 @@ impl Job {
                     return Ok((Some(shown), None));
                 }
                 let shown = self.run_command(h, &command, turn, &stdin).await?;
-                self.note_ran(&ran_key(&command), &command, &shown);
+                // The model's own comments are not what ran; a command of comments only is no fact.
+                let ran = dt::without_comments(&command);
+                if !ran.is_empty() {
+                    self.note_ran(&ran_key(&ran), &ran, &shown);
+                }
                 Ok((Some(shown), None))
             }
             "try_input_variants" => {
@@ -2337,6 +2563,20 @@ impl Job {
                 Ok((Some(run.await?), None))
             }
             _ => {
+                // The person wrote while this turn was generating (a page written in one turn: the
+                // message came at second 25 of 67 and the delivery said «non l'ho applicato»): the
+                // model reads it and applies it before it delivers, twice at most and only while a
+                // turn is left; after that the delivery names what was not applied.
+                let pending = self.tl(|t| !t.corrections.is_empty());
+                if pending && turn < self.st().tl.max_turns && self.tl(|t| { t.finish_deferred += 1; t.finish_deferred }) <= 2 {
+                    let said = self.tl(|t| std::mem::take(&mut t.corrections)).join("» «");
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("finish_deferred")), ("chars", json!(said.chars().count()))]));
+                    return Ok((Some(dict(vec![
+                        ("ok", json!(false)),
+                        ("reason", s("person_wrote")),
+                        ("detail", s(&format!("Not delivered yet. While you were working the person wrote in the chat: «{said}». These are the person's own words: apply them to the files now (where they differ from the request, they win), then call finish again."))),
+                    ])), None));
+                }
                 // The final checks need the sandbox: a command still running in the background stops.
                 self.stop_background();
                 let memory = if py::has(arguments, "memory") { arg("memory") } else { Value::Null };
@@ -3076,7 +3316,9 @@ impl Job {
     pub async fn run_command(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value) -> JR<Value> {
         // `cargo build|test|run` is not a program the sandbox starts by name (build 22, m3: exit 127):
         // it runs as the cargo checks, offline on the mirror, and `cargo run` then runs build/app.
-        if let Some((verb, rest)) = cargo_verb(command) {
+        // Where the terminal is a normal one (protected, ask, open) cargo is cargo: no detour.
+        let strict = h.workspace.terminal() == "strict";
+        if let Some((verb, rest)) = cargo_verb(command).filter(|_| strict) {
             let profile = if verb == "test" { "cargo_test" } else { "cargo_build" };
             let check = dict(vec![("profile", s(profile)), ("path", s(""))]);
             self.progress_event(h, Some("check"), true, vec![("checks_started", self.bump("checks_started"))]);
@@ -3139,6 +3381,10 @@ impl Job {
         let Some(handle) = h.workspace.start_shell(command, limit, stdin_bytes)? else {
             return Ok(refuse("background_unavailable", "This workspace cannot run commands in the background: run the command without background."));
         };
+        // A background command runs at the workspace's level («Chiedi» keeps it protected: it is not asked).
+        if h.workspace.terminal() == "open" {
+            self.delivery_note(tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+        }
         let ports = handle.ports();
         let id = self.tl(|t| {
             t.background_ids += 1;
@@ -3219,6 +3465,35 @@ impl Job {
         Ok(Some(dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(crate::command_approval::DENIED_DETAIL))])))
     }
 
+    /// «Chiedi» (Impostazioni › Sicurezza › Terminale di Arc): the person's yes for one command that
+    /// goes outside the project. No gate (bench, tests) is a no: nobody can be asked.
+    async fn approve_outside(&self, h: &Host<'_>, argv: &[Value], command: &str, turn: i64, why: &str) -> JR<bool> {
+        let words: Vec<String> = argv.iter().map(py::str_of).collect();
+        let left = (self.remaining(h)? - 30.0).max(0.0);
+        let cancel = h.cancel;
+        let chat = self.st().tl.chat_id.clone();
+        let yes = match crate::command_approval::installed() {
+            Some(gate) => crate::command_approval::approved_outside(gate, &words, why, "lavoro", &chat, left, &|| cancel.is_set()).await,
+            None => false,
+        };
+        let phase = if yes { "command_opened" } else { "command_denied" };
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s(phase)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
+        if !yes && h.cancel.is_set() {
+            return Err(JobError::cancelled());
+        }
+        Ok(yes)
+    }
+
+    /// One command in the open terminal (the open level, or a yes in «Chiedi»).
+    async fn run_argv_open(&self, h: &Host<'_>, argv: &[Value], timeout: Value, stdin: Value) -> JR<Value> {
+        let line = if argv.len() == 3 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]) {
+            py::str_of(&argv[2])
+        } else {
+            argv.iter().map(|a| earendel_sandbox::terminal::shell_quote(&py::str_of(a))).collect::<Vec<_>>().join(" ")
+        };
+        h.workspace.run_shell_open(s(&line), h.cancel.as_value(), timeout, stdin).await
+    }
+
     /// `run_command(command, turn, stdin, rebuild)`.
     pub async fn run_command_with(&self, h: &Host<'_>, command: &str, turn: i64, stdin: &Value, rebuild: bool) -> JR<Value> {
         let argv = match self.command_argv(command) {
@@ -3228,6 +3503,29 @@ impl Job {
         };
         if !stdin.is_null() && !py::is_str(stdin) {
             return Ok(dict(vec![("ok", json!(false)), ("reason", Reason::InvalidCommandInput.value()), ("detail", s("stdin is the text the program reads, as one string."))]));
+        }
+        // A library is installed with install_package: it prepares build/venv with its own Python,
+        // the one the delivery tells the person to use. `pip install --target` (i2) left the person's
+        // python3 without the library.
+        let level = h.workspace.terminal();
+        // In a normal terminal there is one Python (build/venv, first on the PATH): a plain
+        // `pip install x` installs there, as the model expects. Only an install somewhere else
+        // (--target, --user) would leave python3 and the person without the library.
+        if level != "strict" && pip_install(command) && pip_elsewhere(command) {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("pip_install_elsewhere")), ("command", s(text::head(command, 200)))]));
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("pip_install_elsewhere")),
+                ("detail", s("Install with a plain `pip install NAME` (no --target, --user or --prefix): it goes into the project's own Python, build/venv, which is the python3 of this terminal and the one the person is told to use.")),
+            ]));
+        }
+        if level == "strict" && pip_install(command) {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("use_install_package")), ("command", s(text::head(command, 200)))]));
+            return Ok(dict(vec![
+                ("ok", json!(false)),
+                ("reason", s("use_install_package")),
+                ("detail", s("Install libraries with the install_package tool (ecosystem \"pip\", one name per call), not with pip in a command: it prepares build/venv with its own Python, and the person is told to run the program with build/venv/bin/python3. Then run your program with build/venv/bin/python3 too.")),
+            ]));
         }
         let mut rebuilt = None;
         if rebuild && dt::runs_app(command) {
@@ -3243,8 +3541,43 @@ impl Job {
             return Ok(denied);
         }
         let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(stdin)?) };
-        let timeout = py_min(json!(120), py::float(self.remaining(h)?));
-        let result = self.run_argv(h, &argv, timeout, stdin_bytes).await?;
+        let limit = if level != "strict" && builds_or_installs(command) { 600 } else { 120 };
+        let timeout = py_min(json!(limit), py::float(self.remaining(h)?));
+        // «Chiedi»: a command that names the network or a folder outside the project is asked
+        // before it runs; one that stops at the wall is asked afterwards. A yes runs that one
+        // command in the open terminal; a no leaves it where the protected terminal left it.
+        let mut opened = level == "open";
+        let denied = |why: &str| dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(&format!("The person did not allow this command outside the project ({why}). Do the work inside the project folder, without the network, or explain in your answer why it is needed.")))]);
+        let result = if level == "ask" {
+            let root = self.root_prefix(h)?;
+            match goes_outside(command, &root) {
+                Some(kind) => {
+                    if !self.approve_outside(h, &argv, command, turn, &outside_why(kind, false)).await? {
+                        return Ok(denied(kind));
+                    }
+                    opened = true;
+                    self.run_argv_open(h, &argv, timeout, stdin_bytes).await?
+                }
+                None => {
+                    let first = self.run_argv(h, &argv, timeout.clone(), stdin_bytes.clone()).await?;
+                    let output = format!("{}\n{}", py::str_or_empty(get(&first, "stdout")), py::str_or_empty(get(&first, "stderr")));
+                    let sign = if py::truthy(get(&first, "ok")) || py::truthy(get(&first, "cancelled")) || h.cancel.is_set() { None } else { wall_sign(&output) };
+                    match sign {
+                        Some(kind) if self.approve_outside(h, &argv, command, turn, &outside_why(kind, true)).await? => {
+                            opened = true;
+                            let left = py_min(json!(limit), py::float(self.remaining(h)?));
+                            self.run_argv_open(h, &argv, left, stdin_bytes).await?
+                        }
+                        _ => first,
+                    }
+                }
+            }
+        } else {
+            self.run_argv(h, &argv, timeout, stdin_bytes).await?
+        };
+        if opened && get(&result, "backend").as_str() == Some("open") {
+            self.delivery_note(tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+        }
         let is_shell = argv.len() >= 2 && argv[0].as_str() == Some(dt::SHELL_ARGV[0]) && argv[1].as_str() == Some(dt::SHELL_ARGV[1]);
         let program = if is_shell { s("sh") } else { argv.first().cloned().unwrap_or(s("")) };
         let root = self.root_prefix(h)?;
@@ -3285,9 +3618,18 @@ impl Job {
         if let Some(rebuilt) = &rebuilt {
             py::set(&mut feedback, "rebuilt_first", s(rebuilt));
         }
+        let wall = if level == "strict" || opened || py::truthy(get(&result, "ok")) {
+            None
+        } else {
+            wall_sign(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr"))))
+        };
         if let Some(note) = self.stray_note(h)? {
             py::set(&mut feedback, "host_note", s(&note));
-        } else if get(&result, "reason").as_str() != Some("command_not_allowed")
+        } else if let Some(kind) = wall {
+            let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
+            py::set(&mut feedback, "host_note", s(&wall_note(kind, &output)));
+        } else if level == "strict"
+            && get(&result, "reason").as_str() != Some("command_not_allowed")
             && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
         {
             // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary
@@ -3725,10 +4067,12 @@ impl Job {
     /// earlier tests, then the model's own last run per file or command. Never a verdict.
     pub fn facts(&self) -> Vec<Value> {
         let st = self.st();
-        let mut out: Vec<Value> = st.feedback.iter().map(|row| {
+        // First the model and how much it thought, as the engine ran it (2026-11-29).
+        let mut out: Vec<Value> = st.tl.reasoning.iter().map(|r| json!({"what": "reasoning", "by": "engine", "model": r["model"], "level": r["level"], "tokens": r["tokens"]})).collect();
+        out.extend(st.feedback.iter().map(|row| {
             let what = format!("{} {}", py::str_or_empty(get(row, "profile")), py::str_or_empty(get(row, "path"))).trim().to_string();
             ran_entry(&what, row, "host")
-        }).collect();
+        }));
         if let Some((passed, output)) = &st.tl.existing_tests_outcome {
             out.push(json!({"what": "existing_tests", "by": "host", "ok": passed, "exit_code": Value::Null, "excerpt": text::head(output, 200)}));
         }
@@ -3798,6 +4142,9 @@ impl Job {
             ("declared_output", s("")),
         ]);
         drop(st);
+        // The job's own mode, which the chat's text follows: a run-only contract on an empty project
+        // made files (run_only()).
+        py::set(&mut final_, "run_only", json!(self.run_only()));
         let mut acceptance = self.delivered_facts(h)?;
         self.unread_corrections(&mut acceptance);
         py::set(&mut final_, "acceptance", acceptance);
@@ -3929,6 +4276,7 @@ impl Job {
             ("actor", s("tool_loop")),
             ("turns", json!(turns)),
             ("finish_attempts", json!(st.tl.finish_attempts)),
+            ("reasoning", st.tl.reasoning.clone().unwrap_or(Value::Null)),
             ("tool_counts", Value::Object(st.tl.tool_counts.clone())),
             (
                 "phase_seconds",
@@ -4483,7 +4831,15 @@ impl Job {
         self.capture_previous_output(h).await?;
         if self.st().tl.start_state.is_none() {
             let state = self.source_state(h)?;
-            let files: BTreeSet<String> = py::list(&h.workspace.list_files()?).iter().filter_map(|r| r["path"].as_str().map(str::to_string)).collect();
+            // The host's own data helper, just written by seed_data_helper, is not a file the project had
+            // (collaudo-livelli l3, 2026-11-27: it made an empty project look runnable, and a run-only
+            // contract delivered nothing).
+            let helper = self.st().tl.data_helper.as_str().map(str::to_string);
+            let files: BTreeSet<String> = py::list(&h.workspace.list_files()?)
+                .iter()
+                .filter_map(|r| r["path"].as_str().map(str::to_string))
+                .filter(|p| helper.as_deref() != Some(p.as_str()))
+                .collect();
             self.tl(|t| {
                 t.start_state = Some(state);
                 t.start_files = files;
@@ -4640,6 +4996,16 @@ impl Job {
             if let Some(journal) = self.journal() {
                 journal.model_call(turn, "actor", &metrics);
             }
+            // An «act now» or direct-page turn runs without thinking by the job's own rule: it never
+            // replaces the level the job's other turns thought at.
+            if let Some(r) = get(&metrics, "earendel_reasoning").as_object() {
+                let r = Value::Object(r.clone());
+                self.tl(|t| {
+                    if r["level"] != json!(earendel_core::thinking::OFF) || t.reasoning.is_none() {
+                        t.reasoning = Some(r);
+                    }
+                });
+            }
             let (eval_count, eval_duration) = (get(&metrics, "eval_count").clone(), get(&metrics, "eval_duration").clone());
             if py::truthy(&eval_count) && py::truthy(&eval_duration) {
                 let speed = py::num(&eval_count).unwrap_or(0.0) / (py::num(&eval_duration).unwrap_or(0.0) / 1e9);
@@ -4684,8 +5050,13 @@ impl Job {
                 let t = dt::excerpt(&content, 512);
                 self.add_exchange(vec![(json!({"role": "assistant", "content": t}), Some(json!({"role": "assistant", "content": text::head(&t, 160)})))]);
                 if calls.is_empty() && text::strip(&content).is_empty() {
-                    // Reasoning ran to the cap without acting: the next turn acts without thinking.
+                    // Reasoning ran to the cap without acting: the next turn acts without thinking,
+                    // and a missing page is written directly (what the old thinking stop triggered).
                     self.tl(|t| t.act_now = true);
+                    if !run_only && !tried_html {
+                        next_html = missing_html_delivery(self, h);
+                        tried_html = next_html.is_some();
+                    }
                     self.host_note("Your reasoning reached the output limit before any tool call. Act now: make the single most useful tool call for the next step.");
                 } else {
                     let tokens = self.tcfg().actor_output_tokens;
@@ -4875,7 +5246,29 @@ pub fn checked_plan(steps: &Value) -> Result<(Value, Option<&'static str>), &'st
         }
         plan.push(dict(vec![("step", s(text::head(&py::str_of(get(x, "step")), 200))), ("status", s(status))]));
     }
-    Ok((Value::Array(plan), demoted.then_some("Only one step can be doing: the later ones are todo.")))
+    let open = plan.iter().any(|x| get(x, "status").as_str() == Some("todo"));
+    let note = if demoted {
+        Some("Only one step can be doing: the later ones are todo.")
+    } else if !doing && open {
+        // Prova guidata 2026-11-27: a plan of six todo steps stayed «0 of 6 done» to the end.
+        Some("Mark the step you start now as doing, and each finished step as done, with update_plan.")
+    } else {
+        None
+    };
+    Ok((Value::Array(plan), note))
+}
+
+/// Tool calls without an update after which the plan is shown again.
+pub const PLAN_REMINDER_CALLS: u32 = 3;
+
+/// The plan shown again in a tool result when `calls` calls went by without updating it and a step
+/// is still open: the person reads the plan in the chat, and it ticks only when the model updates it.
+pub fn plan_reminder(plan: &Value, calls: u32) -> Option<String> {
+    let steps = plan.as_array()?;
+    if calls < PLAN_REMINDER_CALLS || !steps.iter().any(|x| get(x, "status").as_str() != Some("done")) {
+        return None;
+    }
+    Some(format!("Your plan, as the person sees it now:\n{}\nIf a step is finished or another started, send update_plan before the next step.", plan_lines(plan)?))
 }
 
 /// The plan as the model reads it again: one `[status] step` line per step.

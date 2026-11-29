@@ -17,6 +17,7 @@ final class FakeMemoryHost {
         calls.append("\(method) \(path)")
         let view = { () -> [String: Any] in ["entries": self.entries, "pending": [], "used": 0, "limit": 1500] }
         let text = body?["text"] as? String ?? ""
+        if method == "GET", path == "/earendel/memory" { return done(200, view()) }
         if method == "POST", path == "/earendel/memory/entries" {
             guard !text.isEmpty, text.count <= 300 else { return done(400, ["reason": "too_long"]) }
             clock += 1
@@ -131,9 +132,11 @@ enum OnboardingCheck {
             exit(failures == 0 ? 0 : 1)
         }
         firstAndSecondLaunch()
+        seenStaysWithThePersonsData()
         skipSavesNothing()
         answersReachSettingsAndMemory()
         redoEditsTheSameEntries()
+        theLanguageSwitchKeepsTheLanguageLine()
         redoKeepsEachVoiceSetting()
         redoKeepsAHandMadeLayout()
         voiceStepOnlyWithThePackage()
@@ -178,6 +181,33 @@ enum OnboardingCheck {
         let skipped = fresh("launch-skip")
         make(skipped, host: FakeMemoryHost(), log: LookLog(), voice: false).skipPressed(nil)
         expect(!OnboardingStore(defaults: skipped).shouldShow, "after Salta the second launch does not show it either")
+    }
+
+    /// 2026-11-26/28: a new build showed the nine steps again on a Mac with Earendel's data. «Done» is
+    /// kept with the person's data too (<support>/onboarding-seen), so it holds when the app's macOS
+    /// preferences are gone while the data stays.
+    static func seenStaysWithThePersonsData() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("onboarding-seen-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let marker = folder.appendingPathComponent("onboarding-seen")
+        let first = OnboardingStore(defaults: fresh("data"), marker: marker)
+        expect(first.shouldShow, "with neither preference nor marker the presentation shows")
+        first.markSeen()
+        expect(FileManager.default.fileExists(atPath: marker.path), "Salta or Salva writes the marker beside the data")
+        expect(!OnboardingStore(defaults: fresh("data-prefs-lost"), marker: marker).shouldShow,
+               "preferences lost, data kept: the presentation is not shown again")
+        // A Mac that did it before the marker existed: seen in its preferences, no marker yet.
+        // The launch writes the marker, so losing the preferences later does not show it again.
+        let earlier = folder.appendingPathComponent("earlier/onboarding-seen")
+        let before = fresh("data-earlier")
+        before.set(true, forKey: OnboardingStore.seenKey)
+        expect(!OnboardingStore(defaults: before, marker: earlier).showAtLaunch(), "seen in the preferences: not shown at launch")
+        expect(FileManager.default.fileExists(atPath: earlier.path), "and the launch keeps it beside the data too")
+        expect(OnboardingStore(defaults: fresh("data-new"), marker: folder.appendingPathComponent("new/onboarding-seen")).showAtLaunch(),
+               "a new person: shown at launch")
+        let support = ProcessInfo.processInfo.environment["EARENDEL_SUPPORT_DIR"] ?? ""
+        expect(OnboardingStore.app().marker?.path == URL(fileURLWithPath: support).appendingPathComponent("onboarding-seen").path,
+               "the app's store keeps the marker in the support folder: \(OnboardingStore.app().marker?.path ?? "none")")
     }
 
     static func skipSavesNothing() {
@@ -225,12 +255,17 @@ enum OnboardingCheck {
         view.onLanguage = { language = $0 }
         view.onVoice = { voice = $0 }
         expect(!view.primary.isEnabled, "Continua waits for a name")
+        // The step says what it waits for (wiped install 2026-11-26: Continue did nothing, said nothing),
+        // and the fields carry their visible labels for VoiceOver.
+        expect(!view.nameHint.isHiddenOrHasHiddenAncestor && view.nameHint.stringValue == "Scrivi il tuo nome per continuare.", "the step says it needs a name")
+        expect(view.nameField.accessibilityLabel() == "Nome" && view.callField.accessibilityLabel() == "Arc ti chiama", "fields labelled: \(view.nameField.accessibilityLabel() ?? "nil")")
         view.continuePressed(nil)
         expect(view.flow.step == .name, "no name, no next step")
-        view.nameField.stringValue = "Giuseppe Albrizio"
+        view.nameField.stringValue = "Ada Rossi"
         view.callField.stringValue = "Beppe"
         view.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification))
         expect(view.primary.isEnabled && view.primary.title == "Continua", "a name enables Continua")
+        expect(view.nameHint.isHidden, "with a name the hint goes")
         view.continuePressed(nil)
         view.dotPressed(view.dots[1]); view.continuePressed(nil)
         view.themeChoice.selectedSegment = 0; view.themeChanged(nil); view.continuePressed(nil)
@@ -250,7 +285,7 @@ enum OnboardingCheck {
         expect(host.calls.isEmpty && log.saves.isEmpty && OnboardingStore(defaults: defaults).shouldShow, "nothing is saved before Salva")
         view.continuePressed(nil)
 
-        expect(defaults.string(forKey: "EarendelPersonName") == "Giuseppe Albrizio", "the name is Generale's")
+        expect(defaults.string(forKey: "EarendelPersonName") == "Ada Rossi", "the name is Generale's")
         expect(defaults.string(forKey: OnboardingStore.callNameKey) == "Beppe", "the name Arc uses")
         expect(defaults.string(forKey: "chatLocale") == "en-US" && language == "en-US", "the chat's language, and the chat is told")
         expect(defaults.string(forKey: OnboardingStore.aboutKey) == "Sviluppo app per il Mac. Voglio aiuto con i test.", "the about line")
@@ -258,7 +293,7 @@ enum OnboardingCheck {
         expect(defaults.object(forKey: OnboardingStore.readAloudKey) as? Bool == false && !OnboardingStore.dictation(defaults) && voice == false, "voice off")
         expect(laidOut >= 1 && LayoutPreset.current(defaults) == .develop, "Salva keeps the chosen layout in the window's own state")
         expect(log.saves.count == 1 && log.saves[0].0 == "sage" && log.saves[0].1 == .system, "accent and theme through Aspetto: \(log.saves)")
-        expect(host.texts == ["Mi chiamo Giuseppe Albrizio. Chiamami Beppe.", "Rispondimi in inglese.",
+        expect(host.texts == ["Mi chiamo Ada Rossi. Chiamami Beppe.", "Rispondimi in inglese.",
                               "Di me e di Earendel: Sviluppo app per il Mac. Voglio aiuto con i test.",
                               "I miei progetti sono in /Users/someone/Code."], "the memory, confirmed: \(host.texts)")
         expect(host.calls.allSatisfy { $0 == "POST /earendel/memory/entries" }, "added as entries the person wrote, never as proposals")
@@ -267,6 +302,43 @@ enum OnboardingCheck {
         view.onClose = { closed = true }
         view.continuePressed(nil)
         expect(closed, "Inizia closes the presentation")
+    }
+
+    /// Impostazioni › Lingua changes the answer language: the presentation's own line follows it (seen
+    /// live 2026-11-26: English app, «Rispondimi in italiano.» in Memoria, Italian summaries). A line
+    /// the person edited or wrote is never touched.
+    static func theLanguageSwitchKeepsTheLanguageLine() {
+        let defaults = fresh("language-switch")
+        let store = OnboardingStore(defaults: defaults)
+        let host = FakeMemoryHost()
+        host.entries = [["id": "m1", "text": "Rispondimi in italiano.", "source": "page", "added_at": 1.0],
+                        ["id": "m2", "text": "Rispondimi in italiano quando parlo di cucina.", "source": "page", "added_at": 2.0]]
+        store.memoryIDs = ["language": "m1"]
+        let memory = OnboardingMemory(store: store, send: host.send)
+        var changed: Bool?
+        memory.followLanguage(english: true) { changed = $0 }
+        expect(changed == true && host.texts == ["Answer me in English.", "Rispondimi in italiano quando parlo di cucina."], "to English: \(host.texts)")
+        memory.followLanguage(english: true) { changed = $0 }
+        expect(changed == false && host.calls.filter { $0.hasPrefix("POST") }.count == 1, "already true: nothing written")
+        memory.followLanguage(english: false) { changed = $0 }
+        expect(changed == true && host.texts[0] == "Rispondimi in italiano.", "back to Italian: \(host.texts)")
+
+        // The person edited the presentation's line: it is theirs now.
+        host.entries[0]["text"] = "Rispondimi in italiano, con calma."
+        memory.followLanguage(english: true) { changed = $0 }
+        expect(changed == false && host.texts[0] == "Rispondimi in italiano, con calma.", "an edited line stays: \(host.texts)")
+
+        // No saved id (an older install): the presentation's exact sentence, in either language, is still found.
+        let older = OnboardingStore(defaults: fresh("language-switch-older"))
+        let other = FakeMemoryHost()
+        other.entries = [["id": "x1", "text": "Answer me in Italian.", "source": "page", "added_at": 1.0]]
+        OnboardingMemory(store: older, send: other.send).followLanguage(english: true) { changed = $0 }
+        expect(changed == true && other.texts == ["Answer me in English."] && older.memoryIDs["language"] == "x1", "found by its text: \(other.texts)")
+
+        // No such line, or no host: nothing is added.
+        let none = FakeMemoryHost()
+        OnboardingMemory(store: OnboardingStore(defaults: fresh("language-switch-none")), send: none.send).followLanguage(english: true) { changed = $0 }
+        expect(changed == false && none.entries.isEmpty, "no line, nothing added")
     }
 
     static func redoEditsTheSameEntries() {
@@ -308,10 +380,10 @@ enum OnboardingCheck {
         let view = make(fresh("account-name"), host: FakeMemoryHost(), log: LookLog(), voice: false)
         var names: [String] = []
         view.onName = { names.append($0) }
-        view.nameField.stringValue = "  Giuseppe Albrizio "
+        view.nameField.stringValue = "  Ada Rossi "
         go(view, .summary)
         view.continuePressed(nil)
-        expect(names == ["Giuseppe Albrizio"], "Salva renames the chat account: \(names)")
+        expect(names == ["Ada Rossi"], "Salva renames the chat account: \(names)")
         let skipped = make(fresh("account-skip"), host: FakeMemoryHost(), log: LookLog(), voice: false)
         var none: [String] = []
         skipped.onName = { none.append($0) }
@@ -437,6 +509,8 @@ enum OnboardingCheck {
         view.loadConnectors = { _, done in done(english.compactMap(ConnectorRow.init)) }
         expect(view.header.stringValue == "Introduction · 1 of 9" && view.primary.title == "Continue", "header and Continue: \(view.header.stringValue)")
         check(view, "name")
+        expect(view.nameHint.stringValue == "Write your name to continue." && view.nameField.accessibilityLabel() == "Name"
+               && view.callField.accessibilityLabel() == "Arc calls you", "the name step in English: \(view.nameHint.stringValue)")
         view.nameField.stringValue = "Giuseppe"
         view.callField.stringValue = "Beppe"
         view.continuePressed(nil)

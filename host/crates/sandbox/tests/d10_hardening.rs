@@ -1,6 +1,5 @@
-//! D10 (STATE.md): the security review's findings fixed in Rust, stricter than Python
-//! (`docs/research/rust-migration-security-review/README.md`, section "Fixes (D10)"). Each test
-//! reproduces the review's attack under the real `/usr/bin/sandbox-exec` with the policy the
+//! D10 (STATE.md): the findings of the 2026-10-25 sandbox security review fixed in Rust, stricter
+//! than Python. Each test reproduces the review's attack under the real `/usr/bin/sandbox-exec` with the policy the
 //! workspace writes, and must refuse it. Every helper process here is started through
 //! `ffi::spawn` (no descriptor but 0, 1, 2 reaches it), never `std::process::Command`.
 use std::ffi::CString;

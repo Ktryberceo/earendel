@@ -136,6 +136,14 @@ class RunTask(unittest.TestCase):
         self.assertEqual(self.seen['request'], 'Scrivi un progetto Python.')
         self.assertEqual(self.seen['verified'], evidence / 'project')
 
+    def test_row_names_the_model_and_the_level_that_ran(self):
+        # The engine's applied level (earendel_core::thinking), not the one asked for (2026-11-29).
+        ran = {'model': 'Qwen3.6 35B-A3B', 'level': 'acceso', 'tokens': None, 'effort': None}
+        line = self.run_task({'ok': True, 'turns': 2, 'reasoning': ran, 'history': [{'phase': 'turn'}]})
+        self.assertEqual(line['reasoning'], ran)
+        line = self.run_task({'ok': True, 'turns': 2, 'history': [{'phase': 'turn'}]})
+        self.assertIsNone(line['reasoning'], 'not said by the engine: null, never guessed')
+
     def test_row_records_the_delivery_label_and_the_acceptance_state(self):
         observed = {'state': 'observed_pass', 'reason': None, 'detail': 'ran 3 cases', 'cases': [1, 2, 3]}
         line = self.run_task({'ok': True, 'acceptance': observed})
@@ -281,6 +289,8 @@ class Preflight(unittest.TestCase):
             self.assertEqual(run.engine_failures(offset, log), ['panic: cache: offset 7049 exceeds 7048 stored keys'])
             self.assertEqual(run.engine_failures(None, log), [])
 
+    @unittest.skipUnless((ROOT / '.git').exists(),
+                         'not a git checkout (an exported tree): there is no primary checkout to find')
     def test_evidence_outlives_worktrees(self):
         self.assertTrue((run.EVIDENCE_ROOT / '.git').is_dir(), run.EVIDENCE_ROOT)   # primary checkout
         self.assertEqual(run.OUTPUT, run.EVIDENCE_ROOT / 'output' / 'bench')

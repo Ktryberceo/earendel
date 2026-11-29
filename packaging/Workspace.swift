@@ -402,7 +402,7 @@ func relativeAge(_ seconds: Double, now: Date) -> String {
     case ..<(7 * 86_400): return "\(Int(delta / 86_400)) g"
     default:
         let format = DateFormatter()
-        format.locale = Locale(identifier: "it_IT")
+        format.locale = L10n.locale
         format.dateFormat = "d MMM"
         return format.string(from: Date(timeIntervalSince1970: seconds))
     }

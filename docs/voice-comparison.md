@@ -121,7 +121,7 @@ Excluded before measuring:
 Raw rows and summaries: [docs/research/voice/results-2026-11-01/](research/voice/results-2026-11-01/).
 The first run (all 60 Italian utterances) took 6 minutes for one CPU-only variant, so the other
 variants ran on the first 20 Italian and 10 English utterances (`run_rest.sh`). Background load
-during the runs: Spotlight indexing and Docker's VM (~50 % of one core); Disctale stopped.
+during the runs: Spotlight indexing and Docker's VM (~50 % of one core); the other project's work stopped.
 
 ### whisper.cpp v1.9.5, large-v3-turbo
 

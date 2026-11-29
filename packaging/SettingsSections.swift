@@ -179,14 +179,15 @@ struct LocalModelRow: Equatable {
 }
 
 func localModelRows(_ downloads: DownloadsStatus?) -> [LocalModelRow] {
-    let rows = [("light", "Arc Light", L("risposte rapide")),
-                ("medium", "Arc Medium", L("ragiona di più")),
-                ("heavy", "Arc Heavy", L("codice e progetti"))]
+    // The founder's slots (AGENTS.md §9), as the levels' blocks below say them (defect 9).
+    let rows = [("light", "Arc Light", L("veloce, smista le richieste")),
+                ("medium", "Arc Medium", L("livello di lavoro su 64 GB")),
+                ("heavy", "Arc Heavy", L("il più grande, lavori difficili"))]
     return rows.map { role, title, purpose in
         let listed = downloads?.models.first { $0.role == role }
         // The download line without its leading label: "in memoria, pronto".
         let state = listed.map { String($0.line.dropFirst($0.label.count + 3)) } ?? L("Stato non disponibile")
-        let stopped = listed.map { !$0.usable && ["paused", "missing", "failed"].contains($0.state) } ?? false
+        let stopped = listed.map { !$0.usable && ["paused", "missing", "failed", "on_request"].contains($0.state) } ?? false
         return LocalModelRow(role: role, title: listed?.label ?? title, purpose: purpose, status: state, canDownload: stopped,
                              facts: listed.map(modelFacts) ?? "", path: listed?.path,
                              model: listed.map { $0.title ?? $0.model ?? $0.name } ?? "", size: listed?.size, context: listed?.context,
@@ -208,7 +209,7 @@ func shownFacts(_ facts: String) -> String {
 func modelFacts(_ model: ModelDownload) -> String {
     var parts = [model.model ?? model.name]
     if let quant = model.quant { parts.append(quant) }
-    if let size = model.size, size > 0 { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
+    if let size = model.size, size > 0 { parts.append(L10n.size(size)) }
     if let context = model.context, context > 0 { parts.append(L("contesto \(context >= 1024 ? "\(context / 1024)K" : "\(context)")")) }
     if let slots = model.slots { parts.append(slots == 1 ? L("1 richiesta alla volta") : L("\(slots) richieste insieme")) }
     return parts.joined(separator: " · ")
@@ -264,6 +265,7 @@ let settingsIndex: [SettingsItem] = [
     SettingsItem(id: "codeSize", title: L("Dimensione del codice"), detail: L("In punti, solo per i blocchi di codice."), keywords: "codice dimensione grandezza punti", section: .appearance, sub: 3),
     SettingsItem(id: "density", title: L("Densità"), detail: "Compatta stringe righe, barra laterale e schede.", keywords: L("densità compatta comoda spazio spaziature righe"), section: .appearance, sub: 4),
     SettingsItem(id: "chatWidth", title: L("Larghezza dei messaggi"), detail: L("Quanto si allargano i messaggi nella chat."), keywords: "larghezza messaggi colonna stretta media piena", section: .appearance, sub: 5),
+    SettingsItem(id: "transcriptView", title: L("Vista della trascrizione"), detail: L("Normale: ogni passo in una riga, niente ragionamento. Ragionamento: anche il ragionamento, chiuso al suo posto. Dettagliata: ogni passo aperto con ingresso e uscita. Ogni chat può sceglierne un’altra dal menu «…» in alto."), keywords: L("trascrizione vista normale ragionamento dettagliata passi pensieri dettagli"), section: .appearance, sub: 5),
     SettingsItem(id: "reasoningOpen", title: L("Mostra il ragionamento aperto"), detail: L("Ragionamento e passi di Arc si aprono da soli; se spento restano chiusi, un clic li apre."), keywords: L("ragionamento pensiero dettagli espandi apri chiudi"), section: .appearance, sub: 5),
     SettingsItem(id: "toolView", title: L("Chiamate degli strumenti"), detail: L("Prodotto mostra cosa ha usato Arc; Tecnica anche i dati passati e ricevuti."), keywords: "strumenti chiamate tool prodotto tecnica argomenti risultato dettagli json", section: .appearance, sub: 5),
     SettingsItem(id: "diffView", title: L("Diff dei file"), detail: L("Le schede dei file cambiati da Arc: aperte, chiuse sul nome o nascoste."), keywords: L("diff modifiche file cambiati schede righe codice nascondi mostra"), section: .appearance, sub: 5),
@@ -330,6 +332,7 @@ enum SettingsArchive {
         "EarendelAccent": .string, "EarendelTheme": .string, "EarendelInterfaceFont": .string, "EarendelInterfaceScale": .number, "EarendelChatTextSize": .number, "EarendelCodeFont": .string,
         "EarendelCodeSize": .number, "EarendelLineSpacing": .string, "EarendelDensity": .string, "EarendelChatWidth": .string,
         "EarendelReasoningOpen": .bool, "EarendelReduceMotion": .bool, "EarendelToolView": .string, "EarendelDiffView": .string,
+        "EarendelTranscriptView": .string,
         // La presentazione (OnboardingStore; name, language, accent and theme are above).
         "EarendelCallName": .string, "EarendelAbout": .string, "EarendelProjectsFolder": .string,
         "EarendelVoiceReadAloud": .bool, "EarendelVoiceDictation": .bool,
@@ -447,7 +450,8 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "repoList", title: L("Repository trovati"), detail: L("Fai clic su Importa per farne un progetto di Arc."), keywords: "repository trovati importa", section: .workspace, sub: 1),
     SettingsItem(id: "terminalFont", title: L("Carattere del terminale"), detail: L("Con i simboli dei prompt (Nerd Font): quello incluso o uno installato sul Mac."), keywords: "carattere font terminale prompt nerd powerline simboli zsh", section: .workspace, sub: 2),
     SettingsItem(id: "terminalEnv", title: L("Variabili del terminale"), detail: L("Una per riga, NOME=valore. Mai chiavi o password."), keywords: "variabili ambiente env terminale shell", section: .workspace, sub: 2),
-    SettingsItem(id: "commandPolicy", title: L("Comandi di Arc"), detail: L("Arc esegue i comandi solo nel suo spazio isolato, senza rete, e solo i programmi permessi."), keywords: "approvazione comandi sandbox sicurezza permessi", section: .security, sub: 0),
+    SettingsItem(id: "commandPolicy", title: L("Comandi di Arc"), detail: L("In chat Arc esegue i comandi nel suo spazio isolato, senza rete, e solo i programmi permessi. Nei lavori su un progetto vale il livello del terminale scelto qui sotto."), keywords: "approvazione comandi sandbox sicurezza permessi", section: .security, sub: 0),
+    SettingsItem(id: "terminalLevel", title: L("Terminale di Arc"), detail: L("Quanto è aperto il terminale in cui Arc lavora a un progetto. Protetto: un terminale normale nella cartella del progetto, chiuso verso l’esterno (niente rete, niente fuori dal progetto). Chiedi: come Protetto, e per uscire chiede il tuo sì, un comando alla volta. Aperto: il terminale del Mac, senza protezioni."), keywords: "terminale livello protetto chiedi aperto sandbox rete cartelle shell comandi", section: .security, sub: 0),
     SettingsItem(id: "approvalMode", title: L("Approvazione dei comandi"), detail: L("Quando Arc chiede il tuo sì prima di eseguire un comando. Rischiosi: cancella, sposta o sovrascrive file."), keywords: "approvazione comandi conferma rischiosi sempre mai sandbox rm", section: .security, sub: 0),
     SettingsItem(id: "allowedCommands", title: L("Comandi sempre permessi"), detail: L("Quelli per cui hai scelto «Consenti sempre». Togline uno per farlo chiedere di nuovo."), keywords: "permessi sempre consenti allowlist comandi", section: .security, sub: 0),
     SettingsItem(id: "approvalTimeout", title: L("Attesa dell’approvazione"), detail: L("Quanto aspetta un comando o una modifica a un servizio collegato prima di valere come no."), keywords: "approvazione attesa timeout scadenza conferma", section: .security, sub: 0),
@@ -462,7 +466,10 @@ let arcSettingsItems: [SettingsItem] = [
     SettingsItem(id: "voiceMax", title: L("Durata massima della registrazione"), detail: L("Poi la dettatura si ferma da sola."), keywords: "durata registrazione massima secondi", section: .voice, sub: 0),
     SettingsItem(id: "readAloud", title: L("Leggi le risposte ad alta voce"), detail: L("Arc legge ogni risposta appena arriva."), keywords: "leggi alta voce sintesi kokoro", section: .voice, sub: 1),
     SettingsItem(id: "voiceName", title: L("Voce"), detail: L("La voce di Kokoro che legge le risposte."), keywords: "voce kokoro sara nicola", section: .voice, sub: 1),
-] + ArcHostSettings.limits.map { limit in
+] + ArcHostSettings.jobModels.map { model in
+    SettingsItem(id: "jobThinking." + model.id, title: model.slot, detail: L("Quanto pensa Arc mentre lavora con questo modello. Automatico segue le regole misurate; nella chat puoi sceglierlo per un lavoro."),
+                 keywords: "ragionamento pensa lavori lavoro progetto livello automatico profondo massimo", section: .models, sub: 2)
+} + ArcHostSettings.limits.map { limit in
     SettingsItem(id: "limit." + limit.key, title: limit.title, detail: L("Da \(limit.range.lowerBound) a \(limit.range.upperBound). Di solito \(limit.standard)."),
                  keywords: ArcHostSettings.helperKeys.contains(limit.key) ? "sotto-agenti sottoagenti subagenti passi tempo minuti" : "limiti passi tentativi lettura comandi",
                  section: ArcHostSettings.helperKeys.contains(limit.key) ? .models : .advanced, sub: ArcHostSettings.helperKeys.contains(limit.key) ? 2 : 1)
@@ -506,7 +513,7 @@ struct MachineInfo: Equatable {
         usedGB = (value["used_gb"] as? NSNumber)?.doubleValue ?? 0
         loaded = (value["loaded"] as? [[String: Any]] ?? []).compactMap { row in
             guard let label = row["label"] as? String else { return nil }
-            return (label, (row["gb"] as? NSNumber)?.doubleValue ?? 0)
+            return (engineLabel(label), (row["gb"] as? NSNumber)?.doubleValue ?? 0)
         }
         runtime = value["runtime"] as? String
         diskFreeGB = (value["disk_free_gb"] as? NSNumber)?.doubleValue
@@ -549,7 +556,7 @@ struct MachineInfo: Equatable {
         return L("Swap quasi pieno:") + amount + L(" Il Mac rallenta; chiudi qualche app o un modello.")
     }
 
-    static func gb(_ value: Double) -> String { String(format: "%.1f GB", value).replacingOccurrences(of: ".", with: ",") }
+    static func gb(_ value: Double) -> String { L10n.number(value, digits: 1) + " GB" }
 
     /// The rows of «Questo Mac»: (title, what it says).
     var rows: [(String, String)] {
@@ -597,6 +604,16 @@ func tierSizeRange(_ offers: [ModelOffer]) -> String {
     return low == high ? lowText : lowText.replacingOccurrences(of: " GB", with: "") + "–" + MachineInfo.gb(Double(high) / 1e9)
 }
 
+/// A text of the engine's catalog (a model's description, a badge) in the app's language: the
+/// catalog writes them in Italian, the app's English table has each one.
+func catalogText(_ italian: String) -> String {
+    if let match = italian.range(of: "^Contesto fino a ([0-9]+)K$", options: .regularExpression) {
+        let number = String(italian[match]).replacingOccurrences(of: "Contesto fino a ", with: "").replacingOccurrences(of: "K", with: "")
+        return L("Contesto fino a \(number)K")
+    }
+    return L10n.text(LocalText(stringLiteral: italian))
+}
+
 struct ModelOffer: Equatable {
     var role: String
     var name: String
@@ -621,8 +638,10 @@ struct ModelOffer: Equatable {
     /// set by the page; nil when no level uses it.
     var usedBy: String?
 
-    /// Its group on the page and the level its action gives it ([`arcTier`]).
-    var tier: String { arcTier(sizeBytes: size, params: params, name: name) }
+    /// Its group on the page and the level its action gives it: the level the engine's catalog
+    /// offers it for (offers.rs `role`). Prova guidata 2026-11-27: guessed from its size and
+    /// «esperti misti» ([`arcTier`]), Gemma 4 26B-A4B, Arc Medium's model, sat under Heavy.
+    var tier: String { role }
 
     static func == (a: ModelOffer, b: ModelOffer) -> Bool { a.file == b.file && a.installed == b.installed && a.inUse == b.inUse && a.arcLevel == b.arcLevel && a.usedBy == b.usedBy && a.download?.done == b.download?.done }
 
@@ -676,9 +695,9 @@ struct ModelOffer: Equatable {
     var toned: [(String, SettingsTone, String?)] {
         var out: [(String, SettingsTone, String?)] = badges.filter { $0 != "Consigliato" }.map { badge in
             switch badge {
-            case "Ci sta sul tuo Mac": return (badge, .good, "checkmark.circle")
-            case "Troppo grande per questo Mac": return (badge, .bad, "xmark.octagon")
-            default: return (badge, .neutral, nil)
+            case "Ci sta sul tuo Mac": return (catalogText(badge), .good, "checkmark.circle")
+            case "Troppo grande per questo Mac": return (catalogText(badge), .bad, "xmark.octagon")
+            default: return (catalogText(badge), .neutral, nil)
             }
         }
         if !license.isEmpty { out.append((license, .neutral, nil)) }
@@ -703,7 +722,7 @@ struct ModelOffer: Equatable {
 
     /// "Di Mistral: veloce… \n Ci sta sul tuo Mac · Contesto 256K pieno \n 6,1 GB · 8,9 miliardi · Apache 2.0"
     var detail: String {
-        let facts = [ByteCountFormatter.string(fromByteCount: size, countStyle: .file), params, license].filter { !$0.isEmpty }.joined(separator: " · ")
+        let facts = [L10n.size(size), params, license].filter { !$0.isEmpty }.joined(separator: " · ")
         return [about, badges.joined(separator: " · "), facts].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 }

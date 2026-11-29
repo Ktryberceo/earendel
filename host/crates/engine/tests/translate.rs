@@ -230,9 +230,8 @@ fn a_thinking_budget_in_the_options_reaches_llama_server() {
     assert_eq!(out["thinking_budget_tokens"].as_i64(), Some(128));
     assert_eq!(out["reasoning_budget_message"], "Ora rispondo.");
     let plain = chat_request(&json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "think": true}), &Map::new(), "m").unwrap();
-    // Without a bound of its own a thinking request gets the default thinking budget (task 28804);
-    // a caller that bounds its output keeps its own thinking.
-    assert_eq!(plain["thinking_budget_tokens"].as_i64(), Some(earendel_engine::translate::DEFAULT_THINKING_TOKENS));
+    // Founder, 2026-11-29: no thinking cap of the engine's; only a caller's own reaches llama-server.
+    assert!(plain.get("thinking_budget_tokens").is_none(), "{plain}");
     let bounded = chat_request(&json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "think": true, "options": {"num_predict": 900}}), &Map::new(), "m").unwrap();
     assert!(bounded.get("thinking_budget_tokens").is_none(), "no budget imposed on a caller's own bound");
 }
@@ -262,4 +261,40 @@ fn the_done_frame_reports_the_reused_prompt_tokens() {
     let mut unknown = Stream::new("m", Mode::Chat);
     unknown.push(&json!({"choices": [{"index": 0, "delta": {"content": "Ok"}, "finish_reason": "stop"}]}));
     assert!(unknown.finish().get("prompt_cached_count").is_none(), "not reported is not zero");
+}
+
+/// The engine sends each template only the variable it reads, and says the level that ran
+/// (earendel_core::thinking, 2026-11-29).
+#[test]
+fn each_template_gets_only_its_own_reasoning_variable_and_the_level_is_reported() {
+    use earendel_core::thinking::{Control, FAMILIES};
+    use earendel_engine::translate::chat_request_with;
+    let msg = json!([{"role": "user", "content": "hi"}]);
+    let qwen = Control::Switch { default_on: true };
+    let (off, applied) = chat_request_with(&json!({"model": "m", "messages": msg, "think": false}), &Map::new(), "m", qwen).unwrap();
+    assert_eq!(off["chat_template_kwargs"], json!({"preserve_thinking": true, "enable_thinking": false}));
+    assert_eq!(applied.level, "spento");
+    let inkling = FAMILIES.iter().find(|f| f.id == "inkling2").unwrap().control;
+    let (off, _) = chat_request_with(&json!({"model": "m", "messages": msg, "think": false}), &Map::new(), "m", inkling).unwrap();
+    assert_eq!(off["chat_template_kwargs"], json!({"preserve_thinking": true, "reasoning_effort": "none"}));
+    // On: thinking with no cap of the engine's (founder, 2026-11-29); an old level is On.
+    let (on, applied) = chat_request_with(&json!({"model": "m", "messages": msg, "think": "massimo"}), &Map::new(), "m", qwen).unwrap();
+    assert!(on.get("thinking_budget_tokens").is_none(), "{on}");
+    assert_eq!(on["chat_template_kwargs"]["enable_thinking"], true);
+    assert!(on.get("reasoning_effort").is_none());
+    assert_eq!(applied.level, "acceso");
+    // A caller's own cap (the host's internal calls) holds and is said.
+    let body = json!({"model": "m", "messages": msg, "think": true, "options": {"thinking_budget_tokens": 384, "reasoning_budget_message": "x"}});
+    let (capped, applied) = chat_request_with(&body, &Map::new(), "m", qwen).unwrap();
+    assert_eq!((capped["thinking_budget_tokens"].as_i64(), applied.level.as_str(), applied.tokens), (Some(384), "acceso", Some(384)));
+}
+
+/// The done frame says the level that ran, so a job's journal and the bench can name it.
+#[test]
+fn the_done_frame_names_the_level_that_ran() {
+    let mut s = Stream::new("m", Mode::Chat).with_reasoning(Some(json!({"model": "Qwen3.6 35B-A3B", "level": "acceso", "tokens": null, "effort": null})));
+    s.push(&json!({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}));
+    let done = s.response();
+    assert_eq!(done["earendel_reasoning"]["level"], "acceso");
+    assert_eq!(done["earendel_reasoning"]["model"], "Qwen3.6 35B-A3B");
 }

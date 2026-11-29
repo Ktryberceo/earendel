@@ -1,197 +1,197 @@
-# Earendel — Piano delle capacità creative
+# Earendel — Creative capabilities plan
 
-**Documento di specifica subordinato a [ROADMAP.md](../ROADMAP.md), unica fonte per priorità, stato e prossima sessione.** La sequenza creativa qui descritta è interna al lavoro futuro: non precede i task di affidabilità e non autorizza implementazioni.
+**Specification document subordinate to [ROADMAP.md](../ROADMAP.md), the only source for priority, status and next session.** The creative sequence described here is internal to future work: it does not come before the reliability tasks and does not authorize implementation.
 
-Data: 24 settembre 2026. Stato: proposta di prodotto. La verifica sullo stesso giorno è in [capability-audit.md](capability-audit.md).
+Date: 24 September 2026. Status: product proposal. The check made the same day is in [capability-audit.md](capability-audit.md).
 
-Questo documento definisce le otto capacità creative per Earendel, ordinate per utilità generale e per progressione delle dipendenze tecniche. Sono risultati di prodotto, non un obbligo di costruire ogni componente. Gli esempi illustrano i flussi e non ne limitano il perimetro. L'audit ha trovato gli strumenti di montaggio già installati su questo Mac e ha trovato, nell'app in esecuzione, nessun progetto multimediale. Non ha acceso funzioni, scaricato modelli né sostituito l'app. Le specifiche delle skill di montaggio e generazione restano documenti del repository: la tabella `skill` di Open WebUI è vuota.
+This document defines the eight creative capabilities for Earendel, ordered by general usefulness and by the progression of technical dependencies. They are product outcomes, not an obligation to build every component. The examples illustrate the flows and do not limit their scope. The audit found the editing tools already installed on this Mac and found no media project in the running app. It did not turn features on, download models or replace the app. The specifications of the editing and generation skills remain repository documents: Open WebUI's `skill` table is empty.
 
-## Obiettivo
+## Goal
 
-Permettere agli utenti di passare da una richiesta e dai propri materiali a un contenuto finito: anteprima, correzioni, esportazione e progetto riapribile. L'esperienza deve restare comprensibile e reattiva anche quando un'elaborazione richiede tempo.
+Let people go from a request and their own materials to a finished piece: preview, corrections, export and a project that can be reopened. The experience must stay understandable and responsive even when processing takes time.
 
-Il primo risultato utile è un video montato da fotografie, testo, logo e musica. Non richiede un modello generativo video. Generare nuove scene è una capacità successiva, che riutilizza lo stesso sistema di progetti e montaggio.
+The first useful result is a video edited from photos, text, logo and music. It does not need a generative video model. Generating new scenes is a later capability, which reuses the same project and editing system.
 
-## Sequenza delle capacità
+## Sequence of capabilities
 
-| Priorità | Capacità | Richiesta di esempio | Risultato |
+| Priority | Capability | Example request | Result |
 |---|---|---|---|
-| 1 | Montaggio video | «Da queste foto crea un reel con testo e musica» | MP4 e progetto modificabile |
-| 2 | Kit del brand | «Usa il logo, i colori, i font e il tono approvati» | Materiali coerenti con un profilo del brand riutilizzabile |
-| 3 | Preparazione immagini | «Prepara la copertina e un carosello con queste foto» | Immagini esportate nei formati scelti e composizione modificabile |
-| 4 | Trascrizione e sottotitoli | «Trascrivi questo parlato e aggiungi sottotitoli correggibili» | Trascrizione, sottotitoli temporizzati e video sottotitolato |
-| 5 | Lavorazione audio | «Abbassa la musica quando parlo e sfumala alla fine» | Traccia audio elaborata e mix nel video |
-| 6 | Adattamento dei contenuti | «Da questo progetto ricava reel, storia, copertina e didascalia» | Varianti collegate allo stesso progetto |
-| 7 | Voce narrante | «Leggi questo testo con una voce italiana naturale» | Traccia vocale generata e montabile |
-| 8 | Generazione di nuove scene | «Crea la ripresa che manca partendo da questa immagine» | Clip sintetica da inserire nel montaggio |
+| 1 | Video editing | «Da queste foto crea un reel con testo e musica» (make a reel from these photos with text and music) | MP4 and an editable project |
+| 2 | Brand kit | «Usa il logo, i colori, i font e il tono approvati» (use the approved logo, colours, fonts and tone) | Materials consistent with a reusable brand profile |
+| 3 | Image preparation | «Prepara la copertina e un carosello con queste foto» (prepare the cover and a carousel with these photos) | Images exported in the chosen formats and an editable composition |
+| 4 | Transcription and subtitles | «Trascrivi questo parlato e aggiungi sottotitoli correggibili» (transcribe this speech and add editable subtitles) | Transcript, timed subtitles and a subtitled video |
+| 5 | Audio processing | «Abbassa la musica quando parlo e sfumala alla fine» (lower the music when I speak and fade it at the end) | Processed audio track and mix in the video |
+| 6 | Content adaptation | «Da questo progetto ricava reel, storia, copertina e didascalia» (from this project make a reel, a story, a cover and a caption) | Variants linked to the same project |
+| 7 | Voice-over | «Leggi questo testo con una voce italiana naturale» (read this text with a natural Italian voice) | Generated voice track ready for editing |
+| 8 | Generating new scenes | «Crea la ripresa che manca partendo da questa immagine» (create the missing shot from this image) | Synthetic clip to insert in the edit |
 
-L'ordine riguarda la consegna di capacità complete. Il montaggio iniziale include già inserimento di logo, testo e musica con regolazioni semplici. Il kit del brand aggiunge riuso e versioni; la lavorazione audio aggiunge controllo e automazioni più avanzati.
+The order concerns the delivery of complete capabilities. The initial editing already includes inserting a logo, text and music with simple adjustments. The brand kit adds reuse and versions; audio processing adds more advanced control and automation.
 
-## Primo ciclo consigliato
+## Recommended first cycle
 
-La prima consegna deve completare un solo percorso: **foto + testo + logo + musica → anteprima → correzione → MP4**. Costruire insieme a questo percorso solo le fondamenta necessarie; non rimandare il primo risultato per realizzare un sistema generale di plugin.
+The first delivery must complete a single path: **photos + text + logo + music → preview → correction → MP4**. Build alongside this path only the foundations it needs; do not postpone the first result to build a general plug-in system.
 
-1. **Montaggio video e base comune minima.** Usare materiali forniti, un formato verticale iniziale, transizioni semplici e un solo lavoro alla volta. Verificare prima esportazione, riapertura e Stop. Logo e stile possono essere scelti nel singolo progetto.
-2. **Kit del brand.** Rendere riutilizzabili quelle scelte: logo, palette, font e tono. È il passo successivo perché migliora ogni nuova produzione senza introdurre un altro modello di inferenza.
-3. **Preparazione immagini.** Riutilizzare materiali e kit per copertina e carosello, completando un piccolo pacchetto social coerente.
+1. **Video editing and minimal common base.** Use the materials provided, one initial vertical format, simple transitions and one job at a time. Check export, reopening and Stop first. Logo and style can be chosen in the single project.
+2. **Brand kit.** Make those choices reusable: logo, palette, fonts and tone. It is the next step because it improves every new production without adding another inference model.
+3. **Image preparation.** Reuse materials and kit for a cover and a carousel, completing a small consistent social package.
 
-Il risultato del primo ciclo è un reel con copertina e carosello, tutti modificabili e coerenti con il brand. La trascrizione occupa il quarto posto perché aggiunge il riconoscimento del parlato a una base di gestione, composizione ed esportazione dei materiali già verificata. È una capacità generale prevista dal piano, non subordinata alla richiesta di una persona. Restano successive voce sintetica e generazione di scene, che richiedono motori e collaudi aggiuntivi.
+The result of the first cycle is a reel with a cover and a carousel, all editable and consistent with the brand. Transcription is fourth because it adds speech recognition to a base of material handling, composition and export that is already verified. It is a general capability planned by the plan, not tied to one person's request. Synthetic voice and scene generation come later, as they need additional engines and trials.
 
-## Fondamenta comuni, prima della prima consegna
+## Common foundations, before the first delivery
 
-Queste sono parti dell'applicazione, infrastrutture condivise a supporto di tutte le capacità creative.
+These are parts of the application, shared infrastructure supporting every creative capability.
 
-- **Progetto persistente:** materiali originali, piano delle scene, testi, riferimenti del brand, impostazioni, revisioni e risultati. I file temporanei non possono essere l'unica copia di un materiale necessario.
-- **Catalogo delle capacità:** Earendel distingue strumenti installati, funzionanti, mancanti o incompatibili. Carica le istruzioni e gli schemi degli strumenti pertinenti alla richiesta.
-- **Gestore dei lavori:** coda, identificativo, avanzamento reale, timeout, stato conclusivo e recupero dopo un riavvio. Un errore deve lasciare recuperabili progetto e risultati già validi.
-- **Gestione delle risorse:** processi di elaborazione separati dall'interfaccia, limiti di concorrenza e controllo di memoria e spazio. Inizialmente un lavoro multimediale pesante alla volta; la separazione dei processi non elimina la competizione per GPU e RAM.
-- **Stop verificabile:** interrompe il lavoro posseduto e i suoi processi figli; una richiesta successiva deve poter partire senza restare dietro a un'elaborazione abbandonata.
-- **Anteprima e revisioni:** feedback riferibile a una scena, una frase o una traccia, senza perdere i contenuti già approvati.
-- **Verifica della consegna:** file esistente e apribile, controlli tecnici, ispezione visiva e ascolto quando pertinenti. Un messaggio di Arc che dice «fatto» non basta.
+- **Persistent project:** original materials, scene plan, texts, brand references, settings, revisions and results. Temporary files cannot be the only copy of a needed material.
+- **Capability catalogue:** Earendel tells installed, working, missing and incompatible tools apart. It loads the instructions and schemas of the tools relevant to the request.
+- **Job manager:** queue, identifier, real progress, timeout, final state and recovery after a restart. An error must leave the project and already valid results recoverable.
+- **Resource management:** processing in processes separate from the interface, concurrency limits and memory and disk checks. Initially one heavy media job at a time; separating processes does not remove the competition for GPU and RAM.
+- **Verifiable Stop:** stops the owned job and its child processes; a following request must be able to start without queuing behind an abandoned process.
+- **Preview and revisions:** feedback that can refer to a scene, a sentence or a track, without losing content already approved.
+- **Delivery check:** the file exists and opens, technical checks, visual inspection and listening where relevant. A message from Arc saying «done» is not enough.
 
-## 1. Montaggio video
+## 1. Video editing
 
-**Perché viene prima.** Produce subito un contenuto utilizzabile a partire da materiali esistenti e costituisce la base delle capacità successive.
+**Why it comes first.** It produces usable content right away from existing materials and is the base of the later capabilities.
 
-**Prima versione.** Importazione di foto e clip, ordinamento, durata delle scene, adattamento dell'inquadratura, zoom e panoramiche, transizioni semplici, testi esatti, logo e musica fornita. Anteprima ed esportazione MP4 nel formato richiesto; il verticale è un caso d'uso, non un vincolo universale.
+**First version.** Importing photos and clips, ordering, scene duration, framing, zooms and pans, simple transitions, exact texts, logo and supplied music. Preview and MP4 export in the requested format; vertical is a use case, not a universal constraint.
 
-**Strumenti.** Sul Mac di questa verifica: Homebrew FFmpeg 9.0.2, con `zoompan`, `overlay` e `h264_videotoolbox`, senza `drawtext` né filtro sottotitoli; il testo passa da `rsvg-convert` 2.63.2. Il FFmpeg nel container di Open WebUI è un'altra build e non è il percorso di prodotto. Non occorre un modello generativo video. Il movimento applicato a una foto è un effetto di montaggio: non fa camminare la persona raffigurata. Un grafo unico `zoompan` + `concat` ha tenuto solo la prima scena; le scene vanno renderizzate e poi unite, e un file che si apre dopo Stop può essere un export interrotto.
+**Tools.** On the Mac of this check: Homebrew FFmpeg 9.0.2, with `zoompan`, `overlay` and `h264_videotoolbox`, without `drawtext` or the subtitles filter; text goes through `rsvg-convert` 2.63.2. The FFmpeg in Open WebUI's container is another build and is not the product path. No generative video model is needed. Motion applied to a photo is an editing effect: it does not make the person in it walk. A single `zoompan` + `concat` graph kept only the first scene; scenes must be rendered and then joined, and a file that opens after Stop may be an interrupted export.
 
-**Skill.** [video-editing](skills/video-editing/SKILL.md), già specificata nel repository, ancora da collegare ad Arc. Open WebUI 0.11.4 sa caricare una skill solo se è nel suo archivio e la richiesta ne porta l'id.
+**Skill.** [video-editing](skills/video-editing/SKILL.md), already specified in the repository, still to be connected to Arc. Open WebUI 0.11.4 can load a skill only if it is in its store and the request carries its id.
 
-**Criterio di completamento.** Da cinque foto, logo, testo italiano e musica si ottiene un reel di esempio di 20 secondi, con testi leggibili, audio ascoltato e nessun ritaglio involontario dei soggetti. L’utente può modificare la seconda scena, riaprire il progetto ed esportare il file dall'app installata. Anche Stop e il lavoro successivo devono funzionare.
+**Done when.** From five photos, a logo, Italian text and music a 20-second sample reel is produced, with readable texts, audio listened to and no unintended cropping of the subjects. The person can change the second scene, reopen the project and export the file from the installed app. Stop and the following job must work too.
 
-## 2. Kit del brand
+## 2. Brand kit
 
-**Perché è fondamentale.** Riduce le istruzioni ripetute e impedisce che ogni contenuto riparta da scelte diverse di logo, colori, font e tono.
+**Why it is fundamental.** It reduces repeated instructions and keeps each piece from starting again from different choices of logo, colours, fonts and tone.
 
-**Prima versione.** Profilo selezionabile per brand o progetto con logo originale, varianti ammesse, palette, font, posizionamenti, tono dei testi ed esempi approvati. Un progetto salva la versione del kit utilizzata; un aggiornamento del kit non modifica retroattivamente le esportazioni approvate.
+**First version.** A profile selectable per brand or project with the original logo, allowed variants, palette, fonts, placements, tone of the texts and approved examples. A project saves the kit version it used; a kit update does not retroactively change approved exports.
 
-**Strumenti.** I file di `assets/brand/final/` sono il kit di identità già consegnato, non un profilo selezionabile nella chat. Il renderer di testo già presente è `rsvg-convert`. Non serve addestrare un modello. Gli asset di un brand non devono essere confusi con quelli di un altro. Nell'audit il simbolo chiaro sul fotogramma scuro diventa quasi invisibile: la regola del kit notturno va applicata dal profilo, non riscoperta a ogni export.
+**Tools.** The files in `assets/brand/final/` are the identity kit already delivered, not a profile selectable in the chat. The text renderer already present is `rsvg-convert`. No model needs training. The assets of one brand must not be mixed with those of another. In the audit the light symbol on the dark frame becomes almost invisible: the night-kit rule must be applied by the profile, not rediscovered at every export.
 
-**Skill da scrivere.** `brand-kit`: seleziona i materiali approvati, applica regole e registra eventuali eccezioni richieste dall'utente.
+**Skill to write.** `brand-kit`: selects the approved materials, applies rules and records any exceptions the person asks for.
 
-**Dipendenze.** Archivio dei progetti; collegamento ai renderer di video e immagini.
+**Dependencies.** Project store; connection to the video and image renderers.
 
-**Criterio di completamento.** Due contenuti distinti riusano correttamente lo stesso kit. Loghi e colori restano quelli forniti; l'assenza di un font viene segnalata senza sostituzione silenziosa. Il cambio di brand e la riapertura di un progetto mantengono i materiali corretti.
+**Done when.** Two distinct pieces correctly reuse the same kit. Logos and colours stay those supplied; a missing font is reported, without silent substitution. Switching brand and reopening a project keep the right materials.
 
-## 3. Preparazione immagini
+## 3. Image preparation
 
-**Perché serve.** Completa il lavoro social con copertine, slide e caroselli, utilizzando gli stessi materiali del video.
+**Why it is needed.** It completes social work with covers, slides and carousels, using the same materials as the video.
 
-**Prima versione.** Ridimensionamento, ritaglio controllabile, orientamento, composizione di immagini e testo, numerazione delle slide e applicazione del kit del brand. Esportazione PNG/JPEG e conservazione della composizione modificabile.
+**First version.** Resizing, controllable cropping, orientation, composition of images and text, slide numbering and applying the brand kit. PNG/JPEG export and keeping the editable composition.
 
-**Strumenti.** `rsvg-convert` e la scala di FFmpeg sul Mac coprono composizione e dimensioni. Pillow è nel container e in Pyodide, non nel Python del Mac, e il code interpreter non è assegnato ai modelli. La generazione immagini di Open WebUI (`openai`, `gemini`, `comfyui`, `automatic1111`) è spenta: una richiesta API ha ricevuto 403 e non ha prodotto un file. Quei motori dipingono pixel nuovi; non impaginano un carosello. Rimozione dello sfondo e generazione restano estensioni distinte.
+**Tools.** `rsvg-convert` and FFmpeg's scaling on the Mac cover composition and sizes. Pillow is in the container and in Pyodide, not in the Mac's Python, and the code interpreter is not assigned to the models. Open WebUI's image generation (`openai`, `gemini`, `comfyui`, `automatic1111`) is off: an API request received 403 and produced no file. Those engines paint new pixels; they do not lay out a carousel. Background removal and generation remain separate extensions.
 
-**Skill da scrivere.** `image-preparation`: prepara i formati richiesti, preserva i soggetti e verifica leggibilità e coerenza tra le slide.
+**Skill to write.** `image-preparation`: prepares the requested formats, preserves the subjects and checks readability and consistency across slides.
 
-**Dipendenze.** Archivio dei materiali e, quando richiesto, kit del brand.
+**Dependencies.** Material store and, when asked, the brand kit.
 
-**Criterio di completamento.** Copertina e carosello di esempio rispettano dimensioni, ordine, testi e margini concordati. Nessuna immagine viene deformata e nessun testo esce dal riquadro. Si può modificare una slide conservando le altre.
+**Done when.** A sample cover and carousel respect the agreed sizes, order, texts and margins. No image is distorted and no text leaves its box. One slide can be changed while keeping the others.
 
-## 4. Trascrizione e sottotitoli
+## 4. Transcription and subtitles
 
-**Perché è quarta.** Dopo aver completato il percorso basato sulle immagini, estende il montaggio a video parlati, interviste e messaggi vocali; evita la trascrizione manuale e rende il contenuto fruibile senza audio.
+**Why it is fourth.** After the image-based path is complete, it extends editing to spoken videos, interviews and voice messages; it avoids manual transcription and makes the content usable without sound.
 
-**Prima versione.** Estrazione del parlato, trascrizione correggibile, segmenti con tempi, esportazione SRT/VTT e sottotitoli impressi nel video quando richiesti. Le correzioni editoriali devono aggiornare l'anteprima senza alterare l'audio originale.
+**First version.** Extracting speech, an editable transcript, timed segments, SRT/VTT export and subtitles burned into the video when asked. Editorial corrections must update the preview without altering the original audio.
 
-**Strumenti.** Open WebUI 0.11.4 include già `faster-whisper` e, con il motore vuoto, lo userebbe in locale. Il modello configurato si chiama `base`, i file non sono nella cache, il device nel container è `cpu` e la risposta installata tiene solo il testo, senza i tempi dei segmenti. Accendere quel motore non produce SRT. Il FFmpeg Homebrew non ha il filtro `subtitles`; quello nel container sì, con i soli font DejaVu. whisper.cpp resta un candidato solo se un adattatore che conserva i tempi non basta. La prova di trascrizione non è stata eseguita: scaricare il modello nel container da 2 GiB non faceva parte dell'inventario.
+**Tools.** Open WebUI 0.11.4 already includes `faster-whisper` and, with the engine empty, would use it locally. The configured model is called `base`, the files are not in the cache, the device in the container is `cpu` and the installed answer keeps only the text, without segment times. Turning that engine on does not produce SRT. Homebrew FFmpeg lacks the `subtitles` filter; the container's has it, with DejaVu fonts only. whisper.cpp remains a candidate only if an adapter that keeps the times is not enough. The transcription trial was not run: downloading the model into the 2 GiB container was not part of the inventory.
 
-**Skill da scrivere.** `transcription-subtitles`: distingue la trascrizione fedele dalla riscrittura, conserva i tempi e segnala i passaggi incerti. La separazione automatica dei parlanti non è inclusa nella prima versione.
+**Skill to write.** `transcription-subtitles`: tells a faithful transcript from a rewrite, keeps the times and flags uncertain passages. Automatic speaker separation is not in the first version.
 
-**Dipendenze.** Gestione degli allegati e dei lavori; montaggio per la versione con sottotitoli impressi.
+**Dependencies.** Attachment and job handling; editing for the version with burned-in subtitles.
 
-**Criterio di completamento.** Su un campione italiano rappresentativo si confrontano testo e tempi con una trascrizione corretta manualmente, registrando errori su nomi, numeri e negazioni. Le soglie vengono fissate prima del collaudo. Una correzione deve comparire sia nel file dei sottotitoli sia nel video, senza testo tagliato o segmenti fuori tempo.
+**Done when.** On a representative Italian sample, text and times are compared with a manually corrected transcript, recording errors on names, numbers and negations. Thresholds are set before the trial. A correction must appear both in the subtitle file and in the video, with no cut text or out-of-time segments.
 
-## 5. Lavorazione audio
+## 5. Audio processing
 
-**Perché viene qui.** Porta il controllo audio oltre il semplice inserimento di una traccia musicale già previsto nel montaggio.
+**Why it comes here.** It takes audio control beyond inserting a music track, which editing already covers.
 
-**Prima versione.** Taglio, volume, normalizzazione, dissolvenze e abbassamento della musica durante il parlato. Riduzione del rumore solo quando migliora il campione senza deteriorare sensibilmente la voce; mantenere sempre l'originale.
+**First version.** Trimming, volume, normalization, fades and lowering the music during speech. Noise reduction only when it improves the sample without noticeably degrading the voice; always keep the original.
 
-**Strumenti.** `afade`, `loudnorm` e `sidechaincompress` sono compilati sia nel FFmpeg del Mac sia in quello del container. La dissolvenza è stata usata sul tono di prova; loudnorm e il ducking non sono stati applicati a una voce. Queste operazioni non richiedono un modello generativo; restauro avanzato e separazione di voce/strumenti vanno valutati separatamente.
+**Tools.** `afade`, `loudnorm` and `sidechaincompress` are compiled both in the Mac's FFmpeg and in the container's. The fade was used on the test tone; loudnorm and ducking were not applied to a voice. These operations need no generative model; advanced restoration and voice/instrument separation must be evaluated separately.
 
-**Skill da scrivere.** `audio-processing`: sceglie le regolazioni rispetto all'obiettivo, confronta prima/dopo e controlla il mix mediante misure e ascolto.
+**Skill to write.** `audio-processing`: chooses adjustments against the goal, compares before/after and checks the mix by measurement and listening.
 
-**Dipendenze.** Motore di montaggio e gestione delle tracce. I tempi della trascrizione possono aiutare a individuare il parlato, ma non sono indispensabili per ogni metodo di abbassamento automatico.
+**Dependencies.** Editing engine and track handling. Transcription times can help find speech, but are not required for every automatic ducking method.
 
-**Criterio di completamento.** Voce comprensibile sopra la musica, nessuna distorsione introdotta o interruzione inattesa e sincronizzazione mantenuta. Registrare livelli e picchi rispetto al profilo di esportazione scelto; non applicare un unico valore a tutti i canali.
+**Done when.** The voice is understandable over the music, no distortion or unexpected break is introduced and sync is kept. Record levels and peaks against the chosen export profile; do not apply one value to every channel.
 
-## 6. Adattamento dei contenuti
+## 6. Content adaptation
 
-**Perché segue le altre.** Riutilizza il lavoro già approvato per ottenere più formati senza ricostruire ogni contenuto.
+**Why it follows the others.** It reuses work already approved to get more formats without rebuilding each piece.
 
-**Prima versione.** Varianti di durata, proporzioni, inquadratura, titoli e didascalie; copertina e selezione di fotogrammi. Ogni variante resta collegata al progetto e mantiene le proprie revisioni.
+**First version.** Variants of duration, aspect ratio, framing, titles and captions; a cover and frame selection. Each variant stays linked to the project and keeps its own revisions.
 
-**Strumenti.** Renderer video/immagini e modello della chat per le proposte di testo. Le specifiche delle piattaforme vanno verificate quando si implementano i profili di esportazione e aggiornate nel tempo.
+**Tools.** Video/image renderers and the chat model for text proposals. Platform specifications must be checked when the export profiles are implemented and kept up to date.
 
-**Skill da scrivere.** `content-adaptation`: conserva fatti, tono e messaggio del contenuto approvato, adattandone la presentazione al formato scelto.
+**Skill to write.** `content-adaptation`: keeps the facts, tone and message of the approved piece, adapting its presentation to the chosen format.
 
-**Dipendenze.** Montaggio, kit del brand e preparazione immagini; sottotitoli e audio quando presenti.
+**Dependencies.** Editing, brand kit and image preparation; subtitles and audio when present.
 
-**Criterio di completamento.** Dallo stesso progetto si producono reel, storia, copertina e didascalia coerenti, controllando ogni variante. I soggetti restano visibili, il testo non invade le aree riservate dall'interfaccia della piattaforma e nessuna variante inventa nuove affermazioni. La consegna dei file non comprende la pubblicazione automatica.
+**Done when.** From the same project a consistent reel, story, cover and caption are produced, each variant checked. The subjects stay visible, the text does not spill into areas reserved by the platform's interface and no variant invents new claims. Delivering the files does not include automatic publishing.
 
-## 7. Voce narrante
+## 7. Voice-over
 
-**Perché è successiva.** Introduce un nuovo modello e una valutazione della qualità vocale, mentre le capacità precedenti possono già usare audio registrato o fornito.
+**Why it comes later.** It introduces a new model and an evaluation of voice quality, while the earlier capabilities can already use recorded or supplied audio.
 
-**Prima versione.** Sintesi di un testo approvato con una voce disponibile, anteprima, correzioni di pronuncia e rigenerazione dei segmenti modificati. Montaggio della traccia con musica e immagini.
+**First version.** Synthesis of an approved text with an available voice, preview, pronunciation corrections and regeneration of the changed segments. Editing the track together with music and images.
 
-**Strumenti.** `say` di macOS ha voci `it_IT`, tra cui Alice. Una prova diretta ha scritto un WAV non silenzioso; la pronuncia non è stata ascoltata, quindi il criterio di qualità resta aperto. Il TTS di Open WebUI ha il motore vuoto e l'API ha risposto 404. I motori cloud e `transformers` non vanno accesi per completare l'inventario.
+**Tools.** macOS's `say` has `it_IT` voices, Alice among them. A direct trial wrote a non-silent WAV; the pronunciation was not listened to, so the quality criterion remains open. Open WebUI's TTS has an empty engine and the API answered 404. Cloud engines and `transformers` must not be turned on just to complete the inventory.
 
-**Skill da scrivere.** `voiceover`: conserva il testo approvato, prepara segmenti e pronunce e verifica il risultato mediante ascolto. Non include clonazione della voce nella prima versione.
+**Skill to write.** `voiceover`: keeps the approved text, prepares segments and pronunciations and checks the result by listening. Voice cloning is not in the first version.
 
-**Dipendenze.** Gestione dei modelli/lavori, montaggio e lavorazione audio; trascrizione o allineamento verificato quando servono sottotitoli sincronizzati.
+**Dependencies.** Model/job handling, editing and audio processing; transcription or verified alignment when synchronized subtitles are needed.
 
-**Criterio di completamento.** Un copione italiano rappresentativo viene letto senza omissioni o parole aggiunte; nomi e numeri vengono controllati. Una frase può essere corretta senza cambiare il resto del copione e la voce si inserisce nel mix senza tagli o sovrapposizioni indesiderate.
+**Done when.** A representative Italian script is read with no omissions or added words; names and numbers are checked. One sentence can be corrected without changing the rest of the script and the voice fits into the mix without unwanted cuts or overlaps.
 
-## 8. Generazione di nuove scene
+## 8. Generating new scenes
 
-**Perché è l'ultima.** È utile quando mancano riprese, ma aggiunge costi di calcolo e variabilità del risultato. Deve utilizzare la base di montaggio e gestione dei lavori già verificata.
+**Why it is last.** It is useful when footage is missing, but adds compute cost and variability of results. It must use the editing and job-handling base already verified.
 
-**Prima versione.** Generazione di una breve clip da testo o immagine di riferimento, anteprima e inserimento nella sequenza. L'esempio iniziale è una scena di circa cinque secondi, se supportata dal motore scelto; la durata non è una promessa di tempo di elaborazione.
+**First version.** Generating a short clip from text or a reference image, preview and insertion into the sequence. The initial example is a scene of about five seconds, if the chosen engine supports it; the duration is not a promise of processing time.
 
-**Strumenti.** Nessun generatore video è installato. Ollama su questa macchina non ha un modello video. La generazione immagini di Open WebUI è un'API di immagini ferme ed è spenta. La famiglia LTX resta un candidato locale da misurare, non una dipendenza. Eventuale servizio cloud come opzione esplicita. Hugging Face può fornire i pesi; un runtime compatibile deve caricarli ed eseguirli. La scelta non si deduce dal nome del modello o dalla presenza di Ollama.
+**Tools.** No video generator is installed. Ollama on this machine has no video model. Open WebUI's image generation is a still-image API and is off. The LTX family remains a local candidate to measure, not a dependency. A cloud service only as an explicit option. Hugging Face can supply the weights; a compatible runtime must load and run them. The choice is not inferred from the model's name or from Ollama being present.
 
-**Skill.** [video-generation](skills/video-generation/SKILL.md), già specificata nel repository, ancora da integrare.
+**Skill.** [video-generation](skills/video-generation/SKILL.md), already specified in the repository, still to be integrated.
 
-**Dipendenze.** Gestione delle risorse e dei lavori, montaggio, archivio di prompt/riferimenti/impostazioni e gestione dei modelli. Testo e loghi esatti vengono aggiunti nel montaggio.
+**Dependencies.** Resource and job management, editing, a store for prompts/references/settings and model management. Exact text and logos are added in the edit.
 
-**Criterio di completamento.** Prove da testo e da immagine producono clip esaminate per movimento, coerenza del soggetto e aderenza al brief. Si registrano versione del modello, hardware, tempi a freddo/a caldo e memoria. Stop libera il lavoro e una richiesta successiva riesce; l'interfaccia resta utilizzabile. I dettagli di collaudo sono nel [documento video](video-capabilities.md).
+**Done when.** Trials from text and from an image produce clips examined for motion, subject consistency and adherence to the brief. Model version, hardware, cold/warm times and memory are recorded. Stop frees the job and a following request succeeds; the interface stays usable. The trial details are in the [video document](video-capabilities.md).
 
-## Indipendenza da Light, Medium e Heavy
+## Independence from Light, Medium and Heavy
 
-Light, Medium e Heavy sono ruoli selezionabili della chat. Le capacità creative appartengono a Earendel e devono essere esposte attraverso contratti stabili: parametri validati, identificativo del progetto/lavoro, stato, errori e riferimenti ai file prodotti.
+Light, Medium and Heavy are selectable chat roles. The creative capabilities belong to Earendel and must be exposed through stable contracts: validated parameters, project/job identifier, state, errors and references to the files produced.
 
-| Livello | Responsabilità | Effetto del cambio del modello della chat |
+| Layer | Responsibility | Effect of changing the chat model |
 |---|---|---|
-| Skill | Procedura, vincoli e criteri di verifica | Conservare il contenuto; adattare il formato di istruzione solo se necessario |
-| Adattatore del modello | Tradurre le chiamate agli strumenti e le risposte | Può richiedere modifiche per un nuovo provider o formato |
-| Gestore dei lavori | Validazione, esecuzione, risorse e risultati | Deve mantenere gli stessi contratti |
-| Motori multimediali | Render, trascrizione, sintesi vocale o video | Non devono cambiare solo perché cambia Light, Medium o Heavy |
+| Skill | Procedure, constraints and verification criteria | Keep the content; adapt the instruction format only if needed |
+| Model adapter | Translating tool calls and answers | May need changes for a new provider or format |
+| Job manager | Validation, execution, resources and results | Must keep the same contracts |
+| Media engines | Rendering, transcription, speech or video synthesis | Must not change just because Light, Medium or Heavy changes |
 
-Indipendenza non significa compatibilità automatica. Prima di abilitare un nuovo modello, verificare che scelga lo strumento corretto, rispetti testo/durata/brand, gestisca errori, modifichi una sola scena e riconosca il completamento esclusivamente dai risultati verificati. Un progetto esistente deve restare riapribile anche dopo il cambio del modello.
+Independence does not mean automatic compatibility. Before enabling a new model, check that it picks the right tool, respects text/duration/brand, handles errors, changes a single scene and recognizes completion only from verified results. An existing project must stay reopenable after the model changes.
 
-## Ordine di consegna e condizioni di avanzamento
+## Delivery order and conditions to move on
 
-1. **Base comune e montaggio:** completare un primo flusso utile con i materiali esistenti.
-2. **Kit del brand:** rendere coerente e riutilizzabile il lavoro.
-3. **Preparazione immagini:** aggiungere copertine e caroselli.
-4. **Trascrizione e sottotitoli:** estendere il flusso al parlato.
-5. **Audio:** migliorare controllo e resa del mix.
-6. **Adattamento:** produrre varianti senza perdere le revisioni approvate.
-7. **Voce narrante:** integrare un motore vocale dopo le prove di qualità.
-8. **Nuove scene:** introdurre il generatore video dopo il collaudo delle risorse.
+1. **Common base and editing:** complete a first useful flow with existing materials.
+2. **Brand kit:** make the work consistent and reusable.
+3. **Image preparation:** add covers and carousels.
+4. **Transcription and subtitles:** extend the flow to speech.
+5. **Audio:** improve control and quality of the mix.
+6. **Adaptation:** produce variants without losing approved revisions.
+7. **Voice-over:** integrate a voice engine after the quality trials.
+8. **New scenes:** introduce the video generator after the resource trials.
 
-Per ogni consegna sono richiesti il percorso completo nell'app installata, file verificati, progetto riapribile e controlli di errore/cancellazione pertinenti. Le soglie prestazionali vanno concordate sulla base di misure rappresentative prima del collaudo, non scelte dopo aver visto i risultati. Questo piano non modifica i criteri della stabilizzazione e della release in corso.
+Each delivery requires the complete path in the installed app, verified files, a reopenable project and the relevant error/cancellation checks. Performance thresholds must be agreed from representative measures before the trial, not chosen after seeing the results. This plan does not change the criteria of the stabilization and release in progress.
 
-Le capacità 2–7 non hanno ancora un file `SKILL.md`: i nomi riportati sono proposte. Scrivere una skill, installare uno strumento e consegnare una funzione nell'app sono tre stati distinti. L'[audit](capability-audit.md) è la prova di quei tre stati su questa macchina.
+Capabilities 2–7 do not have a `SKILL.md` file yet: the names given are proposals. Writing a skill, installing a tool and delivering a feature in the app are three distinct states. The [audit](capability-audit.md) is the evidence of those three states on this machine.
 
-## Riferimenti
+## References
 
-- [Audit delle capacità già presenti](capability-audit.md)
-- [Roadmap del progetto](../ROADMAP.md)
-- [Architettura e criteri video dettagliati](video-capabilities.md)
-- [FFmpeg: filtri audio e video](https://ffmpeg.org/ffmpeg-filters.html)
-- [whisper.cpp: trascrizione e supporto Apple Silicon](https://github.com/ggml-org/whisper.cpp)
-- [LTX: supporto nativo e requisiti da riverificare in fase di integrazione](https://github.com/Lightricks/LTX-Desktop)
+- [Audit of the capabilities already present](capability-audit.md)
+- [Project roadmap](../ROADMAP.md)
+- [Detailed video architecture and criteria](video-capabilities.md)
+- [FFmpeg: audio and video filters](https://ffmpeg.org/ffmpeg-filters.html)
+- [whisper.cpp: transcription and Apple Silicon support](https://github.com/ggml-org/whisper.cpp)
+- [LTX: native support and requirements to recheck at integration](https://github.com/Lightricks/LTX-Desktop)

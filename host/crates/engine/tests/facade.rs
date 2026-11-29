@@ -799,6 +799,140 @@ fn a_model_too_large_for_this_mac_is_skipped_not_queued() {
     assert_eq!((vision["state"].clone(), vision["usable"].clone()), (json!("skipped"), json!(false)), "{vision}");
 }
 
+/// A registry on loopback that records the paths asked and answers 404: proof that a download
+/// started, without any byte of a model.
+fn recording_registry() -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let asked: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let log = asked.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut first = String::new();
+            let _ = reader.read_line(&mut first);
+            if let Some(path) = first.split_whitespace().nth(1) {
+                log.lock().unwrap().push(path.to_string());
+            }
+            let mut stream = stream;
+            let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    (url, asked)
+}
+
+/// A 64 GB Mac (budget 45.0 GB): the engine works on Medium, Heavy (42.1 GB) fits the budget alone
+/// but is not the working level, so it is not in the background's order (plan::download_order). Light
+/// on disk; nothing else.
+fn world_heavy_on_request() -> (Facade, Seen, Arc<Mutex<Vec<String>>>) {
+    world_heavy_on_request_retrying(Duration::from_secs(60))
+}
+
+fn world_heavy_on_request_retrying(retry_after: Duration) -> (Facade, Seen, Arc<Mutex<Vec<String>>>) {
+    let dir = scratch("facade-on-request");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let light = ollama.model_v2("qwen3.5", "9b", b"L", Some(b"LP"), json!({}));
+    let catalog = Catalog::new(vec![
+        Entry::new("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b-a3b-mtp-q8_0", &"ab".repeat(32)),
+        Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q4_K_M", &light.manifest),
+    ]);
+    let (router, seen, _) = fake_router(vec!["qwen3.5-9b"]);
+    let (registry, asked) = recording_registry();
+    let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
+    cfg.listen_port = 0;
+    cfg.registry = registry;
+    cfg.memory_budget_gb = Some(45.0);
+    cfg.background = vec!["qwen3.5:9b".into()];
+    cfg.retry_after = retry_after;
+    cfg.cloud = Some(Arc::new(earendel_engine::cloud::Cloud::new(&dir.join("cloud"), Box::new(earendel_engine::cloud::keys::MemoryKeys::default()), "admin-0123456789abcdef".into())));
+    (Facade::start(cfg).unwrap(), seen, asked)
+}
+
+fn heavy_row(port: u16) -> Value {
+    let (_, body) = request(port, "GET", "/earendel/downloads", None);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    v["models"].as_array().unwrap().iter().find(|x| x["name"] == "qwen3.6:35b-coding").cloned().unwrap()
+}
+
+fn heavy_asked(asked: &Arc<Mutex<Vec<String>>>) -> bool {
+    heavy_asked_times(asked, 1)
+}
+
+fn heavy_asked_times(asked: &Arc<Mutex<Vec<String>>>, times: usize) -> bool {
+    let t = std::time::Instant::now();
+    while t.elapsed() < Duration::from_secs(5) {
+        if asked.lock().unwrap().iter().filter(|p| p.contains("/qwen3.6/manifests/")).count() >= times {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// 2026-11-28: a 64 GB Mac's first start downloaded Heavy's 42 GB. Now it waits for the person: its
+/// row says «on_request» (not «skipped», which means «too large for this Mac, never»), and nothing is
+/// fetched until it is chosen.
+#[test]
+fn heavy_that_is_not_the_working_level_waits_for_the_person() {
+    let (f, _seen, asked) = world_heavy_on_request();
+    let heavy = heavy_row(f.port());
+    assert_eq!((heavy["state"].clone(), heavy["usable"].clone()), (json!("on_request"), json!(false)), "{heavy}");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(asked.lock().unwrap().is_empty(), "nothing downloaded at start: {:?}", asked.lock().unwrap());
+    // Still listed, so the chat's model selector offers it.
+    let (_, body) = request(f.port(), "GET", "/api/tags", None);
+    assert!(String::from_utf8_lossy(&body).contains("qwen3.6:35b-coding"));
+}
+
+/// Choosing Heavy in the chat: the stand-in answers with the note, and Heavy's download starts.
+#[test]
+fn a_chat_for_heavy_on_request_starts_its_download() {
+    let (f, _seen, asked) = world_heavy_on_request();
+    let (status, body) = request(f.port(), "POST", "/api/chat",
+        Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["message"]["content"].as_str().unwrap().contains("rispondo con Arc Light"), "{v}");
+    assert!(heavy_asked(&asked), "Heavy's download did not start: {:?}", asked.lock().unwrap());
+    // The row is no longer «on_request»: the download ran (here it fails: the registry answers 404).
+    assert_ne!(heavy_row(f.port())["state"], "on_request");
+}
+
+/// A chosen Heavy whose download failed is tried again after `retry_after`, as the background's
+/// models are (the bar says «riprovo tra un minuto»).
+#[test]
+fn a_failed_download_of_heavy_on_request_is_tried_again() {
+    let (f, _seen, asked) = world_heavy_on_request_retrying(Duration::from_millis(300));
+    request(f.port(), "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert!(heavy_asked_times(&asked, 2), "not tried again: {:?}", asked.lock().unwrap());
+}
+
+/// The bar's pause, then resume: a chosen Heavy goes on (resume used to clear only the flag, and the
+/// background's order has no Heavy on this Mac).
+#[test]
+fn pause_then_resume_goes_on_with_heavy_on_request() {
+    let (f, _seen, asked) = world_heavy_on_request();
+    request(f.port(), "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert!(heavy_asked_times(&asked, 1));
+    request(f.port(), "POST", "/earendel/downloads/pause", Some(json!({})));
+    std::thread::sleep(Duration::from_millis(600));
+    request(f.port(), "POST", "/earendel/downloads/resume", Some(json!({})));
+    assert!(heavy_asked_times(&asked, 2), "not resumed: {:?}", asked.lock().unwrap());
+}
+
+/// Impostazioni › Modelli, «Scarica e configura» on Arc Heavy's card (`/earendel/models/download`
+/// with the level, Earendel's settings only): the download starts.
+#[test]
+fn settings_download_of_heavy_on_request_starts_it() {
+    let (f, _seen, asked) = world_heavy_on_request();
+    let body = json!({"role": "heavy"});
+    assert_eq!(request_with(f.port(), "POST", "/earendel/models/download", Some(body.clone()), &[]).0, 403, "admin only");
+    assert!(asked.lock().unwrap().is_empty());
+    let (status, reply) = request_with(f.port(), "POST", "/earendel/models/download", Some(body), &[("X-Earendel-Admin", "admin-0123456789abcdef")]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&reply));
+    assert!(heavy_asked(&asked), "Heavy's download did not start: {:?}", asked.lock().unwrap());
+}
+
 #[test]
 fn background_downloads_can_be_paused_and_resumed() {
     let (port, _seen, _f, d) = world_pending();
@@ -1049,7 +1183,9 @@ fn a_heavy_file_short_of_memory_answers_at_once_with_the_reason() {
             }
         }
         c.one_model = true;
-        c.memory_budget_gb = Some(41.23);
+        // A budget that plans this Heavy (38.8 + the 5 GB margin in 45.0; founder 2026-11-26: a level is
+        // planned only when it can load beside the apps), and a Mac short of memory now.
+        c.memory_budget_gb = Some(45.0);
         c.available_memory = Some(Arc::new(|| Some(30.0)));
     });
     let started = std::time::Instant::now();
@@ -2616,4 +2752,90 @@ fn a_job_never_unloads_a_loaded_heavy_for_slots_or_room() {
     assert_eq!(unloads("qwen3.6-35b-coding"), heavy_unloads, "a loaded Heavy is not reloaded for room");
     let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
     assert_eq!((status, unloads("qwen3.6-35b-coding")), (200, heavy_unloads), "the job's request runs on it");
+}
+
+/// The setup asks the engine which level it keeps for work (`working` in `/earendel/downloads`) and
+/// warms that one, not Heavy by name (founder 2026-11-26: on 64 GB it is Medium; the setup warmed Heavy
+/// and showed «Arc Heavy pronto» on a Mac whose plan keeps another level).
+#[test]
+fn the_downloads_say_which_level_the_engine_keeps_for_work() {
+    let w = world_with(vec![], |c| {
+        c.one_model = true;
+        c.memory_budget_gb = Some(45.0);
+    });
+    let (_, body) = request(w.port, "GET", "/earendel/downloads", None);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    // This world's Heavy takes 25.35 GB (q4_figures): 30.35 with the margin fits 45.0.
+    assert_eq!(v["working"], "qwen3.6:35b-coding", "{v}");
+    let (_, body) = request(world_with(vec![], |_| {}).port, "GET", "/earendel/downloads", None);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["working"], Value::Null, "no budget, no plan");
+}
+
+/// The level a chat turn ran at: in the done frame, and kept by the turn id the chat filter puts in
+/// the options so the page can show it beside the answer's model (2026-11-29).
+#[test]
+fn the_level_a_turn_ran_at_is_reported_and_kept_by_turn() {
+    let w = world(vec![]);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "think": true,
+        "options": {"thinking_budget_tokens": 768, "earendel_turn": "msg-1"}, "messages": [{"role": "user", "content": "2+2"}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["earendel_reasoning"]["level"], "acceso");
+    assert_eq!(v["earendel_reasoning"]["tokens"], 768, "a caller's own cap is said");
+    let (status, body) = request(w.port, "GET", "/earendel/reasoning/applied?turn=msg-1,msg-2", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["turns"]["msg-1"]["level"], "acceso");
+    assert!(v["turns"].get("msg-2").is_none());
+    let seen = w.seen.lock().unwrap();
+    let (_, _, sent) = seen.iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").unwrap();
+    assert!(sent.get("earendel_turn").is_none() && sent["options"].is_null(), "the turn id stays in the engine: {sent}");
+    drop(seen);
+    let (status, body) = request(w.port, "GET", "/earendel/reasoning", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["models"]["qwen3.5:9b"]["levels"].as_array().is_some_and(|l| l.iter().any(|x| x["id"] == "acceso")), "{v}");
+}
+
+/// A GGUF header with string metadata only, for /api/show.
+fn gguf_with(meta: &[(&str, &str)]) -> Vec<u8> {
+    let mut b = b"GGUF".to_vec();
+    b.extend(3u32.to_le_bytes());
+    b.extend(0u64.to_le_bytes());
+    b.extend((meta.len() as u64).to_le_bytes());
+    for (k, v) in meta {
+        b.extend((k.len() as u64).to_le_bytes());
+        b.extend(k.as_bytes());
+        b.extend(8u32.to_le_bytes());
+        b.extend((v.len() as u64).to_le_bytes());
+        b.extend(v.as_bytes());
+    }
+    b.extend(vec![0u8; 256]);
+    b
+}
+
+/// misura-ragionamento, 2026-11-29: Gemma 4's template marks reasoning with `<|think|>`, not `<think>`,
+/// so /api/show did not declare «thinking» and every job turn on Medium sent think: false. Thinking
+/// support now comes from what the template reads.
+#[test]
+fn show_declares_thinking_for_a_template_that_reads_enable_thinking_without_think_tags() {
+    let dir = scratch("facade-gemma");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let template = "{%- set enable_thinking = enable_thinking | default(false) -%}{%- if enable_thinking -%}<|think|>{%- endif -%}";
+    let gemma = ollama.model_v2("gemma4", "26b", &gguf_with(&[("general.architecture", "gemma4"), ("general.name", "gemma-4-26B-A4B-it"), ("tokenizer.chat_template", template)]), None, json!({}));
+    let catalog = Catalog::new(vec![Entry::new("qwen3.8:27b", Role::Medium, "gemma4", "26b", &gemma.manifest)]);
+    let (router, _seen, _slots) = fake_router(vec![]);
+    let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
+    cfg.listen_port = 0;
+    cfg.registry = String::new();
+    let facade = Facade::start(cfg).unwrap();
+    let (status, body) = request(facade.port(), "POST", "/api/show", Some(json!({"model": "qwen3.8:27b"})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let show: Value = serde_json::from_slice(&body).unwrap();
+    assert!(show["capabilities"].as_array().unwrap().iter().any(|c| c == "thinking"), "{show}");
+    let (_, body) = request(facade.port(), "GET", "/earendel/reasoning", None);
+    let table: Value = serde_json::from_slice(&body).unwrap();
+    let row = &table["models"]["qwen3.8:27b"];
+    assert_eq!((row["family"].clone(), row["template_default_on"].clone(), row["server_default_on"].clone()), (json!("gemma4"), json!(false), json!(true)), "{table}");
+    assert_eq!(row["named_levels"], json!(false), "only on and off: no levels of ours");
 }

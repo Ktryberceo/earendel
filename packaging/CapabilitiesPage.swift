@@ -59,7 +59,7 @@ struct CapabilityModel: Equatable {
         guard let context else { return L("contesto non applicabile") }
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
-        formatter.locale = Locale(identifier: "it_IT")
+        formatter.locale = L10n.locale
         return L("contesto \(formatter.string(from: NSNumber(value: context)) ?? String(context)) token")
     }
 }

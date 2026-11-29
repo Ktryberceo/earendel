@@ -132,7 +132,7 @@ request.
 ## App run plan (waits for the coordinator)
 
 Preconditions: Giuseppe's OK to quit Docker Desktop (it also stops other projects' containers:
-DISCTALE's Postgres, a Kubernetes cluster); the rc1 real-app test finished; no other inference
+another project's Postgres, a Kubernetes cluster); the rc1 real-app test finished; no other inference
 (`/api/ps` empty, no bench process) and the build lock free.
 
 1. Build: `EARENDEL_DIST_DIR=<scratch dist> bash scripts/build-mac-app.sh` under the build lock

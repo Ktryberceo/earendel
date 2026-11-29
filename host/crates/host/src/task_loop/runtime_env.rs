@@ -736,6 +736,15 @@ impl NativeEnv {
             scope,
         );
         close_dropped_board(&job.job.board(), &ran);
+        // The same for its journal, which the job list reads (prova guidata 2026-11-27: «Running»
+        // and counting after a Stop).
+        if let Some(journal) = job.job.journal() {
+            match &ran {
+                Err(RtErr::Cancelled) => earendel_job::journal::close_dropped(&journal, "cancelled"),
+                Err(RtErr::Expired(_)) => earendel_job::journal::close_dropped(&journal, "failed"),
+                _ => {}
+            }
+        }
         record_lesson_job(&self.0.host, job, &ran);
         ran
     }
@@ -762,13 +771,19 @@ impl NativeEnv {
             configure_job(&job, &settings);
         }
         if job.kind.tool_loop {
-            // view_image is offered only with the vision model installed (final2, 2026-11-25).
+            // view_image is offered only with the vision model installed (final2, 2026-11-25) and
+            // room for it beside the job's model (job n2, 2026-11-26: memory «one»).
             let ollama = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-            job.attrs.lock().unwrap_or_else(|e| e.into_inner()).vision = crate::capabilities::vision_installed(crate::capabilities::ollama_models(&ollama).as_deref());
+            let vision = crate::capabilities::job_vision(crate::capabilities::ollama_models(&ollama).as_deref(), crate::capabilities::ollama_ps(&ollama).as_deref());
+            job.attrs.lock().unwrap_or_else(|e| e.into_inner()).vision = vision;
         }
         // Impostazioni › Avanzate › Limiti di Arc (today's values when nothing was chosen).
         let arc = crate::arc_settings::ArcSettings::current();
         apply_limits(&mut job.st().tl.cfg, &arc);
+        // How much Arc thinks while it works: the chat's choice for this job, else the model's
+        // (Impostazioni › Modelli), else the measured rules (earendel_core::thinking).
+        let chosen = earendel_job::jobs_py::get(&job.contract(), "thinking").as_str().map(str::to_string);
+        job.st().tl.cfg.think_level = arc.job_level(chosen.as_deref(), &model_name, engine_job_default(&model_name).as_deref());
         // Builder parts at once: as many as the engine's slots for this model (1 with Ollama), and
         // never more than the person allows (Modelli › Sotto-agenti in parallelo).
         let (parallel, memory_limited) = engine_slots(&model_name);
@@ -1424,7 +1439,9 @@ impl Env for NativeEnv {
 
     fn workspace(&self, root: &str) -> R<Value> {
         let cancel = earendel_sandbox::exec::Event::new();
-        let rust = RustWs::open(std::path::Path::new(root), &self.0.config, self.0.migrate.as_deref(), cancel.clone()).map_err(rt_job)?;
+        // Impostazioni › Sicurezza › Terminale di Arc, read when the job's workspace opens.
+        let level = crate::arc_settings::ArcSettings::current().terminal_level;
+        let rust = RustWs::open_at(std::path::Path::new(root), &self.0.config, self.0.migrate.as_deref(), cancel.clone(), &level).map_err(rt_job)?;
         Ok(self.put(Obj::Workspace(Arc::new(NativeWs { rust, cancel }))))
     }
 
@@ -1675,6 +1692,20 @@ fn engine_slots(model: &str) -> (usize, bool) {
     let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/slots"), 1.0);
     let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok();
     (slots_in(reply.as_deref(), model), memory_limited_in(reply.as_deref(), model))
+}
+
+/// The model's job default in the engine's table (`GET /earendel/reasoning`, earendel_core::thinking
+/// `job_default`); None when the engine does not say (Ollama, an older engine, no answer within
+/// five seconds) and never from the tests (the app's engine may be running on this Mac).
+fn engine_job_default(model: &str) -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/reasoning"), 5.0);
+    let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()?;
+    let table: Value = serde_json::from_slice(&reply).ok()?;
+    table["models"][model]["job_default"].as_str().map(str::to_string)
 }
 
 /// `POST /earendel/job/{what}` on the model port ("open", "close"): the engine's reply, or None

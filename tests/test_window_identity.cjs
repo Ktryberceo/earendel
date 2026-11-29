@@ -23,7 +23,9 @@ function fixture(origin = 'http://127.0.0.1:47321') {
   vm.runInNewContext(source, {window, location, URL, Request: BrowserRequest, Headers,
     document: {addEventListener() {}}, Date, localStorage: {getItem: () => 'it-IT', setItem() {}},
     // The Stop button's poll (every 2 s) is not what these tests check: timers never fire here.
-    setInterval() { return 0; }, setTimeout() { return 0; }});
+    setInterval() { return 0; }, setTimeout() { return 0; },
+    // The Stop button also watches the page for changes; the page never changes here.
+    MutationObserver: class { observe() {} }});
   return {window, requests, Request: BrowserRequest};
 }
 

@@ -21,7 +21,9 @@ pub const TURN_OUTPUT_TOKENS: i64 = 8192;
 /// temperature 0 is what the Qwen cards warn against (repetition, endless loops), and a model run
 /// without thinking loses most of its published coding ability (2026-10-20, M1.9).
 pub const ACTOR_THINK: bool = true;
-pub const ACTOR_OUTPUT_TOKENS: i64 = 16384;
+/// The model's maximum (founder, 2026-11-29): a turn may write as far as the context it is served
+/// with; the turn's call sends that model's own context (`num_ctx_for`).
+pub const ACTOR_OUTPUT_TOKENS: i64 = ACTOR_NUM_CTX;
 /// The default actor context; `actor_num_ctx()` is what the job uses.
 pub const ACTOR_NUM_CTX: i64 = 262144;
 
@@ -48,8 +50,26 @@ pub const REVIEW_BLOCKS_PER_JOB: i64 = 2;
 /// Acceptance by execution likewise: a stated example can be unreliable (cluster numbers in another order,
 /// a file the spec could not describe) and once took all 80 turns of a correct program (2026-10-25 bench).
 pub const ACCEPTANCE_BLOCKS_PER_JOB: i64 = 3;
-/// ~4k tokens; p99 of real turns is 14 KB, runaways went to 60 KB (M1.15).
-pub const ACTOR_THINK_BUDGET_BYTES: i64 = 16 * 1024;
+/// No stop of ours on a turn's thinking (founder, 2026-11-29; it was 16 KiB, M1.15: p99 of real turns
+/// 14 KB, runaways to 60 KB). 0 sends none. A turn that ends with reasoning and no tool call gets an
+/// «act now» turn next, as a stopped one did.
+pub const ACTOR_THINK_BUDGET_BYTES: i64 = 0;
+
+/// How a job's turn thinks when the person chose a level (earendel_core::thinking; in the chat for
+/// this job, or per model in Impostazioni › Modelli): the `think` to send. `None` (no choice,
+/// Automatico or a word that is no level) keeps the job's rule (think when the model can).
+pub fn chosen_thinking(level: &str) -> Option<Value> {
+    use earendel_core::thinking::{OFF, OLD_LEVELS, ON};
+    // The chat's old token levels only capped thinking, never turned it on: no choice.
+    if OLD_LEVELS.contains(&level) {
+        return None;
+    }
+    match level {
+        OFF => Some(json!(false)),
+        ON => Some(json!(true)),
+        other => other.strip_prefix("effort:").filter(|v| !v.is_empty()).map(|v| json!(v)),
+    }
+}
 /// The model and its prompt cache outlive a person trying the program (M1.15).
 pub const KEEP_ALIVE: &str = "30m";
 pub const STREAM_LIMIT_BYTES: usize = 48 * 1024 * 1024;
@@ -120,6 +140,15 @@ pub const COMMAND_TOOLS: [&str; 6] = ["python3", "python", "node", "rustc", "ffm
 pub const SHELL_ARGV: [&str; 2] = ["/bin/sh", "-c"];
 
 pub const TOOL_INSTRUCTION: &str = include_str!("jobs_texts/tools_tool_instruction.txt");
+/// The sentence of [`TOOL_INSTRUCTION`] that states the protected terminal's wall, and what an
+/// open terminal's job reads in its place (Settings › Security › Arc's terminal).
+pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no network except the loopback ports in $EARENDEL_TEST_PORTS, and nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
+pub const TERMINAL_OPEN: &str = "The person opened this terminal for the job: it is the Mac's own, with the network and every folder and program their account reaches, and libraries can be downloaded. Work in the project folder unless the request needs something outside it: what a command changes outside the project the person cannot undo from the app.";
+
+/// The system instruction for a job whose terminal is at `level` ("open" swaps the wall sentence).
+pub fn instruction_for(instruction: &str, level: &str) -> String {
+    if level == "open" { instruction.replace(TERMINAL_WALL, TERMINAL_OPEN) } else { instruction.to_string() }
+}
 /// The same instruction for jobs without the shell (bench/run.py --no-shell), as before 2026-10-24.
 pub const NO_SHELL_INSTRUCTION: &str = include_str!("jobs_texts/tools_no_shell_instruction.txt");
 pub const REAL_INPUT_REQUIRED_NOTE: &str = include_str!("jobs_texts/tools_real_input_required_note.txt");
@@ -432,6 +461,9 @@ pub struct ToolsConfig {
     pub subagent_turns: i64,
     pub subagent_wall_s: f64,
     pub subagent_think_bytes: i64,
+    /// The level the person chose for this job's thinking ([`chosen_thinking`]); `None` keeps the
+    /// measured rules for the turns and the subagents.
+    pub think_level: Option<String>,
     /// A model the engine is still loading (503: it waits for memory) is asked again every this many
     /// seconds, for at most `model_wait_limit_s`, within the job's time (live final27t, 2026-11-03).
     pub model_wait_poll_s: f64,
@@ -465,6 +497,7 @@ impl Default for ToolsConfig {
             subagent_turns: crate::developer_subagent::MAX_TURNS,
             subagent_wall_s: crate::developer_subagent::WALL_LIMIT_S,
             subagent_think_bytes: crate::developer_subagent::THINK_BUDGET_BYTES as i64,
+            think_level: None,
             model_wait_poll_s: MODEL_WAIT_POLL_S,
             model_wait_limit_s: MODEL_WAIT_LIMIT_S,
         }
@@ -807,8 +840,13 @@ pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
     if name != "run_command" || !py::truthy(get(result, "ok")) || get(result, "exit_code") != &json!(0) || py::truthy(get(arguments, "stdin")) {
         return None;
     }
-    let command = text::split_ws(&py::str_of(if get(arguments, "command").is_null() { &Value::Null } else { get(arguments, "command") })).join(" ");
-    let command = if py::truthy(get(arguments, "command")) { command } else { String::new() };
+    let raw = if py::truthy(get(arguments, "command")) { without_comments(&py::str_of(get(arguments, "command"))) } else { String::new() };
+    let command = text::split_ws(&raw).join(" ");
+    // A help or a version is not a use of the program (collaudo-finale 2026-11-26: «python3 main.py
+    // --help» was the delivery's command).
+    if asks_help(&command) {
+        return None;
+    }
     let stdout = if py::truthy(get(result, "stdout")) { py::str_of(get(result, "stdout")) } else { String::new() };
     let output = py::splitlines(&stdout).into_iter().map(text::strip).find(|l| !l.is_empty()).unwrap_or("").to_string();
     let program = pyre!(r"^(?:\./)?build/app(?:\s|$)|^(?:python3?|node)\s+[\w./-]+\.(?:py|mjs|cjs|js)(?:\s|$)|^(?:bash|zsh|sh)\s+[\w./-]+\.(?:sh|bash|zsh)(?:\s|$)");
@@ -816,6 +854,48 @@ pub fn example(name: &str, arguments: &Value, result: &Value) -> Option<Value> {
         return None;
     }
     Some(json!({"command": command, "output": text::head(&output, 80)}))
+}
+
+/// A run that only asks the program for its help or version (`-h`, `--help`, `--version`).
+pub fn asks_help(command: &str) -> bool {
+    command.split_whitespace().any(|w| matches!(w, "-h" | "--help" | "--version"))
+}
+
+/// A command without the shell comments the model wrote in it (collaudo-finale i1, 2026-11-26: «# Wait,
+/// why is TOTALE…» among the delivery's facts): a `#` that starts a word outside quotes ends its line.
+/// From a here-document on, the lines are the file's, kept as they are. Empty lines are dropped.
+pub fn without_comments(command: &str) -> String {
+    let mut kept: Vec<String> = Vec::new();
+    let mut lines = command.lines();
+    while let Some(line) = lines.next() {
+        let (mut quote, mut escaped, mut previous) = (None::<char>, false, ' ');
+        let mut end = line.len();
+        for (i, c) in line.char_indices() {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' && quote != Some('\'') {
+                escaped = true;
+            } else if let Some(q) = quote {
+                if c == q {
+                    quote = None;
+                }
+            } else if c == '\'' || c == '"' {
+                quote = Some(c);
+            } else if c == '#' && previous.is_whitespace() {
+                end = i;
+                break;
+            }
+            previous = c;
+        }
+        let code = line[..end].trim_end();
+        if !code.trim().is_empty() {
+            kept.push(code.to_string());
+        }
+        if code.contains("<<") {
+            kept.extend(lines.by_ref().map(str::to_string));
+        }
+    }
+    kept.join("\n")
 }
 
 /// The words of a run that name a file: a relative path with an extension or a folder, never an
@@ -903,32 +983,37 @@ pub fn step_row(name: &str, arguments: &Value, result: &Value, seconds: f64) -> 
 pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let ok = if py::truthy(get(result, "ok")) { "\u{2713}" } else { "\u{2717}" };
     let arg = |key: &str| if py::has(arguments, key) { get(arguments, key).clone() } else { s("") };
+    // The person's language (prova guidata 2026-11-27: Italian rows in the English app).
+    let t = earendel_i18n::pick;
     let what = match name {
-        "list_files" => "guarda i file del progetto".to_string(),
-        "read_file" => format!("legge {}", code(&arg("path"), 80)),
-        "notebook_edit" => format!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
-        "ask_person" => format!("chiede alla persona: {}", code(&arg("question"), 80)),
-        "command_status" => format!("guarda il comando in sottofondo {}", py::str_of(&arg("id"))),
-        "view_image" => format!("guarda l\u{2019}immagine {}", code(&arg("path"), 80)),
-        "query_table" if py::truthy(&arg("sql")) => format!("interroga la tabella {}: {}", code(&arg("path"), 60), code(&arg("sql"), 120)),
-        "query_table" => format!("guarda la tabella {}", code(&arg("path"), 80)),
-        "search_files" => format!("cerca nei file: {}", code(&if py::truthy(&arg("pattern")) { arg("pattern") } else { arg("glob") }, 80)),
-        "write_file" => format!("scrive {}", code(&arg("path"), 80)),
-        "apply_edit" => format!("modifica {}", code(&arg("path"), 80)),
-        "delete_file" => format!("elimina {}", code(&arg("path"), 80)),
-        "run_check" => format!("controlla: {}", py::str_of(&arg("profile"))),
-        "run_command" => format!("esegue: {}", code(&arg("command"), 80)),
-        "try_input_variants" => format!("prova il programma su varianti di {}", code(&arg("input"), 80)),
-        "observe_app" => "apre l\u{2019}app e osserva la finestra".to_string(),
-        "check_web" => "apre la pagina nel browser e la prova".to_string(),
-        "update_plan" => "aggiorna il piano".to_string(),
-        "read_skill" => format!("consulta la guida {}", code(&arg("name"), 80)),
-        "install_package" => "chiede un pacchetto".to_string(),
-        "web_search" => format!("cerca sul web: {}", code(&arg("query"), 80)),
-        "read_web_page" => format!("legge la pagina {}", code(&arg("url"), 80)),
+        "list_files" => t("guarda i file del progetto", "lists the project files").to_string(),
+        "read_file" => format!("{} {}", t("legge", "reads"), code(&arg("path"), 80)),
+        "notebook_edit" => match earendel_i18n::english() {
+            true => format!("edits cell {} of {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
+            false => format!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
+        },
+        "ask_person" => format!("{} {}", t("chiede alla persona:", "asks the person:"), code(&arg("question"), 80)),
+        "command_status" => format!("{} {}", t("guarda il comando in sottofondo", "looks at the background command"), py::str_of(&arg("id"))),
+        "view_image" => format!("{} {}", t("guarda l\u{2019}immagine", "looks at the image"), code(&arg("path"), 80)),
+        "query_table" if py::truthy(&arg("sql")) => format!("{} {}: {}", t("interroga la tabella", "queries the table"), code(&arg("path"), 60), code(&arg("sql"), 120)),
+        "query_table" => format!("{} {}", t("guarda la tabella", "looks at the table"), code(&arg("path"), 80)),
+        "search_files" => format!("{} {}", t("cerca nei file:", "searches the files:"), code(&if py::truthy(&arg("pattern")) { arg("pattern") } else { arg("glob") }, 80)),
+        "write_file" => format!("{} {}", t("scrive", "writes"), code(&arg("path"), 80)),
+        "apply_edit" => format!("{} {}", t("modifica", "edits"), code(&arg("path"), 80)),
+        "delete_file" => format!("{} {}", t("elimina", "deletes"), code(&arg("path"), 80)),
+        "run_check" => format!("{} {}", t("controlla:", "checks:"), py::str_of(&arg("profile"))),
+        "run_command" => format!("{} {}", t("esegue:", "runs:"), code(&arg("command"), 80)),
+        "try_input_variants" => format!("{} {}", t("prova il programma su varianti di", "tries the program on variants of"), code(&arg("input"), 80)),
+        "observe_app" => t("apre l\u{2019}app e osserva la finestra", "opens the app and watches its window").to_string(),
+        "check_web" => t("apre la pagina nel browser e la prova", "opens the page in the browser and tries it").to_string(),
+        "update_plan" => t("aggiorna il piano", "updates the plan").to_string(),
+        "read_skill" => format!("{} {}", t("consulta la guida", "reads the guide"), code(&arg("name"), 80)),
+        "install_package" => t("chiede un pacchetto", "asks for a package").to_string(),
+        "web_search" => format!("{} {}", t("cerca sul web:", "searches the web:"), code(&arg("query"), 80)),
+        "read_web_page" => format!("{} {}", t("legge la pagina", "reads the page"), code(&arg("url"), 80)),
         "connector_read" => crate::connector_tool::step_text(arguments),
         "connector_write" => crate::connector_tool::write_step_text(arguments),
-        "finish" => "consegna il lavoro".to_string(),
+        "finish" => t("consegna il lavoro", "delivers the work").to_string(),
         other => other.to_string(),
     };
     let reason = get(result, "reason");
@@ -937,7 +1022,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     } else if py::truthy(get(result, "ok")) {
         String::new()
     } else {
-        "non riuscito".to_string()
+        t("non riuscito", "failed").to_string()
     };
     if name == "update_plan" {
         if let Some(steps) = get(arguments, "steps").as_array() {
@@ -947,7 +1032,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
                 .map(|x| get(x, "step").clone())
                 .collect();
             detail = match doing.first() {
-                Some(first) => format!("ora: {}", text::head(&py::str_of(first), 80)),
+                Some(first) => format!("{} {}", t("ora:", "now:"), text::head(&py::str_of(first), 80)),
                 None => String::new(),
             };
         }
@@ -1069,6 +1154,22 @@ mod environment_gap_tests {
         assert_eq!(ToolsConfig::default().max_calls_per_turn, MAX_CALLS_PER_TURN);
     }
 
+    /// Founder decision 2026-11-26: the job is told the terminal it really has. The protected one is
+    /// a normal terminal closed outside the project; the open one has no wall, and no text still
+    /// says «writes only in build/».
+    #[test]
+    fn the_instruction_describes_the_terminal_of_the_level() {
+        assert!(TOOL_INSTRUCTION.contains(TERMINAL_WALL), "the wall sentence is in the instruction");
+        assert_eq!(instruction_for(TOOL_INSTRUCTION, "protected"), TOOL_INSTRUCTION);
+        assert_eq!(instruction_for(TOOL_INSTRUCTION, "ask"), TOOL_INSTRUCTION);
+        let open = instruction_for(TOOL_INSTRUCTION, "open");
+        assert!(open.contains(TERMINAL_OPEN) && !open.contains("is closed"), "{open}");
+        let run_command = tools().as_array().unwrap().iter().find(|t| t["function"]["name"] == "run_command").unwrap()["function"]["description"].as_str().unwrap().to_string();
+        for text in [TOOL_INSTRUCTION, run_command.as_str()] {
+            assert!(!text.contains("only in build/") && text.contains("anywhere in the project") && text.contains("pytest") && text.contains("cargo"), "{text}");
+        }
+    }
+
     #[test]
     fn the_actor_context_accepts_only_powers_of_two_in_range() {
         // test_environment_gaps.ContextSwitch: '', '131072', '100000', 'x'. Anything else is 262144,
@@ -1130,6 +1231,27 @@ mod step_row_tests {
         assert!(row["output"].as_str().unwrap().chars().count() <= STEP_TAIL_CHARS);
         let row = step_row("write_file", &json!({"path": "src/`main`.rs", "content": "fn main() {}"}), &json!({"ok": true}), 0.2);
         assert_eq!((row["name"].as_str().unwrap(), &row["arguments"], &row["output"]), ("✓ scrive src/'main'.rs · 0 s", &json!({"path": "src/`main`.rs"}), &json!("")));
+    }
+
+    /// Prova guidata 2026-11-27: the English app showed «aggiorna il piano», «esegue: cargo init»,
+    /// «controlla: cargo_test» in a job's rows. The rows follow the app's language.
+    #[test]
+    fn the_rows_follow_the_apps_language() {
+        earendel_i18n::FORCED.with(|f| f.set(Some(true)));
+        let rows = [
+            step_text("run_command", &json!({"command": "cargo init"}), &json!({"ok": true})),
+            step_text("run_check", &json!({"profile": "cargo_test"}), &json!({"ok": false})),
+            step_text("list_files", &json!({}), &json!({"ok": true})),
+            step_text("write_file", &json!({"path": "src/main.rs"}), &json!({"ok": true})),
+            step_text("update_plan", &json!({"steps": [{"step": "Write the parser", "status": "doing"}]}), &json!({"ok": true})),
+            crate::connector_tool::step_text(&json!({"connector": "GitHub", "tool": "issues"})),
+            crate::connector_tool::step_text(&json!({"connector": "GitHub"})),
+            crate::connector_tool::write_step_text(&json!({"connector": "GitHub", "tool": "comment"})),
+        ];
+        earendel_i18n::FORCED.with(|f| f.set(None));
+        assert_eq!(rows[..5], ["✓ runs: `cargo init`", "✗ checks: cargo_test (failed)", "✓ lists the project files", "✓ writes `src/main.rs`",
+                               "✓ updates the plan (now: Write the parser)"].map(String::from));
+        assert_eq!(rows[5..], ["reads from GitHub: issues", "looks at what GitHub offers", "changes on GitHub: comment"].map(String::from));
     }
 }
 

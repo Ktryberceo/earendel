@@ -587,7 +587,12 @@ pub fn project_request(body: &Value, routes: &di::Routes) -> Value {
             return rea;
         }
     }
-    di::developer_request(body, true, routes).unwrap_or(Value::Null)
+    let mut contract = di::developer_request(body, true, routes).unwrap_or(Value::Null);
+    // The level the person picked in the chat for this job (completion.rs; earendel_core::thinking).
+    if let (Some(level), Value::Object(c)) = (body.get(crate::chat_agent::JOB_THINKING_KEY).and_then(Value::as_str), &mut contract) {
+        c.insert("thinking".into(), json!(level));
+    }
+    contract
 }
 
 /// `is_rea(contract)`.
@@ -690,16 +695,64 @@ pub fn shell_path(path: &str, home: &str) -> String {
 
 /// Arc's own account of the change, labelled as such, before the download line (rc1 row 34: a
 /// question about an attached script got the corrected file and no word on what was wrong).
+/// Arc's account keeps its lines (paragraphs, headings, lists: prova guidata 2026-11-27, «pong»),
+/// spaces at line ends and runs of blank lines dropped; a long one is cut at a line, with «…».
+const SUMMARY_CHARS: usize = 2400;
+
+/// A job chat's title: a real one stays; Open WebUI's placeholder («New Chat», «Nuova chat») or none
+/// becomes the request's opening words, like a chat the host creates (prova guidata 2026-11-28).
+pub fn job_chat_title(current: &str, request: &str) -> String {
+    let current = current.trim();
+    if current.is_empty() || current.eq_ignore_ascii_case("new chat") || current.eq_ignore_ascii_case("nuova chat") {
+        return crate::chat_commands::titled(request, tr("Progetto locale"));
+    }
+    current.to_string()
+}
+
 pub fn with_summary(text: &str, summary: &Value) -> String {
-    let summary = pycompat::text::split_ws(summary.as_str().unwrap_or("")).join(" ");
-    if summary.is_empty() {
+    let raw = summary.as_str().unwrap_or("");
+    let mut lines: Vec<String> = Vec::new();
+    for line in raw.lines().map(|l| l.trim_end().to_string()) {
+        if line.trim().is_empty() && lines.last().is_none_or(|l| l.is_empty()) {
+            continue;
+        }
+        lines.push(if line.trim().is_empty() { String::new() } else { line });
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
         return text.to_string();
     }
-    let summary = if summary.chars().count() > 600 { format!("{}…", summary.chars().take(600).collect::<String>()) } else { summary };
+    let one_line = lines.len() == 1;
+    let mut kept = String::new();
+    let mut cut = false;
+    for line in &lines {
+        if kept.chars().count() + line.chars().count() + 1 > SUMMARY_CHARS {
+            cut = true;
+            break;
+        }
+        if !kept.is_empty() {
+            kept.push('\n');
+        }
+        kept.push_str(line);
+    }
+    if kept.is_empty() {
+        kept = lines[0].chars().take(SUMMARY_CHARS).collect();
+        cut = true;
+    }
+    if cut {
+        kept = format!("{}\n…", kept.trim_end());
+        if one_line {
+            kept = kept.replace("\n…", "…");
+        }
+    }
     let tail = tr("\n\nSe vuoi una copia, usa Scarica.");
-    match text.strip_suffix(tail) {
-        Some(head) => trf!("{}\n\nCosa ho fatto: {}{}", head, summary, tail),
-        None => trf!("{}\n\nCosa ho fatto: {}", text, summary),
+    match (text.strip_suffix(tail), one_line) {
+        (Some(head), true) => trf!("{}\n\nCosa ho fatto: {}{}", head, kept, tail),
+        (None, true) => trf!("{}\n\nCosa ho fatto: {}", text, kept),
+        (Some(head), false) => trf!("{}\n\nCosa ho fatto:\n\n{}{}", head, kept, tail),
+        (None, false) => trf!("{}\n\nCosa ho fatto:\n\n{}", text, kept),
     }
 }
 
@@ -870,50 +923,116 @@ pub fn chained_example(rows: &[Value], exists: &dyn Fn(&str) -> bool) -> Option<
     let file_word = pycompat::pyre!(r"^[\w./-]*[\w-]\.[A-Za-z][A-Za-z0-9]{0,4}$|^[\w.-]+/[\w./-]+$");
     let names_file = |w: &str| !w.starts_with('-') && file_word.is_match(w);
     let found = |cwd: &[String], w: &str| !w.starts_with('/') && inside(cwd, w).is_some_and(|p| exists(&p.join("/")));
-    'rows: for row in rows.iter().rev() {
-        let line = match (row.get("phase").and_then(Value::as_str), row.get("command").and_then(Value::as_str)) {
-            (Some("command"), Some(line)) => line,
-            _ => continue,
-        };
-        if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) {
-            continue;
-        }
-        if line.chars().count() > 200 || pycompat::pyre!(r#"[|;<>()$`*?\[\]{}~#\n'"\\]"#).is_search(line) || line.replace("&&", "").contains('&') {
-            continue;
-        }
-        let mut cwd: Vec<String> = Vec::new();
-        let mut ran = false;
-        for part in line.split("&&") {
-            let words: Vec<&str> = part.split_whitespace().collect();
-            match words.as_slice() {
-                ["mkdir", rest @ ..] if !rest.is_empty() && rest.iter().all(|w| *w == "-p" || (!w.starts_with('/') && inside(&cwd, w).is_some())) => {}
-                ["cd", dir] if !dir.starts_with('/') => match inside(&cwd, dir) {
-                    Some(next) => cwd = next,
-                    None => continue 'rows,
-                },
-                [program, file, rest @ ..] if INTERPRETERS.contains(program) && script.is_match(file) && !file.starts_with('/') && !is_test(file) => {
-                    if !std::iter::once(file).chain(rest.iter()).filter(|w| *w == file || names_file(w)).all(|w| found(&cwd, w)) {
-                        continue 'rows;
-                    }
-                    ran = true;
-                }
-                [program, rest @ ..] if cwd.is_empty() && matches!(*program, "build/app" | "./build/app") => {
-                    if !rest.iter().filter(|w| names_file(w)).all(|w| found(&cwd, w)) {
-                        continue 'rows;
-                    }
-                    ran = true;
-                }
-                _ => continue 'rows,
+    // A part that only writes a file the run then reads (`echo "…" > build/test.txt`, `touch x`), and one
+    // that only looks at what the run wrote (`ls -R .`, `cat out.csv`): collaudo-finale g3, i5 and h4,
+    // 2026-11-26, whose every real run was chained so, and whose delivery showed the program without
+    // its argument. Taken only when no plain chain qualifies; the run is shown without them.
+    let writes_file = pycompat::pyre!(concat!(
+        r#"^(?:(?:echo|printf)\s+(?:-[ne]+\s+)?(?:"[^"$`\\]*"|'[^']*'|[\w.,:!?=+-]+(?:\s+[\w.,:!?=+-]+)*)\s*>>?\s*(?!/)(?![\w./-]*\.\.)[\w./-]+"#,
+        r"|touch(?:\s+(?!/)(?![\w./-]*\.\.)[\w./-]+)+)$"));
+    let looks = pycompat::pyre!(r"^(?:ls|cat|head|tail|wc)(?:\s+[\w./-]+)*$");
+    for lenient in [false, true] {
+        'rows: for row in rows.iter().rev() {
+            let line = match (row.get("phase").and_then(Value::as_str), row.get("command").and_then(Value::as_str)) {
+                (Some("command"), Some(line)) => line,
+                _ => continue,
+            };
+            if row.get("ok") != Some(&json!(true)) || row.get("exit_code") != Some(&json!(0)) || row.get("with_stdin") == Some(&json!(true)) {
+                continue;
             }
+            // The model's comments are not part of the run (collaudo-finale i1, 2026-11-26).
+            let line = earendel_job::developer_tools::without_comments(line);
+            let mut parts: Vec<&str> = line.split("&&").map(str::trim).collect();
+            let mut looked = false;
+            if lenient {
+                while parts.len() > 1 && parts.last().is_some_and(|p| looks.is_match(p)) {
+                    parts.pop();
+                    looked = true;
+                }
+                while parts.len() > 1 && writes_file.is_match(parts[0]) {
+                    parts.remove(0);
+                }
+            }
+            let line = parts.join(" && ");
+            let line = line.as_str();
+            // A help or a version is not a use of the program (collaudo-finale 2026-11-26).
+            if earendel_job::developer_tools::asks_help(line) {
+                continue;
+            }
+            if line.chars().count() > 200 || pycompat::pyre!(r#"[|;<>()$`*?\[\]{}~#\n'"\\]"#).is_search(line) || line.replace("&&", "").contains('&') {
+                continue;
+            }
+            let mut cwd: Vec<String> = Vec::new();
+            let mut ran = false;
+            for part in line.split("&&") {
+                let words: Vec<&str> = part.split_whitespace().collect();
+                match words.as_slice() {
+                    ["mkdir", rest @ ..] if !rest.is_empty() && rest.iter().all(|w| *w == "-p" || (!w.starts_with('/') && inside(&cwd, w).is_some())) => {}
+                    ["cd", dir] if !dir.starts_with('/') => match inside(&cwd, dir) {
+                        Some(next) => cwd = next,
+                        None => continue 'rows,
+                    },
+                    [program, file, rest @ ..] if INTERPRETERS.contains(program) && script.is_match(file) && !file.starts_with('/') && !is_test(file) => {
+                        if !std::iter::once(file).chain(rest.iter()).filter(|w| *w == file || names_file(w)).all(|w| found(&cwd, w)) {
+                            continue 'rows;
+                        }
+                        ran = true;
+                    }
+                    [program, rest @ ..] if cwd.is_empty() && matches!(*program, "build/app" | "./build/app") => {
+                        if !rest.iter().filter(|w| names_file(w)).all(|w| found(&cwd, w)) {
+                            continue 'rows;
+                        }
+                        ran = true;
+                    }
+                    _ => continue 'rows,
+                }
+            }
+            if !ran {
+                continue;
+            }
+            // After a look the first line out may be the look's: no «printed» then.
+            let output = if looked { "" } else { row.get("stdout_head").and_then(Value::as_str).unwrap_or("").lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("") };
+            let command = pycompat::text::split_ws(line).join(" ");
+            return Some(json!({"command": command, "output": pycompat::text::head(output, 80).replace('`', "'"), "chain": true, "folder": cwd.join("/")}));
         }
-        if !ran {
-            continue;
-        }
-        let output = row.get("stdout_head").and_then(Value::as_str).unwrap_or("").lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
-        let command = pycompat::text::split_ws(line).join(" ");
-        return Some(json!({"command": command, "output": pycompat::text::head(output, 80).replace('`', "'"), "chain": true, "folder": cwd.join("/")}));
     }
     None
+}
+
+/// The files under the project's `build/` that a person may look for after a run (results the job's
+/// commands wrote there, since they cannot write in the project folder: job e2, 2026-11-26), sorted;
+/// never the libraries, caches or hidden files, and not `build/app`, the program itself. Nor what a build
+/// leaves (collaudo-finale g3 and i5, 2026-11-26: `build/*.rcgu.o` listed as delivered): compiler objects
+/// and dependency files, the host's own copy of the cargo sources in `build/cargo`, and other compiled
+/// programs.
+pub fn build_outputs(root: &std::path::Path) -> Vec<String> {
+    const SKIP: [&str; 8] = ["venv", "node_modules", "__pycache__", ".pytest_cache", "cache", "target", "site-packages", "dist-info"];
+    const BY_PRODUCTS: [&str; 10] = ["o", "d", "rlib", "rmeta", "a", "pyc", "pyo", "class", "obj", "dylib"];
+    fn compiled(path: &std::path::Path) -> bool {
+        let mut head = [0u8; 4];
+        std::fs::File::open(path).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok()
+            && matches!(head, [0xcf, 0xfa, 0xed, 0xfe] | [0xce, 0xfa, 0xed, 0xfe] | [0xca, 0xfe, 0xba, 0xbe] | [0x7f, b'E', b'L', b'F'])
+    }
+    fn walk(dir: &std::path::Path, rel: &str, depth: usize, out: &mut Vec<String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || SKIP.iter().any(|s| name == *s || name.ends_with(s)) || out.len() > 200 || (rel == "build" && name == "cargo") {
+                continue;
+            }
+            let path = format!("{rel}/{name}");
+            let by_product = name.rsplit_once('.').is_some_and(|(_, ext)| BY_PRODUCTS.contains(&ext));
+            match entry.file_type() {
+                Ok(t) if t.is_dir() && depth < 3 => walk(&entry.path(), &path, depth + 1, out),
+                Ok(t) if t.is_file() && path != "build/app" && !by_product && !compiled(&entry.path()) => out.push(path),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&root.join("build"), "build", 0, &mut out);
+    out.sort();
+    out
 }
 
 /// The line a project card adds when its model (`model`) was still downloading in the embedded
@@ -1009,6 +1128,19 @@ pub fn person_command(command: &str, root: &std::path::Path) -> (String, Vec<&'s
 pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, desktop_name: Option<&str>, example: &Value, project_dir: Option<&str>, acceptance: &Value) -> R<String> {
     let runtime = py::dget(contract, "runtime")?;
     let window = py::truthy(&py::dget(contract, "needs_launch")?) && runtime.as_str() == Some("rust");
+    // A web page at the project's top (prova guidata 2026-11-27, «pong»: an index.html and a
+    // small server.py read as a Python command-line program): the page opens by itself beside the
+    // chat (ChatBrowser.swift), so the delivery says that, and no Terminal command.
+    let root = project_dir.filter(|d| !d.is_empty()).map(|d| local_dir(d, &std::env::var("HOME").unwrap_or_default()));
+    let has_page = root.as_ref().and_then(|r| std::fs::read_dir(r).ok()).is_some_and(|entries| {
+        entries.flatten().any(|e| e.file_name().to_str().is_some_and(|n| n.to_ascii_lowercase().ends_with(".html")) && e.path().is_file())
+    });
+    if !window && (has_page || py::dget(contract, "role")?.as_str() == Some("frontend")) {
+        return Ok(trf!(
+            "{} È una pagina web: si apre da sola nel browser accanto alla chat; il globo in alto la riapre, e la trovi anche in Artifacts.\n\nSe vuoi una copia, usa Scarica.",
+            delivery_headline(verification, concerns, acceptance)?
+        ));
+    }
     let kind = if window {
         tr("un’app con finestra")
     } else {
@@ -1085,6 +1217,15 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         text.push_str("\n\n");
         text.push_str(&trf!("Il comando lavora nella cartella {} del progetto: lì trovi i file che scrive.", folder));
     }
+    let outputs = build_outputs(&local_dir(dir, &std::env::var("HOME").unwrap_or_default()));
+    if !outputs.is_empty() {
+        let mut names: Vec<String> = outputs.iter().take(8).cloned().collect();
+        if outputs.len() > 8 {
+            names.push(trf!("e altri {}", outputs.len() - 8));
+        }
+        text.push_str("\n\n");
+        text.push_str(&trf!("I file in build/: {}.", names.join(", ")));
+    }
     for note in notes {
         text.push_str("\n\n");
         text.push_str(note);
@@ -1133,6 +1274,31 @@ pub fn run_only_failure_text(reason: &str) -> String {
 /// error's message: what happened and what to do next. It said «Non dichiaro un eseguibile
 /// disponibile» for every cause, a missing tool on a fresh Mac included.
 pub fn broken_job_text(reason: &str, notice: &str) -> String {
+    // A tool the Mac lacks, named with the way to get it (first install, 2026-11-26: a new user's Mac
+    // has no Node, no Rust and no Apple command line tools; the reason carries them after «: »).
+    if let Some(tools) = reason.strip_prefix("project_prerequisite_missing: ") {
+        let mut lines: Vec<&'static str> = Vec::new();
+        for tool in tools.split(", ") {
+            let line = match tool {
+                "node" => tr("Node.js non è installato su questo Mac: installalo da nodejs.org, poi chiedimelo di nuovo."),
+                "rustc" | "cargo" => tr("Rust non è installato su questo Mac: installalo da rustup.rs, poi chiedimelo di nuovo."),
+                "clang" => tr("Per compilare servono gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install, poi chiedimelo di nuovo."),
+                _ => continue,
+            };
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        if !lines.is_empty() {
+            let mut text = format!("{} {}", tr("Il lavoro non è partito."), lines.join(" "));
+            if !notice.is_empty() {
+                text.push_str("\n\n");
+                text.push_str(notice);
+            }
+            return text;
+        }
+    }
+    let reason = reason.split(": ").next().unwrap_or(reason);
     let (what, next) = match reason {
         "project_prerequisite_missing" => (
             tr("Il lavoro non è partito: su questo Mac manca lo strumento che serve a questo tipo di progetto (rustc e clang per Rust, python3 per Python, node per Node)."),

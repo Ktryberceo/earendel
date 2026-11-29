@@ -175,9 +175,11 @@ fn every_request_is_bounded_and_explicit_bounds_are_kept() {
     let chat = |options: Value, think: Value| json!({"model": "m", "messages": [{"role": "user", "content": "hi"}], "options": options, "think": think});
     let defaults = Map::new();
     let sent = translate::chat_request(&chat(json!({}), Value::Null), &defaults, "id").unwrap();
+    // Bounded by the model's maximum (the largest served context; the facade lowers it to the
+    // level's), never by a smaller number of ours; thinking has no cap of ours (founder, 2026-11-29).
     assert_eq!(sent["max_tokens"], json!(translate::DEFAULT_OUTPUT_TOKENS));
-    assert_eq!(sent["thinking_budget_tokens"], json!(translate::DEFAULT_THINKING_TOKENS), "thinking on by default: bounded too");
-    assert!(translate::DEFAULT_THINKING_TOKENS < translate::DEFAULT_OUTPUT_TOKENS, "room left for the answer");
+    assert_eq!(translate::DEFAULT_OUTPUT_TOKENS, i64::from(earendel_engine::catalog::NATIVE_CTX));
+    assert!(sent.get("thinking_budget_tokens").is_none(), "no thinking cap of the engine's");
     for unbounded in [json!(-1), json!(-2), json!(0)] {
         let sent = translate::chat_request(&chat(json!({"num_predict": unbounded}), Value::Null), &defaults, "id").unwrap();
         assert_eq!(sent["max_tokens"], json!(translate::DEFAULT_OUTPUT_TOKENS), "{unbounded}");

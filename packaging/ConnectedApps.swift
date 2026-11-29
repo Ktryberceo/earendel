@@ -68,11 +68,11 @@ func connectedClients(_ data: Data?) -> (approved: [ConnectedClient], pending: [
 func clientRow(_ client: ConnectedClient, now: Date = Date(), zone: TimeZone = .current) -> (title: String, detail: String) {
     let kind = client.kind == "acp" ? "editor (ACP)" : "app (MCP)"
     let day = DateFormatter()
-    day.locale = Locale(identifier: "it_IT")
+    day.locale = L10n.locale
     day.timeZone = zone
     day.dateFormat = "d MMM yyyy"
     let relative = RelativeDateTimeFormatter()
-    relative.locale = Locale(identifier: "it_IT")
+    relative.locale = L10n.locale
     let title = "\(client.name) · \(kind)"
     guard let approved = client.approved else {
         let asked = client.created.map { L(" dal \(day.string(from: $0))") } ?? ""

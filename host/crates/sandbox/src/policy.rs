@@ -149,6 +149,10 @@ pub enum Writes {
     /// `build/` and the private directory (`'build'`, run_command and run_shell); Python's
     /// final `else` branch, so any other value behaves like this one.
     Build,
+    /// The whole project and the private directory, and exec of what the project holds: a job's
+    /// commands in the protected terminal ([`crate::terminal`]). The host's `.earendel` stays
+    /// closed by the denial every policy carries.
+    Project,
 }
 
 /// The keyword arguments of `_policy`.
@@ -373,6 +377,11 @@ pub fn policy(host: &Host, private: &str, options: &Options) -> Result<String, W
                 quote(&build),
                 quote(&private),
                 build_write_additions(&root.as_string()).join("\n")
+            ),
+            Writes::Project => format!(
+                "(allow file-write* (subpath {0}) (subpath {1}) (literal \"/dev/null\"))\n(allow process-exec (subpath {0}))",
+                quote(&root.as_string()),
+                quote(&private)
             ),
         },
         format!("(deny file-write* (subpath {}))", quote(&root.join(".earendel").as_string())),

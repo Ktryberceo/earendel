@@ -5,6 +5,59 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-28 — `channels=0` in voice.log is normal; the call keeps one microphone stream for all turns.**
+  WebKit never fills `channelCount` (turns that worked logged it too). Open WebUI's CallOverlay asks for the
+  microphone once (`startRecording` only while `audioStream` is null) and reuses that stream, so anything that
+  stops it mid-call leaves «Listening…» on a dead track. loader.js stopped it when the new chat's first question
+  moved «/» to «/c/<id>» (H-030's rule took it for another chat); that move now keeps it.
+
+- **2026-11-28 — Open WebUI's «follow the answer» is recomputed from every scroll event; a job's chat never
+  gets the title event.** Second guided test, defect 12. `Chat.svelte` sets `autoScroll` on each scroll of
+  `#messages-container` (within 5 px of the bottom), so a scroll the page makes itself (smooth scroll in flight,
+  a block re-rendering, content shrinking for a frame) turns following off with no person involved. Following
+  is now decided by the person's input only (loader.js «Stays at the bottom»). The chat header is set only by
+  the `chat:title` event, which Open WebUI sends after its own completion: a job's chat had the title in the
+  database and the tab, «New Chat» in the header; admission now sends that event. Open WebUI's Svelte sources
+  are in the bundle's `.js.map` files (`sourcesContent`), the quickest way to read how the page behaves.
+
+- **2026-11-28 — A voice server is not a model load; an AppKit view lives in one place.** From the second guided
+  test on `dist-fix-prova-cb6b2612`: with Medium loaded and swap growing, reading aloud asked for its ~1 GB plus the
+  models' 5 GB margin by the strict figure alone (0.0 GB) and was refused; Open WebUI keeps only the status and the
+  chat showed «External: 503». The strict-only rule guards 20–30 GB loads from swap storms; a voice server counts
+  the larger of the strict and macOS figures with a 1 GB margin (`voice::voice_room`, `VOICE_MARGIN_GB`), and the
+  page words a failed voice request itself (loader.js «Voice errors in words»). Separately, Fornitori's ChatGPT card
+  took the account row's button as its action (`setAction` re-parents the view) and, once connected, left it
+  nowhere: «Reconnect» was said and not shown. A view given to two places needs two views.
+
+- **2026-11-27 — Voice in the first alpha: WebKit now records WebM; Open WebUI drops a voice without
+  `defaultVoice`; Read aloud fell silent after the microphone.** From the founder's guided test
+  (2026-11-27, rows 3-7):
+  - WebKit on macOS 27 records `audio/webm; codecs=opus` (a 190 KB recording: stereo Opus, 3441 packets of
+    2.5 ms, Segment and Clusters of unknown size). The 415 «Formato audio non supportato» was the engine's own
+    sniff (`voice::container`), not Open WebUI's pydub bypass, which stays. `afconvert` reads no WebM and could
+    not write Ogg here, but decodes Opus in CAF: the packets are moved unchanged into `desc`/`pakt`/`data`
+    (`voice::webm_to_caf`); no kuki needed. Test: `a_webm_opus_recording_reaches_the_transcriber_as_16k_mono_wav`.
+  - Open WebUI 0.11.4 uses the person's `ui.audio.tts.voice` only while `ui.audio.tts.defaultVoice` equals the
+    admin's `audio.tts.voice` (ResponseMessage.svelte `getVoiceId`): a voice written without it is ignored.
+  - Open WebUI's Read aloud and its autoplay are the same code (autoplay clicks the button). In a WKWebView,
+    its AudioQueue plays every sentence of WAV labelled `audio/mpeg`, cached or not: the label is not why the
+    button was silent. In the logs the only sentence heard came before the first microphone use (Apple's voice
+    processing, voice.log 10:51:31); every silent press came after. Not proven; `voice.log` now has `out` lines.
+  - Open WebUI's AudioQueue ends the reading when a sentence finishes before the next one is synthesized
+    (`empty-queue` sets `speaking = false`, later sentences are dropped): seen in the WKWebView replay.
+- **2026-11-27 — Whole-chat writes must share the admission lock; a Stop drops a job before its journal ends.**
+  From the guided test (rows 13 and 16): a job's admission reads the chat, sets up the project for seconds,
+  then saves the whole chat with the job's message under `host.admission`; a correction saved the whole chat
+  in between without the lock, and one write erased the other (the job's message gone, its delivery with
+  nowhere to land, «Loading…» for good). Any read-modify-write of a saved chat must take that lock. Test:
+  `a_correction_during_the_jobs_admission_keeps_the_jobs_message`. A Stop cancels the job's future before
+  `finish_job` writes `end`; the job list reads journals, so it showed «Running». `journal::close_dropped`.
+  - A `TitlebarDragArea` laid over a window's top took the clicks of controls under it (Settings' ✕).
+  - `output/ear-102` and `ear-104` are untracked since 2026-11-27 but tests still read them: in a fresh
+    worktree `tests.test_developer_context_feedback` errors until they are linked from the main checkout.
+  - In a WKWebView with `mediaTypesRequiringUserActionForPlayback = []` an AudioContext created by the page's
+    own script is `running` without a gesture (ChatBrowserCheck).
+
 - **2026-11-24 — «Available» memory is not memory free without swap; and a job must not reload Heavy.**
   (motore-difetti, merged on `ai/lavori-veloci`.) Heavy's slots were sized on macOS's «available» figure, which
   counts inactive app memory that is freed only by swapping: build 8 loaded Heavy with 2–3 slots that did not fit,
@@ -515,7 +568,7 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 - **2026-10-16 — Heavy can run away.** In the single-JSON loop Heavy lost 3 of 12 rounds to
   50–58 KB of unusable output (`model_output_too_large`). Small tool calls avoid it.
 - **2026-10-16 — Docker Desktop returns freed disk space lazily;** the stopped container
-  `discman-qdrant-1` holds Discman's data — never prune it (founder: ask the Disctale/Discman
+  `discman-qdrant-1` holds another project's data — never prune it (founder: ask that project's
   owner first).
 
 - **2026-10-30 — Open WebUI drops the model's system prompt from the call after a tool result.**
@@ -655,7 +708,7 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `ai/lavori-veloci` 11b5c6ba); a WebKit check without actions can pass before an animation-loop error; a page
   declared standalone may still import CDN scripts. Lesson: deliver the artifact the person asked for, verify it
   by using it (click, drag, stop), and size review to the job. Evidence: `turbina-volo.md` (branch
-  `ai/inkling-2-mini`), handoff-codex-2026-11-24.md.
+  `ai/inkling-2-mini`), Codex handoff of 2026-11-24.
 
 - **2026-11-23 — H-047's «the job did not get the choice» was a journal that drops the answer.** final28r,
   journals `20261104T143458791Z-0a659969` and `20261105T000101211Z-00a51310`: the `result` record of the
@@ -963,15 +1016,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   on an old epoch's started input. This is not arbitrary tool exactly-once. Arc's current receipt
   admits a new explicit turn after interruption, not a checkpointed loop. Separately, Arc's real
   `promote` accepts caller-supplied counts with no bench ledger: a trusted-caller API, not an autonomous
-  evidence gate. Keep delivery, verification and skill validity distinct. Source, tests and limits:
-  `docs/research/hermes-agent/deep-review-2026-10-29.md` (Python 15f7138b, Rust 27b0f200, Hermes bf0203a7).
+  evidence gate. Keep delivery, verification and skill validity distinct. Measured on Python 15f7138b, Rust 27b0f200, Hermes bf0203a7 (review of 2026-10-29).
 
 - **2026-10-29 — Hermes's internal guide and the installed code disagree on loop budgets.** At
   `bf0203a7`, `agent/AGENTS.md` says 500 iterations shared with children, but `run_agent.py:241`
   sets `sys.maxsize` in the constructor and `tools/delegate_tool.py:306` gives children a fresh
   budget. The effective limit still depends on caller configuration. Do not use a guide's number
   as a measured runtime limit. The earlier Docker/subagent rejection was also superseded by the
-  founder's 2026-10-26 decision. Evidence: `docs/research/hermes-agent/installed-review-2026-10-29.md`.
+  founder's 2026-10-26 decision (installed code read on 2026-10-29).
 
 - **2026-10-26 — Hermes Agent's `custom` provider does not send `num_ctx` to Ollama.** With
   `provider: custom`, `base_url: …:11434/v1` and `model.ollama_num_ctx: 65536`, Ollama loaded the
@@ -1128,7 +1180,7 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   native-round requests (a Rust tool that does not compile, declared ready; a wrong total; a file
   name written into the program), Earendel 1 working + 1 right but lost to an engine restart.
   Claude Code was 3–7× faster. Where the model's judgement decides, both fail the same way
-  (identical clusters). Evidence: `docs/research/m1-14-claude-code-comparison/README.md`.
+  (identical clusters). Measured on 2026-10-23 (M1.14).
 
 - **2026-10-23 — No file could ever be attached in the native chat.** WKWebView shows no file
   picker unless the UI delegate implements `runOpenPanelWith`; `EarendelWindow.swift` did not, so
@@ -2035,7 +2087,7 @@ within ten minutes from heat.
 
 - **2026-10-24 — A cleanup brief must name only paths this project created.** The disk-cleanup brief
   listed "scratchpads under /private/tmp/claude-501 older than today" as Earendel's disposables;
-  that folder holds every Claude session's scratchpad, of every project. Three Discman scratchpads
+  that folder holds every Claude session's scratchpad, of every project. Three scratchpads of another project
   (~5 GB) went to the Trash and were lost when it was emptied. Scope deletions by this project's
   path prefix and have the session ask before touching anything else.
 
@@ -2437,17 +2489,17 @@ rules applied, and removing the motion rule fixed it. Transitions are now `0s` (
   indexing time on the GPU and how often it fits beside Heavy and Light.
 
 
-## 2026-11-01 — Approvazione dei comandi: sicuro per elenco, mai per esclusione
+## 2026-11-01 — Command approval: safe by list, never by exclusion
 
-Il classificatore dei comandi (`earendel-sandbox/src/command_risk.rs`) è passato da sei revisioni di
-sicurezza di fila, e ognuna ha trovato una forma pericolosa che l'elenco dei «rischiosi» non conosceva:
-sostituzioni tra virgolette, `>&file`, opzioni prima dello script, `/dev/stdin`, `sort -o`,
-`find -fprint`, `sed w`, `tar` in creazione. Inseguire i casi non finisce mai. Ora la regola è
-fail-closed: è sicuro solo un elenco esplicito di programmi e forme (lettura, `find` senza azioni,
-`python3 file.py`, `-m pytest/unittest`, `node file.js` relativi, `echo`/`printf` senza redirezione);
-ogni redirezione verso file, ogni opzione o programma fuori elenco è rischioso. Vale per ogni
-validatore di sicurezza: si elenca cosa è permesso, non cosa è vietato. Prova: i test
-`each_listed_program_has_a_safe_form_and_a_risky_variant` e `programs_off_the_list_are_asked`.
+The command classifier (`earendel-sandbox/src/command_risk.rs`) went through six security reviews in
+a row, and each one found a dangerous form the list of «risky» ones did not know: substitutions
+inside quotes, `>&file`, options before the script, `/dev/stdin`, `sort -o`, `find -fprint`, `sed w`,
+`tar` in create mode. Chasing cases never ends. Now the rule is fail-closed: only an explicit list of
+programs and forms is safe (reading, `find` without actions, `python3 file.py`, `-m pytest/unittest`,
+relative `node file.js`, `echo`/`printf` without redirection); every redirection to a file, every
+option or program off the list is risky. This holds for every security validator: list what is
+allowed, not what is forbidden. Evidence: the tests
+`each_listed_program_has_a_safe_form_and_a_risky_variant` and `programs_off_the_list_are_asked`.
 
 
 ## 2026-11-01 — The app cannot tell which chat a finished job belongs to
@@ -3253,7 +3305,7 @@ the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integr
 
 - **CHANGED hides the real rate.** A row whose control moved on by design is neither PASS nor FAIL; 81 of 817
   (10 %) sat there. When a design change lands, rewrite its inventory check to the new behaviour in the same
-  change, or the percentage stops meaning anything. Evidence: `output/live/inventory/*.md`, 2026-11-05.
+  change, or the percentage stops meaning anything. Measured on the live inventory, 2026-11-05.
 - **One row's leftovers break every next row.** Open dialogs left by part D disabled every menu of part E (all
   BLOCKED); a row left the app in English; F-070 left `approval_mode` on «always», so every later job waited for
   «Consenti». The runner now cancels dialogs and sheets after each row (never confirms), and rows must restore
@@ -3561,4 +3613,129 @@ model that could not write the program:
 - **Live-test tooling**: `tests/live` knows the Italian names of the chat's model selector only; background
   typing did not reach the composer while the person used the Mac; computer-use access was declined. The
   driver's foreground mode worked. Its limits are BLOCKED, not defects of the app.
+
+## 2026-11-27 — Terminal levels: a normal terminal inside the project, the same wall outside
+
+Founder decision of 2026-11-26 (ROADMAP Now 9), built on `claude/livelli-terminale-6290db`; measured live on 2026-11-27.
+
+- **The wall and the restrictions were two different things.** The deny-default sandbox (network, files outside
+  the project, Apple events, launch services) is the wall. The list of programs that may start, «writes only in
+  build/», `-I` on Python and the refused argument paths were restrictions inside it, and they caused the failures
+  counted on 2026-11-26. Protected removes the second and keeps the first. The ways out are tested for real
+  (`sandbox/tests/terminal_levels.rs`): network, home, `/tmp`, the host's folder, and `launchctl`, `osascript` and
+  `open` both by name and as copies inside the project, where any program may start: the sandbox goes with the
+  process, the list of refused names is only a courtesy.
+- **What the levels cost and do not cover.** Each tool call hashes the project's non-source files again (up to 32
+  MB each, 512 files) and a job's start copies them for the undo: not measured on a project with large data.
+  Hidden files, `node_modules/`, `target/` and venvs are not followed, so not undone. The bench runner now runs
+  jobs in Protected (`EARENDEL_TERMINAL` names another level); the bench was not run.
+- **A listing that fails closed cannot live with commands that write.** One picture or `node_modules/` in the
+  project made `sources()` fail, and with it the journal, the preview and the undo. Where commands may write, the
+  listing skips what it cannot hold (generated and hidden folders, links, restricted names) and lists files that
+  are no sources apart; a mark in `.earendel/` keeps that for whoever opens the project later.
+- **«One Python» holds only if it exists before the first command.** `build/venv` is made by the host, with the
+  interpreter's real path, before the first command that uses Python; `pip` and `pytest` are shims bound to
+  `python3`, so Apple's and Homebrew's are never picked. Live: `pytest` and `python3 main.py` with pandas worked
+  at the first try.
+- **`/usr/bin/cc` and `/usr/bin/git` are shims that ask xcodebuild**, which a sandbox cannot answer (exit 69,
+  then 72). The real folders of the compiler and of the developer tools go on the PATH before `/usr/bin`.
+- **`localhost` needs `/etc/hosts`** readable (ENOTFOUND otherwise), and the local time zone needs
+  `/var/db/timezone`.
+- **Loopback stays leased.** Opening every local port would let a job talk to Ollama, the host and Postgres; a
+  server on a fixed port (3001) still gets EPERM, and the note says which ports answer.
+- **A name in a prompt is typed as a command.** «skill offline-packages» was run as a shell command in three
+  jobs, `cargo install_package` in one: name the tool as a tool («the read_skill tool with name…»).
+- **A diagnosis that cannot see what the build sees is worse than none.** After each write the host compiled
+  `main.rs` with rustc alone: a cargo package with serde_json got «cannot find crate» every time and the model
+  wrote the same right file six times (5 of 10 minutes).
+- **npm installs all or nothing.** `npm install jest supertest` failed whole because supertest is not in the
+  mirror; the job then did without jest too. The note now names the missing library.
+- **A run-only contract can still deliver nothing** on «Make up a CSV… then with pandas…» (l3): the host's own
+  `leggi_dati.py` is written into the empty project first. Not fixed here.
+- **The chat's composer turns `--` into `—` and quotes into curly quotes** when text is typed (macOS
+  substitutions in the web view): a person typing `--dry-run` sends `—dry-run`. Not fixed here.
+- **Two guards of one mutex in one tuple deadlock too** (`(job.st().x.clone(), job.history())`); only the
+  operands of `&&` and `||` drop their temporaries in between. Run new tests to a log with a time limit.
+- **Live driver**: with a person at the Mac the foreground mode stops by design; the background mode worked for
+  every request once its check ignored the composer's substitutions. A new build shows the nine-step
+  introduction again: «Skip» closes it.
+
+## 2026-11-26 (evening) — Fresh install of the final build on Medium: eight more causes, all the host's
+
+Reset of all Earendel data, first start of ce4ad10e, then b3c3e7b4 and 83bc1000 on the same install; unseen
+requests in English then Italian on Gemma 4 26B-A4B Q8 (Medium, the level a 64 GB Mac works on). Rows, times and
+evidence: `output/collaudo-finale/RISULTATI.md`.
+
+- **Routing by words alone cannot be the last word.** With one model in memory the routing model (Light) is away
+  after the first job, and `route_request` then settled «I'd like a brick breaker…» as a chat because no word in
+  it was on the work list: the chat failed in 11 s («Tool-call limit reached»). Wishes (I'd like, I want, I need,
+  vorrei, mi serve…) now reach the classifier. Any new shortcut that answers «chat» without the model needs a
+  positive sign of a question, never the absence of a work word.
+- **A visual word must not outrank data work.** «use pandas… draw a chart as a PNG» was contracted as one HTML
+  page (`draw`); the script's first `write_file` was then refused as a second implementation and the model
+  believed the file existed. A library names its language (pandas, numpy, matplotlib, pytest, flask…; express,
+  jest, vitest), and draw/plot is visual only when no data file is worked on.
+- **«Stored in a JSON file» is not a JSON deliverable.** A Python project that keeps its data in a file was
+  contracted as the delivery of `output.json` (seen on f72833bb e4 and again on i4). A project in a language or
+  something used from the command line is a program whatever files it keeps.
+- **The repeated-call guard compared project files only.** After `install_package matplotlib` the command that
+  had failed for the missing library was refused thirty times («no file changed since»). Successful commands and
+  installs now count as changes.
+- **Gemma 4 26B repeats an edit it cannot place.** `apply_edit` with an `old` that is not in the file came back
+  nine times at 40 s each (7 of 11 minutes), and an edit that had succeeded came back eight times. After two
+  misses on a file (a repeat counts) the answer names the two ways out and the whole rewrite is taken at once;
+  a repeated edit that had succeeded is answered «already done in turn N, go on». Measured on the same request:
+  654 s → 219 s (game with a correction), 769 s → 258 s (Python project).
+- **`pip install --target` leaves the person without the library.** The model installed pandas that way; the
+  delivery then named `python3 main.py`, which fails on the person's Python. A pip install typed as a command is
+  refused and sent to `install_package`, which prepares `build/venv` with its own Python.
+- **Sandbox gaps cost minutes, not seconds**: `dd` was missing (19 failed commands in a bash job); pytest left a
+  `pytest-cache-files-*` folder per run (now `PYTEST_ADDOPTS=-p no:cacheprovider`).
+- **First start works without the mirrors in the app, for Python only.** Light in under 2 min, chat at 3 min,
+  49 wheels and the voice weights verified by then, Medium at 17 min with one automatic retry after a reset
+  connection. npm and cargo mirrors are not downloaded yet: an Express + vitest request delivered a service on
+  built-in modules with failing tests, and the job was told nothing (session «primo avvio» has the task).
+- **Build traps found on the way**: the onnxruntime licence URL pinned in `bundle-voice.sh` answers 404 upstream
+  (seeded from the previous build after checking its SHA-256: the pin needs a new source); the package check asked
+  for the voice weights even with `EARENDEL_VOICE_WEIGHTS=download`; notarization and Hugging Face both dropped
+  connections during the evening, so every network step needs its retry.
+- **Tests that read the live mirror**: with the app installed, `install_package_through_the_job_workspace…` and
+  three sandbox tests pick up `~/Library/Application Support/Earendel/offline-packages` (cp312 wheels) with
+  Homebrew's Python 3.15 and fail. `scripts/check.sh` is unaffected (isolated HOME); run them with
+  `EARENDEL_OFFLINE_PACKAGES=/nonexistent` on a Mac that has the app.
+- **Second form of the same routing fault, and the general rule.** After the wishes, «Set up a tiny Express
+  server…» was again settled as a chat (no listed verb) and failed in 9.7 s. The shortcut now needs a question
+  mark: with the routing model away, anything that is not a question is decided by the model (about 10-14 s),
+  whatever its words. Word lists of «work» will always miss a wording.
+- **The setup blamed Earendel's own chat for holding its port.** On the second fresh start, with the Mac busy,
+  «port 47322 is held by a program I cannot see (pid 0)» stopped the setup; the listener was the chat the host
+  had just started. `owner` listed the listeners and then probed the port: a chat that began to listen between
+  the two answered on the port with an empty list. The list is asked again first. «Try again» recovered at once.
+- **One missed edit is enough to take the whole rewrite.** On Qwen3.6 35B-A3B (Heavy) a 17 KB rewrite (148 s of
+  generation) was refused after one `edit_source_missing`; the model deleted the file and wrote it again (137 s).
+- **npm and cargo mirrors download at first start** (385 tarballs, 37 MB; 828 crates, 1.1 GB on disk): with
+  Python, all three were ready five minutes after the first start, and live jobs used express + jest and clap from
+  them. A job is told when an ecosystem is still downloading or missing.
+- **Measured on a fresh install, Medium (Gemma 4 26B-A4B Q8)**: on f4be57f1 pandas analysis 131 s, pomodoro page
+  247 s, Rust CLI with clap 103 s (unseen requests; the fourth failed on routing); on 6ff8eb92 the guestbook API
+  with real jest 108 s (a rerun after the rule changed); Heavy (Qwen3.6 35B-A3B Q8) loads on the
+  64 GB Mac after a reboot but took 17 min for a small Rust tool (512 lines, 34 tokens/s).
+- **Still open, seen live**: quitting the app leaves `earendel-engine serve` alive; a new chat proposes «Arc
+  Heavy» on a 64 GB Mac whose working level is Medium; the delivery lists compiler objects (`build/*.rcgu.o`),
+  quotes the model's own shell comments among the facts, and sometimes names a command without its argument or
+  with `--help`; the download error sentence is Italian in the English app; test folders the model makes stay
+  in the project; the language switch from the Settings menu was not clicked today.
+- **A message sent while the finishing turn is generating was only named as «not applied».** A page is often
+  one turn: «Put the yearly overview first», sent at second 25 of 67, was lost. `finish` is now sent back with the
+  person's words (twice at most, while a turn is left); live on 363f683f the overview moved to the top.
+- **A wait loop that greps its own command line never ends**: `until ! pgrep -f "scripts/check.sh"` matches the
+  shell that runs it. Wait on a line in the output file instead.
+
+## 2026-11-27 — Untracking files with a merge deletes them from disk
+
+`git rm --cached` on a branch keeps the files, but merging that commit into a checkout where they are still
+tracked removes them from the working tree. On 2026-11-27 this took `output/ear-104` and `output/ear-102`
+(65,482 files) off the disk for a minute; they were restored with `git checkout <commit> -- <paths>` followed by
+`git rm -r --cached`. To stop tracking files that must stay: commit the removal in the checkout that holds them,
+or restore them right after the merge, and count the files before and after.
 

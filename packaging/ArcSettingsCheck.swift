@@ -115,6 +115,30 @@ enum ArcSettingsCheck {
         let odd = ArcHostSettings(url: file)
         expect(odd.personality == "" && odd.timeZone == "" && odd.number("max_helpers") == 1 && odd.redactSecrets && odd.approvalMinutes == 30, "damaged values: \(odd)")
 
+        // Terminale di Arc: protected unless the file names another level; a default is not written.
+        try! #"{"terminal_level": "wide"}"#.write(to: file, atomically: true, encoding: .utf8)
+        // Modelli › «Quanto pensa Arc mentre lavora» (2026-11-29): per model, Automatico not written.
+        var thinking = ArcHostSettings(url: file)
+        expect(thinking.jobThinking.isEmpty, "no choice: the measured rules")
+        thinking.jobThinking = ["qwen3.6:35b-coding": "acceso", "qwen3.5:9b": "auto"]
+        expect(thinking.save(to: file), "job thinking saved")
+        let thinkingSaved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any]
+        expect((thinkingSaved?["job_thinking"] as? [String: String]) == ["qwen3.6:35b-coding": "acceso"], "only a choice is written")
+        expect(ArcHostSettings(url: file).jobThinking == ["qwen3.6:35b-coding": "acceso"], "read back")
+        expect(ArcHostSettings(["job_thinking": ["m": "ultra", "n": "effort:high", "o": 3, "p": "alto"]]).jobThinking == ["n": "effort:high"], "unknown levels dropped, an old level is Automatico")
+        // Automatico says what it means when the engine's table sets a measured default (Gemma 4 jobs: Off).
+        expect(ArcHostSettings.autoTitle("spento") == L("Automatico (predefinito: spento)"), "Automatico names a measured Off")
+        expect(ArcHostSettings.autoTitle("acceso") == L("Automatico (predefinito: acceso)"), "Automatico names a measured On")
+        expect(ArcHostSettings.autoTitle("auto") == L("Automatico (predefinito)") && ArcHostSettings.autoTitle(nil) == L("Automatico (predefinito)"), "no measured default: plain Automatico")
+        thinking.jobThinking = [:]
+        expect(thinking.save(to: file), "back to Automatico")
+        var level = ArcHostSettings(url: file)
+        expect(level.terminalLevel == "protected" && level.json["terminal_level"] == nil, "an unknown level is protected")
+        level.terminalLevel = "open"
+        expect(level.save(to: file) && ArcHostSettings(url: file).terminalLevel == "open", "open saved")
+        level.terminalLevel = "protected"
+        expect(level.save(to: file) && (try! String(contentsOf: file, encoding: .utf8)).contains("terminal_level") == false, "back to the default leaves no key")
+
         // 5. Approvazione dei comandi: the mode saved, «Consenti sempre» kept from the host, the card.
         try! #"{"allow_commands": ["rm -rf build"], "approval_mode": "goose"}"#.write(to: file, atomically: true, encoding: .utf8)
         var approvals = ArcHostSettings(url: file)
@@ -187,17 +211,28 @@ enum ArcSettingsCheck {
         expect(found == ["app", "tool"], "repositories: \(found)")
 
         // 9. Voice: auto language and no time limit are today's; the chat script sets the choices.
+        // Prova guidata 2026-11-27: the app in English read with Sara, the Italian voice. Until the
+        // person picks one, the voice follows the app's language (the host's chat_server
+        // voice_default) and the chat script leaves the chat's own default in place.
         VoiceSettings.register(defaults)
-        expect(VoiceSettings.language(defaults) == nil && VoiceSettings.maxSeconds(defaults) == nil && VoiceSettings.voice(defaults) == "it", "voice defaults")
+        expect(VoiceSettings.language(defaults) == nil && VoiceSettings.maxSeconds(defaults) == nil, "voice defaults")
+        expect(VoiceSettings.chosenVoice(defaults) == nil, "no voice chosen yet")
+        expect(VoiceSettings.voice(defaults, language: "en") == "af_heart" && VoiceSettings.voice(defaults, language: "it") == "it", "the default voice follows the language")
+        let unchosen = VoiceSettings.chatScript(defaults)
+        expect(!unchosen.contains("voice: '") && unchosen.contains("delete tts.voice"), "no choice: the chat's default voice applies")
         defaults.set("en", forKey: VoiceSettings.languageKey)
         defaults.set(60, forKey: VoiceSettings.maxSecondsKey)
         defaults.set(true, forKey: VoiceSettings.readAloudKey)
         defaults.set("im_nicola", forKey: VoiceSettings.voiceKey)
         expect(VoiceSettings.language(defaults) == "en" && VoiceSettings.maxSeconds(defaults) == 60, "voice choices")
+        expect(VoiceSettings.chosenVoice(defaults) == "im_nicola" && VoiceSettings.voice(defaults, language: "en") == "im_nicola", "a chosen voice stays in English")
         let script = VoiceSettings.chatScript(defaults)
         expect(script.contains("ui.responseAutoPlayback = true") && script.contains("voice: 'im_nicola'") && script.contains("/api/v1/users/user/settings/update"), "chat script")
+        // Open WebUI uses the person's voice only while its defaultVoice equals the chat's default
+        // (ResponseMessage.svelte getVoiceId): without it the choice was never heard.
+        expect(script.contains("defaultVoice") && script.contains("/api/config"), "the choice carries the chat's default voice")
         defaults.set("nobody", forKey: VoiceSettings.voiceKey)
-        expect(VoiceSettings.voice(defaults) == "it", "an unknown voice is the default")
+        expect(VoiceSettings.chosenVoice(defaults) == nil && VoiceSettings.voice(defaults, language: "en") == "af_heart", "an unknown voice is the default")
         print("PASS")
     }
 }

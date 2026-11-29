@@ -4,19 +4,19 @@
 //! Each side is a local server started when the first request needs it and stopped once idle for
 //! [`VoiceConfig::idle`], so its model leaves memory when nobody speaks. The models run on the CPU
 //! or the Neural Engine, never beside the chat models on the GPU: they are not counted in the GPU
-//! budget, but a server starts only when the room the chat models are judged by
-//! ([`crate::policy::Reading::room`]: macOS's own figure while swap is steady, the strict one while it
-//! grows) holds its memory plus [`crate::catalog::AVAILABLE_MARGIN_GB`], decided under the same lock as
-//! the facade's other memory decisions. Without the room a request waits for it for at most
+//! budget, but a server starts only when the room ([`voice_room`]: the larger of the strict figure
+//! and macOS's own, swap growing or not, since a voice server is a gigabyte or so) holds its memory
+//! plus [`VOICE_MARGIN_GB`], decided under the same lock as the facade's other memory decisions. Without the room a request waits for it for at most
 //! [`VoiceConfig::room_wait`], then is refused with a sentence the person reads; a voice model never
 //! unloads a chat model.
 //!
-//! Audio comes as the page recorded it (WebKit: AAC in MP4, whatever the file is called) and is
-//! decoded to 16 kHz mono PCM with macOS's own `afconvert` before the transcriber sees it.
+//! Audio comes as the page recorded it (WebKit: AAC in MP4, whatever the file is called, or since
+//! macOS 27 Opus in WebM, moved into CAF here) and is decoded to 16 kHz mono PCM with macOS's own
+//! `afconvert` before the transcriber sees it.
 
 use crate::http;
 use crate::policy::Reading;
-use earendel_i18n::tr;
+use earendel_i18n::{tr, trf};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -45,6 +45,22 @@ pub struct Service {
     pub launch: Launch,
 }
 
+/// GB kept free beside a voice server when it starts. The models' margin
+/// ([`crate::catalog::AVAILABLE_MARGIN_GB`], 5 GB) is for loads of 20–30 GB; with it a 1 GB speech
+/// server asked for 6 GB and was refused on a 64 GB Mac working on Medium (prova guidata
+/// 2026-11-27, defect 11).
+pub const VOICE_MARGIN_GB: f64 = 1.0;
+
+/// The room a voice server is judged by: the larger of the strict figure and macOS's own, whether
+/// or not swap grows. The strict figure alone, while swap grows, guards loads of tens of GB from a
+/// swap storm; a voice server is a gigabyte or so (`need_gb` in voice.json).
+pub fn voice_room(r: &Reading) -> Option<f64> {
+    match (r.strict_gb, r.macos_gb) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 pub struct VoiceConfig {
     pub stt: Option<Service>,
     pub tts: Option<Service>,
@@ -56,11 +72,16 @@ pub struct VoiceConfig {
     pub request_timeout: Duration,
     /// Longest wait for room before a server starts (final28e: refused on the spot, every chunk).
     pub room_wait: Duration,
+    /// A side's weights still downloading (`true`: transcription): how far, in per cent; `None` once
+    /// they are there ([`crate::pieces`]).
+    pub waiting: Option<Arc<dyn Fn(bool) -> Option<f64> + Send + Sync>>,
+    /// The pieces the sides need, for the engine's background downloads.
+    pub pieces: Vec<crate::pieces::Piece>,
 }
 
 impl VoiceConfig {
     pub fn new(work: PathBuf) -> VoiceConfig {
-        VoiceConfig { stt: None, tts: None, idle: Duration::from_secs(300), work, afconvert: "/usr/bin/afconvert".into(), request_timeout: Duration::from_secs(120), room_wait: Duration::from_secs(15) }
+        VoiceConfig { stt: None, tts: None, idle: Duration::from_secs(300), work, afconvert: "/usr/bin/afconvert".into(), request_timeout: Duration::from_secs(120), room_wait: Duration::from_secs(15), waiting: None, pieces: Vec::new() }
     }
 }
 
@@ -98,6 +119,9 @@ impl Voice {
     fn acquire(&self, stt: bool, room: &Mutex<()>, reading: &dyn Fn() -> Reading) -> Result<u16, Refusal> {
         let (service, slot) = self.side(stt);
         let Some(service) = service else { return Err(Refusal(503, "La voce non è installata in questa versione di Earendel.".into())) };
+        if let Some(percent) = self.cfg.waiting.as_ref().and_then(|w| w(stt)) {
+            return Err(Refusal(503, still_downloading(stt, percent)));
+        }
         let arrived = Instant::now();
         let mut pause = Duration::from_millis(100);
         let mut waited = false;
@@ -114,16 +138,17 @@ impl Voice {
             }
             let one = room.lock().unwrap_or_else(|e| e.into_inner());
             let r = reading();
-            let Some(a) = r.room() else { break (s, one) };
-            if service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB <= a {
+            let Some(a) = voice_room(&r) else { break (s, one) };
+            let need = service.need_gb + VOICE_MARGIN_GB;
+            if need <= a {
                 if waited {
                     eprintln!("[earendel-engine] voice: {} starts after waiting {:.1} s for room", service.name, arrived.elapsed().as_secs_f64());
                 }
                 break (s, one);
             }
-            let figure = if r.swap_growth_gb.is_some() { "strict figure, swap growing" } else { "macOS's figure" };
+            let figure = format!("strict {:.1} GB, macOS {:.1} GB{}", r.strict_gb.unwrap_or(0.0), r.macos_gb.unwrap_or(0.0), if r.swap_growth_gb.is_some() { ", swap growing" } else { "" });
             if arrived.elapsed() + pause > self.cfg.room_wait {
-                eprintln!("[earendel-engine] voice: {} not started ({:.1} GB needed with the margin, {a:.1} GB free by the {figure})", service.name, service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB);
+                eprintln!("[earendel-engine] voice: {} not started ({need:.1} GB needed with the margin, {a:.1} GB free: {figure})", service.name);
                 let why = if stt {
                     tr("Arc non riesce ad ascoltare adesso: la memoria del Mac è piena. Riprova tra poco, o scrivi il messaggio.")
                 } else {
@@ -132,7 +157,7 @@ impl Voice {
                 return Err(Refusal(503, why.into()));
             }
             if !waited {
-                eprintln!("[earendel-engine] voice: {} waits for room ({:.1} GB needed with the margin, {a:.1} GB free by the {figure})", service.name, service.need_gb + crate::catalog::AVAILABLE_MARGIN_GB);
+                eprintln!("[earendel-engine] voice: {} waits for room ({need:.1} GB needed with the margin, {a:.1} GB free: {figure})", service.name);
                 waited = true;
             }
             drop(one);
@@ -320,8 +345,150 @@ pub fn container(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// 16 kHz mono 16-bit WAV of `bytes`, through macOS's `afconvert`.
+/// WebM's first bytes (the EBML header): WebKit records `audio/webm; codecs=opus` since macOS 27.
+fn is_webm(bytes: &[u8]) -> bool {
+    bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])
+}
+
+/// An EBML variable-length integer at `at`: (value, length). `mark` keeps the length marker (an
+/// element id); without it the value is a size, `None` for "unknown" (all ones, a live recording).
+fn vint(b: &[u8], at: usize, mark: bool) -> Option<(Option<u64>, usize)> {
+    let first = *b.get(at)?;
+    let len = first.leading_zeros() as usize + 1;
+    if len > 8 || at + len > b.len() {
+        return None;
+    }
+    let mut v = if mark { first as u64 } else { (first as u64) & (0xFF >> len) };
+    for k in 1..len {
+        v = (v << 8) | b[at + k] as u64;
+    }
+    let unknown = !mark && v == (1u64 << (7 * len)) - 1;
+    Some((if unknown { None } else { Some(v) }, len))
+}
+
+/// The samples at 48 kHz one Opus packet holds, from its TOC byte (RFC 6716 §3.1).
+fn opus_frames(packet: &[u8]) -> u32 {
+    let Some(&toc) = packet.first() else { return 0 };
+    let config = toc >> 3;
+    let per_frame = match config {
+        0..=11 => [480, 960, 1920, 2880][(config & 3) as usize],
+        12..=15 => [480, 960][(config & 1) as usize],
+        _ => [120, 240, 480, 960][(config & 3) as usize],
+    };
+    let count = match toc & 3 {
+        0 => 1,
+        1 | 2 => 2,
+        _ => packet.get(1).map_or(0, |c| (c & 0x3F) as u32),
+    };
+    per_frame * count
+}
+
+/// The Opus packets of a WebM recording and its `OpusHead`: the first track, which must be
+/// `A_OPUS`; `None` for anything else, or blocks laced together (no recorder laces Opus).
+fn webm_opus(b: &[u8]) -> Option<(Vec<u8>, Vec<&[u8]>)> {
+    // Segment, Tracks, TrackEntry, Cluster, BlockGroup: looked into. Sizes may be unknown.
+    const MASTERS: [u64; 5] = [0x18538067, 0x1654AE6B, 0xAE, 0x1F43B675, 0xA0];
+    let (mut codec, mut head, mut track, mut packets) = (None, None, None, Vec::new());
+    let mut at = 0;
+    while at < b.len() {
+        let (Some(id), l1) = vint(b, at, true)? else { return None };
+        let (size, l2) = vint(b, at + l1, false)?;
+        at += l1 + l2;
+        if MASTERS.contains(&id) {
+            // Its children follow; a known size changes nothing for a flat walk.
+            continue;
+        }
+        let size = size? as usize;
+        let body = b.get(at..at + size)?;
+        at += size;
+        match id {
+            0x86 if codec.is_none() => codec = Some(body),
+            0x63A2 if head.is_none() => head = Some(body.to_vec()),
+            0xD7 if track.is_none() => track = Some(body.iter().fold(0u64, |v, &x| (v << 8) | x as u64)),
+            // SimpleBlock / Block: track number (vint), timecode (2), flags (1), the packet.
+            0xA3 | 0xA1 => {
+                let (Some(number), l) = vint(body, 0, false)? else { return None };
+                let flags = *body.get(l + 2)?;
+                if flags & 0x06 != 0 {
+                    return None;
+                }
+                if Some(number) == track {
+                    packets.push(body.get(l + 3..)?);
+                }
+            }
+            _ => {}
+        }
+    }
+    let head = head.filter(|h| h.len() >= 19 && h.starts_with(b"OpusHead"))?;
+    (codec == Some(&b"A_OPUS"[..]) && !packets.is_empty()).then_some((head, packets))
+}
+
+/// CAF's variable-length integer (pakt entries): big-endian groups of seven bits.
+fn caf_varint(out: &mut Vec<u8>, mut v: u64) {
+    let mut groups = vec![(v & 0x7F) as u8];
+    v >>= 7;
+    while v > 0 {
+        groups.push(0x80 | (v & 0x7F) as u8);
+        v >>= 7;
+    }
+    out.extend(groups.iter().rev());
+}
+
+/// The Opus of a WebM recording moved, unchanged, into a CAF file, which `afconvert` decodes
+/// (it reads no WebM): `desc` (48 kHz Opus, the channels and pre-skip of `OpusHead`), `pakt` (each
+/// packet's size, and its samples when they differ), `data`. No re-encoding, no library.
+pub fn webm_to_caf(bytes: &[u8]) -> Option<Vec<u8>> {
+    let (head, packets) = webm_opus(bytes)?;
+    let channels = head[9] as u32;
+    let pre_skip = u16::from_le_bytes([head[10], head[11]]) as i64;
+    let frames: Vec<u32> = packets.iter().map(|p| opus_frames(p)).collect();
+    if channels == 0 || frames.contains(&0) {
+        return None;
+    }
+    let fixed = frames.iter().all(|&f| f == frames[0]);
+    let total: i64 = frames.iter().map(|&f| f as i64).sum();
+    let chunk = |out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]| {
+        out.extend_from_slice(kind);
+        out.extend_from_slice(&(body.len() as i64).to_be_bytes());
+        out.extend_from_slice(body);
+    };
+    let mut desc = 48000f64.to_be_bytes().to_vec();
+    desc.extend_from_slice(b"opus");
+    for v in [0, 0, if fixed { frames[0] } else { 0 }, channels, 0] {
+        desc.extend_from_slice(&v.to_be_bytes());
+    }
+    let mut pakt = Vec::new();
+    pakt.extend_from_slice(&(packets.len() as i64).to_be_bytes());
+    pakt.extend_from_slice(&(total - pre_skip).max(0).to_be_bytes());
+    pakt.extend_from_slice(&(pre_skip as i32).to_be_bytes());
+    pakt.extend_from_slice(&0i32.to_be_bytes());
+    for (p, &f) in packets.iter().zip(&frames) {
+        caf_varint(&mut pakt, p.len() as u64);
+        if !fixed {
+            caf_varint(&mut pakt, f as u64);
+        }
+    }
+    let mut data = vec![0u8; 4];
+    for p in &packets {
+        data.extend_from_slice(p);
+    }
+    let mut out = b"caff\x00\x01\x00\x00".to_vec();
+    chunk(&mut out, b"desc", &desc);
+    chunk(&mut out, b"pakt", &pakt);
+    chunk(&mut out, b"data", &data);
+    Some(out)
+}
+
+/// 16 kHz mono 16-bit WAV of `bytes`, through macOS's `afconvert`; a WebM recording goes through
+/// [`webm_to_caf`] first.
 pub fn decode(afconvert: &Path, work: &Path, n: u64, bytes: &[u8]) -> Result<Vec<u8>, Refusal> {
+    let remuxed;
+    let bytes = if is_webm(bytes) {
+        remuxed = webm_to_caf(bytes).ok_or_else(|| Refusal(415, "Formato audio non supportato.".into()))?;
+        &remuxed[..]
+    } else {
+        bytes
+    };
     let Some(ext) = container(bytes) else { return Err(Refusal(415, "Formato audio non supportato.".into())) };
     std::fs::create_dir_all(work).map_err(|e| Refusal(500, e.to_string()))?;
     let tag = format!("{}-{n}", std::process::id());
@@ -460,12 +627,29 @@ impl Drop for ChildServer {
     }
 }
 
+/// What a side says while its weights download (`percent` of the piece).
+pub fn still_downloading(stt: bool, percent: f64) -> String {
+    let p = percent.clamp(0.0, 100.0).floor() as u64;
+    if stt {
+        trf!("La voce si sta ancora scaricando ({}%): per ora scrivi il messaggio.", p)
+    } else {
+        trf!("La voce si sta ancora scaricando ({}%): la risposta resta scritta nella chat.", p)
+    }
+}
+
+/// [`from_manifest_in`] with the person's support folder and no download progress.
+pub fn from_manifest(dir: &Path, work: PathBuf, logs: &Path) -> Option<VoiceConfig> {
+    from_manifest_in(dir, work, logs, &crate::settings::support_dir(), None)
+}
+
 /// The voice the app ships, from `<dir>/voice.json` (written by `scripts/bundle-voice.sh`):
 /// `{"idle_seconds", "stt": Side, "tts": Side}`, a missing side being off. A side is
-/// `{"name", "program", "args", "ready", "need_gb", "start_timeout_s"}`: `program` relative to
-/// `dir`, `{dir}` and `{port}` replaced in `args`. Each server's output goes to
-/// `<logs>/voice-<stt|tts>.log`. `None` when the file is missing or unreadable (logged).
-pub fn from_manifest(dir: &Path, work: PathBuf, logs: &Path) -> Option<VoiceConfig> {
+/// `{"name", "program", "args", "ready", "need_gb", "start_timeout_s", "piece"?}`: `program` relative
+/// to `dir`, `{dir}` and `{port}` replaced in `args`, and `{stt}`/`{tts}` by the folder its `piece`
+/// (its weights, [`crate::pieces`]) is used from: `support`'s verified copy, else the app's. Each
+/// server's output goes to `<logs>/voice-<stt|tts>.log`. `percent(piece id)` is how far its download
+/// is. `None` when the file is missing or unreadable (logged).
+pub fn from_manifest_in(dir: &Path, work: PathBuf, logs: &Path, support: &Path, percent: Option<Arc<dyn Fn(&str) -> Option<f64> + Send + Sync>>) -> Option<VoiceConfig> {
     let path = dir.join("voice.json");
     let text = std::fs::read_to_string(&path).ok()?;
     let v: Value = match serde_json::from_str(&text) {
@@ -479,18 +663,37 @@ pub fn from_manifest(dir: &Path, work: PathBuf, logs: &Path) -> Option<VoiceConf
     if let Some(s) = v["idle_seconds"].as_u64() {
         cfg.idle = Duration::from_secs(s.max(10));
     }
-    let side = |key: &str, name: &'static str| -> Option<Service> {
+    let side = |key: &'static str, name: &'static str| -> (Option<Service>, Option<crate::pieces::Piece>) {
         let s = &v[key];
-        let program = dir.join(s["program"].as_str()?);
-        let args: Vec<String> = s["args"].as_array()?.iter().filter_map(|a| a.as_str()).map(|a| a.replace("{dir}", &dir.display().to_string())).collect();
+        let Some(program) = s["program"].as_str().map(|p| dir.join(p)) else { return (None, None) };
+        let Some(raw) = s["args"].as_array().map(|a| a.iter().filter_map(|a| a.as_str()).map(|a| a.replace("{dir}", &dir.display().to_string())).collect::<Vec<String>>()) else { return (None, None) };
+        let piece = crate::pieces::from_voice_side(s, dir);
         let ready = s["ready"].as_str().unwrap_or("/").to_string();
         let wait = Duration::from_secs(s["start_timeout_s"].as_u64().unwrap_or(120));
         let log = logs.join(format!("voice-{key}.log"));
         eprintln!("[earendel-engine] voice: {key} is {} ({})", s["name"].as_str().unwrap_or(name), program.display());
-        let launch: Launch = Arc::new(move || ChildServer::spawn(&program, &args, &ready, &log, wait).map(|c| Box::new(c) as Box<dyn Running>));
-        Some(Service { name, need_gb: s["need_gb"].as_f64().unwrap_or(2.0), launch })
+        let (p, support, folder) = (piece.clone(), support.to_path_buf(), dir.to_path_buf());
+        let launch: Launch = Arc::new(move || {
+            let place = match &p {
+                Some(p) => p.located(&support).ok_or_else(|| format!("{} is not on this Mac yet", p.id))?,
+                None => folder.clone(),
+            };
+            let args: Vec<String> = raw.iter().map(|a| a.replace(&format!("{{{key}}}"), &place.display().to_string())).collect();
+            ChildServer::spawn(&program, &args, &ready, &log, wait).map(|c| Box::new(c) as Box<dyn Running>)
+        });
+        (Some(Service { name, need_gb: s["need_gb"].as_f64().unwrap_or(2.0), launch }), piece)
     };
-    cfg.stt = side("stt", "transcription");
-    cfg.tts = side("tts", "speech");
+    let (stt, stt_piece) = side("stt", "transcription");
+    let (tts, tts_piece) = side("tts", "speech");
+    cfg.stt = stt;
+    cfg.tts = tts;
+    cfg.pieces = stt_piece.iter().chain(tts_piece.iter()).cloned().collect();
+    if !cfg.pieces.is_empty() {
+        let support = support.to_path_buf();
+        cfg.waiting = Some(Arc::new(move |stt: bool| {
+            let piece = if stt { stt_piece.as_ref() } else { tts_piece.as_ref() }?;
+            piece.missing(&support).then(|| percent.as_ref().and_then(|f| f(&piece.id)).unwrap_or(0.0))
+        }));
+    }
     Some(cfg)
 }

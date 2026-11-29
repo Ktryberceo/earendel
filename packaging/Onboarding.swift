@@ -205,9 +205,38 @@ struct OnboardingStore {
     static let nameKey = "EarendelPersonName"
 
     var defaults: UserDefaults = .standard
+    /// «Done» kept with the person's data as well (`<support>/onboarding-seen`): the presentation
+    /// comes once per person, not again when the app's macOS preferences are gone but the data is
+    /// not (2026-11-26/28, a new build showed the nine steps again on existing data). Nil in checks
+    /// that only look at their own defaults.
+    var marker: URL? = nil
 
-    var shouldShow: Bool { !defaults.bool(forKey: Self.seenKey) }
-    func markSeen() { defaults.set(true, forKey: Self.seenKey) }
+    /// The app's own store: the standard defaults and the marker in the support folder (the same
+    /// folder as L10n's `language` file, `EARENDEL_SUPPORT_DIR` in checks).
+    static func app() -> OnboardingStore {
+        OnboardingStore(marker: L10n.hostFile().deletingLastPathComponent().appendingPathComponent("onboarding-seen"))
+    }
+
+    var shouldShow: Bool {
+        if defaults.bool(forKey: Self.seenKey) { return false }
+        guard let marker else { return true }
+        return !FileManager.default.fileExists(atPath: marker.path)
+    }
+
+    /// At the app's launch: true to show the presentation. When it was already done, the marker is
+    /// written too, for Macs that did it before the marker existed (idempotent).
+    func showAtLaunch() -> Bool {
+        if shouldShow { return true }
+        markSeen()
+        return false
+    }
+
+    func markSeen() {
+        defaults.set(true, forKey: Self.seenKey)
+        guard let marker, !L10n.refused(marker) else { return }
+        try? FileManager.default.createDirectory(at: marker.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? Data("1\n".utf8).write(to: marker, options: .atomic)
+    }
 
     /// The answers to start from: what is already saved, so Rifai shows the current choices.
     func current(accent: String, theme: OnboardingTheme) -> OnboardingAnswers {
@@ -305,6 +334,37 @@ final class OnboardingMemory {
             }
         }
         step(work[...])
+    }
+
+    /// The presentation's answer-language line, exactly as it writes it in either app language. A
+    /// Memoria entry is the presentation's own only while its text is one of these.
+    static let languageLines = ["Rispondimi in inglese.", "Rispondimi in italiano.",  // i18n: keep, matched
+                                "Answer me in English.", "Answer me in Italian."]  // i18n: keep, matched
+
+    /// The line for an answer language, written in that language (the model reads it beside an app
+    /// in that language).
+    static func languageLine(english: Bool) -> String {
+        english ? "Answer me in English." : "Rispondimi in italiano."  // i18n: keep, one per language on purpose
+    }
+
+    /// Impostazioni › Lingua changed: the presentation's own language line says the new language. It
+    /// is rewritten only while its text is still one of `languageLines` (the saved entry, or for an
+    /// older install the entry with that exact text); a line the person edited or wrote stays as it
+    /// is, and no line is added. `done(true)` when a line was rewritten.
+    func followLanguage(english: Bool, done: @escaping (Bool) -> Void = { _ in }) {
+        let wanted = Self.languageLine(english: english)
+        send("GET", "/earendel/memory", nil) { code, view in
+            let entries = code == 200 ? (view?["entries"] as? [[String: Any]] ?? []).compactMap(MemoryEntry.init) : []
+            let saved = self.store.memoryIDs["language"]
+            let own = saved.flatMap { id in entries.first { $0.id == id } }
+            // The saved entry decides when it is still there: edited, it is the person's now.
+            let line = own.map { Self.languageLines.contains($0.text) ? $0 : nil } ?? entries.first { Self.languageLines.contains($0.text) }
+            guard let line, line.text != wanted else { return done(false) }
+            self.send("POST", "/earendel/memory/entries/\(line.id)", ["text": wanted]) { code, _ in
+                if code == 200 { var ids = self.store.memoryIDs; ids["language"] = line.id; self.store.memoryIDs = ids }
+                done(code == 200)
+            }
+        }
     }
 
     /// The new entry's id: the newest confirmed entry with that text.

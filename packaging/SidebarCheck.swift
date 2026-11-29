@@ -130,11 +130,11 @@ enum SidebarCheck {
         // The person's name stays on Impostazioni after the window draws the shortcut in use
         // (final27: show(keys:) rewrote the tooltip, VoiceOver heard only «Scorciatoia ⌘,»).
         sidebar.avatars = AvatarPrefs(defaults: defaults)
-        sidebar.avatars.name = "Giuseppe Albrizio"
+        sidebar.avatars.name = "Ada Rossi"
         sidebar.showAvatars()
         settings.show(keys: ["⌘", ","])
-        expect(settings.toolTip == "Giuseppe Albrizio · Impostazioni (⌘,)", "tooltip keeps the name: \(settings.toolTip ?? "")")
-        expect(settings.accessibilityHelp() == "Giuseppe Albrizio · Scorciatoia ⌘,", "help keeps the name: \(settings.accessibilityHelp() ?? "")")
+        expect(settings.toolTip == "Ada Rossi · Impostazioni (⌘,)", "tooltip keeps the name: \(settings.toolTip ?? "")")
+        expect(settings.accessibilityHelp() == "Ada Rossi · Scorciatoia ⌘,", "help keeps the name: \(settings.accessibilityHelp() ?? "")")
         sidebar.avatars.name = ""
         sidebar.showAvatars()
         expect(settings.toolTip == "Impostazioni (⌘,)" && settings.accessibilityHelp() == "Scorciatoia ⌘,", "no name: \(settings.toolTip ?? "")")
