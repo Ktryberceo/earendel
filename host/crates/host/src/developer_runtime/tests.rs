@@ -1610,6 +1610,45 @@ fn a_missing_tool_is_named_with_the_way_to_get_it() {
     assert!(super::broken_job_text("project_prerequisite_missing", "").contains("manca lo strumento"), "the plain reason keeps its text");
 }
 
+/// The owned job's admission check (owned.rs, the chat path): a runtime whose required tool the
+/// workspace did not find raises `project_prerequisite_missing: <tools>`, the form the chat text
+/// names the tool from (job_runner.rs raises the same). Every missing tool is named, in order.
+#[test]
+fn the_owned_admission_names_the_missing_tools() {
+    let env = ScriptedEnv { expire_below: 0.0, sets: Default::default() };
+    let rt = Rt::new(&env);
+    let message = |runtime: &str, tools: Value| rt.check_prerequisites(&json!(runtime), &tools).map_err(|e| (e.is("ValueError"), e.message()));
+    assert_eq!(message("node", json!({"python": "/usr/bin/python3", "node": null})), Err((true, "project_prerequisite_missing: node".to_string())));
+    assert_eq!(message("rust", json!({"rustc": false, "clang": null})), Err((true, "project_prerequisite_missing: rustc, clang".to_string())));
+    assert_eq!(message("rust", json!({"rustc": "/x/rustc", "clang": null})), Err((true, "project_prerequisite_missing: clang".to_string())));
+    assert_eq!(message("node", json!({"node": "/pack/node/bin/node"})), Ok(()));
+    assert_eq!(message("shell", json!({})), Ok(()));
+    assert!(rt.check_prerequisites(&json!("cobol"), &json!({})).is_err_and(|e| e.is("KeyError")));
+}
+
+/// ROADMAP Now 1: on a Mac without Node the engine downloads the pinned Node build itself
+/// (engine/src/mirror.rs, status key `node-toolchain`). While it is on its way the person is told so,
+/// not sent to nodejs.org; Rust still needs Apple's tools and keeps its guidance.
+#[test]
+fn a_node_job_on_a_mac_without_node_says_earendel_is_downloading_it() {
+    let status = |state: &str, percent: u64| json!({"node-toolchain": {"state": state, "percent": percent}});
+    let downloading = super::broken_job_text_with("project_prerequisite_missing: node", "", &status("downloading", 40));
+    assert!(downloading.contains("Node.js") && downloading.contains("40%") && !downloading.contains("nodejs.org"), "{downloading}");
+    let queued = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &status("queued", 0)));
+    assert_eq!(queued, "The job did not start. Earendel is still downloading Node.js (0%): ask again in a few minutes.");
+    let paused = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &status("paused", 70)));
+    assert!(paused.contains("paused (70%)") && !paused.contains("nodejs.org"), "{paused}");
+    let failed = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &status("failed", 12)));
+    assert!(failed.contains("tries again by itself") && failed.contains("nodejs.org"), "a failed download also names the other way: {failed}");
+    // Ready but not usable (a changed binary), or no download tracked: the way to get it by hand.
+    for nothing in [status("ready", 100), json!(null), json!({"npm": {"state": "downloading", "percent": 5}})] {
+        let text = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &nothing));
+        assert!(text.starts_with("The job did not start. Node.js is not installed on this Mac: install it from nodejs.org"), "{nothing}: {text}");
+    }
+    let rust = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: rustc, clang", "", &status("downloading", 40)));
+    assert!(rust.contains("rustup.rs") && rust.contains("xcode-select --install") && !rust.contains("Node"), "{rust}");
+}
+
 /// Prova guidata 2026-11-28 (chat 6aa8291b): «Thought for 5 seconds» opened on «‹|channel›thought»,
 /// Gemma 4's channel marker streamed as text in the reasoning. The model's control markers are not
 /// shown; a reasoning that was only a marker shows no block.

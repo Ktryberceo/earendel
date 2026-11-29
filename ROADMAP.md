@@ -550,6 +550,14 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
   for the founder: a PR to Aider-AI/aider with Earendel's polyglot row and the public evidence; later a
   Harbor Hub account for Terminal-Bench, and an sb-cli key, a public artifacts repo and a tech report for
   SWE-bench. Research and plan: [docs/leaderboards.md](docs/leaderboards.md).
+- **Node.js downloaded by the engine (founder OK needed, 2026-11-29).** On a Mac without Node the engine
+  can download the official nodejs.org v24.19.0 darwin-arm64 build (27,162,556 bytes, SHA-256
+  `3f1cf157…7b94`, pinned) into `toolchains/node`, and Node jobs then run it. M2.0 lists running the
+  downloaded toolchain binaries as needing your OK, so the automatic download is off
+  (`NODE_DOWNLOAD_AUTHORIZED = false` in `host/crates/engine/src/mirror.rs`, one line to turn on). Proven
+  with the real archive (copy already on disk, checksum equal; test `real_node_…` in
+  `host/crates/engine/tests/mirror.rs`): node and npm run and `npm test` passes in the job sandbox. Until
+  you say yes, a Mac without Node gets the nodejs.org guidance.
 - **128 GB Mac (founder action).** Follow `docs/research/model-refresh-2026-10/PROCEDURE-128GB.md`
   (no SSH needed; results come back as one zip).
 

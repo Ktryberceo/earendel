@@ -757,6 +757,7 @@ dependencies = [
  "earendel-core",
  "earendel-host",
  "earendel-i18n",
+ "earendel-sandbox",
  "earendel-setup",
  "fancy-regex",
  "libc",

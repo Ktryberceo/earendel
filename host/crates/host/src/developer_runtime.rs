@@ -1284,15 +1284,27 @@ pub fn run_only_failure_text(reason: &str) -> String {
 /// error's message: what happened and what to do next. It said «Non dichiaro un eseguibile
 /// disponibile» for every cause, a missing tool on a fresh Mac included.
 pub fn broken_job_text(reason: &str, notice: &str) -> String {
+    let status = earendel_sandbox::toolchains::mirror_status(&earendel_sandbox::toolchains::mirror_dir());
+    broken_job_text_with(reason, notice, &status)
+}
+
+/// [`broken_job_text`] with the engine's download status (`offline-packages/status.json`): on a Mac
+/// without Node the engine fetches the pinned Node build (`node-toolchain`, engine/src/mirror.rs).
+pub fn broken_job_text_with(reason: &str, notice: &str, status: &Value) -> String {
     // A tool the Mac lacks, named with the way to get it (first install, 2026-11-26: a new user's Mac
     // has no Node, no Rust and no Apple command line tools; the reason carries them after «: »).
     if let Some(tools) = reason.strip_prefix("project_prerequisite_missing: ") {
-        let mut lines: Vec<&'static str> = Vec::new();
+        let node = &status["node-toolchain"];
+        let percent = node["percent"].as_u64().unwrap_or(0);
+        let mut lines: Vec<String> = Vec::new();
         for tool in tools.split(", ") {
-            let line = match tool {
-                "node" => tr("Node.js non è installato su questo Mac: installalo da nodejs.org, poi chiedimelo di nuovo."),
-                "rustc" | "cargo" => tr("Rust non è installato su questo Mac: installalo da rustup.rs, poi chiedimelo di nuovo."),
-                "clang" => tr("Per compilare servono gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install, poi chiedimelo di nuovo."),
+            let line = match (tool, node["state"].as_str()) {
+                ("node", Some("queued" | "downloading")) => trf!("Earendel sta ancora scaricando Node.js ({}%): chiedimelo di nuovo tra qualche minuto.", percent),
+                ("node", Some("paused")) => trf!("Il download di Node.js per Earendel è in pausa ({}%): quando riprende e finisce, chiedimelo di nuovo.", percent),
+                ("node", Some("failed")) => tr("Il download di Node.js per Earendel non è riuscito e riprova da solo: chiedimelo di nuovo tra qualche minuto, oppure installalo da nodejs.org.").to_string(),
+                ("node", _) => tr("Node.js non è installato su questo Mac: installalo da nodejs.org, poi chiedimelo di nuovo.").to_string(),
+                ("rustc" | "cargo", _) => tr("Rust non è installato su questo Mac: installalo da rustup.rs, poi chiedimelo di nuovo.").to_string(),
+                ("clang", _) => tr("Per compilare servono gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install, poi chiedimelo di nuovo.").to_string(),
                 _ => continue,
             };
             if !lines.contains(&line) {

@@ -366,7 +366,12 @@ fn serve() -> i32 {
     // The package mirror (not in the app: the notary refuses its unsigned binaries), right after Light:
     // the Python wheels (pandas, pytest in minutes), then npm, then the crates, then the voice.
     let support = settings::support_dir();
-    let mirror: Vec<earendel_engine::pieces::Piece> = [earendel_engine::mirror::python_piece(), earendel_engine::mirror::npm_piece(), earendel_engine::mirror::cargo_piece()].into_iter().flatten().collect();
+    // Node.js for a Mac that has none (a Node job did not start there), right after the wheels; a
+    // Mac with its own Node keeps it and fetches nothing. With downloads off it is not listed, so its
+    // status never says «queued» for a download that will not come (the chat then names nodejs.org).
+    // Only once the founder authorizes it (mirror::NODE_DOWNLOAD_AUTHORIZED, ROADMAP M2.0).
+    let node = earendel_engine::mirror::node_piece().filter(|p| p.verified(&support) || (earendel_engine::mirror::NODE_DOWNLOAD_AUTHORIZED && !cfg.background.is_empty() && !earendel_engine::mirror::node_on_mac()));
+    let mirror: Vec<earendel_engine::pieces::Piece> = [earendel_engine::mirror::python_piece(), node, earendel_engine::mirror::npm_piece(), earendel_engine::mirror::cargo_piece()].into_iter().flatten().collect();
     for (i, p) in mirror.into_iter().enumerate() {
         if !cfg.background.is_empty() {
             cfg.background.insert((1 + i).min(cfg.background.len()), p.id.clone());

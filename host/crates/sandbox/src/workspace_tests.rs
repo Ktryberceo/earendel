@@ -1794,9 +1794,17 @@ fn a_script_run_in_the_jobs_shell_finds_the_tools_every_mac_has() {
 /// (plain test functions, pytest.raises); without it, unittest as before.
 #[test]
 fn python_test_runs_pytest_when_the_venv_has_it() {
-    let Some(_packages) = crate::toolchains::offline_packages() else { return };
+    let Some(packages) = crate::toolchains::offline_packages() else { eprintln!("no offline mirror: skipped"); return };
+    // The mirror carries wheels for the app's own Python 3.12 (python/cp312); a job gets that
+    // interpreter (EARENDEL_PYTHON). Homebrew's `python3` may be another minor version (3.15 on the
+    // founder's Mac, 2026-11-29): with no wheelhouse for it pip went to pypi.org and the test failed
+    // on the network, not on Earendel. It runs with an interpreter the mirror has wheels for.
+    let candidates = ["/opt/homebrew/bin/python3.12", "/usr/local/bin/python3.12", "/opt/homebrew/bin/python3", "/usr/bin/python3"];
+    let Some(interpreter) = candidates.iter().find(|p| Path::new(p).exists() && crate::offline::wheelhouse(&packages, &crate::sweep::py_realpath(p)).is_some()) else {
+        panic!("the offline mirror {} has no wheelhouse for any of {candidates:?}: install python3.12 to run this test", packages.display());
+    };
     let temp = Temp::new();
-    let mut workspace = open(&temp.0.join("pytest"));
+    let mut workspace = Workspace::new(&temp.0.join("pytest"), &HostConfig { python: (*interpreter).to_owned(), support_dir: None }).expect("workspace");
     workspace.write_file("somma.py", "def somma(a, b):\n    return a + b\n").unwrap();
     workspace.write_file("tests/test_somma.py", "import pytest\nfrom somma import somma\n\ndef test_somma():\n    assert somma(2, 3) == 5\n\ndef test_tipo():\n    with pytest.raises(TypeError):\n        somma(1, None)\n").unwrap();
     let before = workspace.run("python_test", "", None, 120.0).unwrap();

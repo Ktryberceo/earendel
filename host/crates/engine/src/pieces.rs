@@ -22,6 +22,9 @@ pub enum Unpack {
     Zip,
     /// A tar.bz2 whose folder `root` holds the entries `take`.
     TarBz2 { root: String, take: Vec<String> },
+    /// A tar.xz whose folder `root` holds the entries `take` (the official Node build:
+    /// `node-v24.19.0-darwin-arm64/{bin,lib,…}`), fetched beside its place and moved there whole.
+    TarXz { root: String, take: Vec<String> },
     /// A crates.io source archive (`<name>-<version>.crate`, tar.gz of the folder `<name>-<version>`),
     /// unpacked as `cargo vendor --versioned-dirs` leaves it: the folder and its
     /// `.cargo-checksum.json` (every file's SHA-256, the archive's as `package`).
@@ -69,6 +72,7 @@ impl Piece {
             "packages-python" => earendel_i18n::tr("Librerie Python"),
             "packages-npm" => earendel_i18n::tr("Librerie Node"),
             "packages-cargo" => earendel_i18n::tr("Librerie Rust"),
+            "tools-node" => "Node.js",
             _ => self.id.as_str(),
         };
         if self.label.is_empty() {
@@ -80,7 +84,7 @@ impl Piece {
 
     /// Its row's `role` in `/earendel/downloads`: `voice` or `packages`.
     pub fn role(&self) -> &'static str {
-        if self.id.starts_with("packages-") {
+        if self.id.starts_with("packages-") || self.id.starts_with("tools-") {
             "packages"
         } else {
             "voice"
@@ -119,9 +123,10 @@ impl Piece {
     }
 
     /// Fetched into a folder beside its place and moved there whole at the end (the crates: the
-    /// sandbox takes any `cargo/vendor` as ready, so a half-filled one must never be there).
+    /// sandbox takes any `cargo/vendor` as ready, so a half-filled one must never be there; a tool of
+    /// the toolchain pack likewise, and a pack folder no download made is never replaced).
     fn staged(&self) -> bool {
-        self.files.iter().any(|f| matches!(f.unpack, Unpack::Crate | Unpack::Npm { .. }))
+        self.files.iter().any(|f| matches!(f.unpack, Unpack::Crate | Unpack::Npm { .. } | Unpack::TarXz { .. }))
     }
 
     /// Where the piece is used from: the verified download, else the app's copy, else nowhere.
@@ -221,11 +226,12 @@ impl Piece {
                     let _ = std::fs::remove_dir_all(&tmp);
                 }
                 Unpack::Npm { integrity, key } => crate::mirror::store_tarball(&dir, &file, key, integrity)?,
-                Unpack::TarBz2 { root, take } => {
+                Unpack::TarBz2 { root, take } | Unpack::TarXz { root, take } => {
                     let tmp = work.join(format!("untar-{}", f.name));
                     let _ = std::fs::remove_dir_all(&tmp);
                     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-                    run("/usr/bin/tar", &["-xjf".as_ref(), file.as_os_str(), "-C".as_ref(), tmp.as_os_str()])?;
+                    let flags = if matches!(f.unpack, Unpack::TarXz { .. }) { "-xJf" } else { "-xjf" };
+                    run("/usr/bin/tar", &[flags.as_ref(), file.as_os_str(), "-C".as_ref(), tmp.as_os_str()])?;
                     for entry in take {
                         let from = tmp.join(root).join(entry);
                         if !from.exists() {
@@ -282,6 +288,11 @@ fn write_crate_checksums(folder: &Path, package: &str) -> Result<(), String> {
     walk(folder, folder, &mut files)?;
     let body = serde_json::json!({"files": files, "package": package});
     std::fs::write(folder.join(".cargo-checksum.json"), serde_json::to_vec(&body).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
+}
+
+/// A file's SHA-256 in lowercase hex ([`crate::mirror`] measures the Node binary with it).
+pub(crate) fn sha256_of_file(path: &Path) -> Option<String> {
+    file_sha256(path)
 }
 
 fn file_sha256(path: &Path) -> Option<String> {

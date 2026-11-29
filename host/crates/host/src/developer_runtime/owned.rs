@@ -327,6 +327,26 @@ impl<'e> Rt<'e> {
         }
     }
 
+    /// The admission's tool check: every tool `runtime` needs must be in `tools` (the workspace's
+    /// `prerequisites.tools`). The missing ones are named (as job_runner.rs does), so the chat says
+    /// which and how to get it; an unknown runtime is a `KeyError`.
+    pub(super) fn check_prerequisites(&self, runtime: &Value, tools: &Value) -> R<()> {
+        let Some((_, required)) = RUNTIMES.iter().find(|(name, _)| runtime.as_str() == Some(name)) else {
+            py::hashable(runtime)?;
+            return Err(RtErr::raise("KeyError", pyobj::repr(runtime)));
+        };
+        let mut missing: Vec<&str> = Vec::new();
+        for name in required.iter() {
+            if !py::truthy(&self.get(tools, name)?) {
+                missing.push(name);
+            }
+        }
+        if !missing.is_empty() {
+            return Err(RtErr::value(format!("project_prerequisite_missing: {}", missing.join(", "))));
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_owned_body(
         &self,
@@ -391,15 +411,7 @@ impl<'e> Rt<'e> {
         }
         let tools = self.item(&self.item(&admission, "prerequisites")?, "tools")?;
         let runtime = self.item(&self.item(turn, "developer_contract")?, "runtime")?;
-        let Some((_, required)) = RUNTIMES.iter().find(|(name, _)| runtime.as_str() == Some(name)) else {
-            py::hashable(&runtime)?;
-            return Err(RtErr::raise("KeyError", pyobj::repr(&runtime)));
-        };
-        for name in required.iter() {
-            if !py::truthy(&self.get(&tools, name)?) {
-                return Err(RtErr::value("project_prerequisite_missing"));
-            }
-        }
+        self.check_prerequisites(&runtime, &tools)?;
         self.cancelled_check(turn)?;
         self.add_attachments(lp, turn, body, &job)?;
         self.publication_remaining(turn)?;
