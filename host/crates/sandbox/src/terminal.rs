@@ -237,15 +237,26 @@ pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 /// identity and `git config --global` was lost: audit 2026-11-29).
 pub const GIT_CONFIG: &str = ".earendel-tmp/git/config";
 
-/// The person's own git name and email (`git config --global` in their real home), asked once;
-/// a neutral identity when they have none.
+/// A real git binary, never the /usr/bin/git shim: on a Mac without the developer tools the shim
+/// opens the dialog that offers to install them.
+const GIT_BINARIES: &[&str] = &[
+    "/Library/Developer/CommandLineTools/usr/bin/git",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+    "/opt/homebrew/bin/git",
+    "/usr/local/bin/git",
+];
+
+/// The person's own git name and email (`git config --global` in their real home), asked once
+/// with a real git ([`GIT_BINARIES`]); a neutral identity when they have none or there is no git.
 pub fn git_identity() -> (String, String) {
     static IDENTITY: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
     IDENTITY
         .get_or_init(|| {
             let home = crate::workspace::home();
+            let git = GIT_BINARIES.iter().find(|path| crate::workspace::executable_file(path));
             let ask = |key: &str| {
-                crate::host::run(&["/usr/bin/git", "config", "--global", "--get", key], Some(&[("PATH", "/usr/bin:/bin"), ("HOME", home.as_str())]), std::time::Duration::from_secs(5))
+                let git = git?;
+                crate::host::run(&[git, "config", "--global", "--get", key], Some(&[("PATH", "/usr/bin:/bin"), ("HOME", home.as_str())]), std::time::Duration::from_secs(5))
                     .ok()
                     .filter(|out| out.code == 0)
                     .and_then(|out| String::from_utf8(out.stdout).ok())
