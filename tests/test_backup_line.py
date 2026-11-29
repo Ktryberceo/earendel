@@ -69,15 +69,22 @@ class LeftOutAndRestore(unittest.TestCase):
         self.assertIn('settings.onRestore = { [weak self] in self?.restoreBackup(nil) }', swift)
         flow = re.search(r'    private func restore\(_ archive: URL, key: URL\?\) \{.*?\n    \}\n', swift, re.S).group(0)
         before, after = flow.split('runRestore(archive: archive, key: key)', 1)
-        self.assertIn('quitting = true', before, 'nothing restarts the host the restore stops')
+        # The window asks ServiceRecovery to hold (ArcActivity.swift: hold sets quitting) so that
+        # nothing restarts the host the restore stops.
+        self.assertIn('services.hold()', before, 'nothing restarts the host the restore stops')
         restored = after.split('case let .restored', 1)[1].split('case let .needsKey', 1)[0]
         self.assertIn('relaunch()', restored)
         needs = after.split('case let .needsKey', 1)[1].split('case let .failed', 1)[0]
         self.assertIn('self.restore(archive, key: chosen)', needs, 'the key of the Mac that made the copy is asked for')
-        self.assertIn('self.quitting = false', after, 'a restore that did not happen lets the services come back')
+        self.assertIn('self.services.release(stopped: stopped)', after, 'a restore that did not happen lets the services come back')
         self.assertIn('["backup", "restore", archive.path]', swift)
-        failed = after.split('case let .failed', 1)[1]
-        self.assertIn('if servicesStopped { self.restartServices() }', failed, 'a restore that stopped the services starts them again')
+        self.assertIn('if case let .failed(_, servicesStopped) = outcome { stopped = servicesStopped }', after,
+                      'a restore that stopped the services starts them again')
+        recovery = (ROOT / 'packaging/ArcActivity.swift').read_text()
+        self.assertIn('mutating func hold() { quitting = true }', recovery)
+        release = re.search(r'mutating func release\(stopped: Bool\) -> \[ServiceAction\] \{.*?\n    \}\n', recovery, re.S).group(0)
+        self.assertIn('quitting = false', release)
+        self.assertIn('return begin(.services)', release)
         ask = re.search(r'@objc func restoreBackup\(.*?\n    \}\n', swift, re.S).group(0)
         self.assertIn('quitNeedsQuestion(runningTurns: arcActivity.runningTurns', ask, "Arc's running work is said before it stops")
 
