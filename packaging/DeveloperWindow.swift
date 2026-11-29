@@ -58,6 +58,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let name: String
         let files: Int
         let excluded: Int
+        /// Files left out of the import because they are over 128 KB (only in the import reply).
+        let tooLarge: [String]
         /// "web", "node", "python", "rust" or "other", from the copy's files (host project_kind).
         let kind: String
         var selectedData: SelectedData?
@@ -69,6 +71,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                   let files = SelectedData.integer(value["file_count"]),
                   let excluded = SelectedData.integer(value["excluded_count"]) else { return nil }
             self.id = id; self.name = name; self.files = files; self.excluded = excluded
+            tooLarge = (value["too_large"] as? [Any] ?? []).compactMap { $0 as? String }
             kind = value["kind"] as? String ?? "other"
             if let raw = value["selected_data"], !(raw is NSNull) {
                 guard let data = raw as? [String: Any], let selected = SelectedData(data) else { return nil }
@@ -389,6 +392,10 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 var list = self.projects.filter { $0.id != project.id }; list.append(project)
                 self.replaceProjects(list, selectedID: project.id)
                 self.status.stringValue = L("Copia pronta: \(project.files) file, \(project.excluded) esclusi. Originale preservato.")
+                if !project.tooLarge.isEmpty {
+                    let names = project.tooLarge.prefix(3).joined(separator: ", ") + (project.tooLarge.count > 3 ? "…" : "")
+                    self.status.stringValue += " " + L("Lasciati fuori perché oltre 128 KB: \(names).")
+                }
             } else { self.status.stringValue = self.failure(code, value) }
             self.endAction()
             if thenRefresh && (200...201).contains(code) { self.refreshProjects() }

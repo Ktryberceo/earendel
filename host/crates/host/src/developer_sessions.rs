@@ -838,8 +838,18 @@ impl ProjectSessions {
             "import_receipt": receipt,
         });
         private_json(&destination.join(".earendel/import.json"), &value)?;
-        Ok(json!({"project_id": value["project_id"], "name": value["name"], "file_count": value["file_count"],
-                  "excluded_count": value["excluded_count"]}))
+        let mut reply = json!({"project_id": value["project_id"], "name": value["name"], "file_count": value["file_count"],
+                  "excluded_count": value["excluded_count"]});
+        // A file over the per-file limit is left out, not refused: the panel names it, since it
+        // may be a real source (review 2026-11-29). Only when there is one: the shape is unchanged.
+        let too_large: Vec<Value> = receipt["excluded"]["rows"]
+            .as_array()
+            .map(|rows| rows.iter().filter(|row| row["reason"] == "too_large").map(|row| row["path"].clone()).collect())
+            .unwrap_or_default();
+        if !too_large.is_empty() {
+            reply["too_large"] = Value::Array(too_large);
+        }
+        Ok(reply)
     }
 
     /// The copy's recipe and its readable text (detected now when the copy has none yet). Like

@@ -231,6 +231,7 @@
 "Crea copia" = "Create copy";
 "Creazione della copia di lavoro…" = "Creating the working copy…";
 "Copia pronta: %@ file, %@ esclusi. Originale preservato." = "Copy ready: %@ files, %@ excluded. Original preserved.";
+"Lasciati fuori perché oltre 128 KB: %@." = "Left out because they are over 128 KB: %@.";
 "Copia un database SQLite chiuso" = "Copy a closed SQLite database";
 "Scegli un solo file SQLite, massimo 8 MiB. Earendel userà una copia separata dai sorgenti e dagli ZIP; il database originale resta invariato." = "Choose a single SQLite file, at most 8 MiB. Earendel will use a copy kept apart from the sources and the ZIPs; the original database stays unchanged.";
 "Seleziona database" = "Select database";
