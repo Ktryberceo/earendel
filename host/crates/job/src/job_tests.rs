@@ -1506,6 +1506,37 @@ fn check_web_is_named_and_listed_only_where_it_is_offered() {
     assert!(offered.contains(&"check_web".to_string()), "{offered:?}");
 }
 
+/// Review of 5b919a98: the table sits at the head of the prompt, so a tool that joins it partway
+/// through a job drops the engine's prompt cache and the whole conversation is read again (100K
+/// tokens are about 5 minutes on Heavy). Whether check_web is offered is decided once, at the start:
+/// a page written during the job leaves the table as it was, and check_web says what happened.
+#[test]
+fn a_page_written_during_the_job_leaves_the_tool_table_as_it_was() {
+    let ws = MemWs::with(&[("report.py", "print('ok')\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "report.html", "content": "<!DOCTYPE html><html><body>Totals</body></html>"}))]),
+        turn(vec![call("check_web", json!({}))]),
+        turn(vec![]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    let _ = block(job.run_tool_loop(&h));
+    let tables = chat.tools.lock().unwrap().clone();
+    assert!(tables.len() >= 3, "{}", tables.len());
+    assert_eq!(tables[1], tables[0], "the table changed after a page was written");
+    assert_eq!(tables[2], tables[0]);
+    assert!(!tool_names_offered(&tables[0]).contains(&"check_web".to_string()));
+    let seen = chat.seen.lock().unwrap().clone();
+    let refused = tool_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("not_a_web_page"), "{refused}");
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(detail.contains("when the job started") && detail.contains("next request"), "{detail}");
+}
+
 // Today's date (live 2026-10-30: the chat said the current year was 2024, and an acceptance
 // example fixed the output of a program that counts days to a date). The app's jobs are told the
 // local date and time; the bench, the bridge and these defaults are not, so their texts stay as before.

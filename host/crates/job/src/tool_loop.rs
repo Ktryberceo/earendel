@@ -3348,13 +3348,17 @@ impl Job {
     }
 
     /// A job with a page to open: the request is a frontend, the acceptance contract expects a page,
-    /// or the project has an HTML page of its own (revisione 2026-11-29: a Python tool that writes
-    /// report.html beside it could not look at it).
+    /// or the project had an HTML page of its own when the job started (revisione 2026-11-29: a Python
+    /// tool that writes report.html beside it could not look at it). Decided from the job's start
+    /// (`start_files`), never from the files of the moment: the tool table sits at the head of the
+    /// prompt, and a tool that joined it partway through would make the engine read the whole
+    /// conversation again (review of 5b919a98: 100K tokens are about 5 minutes on Heavy). A page
+    /// written during the job is offered from the next request on.
     pub fn web_job(&self, h: &Host<'_>) -> bool {
         h.workspace.has("check_web")
             && (self.contract_get("static_format").as_str() == Some("html")
                 || self.contract_get("role").as_str() == Some("frontend")
-                || crate::developer_checker::source_paths(h.workspace).iter().any(|p| {
+                || self.st().tl.start_files.iter().any(|p| {
                     let p = p.to_ascii_lowercase();
                     p.ends_with(".html") || p.ends_with(".htm")
                 }))
@@ -3369,7 +3373,7 @@ impl Job {
     /// a person would have seen (text, controls, console errors, missing files).
     pub async fn check_web(&self, h: &Host<'_>, steps: &Value, path: &Value) -> JR<Value> {
         if !self.web_job(h) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_web_page")), ("detail", s("check_web opens a delivered HTML page, and this job delivers none: run the program with run_command or its checks with run_check."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_web_page")), ("detail", s("check_web is offered when the request is a page or the project had an HTML page when the job started, and this job had neither: run the program with run_command or its checks with run_check. A page written in this job can be opened with check_web from the next request on."))]));
         }
         // A model may send the list as JSON text.
         let steps = match steps.as_str() {
