@@ -163,15 +163,12 @@ ALLOWED_FILES = {
     'tests/test_host_selection.py',
 }
 # Single lines elsewhere: the shell helper's default, Ollama's own port when Ollama is the chosen
-# engine, the Continue template (install-continue.sh writes the engine's address over it) and
-# Docker Compose's default for EARENDEL_ENGINE_PORT.
+# engine and the Continue template (install-continue.sh writes the engine's address over it).
 ALLOWED_LINES = {
     ('scripts/mac-setup.sh', 'local p="${EARENDEL_ENGINE_PORT:-}" default=11434'),
     ('scripts/mac-setup.sh', 'record_engine_port 11434'),
     ('scripts/install-continue.sh', 'sed "s|http://127.0.0.1:11434|$(python3 -B "${ROOT}/scripts/engine_address.py")|g" "$SRC" > "$DEST"'),
     ('continue/config.yaml', 'apiBase: http://127.0.0.1:11434'),
-    ('docker-compose.yml', 'OLLAMA_BASE_URL: http://host.docker.internal:${EARENDEL_ENGINE_PORT:-11434}'),
-    ('docker-compose.yml', 'RAG_OLLAMA_BASE_URL: http://host.docker.internal:${EARENDEL_ENGINE_PORT:-11434}'),
 }
 CODE = re.compile(r'\.(rs|py|sh|swift|js|cjs|yml|yaml)$')
 # A whole-line comment, per language.
@@ -191,7 +188,7 @@ def code_lines(name, text):
 
 class NoPortWrittenByHand(unittest.TestCase):
     def test_every_caller_reads_the_address_from_the_one_setting(self):
-        files = subprocess.run(['git', 'ls-files', 'host', 'scripts', 'packaging', 'tests', 'bench', 'continue', 'docker-compose.yml'],
+        files = subprocess.run(['git', 'ls-files', 'host', 'scripts', 'packaging', 'tests', 'bench', 'continue'],
                                cwd=ROOT, capture_output=True, text=True, check=True).stdout.split('\n')
         stray = []
         for name in files:

@@ -12,14 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 if [ -x "${SCRIPT_DIR}/python/bin/python3" ]; then
   export PATH="${SCRIPT_DIR}/python/bin:${PATH}"
 fi
-ROOT="${EARENDEL_ROOT:-}"
-if [ -z "$ROOT" ]; then
-  if [ -f "${SCRIPT_DIR}/../docker-compose.yml" ]; then
-    ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-  else
-    ROOT="${HOME}/Library/Application Support/Earendel"
-  fi
-fi
+ROOT="${EARENDEL_ROOT:-${HOME}/Library/Application Support/Earendel}"
 
 # Test seam only, never set by the app (the same variable earendel-host reads): the task
 # module's port, so tests/test_host_selection.py never touches the live 47321.
@@ -214,25 +207,20 @@ task_host() {
   printf 'rust\n'
 }
 
-# Where the chat (Open WebUI) runs. native: earendel-host runs the copy bundled in the app
+# Where the chat (Open WebUI) runs: inside the app. earendel-host runs the copy bundled in the app
 # (Resources/open-webui, host/crates/host/src/chat_server.rs), SQLite and Chroma in Application
-# Support, no Docker. docker: docker-compose.yml, only when asked for (EARENDEL_CHAT=docker) or from
-# a checkout without the bundle. Docker is never run to choose: an old earendel-open-webui
-# container does not change the answer.
+# Support, no Docker. The Docker chat of releases before 0.3.1 is gone: EARENDEL_CHAT=docker is
+# answered with one sentence, and an old install's conversations come over once (docker-chats).
 CHAT_BUNDLE="${SCRIPT_DIR}/open-webui"
 SUPPORT="${HOME}/Library/Application Support/Earendel"
 chat_mode() {
   case "${EARENDEL_CHAT:-}" in
-    native|docker) printf '%s\n' "$EARENDEL_CHAT"; return 0 ;;
-    "") ;;
-    *) failure "EARENDEL_CHAT può valere native o docker."; return 1 ;;
+    ""|native) ;;
+    docker) failure "La chat ora gira dentro l'app e Docker non serve più: apri Earendel senza EARENDEL_CHAT=docker."; return 1 ;;
+    *) failure "EARENDEL_CHAT può valere solo native."; return 1 ;;
   esac
-  if [ -f "${CHAT_BUNDLE}/serve.py" ] && [ -x "$HOST_BIN" ]; then
+  if [ -f "${CHAT_BUNDLE}/serve.py" ]; then
     printf 'native\n'
-    return 0
-  fi
-  if [ -f "${SCRIPT_DIR}/../docker-compose.yml" ]; then
-    printf 'docker\n'
     return 0
   fi
   failure "Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel."
@@ -292,11 +280,8 @@ ensure_task_loop() {
   done
   local support="$SUPPORT"
   mkdir -p "$support"
-  unset EARENDEL_OPENWEBUI_DIR EARENDEL_OPENWEBUI_DATA EARENDEL_OPENWEBUI_ENV_FILE
-  if [ "$CHAT_MODE" = native ]; then
-    export EARENDEL_OPENWEBUI_DIR="$CHAT_BUNDLE" EARENDEL_OPENWEBUI_DATA="${support}/open-webui" \
-      EARENDEL_OPENWEBUI_ENV_FILE="${ROOT}/.env"
-  fi
+  export EARENDEL_OPENWEBUI_DIR="$CHAT_BUNDLE" EARENDEL_OPENWEBUI_DATA="${support}/open-webui" \
+    EARENDEL_OPENWEBUI_ENV_FILE="${ROOT}/.env"
   printf '%s\n' "$CHAT_MODE" > "${support}/chat-mode"
   engine_port > "${support}/task-loop.engine-port"
   # A detached start in a session of its own; the host reads its plug-in sources from
@@ -367,35 +352,6 @@ chat_ready() {
   fi
 }
 
-ensure_docker() {
-  phase docker "Preparo i servizi locali."
-  # Only the chat in Docker, chosen explicitly, gets here; Earendel never installs Docker.
-  if ! command -v docker >/dev/null 2>&1; then
-    failure "La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto."
-    exit 1
-  fi
-  if docker info >/dev/null 2>&1; then
-    return 0
-  fi
-  note "Avvio Docker."
-  open -a Docker || true
-  note "Se si è aperta una finestra di Docker, segui le sue richieste. Io aspetto."
-  local i=0
-  while [ "$i" -lt 150 ]; do
-    if docker info >/dev/null 2>&1; then
-      return 0
-    fi
-    i=$((i + 1))
-    if [ $((i % 8)) -eq 0 ]; then
-      note "Aspetto che Docker sia pronto."
-    fi
-    sleep 2
-  done
-  local retry
-  retry="$(again)"
-  failure "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e ${retry}."
-  exit 1
-}
 
 OLLAMA_APP=/Applications/Ollama.app
 ollama_bin() {
@@ -496,19 +452,6 @@ prepare_models() {
   EARENDEL_MODEL_ENGINE="$(model_engine)" "${SCRIPT_DIR}/earendel-setup" prepare-models startup
 }
 
-ensure_database() {
-  local i=0
-  while [ "$i" -lt 30 ]; do
-    if docker exec earendel-postgres psql -U earendel -d earendel -c 'SELECT 1' >/dev/null 2>&1; then
-      return 0
-    fi
-    i=$((i + 1))
-    sleep 2
-  done
-  note "Sistemo il database."
-  docker exec earendel-postgres createdb -U earendel earendel
-  docker restart earendel-open-webui >/dev/null
-}
 
 wait_for_chat() {
   local i=0 taken
@@ -534,24 +477,7 @@ wait_for_chat() {
   exit 1
 }
 
-containers_exist() {
-  [ -n "$(docker ps -a --filter 'name=^earendel-open-webui$' --format '{{.Names}}')" ]
-}
 
-install_brand() {
-  local src=""
-  if [ -d "${SCRIPT_DIR}/brand" ]; then
-    src="${SCRIPT_DIR}/brand"
-  elif [ -d "${SCRIPT_DIR}/../packaging/brand" ]; then
-    src="${SCRIPT_DIR}/../packaging/brand"
-  fi
-  if [ -z "$src" ]; then
-    return 0
-  fi
-  mkdir -p "${ROOT}/packaging/brand"
-  [ "$(cd "$src" && pwd -P)" = "$(cd "${ROOT}/packaging/brand" && pwd -P)" ] && return 0
-  cp -R "$src/." "${ROOT}/packaging/brand/"
-}
 
 install_chat_download() {
   local src=""
@@ -569,53 +495,7 @@ install_chat_download() {
   fi
 }
 
-ensure_searxng_settings() {
-  local dest="${ROOT}/searxng/settings.yml"
-  local template=""
-  local secret
-  if [ -f "${ROOT}/searxng/settings.yml.template" ]; then
-    template="${ROOT}/searxng/settings.yml.template"
-  elif [ -f "${SCRIPT_DIR}/searxng-settings.yml" ]; then
-    template="${SCRIPT_DIR}/searxng-settings.yml"
-  fi
-  if [ -f "$dest" ]; then
-    return 0
-  fi
-  if [ -z "$template" ]; then
-    failure "Manca la configurazione della ricerca web."
-    exit 1
-  fi
-  mkdir -p "${ROOT}/searxng"
-  secret="$(openssl rand -hex 32)"
-  sed "s/__SECRET__/${secret}/" "$template" > "$dest"
-  chmod 600 "$dest"
-}
 
-start_existing() {
-  note "Earendel c'è già. Lo riaccendo."
-  ensure_ollama
-  prepare_models
-  phase chat "Avvio la chat."
-  if [ -f "${ROOT}/docker-compose.yml" ]; then
-    ensure_searxng_settings
-    install_brand
-    install_chat_download
-    install_support_scripts
-    EARENDEL_ENGINE_PORT="$(engine_port)" docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
-    ensure_task_loop
-  else
-    docker start earendel-postgres earendel-qdrant earendel-open-webui >/dev/null
-    if [ -n "$(docker ps -a --filter 'name=^earendel-searxng$' --format '{{.Names}}')" ]; then
-      docker start earendel-searxng >/dev/null
-    fi
-  fi
-  ensure_task_loop
-  ensure_resident
-  ensure_database
-  wait_for_chat
-  pin_chat_models
-  chat_ready
-}
 
 # The chat account's name. In the app's window nothing is asked (final26: the first start waited
 # 201 s on a dialog that could hide behind the window): the macOS full name, else «Utente";
@@ -712,10 +592,7 @@ pin_chat_models() {
   if [ -z "$email" ] || [ -z "$admin" ]; then
     return 0
   fi
-  local database=""
-  if [ "$CHAT_MODE" = native ]; then
-    database="${SUPPORT}/open-webui/webui.db"
-  fi
+  local database="${SUPPORT}/open-webui/webui.db"
   local code=0
   # EARENDEL_CHAT_ENV: where the native chat's key is, so pin-chat-models can make the session of
   # .env's account on this Mac when the chat refuses the first-run password (session.rs).
@@ -740,13 +617,13 @@ pin_chat_models() {
   esac
 }
 
-# The conversations of an earlier install whose chat ran in Docker (earendel-setup docker-chats,
+# The one-time upgrade of an earlier install whose chat ran in Docker (earendel-setup docker-chats,
 # host/crates/setup/src/docker_chats.rs): their Postgres files are in ${ROOT}/data/postgres and only
-# Postgres reads them, so they come into this chat when Docker runs. Without Docker the window says
-# where they are, and once the chat opens the app says how they come over and offers to do it
-# (EARENDEL_DOCKER_CHATS; the setup screen itself never names Docker). Never a stop.
+# Postgres reads them, so they come into this chat when Docker runs; then the old chat container
+# earendel-open-webui (no other) has its automatic restart turned off and is stopped. Without Docker
+# the window says where they are, and once the chat opens the app says how they come over and offers
+# to do it (EARENDEL_DOCKER_CHATS; the setup screen itself never names Docker). Never a stop.
 import_docker_chats() {
-  [ "$CHAT_MODE" = native ] || return 0
   [ -f "${ROOT}/data/postgres/PG_VERSION" ] || return 0
   [ -x "${SCRIPT_DIR}/earendel-setup" ] || return 0
   local answer code=0 count reason
@@ -754,7 +631,7 @@ import_docker_chats() {
   answer="$(printf '%s\n' "$answer" | tail -n 1)"
   if [ "$code" -ne 0 ]; then
     reason="$(printf '%s' "$answer" | tr -d '"\\')"
-    note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione precedente non sono ancora qui.\",\"detail\":\"Non sono riuscito a portarle nella chat: ${reason}. Riprovo al prossimo avvio.\"}"
+    note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione precedente non sono ancora qui.\",\"detail\":\"Non sono riuscito a portarle nella chat: ${reason}. Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente.\"}"
     return 0
   fi
   case "$answer" in
@@ -771,6 +648,17 @@ import_docker_chats() {
       note 'EARENDEL_DOCKER_CHATS {"state":"docker-missing"}'
       ;;
   esac
+}
+
+# Before the chat starts (earendel-setup docker-chats before-chat): the old chat container of an
+# install from before 0.3.1, which Docker Desktop restarts by itself, is stopped when it holds the
+# chat's port while its conversations are still to come (stop only: its restart policy is turned off
+# only after the import succeeded), or turned off when they all came over with an earlier start.
+# Quiet; a refusal shows up as the port-taken message of wait_for_chat, which names the container.
+retire_docker_chat() {
+  [ -f "${ROOT}/data/postgres/PG_VERSION" ] || return 0
+  [ -x "${SCRIPT_DIR}/earendel-setup" ] || return 0
+  EARENDEL_ROOT="$ROOT" CHAT_URL="$CHAT_URL" "${SCRIPT_DIR}/earendel-setup" docker-chats before-chat >/dev/null 2>&1 || true
 }
 
 install_support_scripts() {
@@ -796,7 +684,7 @@ install_support_scripts() {
     mkdir -p "${dest}/skills/rea-static"
     cp "$source" "${dest}/skills/rea-static/SKILL.md"
   fi
-  for name in backup.sh backup-common.sh restore.sh context_budget.py calculator.py reasoning.py file_contract.py frontend_prototype.py rea_intent.py developer_intent.py write_file_tool.py see_image_filter.py; do
+  for name in context_budget.py calculator.py reasoning.py file_contract.py frontend_prototype.py rea_intent.py developer_intent.py write_file_tool.py see_image_filter.py; do
     source=""
     if [ -f "${SCRIPT_DIR}/${name}" ]; then
       source="${SCRIPT_DIR}/${name}"
@@ -810,20 +698,9 @@ install_support_scripts() {
       cp "$source" "${dest}/${name}"
     fi
   done
-  chmod 755 "${dest}/backup.sh" "${dest}/restore.sh" 2>/dev/null || true
 }
 
 CHAT_MODE="$(chat_mode)" || exit 1
-
-# Reuse the data belonging to the running singleton stack, including on this
-# development Mac. Otherwise setup silently skips filters because .env is elsewhere.
-if [ "$CHAT_MODE" = docker ] && [ ! -f "${ROOT}/.env" ] && command -v docker >/dev/null 2>&1; then
-  existing_root="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' earendel-open-webui 2>/dev/null || true)"
-  if [ -n "$existing_root" ] && [ -f "${existing_root}/.env" ]; then
-    ROOT="$existing_root"
-    export EARENDEL_ROOT="$ROOT"
-  fi
-fi
 
 if [ "${1:-}" = "--install-heavy" ]; then
   if ! stack_ready; then
@@ -863,47 +740,10 @@ if module_is_up; then
   note "Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi."
 fi
 
-# The chat without Docker: everything it needs is inside the app.
-if [ "$CHAT_MODE" = native ]; then
-  phase docker "Servizi locali nel pacchetto: nessun Docker."
-  mkdir -p "$ROOT"
-  name=""
-  if [ ! -f "${ROOT}/.env" ]; then
-    name="$(ask_name)"
-    if [ "$name" = "__cancel__" ]; then
-      retry="$(again)"
-      note "Mi fermo qui. Quando vuoi, ${retry}."
-      exit 0
-    fi
-  fi
-  ensure_ollama
-  prepare_models
-  if [ ! -f "${ROOT}/.env" ]; then
-    write_env "$name"
-  else
-    load_login
-  fi
-  phase chat "Avvio la chat."
-  install_support_scripts
-  ensure_task_loop
-  ensure_resident
-  wait_for_chat
-  pin_chat_models
-  import_docker_chats
-  if [ "$CREATED_ENV" -eq 1 ] || [ ! -f "${ROOT}/primo-accesso.txt" ]; then
-    show_login
-  fi
-  chat_ready
-  exit 0
-fi
-
-ensure_docker
-
-if containers_exist; then
-  start_existing
-  exit 0
-fi
-
+# The chat runs inside the app: everything it needs is in the bundle.
+phase docker "Servizi locali nel pacchetto: nessun Docker."
+mkdir -p "$ROOT"
+name=""
 if [ ! -f "${ROOT}/.env" ]; then
   name="$(ask_name)"
   if [ "$name" = "__cancel__" ]; then
@@ -911,36 +751,24 @@ if [ ! -f "${ROOT}/.env" ]; then
     note "Mi fermo qui. Quando vuoi, ${retry}."
     exit 0
   fi
-else
-  name=""
 fi
-
-mkdir -p "${ROOT}/data"
-if [ ! -f "${ROOT}/docker-compose.yml" ]; then
-  cp "${SCRIPT_DIR}/docker-compose.yml" "${ROOT}/docker-compose.yml"
-fi
-
 ensure_ollama
 prepare_models
-
 if [ ! -f "${ROOT}/.env" ]; then
   write_env "$name"
 else
   load_login
 fi
-
 phase chat "Avvio la chat."
-ensure_searxng_settings
-install_brand
-install_chat_download
 install_support_scripts
-EARENDEL_ENGINE_PORT="$(engine_port)" docker compose --project-directory "$ROOT" -f "${ROOT}/docker-compose.yml" up -d
+retire_docker_chat
 ensure_task_loop
 ensure_resident
-ensure_database
 wait_for_chat
 pin_chat_models
+import_docker_chats
 if [ "$CREATED_ENV" -eq 1 ] || [ ! -f "${ROOT}/primo-accesso.txt" ]; then
   show_login
 fi
 chat_ready
+exit 0

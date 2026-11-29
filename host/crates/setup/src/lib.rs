@@ -3,7 +3,6 @@
 //! `earendel-setup` binary, which replace the scripts' command lines with the same arguments,
 //! outputs, exit codes and machine-readable progress lines.
 
-pub mod argparse;
 pub mod backup;
 pub mod docker_chats;
 pub mod http;
@@ -43,14 +42,10 @@ pub fn cli(args: &[String]) -> i32 {
         Some("installer-io") => installer_io::cli(rest),
         Some("setup-runner") => setup_runner::cli(rest),
         Some("backup") => native_backup::cli(rest),
-        Some("backup-extract") => backup::extract_cli(rest),
-        Some("backup-state") => backup::state_cli(rest),
-        Some("check-backup") => backup::check_cli(rest),
-        Some("backup-stage") => backup::stage_cli(rest),
         Some("mac-setup") => mac_setup::cli(rest),
         Some("redact") => setup_diagnostics::redact_cli(),
         Some("session-token") => session::cli(),
-        Some("docker-chats") => docker_chats::cli(),
+        Some("docker-chats") => docker_chats::cli(rest),
         _ => {
             eprintln!("usage: earendel-setup <subcommand> [args...]\n\n{}", USAGE);
             2
@@ -68,16 +63,9 @@ const USAGE: &str = "subcommands (each replaces the script named after it, same 
   setup-runner SCRIPT [ARGS]           scripts/setup-runner.py
   backup native | verify ARCHIVE | extract ARCHIVE DEST
                                        the window's backup without Docker or gpg
-  backup-extract check|extract|self-check ...
-                                       scripts/backup-extract.py
-  backup-state --output F --files-root D [...]
-                                       scripts/backup-state.py
-  check-backup --manifest M --chats C --restored R [--live L]
-                                       scripts/check-backup.py
-  backup-stage manifest WORK VERSION | contents DIR | format MANIFEST | compare MANIFEST LIVE
-                                       the inline Python of backup.sh, restore.sh, check-backup.sh
   session-token                        the chat's session for .env's account, made on this Mac
-  docker-chats                         bring the conversations of the chat in Docker into the chat
+  docker-chats [before-chat]           the one-time upgrade of a chat that ran in Docker: its
+                                       conversations into the chat, then the old chat container off
   mac-setup stack-ready|revision-matches REV|spawn-resident HOST LOG|retire-monitors
   mac-setup spawn-detached LOG PIDFILE|- PROGRAM [ARGS]
                                        the python3 heredocs of scripts/mac-setup.sh";

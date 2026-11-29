@@ -3046,14 +3046,8 @@ private func localAccount() -> LocalAccount? {
     }
     let support = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Earendel")
-    // The chat without Docker keeps its account in Application Support, even when an older
-    // Docker stack still names a checkout with another .env. Docker is asked only when setup
-    // chose the chat in Docker (mac-setup.sh chat_mode), never to find out.
-    let mode = (try? String(contentsOf: support.appendingPathComponent("chat-mode"), encoding: .utf8))?
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    if mode == "docker", let stack = stackRoot() {
-        roots.append(stack)
-    }
+    // The chat runs inside the app and keeps its account in Application Support; Docker is never
+    // asked (the chat in Docker left on 2026-11-29).
     roots.append(support.path)
     for root in roots {
         let values = envFile(URL(fileURLWithPath: root).appendingPathComponent(".env"))
@@ -3075,33 +3069,6 @@ private func envFile(_ url: URL) -> [String: String] {
         values[parts[0]] = parts.count > 1 ? parts[1] : ""
     }
     return values
-}
-
-private func stackRoot() -> String? {
-    let candidates = [
-        "/opt/homebrew/bin/docker",
-        "/usr/local/bin/docker",
-        "/Applications/Docker.app/Contents/Resources/bin/docker",
-    ]
-    guard let bin = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-        return nil
-    }
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: bin)
-    process.arguments = [
-        "inspect", "-f",
-        "{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}",
-        "earendel-open-webui",
-    ]
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    process.standardError = Pipe()
-    do { try process.run() } catch { return nil }
-    process.waitUntilExit()
-    let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if text.isEmpty || text == "<no value>" { return nil }
-    return text
 }
 
 private func latestBackup() -> String? {

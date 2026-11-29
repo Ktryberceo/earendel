@@ -1,10 +1,11 @@
-//! The chat without Docker: `earendel-host` runs Open WebUI from the app bundle as a supervised
+//! The chat inside the app: `earendel-host` runs Open WebUI from the app bundle as a supervised
 //! child on 127.0.0.1:47322 (the port the task module proxies to, `EARENDEL_CHAT_UPSTREAM`).
 //!
-//! On only when `EARENDEL_OPENWEBUI_DIR` names the bundled Open WebUI (`mac-setup.sh` sets it when
-//! the chat runs without Docker). The child is the bundled Python running `serve.py` from that
-//! folder, with SQLite and embedded Chroma in Earendel's Application Support folder; the
-//! settings mirror the Docker service in `docker-compose.yml` without Postgres and Qdrant.
+//! On when `EARENDEL_OPENWEBUI_DIR` names the bundled Open WebUI (`mac-setup.sh` always sets it;
+//! a host started without it, as in tests and harnesses, runs no chat). The child is the bundled
+//! Python running `serve.py` from that folder, with SQLite and embedded Chroma in Earendel's
+//! Application Support folder. No Docker: the chat in Docker of releases before 0.3.1 left the
+//! repository on 2026-11-29 (setup's docker-chats brings an old install's conversations over).
 //!
 //! The supervisor restarts the child when it exits (backoff from 1 s to 30 s, back to 1 s after a
 //! minute of running), appends its output to `open-webui.log` next to the data folder, and
@@ -113,7 +114,9 @@ pub enum Search {
     /// Open WebUI's "external" engine (`retrieval/web/external.py`): POST `{query, count}` with a
     /// Bearer key, answered by `[{link, title, snippet}]`. The built-in search serves this.
     External { url: String, key: String },
-    /// A SearXNG instance (`/search`, JSON), as the Docker stack had.
+    /// A SearXNG instance the person runs themselves (`/search`, JSON): only when
+    /// `EARENDEL_SEARXNG_QUERY_URL` is set explicitly; nothing in Earendel sets it. The default is
+    /// the built-in search ([`Search::built_in`]), which needs no SearXNG.
     Searxng { url: String },
 }
 
@@ -144,7 +147,8 @@ impl Search {
 }
 
 impl Config {
-    /// `None` when the chat runs elsewhere (Docker); `Some(Err)` when the bundle is incomplete.
+    /// `None` when this host runs no chat (no `EARENDEL_OPENWEBUI_DIR`); `Some(Err)` when the
+    /// bundle is incomplete.
     pub fn from_env() -> Option<Result<Config, String>> {
         let bundle = PathBuf::from(std::env::var_os("EARENDEL_OPENWEBUI_DIR").filter(|v| !v.is_empty())?);
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
@@ -224,14 +228,14 @@ impl Config {
         set("HF_HOME", &format!("{data}/cache/embedding/models"));
         set("SENTENCE_TRANSFORMERS_HOME", &format!("{data}/cache/embedding/models"));
         set("TIKTOKEN_CACHE_DIR", &format!("{data}/cache/tiktoken"));
-        // No download, no update check, no telemetry (the Docker image set the last three).
+        // No download, no update check, no telemetry.
         set("OFFLINE_MODE", "true");
         set("ENABLE_VERSION_UPDATE_CHECK", "false");
         set("SCARF_NO_ANALYTICS", "true");
         set("DO_NOT_TRACK", "true");
         set("ANONYMIZED_TELEMETRY", "false");
         set("ENV", "prod");
-        // docker-compose.yml's open-webui service, models through the local engine.
+        // Models and embeddings through the local engine.
         set("OLLAMA_BASE_URL", &self.ollama);
         set("RAG_EMBEDDING_ENGINE", "ollama");
         set("RAG_EMBEDDING_MODEL", "qwen3-embedding:4b");
@@ -876,7 +880,7 @@ pub fn on_host_signals(supervisor: Option<Arc<Supervisor>>) {
 }
 
 /// This host runs the chat (`EARENDEL_OPENWEBUI_DIR`): it then shows Open WebUI's name next to
-/// Earendel's instead of the Docker path's "earendel" (`task_loop::view::shown_name_for`).
+/// Earendel's instead of "earendel" alone (`task_loop::view::shown_name_for`).
 pub fn native() -> bool {
     std::env::var_os("EARENDEL_OPENWEBUI_DIR").is_some_and(|v| !v.is_empty())
 }
@@ -884,7 +888,7 @@ pub fn native() -> bool {
 static RUNNING: OnceLock<Arc<Supervisor>> = OnceLock::new();
 
 /// The proxy's check before it talks to the chat port: `Some(message)` when this host runs the
-/// chat and another program holds the port. `None` when the chat is not this host's (Docker).
+/// chat and another program holds the port. `None` when this host runs no chat.
 pub fn upstream_refusal() -> Option<String> {
     RUNNING.get()?.upstream_refusal()
 }

@@ -84,8 +84,8 @@ was not yet measured delivering a full job. Arc puts no time limit on a slow mod
 it. These defaults were measured model by model on one 64 GB Mac; the app has not yet run with them, and
 the other rows follow the engine's memory rule.
 
-Nothing else to install for the chat, Python projects and web pages: the model engine, a Python
-and web search are inside the app. Projects in Node, Rust or a compiled language need that
+Nothing else to install for the chat, Python projects and web pages, and no Docker: the model
+engine, the chat, a Python and web search are inside the app. Projects in Node, Rust or a compiled language need that
 language's tools on the Mac (Apple's Command Line Tools; Node; Rust).
 
 ## Developing Earendel

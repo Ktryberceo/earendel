@@ -7,11 +7,11 @@
 //! `ReadError` messages and the same rule for where a damaged archive simply ends. Names stay
 //! bytes (CPython decodes them as UTF-8 with `surrogateescape`, which round-trips the bytes).
 //! Extraction applies the `data` filter (`_get_filtered_attrs`) and `_extract_member` for the
-//! member kinds `backup-extract.py` lets through (regular files and directories; it refuses every
+//! member kinds `backup::problem` lets through (regular files and directories; it refuses every
 //! other kind before extracting).
 //!
 //! Not reproduced: bzip2 and xz archives (CPython reads them; Earendel's backups are plain tar,
-//! `backup.sh`), and where exactly a corrupted gzip stream fails (CPython's lazy reader may fail
+//! made by `/usr/bin/tar` in native_backup.rs), and where exactly a corrupted gzip stream fails (CPython's lazy reader may fail
 //! later or not at all when the damage lies past the end-of-archive block).
 
 use earendel_host::resident_model::io::PyExc;
@@ -1015,7 +1015,7 @@ impl TarFile {
     }
 
     /// `extractall(dest, filter="data")` for regular files and directories (the only kinds
-    /// `backup-extract.py` lets through to extraction).
+    /// `backup::extract` lets through to extraction).
     pub fn extractall_data(&mut self, dest: &Path) -> PyResult<()> {
         let dest_b = p2b(dest);
         let mut directories: Vec<Member> = Vec::new();
