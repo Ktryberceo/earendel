@@ -608,7 +608,7 @@ func tierSizeRange(_ offers: [ModelOffer]) -> String {
 /// catalog writes them in Italian, the app's English table has each one.
 func catalogText(_ italian: String) -> String {
     if let match = italian.range(of: "^Contesto fino a ([0-9]+)K$", options: .regularExpression) {
-        let number = String(italian[match]).replacingOccurrences(of: "Contesto fino a ", with: "").replacingOccurrences(of: "K", with: "")
+        let number = String(italian[match]).replacingOccurrences(of: "Contesto fino a ", with: "").replacingOccurrences(of: "K", with: "") // i18n: keep (parses the catalog's Italian)
         return L("Contesto fino a \(number)K")
     }
     return L10n.text(LocalText(stringLiteral: italian))

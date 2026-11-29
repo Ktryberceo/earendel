@@ -1172,7 +1172,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 guard let self else { return }
                 if code != 200 {
                     self.useAfterDownload[offer.file] = nil
-                    return self.sayOffer(offer.file, L("Non partito: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                    return self.sayOffer(offer.file, L("Non partito: \(engineReason(code, value))"), problem: true)
                 }
                 self.followDownloads()
             }
@@ -1204,7 +1204,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             self?.arc.request("POST", "/earendel/models/remove", ["gguf": path]) { code, value in
                 guard let self else { return }
                 if code != 200 {
-                    self.sayOffer(file, L("Non rimosso: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                    self.sayOffer(file, L("Non rimosso: \(engineReason(code, value))"), problem: true)
                 } else if value?["waiting"] as? Bool == true {
                     self.sayOffer(file, L("Si rimuove appena finisce il lavoro in corso; intanto Arc \(level ?? "") torna al modello di Arc."))
                 } else {
@@ -1410,8 +1410,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// `started: false` is a level already downloading or downloaded, not a failure).
     private func sayDownloadFailure(_ code: Int, _ value: [String: Any]?) {
         if code == 0 { return say(L("Il motore non ha risposto: il download non è partito. Riprova tra poco."), problem: true) }
-        let reason = value?["error"] as? String ?? value?["reason"] as? String ?? L("errore \(code)")
-        say(L("Non scaricato: \(reason)"), problem: true)
+        say(L("Non scaricato: \(engineReason(code, value))"), problem: true)
     }
     @objc func openProjectsPressed(_ sender: Any?) { onOpenProjects?() }
     @objc func backupPressed(_ sender: Any?) { onBackup?() }

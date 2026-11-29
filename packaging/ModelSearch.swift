@@ -6,9 +6,14 @@ import Cocoa
 /// does the work (model_search.rs, offer_downloads.rs, role_files.rs); this view only asks it.
 /// The line after «Usa per» when the engine did not answer 200. No reply at all is not a refusal: the
 /// engine may have saved the choice after the app stopped waiting, so the caller reads the models again.
+/// The engine's own words for a refusal, «errore 400» in the app's language when it gave none.
+func engineReason(_ code: Int, _ value: [String: Any]?) -> String {
+    value?["error"] as? String ?? value?["reason"] as? String ?? L("errore \(code)")
+}
+
 func levelUseFailure(_ code: Int, _ value: [String: Any]?) -> String {
     if code == 0 { return L("Il motore non ha risposto in tempo: rileggo i modelli in uso.") }
-    return L("Non scelto: \(value?["error"] as? String ?? value?["reason"] as? String ?? "errore \(code)")")
+    return L("Non scelto: \(engineReason(code, value))")
 }
 
 final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
@@ -174,13 +179,13 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
                 }
                 guard let level else { return forget() }
                 self.request("POST", "/earendel/models/use", ["role": level, "reset": true]) { code, value in
-                    if code == 200 { forget() } else { self.searchRow.say(L("Non tolto: \(value?["error"] as? String ?? "errore \(code)")"), problem: true) }
+                    if code == 200 { forget() } else { self.searchRow.say(L("Non tolto: \(engineReason(code, value))"), problem: true) }
                 }
                 return
             }
             self.request("POST", "/earendel/models/remove", ["gguf": path]) { code, value in
                 if code != 200 {
-                    self.searchRow.say(L("Non rimosso: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                    self.searchRow.say(L("Non rimosso: \(engineReason(code, value))"), problem: true)
                 } else if value?["waiting"] as? Bool == true {
                     self.searchRow.say(L("\(name) si rimuove appena finisce il lavoro in corso."))
                 } else {
@@ -217,7 +222,7 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
             for file in files.list {
                 guard let name = file["file"] as? String else { continue }
                 let size = L10n.size((file["size_bytes"] as? NSNumber)?.int64Value ?? 0)
-                let button = SettingsControl.button("Scarica · " + size, self, #selector(downloadFoundPressed(_:))) as! SettingsButton
+                let button = SettingsControl.button(L("Scarica · \(size)"), self, #selector(downloadFoundPressed(_:))) as! SettingsButton
                 button.symbol = "arrow.down.to.line"
                 button.identifier = NSUserInterfaceItemIdentifier(name)
                 rows.append(SettingsRow(title: name, detail: L("\(files.repo) · impronta SHA-256 di Hugging Face, controllata alla fine"), control: button))
