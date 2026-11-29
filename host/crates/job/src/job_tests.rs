@@ -61,6 +61,8 @@ struct MemWs {
     shell_timeouts: Mutex<Vec<f64>>,
     /// What stage_migration answers (None: not here).
     stage: Mutex<Option<Value>>,
+    /// install_package waits for a message on this before it answers (a slow npm install).
+    install_wait: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
@@ -264,6 +266,9 @@ impl Workspace for MemWs {
         Ok(json!([]))
     }
     fn install_package(&self, n: &Value, _e: &Value) -> JR<Value> {
+        if let Some(wait) = self.install_wait.lock().unwrap().take() {
+            let _ = wait.recv();
+        }
         if self.level.lock().unwrap().as_str() == "open" {
             return Ok(json!({"ok": false, "reason": "not_available_offline", "package": py::str_of(n), "close": []}));
         }
@@ -2038,6 +2043,30 @@ fn a_project_past_the_plan_frame_is_sent_to_the_tool_loop() {
     // What is not a source the job reads does not count.
     let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("build/out.txt", &"x".repeat(2 * 1024 * 1024))]);
     assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+}
+
+/// A project within the plan engine's file count and text, with one source longer than the frame
+/// holds for one file, stayed on the plan engine: its frame left that file out and showed the model
+/// only its name, with no way to read it. Whatever the frame would leave out sends the project to
+/// the tool loop, which reads any file: the router and the frame use one rule.
+#[test]
+fn a_project_whose_frame_would_leave_a_file_out_is_sent_to_the_tool_loop() {
+    let cfg = cfg();
+    let long = "x".repeat(cfg.ws.max_file_bytes + 1);
+    let many: Vec<(String, String)> = (0..cfg.ws.max_files + 1).map(|i| (format!("m{i:03}.py"), format!("X = {i}\n"))).collect();
+    let cases: Vec<Vec<(String, String)>> = vec![
+        vec![("main.py".into(), "print('ok')\n".into())],
+        vec![("main.py".into(), "print('ok')\n".into()), ("data/rows.py".into(), long.clone())],
+        many,
+        vec![("main.py".into(), "print('ok')\n".into()), ("build/out.txt".into(), long)],
+    ];
+    for files in cases {
+        let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        let ws = MemWs::with(&refs);
+        let sources: Map<String, Value> = files.iter().filter(|(p, _)| !p.starts_with("build/")).map(|(p, t)| (p.clone(), json!(t))).collect();
+        let (_, omitted) = dj::frame_selection(sources, &["Check that main.py runs"], &cfg);
+        assert_eq!(dj::plan_frame_fits(&ws, &cfg).unwrap(), omitted.is_empty(), "the plan engine only where its frame leaves nothing out: {omitted:?}");
+    }
 }
 
 /// The other side of the frame: a project just inside it builds the plan engine's message, with a
@@ -4338,6 +4367,90 @@ fn the_served_window_is_read_again_when_the_engine_comes_back() {
     assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 65536);
     let options = chat.options.lock().unwrap().clone();
     assert_eq!(options[1]["num_ctx"], json!(65536), "the turn after the engine came back asks for the served window");
+}
+
+/// Live 2026-11-29: during an npm install the person saw 14 minutes of nothing: the model was not
+/// writing and the status did not say what ran. The job now keeps the tool call in flight, readable
+/// from another thread while the call blocks, with its subject and a clock that moves; it is gone once
+/// the call ends.
+#[test]
+fn the_tool_in_flight_is_readable_while_it_runs() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let (release, wait) = std::sync::mpsc::channel();
+    *ws.install_wait.lock().unwrap() = Some(wait);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![call("install_package", json!({"name": "express", "ecosystem": "npm"}))]), turn(vec![])]);
+    let job = tool_job(contract("python"));
+    std::thread::scope(|scope| {
+        let runner = scope.spawn(|| {
+            let h = host(&ws, &cancel, Some(&chat), None, None);
+            block(job.init(&h, Value::Null)).unwrap();
+            job.init_tool_loop(2);
+            let _ = block(job.run_tool_loop(&h));
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let first = loop {
+            let seen = job.tool_in_flight(monotonic());
+            if !seen.is_null() || std::time::Instant::now() > deadline {
+                break seen;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!((first["name"].clone(), first["subject"].clone(), first["waiting"].clone()), (json!("install_package"), json!("express"), json!(false)), "{first}");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let later = job.tool_in_flight(monotonic());
+        assert!(later["elapsed_ms"].as_i64().unwrap() >= first["elapsed_ms"].as_i64().unwrap() + 250, "the clock moves: {first} then {later}");
+        release.send(()).unwrap();
+        runner.join().unwrap();
+    });
+    assert!(job.tool_in_flight(monotonic()).is_null(), "nothing in flight once the call ended");
+    assert_eq!(crate::tool_loop::in_flight_subject("run_command", &json!({"command": "# set up\n  npm   install\nnpm test"})), "npm install");
+    let long = crate::tool_loop::in_flight_subject("run_command", &json!({"command": "x".repeat(200)}));
+    assert_eq!(long.chars().count(), 60, "{long}");
+    assert_eq!(crate::tool_loop::in_flight_subject("run_check", &json!({"profile": "python_test", "path": "tests"})), "python_test tests");
+}
+
+/// An engine that predicts `0` for the job's model before it is loaded (the first `/api/show`) and
+/// serves it at `1` once a request has loaded it.
+struct LoadedAt(i64, i64, std::sync::atomic::AtomicUsize);
+
+impl Transport for LoadedAt {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { Some(if self.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 { self.0 } else { self.1 }) })
+    }
+}
+
+/// A job read the window before its model was loaded; when free memory changed in between, the model
+/// loaded at another window and the job stayed sized for the predicted one until a turn failed. The
+/// job now reads the window again once its first request has loaded the model, with no failed turn,
+/// and follows it smaller or back up, never past the measured window.
+#[test]
+fn the_window_is_read_again_once_the_first_request_has_loaded_the_model() {
+    for (predicted, loaded) in [(131072, 65536), (65536, 131072), (65536, 1_048_576)] {
+        let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+        let cancel = Flag::default();
+        let chat = Script::new(vec![turn(vec![call("list_files", json!({}))]), turn(vec![call("list_files", json!({"path": "."}))]), turn(vec![])]);
+        let mut h = host(&ws, &cancel, Some(&chat), None, None);
+        let engine = LoadedAt(predicted, loaded, Default::default());
+        h.transport = &engine;
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(3);
+        let _ = block(job.run_tool_loop(&h));
+        assert!(!job.history().iter().any(|r| r["phase"] == "engine_retry"), "no failed turn: {:?}", job.history());
+        let expected = loaded.min(262144);
+        assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), expected, "{predicted} -> {loaded}");
+        let options = chat.options.lock().unwrap().clone();
+        assert!(options.len() >= 2, "{options:?}");
+        assert!(options[1..].iter().all(|o| o["num_ctx"] == json!(expected)), "every step after the load: {options:?}");
+        assert!(engine.2.load(std::sync::atomic::Ordering::SeqCst) == 2, "read once at the start, once after the load");
+    }
 }
 
 /// Revisione 2026-11-29: a helper's not_allowed refusal listed view_image to a job without vision,

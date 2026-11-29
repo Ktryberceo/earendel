@@ -266,11 +266,12 @@ def f014(ctx):
     tip_on = (cm.web(ctx, "#earendel-project-toggle", limit=1) or [{}])[0].get("help", "")
     cm.project_on(ctx, False)
     tip_off = (cm.web(ctx, "#earendel-project-toggle", limit=1) or [{}])[0].get("help", "")
-    # The status line «Percorso: progetto (modalità Progetto)» lives only while the turn works:
-    # read during a fresh project request in the shared project session.
+    # The status line of a project turn («Progetto: …», the job's phase; since 2026-11-29 the route
+    # and who chose it are not in the person's line) lives only while the turn works: read during a
+    # fresh project request in the shared project session.
     project(ctx)
     rid, since = cm.start_project_job(ctx, "Aggiungi al progetto un file NOTE.md con una riga che dice cosa fa saluta.py.")
-    path_line = cm.watch_page(ctx, since, (ctx.L("Percorso: progetto (modalità Progetto)"),), 120)
+    path_line = cm.watch_page(ctx, since, tuple(ctx.L(t) for t in ("Progetto: preparo gli strumenti", "Progetto: genero le modifiche")), 120)
     outcome = cm.wait_job(ctx, rid, 1500)
     ctx.new_session()
     fresh_off = cm.project_state(ctx) is False or ctx.d.dry

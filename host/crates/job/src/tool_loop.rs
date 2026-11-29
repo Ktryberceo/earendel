@@ -572,6 +572,49 @@ fn file_hashes(rows: &Value) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// A tool call running now: its name, what it works on ([`in_flight_subject`]), when it began, and
+/// whether it waits for the person's yes (an approval) rather than working.
+#[derive(Debug, Clone)]
+pub struct InFlight {
+    pub id: u64,
+    pub name: String,
+    pub subject: String,
+    pub started: f64,
+    pub waiting: bool,
+}
+
+/// What a tool call works on, as the person reads it in the status: the package, the command's first
+/// line, the check, the file. Short; empty when the tool names nothing.
+pub fn in_flight_subject(name: &str, arguments: &Value) -> String {
+    let arg = |k: &str| get(arguments, k).as_str().map(str::trim).unwrap_or("").to_string();
+    let subject = match name {
+        "install_package" => arg("name"),
+        "run_command" | "try_input_variants" => arg("command").lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("").to_string(),
+        "run_check" => format!("{} {}", arg("profile"), arg("path")).trim().to_string(),
+        "delegate" => arg("task"),
+        _ => ["path", "url", "query", "name"].iter().map(|k| arg(k)).find(|v| !v.is_empty()).unwrap_or_default(),
+    };
+    let subject = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+    if subject.chars().count() > 60 {
+        format!("{}…", subject.chars().take(59).collect::<String>())
+    } else {
+        subject
+    }
+}
+
+/// Takes its call off [`ToolState::in_flight`] when the call ends, however it ends (an error, a
+/// cancellation that drops the future).
+struct InFlightGuard<'a> {
+    job: &'a Job,
+    id: u64,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.job.tl(|t| t.in_flight.retain(|c| c.id != self.id));
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ToolState {
     /// Questions asked with ask_person in this job.
@@ -707,6 +750,15 @@ pub struct ToolState {
     /// What a finish gate that only guesses (a form, an intention) found: written in the delivery for
     /// the person, never a refusal (coordinator's rule, 2026-11-25).
     pub delivery_notes: Vec<String>,
+    /// The tool calls running now, oldest first ([`Job::tool_in_flight`]): the status the person sees
+    /// says what runs and for how long while a slow tool works.
+    pub in_flight: Vec<InFlight>,
+    pub in_flight_ids: u64,
+    /// The model's window before the engine was asked (the measured table): the served window
+    /// never raises it ([`Job::learn_served_context`]).
+    pub measured_num_ctx: Option<i64>,
+    /// The window was read again once the job's first request had loaded the model.
+    pub window_confirmed: bool,
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
@@ -1110,6 +1162,39 @@ fn tail(value: &str, n: usize) -> String {
 impl Job {
     fn tl<R>(&self, f: impl FnOnce(&mut ToolState) -> R) -> R {
         f(&mut self.st().tl)
+    }
+
+    /// The tool call running now (the newest, when builders run several), as the status shows it:
+    /// `{"name", "subject", "elapsed_ms", "waiting"}`, its time read at `now`; Null when none runs.
+    pub fn tool_in_flight(&self, now: f64) -> Value {
+        let st = self.st();
+        let Some(call) = st.tl.in_flight.last() else { return Value::Null };
+        let ms = ((now - call.started) * 1000.0).max(0.0).min(86_400_000.0) as i64;
+        json!({"name": call.name, "subject": call.subject, "elapsed_ms": ms, "waiting": call.waiting})
+    }
+
+    fn begin_in_flight(&self, name: &str, arguments: &Value) -> InFlightGuard<'_> {
+        let subject = in_flight_subject(name, arguments);
+        let id = self.tl(|t| {
+            t.in_flight_ids += 1;
+            let id = t.in_flight_ids;
+            t.in_flight.push(InFlight { id, name: name.to_string(), subject, started: monotonic(), waiting: false });
+            id
+        });
+        InFlightGuard { job: self, id }
+    }
+
+    /// The newest running call waits for the person (`true`) or works again (`false`, its clock
+    /// starting over): the status says it waits, not that it runs.
+    fn in_flight_waiting(&self, waiting: bool) {
+        self.tl(|t| {
+            if let Some(call) = t.in_flight.last_mut() {
+                call.waiting = waiting;
+                if !waiting {
+                    call.started = monotonic();
+                }
+            }
+        });
     }
 
     /// [`ToolsConfig::no_tool_streak_limit`], for a helper's own streak (developer_subagent.rs).
@@ -2588,7 +2673,10 @@ impl Job {
         let changes = ["write_file", "apply_edit", "notebook_edit", "delete_file"].contains(&name);
         let before_change = if changes { Some(self.source_snapshot(h)?) } else { None };
         let started = monotonic();
-        let (result, final_) = self.call_tool(h, name, arguments, turn).await?;
+        let in_flight = self.begin_in_flight(name, arguments);
+        let called = self.call_tool(h, name, arguments, turn).await;
+        drop(in_flight);
+        let (result, final_) = called?;
         let mut result = match result {
             Some(result) => result,
             None => {
@@ -4180,7 +4268,9 @@ impl Job {
         let cancel = h.cancel;
         let chat = self.st().tl.chat_id.clone();
         let asked = monotonic();
+        self.in_flight_waiting(true);
         let yes = crate::command_approval::approved_with(gate, &words, "lavoro", &chat, left, &|| cancel.is_set()).await;
+        self.in_flight_waiting(false);
         self.pause_clock(monotonic() - asked, "approval");
         if yes {
             return Ok(None);
@@ -4200,10 +4290,12 @@ impl Job {
         let cancel = h.cancel;
         let chat = self.st().tl.chat_id.clone();
         let asked = monotonic();
+        self.in_flight_waiting(true);
         let yes = match crate::command_approval::installed() {
             Some(gate) => crate::command_approval::approved_outside(gate, &words, why, "lavoro", &chat, left, &|| cancel.is_set()).await,
             None => false,
         };
+        self.in_flight_waiting(false);
         self.pause_clock(monotonic() - asked, "approval");
         let phase = if yes { "command_opened" } else { "command_denied" };
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s(phase)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
@@ -5840,15 +5932,32 @@ impl Job {
     /// (review of 9dbc0738: the engine fits the working model from 64K up by the Mac's memory, and a
     /// view or a helper sized for 256K overflowed a model served at 64K). Arc's view, every helper's
     /// conversation and every turn's num_ctx follow `num_ctx_for`, so they all take it from here.
+    ///
+    /// Read at the job's start, the window is the engine's prediction for a model not loaded yet; if
+    /// free memory changes before the first request loads it, it loads at another window. So it is
+    /// read again once that request has loaded the model ([`Job::confirm_served_context`]), and each
+    /// read sets the window, smaller or back up, never past the measured one.
     pub async fn learn_served_context(&self, h: &Host<'_>) {
         let model = py::str_of(&self.st().model);
         let Some(served) = h.transport.served_context(&s(&model)).await else { return };
         let mut st = self.st();
+        let before = st.tl.cfg.num_ctx_for(&model);
+        let measured = *st.tl.measured_num_ctx.get_or_insert(before);
         let cfg = &mut st.tl.cfg;
-        if served > 0 && served < cfg.num_ctx_for(&model) {
+        if served > 0 {
             cfg.model_num_ctx.retain(|(m, _)| *m != model);
-            cfg.model_num_ctx.push((model, served));
+            cfg.model_num_ctx.push((model, served.min(measured)));
         }
+    }
+
+    /// After the job's first request that succeeded: the model is loaded now, so the engine reports the
+    /// window it really serves (`/api/show` of a loaded model is its live window, as `/api/ps`), and
+    /// every later step is sized for it. Once per job, on the tool loop.
+    pub async fn confirm_served_context(&self, h: &Host<'_>) {
+        if !self.kind.tool_loop || std::mem::replace(&mut self.st().tl.window_confirmed, true) {
+            return;
+        }
+        self.learn_served_context(h).await;
     }
 
     async fn run_turns(&self, h: &Host<'_>) -> JR<Value> {

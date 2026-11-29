@@ -328,6 +328,19 @@ pub trait ModelStream {
     fn router_thinks(&mut self) -> bool {
         false
     }
+    /// The engine answers (it is alive, working on other requests or loading): a route call that
+    /// waited and got no answer is asked again ([`first_action_with`]). Unknown: false, as before.
+    fn engine_alive(&mut self) -> bool {
+        false
+    }
+    /// The pause before a busy route call is asked again (tests: none).
+    fn pause(&mut self, seconds: f64) {
+        let _ = seconds;
+    }
+    /// How long a call must have waited to count as waiting for a busy engine ([`BUSY_WAIT_S`]).
+    fn busy_wait_s(&mut self) -> f64 {
+        BUSY_WAIT_S
+    }
 }
 
 /// `hashlib.sha256((text or '').encode('utf-8')).hexdigest()`.
@@ -517,16 +530,49 @@ pub fn first_action_with(
     stream: &mut dyn ModelStream,
     think: bool,
 ) -> Result<Value, AgentError> {
-    match first_action_once(messages, model, project_mode, timeout, stream, &json!(think)) {
+    match first_action_busy(messages, model, project_mode, timeout, stream, &json!(think)) {
         Err(AgentError::Unavailable(reason)) if reason == "truncated" && think => {}
         other => return other,
     }
     // The timeout is silence, not a budget for both calls: the retry has it whole.
-    let mut action = first_action_once(messages, model, project_mode, timeout, stream, &json!(false))?;
+    let mut action = first_action_busy(messages, model, project_mode, timeout, stream, &json!(false))?;
     if let Value::Object(map) = &mut action {
         map.insert("think_retried".into(), json!(true));
     }
     Ok(action)
+}
+
+/// A route call that waited at least this long and got no action waited for a busy engine (a job's
+/// turn holding the model, a load), not for a refusal, which comes at once.
+pub const BUSY_WAIT_S: f64 = 30.0;
+
+/// How many times a busy route call is sent again: each waited at least [`BUSY_WAIT_S`] (the engine's
+/// own wait for a slot is 15 minutes), so this bounds only an engine that fails slowly every time.
+pub const BUSY_RETRIES: usize = 8;
+
+/// [`first_action_once`], asked again while the engine is busy: a call that waited [`BUSY_WAIT_S`] or
+/// more and ended without an answer (the engine's own wait limit, a 503, the silence limit) is sent
+/// again as long as the engine answers. Founder, 2026-11-29: a request to make a PDF went down the chat
+/// path because the classifier «did not choose in time» while a job held the model; only a dead engine
+/// stops the route, as it stops an answer.
+fn first_action_busy(messages: &Value, model: &Value, project_mode: bool, timeout: f64, stream: &mut dyn ModelStream, think: &Value) -> Result<Value, AgentError> {
+    let mut again = 0;
+    loop {
+        let asked = monotonic();
+        match first_action_once(messages, model, project_mode, timeout, stream, think) {
+            Err(AgentError::Unavailable(reason))
+                if matches!(reason.as_str(), "timeout" | "busy" | "model_error" | "unreachable")
+                    && again < BUSY_RETRIES
+                    && monotonic() - asked >= stream.busy_wait_s()
+                    && stream.engine_alive() =>
+            {
+                eprintln!("[earendel-host] route call ended without an answer after {:.0} s ({reason}) while the engine works: asked again", monotonic() - asked);
+                again += 1;
+                stream.pause(2.0);
+            }
+            other => return other,
+        }
+    }
 }
 
 /// The text of the last user message (plain or in parts).
@@ -742,7 +788,16 @@ pub fn reprime_after_job_in_background(jobs_open: fn() -> usize) {
 
 fn stream_error(error: StreamError) -> AgentError {
     match error {
-        StreamError::Os(text) => AgentError::Unavailable(if text.contains("timed out") { "timeout" } else { "unreachable" }.into()),
+        StreamError::Os(text) => AgentError::Unavailable(
+            if text.contains("timed out") {
+                "timeout"
+            } else if text.starts_with("HTTP Error 503") {
+                "busy"
+            } else {
+                "unreachable"
+            }
+            .into(),
+        ),
         StreamError::Value => AgentError::Unavailable("invalid_response".into()),
         StreamError::Raise(r) => AgentError::Raise(r),
     }
@@ -1447,6 +1502,7 @@ pub fn route_request(
 ) -> Result<Option<Value>, Raise> {
     let Value::Object(map) = body else { return Ok(None) };
     map.shift_remove(ROUTE_KEY);
+    map.shift_remove(LEAD_KEY);
     let cloud = map.shift_remove(CLOUD_KEY) == Some(json!(true)) || crate::cloud_gate::names_cloud(body);
     let current = di::current(body);
     // Test runs (scripts/check.sh) set this so no test reaches a live model.
@@ -1590,17 +1646,28 @@ pub fn route_request(
     if !reason.is_empty() {
         route.insert("unavailable_reason".into(), json!(reason));
     }
-    // A command written as one short piece repeated over and over ([`loops`]) is not run: the answer
-    // tells the person so in one sentence, and what to do (review 2026-11-29: it fell back to the chat
-    // without a word).
+    // A command written as one short piece repeated over and over ([`loops`]) is not run: the person
+    // is told so in one sentence, and what to do (review 2026-11-29: it fell back to the chat without a
+    // word). The host writes that sentence ahead of the answer ([`LEAD_KEY`]); the model only learns it
+    // was said, so its wording is never left to the model.
     if reason == "repetition" && route.get("route") == Some(&json!("chat")) {
-        add_system_note(body, &format!("{REPETITION_NOTE_HEAD} {}", tr(REPETITION_NOTE)));
+        if let Value::Object(map) = body {
+            map.insert(LEAD_KEY.into(), json!(tr(REPETITION_NOTE)));
+        }
+        add_system_note(body, REPETITION_TOLD);
     }
     keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some)
 }
 
-/// What the chat turn is told when a command was not run because it was written in a loop.
-pub const REPETITION_NOTE_HEAD: &str = "Earendel: begin your answer with this sentence, in the person's language, then answer as best you can without running anything:";
+/// A sentence the host writes ahead of the chat model's answer, in the app's language: the chat filter
+/// (scripts/context_budget.py, `LEAD_KEY`) takes it from the request and puts it before the answer's
+/// first words. Only the host sets it ([`route_request`] and `route_entry` drop a client's).
+pub const LEAD_KEY: &str = "earendel_lead";
+
+/// What the chat model is told when a command was not run because it was written in a loop: the
+/// person already has the host's sentence ([`REPETITION_NOTE`]) above its answer.
+pub const REPETITION_TOLD: &str = "Earendel: the command the person asked for was not run, because it was being written in a loop, and Earendel has already told the person so above your answer. Do not repeat that; answer as best you can without running anything.";
+/// The sentence the person reads above the answer when a command was not run because it was written in a loop.
 pub const REPETITION_NOTE: &str = "Non ho eseguito il comando: mentre lo scriveva il modello ripeteva lo stesso pezzo senza fine; invia di nuovo il messaggio, magari con i dati in un file allegato.";
 
 /// Adds `text` as a system message at the head of the body's messages.

@@ -308,6 +308,17 @@ impl ModelStream for OllamaHttp {
         crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| super::one_model_in_ps(&r))
     }
 
+    /// The engine answers `/api/version` within 3 s: alive (working or loading), so a busy route call
+    /// is asked again. Not `/api/ps`, which looks at the model server and can wait while a model maps.
+    fn engine_alive(&mut self) -> bool {
+        let request = crate::resident_model::io::HttpRequest::get(format!("{}/api/version", self.base), 3.0);
+        crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok()
+    }
+
+    fn pause(&mut self, seconds: f64) {
+        std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+    }
+
     /// No answer from `/api/ps` within a second: no thinking call.
     fn router_thinks(&mut self) -> bool {
         if !self.probe_router {
