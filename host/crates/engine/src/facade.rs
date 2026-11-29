@@ -1810,20 +1810,30 @@ pub const MAX_TOOL_ROUNDS: usize = 4;
 /// The chat's web tools (Open WebUI's): the rounds [`answer_now`] counts.
 const CHAT_WEB_TOOLS: [&str; 2] = ["search_web", "fetch_url"];
 
-/// A chat turn that already made [`MAX_TOOL_ROUNDS`] rounds of web searches since the person's last
-/// message goes to the model without tools, with a note to answer from what it found. Only rounds
-/// whose calls are all the chat's web tools count: a developer job is one long turn of other tools
-/// (live test final20: seventeen job requests went out without tools).
+/// A chat turn that already made [`MAX_TOOL_ROUNDS`] rounds of tool calls since the person's last
+/// message goes to the model without tools, with a note to answer from what it found.
+///
+/// Only the chat page's turns are held: a developer job is one long turn of other tools (live test
+/// final20: seventeen job requests went out without tools). A request is the chat page's when Open
+/// WebUI's web tools ([`CHAT_WEB_TOOLS`]) are offered or called in it; the host's own callers never
+/// use those names (the job's search is `web_search`). There every round counts, whatever its tools
+/// (collaudo-finale g4 and h1, LEARNINGS final27y: rounds of document or file tools reached Open
+/// WebUI's stop at six and the turn ended with «Tool-call limit reached» and no text). Elsewhere only
+/// rounds whose calls are all web tools count, as before. A chat with web search switched off offers
+/// no such tool and is not recognised: Open WebUI's own stop is still its limit.
 fn answer_now(body: &mut Value) -> bool {
     let Some(messages) = body["messages"].as_array() else { return false };
     let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
-    let web_round = |m: &Value| {
-        m["role"] == "assistant"
-            && m["tool_calls"].as_array().is_some_and(|calls| {
-                !calls.is_empty() && calls.iter().all(|c| c["function"]["name"].as_str().is_some_and(|n| CHAT_WEB_TOOLS.contains(&n)))
-            })
+    let web = |n: Option<&str>| n.is_some_and(|n| CHAT_WEB_TOOLS.contains(&n));
+    let calls = |m: &Value| -> Vec<Value> { if m["role"] == "assistant" { m["tool_calls"].as_array().cloned().unwrap_or_default() } else { Vec::new() } };
+    let offered = body["tools"].as_array().is_some_and(|t| t.iter().any(|t| web(t["function"]["name"].as_str())));
+    let called = messages[start..].iter().any(|m| calls(m).iter().any(|c| web(c["function"]["name"].as_str())));
+    let chat_page = offered || called;
+    let counted = |m: &Value| {
+        let c = calls(m);
+        !c.is_empty() && (chat_page || c.iter().all(|c| web(c["function"]["name"].as_str())))
     };
-    let rounds = messages[start..].iter().filter(|m| web_round(m)).count();
+    let rounds = messages[start..].iter().filter(|m| counted(m)).count();
     if rounds < MAX_TOOL_ROUNDS || body.get("tools").is_none_or(|t| t.as_array().is_none_or(Vec::is_empty)) {
         return false;
     }
@@ -1832,7 +1842,7 @@ fn answer_now(body: &mut Value) -> bool {
     }
     if let Some(messages) = body["messages"].as_array_mut() {
         // A user message: the chat templates refuse a system message anywhere but first.
-        messages.push(json!({"role": "user", "content": "No more tool calls in this turn: answer now from the results above, name the sources you used and say what remains uncertain."}));
+        messages.push(json!({"role": "user", "content": "No more tool calls in this turn: answer now from the results above, name the sources or tools you used and say what remains uncertain."}));
     }
     true
 }

@@ -1307,6 +1307,39 @@ fn after_four_tool_rounds_in_a_turn_the_model_answers_without_tools() {
     assert!(last["content"].as_str().unwrap().contains("answer now from the results above"), "{last}");
 }
 
+/// Collaudo-finale g4 and h1, LEARNINGS final27y: a chat turn whose rounds were document or file
+/// tools (not web searches) reached Open WebUI's stop at six and answered «Tool-call limit reached»
+/// with no text. On the chat page (Open WebUI's web tools offered or called) every tool round
+/// counts, a mixed round too; a job (no chat web tool) keeps its tools (the test below).
+#[test]
+fn on_the_chat_page_every_tool_round_counts_toward_the_answer() {
+    let w = world(vec!["qwen3.5-9b"]);
+    let tools = json!([
+        {"type": "function", "function": {"name": "search_web", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "search_document", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "write_file", "parameters": {"type": "object", "properties": {}}}}
+    ]);
+    let call = |n: &str| json!({"function": {"name": n, "arguments": {}}});
+    let turn = |rounds: Vec<Vec<Value>>| {
+        let mut m = vec![json!({"role": "user", "content": "cosa dice il contratto?"})];
+        for calls in rounds {
+            m.push(json!({"role": "assistant", "content": "", "tool_calls": calls}));
+            m.push(json!({"role": "tool", "content": "ancora in elaborazione"}));
+        }
+        json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools})
+    };
+    let sent = |w: &World| w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
+    request(w.port, "POST", "/api/chat", Some(turn(vec![vec![call("search_document")]; 3])));
+    assert!(sent(&w).get("tools").is_some(), "three rounds: tools still offered");
+    request(w.port, "POST", "/api/chat", Some(turn(vec![vec![call("search_document")]; 4])));
+    let b = sent(&w);
+    assert!(b.get("tools").is_none(), "four document rounds: {b}");
+    assert!(b["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("answer now from the results above"));
+    let mixed = vec![vec![call("write_file")], vec![call("search_web"), call("search_document")], vec![call("write_file")], vec![call("search_document")]];
+    request(w.port, "POST", "/api/chat", Some(turn(mixed)));
+    assert!(sent(&w).get("tools").is_none(), "a mixed round counts");
+}
+
 /// Live test final26 (docs/measurements/2026-11-final26-web-timing.md): one fetched page added about
 /// 2.5k tokens and 10 s of prompt, and nothing limited the pages of one answer. The engine keeps two
 /// pages of 4000 characters per turn; a third page is replaced by a note, and after two pages
