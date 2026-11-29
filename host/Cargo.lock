@@ -895,6 +895,7 @@ dependencies = [
  "calamine",
  "csv",
  "duckdb",
+ "earendel-i18n",
  "encoding_rs",
  "libc",
  "quick-xml",

@@ -612,14 +612,14 @@ fn str_operand(v: Val) -> PyResult<String> {
     }
 }
 
-/// `readable(report)`: the Italian LEGGIMI.txt.
+/// `readable(report)`: LEGGIMI.txt, in Earendel's language.
 pub fn readable(report: &Val) -> PyResult<String> {
-    let mut out = String::from("Verifica Earendel \u{2014} profilo ");
+    let mut out = String::from(earendel_i18n::pick("Verifica Earendel \u{2014} profilo ", "Earendel check \u{2014} profile "));
     out.push_str(&str_operand(get_or(report, "profile", s("quick"))?)?);
     out.push('\n');
     out.push_str(&str_operand(item(report, "suite")?)?);
     out.push('\n');
-    out.push_str(&format!("Stato: {}; run: {}\n", py_str(&item(report, "state")?), py_str(&item(report, "run_id")?)));
+    out.push_str(&format!("{} {}; run: {}\n", earendel_i18n::pick("Stato:", "State:"), py_str(&item(report, "state")?), py_str(&item(report, "run_id")?)));
     let mut lines = Vec::new();
     for r in iterate(&item(report, "cases")?)? {
         lines.push(format!(
@@ -631,11 +631,11 @@ pub fn readable(report: &Val) -> PyResult<String> {
         ));
     }
     out.push_str(&lines.join("\n"));
-    out.push_str("\n\nTempi osservati (n, mediana, min, max, deviazione campionaria):\n");
+    out.push_str(earendel_i18n::pick("\n\nTempi osservati (n, mediana, min, max, deviazione campionaria):\n", "\n\nObserved times (n, median, min, max, sample deviation):\n"));
     out.push_str(&val::dumps_indent(&get_or(report, "timing_groups", Val::List(vec![]))?, 2));
     out.push_str("\n\n");
     out.push_str(&LIMITS.join("\n"));
-    out.push_str("\nNessun invio automatico. Nessun testo di chat o documento nel report.\n");
+    out.push_str(earendel_i18n::pick("\nNessun invio automatico. Nessun testo di chat o documento nel report.\n", "\nNothing is sent automatically. No chat or document text in the report.\n"));
     Ok(out)
 }
 

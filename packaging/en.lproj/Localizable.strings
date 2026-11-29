@@ -2060,6 +2060,9 @@
 "Non sono riuscito a portare le conversazioni della versione con Docker." = "I could not bring the conversations of the Docker version over.";
 "Riprovo al prossimo avvio di Earendel." = "I try again at Earendel’s next start.";
 "Non sono riuscito a portarle nella chat: %@. Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente." = "I could not bring them into the chat: %@. I try again at the next start; meanwhile the old chat stays stopped and nothing is lost.";
+"non riesco a spegnere la vecchia chat in Docker (%@): %@" = "I cannot stop the earlier chat in Docker (%@): %@";
+"non riesco a entrare nella chat (%@)" = "I cannot sign in to the chat (%@)";
+"la chat non ha ancora un account" = "the chat has no account yet";
 "la chat non ha preso le conversazioni (%@)" = "the chat did not take the conversations (%@)";
 " Riavvio la chat." = " I am starting the chat again.";
 "\n\nArc sta ancora lavorando: il ripristino ferma il lavoro in corso." = "\n\nArc is still working: the restore stops the work in progress.";
