@@ -787,6 +787,19 @@ fn thanks_a_question_or_an_unrelated_request_do_not_reopen_the_project() {
     ] {
         assert_eq!(rescued(text), json!("project_followup"), "{text}");
     }
+    // Review 2026-11-29: a change verb counts only as an imperative («I'll test it» is not), and a
+    // how-to question («How do I update it?») is the classifier's.
+    for text in [
+        "Thanks, I'll test it tomorrow",
+        "How do I make it start at login?",
+        "How do I update it?",
+        "Come faccio a farlo partire all'avvio?",
+    ] {
+        assert_ne!(rescued(text), json!("project_followup"), "{text}");
+    }
+    for text in ["Can you update it to read gzip files?", "Thanks, now test it with an empty file", "fix it, I'll test it tomorrow"] {
+        assert_eq!(rescued(text), json!("project_followup"), "{text}");
+    }
 }
 
 /// Founder, 2026-11-29: no cap cuts a slow model. The route's whole call (a model load included) had 90 s;

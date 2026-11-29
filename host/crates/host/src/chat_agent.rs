@@ -914,7 +914,12 @@ fn project_followup(body: &Value, current: &str, history: Option<&Value>, routes
     // made, a file), not «traduci questa frase» (audit 2026-11-29).
     let names_project = words.iter().any(|w| PROGRAM_WORDS.contains(&w.as_str()) || MADE_THINGS.contains(&w.as_str()))
         || names_file_or_place(current);
-    let change = words.iter().take(6).any(|w| {
+    // A change verb counts as an imperative only: «I'll test it tomorrow», «how do I update it» ask nothing.
+    let imperative = |i: usize| {
+        !(i > 0 && matches!(words[i - 1].as_str(), "ll" | "will" | "i" | "we"))
+            && !(i > 1 && words[i - 2] == "going" && words[i - 1] == "to")
+    };
+    let change = words.iter().take(6).enumerate().filter(|(i, _)| imperative(*i)).any(|(_, w)| {
         (CHANGE_VERBS.contains(&w.as_str()) && (names_project || !matches!(w.as_str(), "traduci" | "riscrivi" | "translate" | "rewrite")))
             || matches!(w.as_str(), "aggiungi" | "togli" | "cambia" | "metti" | "sposta" | "rendi" | "add" | "remove" | "change")
     });
@@ -927,12 +932,22 @@ fn project_followup(body: &Value, current: &str, history: Option<&Value>, routes
     let praise = words.iter().any(|w| PRAISE_WORDS.contains(&w.as_str())) || has_phrase(&words, &["va bene", "va benissimo"]);
     let but = words.iter().any(|w| matches!(w.as_str(), "ma" | "però" | "pero" | "but" | "however"));
     let praise_alone = praise && !broken && !change && !asks && !but;
+    // «How do I make it start at login?»: a how-to question asks for an answer; the classifier reads it.
+    let how_to = current.trim_end().ends_with('?') && {
+        let lead: Vec<&str> = words.iter().map(String::as_str).skip_while(|w| QUESTION_LEADS.contains(w)).take(3).collect();
+        let lead = format!("{} ", lead.join(" "));
+        HOW_TO_LEADS.iter().any(|p| lead.starts_with(&format!("{p} ")))
+    };
     let asked = change || wish || (broken && !question);
-    if !asked || praise_alone || (question && !change && !wish) || di::ends_project(current) {
+    if !asked || how_to || praise_alone || (question && !change && !wish) || di::ends_project(current) {
         return Ok(None);
     }
     chat_project(body, current, history, routes)
 }
+
+/// Openings of a question that asks how to do something.
+const HOW_TO_LEADS: [&str; 10] = ["how do i", "how can i", "how should i", "how do you", "how to", "come faccio", "come posso",
+                                  "come si", "come devo", "come lo"];
 
 /// Words of praise or thanks after a delivery.
 const PRAISE_WORDS: [&str; 18] = [
