@@ -90,6 +90,9 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
                         let left: u32 = l[i][slowing.len()..].parse().unwrap();
                         l[i] = if left <= 1 { m.to_string() } else { format!("{slowing}{}", left - 1) };
                         json!({"id": m, "status": {"value": "loading"}})
+                    } else if l.iter().any(|x| *x == format!("autoloading:{m}")) {
+                        // The router loading it on its own (a `/v1/` request), never asked by the engine.
+                        json!({"id": m, "status": {"value": "loading"}})
                     } else if l.iter().any(|x| *x == format!("queued:{m}")) {
                         // Accepted, never started: listed `unloaded` with nothing loading.
                         json!({"id": m, "status": {"value": "unloaded"}})
@@ -1156,6 +1159,18 @@ fn the_slots_answer_comes_at_once_while_the_router_is_busy_loading() {
     assert_eq!(load.join().unwrap(), 200);
     assert!(seen_loading, "the model being loaded is named while it loads");
     assert_eq!(slots_reply(port)["loading"], json!([]), "nothing loading once it is loaded");
+}
+
+/// A model the router loads on its own (a `/v1/` request for a model not loaded goes straight to
+/// it) is named as loading too, from the reaper's last look, still without a look in the answer.
+#[test]
+fn a_load_the_router_started_on_its_own_is_named_from_the_reapers_look() {
+    let w = world_with(vec!["autoloading:qwen3.5-9b"], |_| {});
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while slots_reply(w.port)["loading"] != json!(["qwen3.5:9b"]) {
+        assert!(std::time::Instant::now() < deadline, "{}", slots_reply(w.port));
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 fn slots_reply(port: u16) -> Value {
