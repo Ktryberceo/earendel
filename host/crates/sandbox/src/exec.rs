@@ -718,7 +718,7 @@ impl Sandbox {
         }
         result.stdout = stdout.unwrap_or_default();
         result.stderr = stderr.unwrap_or_default();
-        if let Some(note) = (!request.open).then(|| limit_note(code, cpu_limit(request.timeout), request.file_limit)).flatten() {
+        if let Some(note) = (!request.open).then(|| limit_note(code, cpu_limit(request.timeout), request.file_limit, shell_line(&request.argv))).flatten() {
             if !result.stderr.is_empty() && !result.stderr.ends_with('\n') {
                 result.stderr.push('\n');
             }
@@ -810,16 +810,28 @@ pub fn cpu_limit(timeout: f64) -> u64 {
 }
 
 /// One line for the model when a limit of ours ended the program: SIGXCPU and SIGXFSZ otherwise
-/// show only as a negative exit code and empty output.
-fn limit_note(code: i32, cpu: u64, file_limit: u64) -> Option<String> {
+/// show only as a negative exit code and empty output. A shell line (`shell`) reports a command it
+/// ran that the signal ended as 128 + the signal (152, 153): there the note says what that code
+/// usually means, since a program may also exit with it on its own.
+fn limit_note(code: i32, cpu: u64, file_limit: u64, shell: bool) -> Option<String> {
+    let size = || if file_limit >= 1 << 20 { format!("{} MB", file_limit >> 20) } else { format!("{file_limit} bytes") };
     if code == -libc::SIGXCPU {
         Some(format!("Earendel stopped this program: it used its CPU-time limit of {cpu} seconds (all threads together). Make one run do less work, or check for a loop that never ends."))
     } else if code == -libc::SIGXFSZ {
-        let size = if file_limit >= 1 << 20 { format!("{} MB", file_limit >> 20) } else { format!("{file_limit} bytes") };
-        Some(format!("Earendel stopped this program: it wrote a file larger than the file-size limit of {size}. Write smaller files."))
+        Some(format!("Earendel stopped this program: it wrote a file larger than the file-size limit of {}. Write smaller files.", size()))
+    } else if shell && code == 128 + libc::SIGXCPU {
+        Some(format!("Exit code {code} usually means Earendel stopped a command in this line: it used its CPU-time limit of {cpu} seconds (all threads together). Make one run do less work, or check for a loop that never ends."))
+    } else if shell && code == 128 + libc::SIGXFSZ {
+        Some(format!("Exit code {code} usually means Earendel stopped a command in this line: it wrote a file larger than the file-size limit of {}. Write smaller files.", size()))
     } else {
         None
     }
+}
+
+/// A shell line (`/bin/zsh --emulate sh … -c line`, or any `…sh -c`): its exit code for a command
+/// a signal ended is 128 + the signal.
+fn shell_line(argv: &[String]) -> bool {
+    argv.first().is_some_and(|program| program.rsplit('/').next().is_some_and(|name| name.ends_with("sh"))) && argv.iter().any(|a| a == "-c")
 }
 
 /// `process.returncode` from a wait status: the exit code, or minus the terminating signal.
@@ -1105,6 +1117,29 @@ fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review 2026-11-29: the CPU-limit note had no test that ran (the integration test ends at the
+    /// wall timer now). A direct child ended by SIGXCPU or SIGXFSZ gets a note; a shell line
+    /// reports 152 or 153 for a command it ran, and gets a note that says what that code means;
+    /// any other code, and 152 from a program run directly, gets none.
+    #[test]
+    fn a_limit_that_stops_a_program_is_named() {
+        let cpu = limit_note(-libc::SIGXCPU, 10, 1 << 26, false).unwrap();
+        assert!(cpu.contains("CPU-time limit of 10 seconds"), "{cpu}");
+        let size = limit_note(-libc::SIGXFSZ, 10, 1 << 26, false).unwrap();
+        assert!(size.contains("file-size limit of 64 MB"), "{size}");
+        assert_eq!(limit_note(0, 10, 1 << 26, false), None);
+        assert_eq!(limit_note(1, 10, 1 << 26, true), None);
+        let shell_cpu = limit_note(128 + libc::SIGXCPU, 10, 1 << 26, true).unwrap();
+        assert!(shell_cpu.contains("152") && shell_cpu.contains("CPU-time limit of 10 seconds"), "{shell_cpu}");
+        let shell_size = limit_note(128 + libc::SIGXFSZ, 10, 1000, true).unwrap();
+        assert!(shell_size.contains("153") && shell_size.contains("1000 bytes"), "{shell_size}");
+        assert_eq!(limit_note(128 + libc::SIGXCPU, 10, 1 << 26, false), None, "a program's own exit code");
+        let line = |a: &[&str]| shell_line(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(line(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", "cd x && python3 y.py"]));
+        assert!(!line(&["python3", "-c", "print(1)"]));
+        assert!(!line(&["/usr/bin/python3", "main.py"]));
+    }
 
     /// test_developer_workspace (main 8f4cef51): EPERM from killpg on a finished group (empty, or
     /// only zombies) is not a failure; anything else still is.
