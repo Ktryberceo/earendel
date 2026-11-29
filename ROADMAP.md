@@ -558,6 +558,21 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
   with the real archive (copy already on disk, checksum equal; test `real_node_…` in
   `host/crates/engine/tests/mirror.rs`): node and npm run and `npm test` passes in the job sandbox. Until
   you say yes, a Mac without Node gets the nodejs.org guidance.
+- **The old Docker chat container on an upgraded Mac (founder decision needed, 2026-11-29).** An install whose
+  chat ran in Docker keeps the container `earendel-open-webui` with `restart: unless-stopped`
+  (`docker-compose.yml`). When Docker Desktop starts before Earendel (and the first start itself offers to open
+  Docker Desktop to bring the old conversations over), that container takes port 47322 and the host refuses
+  the native chat, saying to stop the container in Docker Desktop (`chat_server.rs`). Fixing it means changing
+  a Docker resource the person's older install made: either set the container's restart policy to `no` once
+  its conversations are imported (`docker update --restart=no earendel-open-webui`), or stop it while the
+  import runs and leave it stopped. Nothing of its data would be changed or deleted. Until you choose, the
+  upgrade keeps the current behaviour and the refusal message names what to do.
+- **Live test of the first-start round of 2026-11-29 (a person or a session with computer-use access, before
+  the next release).** Tested only with fakes and temporary folders: (1) Settings › Memoria e copia ›
+  Ripristina on the same Mac, then with the `backup.key` of another Mac, and the app's relaunch after it;
+  (2) change the chat password, relaunch, and check the sidebar and Settings still load (the session is
+  recovered); (3) the Docker import from a scratch Docker install made for the test, never the founder's
+  real data. Each needs the built app on a real screen, which these sessions do not run.
 - **128 GB Mac (founder action).** Follow `docs/research/model-refresh-2026-10/PROCEDURE-128GB.md`
   (no SSH needed; results come back as one zip).
 
