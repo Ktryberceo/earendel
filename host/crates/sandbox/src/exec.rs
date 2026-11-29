@@ -667,7 +667,9 @@ impl Sandbox {
         let idle = request.idle_limit.filter(|l| l.is_finite() && *l > 0.0).map(Duration::from_secs_f64);
         let poll = idle.map(|l| (l / 4).clamp(Duration::from_millis(20), Duration::from_secs(5)));
         let raw_pid = pid.as_raw_nonzero().get();
-        let mut last_activity = (drains.seen(), ffi::group_activity(raw_pid));
+        let run_marker = policy::policy_marker(&request.policy);
+        let sample = || (drains.seen(), ffi::group_activity(raw_pid, run_marker.as_deref()));
+        let mut last_activity = sample();
         let mut active_at = Instant::now();
         let mut idle_stopped = false;
         let (exited, cancelled, aborted) = {
@@ -680,8 +682,9 @@ impl Sandbox {
                 }
                 let now = Instant::now();
                 if let Some(limit) = idle {
-                    let activity = (drains.seen(), ffi::group_activity(raw_pid));
-                    if activity != last_activity {
+                    let activity = sample();
+                    // Processes that cannot be looked at count as working: only a run seen idle is stopped.
+                    if activity.1.is_none() || activity != last_activity {
                         last_activity = activity;
                         active_at = now;
                     } else if now.duration_since(active_at) >= limit {

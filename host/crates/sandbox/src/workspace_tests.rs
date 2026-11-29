@@ -2085,3 +2085,15 @@ fn a_long_shell_line_runs_and_a_too_long_one_says_so() {
     assert_eq!(refused.reason.as_deref(), Some("command_too_long"), "{refused:?}");
     assert_eq!(workspace.run_shell(Some(""), None, 60.0, &crate::runs::Input::None).unwrap().reason.as_deref(), Some("invalid_command"));
 }
+
+/// Review of the idle stop: a worker that left the run's process group (a new session) and computes
+/// silently, while the program waits for it, is the run's work too: the run is not stopped as idle.
+#[test]
+fn a_worker_outside_the_process_group_keeps_its_run_alive() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("worker"));
+    workspace.idle_stop_s = 1.0;
+    workspace.write_file("work.py", "import os, time\npid = os.fork()\nif pid == 0:\n    os.setsid()\n    end = time.time() + 3\n    while time.time() < end:\n        pass\n    os._exit(0)\nos.waitpid(pid, 0)\nprint('done')\n").unwrap();
+    let ran = workspace.run_shell(Some("python3 work.py"), None, f64::INFINITY, &crate::runs::Input::None).unwrap();
+    assert!(ran.ok && ran.stdout.contains("done"), "{ran:?}");
+}

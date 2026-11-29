@@ -110,14 +110,17 @@ pub fn group_members(pgid: i32) -> Option<Vec<i32>> {
     Some(pids)
 }
 
-/// What the processes of group `pgid` are doing, for the idle stop: their pids and the CPU time
-/// (user + system, in the kernel's units) they have used, from `proc_pidinfo(PROC_PIDTASKALLINFO)`
-/// over this user's processes (`proc_listpgrppids` lists no member of a sandboxed run's group,
-/// measured 2026-11-29). Two samples differ when one of them computed, or a process started or
-/// ended. None when the processes cannot be listed.
-pub fn group_activity(pgid: i32) -> Option<(Vec<i32>, u64)> {
+/// What the processes of a run are doing, for the idle stop: their pids and the CPU time (user +
+/// system, in the kernel's units) they have used, from `proc_pidinfo(PROC_PIDTASKALLINFO)` over this
+/// user's processes. A run's processes are those of process group `pgid` and, with `marker`, the
+/// sandboxed ones its policy marks (a worker that left the group into a new session is still the
+/// run's work). `proc_listpgrppids` lists no member of a sandboxed run's group (measured 2026-11-29).
+/// Two samples differ when one of them computed, or a process started or ended. None when the
+/// processes cannot be listed.
+pub fn group_activity(pgid: i32, marker: Option<&str>) -> Option<(Vec<i32>, u64)> {
     // SAFETY: getuid has no preconditions.
     let uid = unsafe { libc::getuid() };
+    let control = marker.map(|_| format!("{}control-{}", crate::policy::RUN_MARKER_PREFIX, crate::exec::uuid4_hex()));
     let mut pids = Vec::new();
     let mut cpu: u64 = 0;
     for pid in list_user_pids(uid)? {
@@ -128,7 +131,13 @@ pub fn group_activity(pgid: i32) -> Option<(Vec<i32>, u64)> {
         let size = std::mem::size_of::<libc::proc_taskallinfo>() as c_int;
         // SAFETY: `info` is a live, writable proc_taskallinfo of exactly `size` bytes.
         let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKALLINFO, 0, (&mut info as *mut libc::proc_taskallinfo).cast::<c_void>(), size) };
-        if got == size && info.pbsd.pbi_pgid as i32 == pgid {
+        if got != size {
+            continue;
+        }
+        let in_group = info.pbsd.pbi_pgid as i32 == pgid;
+        let marked = !in_group
+            && marker.zip(control.as_deref()).is_some_and(|(m, c)| sandboxed(pid) && sandbox_allows_lookup(pid, m) == Some(true) && sandbox_allows_lookup(pid, c) == Some(false));
+        if in_group || marked {
             pids.push(pid);
             cpu = cpu.wrapping_add(info.ptinfo.pti_total_user).wrapping_add(info.ptinfo.pti_total_system);
         }
