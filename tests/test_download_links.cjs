@@ -30,7 +30,7 @@ const context = {location:{pathname:'/c/synthetic'}, Date:{now:()=>clock}, Promi
     addEventListener:(kind,callback)=>listeners.set(kind,callback),getElementById:(id)=>elements.get(id),
     querySelectorAll:()=>nodes,
     createElement:()=>({dataset:{},style:{},setAttribute(){},addEventListener(){},
-      appendChild(node){if(node.id)elements.set(node.id,node);},
+      appendChild(node){(this.children=this.children||[]).push(node);if(node.id)elements.set(node.id,node);},
       classList:{contains:(x)=>x==='earendel-scarica'}})}};
 vm.runInNewContext(src, context);
 (async()=>{
@@ -68,6 +68,22 @@ vm.runInNewContext(src, context);
   pending.get('/api/v1/files/first-file/content')(response('',false));
   await new Promise(setImmediate);
   assert.equal(elements.get('earendel-file-body').textContent,'SECOND AFTER OLD ERROR');
+  // A binary file (a PDF, an archive) is not dumped as text: a short sentence and its download.
+  const body=elements.get('earendel-file-body');
+  body.children=[];
+  click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')({ok:true,headers:{get:()=> 'application/pdf'},text:async()=>'%PDF-1.7\n\uFFFD\uFFFD\u0000stream'});
+  await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.doesNotMatch(body.textContent,/PDF-1\.7/,'the bytes are not shown as text');
+  assert.match(body.textContent,/non si può mostrare qui/);
+  const download=body.children.at(-1);
+  assert.equal(download.href,'/api/v1/files/second-file/content?attachment=true');
+  assert.equal(download.textContent,'Scarica nota.txt');
+  // A failure says which answer came back.
+  click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')({ok:false,status:404,headers:{get:()=> ''},text:async()=>''});
+  await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.equal(body.textContent,'Non sono riuscito ad aprire il file (HTTP 404).');
   context.fetch=async()=>({ok:true,json:async()=>({chat:{history:{messages}}})});
   // A new verified attachment appears after an earlier empty cached fetch.
   // It must be attached on the next five-second refresh, not after 30 s.

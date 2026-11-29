@@ -207,7 +207,11 @@
     fetch(url, { credentials: "include" })
       .then(function (response) {
         if (!current()) return;
-        if (!response.ok) throw new Error("file");
+        if (!response.ok) {
+          var failure = new Error("file");
+          failure.status = response.status;
+          throw failure;
+        }
         var type = response.headers.get("content-type") || "";
         if (type.indexOf("image/") === 0) {
           return response.blob().then(function (blob) {
@@ -220,11 +224,27 @@
           });
         }
         return response.text().then(function (text) {
-          if (current()) body.textContent = text;
+          if (!current()) return;
+          // Bytes that are not text (a PDF, an archive: NUL or undecodable bytes) are not dumped
+          // into the pane; the person gets a short sentence and the file's download.
+          if (/[\u0000\uFFFD]/.test(text.slice(0, 4096))) {
+            body.textContent = t("Questo file non si può mostrare qui.") + "\n\n";
+            var link = document.createElement("a");
+            link.href = url + (url.indexOf("?") === -1 ? "?" : "&") + "attachment=true";
+            link.setAttribute("download", name || "");
+            link.textContent = t("Scarica {{name}}", {name: name || "File"});
+            link.style.cssText = "color:inherit;text-decoration:underline;font:600 15px/1.4 system-ui,sans-serif";
+            body.appendChild(link);
+            return;
+          }
+          body.textContent = text;
         });
       })
-      .catch(function () {
-        if (current()) body.textContent = t("Non sono riuscito ad aprire il file.");
+      .catch(function (error) {
+        if (!current()) return;
+        var status = error && error.status;
+        if (typeof console !== "undefined" && console.warn) console.warn("earendel: file preview failed", url, status || error);
+        body.textContent = status ? t("Non sono riuscito ad aprire il file (HTTP {{status}}).", {status: status}) : t("Non sono riuscito ad aprire il file.");
       });
   }
 

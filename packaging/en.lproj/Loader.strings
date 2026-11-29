@@ -6,6 +6,8 @@
 "Scarica {{name}}" = "Download {{name}}";
 "Chiudi" = "Close";
 "Non sono riuscito ad aprire il file." = "I could not open the file.";
+"Non sono riuscito ad aprire il file (HTTP {{status}})." = "I could not open the file (HTTP {{status}}).";
+"Questo file non si può mostrare qui." = "This file cannot be shown here.";
 
 /* Ragionamento in the composer */
 "Automatico" = "Automatic";
