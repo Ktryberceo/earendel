@@ -2952,9 +2952,11 @@ impl Job {
         };
         self.tl(|t| t.questions_asked += 1);
         let chat = self.st().tl.chat_id.clone();
-        let left = (self.remaining(h)? - 30.0).max(0.0);
+        let left = (self.remaining(h)? - 30.0).max(0.0).min(self.tcfg().person_wait_s);
         let cancel = h.cancel;
+        let asked = monotonic();
         let chosen = pq::wait(gate, &question, &options, &chat, left, &|| cancel.is_set()).await;
+        self.pause_clock(monotonic() - asked, "question");
         if h.cancel.is_set() {
             return Err(JobError::cancelled());
         }
@@ -3879,10 +3881,13 @@ impl Job {
     async fn approve(&self, h: &Host<'_>, argv: &[Value], command: &str, turn: i64) -> JR<Option<Value>> {
         let Some(gate) = crate::command_approval::installed() else { return Ok(None) };
         let words: Vec<String> = argv.iter().map(py::str_of).collect();
-        let left = (self.remaining(h)? - 30.0).max(0.0);
+        let left = (self.remaining(h)? - 30.0).max(0.0).min(self.tcfg().person_wait_s);
         let cancel = h.cancel;
         let chat = self.st().tl.chat_id.clone();
-        if crate::command_approval::approved_with(gate, &words, "lavoro", &chat, left, &|| cancel.is_set()).await {
+        let asked = monotonic();
+        let yes = crate::command_approval::approved_with(gate, &words, "lavoro", &chat, left, &|| cancel.is_set()).await;
+        self.pause_clock(monotonic() - asked, "approval");
+        if yes {
             return Ok(None);
         }
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("command_denied")), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
@@ -3896,13 +3901,15 @@ impl Job {
     /// goes outside the project. No gate (bench, tests) is a no: nobody can be asked.
     async fn approve_outside(&self, h: &Host<'_>, argv: &[Value], command: &str, turn: i64, why: &str) -> JR<bool> {
         let words: Vec<String> = argv.iter().map(py::str_of).collect();
-        let left = (self.remaining(h)? - 30.0).max(0.0);
+        let left = (self.remaining(h)? - 30.0).max(0.0).min(self.tcfg().person_wait_s);
         let cancel = h.cancel;
         let chat = self.st().tl.chat_id.clone();
+        let asked = monotonic();
         let yes = match crate::command_approval::installed() {
             Some(gate) => crate::command_approval::approved_outside(gate, &words, why, "lavoro", &chat, left, &|| cancel.is_set()).await,
             None => false,
         };
+        self.pause_clock(monotonic() - asked, "approval");
         let phase = if yes { "command_opened" } else { "command_denied" };
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s(phase)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
         if !yes && h.cancel.is_set() {
@@ -4869,6 +4876,19 @@ impl Job {
             ("waited_s", json!(gained.round_ties_even() as i64)),
             ("limit_s", json!(limit as i64)),
         ]));
+    }
+
+    /// Time the job spent waiting, not working (the person's answer to a question or an approval, the
+    /// engine loading the model) is given back to its deadline, beyond the stretch ceiling (audit
+    /// 2026-11-29: it was charged to the job's hour); the host moves its turn's ceiling after the job
+    /// (developer_runtime/owned.rs).
+    pub fn pause_clock(&self, waited: f64, why: &str) {
+        if !(waited >= 1.0) {
+            return;
+        }
+        let mut st = self.st();
+        st.deadline += waited;
+        st.history.push(dict(vec![("phase", s("clock_paused")), ("why", s(why)), ("waited_s", json!(waited.round() as i64))]));
     }
 
     /// Once, when every measured turn so far was slower than SLOW_ACTOR_TOKENS_PER_S.

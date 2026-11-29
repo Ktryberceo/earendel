@@ -195,6 +195,11 @@ fn test_the_runtime_turn_allows_the_stretched_deadline() {
     assert_eq!(one(json!({"started_at": 100.0, "developer_contract": {}})), 100.0 + limit * 1.5);
     assert_eq!(one(json!({"started_at": 100.0, "developer_contract": {"limit_s": limit * 10.0}})), 100.0 + limit * 1.5);
     assert!(deadline(json!({"deadline": 5.0, "started_at": 100.0, "developer_contract": {}})).is_empty());
+    // Audit 2026-11-29: the job got back the time it waited for the person; the turn's ceiling follows.
+    use super::owned::moved_deadline;
+    assert_eq!(moved_deadline(Some(1000.0), Some(1600.0)), Some(1600.0));
+    assert_eq!(moved_deadline(Some(1000.0), Some(900.0)), None, "a job that ended before keeps the ceiling");
+    assert_eq!((moved_deadline(None, Some(9.0)), moved_deadline(Some(9.0), None)), (None, None));
 }
 
 #[test]

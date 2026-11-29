@@ -2030,6 +2030,54 @@ fn ask_person_waits_for_a_choice_and_leaves_it_to_arc_otherwise() {
     assert_eq!(crate::journal::effect("ask_person"), "none");
 }
 
+/// A question card the person answers after `delay` seconds (never, when None).
+struct SlowAsk {
+    asked_at: Mutex<Option<std::time::Instant>>,
+    delay: Option<f64>,
+}
+
+impl crate::person_questions::Questions for SlowAsk {
+    fn ask(&self, _question: &str, _options: &[String], _chat: &str) -> String {
+        *self.asked_at.lock().unwrap() = Some(std::time::Instant::now());
+        "ask-1".into()
+    }
+    fn answer(&self, _id: &str) -> Option<crate::person_questions::Answer> {
+        let asked = (*self.asked_at.lock().unwrap())?;
+        self.delay.filter(|d| asked.elapsed().as_secs_f64() >= *d).map(|_| crate::person_questions::Answer::Choice(0))
+    }
+    fn withdraw(&self, _id: &str) {}
+}
+
+/// Audit 2026-11-29: the time a job waited for the person (a question card, a command's approval)
+/// was charged to the job's hour and never given back, and a question could wait the whole job. The
+/// wait is given back to the job's deadline, and a question waits at most the person's wait (the
+/// approval minutes of Impostazioni, 30 by default), after which Arc decides and goes on.
+#[test]
+fn waiting_for_the_person_is_given_back_and_has_its_own_limit() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(job.st().tl.cfg.person_wait_s, 1800.0, "30 minutes by default");
+    let before = job.st().deadline;
+    let gate = SlowAsk { asked_at: Mutex::new(None), delay: Some(1.5) };
+    let arguments = job.tool_arguments("ask_person", &json!({"question": "CSV o JSON?", "options": ["CSV", "JSON"]})).unwrap();
+    let answer = block(job.ask_person_with(&gate, &h, &arguments, 1)).unwrap();
+    assert_eq!(answer["answer"], json!("CSV"));
+    let given = job.st().deadline - before;
+    assert!((1.4..4.0).contains(&given), "the wait is given back: {given}");
+    assert!(job.history().iter().any(|r| r["phase"] == "clock_paused" && r["why"] == "question"));
+    // Nobody answers: after the person's wait, Arc decides.
+    job.st().tl.cfg.person_wait_s = 1.0;
+    let silent = SlowAsk { asked_at: Mutex::new(None), delay: None };
+    let started = std::time::Instant::now();
+    let arguments = job.tool_arguments("ask_person", &json!({"question": "Separatore?", "options": [";", ","]})).unwrap();
+    let left = block(job.ask_person_with(&silent, &h, &arguments, 2)).unwrap();
+    assert!(left["answer"].is_null() && started.elapsed().as_secs_f64() < 5.0, "{left}");
+}
+
 /// The vision model as the job's chat callable sees it: records (model, messages), answers `saw`.
 struct SeeFake {
     calls: Mutex<Vec<(Value, Value)>>,

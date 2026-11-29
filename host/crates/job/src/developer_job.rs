@@ -917,6 +917,8 @@ impl Job {
                 ]));
                 tokio::time::sleep(std::time::Duration::from_secs_f64(poll)).await;
                 waited += poll;
+                // The engine loading the model is not the job's work: its time is given back.
+                self.pause_clock(poll, "model_wait");
                 continue;
             }
             // TimeoutError is an OSError subclass, with its own handling (act-now turn, deadline).

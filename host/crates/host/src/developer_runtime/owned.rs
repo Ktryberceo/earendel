@@ -424,6 +424,14 @@ impl<'e> Rt<'e> {
             Ok(())
         })();
         let (mut result, handle) = finally(ran, closed)?;
+        // The job got back the time it waited for the person or the engine (tool_loop.rs pause_clock):
+        // the turn's own ceiling moves with it, so the publication keeps the room it had (audit
+        // 2026-11-29: it was a fixed value).
+        let job_deadline = self.attr(&job, "deadline").ok().and_then(|d| py::number(&d).ok());
+        let turn_deadline = self.get(turn, "deadline").ok().and_then(|d| py::number(&d).ok());
+        if let Some(moved) = moved_deadline(turn_deadline, job_deadline) {
+            self.set(turn, "deadline", pycompat::json::float(moved))?;
+        }
         self.cancelled_check(turn)?;
         let history = if py::is_dict(&result) {
             let had = py::dhas(&result, "history");
@@ -1490,4 +1498,13 @@ pub fn continued_contract(contract: &Value, root: &str) -> Value {
         }
     }
     out
+}
+
+/// The turn's ceiling after the job: moved to the job's deadline when the job's is later (the job
+/// got back time it waited), else kept.
+pub(super) fn moved_deadline(turn: Option<f64>, job: Option<f64>) -> Option<f64> {
+    match (turn, job) {
+        (Some(turn), Some(job)) if job.is_finite() && job > turn => Some(job),
+        _ => None,
+    }
 }

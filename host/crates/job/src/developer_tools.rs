@@ -224,6 +224,10 @@ pub const COMMAND_STATUS: &str = "command_status";
 /// background command runs until it ends, until finish, or until the model stops it.
 pub const COMMAND_WAIT_S: f64 = 600.0;
 
+/// A question to the person or a command's approval waits this long for an answer, then Arc decides
+/// (the approval minutes' default, arc_settings.rs); the time waited is given back to the job.
+pub const PERSON_WAIT_S: f64 = 1800.0;
+
 /// The workspace capability (`Workspace::has`) of a run_command that can move to the background:
 /// a foreground command starts as a background run the job waits for.
 pub const HANDOVER: &str = "hand_over_runs";
@@ -508,6 +512,9 @@ pub struct ToolsConfig {
     pub model_wait_limit_s: f64,
     /// [`COMMAND_WAIT_S`] (tests shorten it).
     pub command_wait_s: f64,
+    /// How long a question to the person or a command's approval waits before Arc decides
+    /// ([`PERSON_WAIT_S`]; the host sets the approval minutes of Impostazioni).
+    pub person_wait_s: f64,
 }
 
 impl Default for ToolsConfig {
@@ -541,6 +548,7 @@ impl Default for ToolsConfig {
             model_wait_poll_s: MODEL_WAIT_POLL_S,
             model_wait_limit_s: MODEL_WAIT_LIMIT_S,
             command_wait_s: COMMAND_WAIT_S,
+            person_wait_s: PERSON_WAIT_S,
         }
     }
 }

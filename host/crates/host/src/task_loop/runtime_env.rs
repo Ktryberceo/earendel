@@ -1674,6 +1674,9 @@ fn apply_limits(cfg: &mut earendel_job::developer_tools::ToolsConfig, arc: &crat
     cfg.subagent_turns = arc.helper_turns;
     cfg.subagent_wall_s = arc.helper_wall_s;
     cfg.subagent_think_bytes = arc.helper_think_bytes;
+    // A question to the person or a command's approval waits as long as a connector write does
+    // (Impostazioni › Sicurezza, 2 to 30 minutes), then Arc decides (audit 2026-11-29).
+    cfg.person_wait_s = arc.approval_minutes as f64 * 60.0;
 }
 
 /// Settings of developer-settings.json that the native host applies to a new job: subagents for
@@ -1789,6 +1792,9 @@ mod delegate_tests {
         assert_eq!((cfg.generation_retries, cfg.read_limit_bytes, cfg.output_excerpt_bytes), (3, 64 * 1024, 8192));
         assert_eq!((cfg.subagent_turns, cfg.subagent_wall_s, cfg.subagent_think_bytes), (20, 1800.0, 0));
         assert_eq!((chosen.max_turns, chosen.max_helpers), (150, 1));
+        assert_eq!(today.person_wait_s, 1800.0, "a question waits the approval minutes' default");
+        super::apply_limits(&mut cfg, &ArcSettings::from_value(&json!({"approval_minutes": 5})));
+        assert_eq!(cfg.person_wait_s, 300.0);
         // The tool loop counts its rounds from what init_tool_loop gets.
         let job = job(true);
         job.init_tool_loop(chosen.max_turns);
