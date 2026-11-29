@@ -1191,6 +1191,7 @@ impl JobObject {
                     require_source_change: py::truthy(arg(p, "require_source_change")),
                     migration_allowed: arg(p, "migration_allowed") == &json!(true),
                     source_readonly: py::truthy(arg(p, "source_readonly")),
+                    tool_loop: false,
                 };
                 crate::developer_jobs::apply_plan_changes(h.workspace, arg(p, "plan"), &apply, &cfg).map(|_| Value::Null)?
             }

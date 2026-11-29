@@ -58,6 +58,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let name: String
         let files: Int
         let excluded: Int
+        /// Files left out of the import because they are over 128 KB (only in the import reply).
+        let tooLarge: [String]
         /// "web", "node", "python", "rust" or "other", from the copy's files (host project_kind).
         let kind: String
         var selectedData: SelectedData?
@@ -69,6 +71,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                   let files = SelectedData.integer(value["file_count"]),
                   let excluded = SelectedData.integer(value["excluded_count"]) else { return nil }
             self.id = id; self.name = name; self.files = files; self.excluded = excluded
+            tooLarge = (value["too_large"] as? [Any] ?? []).compactMap { $0 as? String }
             kind = value["kind"] as? String ?? "other"
             if let raw = value["selected_data"], !(raw is NSNull) {
                 guard let data = raw as? [String: Any], let selected = SelectedData(data) else { return nil }
@@ -389,6 +392,10 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 var list = self.projects.filter { $0.id != project.id }; list.append(project)
                 self.replaceProjects(list, selectedID: project.id)
                 self.status.stringValue = L("Copia pronta: \(project.files) file, \(project.excluded) esclusi. Originale preservato.")
+                if !project.tooLarge.isEmpty {
+                    let names = project.tooLarge.prefix(3).joined(separator: ", ") + (project.tooLarge.count > 3 ? "…" : "")
+                    self.status.stringValue += " " + L("Lasciati fuori perché oltre 128 KB: \(names).")
+                }
             } else { self.status.stringValue = self.failure(code, value) }
             self.endAction()
             if thenRefresh && (200...201).contains(code) { self.refreshProjects() }
@@ -744,7 +751,13 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                        "project_not_found": L("La copia del progetto non è disponibile. Aggiorna l’elenco."),
                        "preview_prerequisite": L("Anteprima non avviata: verifica nel progetto i comandi frontend/API e le dipendenze locali."),
                        "unsafe_project": L("Cartella non ammessa. Scegli un progetto Frontend o Backend senza collegamenti o file sensibili."),
-                       "project_too_large": L("Progetto oltre i limiti di importazione. Scegli una cartella sorgente più piccola."),
+                       "source_limit": L("Progetto oltre i limiti di importazione: al massimo 128 file sorgente e 1 MB di testo. Scegli una cartella più piccola o sposta fuori i file generati."),
+                       "file_too_large": L("Un file è cresciuto oltre 128 KB durante la copia. Riprova quando il progetto non cambia."),
+                       "scan_limit": L("La cartella ha più di 2048 voci da esaminare. Scegli la cartella del progetto, non una che ne contiene molti."),
+                       "no_sources": L("In questa cartella non ci sono file sorgente di testo da importare."),
+                       "binary_source": L("Un file sorgente non è testo UTF-8. Sposta fuori i file binari e riprova."),
+                       "source_changed": L("Il progetto è cambiato durante la copia. Riprova quando non lo stai modificando."),
+                       "project_operation_failed": L("Operazione sul progetto non completata. Seleziona un progetto locale valido e riprova."),
                        "workspace_busy": L("Il progetto è in lavorazione o ha un’anteprima attiva. Arrestala e attendi prima di modificare la copia dati."),
                        "data_busy": L("La copia SQLite è in lavorazione. Attendi la fine della migrazione prima di riprovare."),
                        "closed_source_required": L("Chiudi tutte le app e i processi che usano il database, poi conferma la copia del file chiuso."),

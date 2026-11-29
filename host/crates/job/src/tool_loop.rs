@@ -108,6 +108,41 @@ pub fn number_changes(before: &str, after: &str) -> Option<String> {
 /// Runs of the model's own kept for the delivery's facts.
 pub const RAN_KEPT: usize = 6;
 
+/// The protected terminal lists up to 1024 sources: an answer names at most LISTED of them, so a
+/// small model's context is not filled with paths (audit 2026-11-29).
+pub const LISTED: usize = 256;
+
+/// What an answer says about the paths it leaves out.
+pub fn more_note(more: usize) -> String {
+    format!("{more} more files are not shown: find them with search_files and a glob.")
+}
+
+/// Which of `paths` an answer names: all of them up to LISTED; past it the LISTED shallowest, in
+/// their given order, so a top-level main.py is not hidden behind 300 files under data/.
+pub fn listed_mask(paths: &[&str]) -> Vec<bool> {
+    if paths.len() <= LISTED {
+        return vec![true; paths.len()];
+    }
+    let mut order: Vec<usize> = (0..paths.len()).collect();
+    order.sort_by_key(|&i| (paths[i].matches('/').count(), i));
+    let mut mask = vec![false; paths.len()];
+    for &i in order.iter().take(LISTED) {
+        mask[i] = true;
+    }
+    mask
+}
+
+/// `paths` cut by [`listed_mask`], with the note as a last entry when some are left out.
+fn listed_paths(paths: Vec<String>) -> Vec<String> {
+    let mask = listed_mask(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+    let more = mask.iter().filter(|shown| !**shown).count();
+    let mut shown: Vec<String> = paths.into_iter().zip(mask).filter_map(|(p, keep)| keep.then_some(p)).collect();
+    if more > 0 {
+        shown.push(format!("({})", more_note(more)));
+    }
+    shown
+}
+
 /// A failed run's output with the numbers that change from run to run blanked (durations, a
 /// file's line and column, ports, addresses) and empty lines dropped, hashed: two runs failing the
 /// same way have the same signature, while «expected 212, got 211» and «got 213» do not. Lines
@@ -1532,10 +1567,18 @@ impl Job {
     pub fn opening(&self, h: &Host<'_>) -> JR<Value> {
         let support = self.st().support.clone();
         let rows = h.workspace.list_files()?;
+        let listed: Vec<String> = py::list(&rows).iter().map(|row| py::str_of(get(row, "path"))).collect();
+        let mask = listed_mask(&listed.iter().map(String::as_str).collect::<Vec<_>>());
         let mut files = Vec::new();
-        for row in py::list(&rows) {
+        let mut more = 0;
+        for (row, keep) in py::list(&rows).iter().zip(mask) {
+            let read_only = py::truthy(&support) && py::eq(get(row, "path"), &support["path"]);
+            if !keep && !read_only {
+                more += 1;
+                continue;
+            }
             let mut item = dict(vec![("path", py::idx(row, "path")?.clone()), ("bytes", py::idx(row, "bytes")?.clone())]);
-            if py::truthy(&support) && py::eq(get(row, "path"), &support["path"]) {
+            if read_only {
                 py::set(&mut item, "read_only", json!(true));
             }
             files.push(item);
@@ -1644,7 +1687,8 @@ impl Job {
         if let Some(recipe) = h.workspace.read_recipe()? {
             parts.push(earendel_sandbox::recipe::prompt_block(&recipe));
         }
-        parts.push(format!("<files>\n{}\n</files>", py::dumps_utf8(&Value::Array(files))?));
+        let files_note = if more > 0 { format!(" note=\"{}\"", more_note(more)) } else { String::new() };
+        parts.push(format!("<files{files_note}>\n{}\n</files>", py::dumps_utf8(&Value::Array(files))?));
         parts.push(format!("<mandatory_checks>{}</mandatory_checks>", checks.join(", ")));
         if self.contract_get("runtime").as_str() == Some("shell") {
             // What shell_check and shell_test run (collaudo-unica, 2026-11-25): the model has no other source.
@@ -2014,10 +2058,13 @@ impl Job {
     pub fn write(&self, h: &Host<'_>, plan: &Value) -> JR<Option<Value>> {
         let support = self.st().support.clone();
         let cfg = self.cfg();
-        let apply = Apply { support: &support, require_source_change: false, migration_allowed: false, source_readonly: false };
+        let apply = Apply { support: &support, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: true };
         match dj::apply_plan_changes(h.workspace, plan, &apply, &cfg) {
             Ok(()) => {}
             Err(error) if error.is("OSError") || error.is("ValueError") => {
+                if let Some(answer) = self.held_by_background(error.message()) {
+                    return Ok(Some(answer));
+                }
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
                 if let Some(detail) = error.attr("plan_error") {
                     py::set(&mut failure, "detail", detail.clone());
@@ -2443,7 +2490,7 @@ impl Job {
         let sorted_paths = || {
             let mut v: Vec<String> = paths.iter().map(|(p, _)| p.clone()).collect();
             v.sort();
-            json!(v)
+            json!(listed_paths(v))
         };
         let arg = |k: &str| get(arguments, k).clone();
         let support = self.st().support.clone();
@@ -2461,6 +2508,12 @@ impl Job {
                         item
                     })
                     .collect();
+                if files.len() > LISTED {
+                    let mask = listed_mask(&paths.iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>());
+                    let more = files.len() - LISTED;
+                    let shown: Vec<Value> = files.into_iter().zip(mask).filter_map(|(f, keep)| keep.then_some(f)).collect();
+                    return Ok((Some(dict(vec![("ok", json!(true)), ("files", Value::Array(shown)), ("more", json!(more)), ("detail", s(&more_note(more)))])), None));
+                }
                 return Ok((Some(dict(vec![("ok", json!(true)), ("files", Value::Array(files))])), None));
             }
             crate::search_files::NAME => {
@@ -3188,6 +3241,9 @@ impl Job {
             Err(error) if error.is("OSError") || error.is("ValueError") => {
                 let reason = error.message().to_string();
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
+                if let Some(answer) = self.held_by_background(&reason) {
+                    return Ok(answer);
+                }
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]);
                 if let Some(detail) = self.write_refusal_detail(&reason) {
                     py::set(&mut failure, "detail", s(&detail));
@@ -3538,6 +3594,21 @@ impl Job {
             return Ok(feedback);
         }
         self.run_command_with(h, command, turn, stdin, true).await
+    }
+
+    /// A write or delete refused with `workspace_busy` while a background command holds the
+    /// project files: which command, and what to do (audit 2026-11-29: the bare reason was repeated).
+    fn held_by_background(&self, reason: &str) -> Option<Value> {
+        if reason != "workspace_busy" {
+            return None;
+        }
+        let id = self.background_running()?;
+        Some(dict(vec![
+            ("ok", json!(false)),
+            ("reason", s("background_running")),
+            ("id", json!(id)),
+            ("detail", s(&format!("Background command {id} is still running and holds the project files, so they cannot change now. Stop it with command_status id=\"{id}\" stop=\"true\", make the change, then start it again."))),
+        ]))
     }
 
     /// The id of a background command that has not ended yet.
@@ -3935,7 +4006,7 @@ impl Job {
             return Ok(dict(vec![
                 ("ok", json!(false)),
                 ("reason", s("file_missing")),
-                ("files", json!(files)),
+                ("files", json!(listed_paths(files))),
                 ("detail", s("input must be a project file or a text file you wrote under build/.")),
             ]));
         }

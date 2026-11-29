@@ -54,6 +54,8 @@ struct MemWs {
     /// The terminal level (empty: strict, as every fake before the levels), and the lines run open.
     level: Mutex<String>,
     opened: Mutex<Vec<String>>,
+    /// A run holds the project, as the sandbox's `busy()`: writes and deletes are refused.
+    busy: AtomicBool,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
@@ -142,6 +144,9 @@ impl Workspace for MemWs {
         Ok(())
     }
     fn delete_file(&self, path: &Value) -> JR<Value> {
+        if self.busy.load(Ordering::SeqCst) {
+            return Err(JobError::value("workspace_busy"));
+        }
         self.files.lock().unwrap().remove(&py::str_of(path));
         Ok(json!({"path": path, "deleted": true}))
     }
@@ -165,7 +170,7 @@ impl Workspace for MemWs {
         Ok(())
     }
     fn running(&self) -> JR<bool> {
-        Ok(false)
+        Ok(self.busy.load(Ordering::SeqCst))
     }
     fn prerequisites(&self) -> JR<Value> {
         Ok(self.prerequisites.lock().unwrap().clone())
@@ -1645,6 +1650,169 @@ fn read_file_gives_an_attached_recording_as_its_transcript_with_times() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Audit 2026-11-29: the job refused every new file once the project held 128 text files or 1 MiB,
+/// even in the protected terminal, where commands make files in the project and the sandbox's
+/// listing holds up to TOLERANT_MAX_FILES. Strict keeps its limits, and the refusal now says why.
+#[test]
+fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
+    let call_on = |level: &str| {
+        let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+        for i in 0..200 {
+            ws.files.lock().unwrap().insert(format!("data/f{i}.txt"), format!("row {i}\n"));
+        }
+        *ws.level.lock().unwrap() = level.to_string();
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(80);
+        let arguments = job.tool_arguments("write_file", &json!({"path": "new.py", "content": "x = 1\n"})).unwrap();
+        let answer = block(job.call_tool(&h, "write_file", &arguments, 1)).unwrap().0.unwrap();
+        let written = ws.files.lock().unwrap().contains_key("new.py");
+        (answer, written)
+    };
+    let (answer, written) = call_on("protected");
+    assert!(written && answer["ok"] != json!(false), "{answer}");
+    let (answer, written) = call_on("");
+    assert!(!written, "{answer}");
+    assert_eq!(answer["reason"], json!("source_limit"), "{answer}");
+    assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 files")), "{answer}");
+}
+
+/// Review 2026-11-29: the plan engine (loop=plan, needs_migration, source_readonly) frames every
+/// source in one context bounded by the workspace limits (128 files, 1 MiB). With the protected
+/// listing raised to 1024 files the context answered invalid_framed_context round after round;
+/// the job now stops at once with source_limit and says why, and a plan write keeps those limits.
+#[test]
+fn a_plan_job_past_the_workspace_limits_stops_with_source_limit() {
+    let run_on = |files: Vec<(String, String)>, readonly: bool| {
+        let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+        for (path, text) in files {
+            ws.files.lock().unwrap().insert(path, text);
+        }
+        *ws.level.lock().unwrap() = "protected".to_string();
+        let cancel = Flag::default();
+        let actor = Script::new(vec![]);
+        let h = host(&ws, &cancel, None, None, Some(&actor));
+        let mut terms = contract("python");
+        if readonly {
+            terms["source_readonly"] = json!(true);
+        }
+        let job = plan_job(terms);
+        block(job.init(&h, Value::Null)).unwrap();
+        block(job.run_plan(&h)).unwrap()
+    };
+    let many: Vec<(String, String)> = (0..128).map(|i| (format!("data/f{i:03}.txt"), format!("row {i}\n"))).collect();
+    let large: Vec<(String, String)> = (0..10).map(|i| (format!("data/big{i}.txt"), "x".repeat(120 * 1024))).collect();
+    for (files, readonly) in [(many.clone(), false), (large, false), (many, true)] {
+        let result = run_on(files, readonly);
+        assert_eq!(result["reason"], json!("source_limit"), "{result}");
+        let failure = result["history"].as_array().unwrap().last().unwrap().clone();
+        assert!(failure["plan_error"].as_str().is_some_and(|d| d.contains("128 files")), "{failure}");
+    }
+    // A plan that adds file 129 in the protected terminal is refused as on the strict level.
+    let ws = MemWs::with(&[]);
+    for i in 0..128 {
+        ws.files.lock().unwrap().insert(format!("f{i:03}.py"), format!("x = {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let plan = json!({"files": [{"path": "new.py", "content": "x = 1\n"}], "edits": [], "checks": [], "finish": false, "summary": ""});
+    let apply = dj::Apply { support: &Value::Null, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: false };
+    let refused = dj::apply_plan_changes(&ws, &plan, &apply, &cfg()).unwrap_err();
+    assert_eq!(refused.message(), "source_limit");
+    assert!(!ws.files.lock().unwrap().contains_key("new.py"));
+}
+
+/// With up to 1024 sources in the protected terminal, list_files and a file_missing answer name at
+/// most 256 paths and say how many more there are and how to find them.
+#[test]
+fn a_long_listing_is_cut_with_a_note() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    for i in 0..300 {
+        ws.files.lock().unwrap().insert(format!("data/f{i:03}.txt"), format!("row {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let listed = call("list_files", json!({}));
+    assert_eq!((listed["files"].as_array().map(Vec::len), listed["more"].clone()), (Some(256), json!(45)), "{listed}");
+    assert!(listed["detail"].as_str().is_some_and(|d| d.contains("45 more files") && d.contains("search_files")), "{listed}");
+    let missing = call("read_file", json!({"path": "nope.py"}));
+    let files = missing["files"].as_array().unwrap();
+    assert_eq!(files.len(), 257, "{missing}");
+    assert!(files[256].as_str().is_some_and(|n| n.contains("45 more files")), "{missing}");
+}
+
+/// Review 2026-11-29: the opening message and a try_input_variants file_missing still named every
+/// source (up to 1024). They name at most 256 too, the shallowest first, so a top-level main.py
+/// is not hidden behind a generated data/ folder, and say how to find the rest.
+#[test]
+fn the_opening_and_try_input_variants_cut_a_long_listing_keeping_top_level_files() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    for i in 0..300 {
+        ws.files.lock().unwrap().insert(format!("data/f{i:03}.txt"), format!("row {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let opening = job.opening(&h).unwrap();
+    let text = opening[1]["content"].as_str().unwrap();
+    let start = text.find("<files").unwrap();
+    let block_text = &text[start..text[start..].find("</files>").unwrap() + start];
+    assert_eq!(block_text.matches("\"path\"").count(), 256, "{block_text}");
+    assert!(block_text.contains("\"main.py\""), "{block_text}");
+    assert!(block_text.contains("45 more files") && block_text.contains("search_files"), "{block_text}");
+    let arguments = job.tool_arguments("try_input_variants", &json!({"command": "python3 main.py nope.txt", "input": "nope.txt"})).unwrap();
+    let missing = block(job.call_tool(&h, "try_input_variants", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(missing["reason"], json!("file_missing"), "{missing}");
+    let files = missing["files"].as_array().unwrap();
+    assert_eq!(files.len(), 257, "{missing}");
+    assert!(files.contains(&json!("main.py")), "{missing}");
+    assert!(files[256].as_str().is_some_and(|n| n.contains("45 more files")), "{missing}");
+}
+
+/// Audit 2026-11-29: while a background command (a server, a long build) held the project, an edit
+/// answered a bare `workspace_busy`, and the model repeated it. Writes are still refused, but the
+/// answer names the command and says to stop it, change the file, and start it again.
+#[test]
+fn a_write_refused_by_a_background_command_says_how_to_go_on() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    *ws.background.lock().unwrap() = Some(Arc::new(FakeRun::default()));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("run_command", json!({"command": "python3 server.py", "background": "true"}))["id"], json!(1));
+    ws.busy.store(true, Ordering::SeqCst);
+    for (name, arguments) in [
+        ("write_file", json!({"path": "main.py", "content": "print('fixed')\n"})),
+        ("write_file", json!({"path": "new.py", "content": "x = 1\n"})),
+        ("apply_edit", json!({"path": "main.py", "old": "ok", "new": "fixed"})),
+        ("delete_file", json!({"path": "main.py"})),
+    ] {
+        let refused = call(name, arguments);
+        assert_eq!((refused["ok"].clone(), refused["reason"].clone(), refused["id"].clone()), (json!(false), json!("background_running"), json!(1)), "{name}: {refused}");
+        let detail = refused["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("Background command 1") && detail.contains("stop=\"true\"") && detail.contains("start it again"), "{name}: {refused}");
+    }
+    assert_eq!(ws.files.lock().unwrap().get("main.py").map(String::as_str), Some("print('ok')\n"));
+}
+
 #[test]
 fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
@@ -1667,8 +1835,8 @@ fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     assert_eq!(started["ports"], json!([40001, 40002, 40003]), "{started}");
     assert!(started["detail"].as_str().unwrap().contains("EARENDEL_TEST_PORTS"), "{started}");
 
-    // Reading, writing and one command beside it go on (it may talk to a server the background
-    // command started); a check or a second background command waits for it.
+    // Reading and one command beside it go on (it may talk to a server the background command
+    // started); a check or a second background command waits for it, and so does a write.
     assert_eq!(call("read_file", json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
     let beside = call("run_command", json!({"command": "python3 client.py 40001"}));
     assert_eq!((beside["ok"].clone(), beside["stdout"].clone()), (json!(true), json!("pong\n")), "{beside}");

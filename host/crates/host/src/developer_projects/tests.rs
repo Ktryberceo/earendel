@@ -319,3 +319,17 @@ fn exact_bytes_hashes_and_fingerprint() {
     assert_eq!(receipt.source_fingerprint, pycompat::text::sha256_hex(canonical.as_bytes()));
     let _ = Path::new("/");
 }
+
+/// Audit 2026-11-29: one lock file above 128 KiB refused the whole folder (`file_too_large`). An
+/// oversize file is now left out like a cache folder, counted under `too_large`, and not copied.
+#[test]
+fn an_oversize_file_is_excluded_instead_of_refusing_the_import() {
+    let f = Fixture::new();
+    f.file("app.js", APP);
+    f.file("package-lock.json", &vec![b'a'; 200 * 1024]);
+    let receipt = f.run(&never, Limits::default(), &Probes::default()).unwrap();
+    assert_eq!(receipt.files.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["app.js"]);
+    assert_eq!(receipt.to_value()["excluded"]["counts"]["too_large"], json!(1));
+    assert!(f.destination.join("app.js").exists());
+    assert!(!f.destination.join("package-lock.json").exists());
+}

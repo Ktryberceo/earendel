@@ -108,6 +108,9 @@ pub enum WorkspaceError {
     MissingRustc,
     MissingTests,
     NoPreviousVersion,
+    /// A write onto an existing file that is not listed as a source and too large to keep as
+    /// its previous version (review 2026-11-29: a bare file_too_large read as the new content).
+    PreviousVersionTooLarge,
     NodeTestRequiresIsolationNone,
     PackageMirrorDownloading,
     PackageMirrorUnavailable,
@@ -170,6 +173,7 @@ impl WorkspaceError {
         WorkspaceError::MissingRustc,
         WorkspaceError::MissingTests,
         WorkspaceError::NoPreviousVersion,
+        WorkspaceError::PreviousVersionTooLarge,
         WorkspaceError::NodeTestRequiresIsolationNone,
         WorkspaceError::PackageMirrorDownloading,
         WorkspaceError::PackageMirrorUnavailable,
@@ -234,6 +238,7 @@ impl WorkspaceError {
             WorkspaceError::MissingRustc => "missing_rustc",
             WorkspaceError::MissingTests => "missing_tests",
             WorkspaceError::NoPreviousVersion => "no_previous_version",
+            WorkspaceError::PreviousVersionTooLarge => "previous_version_too_large",
             WorkspaceError::NodeTestRequiresIsolationNone => "node_test_requires_isolation_none",
             WorkspaceError::ProfilePathForbidden => "profile_path_forbidden",
             WorkspaceError::RestrictedFile => "restricted_file",

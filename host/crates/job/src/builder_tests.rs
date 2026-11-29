@@ -301,8 +301,8 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
 
 
 /// A background command on the real sandbox through the job's workspace: its output arrives while
-/// it runs, the workspace's lock stays free for files and one command beside it, a check waits its
-/// turn, stop ends it.
+/// it runs, files stay readable and one command runs beside it, a write or a check waits its turn
+/// (the job answers that write with the command's id and how to stop it), stop ends it.
 #[test]
 fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     use crate::jobs_host::Workspace as _;
@@ -319,6 +319,8 @@ fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     }
     assert_eq!(run.output_since(0).0, "begin\n");
     assert_eq!(ws.read_file(&s("main.py")).unwrap(), s("print('main')\n"));
+    let write = ws.write_file(&s("main.py"), &s("print('changed')\n")).unwrap_err();
+    assert_eq!(write.message(), "workspace_busy", "a write waits its turn: {write:?}");
     let beside = crate::bridge::block_on(ws.run_shell(s("echo now"), Value::Null, json!(10), Value::Null)).unwrap();
     assert_eq!(beside["stdout"], json!("now\n"), "one command runs beside it: {beside}");
     let busy = crate::bridge::block_on(ws.run(s("python_check"), s("main.py"), Value::Null, json!(10))).unwrap();
@@ -332,6 +334,32 @@ fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     assert_eq!((result["ok"].clone(), result["cancelled"].clone()), (json!(false), json!(true)), "{result}");
     let after = crate::bridge::block_on(ws.run_shell(s("echo again"), Value::Null, json!(10), Value::Null)).unwrap();
     assert_eq!(after["stdout"], json!("again\n"), "{after}");
+}
+
+/// Review 2026-11-29: in the protected terminal a write onto an existing file too large to keep as
+/// a previous version (a 240 KB table a command made) is refused, as it must be, but answered a
+/// bare file_too_large, which the model reads as its own content being too large. The refusal has
+/// its own reason and says what happened and what to do.
+#[test]
+fn a_write_onto_a_file_too_large_to_keep_says_why() {
+    let root = std::env::temp_dir().join(format!("earendel-too-large-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("main.py"), "print('main')\n").unwrap();
+    let table = "1,2,3\n".repeat(40_000);
+    std::fs::write(root.0.join("big.csv"), &table).unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open_at(&root.0, &config, None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let plan = json!({"files": [{"path": "big.csv", "content": "a,b\n"}], "edits": [], "checks": [], "finish": false, "summary": ""});
+    let apply = crate::developer_jobs::Apply { support: &Value::Null, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: true };
+    let config = JobsConfig { scripts_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts"), ..JobsConfig::default() };
+    let refused = crate::developer_jobs::apply_plan_changes(&ws, &plan, &apply, &config).unwrap_err();
+    assert_eq!(refused.message(), "previous_version_too_large", "{refused:?}");
+    // The tool loop's write() answers a ValueError with its reason and the detail, not by failing.
+    assert!(refused.is("ValueError"), "{refused:?}");
+    let detail = refused.attr("plan_error").and_then(Value::as_str).unwrap_or_default().to_string();
+    assert!(detail.contains("big.csv") && detail.contains("another path"), "{detail}");
+    assert_eq!(std::fs::read_to_string(root.0.join("big.csv")).unwrap(), table, "left as it was");
 }
 
 /// collaudo-app, build 23 (progetto-3753cb058ab5): the football job delivered index.html and a tkinter

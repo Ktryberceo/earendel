@@ -407,6 +407,9 @@ pub struct Apply<'a> {
     pub require_source_change: bool,
     pub migration_allowed: bool,
     pub source_readonly: bool,
+    /// The tool loop's writes: past the strict level the sandbox's raised listing bounds them. The
+    /// plan engine frames every source in one context, so it keeps the workspace limits.
+    pub tool_loop: bool,
 }
 
 /// Preflight exact replacements, then commit using the existing guarded writer.
@@ -554,8 +557,22 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
         }
     }
     let total: f64 = sizes.iter().map(|(_, _, b)| py::num(b).unwrap_or(0.0)).sum();
-    if sizes.len() > cfg.ws.max_files || total > cfg.ws.max_source_bytes as f64 {
-        return Err(JobError::value("source_limit"));
+    // Where commands write in the project (any level but strict) the sandbox's listing holds more
+    // sources, and these are its limits; strict keeps the workspace's (audit 2026-11-29: the job
+    // refused every new file past 128 even there). Past them a new file would push another out
+    // of the listing, so it is still refused, with the reason. The plan engine keeps the
+    // workspace's limits at every level: it frames every source in one context.
+    let (max_files, max_bytes) = if !a.tool_loop || workspace.terminal() == "strict" {
+        (cfg.ws.max_files, cfg.ws.max_source_bytes as u64)
+    } else {
+        (earendel_sandbox::terminal::TOLERANT_MAX_FILES, earendel_sandbox::terminal::TOLERANT_MAX_SOURCE_BYTES)
+    };
+    if sizes.len() > max_files || total > max_bytes as f64 {
+        let detail = format!(
+            "The project holds the most source files the job can track ({max_files} files, {} MB of text). Delete files you no longer need or put generated data under build/, then write again.",
+            max_bytes >> 20
+        );
+        return Err(JobError::value("source_limit").with("plan_error", s(&detail)));
     }
     // Validate the entire batch first, including hashes and immutable paths.
     // Identical writes are not repairs and must not invalidate artifacts or
@@ -572,7 +589,7 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
     }
     let mut written: Vec<Value> = Vec::new();
     for (path, content) in &effective {
-        match workspace.write_file(path, content) {
+        match workspace.write_file(path, content).map_err(|error| previous_too_large_detail(error, path)) {
             Ok(()) => written.push(path.clone()),
             Err(error) if error.is("OSError") || error.is("ValueError") => {
                 let mut failed = false;
@@ -592,6 +609,19 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
         }
     }
     Ok(())
+}
+
+/// The sandbox refuses a write onto an existing file that is not listed as a source and too large
+/// to keep as its previous version; the model reads what happened and what to do.
+fn previous_too_large_detail(error: JobError, path: &Value) -> JobError {
+    if error.message() != "previous_version_too_large" {
+        return error;
+    }
+    let detail = format!(
+        "{} already exists and is too large to keep as a previous version, so it was left as it was. Write to another path, or remove it with a command first.",
+        py::str_of(path)
+    );
+    error.with("plan_error", s(&detail))
 }
 
 /// Read compiler headers/spans/notes; source excerpts and warnings are noise.

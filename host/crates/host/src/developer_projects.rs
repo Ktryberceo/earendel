@@ -456,6 +456,13 @@ fn scan(ctx: &Ctx, root: i32, destination: Option<i32>) -> R<Scan> {
                 s.excluded.push((relative, reason));
                 continue;
             }
+            // One file over the per-file limit (a lock file, a generated bundle) is left out and
+            // counted, not a refusal of the whole folder (audit 2026-11-29). A file that grows
+            // while it is read is still refused by `read_file`.
+            if is_reg(&info) && info.st_size as u64 > ctx.limits.max_file_bytes as u64 {
+                s.excluded.push((relative, "too_large"));
+                continue;
+            }
             let key = pycompat::text::casefold(&pycompat::text::nfc(&relative));
             if !s.keys.insert(key) {
                 return Err(ImportError::Reason("path_alias"));

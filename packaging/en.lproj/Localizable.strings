@@ -232,6 +232,7 @@
 "Crea copia" = "Create copy";
 "Creazione della copia di lavoro…" = "Creating the working copy…";
 "Copia pronta: %@ file, %@ esclusi. Originale preservato." = "Copy ready: %@ files, %@ excluded. Original preserved.";
+"Lasciati fuori perché oltre 128 KB: %@." = "Left out because they are over 128 KB: %@.";
 "Copia un database SQLite chiuso" = "Copy a closed SQLite database";
 "Scegli un solo file SQLite, massimo 8 MiB. Earendel userà una copia separata dai sorgenti e dagli ZIP; il database originale resta invariato." = "Choose a single SQLite file, at most 8 MiB. Earendel will use a copy kept apart from the sources and the ZIPs; the original database stays unchanged.";
 "Seleziona database" = "Select database";
@@ -275,7 +276,13 @@
 "La copia del progetto non è disponibile. Aggiorna l’elenco." = "The project copy is not available. Refresh the list.";
 "Anteprima non avviata: verifica nel progetto i comandi frontend/API e le dipendenze locali." = "Preview not started: check the frontend/API commands and the local dependencies in the project.";
 "Cartella non ammessa. Scegli un progetto Frontend o Backend senza collegamenti o file sensibili." = "Folder not allowed. Choose a Frontend or Backend project without links or sensitive files.";
-"Progetto oltre i limiti di importazione. Scegli una cartella sorgente più piccola." = "Project over the import limits. Choose a smaller source folder.";
+"Progetto oltre i limiti di importazione: al massimo 128 file sorgente e 1 MB di testo. Scegli una cartella più piccola o sposta fuori i file generati." = "The project is over the import limits: at most 128 source files and 1 MB of text. Choose a smaller folder, or move generated files out of it.";
+"Un file è cresciuto oltre 128 KB durante la copia. Riprova quando il progetto non cambia." = "A file grew past 128 KB during the copy. Try again when the project is not changing.";
+"La cartella ha più di 2048 voci da esaminare. Scegli la cartella del progetto, non una che ne contiene molti." = "The folder has more than 2048 entries to look at. Choose the project folder itself, not a folder that holds many projects.";
+"In questa cartella non ci sono file sorgente di testo da importare." = "This folder has no text source files to import.";
+"Un file sorgente non è testo UTF-8. Sposta fuori i file binari e riprova." = "A source file is not UTF-8 text. Move binary files out of the folder and try again.";
+"Il progetto è cambiato durante la copia. Riprova quando non lo stai modificando." = "The project changed during the copy. Try again when you are not changing it.";
+"Operazione sul progetto non completata. Seleziona un progetto locale valido e riprova." = "The project operation did not complete. Choose a valid local project and try again.";
 "Il progetto è in lavorazione o ha un’anteprima attiva. Arrestala e attendi prima di modificare la copia dati." = "The project is being worked on or has an active preview. Stop it and wait before changing the data copy.";
 "La copia SQLite è in lavorazione. Attendi la fine della migrazione prima di riprovare." = "The SQLite copy is being worked on. Wait for the migration to finish before trying again.";
 "Chiudi tutte le app e i processi che usano il database, poi conferma la copia del file chiuso." = "Close every app and process that uses the database, then confirm the copy of the closed file.";

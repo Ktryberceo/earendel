@@ -401,7 +401,9 @@ impl Job {
             && get(&contract, "runtime").as_str().is_some_and(|r| r == "node" || r == "python");
         self.st().source_readonly = readonly;
         if readonly {
-            let snapshot = self.source_snapshot(h)?;
+            // Unbounded here: past the plan engine's limits the job's first context says why,
+            // with the detail in its history, rather than an init exception with the code alone.
+            let snapshot = self.source_files(h)?;
             if !snapshot.values().any(|t| !pycompat::text::strip(&py::str_of(t)).is_empty()) {
                 return Err(JobError::value("source_verification_sources_required"));
             }
@@ -665,6 +667,13 @@ impl Job {
     }
 
     pub fn source_snapshot(&self, h: &Host<'_>) -> JR<Map<String, Value>> {
+        let snapshot = self.source_files(h)?;
+        self.plan_limits_checked(snapshot)
+    }
+
+    /// The listed sources, path to text, without build/ and target/ and the support file; a
+    /// plan-engine job reads them through [`Job::source_snapshot`], which keeps its limits.
+    fn source_files(&self, h: &Host<'_>) -> JR<Map<String, Value>> {
         let support = self.st().support.clone();
         let mut snapshot = Map::new();
         let files = h.workspace.list_files()?;
@@ -683,6 +692,26 @@ impl Job {
             }
             let content = h.workspace.read_file(&path)?;
             snapshot.insert(text_path, content);
+        }
+        Ok(snapshot)
+    }
+
+    fn plan_limits_checked(&self, snapshot: Map<String, Value>) -> JR<Map<String, Value>> {
+        if !self.kind.tool_loop {
+            // The plan engine frames every source in one context and its review, both bounded by
+            // the workspace limits. The protected listing holds more (up to TOLERANT_MAX_FILES),
+            // which answered invalid_framed_context or invalid_review_source round after round
+            // (review 2026-11-29): past the limits the job stops at once and says why.
+            let ws = self.cfg().ws;
+            let total: usize = snapshot.values().map(|t| py::str_of(t).len()).sum();
+            if snapshot.len() > ws.max_files || total > ws.max_source_bytes {
+                let detail = format!(
+                    "The project holds more sources than this job reads at once ({} files, {} MB of text). Delete files you no longer need or move generated data under build/, then ask again.",
+                    ws.max_files,
+                    ws.max_source_bytes >> 20
+                );
+                return Err(JobError::value("source_limit").with("plan_error", s(&detail)));
+            }
         }
         Ok(snapshot)
     }

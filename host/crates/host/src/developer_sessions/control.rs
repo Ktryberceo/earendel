@@ -210,6 +210,17 @@ fn failure(error: SessError) -> Res<(i64, Value)> {
         return Ok((code, json!({"reason": reason,
             "detail": crate::language::tr("Operazione sui dati non completata. Seleziona un database locale chiuso e riprova.")})));
     }
+    if error.is("ProjectImportError") {
+        // The import's closed reasons, so the panel can say which limit or file stopped it
+        // (audit 2026-11-29: they all became `project_operation_failed`). Codes only, no path.
+        let reason = match reason.as_str() {
+            "source_limit" | "file_too_large" | "scan_limit" | "no_sources" | "binary_source" | "source_changed" => reason.as_str(),
+            "unsafe_path" | "nonregular_file" | "hardlinked_file" | "path_alias" => "unsafe_project",
+            _ => "project_operation_failed",
+        };
+        return Ok((400, json!({"reason": reason,
+            "detail": crate::language::tr("Operazione non completata. Seleziona un progetto locale valido e riprova.")})));
+    }
     if error.is("ValueError") || error.is("OSError") {
         return Ok((400, json!({"reason": "project_operation_failed",
             "detail": crate::language::tr("Operazione non completata. Seleziona un progetto locale valido e riprova.")})));
@@ -396,5 +407,30 @@ mod route_list_tests {
         for route in handled {
             assert!(super::ROUTES.contains(&route), "{route} is handled but not in ROUTES");
         }
+    }
+}
+
+#[cfg(test)]
+mod import_failure_tests {
+    use super::*;
+
+    /// Audit 2026-11-29: a refused import answered `project_operation_failed`, so the panel said
+    /// only «operation failed (HTTP 400)». The closed reason now reaches the panel.
+    #[test]
+    fn a_refused_import_answers_its_own_reason() {
+        for reason in ["source_limit", "file_too_large", "scan_limit", "no_sources", "binary_source", "source_changed"] {
+            let (code, body) = failure(SessError::new("ProjectImportError", reason)).unwrap();
+            assert_eq!((code, body["reason"].as_str()), (400, Some(reason)), "{body}");
+        }
+        // Links, special files and aliases are the panel's «folder not allowed».
+        for reason in ["unsafe_path", "nonregular_file", "hardlinked_file", "path_alias"] {
+            let (_, body) = failure(SessError::new("ProjectImportError", reason)).unwrap();
+            assert_eq!(body["reason"], "unsafe_project", "{reason}");
+        }
+        // Anything else stays closed.
+        let (_, body) = failure(SessError::new("ProjectImportError", "cleanup_failed")).unwrap();
+        assert_eq!(body["reason"], "project_operation_failed");
+        let (_, body) = failure(SessError::new("ValueError", "/Users/x/secret")).unwrap();
+        assert_eq!(body["reason"], "project_operation_failed");
     }
 }

@@ -285,3 +285,89 @@ fn what_commands_wrote_is_in_the_download_and_does_not_block_the_writer() {
     let names = |needle: &str| zip.windows(needle.len()).any(|w| w == needle.as_bytes());
     assert!(names("chart.png") && names("main.py") && names("table12.csv") && names("src/app.py"), "the download holds the command's files");
 }
+
+/// Audit 2026-11-29: the protected profile had no POSIX semaphores or shared memory, so Python's
+/// multiprocessing failed at the first Lock, Pool or SharedMemory with PermissionError although the
+/// code is right. A Pool (macOS's spawn start method), a ProcessPoolExecutor and a SharedMemory
+/// segment now work in the protected terminal.
+#[test]
+fn protected_commands_can_use_python_multiprocessing() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    let program = [
+        "import multiprocessing as mp",
+        "from concurrent.futures import ProcessPoolExecutor",
+        "from multiprocessing import shared_memory",
+        "def square(n):",
+        "    return n * n",
+        "if __name__ == '__main__':",
+        "    mp.Lock()",
+        "    with mp.Pool(2) as pool:",
+        "        print(sum(pool.map(square, range(10))))",
+        "    with ProcessPoolExecutor(2) as ex:",
+        "        print(sum(ex.map(square, range(4))))",
+        "    m = shared_memory.SharedMemory(create=True, size=16)",
+        "    m.buf[0] = 7",
+        "    print(m.buf[0])",
+        "    m.close()",
+        "    m.unlink()",
+        "",
+    ]
+    .join("\n");
+    workspace.write_file("par.py", &program).unwrap();
+    let report = sh(&mut workspace, "python3 par.py");
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.stdout, "285\n14\n7\n", "{report:?}");
+    // Only those names: a segment by any other name (another app's) stays closed.
+    workspace.write_file("other.py", "import _posixshmem, os\ntry:\n    _posixshmem.shm_open('/earendel-other', os.O_CREAT | os.O_RDWR, 0o600)\n    print('open')\nexcept PermissionError:\n    print('closed')\n").unwrap();
+    let report = sh(&mut workspace, "python3 other.py");
+    assert_eq!(report.stdout, "closed\n", "{report:?}");
+}
+
+/// Audit 2026-11-29: in the protected terminal the listing stopped at 128 files / 1 MiB, so once a
+/// command had made that many text files, files late in the alphabet did not exist for the job and
+/// a full listing refused every new file. The listing now holds up to
+/// TOLERANT_MAX_FILES / TOLERANT_MAX_SOURCE_BYTES; a write and its rollback work past 128 files.
+#[test]
+fn protected_listing_holds_more_than_128_files_and_writes_go_on() {
+    use earendel_sandbox::terminal::{TOLERANT_MAX_FILES, TOLERANT_MAX_SOURCE_BYTES};
+    assert!(TOLERANT_MAX_FILES >= 1000 && TOLERANT_MAX_SOURCE_BYTES >= 8 << 20);
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    let report = sh(&mut workspace, "mkdir -p data && for i in $(seq 1 200); do echo row $i > data/f$i.txt; done");
+    assert!(report.ok, "{report:?}");
+    let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
+    assert_eq!(sources.len(), 201, "{sources:?}");
+    assert!(sources.contains(&"main.py".to_string()), "a file late in the alphabet is listed");
+    workspace.write_file("zz_new.py", "x = 1\n").unwrap();
+    workspace.write_file("main.py", "print(2)\n").unwrap();
+    workspace.rollback_file("main.py").unwrap();
+    assert_eq!(workspace.read_file("main.py").unwrap(), "print(1)\n");
+    workspace.rollback_file("zz_new.py").unwrap();
+    assert_eq!(workspace.sources().unwrap().len(), 201);
+    // The same project opened at the strict level (the job then checks the strict limits) is
+    // listed tolerantly, at the strict limits: the rest is listed apart.
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).unwrap().to_string();
+    let strict = Workspace::new(&_top.join("project"), &HostConfig { python, support_dir: None }).unwrap();
+    assert_eq!(strict.sources().unwrap().len(), earendel_sandbox::workspace::MAX_FILES);
+}
+
+/// A guarded write onto a file that exists but is not a source (listed apart: not text, or past
+/// the size of a source) keeps its previous version, so the rollback puts it back instead of
+/// deleting it; a file too large to keep is refused and left as it is.
+#[test]
+fn a_write_onto_a_file_listed_apart_is_rolled_back_to_it() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    let picture = b"\x89PNG\x00\xff picture".to_vec();
+    std::fs::write(top.join("project/chart.png"), &picture).unwrap();
+    assert!(!workspace.sources().unwrap().iter().any(|r| r.path == "chart.png"));
+    workspace.write_file("chart.png", "a,b\n").unwrap();
+    assert_eq!(workspace.read_file("chart.png").unwrap(), "a,b\n");
+    workspace.rollback_file("chart.png").unwrap();
+    assert_eq!(std::fs::read(top.join("project/chart.png")).unwrap(), picture, "the person's file is back");
+    let table = "1,2,3\n".repeat(40_000);
+    std::fs::write(top.join("project/big.csv"), &table).unwrap();
+    // Its own reason (review 2026-11-29): file_too_large read as the new content being too large.
+    assert_eq!(workspace.write_file("big.csv", "a,b\n").unwrap_err().to_string(), "previous_version_too_large");
+    assert_eq!(std::fs::read_to_string(top.join("project/big.csv")).unwrap(), table, "left as it was");
+}
