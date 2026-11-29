@@ -477,7 +477,7 @@ def _clock(ms):
 
 
 def status_line(live):
-    """One line saying what a turn is doing, from progress_of's values, shown inside the answer
+    """One line saying what a turn is doing, from a turn's progress values, shown inside the answer
     (S4, 2026-10-28: it was a floating box over the sidebar). Clocks alone never imply finished
     work; job counts appear only when they are consistent; no model text, path or id is read."""
     elapsed = _count(live.get("elapsed_ms"), 3600000)
@@ -511,28 +511,6 @@ def status_line(live):
             elif age is not None:
                 detail.append(f"Ultimo dato dal modello {age // 1000} s fa")
     return " · ".join([text] + detail) if text else ""
-
-
-def progress_of(turn, now):
-    from runtime_diagnostics import clean_job_progress
-    started = turn.get("started_at") or now
-    phase = turn.get("phase") or ""
-    notice = turn.get("notice") or ""
-    job = turn.get('developer_job')
-    snapshot = getattr(job, 'progress_snapshot', None)
-    progress = clean_job_progress(snapshot(now=now)) if callable(snapshot) else {}
-    return {
-        **({'developer_progress': progress} if progress else {}),
-        "kind": turn.get("kind") or "",
-        "phase": phase,
-        "outcome": turn.get("outcome") or "",
-        "label": "" if notice else (turn.get("file_contract") and FILE_PHASE_LABEL.get(phase)) or PHASE_LABEL.get(phase, ""),
-        "route": turn.get("route") or "",
-        "route_source": turn.get("route_source") or "",
-        "notice": notice,
-        "elapsed_ms": max(0, int((now - started) * 1000)),
-        "limit_s": int(turn.get("limit_s") or 0),
-    }
 
 
 # Requests of each kind. The choice is the kind, not one measured sentence.
