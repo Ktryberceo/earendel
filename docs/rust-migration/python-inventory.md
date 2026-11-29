@@ -69,10 +69,13 @@ and why each stays (`tests/test_bundle_modules.py` fixes this list):
 | earendel_tabular, earendel_media, earendel_project_reply, open_webui_serve, patch_open_webui | the chat bundle (`bundle-open-webui.sh`) |
 | bundle_bytecode, bench_shingles | build steps: the bundle's bytecode; `bench_shingles.json` (the same hashes the old `developer_skill_learning.py bench-shingles` printed) |
 | rea_job, rea_contract | bytes only: `host/crates/job/src/rea_job.rs` hashes them (`include_bytes!`); they import removed modules and are never run |
-| resident_model, chat_context, developer_checker, developer_acceptance, developer_workspace, developer_data, developer_memory | `bench/run.py` imports them (`ollama_url`, `delivery_label`) on the path the Rust bench (`tests/rust_port/bench/run_rust.py`) uses |
-| runtime_diagnostics | `reasoning.progress_of` imports it inside the function (only the Python host called it; `tests/test_reasoning.py` covers it) |
+| developer_checker, developer_acceptance, developer_workspace, developer_data, developer_memory | `bench/run.py` `delivery_label` imports developer_checker (and it the rest) on the path the Rust bench (`tests/rust_port/bench/run_rust.py`) uses |
+| runtime_diagnostics, chat_context | `reasoning.progress_of` imports it inside the function (only the Python host called it; `tests/test_reasoning.py` covers it) |
 | i18n_strings, provider_logo_layout, pin_unity_mcp_server, prepare_toolchains, build-brand, build-brand-final, check-model-library, engine-residency-probe, list-mcp-tools, measure-connector-tokens, measure-local | developer tools (localisation check, logo layout, pins, toolchain pack, brand, measurements) |
 | offline-packages/*.py, developer-support/leggi_dati.py | the offline mirror's build and the projects' helper |
 
-`bench/run.py`'s own Python job path (`run_job`, `run_chat_job`, `--docker`), `bench/tools/earendel_bridge.py`
-and `bench/tools/mac128_campaign.sh` used removed modules and no longer run; the Rust bench does.
+`bench/run.py` lost its own Python job path (`run_job`, `run_chat_job`, `--docker`, `--no-contract`):
+alone it stops with a message naming `tests/rust_port/bench/run_rust.py`, which runs the Rust job.
+`bench/tools/earendel_bridge.py`, `bench/tools/claude_actor.py` and `bench/routing/evaluate.py` drove
+the Python job or chat agent and were removed; `bench/tools/mac128_campaign.sh` keeps its speed and
+bench steps, the bench now through `run_rust.py`.
