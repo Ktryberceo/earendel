@@ -38,6 +38,13 @@ enum ArcActivityCheck {
         expect(a.observe(running: nil) == nil, "failures while idle are silent")
         expect(a.observe(running: 1) == .started, "a job after a lost host starts again")
 
+        // Quitting ends every running turn (the host and the engine follow the app): ask first, except
+        // on «Riavvia ora», whose new copy is already waiting for this one to go.
+        expect(quitNeedsQuestion(runningTurns: 1, relaunching: false), "work running: the quit asks")
+        expect(quitNeedsQuestion(runningTurns: 3, relaunching: false), "several turns: the quit asks")
+        expect(!quitNeedsQuestion(runningTurns: 0, relaunching: false), "nothing running: no question")
+        expect(!quitNeedsQuestion(runningTurns: 2, relaunching: true), "a relaunch does not ask")
+
         let listed = finishedArcJobs(json(#"{"finished": [{"seq": 1, "chat_id": "c1", "result": "failed"}, {"seq": 2, "chat_id": "c2", "result": "verified"}, {"seq": "x"}]}"#))
         expect(listed == [FinishedArcJob(seq: 1, chatID: "c1", result: "failed"), FinishedArcJob(seq: 2, chatID: "c2", result: "verified")], "jobs parsed, bad rows dropped")
         expect(finishedArcJobs(json(#"{"detail": "Not Found"}"#)) == nil, "rollback host: no list")

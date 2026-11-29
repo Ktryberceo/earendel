@@ -1947,3 +1947,7 @@
 "Dal più capace. Il primo è quello predefinito; puoi sceglierne un altro che entra. Memoria e contesto vengono dalle misure del motore su questo Mac." = "Most capable first. The first is the default; you can pick another that fits. Memory and context come from the engine's measures on this Mac.";
 "Predefinito" = "Default";
 "Serve un Mac più grande" = "Needs a larger Mac";
+"Arc sta ancora lavorando." = "Arc is still working.";
+"Se esci da Earendel, il lavoro in corso si ferma." = "If you quit Earendel, the work in progress stops.";
+"Esci e ferma il lavoro" = "Quit and stop the work";
+"Fermo Arc…" = "Stopping Arc…";

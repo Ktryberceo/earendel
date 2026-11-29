@@ -9,6 +9,9 @@ import Cocoa
 /// handing the focus back to it (focusExistingCopy).
 enum Relaunch {
     static let argument = "--earendel-relaunched-from"
+    /// True once «Riavvia ora» quits this copy: the quit then asks nothing (applicationShouldTerminate),
+    /// because the new copy is already waiting for this one to go.
+    static var underway = false
 
     /// The pid of the copy that asked for this one, nil for an ordinary launch.
     static func predecessor(_ arguments: [String] = CommandLine.arguments) -> pid_t? {
@@ -63,7 +66,7 @@ enum Relaunch {
         // reply applicationShouldTerminate sends later can still reach the main thread.
         open(bundle, configuration(me: me)) { error in
             onMain {
-                if let error { failed(error) } else { quit() }
+                if let error { failed(error) } else { underway = true; quit() }
             }
         }
     }

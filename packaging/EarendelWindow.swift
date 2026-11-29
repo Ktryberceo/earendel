@@ -48,6 +48,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // The host and the engine stop with the app, so quitting ends the work in progress: ask first
+        // (audit 2026-11-29: the red button and ⌘Q ended a long job without a question). The count is
+        // the last poll's, at most 5 s old.
+        if quitNeedsQuestion(runningTurns: chat.arcActivity.runningTurns, relaunching: Relaunch.underway) {
+            let alert = NSAlert()
+            alert.messageText = L("Arc sta ancora lavorando.")
+            alert.informativeText = L("Se esci da Earendel, il lavoro in corso si ferma.")
+            alert.addButton(withTitle: L("Esci e ferma il lavoro"))
+            alert.addButton(withTitle: L("Annulla"))
+            if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
+            // The stop below may take up to 40 s: say what Earendel is doing meanwhile.
+            chat.showStopping()
+        }
         chat.stopSetup()
         chat.stopProjects {}
         chat.stopShells()
@@ -224,7 +237,7 @@ private func installMenus() {
     NSApp.mainMenu = main
 }
 
-final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     static weak var current: ChatWindow?
     private let window: NSWindow
     private let setupView = SetupView(frame: .zero)
@@ -516,10 +529,44 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if let process = setupProcess, process.isRunning { process.terminate() }
     }
 
+    /// The red button while Arc works: closing this window quits Earendel, so the quit asks its
+    /// question (applicationShouldTerminate) and the window stays when the person cancels.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard quitNeedsQuestion(runningTurns: arcActivity.runningTurns, relaunching: Relaunch.underway) else { return true }
+        NSApp.terminate(nil)
+        return false
+    }
+
+    /// «Fermo Arc…» over the window while the quit waits for the host to stop the work.
+    func showStopping() {
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.startAnimation(nil)
+        let line = NSStackView(views: [spinner, NSTextField(labelWithString: L("Fermo Arc…"))])
+        line.spacing = 8
+        line.edgeInsets = NSEdgeInsets(top: 18, left: 24, bottom: 18, right: 24)
+        let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        panel.title = L("Earendel")
+        panel.isReleasedWhenClosed = false
+        panel.contentView = line
+        panel.setContentSize(line.fittingSize)
+        if window.isVisible {
+            let frame = window.frame
+            panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.midY - panel.frame.height / 2))
+        } else {
+            panel.center()
+        }
+        panel.orderFrontRegardless()
+        stoppingPanel = panel
+    }
+    private var stoppingPanel: NSPanel?
+
     override init() {
         window = WindowChrome.window(NSRect(x: 0, y: 0, width: 1100, height: 760),
                                      style: [.titled, .closable, .miniaturizable, .resizable])
         super.init()
+        window.delegate = self
         ChatWindow.current = self
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
@@ -1250,6 +1297,9 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     private var seenJob: Int?
     /// Opens a chat by id when the person clicks a notification.
     var openChat: ((String) -> Void)?
+
+    /// The turns running at the last poll, for the question before a quit.
+    var runningTurns: Int { state.running }
 
     func start(token: String) {
         self.token = token
