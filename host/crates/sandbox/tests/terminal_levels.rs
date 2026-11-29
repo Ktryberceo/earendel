@@ -496,3 +496,20 @@ fn semaphores_by_any_name_work_and_shared_memory_stays_by_name() {
     assert_eq!(String::from_utf8_lossy(&restricted.stdout), "closed\n");
     assert_eq!(String::from_utf8_lossy(&open.stdout), "secret\n", "an unrestricted rule would read another process's segment");
 }
+
+/// Audit 2026-11-29: a Node server on a fixed port (Express on 3000) failed with EPERM in the
+/// protected terminal, where only the leased ports may listen; Node had help for `listen(0)` only.
+/// A fixed port that is not leased is
+/// served on a leased one, the program says which on stderr, and a client in the same program that
+/// asks for the fixed port reaches it. The source is not changed.
+#[test]
+fn a_node_server_on_a_fixed_port_is_served_on_a_leased_one() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    if workspace.terminal_programs().contains_key("node") {
+        let node = "const http = require('http');\nconst s = http.createServer((q, r) => r.end('hi')).listen(3000, () => {\n  http.get('http://localhost:3000/', (res) => { let d = ''; res.on('data', (c) => d += c); res.on('end', () => { console.log(d, s.address().port !== 3000); s.close(); }); });\n});\n";
+        workspace.write_file("server.js", node).unwrap();
+        let report = sh(&mut workspace, "node server.js");
+        assert_eq!(report.stdout, "hi true\n", "{report:?}");
+        assert!(report.stderr.contains("port 3000 is served on 127.0.0.1:"), "{report:?}");
+    }
+}
