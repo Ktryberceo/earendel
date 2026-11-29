@@ -330,6 +330,27 @@ fn tags_report_each_models_own_quantization() {
     assert_eq!(quant("qwen3-embedding:4b"), "", "the embedding's tag names no quantization");
 }
 
+/// Audit 2026-11-29: a streamed answer let go of its in-flight mark between sending the request and
+/// streaming it (and took a new one inside the stream): with `keep_alive: 0` the model answering
+/// was unloaded in that gap, before its first token, then once more at the end. The mark is held
+/// across, so the model is unloaded once, when the answer has ended.
+#[test]
+fn a_streamed_answer_keeps_its_model_until_it_ends() {
+    let w = world(vec!["qwen3.6-35b-coding"]);
+    let before = w.seen.lock().unwrap().len();
+    let (status, body) = request(
+        w.port,
+        "POST",
+        "/api/chat",
+        Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "hi"}], "keep_alive": 0})),
+    );
+    assert_eq!(status, 200);
+    let text: String = lines(&body).iter().filter_map(|f| f["message"]["content"].as_str()).collect();
+    assert_eq!(text, "Hello");
+    let paths: Vec<String> = w.seen.lock().unwrap()[before..].iter().map(|(_, p, _)| p.clone()).collect();
+    assert_eq!(paths.iter().filter(|p| *p == "/models/unload").count(), 1, "{paths:?}");
+}
+
 #[test]
 fn streamed_chat_reaches_the_router_and_returns_ollama_frames() {
     let w = world(vec![]);

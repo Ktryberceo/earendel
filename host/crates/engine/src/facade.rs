@@ -1264,15 +1264,45 @@ impl<'a> InFlight<'a> {
     }
 }
 
+impl InFlight<'_> {
+    /// The same mark, owned, for a stream that outlives this call: never let go in between, where
+    /// a `keep_alive: 0` or a step-down would unload the model answering (audit 2026-11-29).
+    fn hold(self, inner: Arc<Inner>) -> HeldInFlight {
+        let mut me = std::mem::ManuallyDrop::new(self);
+        HeldInFlight { inner, id: std::mem::take(&mut me.id), keep: me.keep }
+    }
+}
+
+/// [`InFlight`] moved into a streamed answer ([`InFlight::hold`]).
+struct HeldInFlight {
+    inner: Arc<Inner>,
+    id: String,
+    keep: Option<Option<Duration>>,
+}
+
+impl Drop for HeldInFlight {
+    fn drop(&mut self) {
+        leave(&self.inner, &self.id, self.keep);
+    }
+}
+
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        let default = self.inner.cfg.keep_alive_default;
-        let job_open = !self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        leave(self.inner, &self.id, self.keep);
+    }
+}
+
+/// A request on `id` ends: its deadline from `requested_keep` ([`keep_alive`]), unloaded at once
+/// for a zero one when no other request runs.
+fn leave(inner: &Inner, id: &str, requested_keep: Option<Option<Duration>>) {
+    {
+        let default = inner.cfg.keep_alive_default;
+        let job_open = !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
         let unload_now = {
-            let mut keep = self.inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-            let k = keep.entry(self.id.clone()).or_default();
+            let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+            let k = keep.entry(id.to_string()).or_default();
             k.inflight = k.inflight.saturating_sub(1);
-            match self.keep {
+            match requested_keep {
                 Some(None) => {
                     k.forever = true;
                     k.deadline = None;
@@ -1292,22 +1322,22 @@ impl Drop for InFlight<'_> {
                 }
             }
             // The documents model goes soon after its last use, whatever the caller asked.
-            let embedding = catalog_now(&self.inner).entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == self.id);
+            let embedding = catalog_now(inner).entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == id);
             if embedding {
-                let soon = Instant::now().checked_add(self.inner.cfg.embedding_idle);
+                let soon = Instant::now().checked_add(inner.cfg.embedding_idle);
                 if k.forever || k.deadline.is_none_or(|d| soon.is_some_and(|s| d > s)) {
                     k.forever = false;
                     k.deadline = soon;
                 }
             }
-            let now = matches!(self.keep, Some(Some(d)) if d.is_zero()) && k.inflight == 0;
+            let now = matches!(requested_keep, Some(Some(d)) if d.is_zero()) && k.inflight == 0;
             if now {
-                keep.remove(&self.id);
+                keep.remove(id);
             }
             now
         };
         if unload_now {
-            unload(self.inner, &self.id);
+            unload(inner, id);
         }
     }
 }
@@ -2250,12 +2280,12 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
         return Response::json(200, &answer);
     }
+    let guard = guard.hold(inner.clone());
     let inner = inner.clone();
-    drop(guard);
     Response::stream(
         "application/x-ndjson",
         Box::new(move |out| {
-            let _guard = InFlight::new(&inner, &id, &body["keep_alive"]);
+            let _guard = guard;
             // The slot stays taken while the answer streams; freed here on every way out.
             let mut slot_guard = slot_guard;
             let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
@@ -3306,7 +3336,7 @@ fn unload_idle(inner: &Inner) -> Value {
 const UNLOAD_IDLE_HOLD: Duration = Duration::from_secs(15 * 60);
 
 /// `/v1/*` (OpenAI-compatible clients): the model name rewritten to the router's id.
-fn passthrough(inner: &Inner, req: &Request) -> Response {
+fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
     let generates = req.method == "POST" && matches!(req.path(), "/v1/chat/completions" | "/v1/completions");
     let mut limit = None;
     if req.method == "GET" && req.path() == "/v1/models" {
@@ -3357,11 +3387,13 @@ fn passthrough(inner: &Inner, req: &Request) -> Response {
         drop(guard);
         return Response::raw(status, &ctype, b);
     }
-    drop(guard);
+    // Held while the answer streams (audit 2026-11-29: let go here, the model counted idle).
+    let guard = guard.map(|g| g.hold(inner.clone()));
     let mut resp = Response::stream(
         &ctype,
         Box::new(move |out| {
             let _watch = watch;
+            let _guard = guard;
             let mut buf = vec![0u8; 16 * 1024];
             loop {
                 let n = up.read(&mut buf)?;
