@@ -532,7 +532,7 @@ pub(crate) fn legacy(bytes: &[u8], limits: &Limits) -> Result<Units, String> {
     let input = dir.join(format!("document.{format}"));
     let result = (|| {
         std::fs::write(&input, bytes).map_err(|_| "unreadable".to_string())?;
-        let mut child = std::process::Command::new("/usr/bin/textutil")
+        let mut child = earendel_child::command("/usr/bin/textutil")
             .args(["-noload", "-nostore", "-convert", "txt", "-encoding", "UTF-8", "-stdout", "--"])
             .arg(&input)
             .stdin(std::process::Stdio::null())

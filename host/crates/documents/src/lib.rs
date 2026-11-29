@@ -306,13 +306,13 @@ pub fn helper_main(kind: &str, input: &mut dyn Read, output: &mut dyn std::io::W
 /// Run the helper on `bytes`: CPU limited to the time limit, killed when it runs past it.
 pub fn extract_in_child(program: &std::path::Path, kind: Kind, bytes: &[u8], limits: &Limits) -> Result<Document, String> {
     use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
+    use std::process::Stdio;
     if bytes.len() > MAX_DOCUMENT_BYTES {
         return Err("too_large".into());
     }
     let _running = Running::take(Duration::from_secs(limits.seconds)).ok_or_else(|| "busy".to_string())?;
     let cpu = limits.seconds.max(1);
-    let mut command = Command::new(program);
+    let mut command = earendel_child::command(program);
     command.arg(kind_name(kind)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).env_clear();
     // SAFETY: setrlimit is async-signal-safe and touches only the child's own limits.
     unsafe {

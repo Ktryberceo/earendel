@@ -126,7 +126,14 @@ pub fn engine_hold(request: &Value) -> Result<Value, String> {
     let dir = crate::cloud_gate::support_dir();
     let port = crate::cloud_gate::engine_port_for_jobs().ok_or(tr("il motore dei modelli non risponde"))?;
     let token = crate::cloud_gate::admin_token_for_jobs(&dir).ok_or(tr("manca il permesso del motore dei modelli"))?;
-    match crate::cloud_gate::engine_call(port, "POST", "/earendel/cloud/job", Some(request), Some(&token)) {
+    // The hold lasts as long as this host has the job open in the engine (its jobs are `<pid>-<n>`
+    // under its owner name), however long the job sits idle; released when the job ends.
+    let mut request = request.clone();
+    if let Some(owner) = crate::task_loop::runtime_env::engine_owner() {
+        request["owner"] = json!(owner);
+        request["host"] = json!(std::process::id().to_string());
+    }
+    match crate::cloud_gate::engine_call(port, "POST", "/earendel/cloud/job", Some(&request), Some(&token)) {
         Some((200, v)) => Ok(v),
         Some((_, v)) => Err(v["reason"].as_str().unwrap_or(tr("il cloud ha rifiutato il lavoro")).to_string()),
         None => Err(tr("il motore dei modelli non risponde").into()),

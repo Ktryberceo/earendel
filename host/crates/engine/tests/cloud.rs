@@ -302,7 +302,7 @@ fn off_by_default_lists_no_cloud_model_and_answers_locally_without_calling_out()
         let (_, body) = request(w.port, "GET", "/api/tags", None, &[]);
         let tags: Value = serde_json::from_slice(&body).unwrap();
         assert!(tags["models"].as_array().unwrap().iter().all(|m| !m["name"].as_str().unwrap().starts_with("cloud/")), "{tags}");
-        let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+        let (status, body) = from_earendel(&w, "/api/chat", chat(SONNET));
         assert_eq!(status, 200);
         let text = text_of(&lines(&body));
         assert!(text.contains("Locale"), "the local model answers: {text}");
@@ -324,7 +324,7 @@ fn anthropic_stream_becomes_ollama_frames_with_the_notice_first() {
     assert!(names.contains(&SONNET), "{names:?}");
     assert!(names.contains(&"qwen3.5:9b"));
 
-    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    let (status, body) = from_earendel(&w, "/api/chat", chat(SONNET));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let frames = lines(&body);
     let first = frames[0]["message"]["content"].as_str().unwrap();
@@ -380,7 +380,7 @@ fn openai_stream_with_bearer_key_and_tool_call_ids() {
     c.openai.base_url = format!("http://127.0.0.1:{provider}");
     c.openai.models = vec![earendel_engine::cloud::config::ModelPrice::new("gpt-test", "GPT test", Some(1.0), Some(4.0))];
     let w = world(Some(c), &[(Provider::OpenAI, FAKE_OPENAI_KEY)]);
-    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat("cloud/openai/gpt-test")), &[]);
+    let (status, body) = from_earendel(&w, "/api/chat", chat("cloud/openai/gpt-test"));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let frames = lines(&body);
     assert!(text_of(&frames).ends_with("Ciao"));
@@ -444,22 +444,24 @@ fn a_cloud_chat_answers_after_four_tool_rounds_and_a_cloud_job_keeps_its_tools()
         }
     };
 
-    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 3, false)), &[]).0, 200);
+    assert_eq!(from_earendel(&w, "/api/chat", tool_turn(SONNET, 3, false)).0, 200);
     let b = a_calls.lock().unwrap().last().unwrap().json();
     assert!(b.get("tool_choice").is_none() && b["tools"].is_array(), "three rounds: the model may still call: {b}");
 
-    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 4, false)), &[]).0, 200);
+    assert_eq!(from_earendel(&w, "/api/chat", tool_turn(SONNET, 4, false)).0, 200);
     let b = a_calls.lock().unwrap().last().unwrap().json();
     assert_eq!(b["tool_choice"], json!({"type": "none"}), "{b}");
     assert!(b["tools"].is_array(), "the tools stay defined beside the tool_use blocks: {b}");
     assert!(last_user_text(&b).contains("answer now from the results above"), "{b}");
 
-    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn("cloud/openai/gpt-test", 5, false)), &[]).0, 200);
+    assert_eq!(from_earendel(&w, "/api/chat", tool_turn("cloud/openai/gpt-test", 5, false)).0, 200);
     let b = o_calls.lock().unwrap().last().unwrap().json();
     assert_eq!(b["tool_choice"], "none", "{b}");
     assert!(last_user_text(&b).contains("answer now from the results above"), "{b}");
 
-    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 9, true)), &[]).0, 200);
+    // A job runs on a cloud model while its hold is in force (the host asks for it).
+    assert_eq!(request(w.port, "POST", "/earendel/cloud/job", Some(json!({"model": SONNET, "turns": 1})), &[("X-Earendel-Admin", ADMIN)]).0, 200);
+    assert_eq!(from_earendel(&w, "/api/chat", tool_turn(SONNET, 9, true)).0, 200);
     let b = a_calls.lock().unwrap().last().unwrap().json();
     assert!(b.get("tool_choice").is_none() && b["tools"].is_array(), "a cloud job keeps calling: {b}");
     assert!(!b.to_string().contains(earendel_job::ollama::JOB_MARK), "the mark never leaves the Mac: {b}");
@@ -480,7 +482,7 @@ fn xai_grok_answers_through_the_same_gate_with_its_own_key() {
     c.xai.enabled = true;
     c.xai.base_url = format!("http://127.0.0.1:{provider}");
     let w = world(Some(c), &[(Provider::XAI, FAKE_XAI_KEY)]);
-    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat("cloud/xai/grok-4.3")), &[]);
+    let (status, body) = from_earendel(&w, "/api/chat", chat("cloud/xai/grok-4.3"));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let frames = lines(&body);
     assert!(text_of(&frames).contains("xAI") && text_of(&frames).ends_with("Ciao"), "{}", text_of(&frames));
@@ -509,7 +511,7 @@ fn xai_counts_prompts_of_200k_tokens_or_more_at_twice_the_price() {
     let w = world(Some(c), &[(Provider::XAI, FAKE_XAI_KEY)]);
     let mut body = chat("cloud/xai/grok-4.3");
     body["messages"][0]["content"] = json!("parola ".repeat(90_000));
-    let (status, _) = request(w.port, "POST", "/api/chat", Some(body), &[]);
+    let (status, _) = from_earendel(&w, "/api/chat", body);
     assert_eq!(status, 200);
     // The fake reports 2000 in and 100 out: $2.50/M and $5/M once the prompt passed 200k.
     let usage: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/cloud", None, &[]).1).unwrap();
@@ -522,7 +524,7 @@ fn whole_answer_when_the_caller_does_not_stream() {
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
     let mut body = chat(SONNET);
     body["stream"] = json!(false);
-    let (status, body) = request(w.port, "POST", "/api/chat", Some(body), &[]);
+    let (status, body) = from_earendel(&w, "/api/chat", body);
     assert_eq!(status, 200);
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["done"], true);
@@ -543,7 +545,7 @@ fn a_json_answer_carries_no_notice_and_asks_for_the_schema() {
     });
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
     let schema = json!({"type": "object", "properties": {"a": {"type": "integer"}}, "required": ["a"]});
-    let (_, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": SONNET, "stream": false, "format": schema, "messages": [{"role": "user", "content": "x"}]})), &[]);
+    let (_, body) = from_earendel(&w, "/api/chat", json!({"model": SONNET, "stream": false, "format": schema, "messages": [{"role": "user", "content": "x"}]}));
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(serde_json::from_str::<Value>(v["message"]["content"].as_str().unwrap()).unwrap(), json!({"a": 1}), "parses as JSON");
     let sent = calls.lock().unwrap()[0].json();
@@ -561,7 +563,7 @@ fn provider_failures_fall_back_to_the_local_model_once_and_say_why() {
     for (reply, why) in cases {
         let (provider, calls) = fake(move |_| reply.clone());
         let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
-        let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+        let (status, body) = from_earendel(&w, "/api/chat", chat(SONNET));
         assert_eq!(status, 200);
         let text = text_of(&lines(&body));
         assert!(text.contains("Locale"), "{why}: {text}");
@@ -572,7 +574,7 @@ fn provider_failures_fall_back_to_the_local_model_once_and_say_why() {
     // Nothing listens: a connection refused falls back too.
     let free = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{free}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
-    let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    let (_, body) = from_earendel(&w, "/api/chat", chat(SONNET));
     assert!(text_of(&lines(&body)).contains("Locale"));
 }
 
@@ -582,7 +584,7 @@ fn without_a_key_the_model_is_not_listed_and_the_answer_stays_local() {
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[]);
     let (_, body) = request(w.port, "GET", "/api/tags", None, &[]);
     assert!(!String::from_utf8_lossy(&body).contains("cloud/"));
-    let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    let (_, body) = from_earendel(&w, "/api/chat", chat(SONNET));
     let text = text_of(&lines(&body));
     assert!(text.contains("Locale") && text.contains("chiave"), "{text}");
     assert!(calls.lock().unwrap().is_empty());
@@ -593,7 +595,7 @@ fn the_daily_budget_stops_the_next_call_before_it_leaves() {
     // 1000 in at $2/M + 500 out at $10/M = $0.007 for Sonnet 5.5; the budget is 0.9 cents.
     let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 0.009)), &[(Provider::Anthropic, FAKE_KEY)]);
-    let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    let (_, body) = from_earendel(&w, "/api/chat", chat(SONNET));
     assert!(text_of(&lines(&body)).contains("Ciao Giuseppe"));
     // The answer's bound was lowered to what 0.9 cents pay for at $10/M (under 900 tokens).
     let first = calls.lock().unwrap()[0].json();
@@ -605,7 +607,7 @@ fn the_daily_budget_stops_the_next_call_before_it_leaves() {
     assert_eq!(status["today"]["reserved_usd"].as_f64(), Some(0.0), "nothing held once the call ended");
     assert_eq!(status["daily_budget_usd"].as_f64(), Some(0.009));
     // Second call: 0.2 cents left minus the prompt pays for fewer than 200 answer tokens: refused.
-    let (_, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    let (_, body) = from_earendel(&w, "/api/chat", chat(SONNET));
     let text = text_of(&lines(&body));
     assert!(text.contains("Locale") && text.contains("budget"), "{text}");
     assert_eq!(calls.lock().unwrap().len(), 1, "the second request never left");
@@ -615,7 +617,7 @@ fn the_daily_budget_stops_the_next_call_before_it_leaves() {
 fn every_call_writes_one_egress_record_without_content_or_key() {
     let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
-    request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    from_earendel(&w, "/api/chat", chat(SONNET));
     let log = std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap();
     let records: Vec<Value> = log.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(records.len(), 1);
@@ -1023,7 +1025,7 @@ fn chatgpt_answers_through_the_public_responses_api_with_the_same_egress_record_
     let w = chatgpt_world(&fake);
     connect(&w, &fake);
     assert!(listed(&w, "cloud/chatgpt/gpt-test"));
-    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]);
+    let (status, body) = from_earendel(&w, "/api/chat", chat("cloud/chatgpt/gpt-test"));
     assert_eq!(status, 200);
     let text = text_of(&lines(&body));
     assert!(text.starts_with("_Risposta da GPT Test (ChatGPT, con il tuo piano)"), "{text}");
@@ -1047,7 +1049,7 @@ fn chatgpt_answers_through_the_public_responses_api_with_the_same_egress_record_
     let off = json!({"enabled": false});
     assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(off), &[("X-Earendel-Admin", ADMIN)]).0, 200);
     let before = log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count();
-    let text = text_of(&lines(&request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]).1));
+    let text = text_of(&lines(&from_earendel(&w, "/api/chat", chat("cloud/chatgpt/gpt-test")).1));
     assert!(text.contains("Locale") && text.contains("spenti"), "{text}");
     assert_eq!(log.lock().unwrap().iter().filter(|s| s.path == "/v1/responses").count(), before);
 }
@@ -1059,7 +1061,7 @@ fn chatgpt_usage_limit_falls_back_locally_and_points_to_chatgpt_usage_settings()
     connect(&w, &fake);
     assert!(listed(&w, "cloud/chatgpt/gpt-test"));
     *fake.responses.lock().unwrap() = Some(Reply::Status(429, json!({"error": {"code": "subscription_sharing_usage_limit_exceeded", "message": "limit"}}), vec![("x-request-id".into(), "req_lim".into())]));
-    let text = text_of(&lines(&request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]).1));
+    let text = text_of(&lines(&from_earendel(&w, "/api/chat", chat("cloud/chatgpt/gpt-test")).1));
     assert!(text.contains("Locale") && text.contains("chatgpt.com/settings/usage"), "{text}");
     assert!(cloud_status(&w)["chatgpt"]["limit_reached_at"].is_u64());
     let r: Value = serde_json::from_str(std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap().lines().last().unwrap()).unwrap();
@@ -1070,7 +1072,7 @@ fn chatgpt_usage_limit_falls_back_locally_and_points_to_chatgpt_usage_settings()
         format!("data: {}", json!({"type": "response.output_text.delta", "delta": "Ini"})),
         format!("data: {}", json!({"type": "response.failed", "response": {"error": {"code": "subscription_sharing_usage_limit_exceeded"}}})),
     ]));
-    let text = text_of(&lines(&request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]).1));
+    let text = text_of(&lines(&from_earendel(&w, "/api/chat", chat("cloud/chatgpt/gpt-test")).1));
     assert!(text.contains("Ini") && text.contains("Utilizzo") && !text.contains("Locale"), "{text}");
     let r: Value = serde_json::from_str(std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap().lines().last().unwrap()).unwrap();
     assert_eq!(r["outcome"], "interrupted");
@@ -1088,7 +1090,7 @@ fn chatgpt_refreshes_near_expiry_and_a_dead_refresh_token_asks_to_sign_in_again(
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     t["expires_at"] = json!(now + 240);
     earendel_engine::cloud::keys::KeyStore::set_secret(keys, chatgpt::SECRET, &t.to_string()).unwrap();
-    request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]);
+    from_earendel(&w, "/api/chat", chat("cloud/chatgpt/gpt-test"));
     let refresh = log.lock().unwrap().iter().find(|s| s.path == "/api/accounts/oauth/token" && contains(&s.body, "grant_type=refresh_token")).cloned().unwrap();
     assert!(contains(&refresh.body, &format!("client_id={ISSUED}")) && contains(&refresh.body, &format!("refresh_token={REFRESH_1}")));
     assert!(!contains(&refresh.body, "scope="), "the grant is kept");
@@ -1102,7 +1104,7 @@ fn chatgpt_refreshes_near_expiry_and_a_dead_refresh_token_asks_to_sign_in_again(
     let mut t: Value = serde_json::from_str(&saved).unwrap();
     t["expires_at"] = json!(now);
     earendel_engine::cloud::keys::KeyStore::set_secret(keys, chatgpt::SECRET, &t.to_string()).unwrap();
-    let text = text_of(&lines(&request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]).1));
+    let text = text_of(&lines(&from_earendel(&w, "/api/chat", chat("cloud/chatgpt/gpt-test")).1));
     assert!(text.contains("Locale") && text.contains("ricollega"), "{text}");
     assert!(earendel_engine::cloud::keys::KeyStore::get_secret(keys, chatgpt::SECRET).is_none());
     assert_eq!(cloud_status(&w)["chatgpt"]["state"], "needs_sign_in");
@@ -1162,7 +1164,7 @@ fn chatgpt_declined_or_foreign_callbacks_save_nothing() {
     let st = cloud_status(&w);
     assert_eq!(st["chatgpt"]["state"], "plan_disabled", "{st}");
     assert!(!listed(&w, "cloud/chatgpt/"));
-    let text = text_of(&lines(&request(w.port, "POST", "/api/chat", Some(chat("cloud/chatgpt/gpt-test")), &[]).1));
+    let text = text_of(&lines(&from_earendel(&w, "/api/chat", chat("cloud/chatgpt/gpt-test")).1));
     assert!(text.contains("Locale") && text.contains("abilitalo"), "{text}");
     // Enabling it later asks for consent again with the whole scope set.
     *fake.scope.lock().unwrap() = "chatgpt.tokens.use.direct email offline_access openid profile resource.invoke".into();
@@ -1234,7 +1236,7 @@ fn a_custom_endpoint_without_a_key_lists_its_models_and_answers() {
     assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(choose), &[("X-Earendel-Admin", ADMIN)]).0, 200);
     let (_, tags) = request(w.port, "GET", "/api/tags", None, &[]);
     assert!(String::from_utf8_lossy(&tags).contains("cloud/custom/local-model-q4"), "listed for the chat");
-    let (status, answer) = request(w.port, "POST", "/api/chat", Some(chat("cloud/custom/local-model-q4")), &[]);
+    let (status, answer) = from_earendel(&w, "/api/chat", chat("cloud/custom/local-model-q4"));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&answer));
     let seen = log.lock().unwrap();
     let chat = seen.iter().find(|s| s.path == "/v1/chat/completions").expect("the chat went to the endpoint");
@@ -1271,7 +1273,7 @@ fn search_call(frames: &[Value]) -> (String, Value) {
 fn open_webui_web_search_reaches_anthropic_and_its_call_comes_back_and_pairs_with_the_result() {
     let (provider, calls) = fake(|_| Reply::Sse(stream_fixture("anthropic-search.sse")));
     let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
-    let (status, body) = request(w.port, "POST", "/api/chat", Some(owui_turn(1, SONNET, "")), &[]);
+    let (status, body) = from_earendel(&w, "/api/chat", owui_turn(1, SONNET, ""));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let (id, _) = search_call(&lines(&body));
     assert_eq!(id, "toolu_01Search");
@@ -1282,7 +1284,7 @@ fn open_webui_web_search_reaches_anthropic_and_its_call_comes_back_and_pairs_wit
     assert!(sent["tools"][0]["description"].as_str().unwrap().starts_with("Search the public web"));
 
     // Open WebUI ran the search and sends the result with the call's id.
-    let (status, _) = request(w.port, "POST", "/api/chat", Some(owui_turn(2, SONNET, &id)), &[]);
+    let (status, _) = from_earendel(&w, "/api/chat", owui_turn(2, SONNET, &id));
     assert_eq!(status, 200);
     let second = calls.lock().unwrap()[1].json();
     let m = second["messages"].as_array().unwrap();
@@ -1308,7 +1310,7 @@ fn open_webui_web_search_reaches_openai_and_xai_and_their_calls_come_back_and_pa
             pc.models = vec![earendel_engine::cloud::config::ModelPrice::new("gpt-test", "GPT test", Some(1.0), Some(4.0))];
         }
         let w = world(Some(c), &[(p, key)]);
-        let (status, body) = request(w.port, "POST", "/api/chat", Some(owui_turn(1, name, "")), &[]);
+        let (status, body) = from_earendel(&w, "/api/chat", owui_turn(1, name, ""));
         assert_eq!(status, 200, "{p:?}: {}", String::from_utf8_lossy(&body));
         let (id, _) = search_call(&lines(&body));
         assert_eq!(id, "call_Search1", "{p:?}");
@@ -1317,7 +1319,7 @@ fn open_webui_web_search_reaches_openai_and_xai_and_their_calls_come_back_and_pa
         assert_eq!(names, ["search_web", "fetch_url", "write_file"], "{p:?}");
         assert_eq!(sent["tools"][0]["type"], "function");
 
-        let (status, _) = request(w.port, "POST", "/api/chat", Some(owui_turn(2, name, &id)), &[]);
+        let (status, _) = from_earendel(&w, "/api/chat", owui_turn(2, name, &id));
         assert_eq!(status, 200);
         let second = calls.lock().unwrap()[1].json();
         let m = second["messages"].as_array().unwrap();
@@ -1346,14 +1348,14 @@ fn chatgpt_tools_behind_the_flag_go_as_a_functions_namespace_and_calls_round_tri
     // Off (now chosen, since the default is on after the live proof): no tools.
     let off = json!({"chatgpt_tools": false});
     assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(off), &[("X-Earendel-Admin", ADMIN)]).0, 200);
-    assert_eq!(request(w.port, "POST", "/api/chat", Some(owui_turn(1, model, "")), &[]).0, 200);
+    assert_eq!(from_earendel(&w, "/api/chat", owui_turn(1, model, "")).0, 200);
     let off = sent(0);
     assert!(off.get("tools").is_none() && off["input"].as_array().unwrap().iter().all(|i| i["type"] != "additional_tools"), "{off}");
 
     let on = json!({"chatgpt_tools": true});
     assert_eq!(request(w.port, "POST", "/earendel/cloud/config", Some(on), &[("X-Earendel-Admin", ADMIN)]).0, 200);
     assert_eq!(cloud_status(&w)["enabled"], true);
-    let (status, body) = request(w.port, "POST", "/api/chat", Some(owui_turn(1, model, "")), &[]);
+    let (status, body) = from_earendel(&w, "/api/chat", owui_turn(1, model, ""));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let frames = lines(&body);
     let (id, _) = search_call(&frames);
@@ -1373,7 +1375,7 @@ fn chatgpt_tools_behind_the_flag_go_as_a_functions_namespace_and_calls_round_tri
     assert_eq!((b["store"].clone(), b["stream"].clone()), (json!(false), json!(true)));
 
     // Open WebUI ran the search: the call and its output go back as items, paired by call_id.
-    assert_eq!(request(w.port, "POST", "/api/chat", Some(owui_turn(2, model, &id)), &[]).0, 200);
+    assert_eq!(from_earendel(&w, "/api/chat", owui_turn(2, model, &id)).0, 200);
     let input = sent(2)["input"].as_array().unwrap().clone();
     let call = input.iter().find(|i| i["type"] == "function_call").unwrap();
     assert_eq!(call, &json!({"type": "function_call", "name": "search_web", "namespace": "functions",
@@ -1407,7 +1409,7 @@ fn a_cloud_job_holds_its_estimate_and_its_calls_draw_from_it() {
     assert!(second["reason"].as_str().unwrap().contains("supera il budget"), "{second}");
     assert!((cloud_status(&w)["today"]["held_usd"].as_f64().unwrap() - 0.48).abs() < 1e-9);
 
-    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[]);
+    let (status, body) = from_earendel(&w, "/api/chat", chat(SONNET));
     assert_eq!(status, 200);
     assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"), "the job's call left the Mac");
     let egress = std::fs::read_to_string(w.dir.join(earendel_engine::cloud::egress::FILE)).unwrap();
@@ -1455,7 +1457,7 @@ fn last_egress(w: &World) -> Value {
 fn xai_usage_from_its_documented_stream_is_counted_exactly() {
     let (provider, _calls) = fake(|_| Reply::Sse(usage_fixture("xai-docs.sse")));
     let w = xai_world(provider);
-    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat("cloud/xai/grok-4.3")), &[]);
+    let (status, body) = from_earendel(&w, "/api/chat", chat("cloud/xai/grok-4.3"));
     assert_eq!(status, 200);
     assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"));
     let r = last_egress(&w);
@@ -1470,7 +1472,7 @@ fn xai_usage_from_its_documented_stream_is_counted_exactly() {
 fn a_call_without_reported_usage_counts_a_prudent_estimate_never_zero() {
     let (provider, calls) = fake(|_| Reply::Sse(usage_fixture("xai-no-usage.sse")));
     let w = xai_world(provider);
-    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat("cloud/xai/grok-4.7")), &[]);
+    let (status, body) = from_earendel(&w, "/api/chat", chat("cloud/xai/grok-4.7"));
     assert_eq!(status, 200);
     assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"));
     let r = last_egress(&w);
@@ -1493,8 +1495,148 @@ fn a_call_without_reported_usage_counts_a_prudent_estimate_never_zero() {
     c.openai.base_url = format!("http://127.0.0.1:{provider}");
     c.openai.models = vec![earendel_engine::cloud::config::ModelPrice::new("gpt-test", "GPT test", Some(1.0), Some(4.0))];
     let w = world(Some(c), &[(Provider::OpenAI, FAKE_OPENAI_KEY)]);
-    assert_eq!(request(w.port, "POST", "/api/chat", Some(chat("cloud/openai/gpt-test")), &[]).0, 200);
+    assert_eq!(from_earendel(&w, "/api/chat", chat("cloud/openai/gpt-test")).0, 200);
     let r = last_egress(&w);
     assert_eq!(r["usage_estimated"], true, "{r}");
     assert!(r["cost_usd"].as_f64().unwrap() > 0.0 && r["input_tokens"].as_u64().unwrap() > 0, "{r}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Who may use a cloud model: Earendel's own callers only. The host and the chat Earendel configures
+// send the engine's cloud pass (`engine-cloud-key` in the support folder, readable only by this
+// account) in `X-Earendel-Cloud`; any other caller on this Mac, a page served on localhost included,
+// is refused before anything leaves the Mac.
+
+/// The cloud pass the engine made in the world's support folder.
+fn pass(w: &World) -> String {
+    std::fs::read_to_string(w.dir.join(earendel_address::CLOUD_PASS_FILE)).unwrap().trim().to_string()
+}
+
+/// A POST to `path` as Earendel's own callers send it: with the cloud pass.
+fn from_earendel(w: &World, path: &str, body: Value) -> (u16, Vec<u8>) {
+    let pass = pass(w);
+    request(w.port, "POST", path, Some(body), &[(earendel_address::CLOUD_PASS_HEADER, pass.as_str())])
+}
+
+#[test]
+fn a_cloud_model_answers_only_callers_that_carry_earendels_pass() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let file = w.dir.join(earendel_address::CLOUD_PASS_FILE);
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600, "readable by this account only");
+    let good = pass(&w);
+    assert!(good.len() == 64 && good.chars().all(|c| c.is_ascii_hexdigit()), "{good}");
+    let wrong = "0".repeat(64);
+    let generate = json!({"model": SONNET, "prompt": "Ciao", "stream": false});
+    for (path, body) in [("/api/chat", chat(SONNET)), ("/api/generate", generate.clone())] {
+        for headers in [vec![], vec![("X-Earendel-Cloud", wrong.as_str())], vec![("X-Earendel-Admin", ADMIN)], vec![("Origin", "http://localhost:5173")]] {
+            let (status, answer) = request(w.port, "POST", path, Some(body.clone()), &headers);
+            assert_eq!(status, 403, "{path} {headers:?}: {}", String::from_utf8_lossy(&answer));
+            let error = serde_json::from_slice::<Value>(&answer).unwrap()["error"].as_str().unwrap_or("").to_string();
+            assert!(error.contains("Earendel"), "the refusal says why: {error}");
+        }
+    }
+    assert!(calls.lock().unwrap().is_empty(), "nothing reached the provider");
+    assert!(w.router.lock().unwrap().iter().all(|s| s.path != "/v1/chat/completions"), "no local answer in its place either");
+    let status = w.cloud.status();
+    assert!(status["last"].is_null(), "no call was made: {status}");
+    assert_eq!(status["today"]["reserved_usd"], 0.0);
+    assert!(!w.dir.join(earendel_engine::cloud::egress::FILE).exists(), "no egress record");
+
+    // The same requests from Earendel itself are answered.
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[("X-Earendel-Cloud", good.as_str())]);
+    assert_eq!(status, 200);
+    assert!(text_of(&lines(&body)).ends_with("Ciao Giuseppe"));
+    let (status, _) = request(w.port, "POST", "/api/generate", Some(generate), &[("X-Earendel-Cloud", good.as_str())]);
+    assert_eq!(status, 200);
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    // Local models stay open to every local caller, as Ollama's API is.
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "Ciao"}]})), &[]);
+    assert_eq!(status, 200);
+}
+
+/// A developer job's request for a cloud model (the job crate's mark) is answered only while a job
+/// on that model holds its estimate: the hold the host asks for once the person has consented to the
+/// cloud for that project. Released, or never asked for, the request is refused and nothing leaves.
+#[test]
+fn a_cloud_job_request_needs_a_job_on_that_model_in_force() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 1.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let good = pass(&w);
+    let earendel = [("X-Earendel-Cloud", good.as_str())];
+    let admin = |path: &str, body: Value| serde_json::from_slice::<Value>(&request(w.port, "POST", path, Some(body), &[("X-Earendel-Admin", ADMIN)]).1).unwrap();
+
+    let (status, answer) = request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 1, true)), &earendel);
+    assert_eq!(status, 403, "{}", String::from_utf8_lossy(&answer));
+    assert!(calls.lock().unwrap().is_empty());
+
+    let job = admin("/earendel/cloud/job", json!({"model": SONNET, "turns": 2}));
+    assert!(job["id"].as_str().is_some_and(|i| !i.is_empty()), "{job}");
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 1, true)), &earendel).0, 200);
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    // Another model's hold does not count for this one.
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn("cloud/anthropic/claude-haiku-5-5", 1, true)), &earendel).0, 403);
+
+    assert_eq!(admin("/earendel/cloud/job/release", json!({"id": job["id"]}))["released"], true);
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(tool_turn(SONNET, 1, true)), &earendel).0, 403);
+    assert_eq!(calls.lock().unwrap().len(), 1, "nothing left after the job ended");
+}
+
+/// A job's hold on a cloud model, bound to the job its host opened, keeps that job authorised however
+/// long it sits idle (no time limit): it goes when the job ends (released) or when its host is gone
+/// (its next declaration no longer lists the job, or another host process takes its place).
+#[test]
+fn an_open_cloud_job_stays_authorised_however_long_it_is_idle() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 1.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let good = pass(&w);
+    let earendel = [("X-Earendel-Cloud", good.as_str())];
+    let admin = |path: &str, body: Value| serde_json::from_slice::<Value>(&request(w.port, "POST", path, Some(body), &[("X-Earendel-Admin", ADMIN)]).1).unwrap();
+    let job = |n: u64| tool_turn(SONNET, n as usize % 2, true);
+
+    // The host's job 777-1 is open; its hold names the host (owner 47321, process 777).
+    admin("/earendel/job/open", json!({"id": "777-1", "owner": "47321"}));
+    let hold = admin("/earendel/cloud/job", json!({"model": SONNET, "turns": 2, "seconds": 60, "owner": "47321", "host": "777"}));
+    assert!(hold["id"].as_str().is_some_and(|i| !i.is_empty()), "{hold}");
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job(1)), &earendel).0, 200);
+    // Days of silence: the hold's time limit and its making are long past.
+    w.cloud.usage_for_tests().age_holds_for_tests();
+    admin("/earendel/jobs/declare", json!({"owner": "47321", "ids": ["777-1"]}));
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job(2)), &earendel).0, 200, "the open job is still authorised");
+    assert_eq!(calls.lock().unwrap().len(), 2);
+
+    // The host restarted (another process, no job open): the old hold goes.
+    admin("/earendel/jobs/declare", json!({"owner": "47321", "ids": []}));
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job(3)), &earendel).0, 403);
+    assert_eq!(calls.lock().unwrap().len(), 2, "nothing left once the host's job was gone");
+
+    // A job that ends releases its hold at once.
+    admin("/earendel/job/open", json!({"id": "888-1", "owner": "47321"}));
+    let hold = admin("/earendel/cloud/job", json!({"model": SONNET, "turns": 2, "owner": "47321", "host": "888"}));
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job(4)), &earendel).0, 200);
+    admin("/earendel/cloud/job/release", json!({"id": hold["id"]}));
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(job(5)), &earendel).0, 403);
+}
+
+/// Every request the chat makes to the engine carries the pass: Open WebUI sends the connection's key
+/// as `Authorization: Bearer` on all of them (its text completions on /api/generate included), so a
+/// person who picks a cloud model anywhere in the chat gets an answer, never a refusal. Its load and
+/// unload (no prompt) send nothing to the provider, with or without the pass.
+#[test]
+fn the_chats_connection_key_is_the_pass_on_every_request() {
+    let (provider, calls) = fake(|_| Reply::Sse(anthropic_answer()));
+    let w = world(Some(anthropic_on(&format!("http://127.0.0.1:{provider}"), 2.0)), &[(Provider::Anthropic, FAKE_KEY)]);
+    let bearer = format!("Bearer {}", pass(&w));
+    let generate = json!({"model": SONNET, "prompt": "Scrivi una riga", "stream": false});
+    let (status, answer) = request(w.port, "POST", "/api/generate", Some(generate.clone()), &[("Authorization", bearer.as_str())]);
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&answer));
+    assert_eq!(request(w.port, "POST", "/api/chat", Some(chat(SONNET)), &[("Authorization", bearer.as_str())]).0, 200);
+    assert_eq!(calls.lock().unwrap().len(), 2);
+    assert_eq!(request(w.port, "POST", "/api/generate", Some(generate), &[("Authorization", "Bearer wrong")]).0, 403);
+    for headers in [vec![], vec![("Authorization", bearer.as_str())]] {
+        let (status, _) = request(w.port, "POST", "/api/generate", Some(json!({"model": SONNET, "keep_alive": 0, "prompt": "", "stream": false})), &headers);
+        assert_eq!(status, 200, "an unload is answered at once");
+    }
+    assert_eq!(calls.lock().unwrap().len(), 2, "an unload sends nothing out");
 }

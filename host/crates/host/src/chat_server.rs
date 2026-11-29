@@ -18,7 +18,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -247,6 +247,10 @@ impl Config {
         // Open WebUI's own memories stay off: Earendel's Memoria keeps what the person says.
         set("ENABLE_MEMORIES", "false");
         set("ENABLE_OPENAI_API", "false");
+        // A browser reaches the chat only from the chat's own page (served by the host); Open
+        // WebUI's default would allow every origin.
+        let port = crate::connectors::task_port();
+        set("CORS_ALLOW_ORIGIN", &format!("http://127.0.0.1:{port};http://localhost:{port}"));
         set("WEBUI_NAME", "Earendel");
         set("WEBUI_AUTH", "true");
         set("DEFAULT_MODELS", "qwen3.5:9b");
@@ -534,7 +538,7 @@ pub enum Owner {
 }
 
 fn command_of(pid: i32) -> String {
-    Command::new("/bin/ps")
+    earendel_child::command("/bin/ps")
         .args(["-p", &pid.to_string(), "-o", "command="])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -545,7 +549,7 @@ fn command_of(pid: i32) -> String {
 /// chat runs (then any listener is another program's).
 pub fn owner(port: u16, group: Option<i32>) -> Owner {
     let listeners = || {
-        Command::new("/usr/sbin/lsof")
+        earendel_child::command("/usr/sbin/lsof")
             .args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect())
@@ -631,7 +635,7 @@ fn clear_leftover(spec: &Spec) {
     if pid <= 1 || !alive(pid) {
         return;
     }
-    let command = Command::new("/bin/ps").args(["-p", &pid.to_string(), "-o", "command="]).output();
+    let command = earendel_child::command("/bin/ps").args(["-p", &pid.to_string(), "-o", "command="]).output();
     let ours = command.map(|o| String::from_utf8_lossy(&o.stdout).contains(&spec.marker)).unwrap_or(false);
     if !ours {
         return;
@@ -722,7 +726,7 @@ impl Supervisor {
             let log = crate::log_rotation::open_append(&spec.log);
             let spawned = log.and_then(|out| {
                 let err = out.try_clone()?;
-                let mut command = Command::new(&spec.program);
+                let mut command = earendel_child::command(&spec.program);
                 command.args(&spec.args).env_clear().envs(spec.env.iter().map(|(k, v)| (k, v)));
                 command.current_dir(&spec.cwd).stdin(Stdio::null()).stdout(out).stderr(err);
                 std::os::unix::process::CommandExt::process_group(&mut command, 0);

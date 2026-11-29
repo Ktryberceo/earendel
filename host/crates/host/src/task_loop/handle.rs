@@ -1183,6 +1183,12 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         }
     }
     if method == "POST" && view::completion_path(&path)? {
+        if view::from_another_page(&headers) {
+            // Chat turns come from the chat's own page or the app, never from a page served
+            // elsewhere on this Mac.
+            let detail = String::from_utf8(dumps(&json!({"detail": "forbidden: Earendel's chat only"}))).unwrap_or_default();
+            return writer.write(&reply_json(403, &detail)).await;
+        }
         return handle_completion(host, writer, &path, &headers, body).await;
     }
     let asset = literal_input::asset_path(&route);

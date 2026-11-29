@@ -342,6 +342,19 @@ fn request(port: u16, method: &str, path: &str, body: Option<Value>) -> (u16, Ve
     (status, rest)
 }
 
+/// The admin token of the test engines' gate: what Earendel's host sends for the engine's controls.
+const ADMIN: &str = "admin-0123456789abcdef";
+
+/// The cloud gate every engine Earendel starts has (off, no keys): it holds the host's admin token.
+fn host_gate(dir: &std::path::Path) -> Option<Arc<earendel_engine::cloud::Cloud>> {
+    Some(Arc::new(earendel_engine::cloud::Cloud::new(&dir.join("cloud"), Box::new(earendel_engine::cloud::keys::MemoryKeys::default()), ADMIN.into())))
+}
+
+/// A request as Earendel's host sends it, with its admin token.
+fn host_request(port: u16, method: &str, path: &str, body: Option<Value>) -> (u16, Vec<u8>) {
+    request_with(port, method, path, body, &[("X-Earendel-Admin", ADMIN)])
+}
+
 fn lines(body: &[u8]) -> Vec<Value> {
     String::from_utf8_lossy(body).lines().filter(|l| !l.trim().is_empty()).map(|l| serde_json::from_str(l).unwrap()).collect()
 }
@@ -390,6 +403,7 @@ fn world_with(loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig)) 
     cfg.reaper_interval = Duration::from_millis(100);
     // Downloads off: a pinned model not on disk is unknown (world_pending covers downloads on).
     cfg.registry = String::new();
+    cfg.cloud = host_gate(&dir);
     tweak(&mut cfg);
     *slot_dir.lock().unwrap() = cfg.slots.as_ref().map(|c| c.dir().to_path_buf());
     let facade = Facade::start(cfg).unwrap();
@@ -578,7 +592,7 @@ fn a_prewarm_reads_the_prompt_and_answers_nothing() {
     assert_eq!(question["return_progress"], true);
     let (_, reading) = request(w.port, "GET", "/earendel/reading", None);
     assert_eq!(serde_json::from_slice::<Value>(&reading).unwrap(), json!({}), "nothing is being read any more");
-    let (status, cancelled) = request(w.port, "POST", "/earendel/prewarm/cancel", Some(json!({})));
+    let (status, cancelled) = host_request(w.port, "POST", "/earendel/prewarm/cancel", Some(json!({})));
     assert_eq!((status, serde_json::from_slice::<Value>(&cancelled).unwrap()), (200, json!({"cancelled": false})));
 }
 
@@ -2055,7 +2069,7 @@ fn a_job_s_refused_unload_of_light_is_tried_again() {
     let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.5-9b").count();
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
-    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let opened: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(opened["light_held"], json!(true), "{opened}");
     assert_eq!(unloads(&w), 1, "Light was asked to leave, and refused");
     let t = std::time::Instant::now();
@@ -2088,7 +2102,7 @@ fn a_job_opened_while_light_is_busy_unloads_it_once_idle() {
     let port = w.port;
     let chat = std::thread::spawn(move || request(port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "risposta lenta"}]}))).0);
     std::thread::sleep(Duration::from_millis(300));
-    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let opened: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(opened["light_held"], json!(true), "{opened}");
     assert_eq!(unloads(&w), 0, "the running chat is not cut");
     assert_eq!(chat.join().unwrap(), 200);
@@ -2122,7 +2136,7 @@ fn a_developer_job_keeps_light_out_so_heavy_gets_its_second_slot() {
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "one slot beside Light");
-    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let opened: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(opened["light_held"], json!(true), "{opened}");
     assert_eq!(opened["jobs"], json!(1));
     // Since the final build (2026-11-25) a loaded Heavy keeps its slots for the job: the reply says one.
@@ -2135,7 +2149,7 @@ fn a_developer_job_keeps_light_out_so_heavy_gets_its_second_slot() {
     assert_eq!(count(&w, "/models/load", "qwen3.5-9b"), light_loads, "kept out: no rewarm while the job runs");
     let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
     assert_eq!(status, 200, "a chat message during the job is answered by Light");
-    let closed: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/close", None).1).unwrap();
+    let closed: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/close", None).1).unwrap();
     assert_eq!(closed["light_held"], json!(false), "{closed}");
     assert_eq!(closed["jobs"], json!(0));
 }
@@ -2156,11 +2170,11 @@ fn closing_the_job_makes_room_for_light_again() {
         c.pressure_hold = Duration::from_secs(3600);
     });
     let heavy_unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
-    request(w.port, "POST", "/earendel/job/open", None);
+    host_request(w.port, "POST", "/earendel/job/open", None);
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], 2);
     let before = heavy_unloads(&w);
-    request(w.port, "POST", "/earendel/job/close", None);
+    host_request(w.port, "POST", "/earendel/job/close", None);
     assert_eq!(heavy_unloads(&w), before + 1, "Heavy makes room so Light fits again");
 }
 
@@ -2170,10 +2184,10 @@ fn a_job_with_room_to_spare_leaves_light_loaded() {
     let (w, _) = world_with_memory(80.0);
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
-    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let opened: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(opened["light_held"], json!(false));
     assert_eq!(w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/models/unload").count(), 0);
-    request(w.port, "POST", "/earendel/job/close", None);
+    host_request(w.port, "POST", "/earendel/job/close", None);
 }
 
 /// Live final27d: the job's requests ask Heavy for `keep_alive` 30m; that ended Heavy's keep forever,
@@ -2185,10 +2199,10 @@ fn a_job_s_timed_keep_does_not_end_heavy_s_keep_forever() {
     let w = world_with(vec![], |c| c.available_memory = Some(Arc::new(|| Some(11.5))));
     let count = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
-    request(w.port, "POST", "/earendel/job/open", None);
+    host_request(w.port, "POST", "/earendel/job/open", None);
     let job_turn = json!({"model": "qwen3.6:35b-coding", "stream": false, "keep_alive": "30m", "messages": [{"role": "user", "content": "x"}]});
     assert_eq!(request(w.port, "POST", "/api/chat", Some(job_turn)).0, 200);
-    request(w.port, "POST", "/earendel/job/close", None);
+    host_request(w.port, "POST", "/earendel/job/close", None);
     let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
     assert_eq!(ps["models"][0]["expires_at"], json!("2318-01-01T00:00:00.000000000Z"), "still kept forever: {ps}");
     let route = json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
@@ -2389,9 +2403,9 @@ fn opening_a_job_lifts_the_one_slot_cap() {
     *pressure.lock().unwrap() = 1;
     let heavy_unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
     let before = heavy_unloads(&w);
-    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let opened: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(heavy_unloads(&w), before, "the loaded Heavy runs the job as it is: {opened}");
-    request(w.port, "POST", "/earendel/job/close", None);
+    host_request(w.port, "POST", "/earendel/job/close", None);
 }
 
 /// Fornitori › Arc's catalog: every verified offer with badges for this Mac's budget.
@@ -2505,7 +2519,7 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
     std::fs::write(dir.join("bad.gguf"), b"nope").unwrap();
     let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "gguf": dir.join("bad.gguf")})), &admin);
     assert!(status == 400 && String::from_utf8_lossy(&reply).contains("GGUF"), "{}", String::from_utf8_lossy(&reply));
-    request(w.port, "POST", "/earendel/job/open", None);
+    host_request(w.port, "POST", "/earendel/job/open", None);
     let (status, reply) = request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "reset": true})), &admin);
     assert_eq!(status, 200);
     assert_eq!(serde_json::from_slice::<Value>(&reply).unwrap()["applied"], json!(false), "a job is running: the change waits");
@@ -2513,7 +2527,7 @@ fn a_level_takes_a_gguf_only_from_earendels_settings_and_only_when_it_fits() {
     assert!(saved["roles"].get("heavy").is_none(), "back to Arc's own model: {saved}");
     std::thread::sleep(Duration::from_millis(400));
     assert_eq!(presets.lock().unwrap().len(), 1, "nothing changes under the job");
-    request(w.port, "POST", "/earendel/job/close", None);
+    host_request(w.port, "POST", "/earendel/job/close", None);
     let t = std::time::Instant::now();
     while presets.lock().unwrap().len() < 2 && t.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(50));
@@ -2630,13 +2644,13 @@ fn a_downloaded_model_is_removed_and_a_level_using_it_goes_back_first() {
     assert!(!a.exists() && !a.with_extension("gguf.sha256").exists() && folder.join("mmproj-x.gguf").exists() && b.exists());
     // In use by Heavy while a job runs: Heavy goes back after the job, then the file goes.
     assert_eq!(request_with(w.port, "POST", "/earendel/models/use", Some(json!({"role": "heavy", "gguf": b})), &admin).0, 200);
-    request(w.port, "POST", "/earendel/job/open", None);
+    host_request(w.port, "POST", "/earendel/job/open", None);
     let (status, v) = remove(&b);
     assert!(status == 200 && v["waiting"] == json!(true) && v["role"] == json!("heavy"), "{v}");
     assert!(b.exists(), "kept while the job runs");
     let saved: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
     assert!(saved["roles"].get("heavy").is_none(), "the choice is gone at once: {saved}");
-    request(w.port, "POST", "/earendel/job/close", None);
+    host_request(w.port, "POST", "/earendel/job/close", None);
     let t = std::time::Instant::now();
     while folder.exists() && t.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(50));
@@ -2738,6 +2752,7 @@ fn world_plan_loaded(available: Arc<Mutex<f64>>, loaded: Vec<&'static str>, twea
     // These tests change the reading and expect the next decision to see it; the window of settled
     // room has its own test (`room_free_for_a_moment_during_a_restart_loads_nothing`).
     cfg.room_window = Duration::ZERO;
+    cfg.cloud = host_gate(&dir);
     tweak(&mut cfg);
     let facade = Facade::start(cfg).unwrap();
     World { port: facade.port(), seen, _facade: facade }
@@ -3224,7 +3239,7 @@ fn the_engine_s_own_unloads_count_at_once_and_heavy_loads_for_the_job() {
     // Both loaded: macOS reads 7.6 GB free, long enough to be recorded.
     read(0.0, 7.6);
     std::thread::sleep(Duration::from_millis(600));
-    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let opened: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(opened["light_held"], json!(true), "{opened}");
     assert_eq!((unloads_of(&w, "qwen3.5-9b"), unloads_of(&w, "qwen3.6-35b-coding")), (1, 0), "Light kept out; the loaded Heavy runs the job as it is");
     read(34.6, 44.0);
@@ -3255,7 +3270,7 @@ fn swap_grown_earlier_does_not_hold_heavy_and_it_loads_with_one_slot() {
     std::thread::sleep(Duration::from_millis(300));
     *swap.lock().unwrap() = 15.9;
     std::thread::sleep(Duration::from_millis(300));
-    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let opened: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(opened["light_held"], json!(true), "{opened}");
     let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -3353,10 +3368,10 @@ fn with_one_model_a_job_opening_does_not_reload_heavy() {
     // Fewer slots than Heavy may take: before, the job's opening reloaded it for more.
     assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], json!(2), "{}", slots_reply(w.port));
     let unloads = || w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
-    request(w.port, "POST", "/earendel/job/open", None);
+    host_request(w.port, "POST", "/earendel/job/open", None);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(unloads(), 0);
-    request(w.port, "POST", "/earendel/job/close", None);
+    host_request(w.port, "POST", "/earendel/job/close", None);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(unloads(), 0);
 }
@@ -3412,12 +3427,12 @@ fn with_one_model_a_chat_on_light_during_a_job_does_not_unload_heavy() {
     let w = world_one(Arc::new(Mutex::new(50.0)), Arc::new(Mutex::new(50.0)));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     let unloads = || w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
-    request(w.port, "POST", "/earendel/job/open", None);
+    host_request(w.port, "POST", "/earendel/job/open", None);
     let person = json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
     let (status, _) = request(w.port, "POST", "/api/chat", Some(person.clone()));
     assert_eq!(status, 200);
     assert_eq!(unloads(), 0, "Heavy unloaded mid-job");
-    request(w.port, "POST", "/earendel/job/close", None);
+    host_request(w.port, "POST", "/earendel/job/close", None);
     let (status, _) = request(w.port, "POST", "/api/chat", Some(person));
     assert_eq!(status, 200);
     assert_eq!(unloads(), 1, "after the job the person's Light takes Heavy's place");
@@ -3440,7 +3455,7 @@ fn a_job_never_unloads_a_loaded_heavy_for_slots_or_room() {
     // Plenty of room once Light leaves: still no reload for a second slot.
     *available.lock().unwrap() = 60.0;
     let heavy_unloads = unloads("qwen3.6-35b-coding");
-    request(w.port, "POST", "/earendel/job/open", None);
+    host_request(w.port, "POST", "/earendel/job/open", None);
     assert_eq!(unloads("qwen3.6-35b-coding"), heavy_unloads, "a loaded Heavy is not reloaded for room");
     let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
     assert_eq!((status, unloads("qwen3.6-35b-coding")), (200, heavy_unloads), "the job's request runs on it");
@@ -3732,12 +3747,12 @@ fn a_job_never_closed_stops_counting_after_the_hold() {
         c.one_model = true;
         c.job_hold_max = Duration::from_millis(300);
     });
-    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let opened: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(opened["jobs"], json!(1), "{opened}");
     assert_eq!(opened["light_held"], json!(false), "{opened}");
     std::thread::sleep(Duration::from_millis(500));
     // The next job finds only itself open.
-    let again: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let again: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(again["jobs"], json!(1), "{again}");
 }
 
@@ -3750,7 +3765,7 @@ fn a_job_still_calling_the_model_keeps_counting_past_the_hold() {
         c.one_model = true;
         c.job_hold_max = Duration::from_millis(600);
     });
-    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let opened: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(opened["jobs"], json!(1), "{opened}");
     for _ in 0..5 {
         std::thread::sleep(Duration::from_millis(250));
@@ -3758,7 +3773,7 @@ fn a_job_still_calling_the_model_keeps_counting_past_the_hold() {
         assert_eq!(status, 200);
     }
     // 1.25 s after the opening, 0.25 s after its last request: still open, so the next job is the second.
-    let again: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    let again: Value = serde_json::from_slice(&host_request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(again["jobs"], json!(2), "{again}");
 }
 
@@ -3773,7 +3788,7 @@ fn a_job_its_host_keeps_declaring_holds_however_long_and_ends_when_the_host_fall
         c.job_hold_max = Duration::from_millis(300);
         c.job_declare_max = Duration::from_millis(500);
     });
-    let post = |path: &str, body: Value| -> Value { serde_json::from_slice(&request(w.port, "POST", path, Some(body)).1).unwrap() };
+    let post = |path: &str, body: Value| -> Value { serde_json::from_slice(&host_request(w.port, "POST", path, Some(body)).1).unwrap() };
     assert_eq!(post("/earendel/job/open", json!({"id": "a", "owner": "47321"}))["jobs"], json!(1));
     assert_eq!(post("/earendel/job/open", json!({"id": "a", "owner": "47321"}))["jobs"], json!(1), "the same id counts once");
     assert_eq!(post("/earendel/job/open", json!({"id": "b", "owner": "47321"}))["jobs"], json!(2));
@@ -3789,7 +3804,7 @@ fn a_job_its_host_keeps_declaring_holds_however_long_and_ends_when_the_host_fall
     assert_eq!(again["jobs"], json!(2), "a second close of the same job closes nothing else: {again}");
     // The host falls silent: its jobs end after job_declare_max.
     std::thread::sleep(Duration::from_millis(800));
-    let (_, body) = request(w.port, "POST", "/earendel/job/close", Some(json!({"id": "nothing"})));
+    let (_, body) = host_request(w.port, "POST", "/earendel/job/close", Some(json!({"id": "nothing"})));
     let silent: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(silent["jobs"], json!(0), "a silent host's jobs hold nothing: {silent}");
 }
@@ -3811,7 +3826,7 @@ fn the_host_s_declaration_replaces_the_jobs_a_crashed_host_left_open() {
         c.pressure = Some(Arc::new(|| Some(2)));
         c.pressure_hold = Duration::from_secs(3600);
     });
-    let post = |path: &str, body: Value| -> Value { serde_json::from_slice(&request(w.port, "POST", path, Some(body)).1).unwrap() };
+    let post = |path: &str, body: Value| -> Value { serde_json::from_slice(&host_request(w.port, "POST", path, Some(body)).1).unwrap() };
     post("/earendel/job/open", json!({"id": "old-1", "owner": "47321"}));
     let opened = post("/earendel/job/open", json!({"id": "old-2", "owner": "47321"}));
     assert_eq!((opened["jobs"].clone(), opened["light_held"].clone()), (json!(2), json!(true)), "{opened}");
@@ -3827,9 +3842,9 @@ fn the_host_s_declaration_replaces_the_jobs_a_crashed_host_left_open() {
     // Restarted with no job: nothing holds the engine any more.
     let empty = post("/earendel/jobs/declare", json!({"owner": "47321", "ids": []}));
     assert_eq!((empty["jobs"].clone(), empty["light_held"].clone()), (json!(0), json!(false)), "{empty}");
-    let (status, body) = request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"owner": "47321", "ids": "new-1"})));
+    let (status, body) = host_request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"owner": "47321", "ids": "new-1"})));
     assert_eq!(status, 400, "a declaration is a list of ids: {}", String::from_utf8_lossy(&body));
-    let (status, body) = request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"ids": []})));
+    let (status, body) = host_request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"ids": []})));
     assert_eq!(status, 400, "a declaration names its host: {}", String::from_utf8_lossy(&body));
 }
 
@@ -3867,4 +3882,28 @@ fn the_setup_s_download_resumes_even_with_a_poisoned_download_lock() {
     let events = lines(&body);
     assert_eq!(events.last().unwrap()["status"], "success", "{events:?}");
     assert_eq!(*ranges.lock().unwrap(), vec!["bytes=150000-".to_string()]);
+}
+
+/// The engine's job flag and a prewarm's cancel are the host's to change: without the host's admin
+/// token (a page served on localhost, any other local program) they are refused and nothing changes;
+/// with it they work as before.
+#[test]
+fn job_declarations_and_prewarm_cancel_need_the_hosts_token() {
+    let w = world(vec![]);
+    let jobs = |w: &World| serde_json::from_slice::<Value>(&host_request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"owner": "47321", "ids": []}))).1).unwrap()["jobs"].clone();
+    for (path, body) in [
+        ("/earendel/job/open", json!({"id": "1-1", "owner": "47321"})),
+        ("/earendel/job/close", json!({"id": "1-1", "owner": "47321"})),
+        ("/earendel/jobs/declare", json!({"owner": "47321", "ids": ["1-1"]})),
+        ("/earendel/prewarm/cancel", json!({})),
+    ] {
+        for headers in [vec![], vec![("X-Earendel-Admin", "wrong")], vec![("Origin", "http://localhost:5173")]] {
+            let (status, answer) = request_with(w.port, "POST", path, Some(body.clone()), &headers);
+            assert_eq!(status, 403, "{path} {headers:?}: {}", String::from_utf8_lossy(&answer));
+        }
+    }
+    assert_eq!(jobs(&w), json!(0), "no job was opened by the refused requests");
+    assert_eq!(host_request(w.port, "POST", "/earendel/job/open", Some(json!({"id": "1-1", "owner": "47321"}))).0, 200);
+    assert_eq!(serde_json::from_slice::<Value>(&host_request(w.port, "POST", "/earendel/job/close", Some(json!({"id": "1-1", "owner": "47321"}))).1).unwrap()["jobs"], json!(0));
+    assert_eq!(host_request(w.port, "POST", "/earendel/prewarm/cancel", Some(json!({}))).0, 200);
 }

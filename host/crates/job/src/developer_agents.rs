@@ -132,10 +132,14 @@ pub const PROXY_PROMPT_BYTES: i128 = AGENT_CONTEXT_TOKENS as i128 * 4;
 // ---------------------------------------------------------------------------------------------
 // Policy, argv and environment
 
-/// `json.dumps(str(Path(path).resolve()))`
+/// `str(Path(path).resolve())` as an SBPL string ([`earendel_sandbox::policy::quote`]: a name
+/// outside ASCII is written as itself, which SBPL reads).
 fn quote(path: &[u8]) -> JR<String> {
     let resolved = fs::resolve(path)?;
-    py::dumps(&fs::value(&resolved), &Dumps::new())
+    match fs::value(&resolved) {
+        Value::String(text) => Ok(earendel_sandbox::policy::quote(&text)),
+        other => py::dumps(&other, &Dumps::new()),
+    }
 }
 
 fn join(base: &[u8], tail: &str) -> Vec<u8> {

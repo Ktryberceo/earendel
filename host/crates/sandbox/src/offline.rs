@@ -304,7 +304,7 @@ pub fn ensure_npm_cache(packages: &Path, root: &str) -> std::io::Result<bool> {
     std::fs::create_dir_all(&build)?;
     let _ = std::fs::remove_dir_all(&partial);
     for flags in [&["-cR"][..], &["-R"][..]] {
-        let status = std::process::Command::new("/bin/cp").args(flags).arg(&source).arg(&partial).status()?;
+        let status = earendel_child::command("/bin/cp").args(flags).arg(&source).arg(&partial).status()?;
         if status.success() {
             std::fs::rename(&partial, &target)?;
             return Ok(true);

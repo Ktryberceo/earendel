@@ -473,3 +473,13 @@ fn d11_hard_linked_files_are_never_imported() {
     let (found, _) = job.collect_sources().unwrap();
     assert!(found.iter().all(|(_, text)| !text.contains("SECRET")), "a hard-linked host file was imported");
 }
+
+/// The agent's policy names a folder outside ASCII as itself (SBPL has no \u escape).
+#[test]
+fn the_agents_policy_names_a_folder_with_an_accent_as_itself() {
+    let dir = std::env::temp_dir().join(format!("earendel-agents-caffè-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let quoted = quote(dir.as_os_str().as_encoded_bytes()).unwrap();
+    assert!(quoted.contains("caffè") && !quoted.contains("\\u"), "{quoted}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

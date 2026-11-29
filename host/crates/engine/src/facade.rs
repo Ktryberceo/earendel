@@ -1260,6 +1260,20 @@ fn open_jobs(inner: &Inner) -> usize {
     jobs.len()
 }
 
+/// The open jobs as (owner, job id), after [`open_jobs`] dropped the ended ones.
+fn open_job_ids(inner: &Inner) -> Vec<(String, String)> {
+    open_jobs(inner);
+    inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|j| Some((j.owner.clone()?, j.id.clone()?))).collect()
+}
+
+/// A cloud hold bound to a host's job stays while that host has the job open (`<pid>-<n>` ids
+/// under its owner name, opened and declared by the host); one whose host is gone is dropped.
+fn prune_cloud_holds(inner: &Inner) {
+    let Some(cloud) = &inner.cfg.cloud else { return };
+    let open = open_job_ids(inner);
+    cloud.prune_holds(&|owner, host| open.iter().any(|(o, id)| o == owner && id.strip_prefix(host).is_some_and(|rest| rest.starts_with('-'))));
+}
+
 /// A model request starts or ends: the holds of the jobs without a host run again from now.
 /// Requests carry no job id, so any request refreshes every such job; one the host never closed
 /// still goes `job_hold_max` after the last request. A job with a host lives by its declarations.
@@ -2200,8 +2214,32 @@ fn upstream_error(status: u16, body: &[u8]) -> Response {
 /// A cloud model's request goes through the cloud gate; when the gate may not or could not send
 /// it, the configured local model answers instead and its answer starts by saying why. Every other
 /// request is the local engine's.
-fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>) -> Response {
+///
+/// A cloud model answers only Earendel itself (`from_earendel`: the request carried the cloud pass,
+/// [`crate::cloud::Cloud::from_earendel`]) and, for a developer job's request, only while a job on
+/// that model holds its estimate ([`crate::cloud::Cloud::job_in_force`]). Any other request for one
+/// is refused before anything leaves the Mac, without a local answer in its place.
+fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>, from_earendel: bool) -> Response {
     let name = body["model"].as_str().unwrap_or("").to_string();
+    if name.starts_with(crate::cloud::PREFIX) && mode == Mode::Generate && body["prompt"].as_str().unwrap_or("").is_empty() {
+        // Open WebUI's load and unload (`keep_alive`, no prompt): nothing to send, nothing to keep.
+        return text_answer(&name, mode, &body, "");
+    }
+    if name.starts_with(crate::cloud::PREFIX) {
+        if let Some(cloud) = &inner.cfg.cloud {
+            if !from_earendel {
+                eprintln!("[earendel-engine] cloud: {name} refused: the request did not come from Earendel");
+                return Response::error(403, tr("i modelli cloud rispondono solo a Earendel: questa richiesta non porta la chiave di Earendel, quindi niente è uscito dal Mac"));
+            }
+            if job_request(&body) {
+                prune_cloud_holds(inner);
+            }
+            if job_request(&body) && !cloud.job_in_force(&name) {
+                eprintln!("[earendel-engine] cloud: {name} refused: no job on it holds its estimate");
+                return Response::error(403, tr("nessun lavoro di Earendel su questo modello cloud è in corso con il consenso per il progetto, quindi niente è uscito dal Mac"));
+            }
+        }
+    }
     if name.starts_with(crate::cloud::PREFIX) && crate::prewarm::is_prewarm(&body) {
         // Nothing to read ahead on the Mac for a cloud model.
         return text_answer(&name, mode, &body, "");
@@ -4242,6 +4280,19 @@ fn audio(inner: &Inner, req: &Request) -> Response {
     }
 }
 
+/// Whether `req` comes from Earendel's host: it carries the admin token (`X-Earendel-Admin`).
+fn from_host(inner: &Inner, req: &Request) -> bool {
+    inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER)))
+}
+
+/// Whether `req` carries the cloud pass (the host and the chat Earendel configures send it): in
+/// `X-Earendel-Cloud`, or as the connection's key (`Authorization: Bearer`), which Open WebUI sends on
+/// every request to the engine, its text completions included.
+fn from_earendel(inner: &Inner, req: &Request) -> bool {
+    let bearer = req.header("authorization").and_then(|a| a.trim().strip_prefix("Bearer "));
+    inner.cfg.cloud.as_ref().is_some_and(|c| c.from_earendel(req.header(earendel_address::CLOUD_PASS_HEADER)) || c.from_earendel(bearer))
+}
+
 fn handle(inner: &Arc<Inner>, req: Request) -> Response {
     if !allowed(&req) {
         return Response::error(403, "forbidden: this address serves only Earendel on this Mac");
@@ -4265,9 +4316,9 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("POST", "/api/chat") => {
             // Held from now (a wait for a slot or a load included) until the answer's stream ends.
             let work = crate::prewarm::turn_of(&body).map(|turn| inner.working.enter(turn));
-            holding(complete(inner, body, Mode::Chat, req.peer.clone()), work)
+            holding(complete(inner, body, Mode::Chat, req.peer.clone(), from_earendel(inner, &req)), work)
         }
-        ("POST", "/api/generate") => complete(inner, body, Mode::Generate, req.peer.clone()),
+        ("POST", "/api/generate") => complete(inner, body, Mode::Generate, req.peer.clone(), from_earendel(inner, &req)),
         ("POST", "/api/embed") => embed(inner, &body, false),
         ("POST", "/api/embeddings") => embed(inner, &body, true),
         ("POST", "/api/pull") => pull(inner, &body),
@@ -4301,7 +4352,12 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             Response::json(200, &v)
         }
         // The host: the file was removed, a newer one attached or the window closed.
-        ("POST", "/earendel/prewarm/cancel") => Response::json(200, &json!({"cancelled": inner.warming.cancel_all()})),
+        ("POST", "/earendel/prewarm/cancel") => {
+            if !from_host(inner, &req) {
+                return Response::error(403, "forbidden: Earendel's host only");
+            }
+            Response::json(200, &json!({"cancelled": inner.warming.cancel_all()}))
+        }
         ("GET", "/earendel/downloads") => downloads_status(inner),
         ("GET", "/earendel/reasoning") => Response::json(200, &reasoning_table(inner)),
         ("GET", "/earendel/reasoning/applied") => Response::json(200, &applied_for(inner, req.target.split_once('?').map_or("", |(_, q)| q))),
@@ -4425,6 +4481,10 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             let loading = loading_in(&cat.entries, &loading_now(inner));
             Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner), "loading": loading}))
         }
+        // The job flag decides which models stay loaded: the host's to change (its admin token).
+        ("POST", "/earendel/job/open") | ("POST", "/earendel/job/close") | ("POST", "/earendel/jobs/declare") if !from_host(inner, &req) => {
+            Response::error(403, "forbidden: Earendel's host only")
+        }
         ("POST", "/earendel/job/open") => {
             job_open(inner, short_name(&body["id"]), short_name(&body["owner"]));
             job_reply(inner)
@@ -4441,6 +4501,7 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
                 return Response::error(400, "ids required: the list of the host's open job ids");
             };
             jobs_declare(inner, owner, ids);
+            prune_cloud_holds(inner);
             job_reply(inner)
         }
         ("GET", "/earendel/cloud") => match &inner.cfg.cloud {

@@ -192,6 +192,63 @@ pub fn bind_from(first: u16, tries: u16) -> io::Result<TcpListener> {
     Err(io::Error::new(io::ErrorKind::AddrInUse, format!("{range} in use by other programs on 127.0.0.1")))
 }
 
+/// The file in the support folder that holds the engine's cloud pass: 64 hex digits, readable only
+/// by this account. A request for a cloud model is answered only when it carries the pass in
+/// [`CLOUD_PASS_HEADER`]: the host and the chat Earendel configures send it; nothing else on this
+/// Mac can read it.
+pub const CLOUD_PASS_FILE: &str = "engine-cloud-key";
+/// The header that carries the cloud pass.
+pub const CLOUD_PASS_HEADER: &str = "X-Earendel-Cloud";
+
+fn pass_ok(text: &str) -> Option<String> {
+    let t = text.trim();
+    (t.len() == 64 && t.chars().all(|c| c.is_ascii_hexdigit())).then(|| t.to_string())
+}
+
+/// The cloud pass in `dir`, if it has been made.
+pub fn cloud_pass_read(dir: &Path) -> Option<String> {
+    std::fs::read_to_string(dir.join(CLOUD_PASS_FILE)).ok().as_deref().and_then(pass_ok)
+}
+
+/// The cloud pass in `dir`, made on first use (32 random bytes, mode 0600). Whoever comes first
+/// makes it, the engine at its start or the set-up: the file is linked into place only if none is
+/// there, so two processes starting together end up with the same pass.
+pub fn cloud_pass_in(dir: &Path) -> io::Result<String> {
+    use std::io::{Read, Write};
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    if let Some(p) = cloud_pass_read(dir) {
+        return Ok(p);
+    }
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(CLOUD_PASS_FILE);
+    if path.exists() {
+        // Unreadable or malformed: made again (a key nobody can use is no key).
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        std::fs::remove_file(&path)?;
+    }
+    let mut bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let pass: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let tmp = dir.join(format!(".{CLOUD_PASS_FILE}.{}.{:x}.tmp", std::process::id(), u64::from_le_bytes(bytes[..8].try_into().unwrap_or_default())));
+    {
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        f.write_all(format!("{pass}\n").as_bytes())?;
+        f.sync_all()?;
+    }
+    let linked = std::fs::hard_link(&tmp, &path);
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(pass),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => cloud_pass_read(dir).ok_or_else(|| io::Error::other("the cloud pass in the support folder is not valid")),
+        Err(e) => Err(e),
+    }
+}
+
+/// The cloud pass in Earendel's support folder, when the engine has made it.
+pub fn cloud_pass() -> Option<String> {
+    cloud_pass_read(&support_dir())
+}
+
 /// Whether another socket holds `port` on the IPv4 wildcard address. Probed by a bind with
 /// `SO_REUSEADDR` and no listen (nothing is exposed): it fails only while someone else holds
 /// `0.0.0.0:port` (or `[::]:port`, which covers IPv4 too).
@@ -415,5 +472,26 @@ mod tests {
     fn the_default_is_always_a_live_port() {
         assert!(is_live(DEFAULT_PORT));
         assert_eq!(live_ports()[0], DEFAULT_PORT);
+    }
+
+    /// The cloud pass is made once, private to this account, and every later reader (and a second
+    /// maker racing the first) gets the same one; a damaged file is made again.
+    #[test]
+    fn the_cloud_pass_is_private_stable_and_shared_by_racing_makers() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("cloud-pass");
+        assert_eq!(cloud_pass_read(&dir), None);
+        let makers: Vec<_> = (0..8).map(|_| { let d = dir.clone(); std::thread::spawn(move || cloud_pass_in(&d).unwrap()) }).collect();
+        let passes: Vec<String> = makers.into_iter().map(|t| t.join().unwrap()).collect();
+        assert!(passes.windows(2).all(|w| w[0] == w[1]), "{passes:?}");
+        let pass = &passes[0];
+        assert!(pass.len() == 64 && pass.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(cloud_pass_read(&dir).as_deref(), Some(pass.as_str()));
+        assert_eq!(std::fs::metadata(dir.join(CLOUD_PASS_FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left");
+        std::fs::write(dir.join(CLOUD_PASS_FILE), "short\n").unwrap();
+        let again = cloud_pass_in(&dir).unwrap();
+        assert_ne!(&again, pass);
+        assert_eq!(cloud_pass_read(&dir), Some(again));
     }
 }
