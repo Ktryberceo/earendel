@@ -70,6 +70,12 @@ An install from before 0.3.1 kept its conversations in Postgres files under
    `docker stop earendel-open-webui`, so the old chat no longer takes port 47322. A refused step is
    tried again at the next start, before the chat waits for its port (`docker-chats retire`).
 
+Known limit: at the first start after the upgrade with Docker Desktop open, the old container
+usually holds 47322 before any conversation came over, so the chat cannot start and the window names
+the program on the port. The person stops `earendel-open-webui` once and opens Earendel again; the
+import and the turn-off then run. Earendel does not stop that container before the import (only
+after it, as approved).
+
 Postgres is only read: never started, stopped, recreated or removed. If it is not running, setup
 says so in one sentence. The Postgres, Qdrant and SearXNG containers and every volume are never
 named. Attached files and document vectors stay in the old install's folder.
