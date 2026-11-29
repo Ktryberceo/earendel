@@ -2669,6 +2669,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             http::Ended::CallerGone => return Response::error(499, "the caller went away"),
             http::Ended::TimeLimit => {
                 drop(guard);
+                restart_stuck(inner, &id);
                 let mut answer = text_frame(&name, mode, tr(STALL_TEXT).trim_start(), true);
                 answer["done_reason"] = json!("length");
                 return Response::json(200, &answer);
@@ -2703,6 +2704,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     if !streaming {
         let stalled = |guard: InFlight| {
             drop(guard);
+            restart_stuck(inner, &id);
             let mut answer = text_frame(&name, mode, tr(STALL_TEXT).trim_start(), true);
             answer["done_reason"] = json!("length");
             Response::json(200, &answer)
@@ -2755,6 +2757,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             drop(watch);
             drop(guard);
             if silent {
+                restart_stuck(inner, &id);
                 // What arrived stays, with what happened and what to do; the slot is not saved as read.
                 let mut answer = s.response();
                 let field = if mode == Mode::Chat { &mut answer["message"]["content"] } else { &mut answer["response"] };
@@ -2934,6 +2937,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             drop(watch);
             if stalled {
+                restart_stuck(&inner, &id);
                 out.send(format!("{}\n", text_frame(&name, mode, tr(STALL_TEXT), false)).as_bytes())?;
             } else if s.cut() && say_cut {
                 out.send(format!("{}\n", text_frame(&name, mode, tr(CUT_TEXT), false)).as_bytes())?;
@@ -2950,6 +2954,17 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
 /// How often an answer that has nothing to send yet, while llama-server works on it, sends an empty
 /// frame ([`FacadeConfig::heartbeat`]; see the relay loop).
 pub const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// A model server stopped for sending nothing and showing no work (its silence limit) is stuck or dead:
+/// the router is asked to unload it, so the next request loads it fresh instead of meeting the same stuck
+/// process (review 2026-11-29). Its chats' slots are not saved first: that would ask the stuck server.
+fn restart_stuck(inner: &Inner, id: &str) {
+    eprintln!("[earendel-engine] {id}: its llama-server sent nothing and showed no work for its silence limit; unloading it so the next request loads it again");
+    if let Some(c) = &inner.cfg.slots {
+        c.forget(id);
+    }
+    let _ = router_unload(inner, id);
+}
 
 /// What llama-server's slots show for `router_id` while its answer sends nothing ([`slot_work`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2982,13 +2997,17 @@ fn slot_work(inner: &Inner, router_id: &str, last: &mut Option<i64>) -> SlotWork
     if busy.is_empty() {
         return SlotWork::Idle;
     }
+    // llama-server 0.9 answers each slot with `next_token: [{n_decoded}]` and `n_prompt_tokens_processed`
+    // (seen on the live router, 2026-11-29, GET /slots?model=<alias>): tokens written and prompt tokens
+    // read both count as work in progress.
     let decoded = |slot: &Value| -> Option<i64> {
         let next = &slot["next_token"];
         let one = |v: &Value| v["n_decoded"].as_i64();
-        match next.as_array() {
+        let written: Option<i64> = match next.as_array() {
             Some(each) => each.iter().map(one).sum(),
             None => one(next),
-        }
+        };
+        written.map(|w| w + slot["n_prompt_tokens_processed"].as_i64().unwrap_or(0))
     };
     let Some(now) = busy.iter().map(|s| decoded(s)).sum::<Option<i64>>() else { return SlotWork::Unreadable };
     let moved = *last != Some(now);

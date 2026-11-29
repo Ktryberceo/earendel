@@ -547,7 +547,8 @@ fn an_engine_whose_slots_cannot_be_read_still_sends_heartbeats_to_its_caller() {
 /// shape) also started its silence again, so a stuck server that answers nothing and reports nothing was
 /// never stopped. Only a decoded count that moves is work in progress: with unreadable slots the request
 /// ends at its silence limit with the stall notice and no tool call; with slots that decode, the same
-/// silent stretch, longer than the limit, still ends with the whole tool call.
+/// silent stretch, longer than the limit, still ends with the whole tool call. A stopped server is
+/// unloaded, so the next request loads it again and is answered.
 #[test]
 fn a_stuck_server_whose_slots_cannot_be_read_is_stopped_at_its_silence_limit() {
     let _one = SLOTS_SET.lock().unwrap_or_else(|e| e.into_inner());
@@ -569,6 +570,12 @@ fn a_stuck_server_whose_slots_cannot_be_read_is_stopped_at_its_silence_limit() {
         assert!(!called(&frames), "shape {shape}: stopped before the call arrived: {frames:?}");
         let text: String = frames.iter().filter_map(|f| f["message"]["content"].as_str()).collect();
         assert!(text.contains("server"), "shape {shape}: the stall notice: {frames:?}");
+        // The stuck server is unloaded, so the next request loads it again and is answered.
+        let unloads = w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+        assert!(unloads >= 1, "shape {shape}: the stuck server was unloaded");
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "hi"}]})));
+        assert_eq!(status, 200);
+        assert_eq!(lines(&body).iter().filter_map(|f| f["message"]["content"].as_str()).collect::<String>(), "Hello", "shape {shape}: the next request works");
     }
     SLOT_GROWS.store(true, std::sync::atomic::Ordering::SeqCst);
     let working = ask("chiamata silenziosa");
