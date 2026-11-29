@@ -2057,7 +2057,13 @@ impl Job {
                 format!("write_file does not write there: build/, secret-looking names (.env, .env.local, keys, credentials.json, .npmrc), other hidden names, node_modules, target, __pycache__ and .earendel are kept for commands and for the host. Project dotfiles such as .gitignore, .editorconfig, .eslintrc*, .github/ and .env.example are written like any source. Keep sources elsewhere in the project; {build}.")
             }
             "unsafe_path" => "Give a path relative to the project folder, such as src/main.py: no leading /, no .., no ':'.".to_string(),
-            "file_too_large" => format!("One file may hold at most {} KiB: split it into smaller files.", cfg.ws.max_file_bytes / 1024),
+            // One message carries at most this much; where the project holds larger files (past the
+            // strict level, up to the sandbox's TOLERANT_MAX_FILE_BYTES) the rest goes in with apply_edit.
+            "file_too_large" => format!(
+                "One write carries at most {} KiB: split the file into smaller files, or write its first part and add the rest with apply_edit (past the strict level a file may grow to {} MiB).",
+                cfg.ws.max_file_bytes / 1024,
+                earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES >> 20
+            ),
             "source_limit" => format!(
                 "The project would pass its limits ({} files, {} KiB of sources in all): delete files you no longer need, or keep this one smaller.",
                 cfg.ws.max_files,
