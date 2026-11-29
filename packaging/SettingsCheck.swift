@@ -460,19 +460,24 @@ enum SettingsCheck {
         expect(arc.approvalMode.titleOfSelectedItem == "Mai" && arc.approvalMode.itemTitles.contains("Solo rischiosi (consigliato)"), "today's default, the advised one named")
         arc.approvalMode.selectItem(at: 1)
         arc.hostChanged(arc.approvalMode)
-        // Terminale di Arc: protected from the start; «Aperto» only after the one warning.
-        expect(arc.terminalLevel.titleOfSelectedItem == "Protetto (consigliato)" && arc.terminalLevel.itemTitles == ["Protetto (consigliato)", "Chiedi", "Aperto"], "three levels, the first is the default")
+        // Terminale di Arc (founder decision 2026-11-29; it pinned «Protetto» as the default until then):
+        // open from the start; Protetto and Chiedi are saved at once; going back to «Aperto» asks once.
+        expect(arc.terminalLevel.titleOfSelectedItem == "Aperto (predefinito)" && arc.terminalLevel.itemTitles == ["Aperto (predefinito)", "Protetto", "Chiedi"], "three levels, the first is the default")
+        expect(ArcHostSettings(url: host).terminalLevel == "open", "no choice: open")
         var asked: [String] = []
         SettingsConfirm.answer = { title in asked.append(title); return false }
-        arc.terminalLevel.selectItem(at: 2)
+        arc.terminalLevel.selectItem(at: 1)
+        arc.terminalLevelChanged(arc.terminalLevel)
+        expect(asked.isEmpty && ArcHostSettings(url: host).terminalLevel == "protected", "Protetto is saved without a question")
+        arc.terminalLevel.selectItem(at: 0)
         arc.terminalLevelChanged(arc.terminalLevel)
         expect(asked == ["Aprire il terminale di Arc?"] && SettingsConfirm.lastText.contains("tutto quello che può il tuo account") && SettingsConfirm.lastText.contains("«Rivedi o annulla» copre solo la cartella del progetto"), "the warning says what opens and what the undo covers: \(SettingsConfirm.lastText)")
-        expect(arc.terminalLevel.indexOfSelectedItem == 0 && ArcHostSettings(url: host).terminalLevel == "protected", "Annulla leaves it protected")
+        expect(arc.terminalLevel.indexOfSelectedItem == 1 && ArcHostSettings(url: host).terminalLevel == "protected", "Annulla leaves the chosen Protetto")
         SettingsConfirm.answer = { title in asked.append(title); return true }
-        arc.terminalLevel.selectItem(at: 2)
+        arc.terminalLevel.selectItem(at: 0)
         arc.terminalLevelChanged(arc.terminalLevel)
-        expect(asked.count == 2 && arc.terminalLevel.indexOfSelectedItem == 2 && ArcHostSettings(url: host).terminalLevel == "open", "confirmed: open, saved")
-        arc.terminalLevel.selectItem(at: 1)
+        expect(asked.count == 2 && arc.terminalLevel.indexOfSelectedItem == 0 && ArcHostSettings(url: host).terminalLevel == "open", "confirmed: open, saved")
+        arc.terminalLevel.selectItem(at: 2)
         arc.terminalLevelChanged(arc.terminalLevel)
         expect(asked.count == 2 && ArcHostSettings(url: host).terminalLevel == "ask", "the other levels are saved without a question")
         SettingsConfirm.answer = nil

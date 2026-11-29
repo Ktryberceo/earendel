@@ -59,10 +59,12 @@ struct ArcHostSettings: Equatable {
     /// Approvazione dei comandi (host/crates/host/src/command_approval.rs): "never" is today's.
     static let approvalModes: [(id: String, title: String)] = [("never", L("Mai")), ("risky", L("Solo rischiosi (consigliato)")), ("always", L("Sempre"))]
     var approvalMode = "never"
-    /// Terminale di Arc (host arc_settings.rs `terminal_level`, sandbox terminal.rs): how open the
-    /// terminal of a job is. "protected" is the default; the file keeps only another choice.
-    static let terminalLevels: [(id: String, title: String)] = [("protected", L("Protetto (consigliato)")), ("ask", L("Chiedi")), ("open", L("Aperto"))]
-    var terminalLevel = "protected"
+    /// Terminale di Arc (host arc_settings.rs `terminal_level`, sandbox terminal.rs `DEFAULT_LEVEL`):
+    /// how open the terminal of a job is. "open" is the default (founder decision 2026-11-29; it was
+    /// "protected"), listed first; the file keeps only another choice, so «Protetto» and «Chiedi»
+    /// chosen by the person stay chosen.
+    static let terminalLevels: [(id: String, title: String)] = [("open", L("Aperto (predefinito)")), ("protected", L("Protetto")), ("ask", L("Chiedi"))]
+    var terminalLevel = "open"
     /// «Consenti sempre», written by the host when the person answers a card. Never exported or
     /// imported: only the person's own answers on this Mac add to it.
     var allowCommands: [String] = []
@@ -137,7 +139,7 @@ struct ArcHostSettings: Equatable {
         let minutes = min(max(approvalMinutes, Self.approvalRange.lowerBound), Self.approvalRange.upperBound)
         if minutes != 30 { value["approval_minutes"] = minutes }
         if approvalMode != "never" { value["approval_mode"] = approvalMode }
-        if terminalLevel != "protected" { value["terminal_level"] = terminalLevel }
+        if terminalLevel != "open" { value["terminal_level"] = terminalLevel }
         if helperEffort != "normal" { value["helper_effort"] = helperEffort }
         let chosen = jobThinking.filter { $0.value != "auto" }
         if !chosen.isEmpty { value["job_thinking"] = chosen }
