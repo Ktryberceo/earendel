@@ -395,10 +395,15 @@ impl<'e> Rt<'e> {
             py::hashable(&runtime)?;
             return Err(RtErr::raise("KeyError", pyobj::repr(&runtime)));
         };
+        // The missing tools are named (as job_runner.rs does), so the chat says which and how to get it.
+        let mut missing: Vec<&str> = Vec::new();
         for name in required.iter() {
             if !py::truthy(&self.get(&tools, name)?) {
-                return Err(RtErr::value("project_prerequisite_missing"));
+                missing.push(name);
             }
+        }
+        if !missing.is_empty() {
+            return Err(RtErr::value(format!("project_prerequisite_missing: {}", missing.join(", "))));
         }
         self.cancelled_check(turn)?;
         self.add_attachments(lp, turn, body, &job)?;

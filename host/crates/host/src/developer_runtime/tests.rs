@@ -1587,6 +1587,29 @@ fn a_missing_tool_is_named_with_the_way_to_get_it() {
     assert!(super::broken_job_text("project_prerequisite_missing", "").contains("manca lo strumento"), "the plain reason keeps its text");
 }
 
+/// ROADMAP Now 1: on a Mac without Node the engine downloads the pinned Node build itself
+/// (engine/src/mirror.rs, status key `node-toolchain`). While it is on its way the person is told so,
+/// not sent to nodejs.org; Rust still needs Apple's tools and keeps its guidance.
+#[test]
+fn a_node_job_on_a_mac_without_node_says_earendel_is_downloading_it() {
+    let status = |state: &str, percent: u64| json!({"node-toolchain": {"state": state, "percent": percent}});
+    let downloading = super::broken_job_text_with("project_prerequisite_missing: node", "", &status("downloading", 40));
+    assert!(downloading.contains("Node.js") && downloading.contains("40%") && !downloading.contains("nodejs.org"), "{downloading}");
+    let queued = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &status("queued", 0)));
+    assert_eq!(queued, "The job did not start. Earendel is still downloading Node.js (0%): ask again in a few minutes.");
+    let paused = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &status("paused", 70)));
+    assert!(paused.contains("paused (70%)") && !paused.contains("nodejs.org"), "{paused}");
+    let failed = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &status("failed", 12)));
+    assert!(failed.contains("tries again by itself") && failed.contains("nodejs.org"), "a failed download also names the other way: {failed}");
+    // Ready but not usable (a changed binary), or no download tracked: the way to get it by hand.
+    for nothing in [status("ready", 100), json!(null), json!({"npm": {"state": "downloading", "percent": 5}})] {
+        let text = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &nothing));
+        assert!(text.starts_with("The job did not start. Node.js is not installed on this Mac: install it from nodejs.org"), "{nothing}: {text}");
+    }
+    let rust = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: rustc, clang", "", &status("downloading", 40)));
+    assert!(rust.contains("rustup.rs") && rust.contains("xcode-select --install") && !rust.contains("Node"), "{rust}");
+}
+
 /// Prova guidata 2026-11-28 (chat 6aa8291b): «Thought for 5 seconds» opened on «‹|channel›thought»,
 /// Gemma 4's channel marker streamed as text in the reasoning. The model's control markers are not
 /// shown; a reasoning that was only a marker shows no block.

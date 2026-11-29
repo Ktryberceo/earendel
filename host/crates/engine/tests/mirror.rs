@@ -160,13 +160,14 @@ fn the_crates_land_in_a_vendor_folder_cargo_builds_from_offline() {
 }
 
 /// One real download of the mirror's pieces into `EARENDEL_REAL_MIRROR_DIR` (a temporary folder, never
-/// the person's): `cargo test -p earendel-engine --test mirror real_ -- --ignored --nocapture`.
+/// the person's): `cargo test -p earendel-engine --test mirror real_ -- --ignored --nocapture`
+/// (`EARENDEL_REAL_MIRROR_PIECES=node` for the Node build alone).
 #[test]
 #[ignore]
 fn real_download_of_the_mirror_into_a_temporary_folder() {
     let Some(dir) = std::env::var_os("EARENDEL_REAL_MIRROR_DIR").map(PathBuf::from) else { return };
     let which = std::env::var("EARENDEL_REAL_MIRROR_PIECES").unwrap_or_else(|_| "python,npm,cargo".into());
-    for piece in [mirror::python_piece(), mirror::npm_piece(), mirror::cargo_piece()].into_iter().flatten() {
+    for piece in [mirror::python_piece(), mirror::npm_piece(), mirror::cargo_piece(), mirror::node_piece()].into_iter().flatten() {
         if !which.split(',').any(|w| piece.id.ends_with(w)) {
             continue;
         }
@@ -230,4 +231,103 @@ fn base64(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// The Node build for a Mac without Node (ROADMAP Now 1): pinned to nodejs.org's own listing.
+#[test]
+fn the_node_piece_pins_the_official_darwin_arm64_build() {
+    let piece = mirror::node_piece().expect("the app carries Node's pin");
+    assert_eq!((piece.id.as_str(), piece.place.as_deref(), piece.role()), ("tools-node", Some("toolchains/node"), "packages"));
+    assert_eq!(piece.files.len(), 1);
+    let f = &piece.files[0];
+    assert_eq!(f.url, "https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.xz");
+    // nodejs.org/dist/v24.19.0/SHASUMS256.txt and the file's Content-Length, read 2026-11-29.
+    assert_eq!((f.size, f.sha256.as_str()), (27162556, "3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94"));
+    assert!(matches!(&f.unpack, Unpack::TarXz { root, take } if root == "node-v24.19.0-darwin-arm64" && take.iter().any(|t| t == "lib") && take.iter().any(|t| t == "bin")));
+    assert_eq!(piece.title(), "Node.js (24.19.0)");
+    assert_eq!(mirror::ecosystem(&piece.id), Some("node-toolchain"));
+    // The same pin as the pack script's.
+    let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/prepare_toolchains.py")).unwrap();
+    assert!(script.contains(&f.sha256) && script.contains(&f.size.to_string()));
+}
+
+fn node_archive(root: &str) -> Vec<u8> {
+    let src = scratch("node-src");
+    let top = src.join(root);
+    for dir in ["bin", "include/node", "lib/node_modules/npm/bin", "share/man"] {
+        std::fs::create_dir_all(top.join(dir)).unwrap();
+    }
+    std::fs::write(top.join("bin/node"), "#!/bin/sh\necho v24.19.0\n").unwrap();
+    std::fs::write(top.join("lib/node_modules/npm/bin/npm-cli.js"), "// npm\n").unwrap();
+    std::fs::write(top.join("lib/node_modules/npm/bin/npx-cli.js"), "// npx\n").unwrap();
+    std::fs::write(top.join("include/node/node.h"), "\n").unwrap();
+    std::fs::write(top.join("LICENSE"), "MIT\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(top.join("bin/node"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink("../lib/node_modules/npm/bin/npm-cli.js", top.join("bin/npm")).unwrap();
+    assert!(std::process::Command::new("/usr/bin/tar").args(["-cJf", "node.tar.xz", root]).current_dir(&src).status().unwrap().success());
+    std::fs::read(src.join("node.tar.xz")).unwrap()
+}
+
+/// Downloaded, verified and unpacked into `toolchains/node` with its row in `toolchains/manifest.json`,
+/// the other tools' rows kept: the sandbox's own resolver then takes it before anything on PATH.
+#[test]
+fn node_lands_in_the_pack_layout_the_sandbox_resolves() {
+    let root = "node-v24.19.0-darwin-arm64";
+    let archive = node_archive(root);
+    let base = serve(vec![("/node.tar.xz", archive.clone())]);
+    let pin = json!({"version": "24.19.0", "license": "MIT", "root": root, "file": format!("{root}.tar.xz"), "url": format!("{base}/node.tar.xz"), "size": archive.len(), "sha256": sha(&archive)});
+    let piece = mirror::node_piece_from(&pin).unwrap();
+    let support = scratch("node-support");
+    // A pack the script made earlier, with Rust only: its row stays.
+    std::fs::create_dir_all(support.join("toolchains")).unwrap();
+    std::fs::write(support.join("toolchains/manifest.json"), r#"{"schema": 1, "tools": {"rustc": {"path": "rust/bin/rustc", "bytes": 3}}}"#).unwrap();
+    assert!(piece.missing(&support));
+    piece.fetch(&support, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    mirror::finished(&support, &piece).unwrap();
+    let pack = support.join("toolchains");
+    assert!(!pack.join("node.partial").exists(), "the staging folder is gone");
+    assert_eq!(piece.located(&support), Some(pack.join("node")));
+    assert!(pack.join("node/lib/node_modules/npm/bin/npm-cli.js").is_file() && pack.join("node/bin/npm").is_symlink());
+    assert!(!pack.join("node/share").exists() && !pack.join("node/.download").exists());
+    let m: Value = serde_json::from_slice(&std::fs::read(pack.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(m["schema"], 1);
+    assert_eq!(m["tools"]["rustc"]["path"], "rust/bin/rustc", "the other rows are kept");
+    assert_eq!(m["tools"]["node"]["path"], "node/bin/node");
+    assert_eq!(m["packs"]["node"]["archives"][0]["sha256"], sha(&archive));
+    assert_eq!(mirror::status(&support)["node-toolchain"]["state"], "ready");
+    let resolved = earendel_sandbox::toolchains::pack_tool(&pack, "node").expect("the sandbox resolves the downloaded node");
+    assert_eq!(std::fs::canonicalize(resolved).unwrap(), std::fs::canonicalize(pack.join("node/bin/node")).unwrap());
+    // A changed binary is no longer trusted.
+    std::fs::write(pack.join("node/bin/node"), "#!/bin/sh\necho changed, longer\n").unwrap();
+    assert_eq!(earendel_sandbox::toolchains::pack_tool(&pack, "node"), None);
+    // The engine calls `finished` again at its next start: the changed binary is not re-measured.
+    mirror::finished(&support, &piece).unwrap();
+    assert_eq!(earendel_sandbox::toolchains::pack_tool(&pack, "node"), None, "a changed binary stays refused after a restart");
+}
+
+/// A pack folder the script made (no `.verified`) is used as it is and never replaced; an archive
+/// that is not the pin leaves nothing in the pack.
+#[test]
+fn a_pack_made_by_the_script_stays_and_a_wrong_archive_leaves_nothing() {
+    let root = "node-v24.19.0-darwin-arm64";
+    let archive = node_archive(root);
+    let base = serve(vec![("/node.tar.xz", archive.clone())]);
+    let pin = json!({"version": "24.19.0", "license": "MIT", "root": root, "file": format!("{root}.tar.xz"), "url": format!("{base}/node.tar.xz"), "size": archive.len(), "sha256": sha(&archive)});
+    let piece = mirror::node_piece_from(&pin).unwrap();
+    let support = scratch("node-script");
+    std::fs::create_dir_all(support.join("toolchains/node/bin")).unwrap();
+    assert_eq!(piece.located(&support), Some(support.join("toolchains/node")));
+    assert!(!piece.missing(&support));
+    let wrong = mirror::node_piece_from(&json!({"version": "24.19.0", "license": "MIT", "root": root, "file": format!("{root}.tar.xz"), "url": format!("{base}/node.tar.xz"), "size": archive.len(), "sha256": "0".repeat(64)})).unwrap();
+    let elsewhere = scratch("node-wrong");
+    assert!(wrong.fetch(&elsewhere, &mut |_, _| {}, &AtomicBool::new(false)).is_err());
+    assert!(!elsewhere.join("toolchains/node").exists() && !elsewhere.join("toolchains/manifest.json").exists());
+    for bad in [json!({"root": "../x"}), json!({"file": "node.zip"}), json!({"sha256": "abc"})] {
+        let mut p = pin.clone();
+        for (k, v) in bad.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        assert!(mirror::node_piece_from(&p).is_none(), "{bad}");
+    }
 }
