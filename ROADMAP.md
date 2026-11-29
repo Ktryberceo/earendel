@@ -96,7 +96,7 @@ may be re-based once, with the reason written here, after their first baseline r
 person chooses (Protected by default, Ask, Open; item 9 below).
 `scripts/check.sh` green on c9e551de (25 groups, 1972 Rust tests). Repository put in order the same day: merged
 branches deleted, 26 old unmerged branches kept as tags `archive/<name>`, superseded session prompts archived, the bulk evidence `output/ear-104` and `output/ear-102` no longer tracked (still
-on disk). Before the repository became public (2026-11-29), studies of other products, superseded process
+on disk). On 2026-11-29, to prepare the public repository, studies of other products, superseded process
 documents and force-added results left the repository; the founder keeps a copy.
 
 **History rewritten on 2026-11-27** (founder's choice, to publish the repository privately at

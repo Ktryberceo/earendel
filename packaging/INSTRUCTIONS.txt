@@ -10,8 +10,8 @@ and you say what to change in the same chat.
 WHAT IT NEEDS
 - A Mac with Apple Silicon (Intel Macs are not supported) and macOS 14 or later. Tried only on
   macOS 27, on a MacBook Pro M2 Max with 64 GB.
-- About 45 GB of free disk after the first start on a 64 GB Mac. Heavy adds about 42 GB if you
-  choose it.
+- Disk: the first start on a 64 GB Mac uses about 45 GB. Heavy adds about 42 GB if you choose
+  it.
 - The internet for the first start (to download the models), for web search and for cloud models.
   Local chat and projects work without it afterwards.
 - Python projects and web pages need nothing else. Node, Rust and compiled languages need that
@@ -65,8 +65,8 @@ solo: guardi tu, e nella stessa chat dici cosa cambiare.
 COSA SERVE
 - Un Mac con Apple Silicon (i Mac Intel non sono supportati) e macOS 14 o successivo. Provato solo
   su macOS 27, su un MacBook Pro M2 Max da 64 GB.
-- Circa 45 GB di disco liberi dopo il primo avvio su un Mac da 64 GB. Heavy ne aggiunge circa 42 se
-  lo scegli.
+- Disco: il primo avvio su un Mac da 64 GB occupa circa 45 GB. Heavy ne aggiunge circa 42 se lo
+  scegli.
 - Internet per il primo avvio (per scaricare i modelli), per la ricerca web e per i modelli cloud.
   Dopo, chat e progetti locali funzionano senza.
 - I progetti Python e le pagine web non chiedono altro. Node, Rust e i linguaggi compilati
