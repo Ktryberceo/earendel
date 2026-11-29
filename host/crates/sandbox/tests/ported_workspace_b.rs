@@ -644,20 +644,42 @@ fn main(){for path in TARGETS{unsafe{let u=CFURLCreateFromFileSystemRepresentati
     workspace.write_file("main.rs", &source).unwrap();
     assert!(check(&mut workspace, "rust_build", "", 120.0).ok);
     workspace.package_app("OwnedLSCaller").unwrap();
-    let denied = check(&mut workspace, "launch_gui", "", 15.0);
+    // The time limits below are what a busy Mac (a full `cargo test --workspace`) needs, not what
+    // the check proves: a launch that LaunchServices refuses is refused at once, whatever the limit.
+    let denied = check(&mut workspace, "launch_gui", "", 60.0);
     assert!(denied.ok, "{denied:?}");
     assert_eq!(denied.stdout.lines().collect::<Vec<_>>(), ["LS -10661", "LS -10661"], "{denied:?}");
-    std::thread::sleep(Duration::from_millis(100));
+    std::thread::sleep(Duration::from_secs(1));
     assert!(!marker.exists());
     // Same sealed targets and same LS API must work in the trusted positive control.
+    let executable = plist_string(&std::fs::read(external.join("Contents/Info.plist")).unwrap(), "CFBundleExecutable");
     for target in [&external, &readable] {
         assert_eq!(launch_services_open(target), 0, "{target:?}");
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !marker.exists() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert_eq!(std::fs::read(&marker).unwrap_or_default(), b"owned", "{target:?}");
         std::fs::remove_file(&marker).unwrap();
+        // Both copies carry one bundle identifier: while the first canary is still running,
+        // LaunchServices may hand the second open to it instead of starting the second copy, and
+        // the marker never comes back. Wait until the canary that wrote it has exited.
+        wait_until_exited(&target.join("Contents/MacOS").join(&executable));
+    }
+}
+
+/// Waits (at most 60 s) until no process runs `program`; panics past that.
+fn wait_until_exited(program: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        // pgrep: 0 a process matches, 1 none does, anything else is its own error.
+        let found = host_tool(&["/usr/bin/pgrep", "-f", &text(program)]);
+        match found.code {
+            1 => return,
+            0 => assert!(Instant::now() < deadline, "{program:?} still runs after 60 s"),
+            code => panic!("pgrep exited {code}: {}", String::from_utf8_lossy(&found.stderr)),
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

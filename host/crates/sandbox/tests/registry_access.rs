@@ -216,8 +216,9 @@ fn a_connect_to_any_other_host_is_refused_and_says_why() {
     // curl follows HTTPS_PROXY like pip and npm: the proxy answers 403 for a host not on the list.
     let report = sh(&mut workspace, "curl -sS -m 20 https://example.com/ 2>&1; echo \"exit=$?\"");
     assert!(report.stdout.contains("403") && !report.stdout.contains("exit=0"), "{report:?}");
-    // A program that speaks to the proxy itself gets the reason and what to do.
-    let ask = "import os, socket\nport = int(os.environ['HTTPS_PROXY'].rsplit(':', 1)[1])\ns = socket.create_connection(('127.0.0.1', port), 5)\ns.sendall(b'CONNECT example.com:443 HTTP/1.1\\r\\n\\r\\n')\nprint(s.recv(4096).decode())\n";
+    // A program that speaks to the proxy itself gets the reason and what to do. It reads until the
+    // proxy closes: one recv returns what has arrived so far, which TCP may split anywhere.
+    let ask = "import os, socket\nport = int(os.environ['HTTPS_PROXY'].rsplit(':', 1)[1])\ns = socket.create_connection(('127.0.0.1', port), 5)\ns.sendall(b'CONNECT example.com:443 HTTP/1.1\\r\\n\\r\\n')\nreply = b''\nwhile chunk := s.recv(4096):\n    reply += chunk\nprint(reply.decode())\n";
     workspace.write_file("ask.py", ask).unwrap();
     let report = sh(&mut workspace, "python3 ask.py");
     assert!(report.ok && report.stdout.starts_with("HTTP/1.1 403 Forbidden by Earendel") && report.stdout.contains("pypi.org") && report.stdout.contains("say so in the delivery"), "{report:?}");
