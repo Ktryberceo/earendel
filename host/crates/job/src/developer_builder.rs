@@ -500,6 +500,10 @@ async fn build_in_copy(
             job.call_tool_for_helper(&child, name, &arguments, turn).await?.0.unwrap_or(Value::Null)
         }
     };
+    // Taken again after the check, which may have waited on a run while another part merged: from
+    // here to the writes nothing awaits, so no part's merged file is written over unseen.
+    let now = snapshot(copy.as_ref())?;
+    let changes = sorted_changes(part, &base, &now, &snapshot(h.workspace)?);
     let check_ok = checked.get("ok") == Some(&json!(true));
     let check = json!({"call": name, "arguments": arguments, "ok": check_ok, "exit_code": get(&checked, "exit_code")});
     // Merge: a reported part whose check passed, with nothing outside it and only files nobody changed

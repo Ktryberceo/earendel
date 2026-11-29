@@ -40,6 +40,8 @@ struct MemWs {
     name: String,
     /// A check passes only when some file holds this text (a builder fixing its part); None: fixed results.
     pass_when: Mutex<Option<String>>,
+    /// The check takes this many seconds when some file holds this text (one part's slow check).
+    slow_check_when: Mutex<Option<(String, f64)>>,
     log: Arc<Mutex<Vec<String>>>,
     /// Files under build/ as read_output_bytes reads them (view_image).
     outputs: Mutex<BTreeMap<String, Vec<u8>>>,
@@ -168,6 +170,12 @@ impl Workspace for MemWs {
     fn run<'a>(&'a self, profile: Value, path: Value, _cancel: Value, _timeout: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             self.runs.lock().unwrap().push((py::str_of(&profile), py::str_of(&path)));
+            let slow = self.slow_check_when.lock().unwrap().clone();
+            if let Some((text, seconds)) = slow {
+                if self.files.lock().unwrap().values().any(|t| t.contains(&text)) {
+                    tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
+                }
+            }
             if let Some(needed) = self.pass_when.lock().unwrap().clone() {
                 let fixed = self.files.lock().unwrap().values().any(|t| t.contains(&needed));
                 return Ok(if fixed {
@@ -291,6 +299,7 @@ impl Workspace for MemWs {
             *copy.results.lock().unwrap() = self.results.lock().unwrap().clone();
             *copy.prerequisites.lock().unwrap() = self.prerequisites.lock().unwrap().clone();
             *copy.pass_when.lock().unwrap() = self.pass_when.lock().unwrap().clone();
+            *copy.slow_check_when.lock().unwrap() = self.slow_check_when.lock().unwrap().clone();
             Ok(Box::new(copy) as Box<dyn Workspace + 'a>)
         })
     }
@@ -2689,6 +2698,38 @@ fn overlapping_parts_merge_once_and_report_the_conflict() {
     assert_eq!(conflicts[0]["conflicts"], json!(["shared.py"]));
     let kept = ws.files.lock().unwrap().get("shared.py").cloned().unwrap();
     assert!(kept == "from A\n" || kept == "from B\n", "{kept}");
+}
+
+/// A part whose check runs after its builder stopped (here a report given as text) sees the project
+/// as it is after that check: a part merged meanwhile is a conflict, never overwritten (review
+/// 2026-11-29: the changes were taken before the awaited check).
+#[test]
+fn a_part_checked_late_never_overwrites_a_part_merged_meanwhile() {
+    let ws = builder_ws(&[("shared.py", "base\n")]);
+    *ws.slow_check_when.lock().unwrap() = Some(("from A".into(), 0.5));
+    let mut chat = Parts::new(
+        vec![turn(vec![build_call("Part A: edit shared.py.", &["shared.py"]), build_call("Part B: edit shared.py.", &["shared.py"])])],
+        vec![
+            ("Part A", vec![
+                turn(vec![call("write_file", json!({"path": "shared.py", "content": "from A\n"}))]),
+                json!({"content": "shared.py is done.", "tool_calls": [], "done_reason": "stop"}),
+            ]),
+            ("Part B", vec![
+                turn(vec![call("write_file", json!({"path": "shared.py", "content": "from B\n"}))]),
+                turn(vec![call("read_file", json!({"path": "shared.py"}))]),
+                turn(vec![call("report", json!({"result": "B"}))]),
+            ]),
+        ],
+    );
+    chat.delay = 0.05;
+    let job = builder_job(2);
+    run_builders(&ws, &chat, &job, 3);
+    let rows = delegate_rows(&job);
+    assert_eq!(ws.files.lock().unwrap().get("shared.py").map(String::as_str), Some("from B\n"), "{rows:?}");
+    let b = rows.iter().find(|r| r["ok"] == json!(true)).expect("B merged");
+    assert_eq!(b["merged"], json!(["shared.py"]), "{rows:?}");
+    let a = rows.iter().find(|r| r["ok"] == json!(false)).expect("A not merged");
+    assert_eq!((a["reason"].clone(), a["conflicts"].clone()), (json!("merge_conflict"), json!(["shared.py"])), "{rows:?}");
 }
 
 /// Parts of one turn run at the same time up to the job's cap, and one at a time with cap 1.
