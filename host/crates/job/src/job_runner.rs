@@ -424,8 +424,8 @@ impl RustWs {
     }
 
     /// How open the job's terminal is, from the person's choice in Settings › Security:
-    /// "protected" (the default of a job), "ask" (protected, and what goes outside is asked) or
-    /// "open". Any other word leaves the workspace strict, as tests and fakes expect it.
+    /// "open" (the default of a job in the app since 2026-11-29), "protected" or "ask" (protected,
+    /// and what goes outside is asked). Any other word leaves the workspace strict, as tests and fakes expect it.
     pub fn set_terminal(&mut self, level: &str) {
         use earendel_sandbox::terminal::Terminal;
         let (name, terminal) = match level {
@@ -1335,7 +1335,9 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         },
         None => None,
     };
-    // The level a job has in the app unless the person chose another (EARENDEL_TERMINAL names it here).
+    // The bench's level unless EARENDEL_TERMINAL names another: protected, so a measurement does not
+    // depend on what this Mac's own shell has installed (the app's default is open since 2026-11-29,
+    // earendel_sandbox::terminal::DEFAULT_LEVEL).
     let level = std::env::var("EARENDEL_TERMINAL").unwrap_or_else(|_| "protected".to_string());
     let opened = RustWs::open_at(&spec.project, &config, spec.migrate.as_deref(), cancel_event.clone(), &level);
     if let Some(log) = &trace {

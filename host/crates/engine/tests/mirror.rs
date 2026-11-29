@@ -603,3 +603,14 @@ fn real_rust_archive_unpacks_and_runs_a_rust_job_in_the_sandbox() {
     eprintln!("cargo test: ok={} reason={:?}\n{}{}", test.ok, test.reason, test.stdout, test.stderr);
     assert!(test.ok, "{test:?}");
 }
+
+/// `earendel-engine fetch-tool`: only a pinned toolchain is fetched on the job's question (Node.js);
+/// another name is refused before anything is downloaded or written.
+#[test]
+fn fetch_tool_knows_only_the_pinned_node() {
+    let support = std::env::temp_dir().join(format!("earendel-fetch-tool-{}", std::process::id()));
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let refused = mirror::fetch_tool(&support, "cobol", &mut |_| {}, &stop);
+    assert_eq!(refused, Err("unknown tool: cobol".to_string()));
+    assert!(!support.exists(), "nothing written for an unknown tool");
+}

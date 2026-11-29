@@ -5,14 +5,15 @@
 //! and the tests keep it. A job runs in one of the other two, chosen by the person in
 //! Settings › Security:
 //!
-//! - `Protected` (the default): a normal terminal inside the project folder. Commands write
+//! - `Protected`: a normal terminal inside the project folder. Commands write
 //!   anywhere in the project, start any program of the Mac (`cargo`, `pytest`, `npx`, `git`…),
 //!   and `python3`, `pip` and `pytest` are the project's one Python (`build/venv`). Outside stays
 //!   closed by the same deny-default sandbox: no network but the leased loopback ports and the
 //!   registry proxy's port (pip, npm and cargo reach the official registries through it while the
 //!   Mac is online, [`crate::registry_proxy`]; the offline mirror otherwise), nothing read or
 //!   written outside the project and the tool folders.
-//! - `Open`: the command runs without the sandbox, as the person's own shell would run it.
+//! - `Open` (the default, [`DEFAULT_LEVEL`]): the command runs without the sandbox, with the
+//!   person's own shell environment, PATH and tools, as their Terminal would run it.
 //!
 //! «Ask» is `Protected` here; the job asks the person and runs the one command in `Open`.
 //!
@@ -33,13 +34,18 @@ pub enum Terminal {
     Open,
 }
 
+/// The level of a job whose person never chose one (`terminal_level` absent or unknown in
+/// arc-settings.json): the open terminal (founder decision 2026-11-29, after a day of bugs caused by
+/// the fence; it was "protected"). The Settings page (packaging/ArcSettings.swift) uses the same word.
+pub const DEFAULT_LEVEL: &str = "open";
+
 impl Terminal {
     /// The setting's value (`terminal_level` in arc-settings.json): "protected", "ask" (protected
-    /// here) or "open"; anything else is the default, protected.
+    /// here) or "open"; anything else is the default, [`DEFAULT_LEVEL`].
     pub fn of_setting(value: &str) -> Terminal {
         match value {
-            "open" => Terminal::Open,
-            _ => Terminal::Protected,
+            "protected" | "ask" => Terminal::Protected,
+            _ => Terminal::Open,
         }
     }
 
@@ -191,26 +197,33 @@ pub fn path(root: &str, shims: Option<&str>, rest: &str) -> String {
     dirs.join(":")
 }
 
-/// The PATH of the person's own shell as their Terminal has it (asked once): a login and
-/// interactive zsh, so `~/.zprofile` and `~/.zshrc` both run (audit 2026-11-29: nvm, pyenv and
-/// conda add their folders in ~/.zshrc, which a login shell alone skips), with the usual folders
-/// after it. What the startup files print is ignored: the PATH is read between two markers. If the
-/// interactive shell fails or takes longer than 10 s, the login shell alone is asked.
+/// The PATH of the person's own shell as their Terminal has it (asked once, [`person_environment`]),
+/// with the usual folders after it (audit 2026-11-29: nvm, pyenv and conda add their folders in
+/// ~/.zshrc, which a login shell alone skips). If the shell cannot be asked, the PATH a login shell
+/// prints, then the usual folders alone.
 pub fn person_path() -> String {
     static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let ask = |flags: &str| {
-            let script = format!("printf '%s' '{PATH_MARK}'\"$PATH\"'{PATH_MARK}'");
-            crate::host::run(&["/bin/zsh", flags, "-c", &script], None, std::time::Duration::from_secs(10))
-                .ok()
-                .filter(|out| out.code == 0)
-                .and_then(|out| String::from_utf8(out.stdout).ok())
-                .and_then(|text| marked_path(&text))
-        };
-        let asked = ask("-li").or_else(|| ask("-l")).unwrap_or_default();
+        let asked = person_environment()
+            .and_then(|vars| vars.iter().find(|(k, _)| k == "PATH").map(|(_, v)| v.clone()))
+            .or_else(|| {
+                let script = format!("printf '%s' '{PATH_MARK}'\"$PATH\"'{PATH_MARK}'");
+                let base = session_base();
+                let pairs: Vec<(&str, &str)> = base.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                crate::host::run(&["/bin/zsh", "-l", "-c", &script], Some(&pairs), std::time::Duration::from_secs(10))
+                    .ok()
+                    .filter(|out| out.code == 0)
+                    .and_then(|out| String::from_utf8(out.stdout).ok())
+                    .and_then(|text| marked_path(&text))
+            })
+            .unwrap_or_default();
         let home = crate::workspace::home();
-        let mut dirs: Vec<String> = asked.split(':').filter(|d| d.starts_with('/')).map(str::to_owned).collect();
-        dirs.dedup();
+        let mut dirs: Vec<String> = Vec::new();
+        for dir in asked.split(':').filter(|d| d.starts_with('/')) {
+            if !dirs.iter().any(|d| d == dir) {
+                dirs.push(dir.to_owned());
+            }
+        }
         for usual in [format!("{home}/.cargo/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into(), "/usr/bin".into(), "/bin".into(), "/usr/sbin".into(), "/sbin".into()] {
             if !dirs.contains(&usual) {
                 dirs.push(usual);
@@ -219,6 +232,82 @@ pub fn person_path() -> String {
         dirs.join(":")
     })
     .clone()
+}
+
+/// The variables a Terminal window starts its shell with (macOS's session: home, user, shell,
+/// temporary folder, language) and the system PATH: the person's startup files add the rest. The
+/// host's own additions (the app puts its bundled Python first on the host's PATH) never leak in.
+fn session_base() -> Vec<(String, String)> {
+    let mut base = vec![("HOME".to_owned(), crate::workspace::home()), ("PATH".to_owned(), "/usr/bin:/bin:/usr/sbin:/sbin".to_owned())];
+    for (key, value) in std::env::vars() {
+        let session = matches!(key.as_str(), "USER" | "LOGNAME" | "SHELL" | "TMPDIR" | "LANG" | "SSH_AUTH_SOCK" | "__CF_USER_TEXT_ENCODING") || key.starts_with("LC_");
+        if session {
+            base.push((key, value));
+        }
+    }
+    base
+}
+
+/// The whole environment of the person's own shell as their Terminal has it, asked once: a login and
+/// interactive zsh started from [`session_base`], so ~/.zprofile and ~/.zshrc both run (NVM_DIR,
+/// CARGO_HOME, SSL_CERT_FILE, JAVA_HOME, PYENV_ROOT… as they set them). What the startup files print
+/// is ignored: the variables are read between two markers. Without the shell's own bookkeeping
+/// (PWD, OLDPWD, SHLVL, _). None when the shell fails or takes longer than [`PERSON_SHELL_SECONDS`].
+pub fn person_environment() -> Option<Vec<(String, String)>> {
+    static VARS: std::sync::OnceLock<Option<Vec<(String, String)>>> = std::sync::OnceLock::new();
+    VARS.get_or_init(|| {
+        let script = format!("printf '%s' '{PATH_MARK}'; /usr/bin/env -0; printf '%s' '{PATH_MARK}'");
+        let base = session_base();
+        let pairs: Vec<(&str, &str)> = base.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let out = crate::host::run(&["/bin/zsh", "-li", "-c", &script], Some(&pairs), std::time::Duration::from_secs(PERSON_SHELL_SECONDS)).ok().filter(|out| out.code == 0)?;
+        marked_environment(&String::from_utf8_lossy(&out.stdout))
+    })
+    .clone()
+}
+
+/// How long the person's shell may take to start, once per host (measured 2026-11-29 on the
+/// founder's Mac: 7.7 s with nvm, rbenv, gcloud and oh-my-zsh; 10 s was missed under load, and nvm's
+/// node was then not found).
+const PERSON_SHELL_SECONDS: u64 = 30;
+
+/// The `env -0` listing a shell printed between two [`PATH_MARK`]s, without the shell's bookkeeping.
+fn marked_environment(output: &str) -> Option<Vec<(String, String)>> {
+    let start = output.find(PATH_MARK)? + PATH_MARK.len();
+    let length = output[start..].find(PATH_MARK)?;
+    let vars: Vec<(String, String)> = output[start..start + length]
+        .split('\0')
+        .filter_map(|entry| entry.split_once('='))
+        .filter(|(key, _)| !key.is_empty() && !matches!(*key, "PWD" | "OLDPWD" | "SHLVL" | "_"))
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect();
+    vars.iter().any(|(key, _)| key == "PATH").then_some(vars)
+}
+
+/// The PATH of an open command: the person's own ([`person_path`]), then the bin folders of the Node
+/// and Rust Earendel downloaded (the toolchain pack, [`crate::toolchains`]) when they are there, so a
+/// Mac without them still finds them, and a Mac with them uses its own first.
+pub fn open_path() -> String {
+    let pack = crate::toolchains::pack_dir();
+    let mut dirs = vec![person_path()];
+    for name in ["node", "cargo", "rustc"] {
+        let dir = crate::toolchains::pack_tool(&pack, name).and_then(|tool| std::path::Path::new(&tool).parent().map(|d| d.to_string_lossy().into_owned()));
+        if let Some(dir) = dir.filter(|d| !dirs.iter().any(|x| x.split(':').any(|p| p == d))) {
+            dirs.push(dir);
+        }
+    }
+    dirs.join(":")
+}
+
+/// The environment of an open command: the person's own shell's ([`person_environment`]; the host's,
+/// when the shell could not be asked), with [`open_path`] as PATH, less the host's own variables and
+/// anything named like a key or token ([`crate::exec::open_env_withheld`]).
+pub fn open_environment() -> Vec<(String, String)> {
+    let mut vars = person_environment().unwrap_or_else(|| {
+        std::env::vars_os().map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned())).collect()
+    });
+    vars.retain(|(key, _)| !crate::exec::open_env_withheld(key) && key != "PATH");
+    vars.push(("PATH".to_owned(), open_path()));
+    vars
 }
 
 const PATH_MARK: &str = "@@earendel-path@@";
@@ -347,11 +436,16 @@ mod tests {
         Host { root: "/w/project".into(), tools: Tools { python: "/py/bin/python3".into(), ..Tools::default() }, lease_ports: vec![] }
     }
 
+    /// Founder decision 2026-11-29: the open terminal is the default of a job; protected and «ask»
+    /// stay for whoever chooses them. This test pinned «protected is the default» until then.
     #[test]
-    fn the_setting_names_a_level_and_protected_is_the_default() {
-        assert_eq!(Terminal::of_setting("open"), Terminal::Open);
-        for value in ["protected", "ask", "", "anything"] {
+    fn the_setting_names_a_level_and_open_is_the_default() {
+        assert_eq!(DEFAULT_LEVEL, "open");
+        for value in ["protected", "ask"] {
             assert_eq!(Terminal::of_setting(value), Terminal::Protected, "{value}");
+        }
+        for value in ["open", "", "anything", DEFAULT_LEVEL] {
+            assert_eq!(Terminal::of_setting(value), Terminal::Open, "{value}");
         }
         assert_eq!(Terminal::default(), Terminal::Strict, "a workspace nobody set stays as it was");
         assert!(!Terminal::Strict.tolerant() && Terminal::Protected.tolerant() && Terminal::Open.tolerant());
@@ -398,6 +492,22 @@ mod tests {
         // On this Mac: the usual folders are always there, whatever the startup files do.
         let path = person_path();
         assert!(path.split(':').any(|d| d == "/usr/bin") && path.split(':').any(|d| d == "/bin"), "{path}");
+    }
+
+    #[test]
+    fn the_persons_environment_is_read_between_its_markers() {
+        let printed = format!("motd\n{PATH_MARK}PATH=/a:/b\0NVM_DIR=/h/.nvm\0PWD=/x\0SHLVL=2\0_=/usr/bin/env\0EQ=a=b\0{PATH_MARK}bye");
+        assert_eq!(
+            marked_environment(&printed),
+            Some(vec![("PATH".into(), "/a:/b".into()), ("NVM_DIR".into(), "/h/.nvm".into()), ("EQ".into(), "a=b".into())])
+        );
+        assert_eq!(marked_environment(&format!("{PATH_MARK}A=1\0{PATH_MARK}")), None, "no PATH: not a shell's environment");
+        // On this Mac: the person's shell is asked without the host's own variables.
+        std::env::set_var("EARENDEL_ENV_PROBE", "host");
+        let open = open_environment();
+        assert!(!open.iter().any(|(k, _)| k.starts_with("EARENDEL_")), "{open:?}");
+        assert_eq!(open.iter().filter(|(k, _)| k == "PATH").count(), 1);
+        assert!(open_path().starts_with(&person_path()));
     }
 
     #[test]

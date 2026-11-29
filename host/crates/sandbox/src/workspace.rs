@@ -383,6 +383,8 @@ pub struct Workspace {
     pub(crate) live: Option<crate::exec::LiveOutput>,
     /// How open commands are ([`crate::terminal`]); strict unless the job's host sets it.
     pub(crate) terminal: crate::terminal::Terminal,
+    /// The host's own tools while the open level holds the person's ([`Workspace::set_terminal`]).
+    pub(crate) host_tools: Option<Tools>,
     /// Listings skip what they cannot hold instead of failing: once commands may write in the
     /// project (or ever did: [`TOLERANT_MARK`]), a picture, a node_modules/ or a link is expected.
     pub(crate) tolerant: bool,
@@ -542,6 +544,11 @@ pub fn which(name: &str) -> Option<String> {
     let path = std::env::var("PATH")
         .ok()
         .unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".to_owned());
+    which_in(name, &path)
+}
+
+/// [`which`] on the folders of `path` (a PATH value).
+pub fn which_in(name: &str, path: &str) -> Option<String> {
     if path.is_empty() {
         return None;
     }
@@ -605,7 +612,20 @@ pub fn tool(name: &str) -> Option<String> {
                 .find(|candidate| executable_file(candidate))?
         }
     };
-    let resolved = py_realpath(&found);
+    resolve_launcher(name, &found)
+}
+
+/// A tool of the open terminal: the first `name` on `path` (the person's own PATH,
+/// [`crate::terminal::open_path`]), resolved as [`tool`] resolves it; the same program the open
+/// commands start by that name.
+pub fn tool_on(name: &str, path: &str) -> Option<String> {
+    let found = which_in(name, path)?;
+    resolve_launcher(name, &found)
+}
+
+/// `found` by its real path; a rustup proxy (rustc, cargo) resolved to the toolchain binary it selects.
+fn resolve_launcher(name: &str, found: &str) -> Option<String> {
+    let resolved = py_realpath(found);
     if (name == "rustc" || name == "cargo") && resolved.rsplit('/').next() == Some("rustup") {
         // Resolve the selected launcher itself; its directory need not be on PATH.
         let home = home();
@@ -638,6 +658,24 @@ fn xcrun(arguments: &[&str]) -> Option<(i32, String)> {
     .ok()?;
     let text = String::from_utf8(output.stdout).ok()?;
     Some((output.code, PyPath::new(py_strip(&text)).as_string()))
+}
+
+/// The macOS SDK and clang as xcrun finds them (Apple's developer tools), each by its real path.
+pub(crate) fn developer_tools() -> (Option<String>, Option<String>) {
+    let sdk = xcrun(&["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-path"])
+        .filter(|(code, candidate)| *code == 0 && Path::new(candidate).is_dir())
+        .map(|(_, candidate)| py_realpath(&candidate));
+    let clang = xcrun(&["/usr/bin/xcrun", "--find", "clang"])
+        .filter(|(code, candidate)| *code == 0 && Path::new(candidate).is_file())
+        .map(|(_, candidate)| py_realpath(&candidate));
+    (sdk, clang)
+}
+
+/// Whether `node` knows `--test-isolation` (node 23+).
+fn node_isolation(node: Option<&str>) -> bool {
+    node.filter(|n| !n.is_empty())
+        .and_then(|node| host::run(&[node, "--help"], Some(&[("PATH", "/usr/bin:/bin")]), Duration::from_secs(5)).ok())
+        .is_some_and(|help| help.stdout.windows(b"--test-isolation".len()).any(|w| w == b"--test-isolation"))
 }
 
 impl Workspace {
@@ -706,6 +744,7 @@ impl Workspace {
             abort: None,
             live: None,
             terminal: crate::terminal::Terminal::Strict,
+            host_tools: None,
             tolerant: false,
             idle_stop_s: crate::runs::IDLE_STOP_S,
             hashes: Mutex::new(HashMap::new()),
@@ -745,6 +784,7 @@ impl Workspace {
             root: self.root.clone(),
             root_text: self.root_text.clone(),
             tools: self.tools.clone(),
+            host_tools: self.host_tools.clone(),
             sdk: self.sdk.clone(),
             node_isolation_supported: self.node_isolation_supported,
             support_dir: self.support_dir.clone(),
@@ -770,8 +810,21 @@ impl Workspace {
         }
     }
 
-    /// How open this workspace's commands are; the job's host sets it from the person's choice.
+    /// How open this workspace's commands are; the job's host sets it from the person's choice. At
+    /// the open level the workspace's tools (the interpreter and compilers its checks start) are the
+    /// person's own, as their shell finds them ([`Workspace::open_tools`]); leaving it puts the
+    /// host's back.
     pub fn set_terminal(&mut self, terminal: crate::terminal::Terminal) {
+        use crate::terminal::Terminal;
+        let was_open = self.terminal == Terminal::Open;
+        if terminal == Terminal::Open && !was_open {
+            self.host_tools = Some(self.tools.clone());
+            self.tools = self.open_tools();
+        } else if terminal != Terminal::Open && was_open {
+            if let Some(tools) = self.host_tools.take() {
+                self.tools = tools;
+            }
+        }
         self.terminal = terminal;
         if terminal.tolerant() && !self.tolerant {
             self.tolerant = true;
@@ -782,6 +835,54 @@ impl Workspace {
 
     pub fn terminal(&self) -> crate::terminal::Terminal {
         self.terminal
+    }
+
+    /// The tools of the open level: node, cargo, rustc, ffmpeg and python3 as the person's shell
+    /// finds them on [`crate::terminal::open_path`], so a check runs what the commands run (a venv
+    /// made with their python3 is the one run_check uses). clang and the sandbox are the same at
+    /// every level.
+    pub fn open_tools(&self) -> Tools {
+        self.open_tools_on(&crate::terminal::open_path())
+    }
+
+    /// [`Workspace::open_tools`] on `path`. python3 is the person's; Apple's /usr/bin/python3 counts
+    /// only with the developer tools (without them it opens their installer instead of running), and
+    /// with none python is missing (""), so the job offers Apple's tools instead of running commands
+    /// on a Python the person's terminal does not have.
+    pub fn open_tools_on(&self, path: &str) -> Tools {
+        let base = self.host_tools.clone().unwrap_or_else(|| self.tools.clone());
+        let python = which_in("python3", path)
+            .map(|found| py_realpath(&found))
+            .filter(|real| real != "/usr/bin/python3" || self.sdk.is_some())
+            .unwrap_or_default();
+        Tools {
+            python,
+            rustc: tool_on("rustc", path),
+            cargo: tool_on("cargo", path),
+            node: tool_on("node", path),
+            ffmpeg: tool_on("ffmpeg", path),
+            ffprobe: tool_on("ffprobe", path),
+            ..base
+        }
+    }
+
+    /// The tools found again after something was installed (a job's missing tool, downloaded on the
+    /// person's yes): Apple's developer tools (SDK, clang) as xcrun finds them now, then the rest at
+    /// the open level as the person's shell finds them, else as at start.
+    pub fn refresh_tools(&mut self) {
+        let (sdk, clang) = developer_tools();
+        self.sdk = sdk;
+        if let Some(host) = self.host_tools.as_mut() {
+            host.clang = clang.clone();
+        }
+        self.tools.clang = clang;
+        if self.terminal == crate::terminal::Terminal::Open {
+            self.tools = self.open_tools();
+        } else {
+            let tools = self.tools.clone();
+            self.tools = Tools { rustc: tool("rustc"), cargo: tool("cargo"), node: tool("node"), ffmpeg: tool("ffmpeg"), ffprobe: tool("ffprobe"), ..tools };
+        }
+        self.node_isolation_supported = node_isolation(self.tools.node.as_deref());
     }
 
     /// Where packages come from at a tolerant level ([`crate::registry_proxy::Reach`]); `Auto`, the

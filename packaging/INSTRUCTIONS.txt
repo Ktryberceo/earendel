@@ -13,8 +13,11 @@ WHAT IT NEEDS
   it.
 - The internet for the first start (to download the models), for web search and for cloud models.
   Local chat and projects work without it afterwards.
-- Python projects and web pages need nothing else. Node, Rust and compiled languages need that
-  language's tools on the Mac.
+- Arc's projects use the tools already on the Mac, in the Mac's own terminal (Settings ›
+  Security › Arc's terminal: Open is the default; Protected keeps commands inside the project).
+  When a job needs Node.js, Rust or Apple's command line tools and the Mac lacks them, Arc asks in
+  the chat whether to download them and continues after the install. At the open level Python
+  projects use the Mac's own python3: on a Mac with no Python but Apple's, that means Apple's tools.
 - No Docker. An Earendel before 0.3.1 ran its chat in Docker: with Docker Desktop open, Earendel
   brings those conversations into its chat and turns the old chat container off for good.
 

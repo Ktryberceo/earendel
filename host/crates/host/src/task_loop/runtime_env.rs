@@ -1105,6 +1105,13 @@ impl Env for NativeEnv {
                 let ws = ws.clone();
                 self.await_job(async move { ws.rust.admission().await }, timeout)
             }
+            // The tools found again after a missing one was installed (developer_runtime/missing_tools.rs).
+            (Obj::Workspace(ws), Some("refresh_tools")) => {
+                let shared = ws.rust.shared();
+                let mut guard = lock(&shared);
+                guard.refresh_tools();
+                Ok(json!({"prerequisites": guard.prerequisites().to_json()}))
+            }
             (Obj::Workspace(ws), Some("copy_app_to")) => {
                 let directory = PathBuf::from(py::str_of(&arg(0)));
                 if crate::resident_model::io::test_isolation() && crate::resident_model::io::in_real_desktop(&directory) {

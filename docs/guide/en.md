@@ -2,7 +2,8 @@
 
 > **This guide is behind the app in places.** It was written for the candidate of early November 2026.
 > Since then: Arc no longer checks or grades its own work (it shows what ran, you decide); the models
-> and their sizes changed; Arc's terminal has three levels in Settings › Security. The current facts are
+> and their sizes changed; Arc's terminal is your own Mac's by default (two closed levels in Settings ›
+> Security). The current facts are
 > in [the alpha's notes](../releases/0.3.1-alpha.md). Where this guide and the app differ, the app is right.
 
 For Earendel 0.3.1. [Release notes](../releases/0.3.1.md)
@@ -43,8 +44,10 @@ which models stay loaded: see [Memory and models](#memory-and-models).
    without warnings.
 
 Earendel needs nothing else installed: the chat, the model engine (llama.cpp) and web search are
-inside the app. For projects in a given language, that language's tools must be on the Mac (Apple's
-Command Line Tools for Python, C and Swift; Rust or Node for those projects).
+inside the app. Arc's projects use the tools already on your Mac, as your own terminal finds them.
+When a job needs Node.js, Rust or Apple's command line tools and they are missing, Arc asks in the
+chat whether to download them, and continues after the install. Python projects use your Mac's own
+python3; on a Mac with no Python but Apple's, Arc offers Apple's command line tools first.
 
 ## First start and model download
 

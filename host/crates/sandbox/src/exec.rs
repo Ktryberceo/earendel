@@ -728,12 +728,11 @@ impl Sandbox {
             }
         }
         if request.open {
-            // The person's own environment; only the test ports and what the caller sets are added.
+            // The person's own shell environment (crate::terminal::open_environment: their PATH,
+            // HOME and tool settings, as their Terminal has them); only the test ports and what the
+            // caller sets are added.
             let ports = environment.iter().find(|(k, _)| k == TEST_PORTS_ENV).cloned();
-            environment = std::env::vars_os()
-                .map(|(k, v)| (k.to_string_lossy().into_owned(), v.to_string_lossy().into_owned()))
-                .filter(|(k, _)| !open_env_withheld(k))
-                .collect();
+            environment = crate::terminal::open_environment();
             environment.extend(ports);
         }
         for (key, value) in &request.env_set {
