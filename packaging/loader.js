@@ -1151,8 +1151,16 @@
     input.focus();
   }
 
-  function enter(input) {
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+  // The row of exactly this model, once the menu's filter has drawn it, is clicked; Enter would
+  // take whatever row the menu has highlighted. If it never appears (about 0.5 s), nothing is
+  // picked and the search stays for the person to see.
+  function choose(box, id, tries) {
+    if (!document.body.contains(box)) return;
+    var rows = box.querySelectorAll("button[role=option][data-value]");
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute("data-value") === id) { rows[i].click(); return; }
+    }
+    if (tries > 0) setTimeout(function () { choose(box, id, tries - 1); }, 30);
   }
 
   function style() {
@@ -1282,7 +1290,7 @@
     paint(open.box, open.input);
   }
 
-  // ⌘1…⌘9 while the menu is open: the model is searched by its id and chosen with the menu's Enter.
+  // ⌘1…⌘9 while the menu is open: the model is searched by its id and its own row is chosen.
   window.addEventListener("keydown", function (e) {
     if (!e.metaKey || e.altKey || e.ctrlKey || !/^[1-9]$/.test(e.key || "")) return;
     var open = current();
@@ -1292,7 +1300,7 @@
     e.preventDefault();
     e.stopPropagation();
     search(open.input, id);
-    setTimeout(function () { enter(open.input); }, 30);
+    setTimeout(function () { choose(open.box, id, 16); }, 30);
   }, true);
 
   new MutationObserver(ensure).observe(document.documentElement, { childList: true, subtree: true });

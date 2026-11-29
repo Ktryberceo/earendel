@@ -94,9 +94,15 @@ function load() {
   body.appendChild(ui.portal);
   const window = new El('window');
   const chosen = [];
-  // Open WebUI's own handlers: the search filters (Fuse), Enter picks the first match.
+  // Open WebUI's own handlers: the search filters (Fuse) and Enter picks the highlighted row, which
+  // is the ranking's first row and, before the filter has run, still the old first row; a click on a
+  // row picks that row.
   ui.input.addEventListener('input', () => { ui.searched = ui.input.value; });
-  ui.input.addEventListener('keydown', (e) => { if (e.code === 'Enter') chosen.push(ui.input.value); });
+  ui.input.addEventListener('keydown', (e) => { if (e.code === 'Enter') chosen.push(ui.rows[0].getAttribute('data-value')); });
+  for (const row of ui.rows) {
+    row.addEventListener('click', () => chosen.push(row.getAttribute('data-value')));
+    row.click = function () { this.dispatchEvent(new Event('click', { bubbles: true })); };
+  }
   const document = {
     documentElement: body, head, body,
     getElementById: (id) => body.all().find((e) => e.id === id) || head.all().find((e) => e.id === id) || null,
@@ -151,7 +157,7 @@ test('a provider in the rail searches the menu, so its own list and keys stay in
   assert.ok(ui.box.querySelector('[role=listbox]') === ui.list && ui.rows.every((r) => r.parentNode === ui.list && r.style.display !== 'none'));
 });
 
-test('⌘1…⌘9 show beside the first nine and choose through the menu’s own Enter', async () => {
+test('⌘1…⌘9 show beside the first nine and choose that model’s own row', async () => {
   const { ui, picker, window, chosen, Event } = load();
   picker.ensure();
   await settle();
@@ -160,13 +166,25 @@ test('⌘1…⌘9 show beside the first nine and choose through the menu’s own
   window.dispatchEvent(key);
   assert.ok(key.defaultPrevented, 'the app does not also get it');
   await settle();
-  assert.deepEqual(chosen, ['cloud/anthropic/claude-opus-5-5'], 'searched by id, picked with Enter');
+  assert.deepEqual(chosen, ['cloud/anthropic/claude-opus-5-5'], 'searched by id, then that exact row is picked, whatever row is highlighted');
+  assert.equal(ui.input.value, 'cloud/anthropic/claude-opus-5-5', 'through the menu’s own search');
   // The menu's own keys pass untouched; a digit without ⌘ is typing.
   for (const init of [{ key: 'ArrowDown' }, { key: 'Enter' }, { key: '4' }, { key: '9', metaKey: true }]) {
     const e = new Event('keydown', init);
     window.dispatchEvent(e);
     assert.equal(e.defaultPrevented, false, JSON.stringify(init) + ': ⌘9 has no model here, the rest are the menu’s');
   }
+});
+
+test('⌘digit whose row never appears picks nothing and leaves the search for the person', async () => {
+  const { ui, picker, window, chosen, Event } = load();
+  picker.ensure();
+  await settle();
+  ui.rows[3].remove();  // the filter left the row out, or the menu drew it elsewhere
+  window.dispatchEvent(new Event('keydown', { key: '4', metaKey: true }));
+  await new Promise((r) => setTimeout(r, 700));
+  assert.deepEqual(chosen, [], 'no other row is pressed in its place');
+  assert.equal(ui.input.value, 'cloud/anthropic/claude-opus-5-5');
 });
 
 test('with the menu closed, ⌘digits are left to the app', async () => {
