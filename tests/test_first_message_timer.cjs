@@ -59,13 +59,13 @@ function hostStatus(slot) {
   return slot.insertBefore(status, slot.firstChild);
 }
 
-function page() {
+function page(answerWith = async () => ({ok: true})) {
   let now = 1_000_000;
   const ticks = [];
   const messages = {};
   const location = {pathname: '/'};
   const sent = [];
-  const window = {fetch: async (input, init) => { sent.push([input, init]); return {ok: true}; }};
+  const window = {fetch: (input, init) => { sent.push([input, init]); return answerWith(); }};
   vm.runInNewContext(code, {window, location, Date: {now: () => now}, JSON,
     setInterval(f) { ticks.push(f); return ticks.length; }, clearInterval() {},
     document: {createElement: element, getElementById: (id) => messages[id] || null}});
@@ -165,4 +165,25 @@ test('other requests are untouched', () => {
   p.messages['message-x'] = answerBox().box;
   p.tick();
   assert.equal(p.sent.length, 2);
+});
+
+test('a request that fails stops the line instead of counting on', async () => {
+  for (const [name, answerWith] of [['refused', () => Promise.reject(new TypeError('Load failed'))],
+    ['500', async () => ({ok: false, status: 500})]]) {
+    const p = page(answerWith);
+    const answer = p.window.fetch('/api/chat/completions', {method: 'POST', body: JSON.stringify({id: 'm1', chat_id: ''})});
+    p.messages['message-m1'] = answerBox().box;
+    p.tick();
+    assert.ok(p.line('m1'), name + ': drawn from the send');
+    await answer.catch(() => {});
+    await new Promise((resolve) => setImmediate(resolve));
+    p.advance(5000);
+    p.tick();
+    assert.equal(p.line('m1'), null, name + ': gone once the request failed');
+  }
+});
+
+test('the page still sees the failure: the wrapper does not swallow it', async () => {
+  const p = page(() => Promise.reject(new TypeError('Load failed')));
+  await assert.rejects(p.window.fetch('/api/chat/completions', {method: 'POST', body: JSON.stringify({id: 'm1', chat_id: ''})}));
 });

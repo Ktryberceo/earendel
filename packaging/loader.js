@@ -157,6 +157,18 @@
     showFile(target.url, target.name);
   }
 
+  function textType(type) {
+    return /^text\/|[/+](json|xml|javascript|ecmascript|x-sh|x-yaml|yaml|toml)\b/i.test(type || "");
+  }
+  function binaryType(type) {
+    return /^(audio|video|font)\/|^application\/(pdf|zip|gzip|x-gzip|x-tar|x-7z-compressed|x-rar-compressed|x-bzip2|vnd\.)/i.test(type || "");
+  }
+  function binary(head) {
+    if (head.indexOf("\u0000") !== -1) return true;
+    var bad = head.split("\uFFFD").length - 1;
+    return head.length > 0 && bad / head.length > 0.1;
+  }
+
   function showFile(url, name) {
     var pane = document.getElementById("earendel-file");
     if (!pane) {
@@ -207,7 +219,11 @@
     fetch(url, { credentials: "include" })
       .then(function (response) {
         if (!current()) return;
-        if (!response.ok) throw new Error("file");
+        if (!response.ok) {
+          var failure = new Error("file");
+          failure.status = response.status;
+          throw failure;
+        }
         var type = response.headers.get("content-type") || "";
         if (type.indexOf("image/") === 0) {
           return response.blob().then(function (blob) {
@@ -220,11 +236,29 @@
           });
         }
         return response.text().then(function (text) {
-          if (current()) body.textContent = text;
+          if (!current()) return;
+          // Bytes that are not text (a PDF, an archive) are not dumped into the pane; the person
+          // gets a short sentence and the file's download. A known binary type (PDF, archives,
+          // office files, media) never is text; a text type always is (a Latin-1 CSV decodes with a
+          // few U+FFFD); any other type is text unless it has a NUL or is over a tenth undecodable.
+          if (binaryType(type) || (!textType(type) && binary(text.slice(0, 4096)))) {
+            body.textContent = t("Questo file non si può mostrare qui.") + "\n\n";
+            var link = document.createElement("a");
+            link.href = url + (url.indexOf("?") === -1 ? "?" : "&") + "attachment=true";
+            link.setAttribute("download", name || "");
+            link.textContent = t("Scarica {{name}}", {name: name || "File"});
+            link.style.cssText = "color:inherit;text-decoration:underline;font:600 15px/1.4 system-ui,sans-serif";
+            body.appendChild(link);
+            return;
+          }
+          body.textContent = text;
         });
       })
-      .catch(function () {
-        if (current()) body.textContent = t("Non sono riuscito ad aprire il file.");
+      .catch(function (error) {
+        if (!current()) return;
+        var status = error && error.status;
+        if (typeof console !== "undefined" && console.warn) console.warn("earendel: file preview failed", url, status || error);
+        body.textContent = status ? t("Non sono riuscito ad aprire il file (HTTP {{status}}).", {status: status}) : t("Non sono riuscito ad aprire il file.");
       });
   }
 
@@ -387,7 +421,7 @@
     paint();
   }
   function level(id) {
-    return LEVELS.filter(function (l) { return l.id === id; })[0] || LEVELS[LEVELS.length - 1];
+    return LEVELS.filter(function (l) { return l.id === id; })[0] || AUTO;
   }
   function header() {
     var value = current();
@@ -406,18 +440,31 @@
     try {
       Promise.resolve(original.call(window, "/earendel/reasoning", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" }))
         .then(function (r) { return r && r.ok && typeof r.json === "function" ? r.json() : null; })
-        .then(function (body) { if (body && body.models && typeof body.models === "object") { table = body.models; follow(true); } })
-        .catch(function () { /* the four chat levels */ });
-    } catch (e) { /* the four chat levels */ }
+        .then(function (body) {
+          if (body && body.models && typeof body.models === "object") { table = body.models; follow(true); }
+          else retrySoon();
+        })
+        .catch(retrySoon);
+    } catch (e) { retrySoon(); }
   }
-  // The menu follows the selected model; a level it does not have becomes its nearest.
+  // Not known yet: asked again in 5 s, not a minute later (and not every second where it never answers).
+  function retrySoon() {
+    tableAt = Date.now() - 55000;
+  }
+
+  // The menu follows the selected model; a level it does not have becomes its nearest. That repair
+  // also runs, once the table is known, for a chat opened on the same model with a level the model
+  // lacks, so the label and what is sent agree.
   var shownModel = null;
   function follow(force) {
     var model = selectedModel();
-    if (!force && model === shownModel) return;
+    var changed = force || model !== shownModel;
+    if (!changed && !table) return;
     var before = LEVELS;
-    LEVELS = levelsOf(model);
-    shownModel = model;
+    if (changed) {
+      LEVELS = levelsOf(model);
+      shownModel = model;
+    }
     var value = current();
     if (value.level !== "auto" && !LEVELS.some(function (l) { return l.id === value.level; })) {
       var id = chatId();
@@ -425,7 +472,7 @@
       if (id) write(PREFIX + id, moved);
       write(NEXT, moved);
     }
-    if (menu) rebuild();
+    if (changed && menu) rebuild();
   }
 
   var original = window.fetch;
@@ -733,15 +780,24 @@
     paint();
   }
   // The new chat's choice, once its id is in the address; another chat's own choice is kept.
+  // It goes only to a chat created from the new-chat screen (`created`); opening an existing chat
+  // drops it, so it neither leaks into that chat nor waits for the next new one.
+  var created = false;
   function carry() {
     var id = chatId();
     if (!id || pending === null) return;
-    if (stored(id) === null) set(pending);
+    if (created && stored(id) === null) set(pending);
     pending = null;
+    created = false;
   }
 
   var original = window.fetch;
   window.fetch = function (input, init) {
+    if (pending !== null && !chatId()) {
+      var made = new URL(input instanceof Request ? input.url : input, location.href);
+      var verb = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
+      if (made.origin === location.origin && verb === "POST" && /\/(chats\/new|chat\/completions)$/.test(made.pathname)) created = true;
+    }
     if (on()) {
       var url = new URL(input instanceof Request ? input.url : input, location.href);
       var method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
@@ -1142,8 +1198,16 @@
     input.focus();
   }
 
-  function enter(input) {
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+  // The row of exactly this model, once the menu's filter has drawn it, is clicked; Enter would
+  // take whatever row the menu has highlighted. If it never appears (about 0.5 s), nothing is
+  // picked and the search stays for the person to see.
+  function choose(box, id, tries) {
+    if (!document.body.contains(box)) return;
+    var rows = box.querySelectorAll("button[role=option][data-value]");
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute("data-value") === id) { rows[i].click(); return; }
+    }
+    if (tries > 0) setTimeout(function () { choose(box, id, tries - 1); }, 30);
   }
 
   function style() {
@@ -1273,7 +1337,7 @@
     paint(open.box, open.input);
   }
 
-  // ⌘1…⌘9 while the menu is open: the model is searched by its id and chosen with the menu's Enter.
+  // ⌘1…⌘9 while the menu is open: the model is searched by its id and its own row is chosen.
   window.addEventListener("keydown", function (e) {
     if (!e.metaKey || e.altKey || e.ctrlKey || !/^[1-9]$/.test(e.key || "")) return;
     var open = current();
@@ -1283,7 +1347,7 @@
     e.preventDefault();
     e.stopPropagation();
     search(open.input, id);
-    setTimeout(function () { enter(open.input); }, 30);
+    setTimeout(function () { choose(open.box, id, 16); }, 30);
   }, true);
 
   new MutationObserver(ensure).observe(document.documentElement, { childList: true, subtree: true });
@@ -1360,8 +1424,20 @@
   window.fetch = function (input, init) {
     var id = newSession(input, init);
     if (id) pending[id] = { sent: Date.now(), line: null, chatAt: 0 };
-    return original.apply(this, arguments);
+    var answer = original.apply(this, arguments);
+    // A request that fails stops the line: it must not count on as if Arc were still reading.
+    if (id && answer && typeof answer.then === "function") {
+      answer.then(function (response) { if (response && response.ok === false) drop(id); }, function () { drop(id); });
+    }
+    return answer;
   };
+
+  function drop(id) {
+    var item = pending[id];
+    if (!item) return;
+    if (item.line) item.line.remove();
+    delete pending[id];
+  }
 
   function tick() {
     Object.keys(pending).forEach(function (id) {
@@ -1565,11 +1641,24 @@
     if (box) box.remove();
     box = null;
     shown = "";
+    drawnFor = "";
+  }
+
+  // A failed or slow answer (Open WebUI busy, a dropped request) keeps the stack drawn for this chat;
+  // only FAILURES answers in a row, or the host's own {active: false}, take it away.
+  var FAILURES = 5;
+  var failures = 0;
+  var drawnFor = "";
+  function failed(id) {
+    failures += 1;
+    if (drawnFor !== id || failures >= FAILURES) remove();
   }
 
   function render(id, data) {
+    failures = 0;
     var composer = document.getElementById("message-input-container");
     if (!composer || !composer.parentElement || !data || !data.active) return remove();
+    drawnFor = id;
     var key = JSON.stringify([id, data, folded(id), advanced()]);
     if (key !== shown || !box || !box.isConnected) {
       var next = build(id, data);
@@ -1584,14 +1673,22 @@
     style();
     var id = chatId();
     if (!id) return remove();
+    if (drawnFor && drawnFor !== id) remove();
     if (pending) return;
     pending = true;
     var token = stored("token") || "";
-    fetch("/earendel/sessions/" + id + "/stack", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" })
-      .then(function (response) { return response.ok ? response.json() : null; })
-      .then(function (data) { if (chatId() === id) render(id, data); })
+    // A status poll, not a model: an answer that has not come in 4 s is a failed one, so `pending`
+    // never sticks.
+    var abort = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = abort ? setTimeout(function () { abort.abort(); }, 4000) : null;
+    var options = { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" };
+    if (abort) options.signal = abort.signal;
+    Promise.resolve()
+      .then(function () { return fetch("/earendel/sessions/" + id + "/stack", options); })
+      .then(function (response) { return response && response.ok ? response.json() : Promise.reject(new Error("no stack")); })
+      .then(function (data) { if (chatId() === id) render(id, data); }, function () { if (chatId() === id) failed(id); })
       .catch(function () { remove(); })
-      .then(function () { pending = false; });
+      .then(function () { if (timer) clearTimeout(timer); pending = false; });
   }
 
   setInterval(tick, 1000);
