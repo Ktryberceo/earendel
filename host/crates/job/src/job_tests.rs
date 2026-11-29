@@ -1728,6 +1728,37 @@ fn a_long_listing_is_cut_with_a_note() {
     assert!(files[256].as_str().is_some_and(|n| n.contains("45 more files")), "{missing}");
 }
 
+/// Review 2026-11-29: the opening message and a try_input_variants file_missing still named every
+/// source (up to 1024). They name at most 256 too, the shallowest first, so a top-level main.py
+/// is not hidden behind a generated data/ folder, and say how to find the rest.
+#[test]
+fn the_opening_and_try_input_variants_cut_a_long_listing_keeping_top_level_files() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    for i in 0..300 {
+        ws.files.lock().unwrap().insert(format!("data/f{i:03}.txt"), format!("row {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let opening = job.opening(&h).unwrap();
+    let text = opening[1]["content"].as_str().unwrap();
+    let start = text.find("<files").unwrap();
+    let block_text = &text[start..text[start..].find("</files>").unwrap() + start];
+    assert_eq!(block_text.matches("\"path\"").count(), 256, "{block_text}");
+    assert!(block_text.contains("\"main.py\""), "{block_text}");
+    assert!(block_text.contains("45 more files") && block_text.contains("search_files"), "{block_text}");
+    let arguments = job.tool_arguments("try_input_variants", &json!({"command": "python3 main.py nope.txt", "input": "nope.txt"})).unwrap();
+    let missing = block(job.call_tool(&h, "try_input_variants", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(missing["reason"], json!("file_missing"), "{missing}");
+    let files = missing["files"].as_array().unwrap();
+    assert_eq!(files.len(), 257, "{missing}");
+    assert!(files.contains(&json!("main.py")), "{missing}");
+    assert!(files[256].as_str().is_some_and(|n| n.contains("45 more files")), "{missing}");
+}
+
 /// Audit 2026-11-29: while a background command (a server, a long build) held the project, an edit
 /// answered a bare `workspace_busy`, and the model repeated it. Writes are still refused, but the
 /// answer names the command and says to stop it, change the file, and start it again.
