@@ -27,16 +27,18 @@ use serde_json::{json, Map, Value};
 
 use crate::pyshared::{handle, pyv, Chat, ChatCall, PyChat, PyFail};
 
-/// Medium writes about 8 tokens/s (LEARNINGS 2026-10-16). Its briefs measured 2,000-2,600 tokens and one hit
-/// the old fixed 240 s (session C, bench 2026-10-26), so the limit is the token cap at 8 tokens/s plus prompt time.
+/// Medium writes about 8 tokens/s (LEARNINGS 2026-10-16). Briefs measured 2,000-2,600 tokens without
+/// reasoning; sent with no thinking control the server's default reasons (Inkling 2 Mini, Qwen3.8 27B), and
+/// that counted against the old 3,000. Since 2026-11-29 (founder: no cap cuts a slow model) a brief may
+/// write the model's served context, in the time of a full-length turn at 8 tokens/s.
 pub const SLOWEST_TOKENS_PER_S: i64 = 8;
-pub const BRIEF_TOKENS: i64 = 3000;
-pub const BRIEF_LIMIT_S: i64 = BRIEF_TOKENS / SLOWEST_TOKENS_PER_S + 60;
+pub const BRIEF_TOKENS: i64 = crate::developer_tools::ACTOR_OUTPUT_TOKENS;
+pub const BRIEF_LIMIT_S: i64 = BRIEF_TOKENS / SLOWEST_TOKENS_PER_S + 120;
 pub const MAX_ITEMS: usize = 30;
 /// An item the model wrote up to this length was cut by the schema mid-word (run 2: "forbids 'e").
 pub const ITEM_CHARS: usize = 600;
-pub const CHECK_TOKENS: i64 = 1500;
-pub const CHECK_LIMIT_S: i64 = CHECK_TOKENS / SLOWEST_TOKENS_PER_S + 60;
+pub const CHECK_TOKENS: i64 = crate::developer_tools::ACTOR_OUTPUT_TOKENS;
+pub const CHECK_LIMIT_S: i64 = CHECK_TOKENS / SLOWEST_TOKENS_PER_S + 120;
 pub const CHECK_MAX_FLAGGED: usize = 3;
 
 pub const BRIEF_INSTRUCTION: &str = include_str!("../texts/brief_instruction.txt");
@@ -1322,4 +1324,30 @@ mod tests {
         assert!(planned_programs(&json!({})).is_empty() && planned_programs(&Value::Null).is_empty());
     }
 
+}
+
+/// Founder, 2026-11-29: no cap cuts a slow model. The brief and its check are sent with no thinking
+/// control, so the server's default thinks (Inkling 2 Mini at «high», Qwen3.8 27B at xhigh) and the
+/// reasoning counts in their output: at 3,000 and 1,500 tokens they were cut. Now they may write as much
+/// as the model's served context, and their time is a full-length turn at 8 tokens/s.
+#[cfg(test)]
+mod no_caps_on_a_slow_model {
+    use super::*;
+    use crate::developer_tools::{ACTOR_OUTPUT_TOKENS, ACTOR_TURN_LIMIT_S};
+
+    #[test]
+    fn the_brief_and_its_check_are_not_cut_by_a_token_cap_or_its_time() {
+        assert_eq!((BRIEF_TOKENS, CHECK_TOKENS), (ACTOR_OUTPUT_TOKENS, ACTOR_OUTPUT_TOKENS));
+        assert!(BRIEF_LIMIT_S >= ACTOR_TURN_LIMIT_S && CHECK_LIMIT_S >= ACTOR_TURN_LIMIT_S);
+        // Qwen3.8 27B at 10 tokens/s writes its whole window inside the limit.
+        assert!(BRIEF_LIMIT_S as f64 >= ACTOR_OUTPUT_TOKENS as f64 / 10.0);
+    }
+
+    #[test]
+    fn a_job_and_its_parts_have_no_hour_cap() {
+        // A job ends at finish, at the person's Stop or at its turn count; an hour (1.5 for a slow model)
+        // stopped Qwen3.8 27B and could stop Inkling 2 Mini on a long job.
+        assert!(earendel_core::developer_intent::DEVELOPER_LIMIT_S >= 24 * 3600);
+        assert!(crate::developer_subagent::WALL_LIMIT_S >= 3600.0, "a part: the top of Settings' range");
+    }
 }

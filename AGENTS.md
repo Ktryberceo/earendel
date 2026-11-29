@@ -167,11 +167,17 @@ release builds; cleaning artifacts your own sessions created.
 - Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
   Open WebUI `47322` (run by the host from the bundle, or Docker with `EARENDEL_CHAT=docker`);
   Postgres, Qdrant and SearXNG run in Docker and hold real user data.
-- Models (founder, 2026-11-25; docs/models/ranking-2026-11-25.md), all GGUF Q8_0 with MTP (MLX builds
-  crash or stall on M1/M2, see LEARNINGS): Light Qwen3.5 4B at 32K, Medium Gemma 4 26B-A4B at 256K, Heavy
-  Qwen3.6 35B-A3B at 256K (MoE; ≈55 tokens/s short, 100K read in ≈5 min). Their caller names stay
-  `qwen3.5:9b`, `qwen3.8:27b` and `qwen3.6:35b-coding` (engine `catalog.rs`). Embedding
-  `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
+- Models (founder, 2026-11-29: capability first, speed never decides; output/ragionamento-2026-11-29/TABELLA.md),
+  all GGUF Q8_0 (MLX builds crash or stall on M1/M2, see LEARNINGS): Light Gemma 4 E4B + MTP at 32K (6.0 GB,
+  routes 65/68 with thinking off), Medium Qwen3.8 27B (dense, 38.0 GB at 256K, 10-12 tokens/s, levels
+  low/medium/xhigh), Heavy Inkling 2 Mini (MoE 26B/5.4B, 38.8 GB at 256K, ≈24 tokens/s, levels none…max,
+  never fully off). Alternatives in the catalog: Qwen3.6 35B-A3B, Gemma 4 26B-A4B (the fast choices),
+  Gemma 4 12B. Each model's capability rank and measured costs are data in `catalog.rs`; the engine
+  (`Catalog::for_budget`) makes the working model the highest-ranked one that fits with ≥ 64K and 5 GB of
+  margin: 16-24 GB Gemma 4 E4B, 32 GB Gemma 4 12B, 48 GB Gemma 4 12B beside Gemma 4 E4B, 64 GB Inkling 2
+  Mini alone (it also routes), 96 GB and more Inkling 2 Mini beside Gemma 4 E4B. No time cap cuts a slow
+  model's job (founder, 2026-11-29). Caller names stay `qwen3.5:9b`, `qwen3.8:27b` and
+  `qwen3.6:35b-coding`. Embedding `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
 - Development Mac: MacBook Pro M2 Max, 64 GB, macOS 27. Signing identity
   `Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)`, notary profile `aegis-notary`.
 - Release: `bash scripts/build-mac-app.sh` then `bash scripts/notarize-mac-app.sh <dist-dir>`

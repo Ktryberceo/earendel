@@ -654,3 +654,14 @@ fn a_correction_in_a_chat_with_a_project_reopens_that_project() {
         {"role": "user", "content": first}, {"role": "assistant", "content": "Fatto."}, {"role": "user", "content": ask}]});
     assert_ne!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["rescued"], json!("project_followup"));
 }
+
+/// Founder, 2026-11-29: no cap cuts a slow model. The route's whole call (a model load included) had 90 s;
+/// Inkling 2 Mini as the only model loads 27.8 GB, reads the classifier's 1.2K-token prompt at about 180
+/// tokens/s and may write up to 1,088 tokens at 22-24 tokens/s (its reasoning at «none» included).
+#[test]
+fn the_route_waits_for_a_slow_model() {
+    if std::env::var("EARENDEL_AGENT_TIMEOUT_S").is_ok() {
+        return;
+    }
+    assert!(agent_timeout_s() >= (ROUTER_OUTPUT_TOKENS + 768) as f64 / 8.0 + 120.0, "{}", agent_timeout_s());
+}

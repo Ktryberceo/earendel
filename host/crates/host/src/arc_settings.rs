@@ -207,7 +207,7 @@ mod tests {
             assert_eq!(ArcSettings::from_value(&json!({"terminal_level": written})).terminal_level, read);
         }
         assert_eq!(ArcSettings::from_value(&json!({"terminal_level": true})).terminal_level, "protected");
-        assert_eq!((today.helper_turns, today.helper_wall_s, today.helper_think_bytes), (10, 900.0, 8 * 1024));
+        assert_eq!((today.helper_turns, today.helper_wall_s, today.helper_think_bytes), (10, 3600.0, 8 * 1024), "a part has an hour by default (2026-11-29)");
         let helpers = ArcSettings::from_value(&json!({"helper_turns": 99, "helper_minutes": 2, "helper_effort": "off"}));
         assert_eq!((helpers.helper_turns, helpers.helper_wall_s, helpers.helper_think_bytes), (40, 300.0, 0));
         assert_eq!(ArcSettings::from_value(&json!({"helper_effort": "deep"})).helper_think_bytes, 32 * 1024);

@@ -188,6 +188,13 @@ fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Val
         other => return Err(format!("invalid format: {other}")),
     }
     sampling(out, body, defaults)?;
+    // A model whose lowest level still reasons (Inkling 2 Mini at «none»): a call that bounds its output
+    // and asks for no thinking (the classifier's) gets room for that reasoning beside its answer.
+    if let (Control::Effort { off_floor, .. }, Some(bound)) = (control, caller_bound(body, defaults)) {
+        if applied.level == thinking::OFF && off_floor > 0 {
+            out.insert("max_tokens".into(), json!((bound + i64::from(off_floor)).min(MAX_OUTPUT_TOKENS)));
+        }
+    }
     // The level's cap holds over the caller's looser one; none when thinking is off.
     match applied.tokens {
         Some(tokens) if applied.level != thinking::OFF => {

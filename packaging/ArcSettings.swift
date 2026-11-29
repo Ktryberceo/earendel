@@ -27,7 +27,7 @@ struct ArcHostSettings: Equatable {
         Limit(key: "output_excerpt_bytes", title: L("Uscita di un comando mostrata ad Arc (byte)"), range: 1024...16384, standard: 3072, step: 1024),
         Limit(key: "max_helpers", title: L("Sotto-agenti in parallelo"), range: 1...4, standard: 4, step: 1),
         Limit(key: "helper_turns", title: L("Passi massimi di un sotto-agente"), range: 4...40, standard: 10, step: 2),
-        Limit(key: "helper_minutes", title: L("Tempo massimo di un sotto-agente (minuti)"), range: 5...60, standard: 15, step: 5),
+        Limit(key: "helper_minutes", title: L("Tempo massimo di un sotto-agente (minuti)"), range: 5...60, standard: 60, step: 5),
     ]
     /// The keys of Modelli › Sotto-agenti; the others are Avanzate › Limiti di Arc.
     static let helperKeys: Set<String> = ["max_helpers", "helper_turns", "helper_minutes"]

@@ -30,7 +30,7 @@ CHAT_NUM_CTX = 262144  # the profile; pin-chat-models writes the Mac's value her
 REPLY_RESERVE = min(4096, CHAT_NUM_CTX // 4)
 # Additional room for the model's chat template and provider-added metadata.
 PROMPT_BUDGET = CHAT_NUM_CTX - REPLY_RESERVE - 1024
-# Medium and Heavy at 262144 (founder decision 2026-10-29); Light, Qwen3.5 4B, is served at 32768
+# Medium and Heavy at 262144 (founder decision 2026-10-29); Light, Gemma 4 E4B since 2026-11-29, is served at 32768
 # (founder, 2026-11-25; engine catalog.rs LIGHT_CTX), so its prompt must fit there.
 MODEL_NUM_CTX = {"qwen3.5:9b": 32768, "qwen3.8:27b": 262144, "qwen3.6:35b-coding": 262144}
 

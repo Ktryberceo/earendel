@@ -71,7 +71,8 @@ fn use_for_measures_a_level_without_light_in_one_model_mode() {
     let m = gib(64);
     assert!((role_files::room_gb_for(Role::Heavy, m, true) - budget_gb(m, None)).abs() < 1e-9);
     assert!((role_files::room_gb_for(Role::Heavy, m, false) - (budget_gb(m, None) - memory_gb(Role::Light, 1))).abs() < 1e-9);
-    assert!(role_files::fits_for(Role::Heavy, 38.82, m, true) && !role_files::fits_for(Role::Heavy, 38.82, m, false));
+    // Light (Gemma 4 E4B, 6.0 GB) beside it leaves 39.0 of the 45.0.
+    assert!(role_files::fits_for(Role::Heavy, 42.0, m, true) && !role_files::fits_for(Role::Heavy, 42.0, m, false));
 }
 
 fn model(id: &str, role: Role, gb: f64, loaded: bool, resident: bool) -> Model {
@@ -329,7 +330,10 @@ fn auto_follows_the_measured_ram_rule_from_16_to_128_gb() {
             _ => e.memory_gb,
         };
     }
-    for (gib_ram, budget, one) in [(16, 9.18, true), (32, 22.51, true), (64, 45.01, true), (128, 90.03, false)] {
+    // Since 2026-11-29 Light is weighed beside the level that works, not the largest (founder: if two fit,
+    // two run): with this lineup 64 GB works on Medium, and Light fits beside it (6.5 + 32.67 + 2 × 1.5 =
+    // 42.2 in 45.0), so two; it was one while Heavy, which cannot work there, kept Light out.
+    for (gib_ram, budget, one) in [(16, 9.18, true), (32, 22.51, true), (64, 45.01, false), (128, 90.03, false)] {
         let b = budget_gb(gib(gib_ram), None);
         assert!((b - budget).abs() < 0.01, "{gib_ram} GB: budget {b}");
         assert_eq!(MemoryMode::Auto.one_model(b, &c.entries), one, "{gib_ram} GB");
@@ -456,13 +460,14 @@ fn with_one_model_a_level_loaded_for_the_classifier_while_heavy_is_missing_stand
 /// person's pick. Measured that morning: Heavy needed 45.2 with the margin, macOS had 44.7 with ordinary
 /// apps open, and the planned Heavy never loaded. 48 GB (33.8): Medium needs 37.7, so Light, as on 32
 /// and 16 GB (9.2: Light is the only level, loaded when the reading allows). 96 and 128 GB: Heavy.
-/// Downloads follow: Light, the planned level, then the others that fit the budget alone, Heavy only
-/// where it is the working level (2026-11-28: a 64 GB Mac's first start downloaded Heavy's 42 GB for a
-/// level it does not work on; there it downloads when the person chooses it).
+/// Downloads follow: Light, the planned level, then the documents and images models; another level only
+/// where the plan keeps it loaded (2026-11-28: a 64 GB Mac's first start downloaded Heavy's 42 GB for a
+/// level it does not work on; there it downloads when the person chooses it). Since 2026-11-29 Heavy is
+/// Inkling 2 Mini (38.82 + 5 = 43.8 in 45.0): the 64 GB Mac works on it, and Medium is not downloaded there.
 #[test]
 fn with_one_model_the_planned_level_is_the_largest_that_fits_the_budget() {
     let c = Catalog::pinned();
-    for (ram, level) in [(16, Role::Light), (32, Role::Light), (48, Role::Light), (64, Role::Medium), (96, Role::Heavy), (128, Role::Heavy)] {
+    for (ram, level) in [(16, Role::Light), (32, Role::Light), (48, Role::Light), (64, Role::Heavy), (96, Role::Heavy), (128, Role::Heavy)] {
         let b = budget_gb(gib(ram), None);
         let one = MemoryMode::Auto.one_model(b, &c.entries);
         let plan = Plan::with_mode(b, &c.entries, one);
@@ -479,7 +484,8 @@ fn with_one_model_the_planned_level_is_the_largest_that_fits_the_budget() {
             assert!(crate_fits(&c, *r, b), "{ram} GB: {r:?} downloaded though it can never load: {roles:?}");
         }
         assert_eq!(roles.contains(&Role::Heavy), level == Role::Heavy, "{ram} GB: Heavy (42.1 GB) only where it is the working level: {roles:?}");
-        assert_eq!(roles.contains(&Role::Medium), ram >= 48, "{ram} GB: Medium (32.7 GB) only where it fits: {roles:?}");
+        let medium_resident = plan.resident.iter().any(|r| r.role == Role::Medium);
+        assert_eq!(roles.contains(&Role::Medium), medium_resident, "{ram} GB: Medium (32.7 GB) only where the plan keeps it: {roles:?}");
     }
 }
 

@@ -48,11 +48,16 @@ pub const CHAT_MODELS: [&str; 3] = ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-co
 
 /// The whole first action, model load included, must fit here; past it the turn goes to
 /// the chat path (docs/research/m1-0-routing/README.md has the measured times).
-/// `float(os.environ.get('EARENDEL_AGENT_TIMEOUT_S', '90'))`; Python fails at import on a value
-/// float() refuses, this keeps 90.
+/// `EARENDEL_AGENT_TIMEOUT_S`, else [`AGENT_TIMEOUT_S`]; a value that does not parse keeps the default.
 pub fn agent_timeout_s() -> f64 {
-    std::env::var("EARENDEL_AGENT_TIMEOUT_S").ok().and_then(|v| text::strip(&v).parse::<f64>().ok()).unwrap_or(90.0)
+    std::env::var("EARENDEL_AGENT_TIMEOUT_S").ok().and_then(|v| text::strip(&v).parse::<f64>().ok()).unwrap_or(AGENT_TIMEOUT_S)
 }
+
+/// The route's whole call, a model load included (founder, 2026-11-29: no cap cuts a slow model): 90 s
+/// until then. A model that always reasons a little (Inkling 2 Mini) may write the router's 320 tokens
+/// plus the engine's 768 for its reasoning (thinking.rs `off_floor`) at the slowest 8 tokens/s (136 s),
+/// after loading (a 28 GB file) and reading the classifier's prompt.
+pub const AGENT_TIMEOUT_S: f64 = 300.0;
 
 /// Text longer than this without a tool call is an answer: stop and let the chat path write it.
 pub const ANSWER_CHARS: usize = 160;

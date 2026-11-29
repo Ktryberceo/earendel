@@ -3335,6 +3335,8 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("GET", "/earendel/models/catalog") => {
             let own = |role: Role| catalog_now(inner).entries.iter().find(|e| e.role == role).and_then(|e| inner.cfg.store.resolve(e).ok()).map(|r| r.size);
             let mut v = crate::offers::catalog_for(inner.cfg.memory_budget_gb, &own, inner.cfg.one_model);
+            // Settings › Models: every catalog model for this Mac, most capable first (catalog.rs `choices`).
+            v["choices"] = json!(Catalog::pinned().choices(inner.cfg.memory_budget_gb));
             // Each offer's download and, once its bytes are verified, its files for «Usa per».
             if let Some(rows) = v["offers"].as_array_mut() {
                 for row in rows {

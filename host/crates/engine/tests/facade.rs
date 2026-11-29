@@ -1820,15 +1820,19 @@ fn the_catalog_does_not_offer_the_model_an_arc_level_already_has() {
     });
     let v: Value = serde_json::from_slice(&request(w.port, "GET", "/earendel/models/catalog", None).1).unwrap();
     let offer = |name: &str| v["offers"].as_array().unwrap().iter().find(|o| o["name"] == name).cloned().unwrap();
-    // Arc Medium's own model (Gemma 4 26B-A4B since 2026-11-25) stands for the level that has it.
-    let medium = offer("Gemma 4 26B-A4B");
+    // Arc Medium's own model (Qwen3.8 27B since 2026-11-29) stands for the level that has it.
+    let medium = offer("Qwen3.8 27B");
     assert_eq!((medium["arc_level"].clone(), medium["in_use"].clone(), medium["installed"].clone()), (json!("medium"), json!(true), json!(false)), "{medium}");
     // The Medium it replaced is a choice again, downloadable.
-    let before = offer("Qwen3.8 27B");
+    let before = offer("Gemma 4 26B-A4B");
     assert_eq!((before["arc_level"].clone(), before["in_use"].clone()), (Value::Null, json!(false)), "{before}");
     // Arc Heavy's model is the registry's Q8_0 build: the Q4_K_M file is a different one, still offered.
     let heavy = offer("Qwen3.6 35B-A3B");
     assert_eq!((heavy["arc_level"].clone(), heavy["in_use"].clone()), (Value::Null, json!(false)), "{heavy}");
+    // Settings › Models lists every catalog model, most capable first (catalog.rs `choices`).
+    let choices: Vec<&str> = v["choices"].as_array().unwrap().iter().map(|c| c["title"].as_str().unwrap()).collect();
+    assert_eq!(choices.first().copied(), Some("Inkling 2 Mini"));
+    assert_eq!(choices.len(), 6);
 }
 
 /// «Usa per» through the engine: admin only, the file checked and its fit said before anything is

@@ -77,7 +77,8 @@ fn catalog(s: &Settings) -> Catalog {
 /// Arc's own models with this Mac's settings (context, cache, slots, Light's memory lock), before
 /// «Usa per». Heavy's slots are the memory plan's (docs/design/memory-plan.md), at most three.
 fn own_catalog(s: &Settings) -> Catalog {
-    let mut c = Catalog::pinned();
+    // The most capable model that fits this Mac takes its level (catalog.rs `for_budget`).
+    let mut c = Catalog::pinned().for_budget(models_budget(s));
     for e in &mut c.entries {
         if let Some(ctx) = s.ctx.get(&e.name) {
             e.ctx = *ctx;

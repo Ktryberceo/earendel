@@ -57,8 +57,9 @@ pub struct Resident {
 /// only the level that works, with the whole budget, so a lighter compression fits at 256K (Inkling
 /// 2 Mini Q8_0, 38.82 GB, passed 7 of 8 one-shot Arc Bench tasks where IQ4_NL passed 4); the classifier
 /// is that model, without thinking, after the fixed rules. Auto (the default since 2026-11-25): one
-/// when Light does not fit beside the largest level, each with [`NEED_MARGIN_GB`], two otherwise
-/// (64 GB with a Q8 level: one; 128 GB: two).
+/// when Light does not fit beside the level that works, each with [`NEED_MARGIN_GB`], or no level but
+/// Light works; two otherwise (2026-11-29: 64 GB with Inkling 2 Mini: one; 48 GB with Gemma 4 12B and
+/// 96-128 GB: two).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryMode {
     Two,
@@ -91,24 +92,33 @@ impl MemoryMode {
             MemoryMode::Two => false,
             MemoryMode::One => true,
             MemoryMode::Auto => {
+                // Beside the level that works ([`Plan::with_mode`]'s rule), not the largest level: a level
+                // that cannot work on this Mac never loads, so it must not keep Light out (founder,
+                // 2026-11-29: if two fit, two run; 48 GB, Gemma 4 12B with Gemma 4 E4B beside it).
                 let gb = |r: Role| entries.iter().find(|e| e.role == r && !e.embedding).map(|e| entry_memory_gb(e, 1) + NEED_MARGIN_GB).unwrap_or(0.0);
-                gb(Role::Light) + gb(Role::Medium).max(gb(Role::Heavy)) > budget_gb + 1e-9
+                let works = |r: Role| entries.iter().find(|e| e.role == r && !e.embedding).is_some_and(|e| entry_memory_gb(e, 1) + AVAILABLE_MARGIN_GB <= budget_gb + 1e-9);
+                let working = [Role::Heavy, Role::Medium].into_iter().find(|r| works(*r));
+                // No level works here (16, 24 GB): Light is the working level, alone.
+                working.is_none_or(|r| gb(Role::Light) + gb(r) > budget_gb + 1e-9)
             }
         }
     }
 }
 
 /// The order the engine downloads the models in the background (names): Light first (the chat
-/// starts on it), then the level the plan keeps for work, then the documents and images models and
-/// the other levels. A model larger than the budget alone is never downloaded by itself: it could
-/// never load on this Mac (2026-11-26: a 32 GB Mac downloaded Heavy's 40 GB first). Heavy only where
-/// it is the working level: elsewhere it is downloaded when the person chooses it (2026-11-28: a 64 GB
-/// Mac, working on Medium, downloaded Heavy's 42 GB at its first start).
+/// starts on it), then the level the plan keeps for work, then the documents and images models, and
+/// another level only where the plan keeps it loaded. A model larger than the budget alone is never
+/// downloaded by itself: it could never load on this Mac (2026-11-26: a 32 GB Mac downloaded Heavy's
+/// 40 GB first). A level the plan does not use is downloaded when the person chooses it (2026-11-28: a
+/// 64 GB Mac, working on Medium, downloaded Heavy's 42 GB at its first start; 2026-11-29: with Heavy
+/// Inkling 2 Mini working on 64 GB, Medium's 27.3 GB would have come too).
 pub fn download_order(budget_gb: f64, entries: &[Entry], one_model: bool) -> Vec<String> {
-    let working = Plan::with_mode(budget_gb, entries, one_model).working_level();
+    let plan = Plan::with_mode(budget_gb, entries, one_model);
+    let working = plan.working_level();
     let mut roles = vec![Role::Light];
     roles.extend(working.filter(|r| *r != Role::Light));
-    roles.extend([Role::Embedding, Role::Vision, Role::Medium]);
+    roles.extend([Role::Embedding, Role::Vision]);
+    roles.extend([Role::Heavy, Role::Medium].into_iter().filter(|r| plan.resident.iter().any(|m| m.role == *r)));
     let mut out: Vec<String> = Vec::new();
     for r in roles {
         if let Some(e) = entries.iter().find(|e| e.role == r && entry_memory_gb(e, 1) <= budget_gb + 1e-9) {
