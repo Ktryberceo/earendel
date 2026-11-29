@@ -71,12 +71,12 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     assert_eq!(dumps(&create_file_tool()), "3d2c681337dc7399e8e8a4b6af300f4ad5f986f10ac17dccd4d136a14b541dc8");
     assert_eq!(dumps(&run_command_tool()), "d049136faa43868211f23d69bfd930fa9691bd9eccf7886ce4970475746d51af");
     assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
-    assert_eq!(OUTPUT_TOKENS, 600);
     let body = payload(&json!([{"role": "user", "content": "ciao è"}]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
     // With ROUTER_THINKING = 384, ROUTER_CLOSE and `earendel_internal` (2026-11-25: the engine never
     // takes the classifier's call for the person's choice of a level in «one»).
-    assert_eq!(dumps(&body), "e455177c08df1fa66cae0354645710f83c7be3530d119ac4b5ff5772a75465eb");
-    assert_eq!(body["options"]["num_predict"], json!(600));
+    // Audit 2026-11-29: without the 600-token output cap, which was the defect.
+    assert_eq!(dumps(&body), "5e3d945795e16395b138f992959f96eb6f2bd31dd9e7da518c5e82309b2af6ed");
+    assert!(body["options"].get("num_predict").is_none(), "no output cap (audit 2026-11-29)");
     assert_eq!(body["options"]["earendel_internal"], json!(true));
 }
 
@@ -414,7 +414,7 @@ fn router_thinking_has_a_budget_that_leaves_room_for_the_call() {
     let thinking = payload(&json!([]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
     assert_eq!(thinking["options"]["thinking_budget_tokens"], json!(ROUTER_THINKING));
     assert_eq!(thinking["options"]["reasoning_budget_message"], json!(ROUTER_CLOSE));
-    assert!(ROUTER_THINKING > 0 && ROUTER_THINKING + 200 <= OUTPUT_TOKENS, "{ROUTER_THINKING}");
+    assert!(ROUTER_THINKING > 0, "{ROUTER_THINKING}");
     let plain = payload(&json!([]), &json!("qwen3.5:9b"), false, &json!(false)).unwrap();
     assert!(plain["options"].get("thinking_budget_tokens").is_none());
     assert!(plain["options"].get("reasoning_budget_message").is_none());
@@ -859,7 +859,8 @@ fn the_route_waits_for_a_slow_model() {
     if std::env::var("EARENDEL_AGENT_TIMEOUT_S").is_ok() {
         return;
     }
-    assert!(agent_timeout_s() >= (ROUTER_OUTPUT_TOKENS + 768) as f64 / 8.0 + 120.0, "{}", agent_timeout_s());
+    // A tool call of 320 tokens (the old cap, twice the longest recorded) plus 768 of reasoning at 8 tok/s.
+    assert!(agent_timeout_s() >= (320 + 768) as f64 / 8.0 + 120.0, "{}", agent_timeout_s());
 }
 
 /// Audit 2026-11-29: a table between 24,000 characters and 64 KB went whole in the person's message
@@ -905,4 +906,25 @@ fn the_thinking_confirmation_runs_only_for_a_model_measured_to_gain_from_it() {
     assert!(router_thinks_in_ps(ps(true).as_bytes()) && !router_thinks_in_ps(ps(false).as_bytes()));
     assert!(!router_thinks_in_ps(br#"{"models": [{"name": "qwen3.6:35b-coding", "router_thinks": true}]}"#), "the classifier is not loaded");
     assert!(!router_thinks_in_ps(br#"{"models": [{"name": "qwen3.5:9b"}]}"#) && !router_thinks_in_ps(b"no"));
+}
+
+/// Audit 2026-11-29: the router's output cap (320 tokens, 600 with 384 of thinking) could not hold the
+/// run_command call its own schema invites (a command and up to four typed input files): Ollama emits a
+/// call only once it is whole, so a long one ended at the cap with no text and the turn fell to the chat
+/// as «truncated», silently. Founder rule: no output cap cuts a slow model. The classifier's call has
+/// no output cap of Earendel's (the engine bounds it at the model's maximum); prose still stops at
+/// ANSWER_CHARS, and the thinking call keeps its thinking budget.
+#[test]
+fn the_classifier_call_has_no_output_cap_that_cuts_a_long_command() {
+    for think in [false, true] {
+        let body = payload(&json!([{"role": "user", "content": "converti"}]), &json!("qwen3.5:9b"), false, &json!(think)).unwrap();
+        assert!(body["options"].get("num_predict").is_none(), "think {think}: {body}");
+        assert_eq!(body["options"]["earendel_internal"], json!(true));
+    }
+    let long = "x".repeat(6000);
+    let mut stream = Script::new(vec![call("run_command", json!({"command": format!("python3 in/run.py {long}"),
+        "inputs": [{"name": "run.py", "text": long.clone()}]}))]);
+    let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
+    assert_eq!(action["route"], json!("command"));
+    assert!(action["command"].as_str().unwrap().len() > 6000);
 }

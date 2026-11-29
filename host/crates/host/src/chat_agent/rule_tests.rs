@@ -107,7 +107,7 @@ fn a_request_the_rules_cannot_settle_still_reaches_the_classifier() {
 /// The classifier is Light whatever the chat model, without thinking, with a tight output cap: the
 /// longest tool call recorded on bench/routing (199 Light rows) is 345 characters of arguments.
 #[test]
-fn the_classifier_is_light_without_thinking_inside_a_tight_cap() {
+fn the_classifier_is_light_without_thinking_and_without_an_output_cap() {
     for model in CHAT_MODELS {
         let mut body = json!({"model": model, "messages": [{"role": "user", "content": "un gioco snake in rust, ci pensi tu?"}]});
         let mut stream = Recorder { sent: Vec::new() };
@@ -122,13 +122,11 @@ fn the_classifier_is_light_without_thinking_inside_a_tight_cap() {
         let sent = &stream.sent[0];
         assert_eq!(sent["model"], json!(ROUTER_MODEL), "{model}");
         assert_eq!(sent["think"], json!(false), "{model}");
-        assert_eq!(sent["options"]["num_predict"], json!(ROUTER_OUTPUT_TOKENS), "{model}");
+        assert!(sent["options"].get("num_predict").is_none(), "{model}: no output cap that cuts a long call");
         assert!(sent["options"].get("thinking_budget_tokens").is_none());
     }
     assert_eq!(agent_model(&json!({"model": "qwen3.8:27b"})), ROUTER_MODEL);
     assert_eq!(ROUTER_MODEL, "qwen3.5:9b");
-    // 345 characters of arguments are about 120 tokens; the cap leaves room for twice that.
-    assert!((256..=384).contains(&ROUTER_OUTPUT_TOKENS), "{ROUTER_OUTPUT_TOKENS}");
 }
 
 /// One bench/routing case as the router sees it: the earlier turns, attachments as files, and a

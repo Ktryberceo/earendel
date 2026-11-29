@@ -54,24 +54,20 @@ pub fn agent_timeout_s() -> f64 {
 }
 
 /// The route's whole call, a model load included (founder, 2026-11-29: no cap cuts a slow model): 90 s
-/// until then. A model that always reasons a little (Inkling 2 Mini) may write the router's 320 tokens
-/// plus the engine's 768 for its reasoning (thinking.rs `off_floor`) at the slowest 8 tokens/s (136 s),
-/// after loading (a 28 GB file) and reading the classifier's prompt.
+/// until then. A model that always reasons a little (Inkling 2 Mini) may write a tool call of a few
+/// hundred tokens plus the engine's 768 for its reasoning (thinking.rs `off_floor`) at the slowest
+/// 8 tokens/s (about 136 s), after loading (a 28 GB file) and reading the classifier's prompt.
 pub const AGENT_TIMEOUT_S: f64 = 300.0;
 
 /// Text longer than this without a tool call is an answer: stop and let the chat path write it.
 pub const ANSWER_CHARS: usize = 160;
-pub const OUTPUT_TOKENS: u64 = 600;
 /// The classifier for every chat model: Light, without thinking (founder decision 2026-11-02: the
 /// classifier must stay under about 2 s). Live final26: Light thinking first put a short question's
 /// route at 11.6 s on warm Heavy.
 pub const ROUTER_MODEL: &str = "qwen3.5:9b";
-/// The output cap of a classifier call without thinking: the longest tool call recorded on
-/// bench/routing (199 Light rows) is 345 characters of arguments, about 120 tokens.
-pub const ROUTER_OUTPUT_TOKENS: u64 = 320;
 /// Reasoning tokens before the first action (the engine closes the reasoning with ROUTER_CLOSE).
-/// Light reasoned to the output cap and was retried without it: 12-15 s to route a CSV (live
-/// final7). Provisional until bench/routing is measured with it (evaluate.py --router-budget).
+/// Light reasoned to its output cap and was retried without it: 12-15 s to route a CSV (live
+/// final7). Measured on 68 routing cases (output/ragionamento-2026-11-29/RAPPORTO.md).
 pub const ROUTER_THINKING: u64 = 384;
 pub const ROUTER_CLOSE: &str = "Now I call one tool.";
 pub const HISTORY_MESSAGES: usize = 6;
@@ -323,7 +319,8 @@ pub fn action_from_call(call: &Value) -> Result<Option<Value>, Raise> {
                 return Ok(None);
             }
             let mut out = empty_action("command");
-            out.insert("command".into(), json!(text::head(command, 2000)));
+            // Whole: a command cut at 2,000 characters ran something the model did not write.
+            out.insert("command".into(), json!(command));
             let inputs = command_inputs(arg("inputs"));
             if !inputs.is_empty() {
                 out.insert("inputs".into(), Value::Array(inputs));
@@ -448,13 +445,14 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     };
     let mut all = vec![json!({"role": "system", "content": system})];
     all.extend(messages.iter().cloned());
-    // Ollama emits a tool call only once it is complete: the cap must leave room
-    // for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
-    let cap = if think == &json!(true) { OUTPUT_TOKENS } else { ROUTER_OUTPUT_TOKENS };
+    // No output cap of Earendel's (audit 2026-11-29; founder: no output cap cuts a slow model): Ollama
+    // emits a tool call only once it is whole, and a run_command with its typed inputs outgrew the
+    // 320 / 600 tokens it had, ended with no text and fell to the chat as «truncated». The engine bounds
+    // the call at the model's maximum; prose stops at ANSWER_CHARS, thinking at ROUTER_THINKING.
     // `earendel_internal`: the embedded engine never takes the classifier's call for the person's
     // choice of a level (memory_mode «one»); llama-server never sees it (translate.rs keeps the
     // sampling keys only).
-    let mut options = json!({"temperature": 0, "num_predict": cap, "earendel_internal": true});
+    let mut options = json!({"temperature": 0, "earendel_internal": true});
     if think == &json!(true) {
         options["thinking_budget_tokens"] = json!(ROUTER_THINKING);
         options["reasoning_budget_message"] = json!(ROUTER_CLOSE);
