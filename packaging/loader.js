@@ -733,15 +733,24 @@
     paint();
   }
   // The new chat's choice, once its id is in the address; another chat's own choice is kept.
+  // It goes only to a chat created from the new-chat screen (`created`); opening an existing chat
+  // drops it, so it neither leaks into that chat nor waits for the next new one.
+  var created = false;
   function carry() {
     var id = chatId();
     if (!id || pending === null) return;
-    if (stored(id) === null) set(pending);
+    if (created && stored(id) === null) set(pending);
     pending = null;
+    created = false;
   }
 
   var original = window.fetch;
   window.fetch = function (input, init) {
+    if (pending !== null && !chatId()) {
+      var made = new URL(input instanceof Request ? input.url : input, location.href);
+      var verb = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
+      if (made.origin === location.origin && verb === "POST" && /\/(chats\/new|chat\/completions)$/.test(made.pathname)) created = true;
+    }
     if (on()) {
       var url = new URL(input instanceof Request ? input.url : input, location.href);
       var method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
