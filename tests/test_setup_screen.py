@@ -221,9 +221,46 @@ class FirstLogin(unittest.TestCase):
     the admin password in it, went into the setup diagnostics that promise no credentials."""
     SECRET = '8a26823cb251b54780228634150b6d705b35'
 
-    def show_login(self, window):
+    @staticmethod
+    def setup_function(name):
         script = (ROOT / 'scripts/mac-setup.sh').read_text()
-        function = re.search(r'^show_login\(\) \{\n.*?^\}\n', script, re.M | re.S).group(0)
+
+        def extract(function):
+            return re.search(r'^' + function + r'\(\) \{\n.*?^\}\n', script, re.M | re.S).group(0)
+
+        return extract('write_private_lines') + extract(name)
+
+    def test_an_interrupted_first_credentials_write_can_be_retried(self):
+        function = self.setup_function('write_env')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / '.env'
+            env = dict(os.environ, ROOT=directory)
+
+            def write(limit):
+                return subprocess.run(['/bin/bash', '-c', 'set -eu\n' + limit + function + 'write_env Fixture\n'],
+                                      env=env, capture_output=True, timeout=20)
+
+            interrupted = write("trap '' XFSZ\nulimit -f 0\n")
+            self.assertNotEqual(interrupted.returncode, 0)
+            self.assertFalse(path.exists(), 'setup treats any existing .env as a completed write')
+            retry = write('')
+            self.assertEqual(retry.returncode, 0, retry.stderr)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertIn('WEBUI_ADMIN_NAME=Fixture\n', path.read_text())
+
+    def test_an_interrupted_login_note_preserves_the_previous_note(self):
+        function = self.setup_function('show_login')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'primo-accesso.txt'
+            path.write_text('previous note')
+            env = dict(os.environ, ROOT=directory, EARENDEL_WINDOW='1', email='test', admin='fixture')
+            run = subprocess.run(['/bin/bash', '-c', "set -eu\ntrap '' XFSZ\nulimit -f 0\n" + function + 'show_login'],
+                                 env=env, capture_output=True, timeout=20)
+            self.assertNotEqual(run.returncode, 0)
+            self.assertEqual(path.read_text(), 'previous note')
+
+    def show_login(self, window):
+        function = self.setup_function('show_login')
         with tempfile.TemporaryDirectory() as directory:
             calls = Path(directory) / 'calls'
             fake = Path(directory) / 'osascript'

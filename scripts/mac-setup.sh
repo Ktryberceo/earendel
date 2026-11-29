@@ -527,6 +527,20 @@ EOF
   printf '%s' "$answer"
 }
 
+# An interrupted first write must leave setup free to retry. These files contain
+# credentials: keep the replacement private from creation until the atomic rename.
+write_private_lines() {
+  local dest="$1" pending
+  shift
+  umask 077
+  pending="$(mktemp "${dest}.XXXXXX")" || return 1
+  if printf '%s\n' "$@" >"$pending" && mv -f "$pending" "$dest"; then
+    return 0
+  fi
+  rm -f "$pending"
+  return 1
+}
+
 write_env() {
   local name="$1"
   local slug pw secret
@@ -538,15 +552,8 @@ write_env() {
   pw="$(openssl rand -hex 24)"
   secret="$(openssl rand -hex 32)"
   admin="$(openssl rand -hex 18)"
-  umask 077
-  cat >"${ROOT}/.env" <<EOF
-POSTGRES_PASSWORD=${pw}
-WEBUI_SECRET_KEY=${secret}
-WEBUI_ADMIN_EMAIL=${email}
-WEBUI_ADMIN_PASSWORD=${admin}
-WEBUI_ADMIN_NAME=${name}
-EOF
-  chmod 600 "${ROOT}/.env"
+  write_private_lines "${ROOT}/.env" "POSTGRES_PASSWORD=${pw}" "WEBUI_SECRET_KEY=${secret}" \
+    "WEBUI_ADMIN_EMAIL=${email}" "WEBUI_ADMIN_PASSWORD=${admin}" "WEBUI_ADMIN_NAME=${name}" || return 1
   CREATED_ENV=1
 }
 
@@ -561,12 +568,7 @@ show_login() {
   if [ "${SIGN_IN_REFUSED:-0}" -eq 1 ]; then
     return 0
   fi
-  umask 077
-  cat >"${ROOT}/primo-accesso.txt" <<EOF
-Email: ${email}
-Password: ${admin}
-EOF
-  chmod 600 "${ROOT}/primo-accesso.txt"
+  write_private_lines "${ROOT}/primo-accesso.txt" "Email: ${email}" "Password: ${admin}" || return 1
   # The app's window signs in by itself: no macOS dialog over it. Elsewhere the dialog's errors stay
   # out of the log, which must never hold a credential (final26: «password» is an AppleScript word,
   # so «set password to …» failed and its message carried the password into the diagnostics).
