@@ -1228,7 +1228,11 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         webView.load(URLRequest(url: url))
     }
 
+    /// A copy is being written: «Fai una copia ora…» waits for it (a second click started a second one).
+    private var backingUp = false
+
     @objc func makeBackup(_ sender: Any?) {
+        guard !backingUp else { return }
         let italian = !L10n.isEnglish
         let ask = NSAlert()
         ask.messageText = L("Faccio una copia.")
@@ -1240,9 +1244,14 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         ask.addButton(withTitle: L("Continua"))
         ask.addButton(withTitle: L("Annulla"))
         guard ask.runModal() == .alertFirstButtonReturn else { return }
+        backingUp = true
+        settings.backup.isEnabled = false
+        settings.backupRow?.say(L("Copia in corso…"))
         DispatchQueue.global(qos: .userInitiated).async {
             let result = runBackup()
             DispatchQueue.main.async {
+                self.backingUp = false
+                self.settings.backup.isEnabled = true
                 self.settings.showLatestBackup()
                 let done = NSAlert()
                 done.messageText = result

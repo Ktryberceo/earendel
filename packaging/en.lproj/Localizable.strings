@@ -936,6 +936,8 @@
 "Nessuna impostazione trovata. Prova con un’altra parola." = "No settings found. Try another word.";
 "Ultima copia: %@" = "Last backup: %@";
 "Nessuna copia ancora." = "No backup yet.";
+"Copia in corso…" = "Copying…";
+"La copia si apre solo con la sua chiave, Application Support/Earendel/backup.key, che non è nell’archivio: se porti la copia fuori dal Mac, porta anche la chiave." = "The copy opens only with its key, Application Support/Earendel/backup.key, which is not in the archive: if you take the copy off the Mac, take the key too.";
 "Torna al modello di Arc" = "Back to Arc’s model";
 "Scarica e configura" = "Download and set up";
 "Cambiato" = "Changed";

@@ -735,7 +735,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         wire(backup, #selector(backupPressed(_:)))
         backupRow = SettingsRow("backup", control: backup)
         return SettingsPageView(title: L("Copia di sicurezza"), summary: L("In Application Support/Earendel/backups. La chat resta aperta; i modelli restano dove sono."), groups: [
-            SettingsGroup(L("Copia di sicurezza"), [backupRow]),
+            SettingsGroup(L("Copia di sicurezza"), footnote: L("La copia si apre solo con la sua chiave, Application Support/Earendel/backup.key, che non è nell’archivio: se porti la copia fuori dal Mac, porta anche la chiave."), [backupRow]),
         ])
     }
 
