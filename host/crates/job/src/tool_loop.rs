@@ -302,6 +302,10 @@ pub const RETRY_INVITED: [&str; 5] = ["second_implementation", "file_of_the_show
 /// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).
 pub const NO_PROGRESS_TURNS: usize = 8;
 
+/// Turns in a row that change no file, once the program is written and every check run so far passed
+/// at its latest run, before the job delivers what it has with the facts of what ran (see `run_turns`).
+pub const QUIET_TURNS_AFTER_PASS: usize = 4;
+
 /// A call that did something: it ran and answered (a failed command that ran counts), and was neither
 /// refused (`reason`), nor not executed, nor an unchanged plan.
 fn made_progress(result: &Value) -> bool {
@@ -663,6 +667,11 @@ pub struct ToolState {
     pub source_refusals: usize,
     /// Turns in a row that changed nothing (every call refused or repeated, files unchanged).
     pub idle_turns: usize,
+    /// Turns in a row that changed no file while the program was written and its checks passed
+    /// ([`QUIET_TURNS_AFTER_PASS`]).
+    pub quiet_turns: usize,
+    /// The model was told once that the checks passed and it can call finish.
+    pub quiet_told: bool,
     /// A rework is open (a finish was sent back, the next finish closes it): it is answered with
     /// edits; the files whose whole rewrite was already refused once.
     pub rework_open: bool,
@@ -2283,6 +2292,24 @@ impl Job {
         if let Some(sink) = h.live_sink {
             let _ = sink.call_sync(vec![s(kind), s(t)], Map::new());
         }
+    }
+
+    /// Every check run so far (run_check, the finish's own) passed at its latest run for its profile
+    /// and path, at least one ran, and each profile the finish runs ([`Job::mandatory_checks`]) has
+    /// such a run: one syntax check of one file is not the project's tests.
+    pub fn checks_green(&self, h: &Host<'_>) -> JR<bool> {
+        let mut latest: BTreeMap<(String, String), bool> = BTreeMap::new();
+        for row in self.st().history.iter().filter(|row| get(row, "phase").as_str() == Some("check")) {
+            latest.insert((py::str_or_empty(get(row, "profile")), py::str_or_empty(get(row, "path"))), py::truthy(get(row, "ok")));
+        }
+        if latest.is_empty() || !latest.values().all(|ok| *ok) {
+            return Ok(false);
+        }
+        let mandatory = self.mandatory_checks(h)?;
+        Ok(mandatory.iter().all(|check| {
+            let profile = py::str_or_empty(get(check, "profile"));
+            latest.keys().any(|(ran, _)| *ran == profile)
+        }))
     }
 
     pub fn source_state(&self, h: &Host<'_>) -> JR<String> {
@@ -5302,6 +5329,8 @@ impl Job {
     /// The person's messages not yet seen by the model, as their own words in its context.
     fn take_corrections(&self) {
         for text in self.tl(|t| std::mem::take(&mut t.corrections)) {
+            // The person's words may ask for a change: quiet turns count again from there.
+            self.tl(|t| t.quiet_turns = 0);
             self.host_note(&format!("The person wrote in the chat while you work: «{text}». These are the person's own words: follow them from now on; where they differ from the request, they win."));
         }
     }
@@ -6234,6 +6263,7 @@ impl Job {
             let mut ready = self.build_parts_together(h, &calls, cfg.max_calls_per_turn, turn).await;
             let mut direct_write_failed = false;
             let state_before = self.source_state(h)?;
+            let green_before = self.checks_green(h)?;
             let mut progressed = false;
             let runs = calls_that_run(&calls, cfg.max_calls_per_turn);
             for (index, call) in calls.iter().enumerate() {
@@ -6306,7 +6336,37 @@ impl Job {
             // A turn whose every call was refused or repeated, on unchanged files, changed nothing
             // (collaudo-f72833bb e4: 62 identical runs refused; e5: 39 identical plans). After
             // NO_PROGRESS_TURNS of them the job delivers what it has, as at the turn limit.
-            if progressed || self.source_state(h)? != state_before {
+            let state_after = self.source_state(h)?;
+            // The board-games job (2026-11-29, 20261129T221332791Z-fab8adc4): node_check and node_test
+            // passed at turns 25-26, then one edit and only different commands that exited 0 (jest again,
+            // curl, the port, the server in the foreground). Each counted as progress below, finish was
+            // never called, and the job went on until the person stopped it. Once the program is
+            // written and every check passed at its latest run, QUIET_TURNS_AFTER_PASS turns that change
+            // no file deliver the files with the facts of what ran (finish runs the checks again on them).
+            let written = self.st().tl.start_state.as_deref().is_some_and(|start| start != state_after);
+            if written && green_before && state_after == state_before && self.checks_green(h)? {
+                let (quiet, told) = self.tl(|t| {
+                    t.quiet_turns += 1;
+                    (t.quiet_turns, std::mem::replace(&mut t.quiet_told, true))
+                });
+                if quiet >= QUIET_TURNS_AFTER_PASS {
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("checks_passed_quiet")), ("turns", json!(quiet))]));
+                    if let Some(final_) = self.finish_at_limit(h, turn + 1, "checks_passed_quiet").await? {
+                        return Ok(self.with_summary(final_));
+                    }
+                    // Nothing was delivered (no source with content, or a refusal): the job goes on as
+                    // before, not as one at a limit.
+                    self.tl(|t| {
+                        t.limit_reached = None;
+                        t.quiet_turns = 0;
+                    });
+                } else if !told {
+                    self.host_note(&format!("Every check you ran passed at its last run, and your last turn changed no file. If the work is done, call finish now to deliver it. After {} more turns in a row that change no file, the job delivers the files as they are, with what ran.", QUIET_TURNS_AFTER_PASS - 1));
+                }
+            } else {
+                self.tl(|t| t.quiet_turns = 0);
+            }
+            if progressed || state_after != state_before {
                 self.tl(|t| t.idle_turns = 0);
             } else {
                 let idle = self.tl(|t| {
