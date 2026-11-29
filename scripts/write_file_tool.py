@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import mimetypes
+import re
 import threading
 import uuid
 import zipfile
@@ -206,6 +207,11 @@ NO_ENGINE = ("Il motore delle tabelle di Earendel non risponde ora. Non dare cif
              "persona che la tabella non si è potuta interrogare.")
 UNPREPARED = "Non riesco a preparare la tabella: {}. Dillo alla persona con queste parole e non dare cifre."
 NOT_SAVED = "Non ho creato il file: il salvataggio nella chat non è riuscito."
+UNAVAILABLE_FORMAT = ('Non ho creato il file: il formato {} non si può creare qui. Posso crearlo in PDF, Word (.docx), '
+                      'Excel (.xlsx), CSV, Markdown (.md) o testo (.txt).')
+NO_PPTX = ('Non ho creato il file: PowerPoint (.pptx) non è disponibile qui. Posso fare la presentazione in PDF '
+           '(una pagina per diapositiva, separate da una riga ---) o in Word (.docx).')
+PDF_UNREADABLE = 'Non ho creato il file: il PDF prodotto non si riapre con il suo testo.'
 # What the tools answer the model and the person in the English app (2026-11-29), keyed by the Italian.
 ENGLISH = {
     TOTALS_NOTE: 'The sums in "totals" are exact sums over all {} rows found, the ones not shown included: use them as they are.',
@@ -223,6 +229,11 @@ ENGLISH = {
     'Non ho creato il file: manca il contenuto completo.': 'I did not create the file: the complete content is missing.',
     "Non ho creato il file: manca l'utente della chat.": "I did not create the file: the chat's user is missing.",
     NOT_SAVED: 'I did not create the file: saving in the chat failed.',
+    UNAVAILABLE_FORMAT: 'I did not create the file: the {} format cannot be made here. I can make it as PDF, Word (.docx), '
+                        'Excel (.xlsx), CSV, Markdown (.md) or text (.txt).',
+    NO_PPTX: 'I did not create the file: PowerPoint (.pptx) is not available here. I can make the presentation as PDF '
+             '(one page per slide, separated by a --- line) or as Word (.docx).',
+    PDF_UNREADABLE: 'I did not create the file: the PDF produced does not open again with its text.',
     'Non ho creato niente: serve un nome di file, per esempio nota.txt.': 'I created nothing: a file name is needed, for example note.txt.',
     'Non ho creato niente: il testo è troppo lungo.': 'I created nothing: the text is too long.',
 }
@@ -351,7 +362,7 @@ class Tools:
         """
         Crea un file nella chat, pronto da aprire e scaricare. Usalo ogni volta che serve creare, salvare o esportare un file, di qualunque tipo.
         :param path: Solo per TXT esatto da blocco ometti questo argomento; negli altri casi nome del file, per esempio nota.txt, relazione.pdf, dati.xlsx o codice/script.py
-        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx e xlsx passa il testo del documento.
+        :param content: Il contenuto completo. Solo per esportazione TXT esatta da blocco, ometti questo argomento: il testo è già nella richiesta. Negli altri casi è obbligatorio. Per pdf, docx e pptx scrivi il testo in Markdown (# titoli, - elenchi, una riga --- per una nuova pagina o diapositiva): il file vero lo crea lo strumento. Per xlsx e csv righe CSV o una tabella Markdown.
         """
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         supplied = metadata.get('earendel_file_contract')
@@ -504,6 +515,8 @@ def prepare(path: str, content: str) -> tuple[str, bytes]:
     payload = render(suffix, content)
     if not payload:
         payload = b"\n"
+    if suffix == ".pdf" and not pdf_readable(payload, content):
+        raise ValueError(say(PDF_UNREADABLE))
     return name, payload
 
 
@@ -542,6 +555,10 @@ async def store(name: str, payload: bytes, user) -> str:
     return file_id
 
 
+# Formats with no writer here: a plain answer, never text saved under a binary name.
+NOT_MADE_HERE = ('.doc', '.xls', '.ppt', '.key', '.pages', '.numbers', '.odt', '.ods', '.odp')
+
+
 def render(suffix: str, content: str) -> bytes:
     if suffix == ".pdf":
         return pdf_bytes(content)
@@ -549,48 +566,137 @@ def render(suffix: str, content: str) -> bytes:
         return docx_bytes(content)
     if suffix == ".xlsx":
         return xlsx_bytes(content)
+    if suffix == ".pptx":
+        return pptx_bytes(content)
+    if suffix == ".csv" and md_rows(content):
+        out = io.StringIO()
+        csv.writer(out, lineterminator="\n").writerows(md_rows(content))
+        return out.getvalue().encode("utf-8")
+    if suffix in NOT_MADE_HERE:
+        raise ValueError(say(UNAVAILABLE_FORMAT).format(suffix))
     return content.encode("utf-8")
 
 
+def inline(text: str) -> str:
+    """Markdown's inline marks taken away: **bold**, __bold__, `code`, [text](link), ![alt](image)."""
+    text = re.sub(r'!\[([^\]]*)\]\([^)]*\)', r'\1', text)
+    text = re.sub(r'\[([^\]]+)\]\(([^)]+)\)', r'\1 (\2)', text)
+    text = re.sub(r'(\*\*|__)(.+?)\1', r'\2', text)
+    return text.replace('`', '')
+
+
+def md_blocks(text: str) -> list:
+    """The content as blocks: ('h1'|'h2'|'h3', text), ('item', '• text'), ('row', cells), ('break', ''),
+    ('text', line). The model writes Markdown or plain text; both read the same way."""
+    blocks = []
+    for raw in text.replace('\r\n', '\n').split('\n'):
+        line = raw.rstrip()
+        bare = line.strip()
+        if re.fullmatch(r'-{3,}|\*{3,}|_{3,}', bare):
+            blocks.append(('break', ''))
+            continue
+        heading = re.match(r'(#{1,6})\s+(.*)', bare)
+        if heading:
+            blocks.append((f'h{min(len(heading.group(1)), 3)}', inline(heading.group(2).rstrip('#').strip())))
+            continue
+        if len(bare) > 1 and bare.startswith('|') and bare.endswith('|'):
+            cells = [cell.strip() for cell in bare[1:-1].split('|')]
+            if not all(re.fullmatch(r':?-{2,}:?', cell) for cell in cells):
+                blocks.append(('row', [inline(cell) for cell in cells]))
+            continue
+        item = re.match(r'([-*+])\s+(.*)', bare)
+        if item:
+            blocks.append(('item', '\u2022 ' + inline(item.group(2))))
+            continue
+        blocks.append(('text', inline(line) if bare else ''))
+    return blocks
+
+
+def md_rows(text: str) -> list:
+    """The rows of the Markdown tables in the content (header included), or []."""
+    return [value for kind, value in md_blocks(text) if kind == 'row']
+
+
+# Size and leading of each block in the PDF; the wrap width follows the size (Helvetica, A4, 50 pt margins).
+PDF_STYLE = {'h1': ('F2', 22, 30), 'h2': ('F2', 16, 24), 'h3': ('F2', 13, 19)}
+PDF_BODY = ('F1', 11, 15)
+
+
 def pdf_bytes(text: str) -> bytes:
-    lines = []
-    for paragraph in text.splitlines() or [""]:
-        wrapped = wrap(paragraph, 90)
-        lines.extend(wrapped or [""])
-    pages = [lines[index : index + 48] for index in range(0, len(lines), 48)] or [[""]]
+    """A4 pages from the content: headings in Helvetica-Bold, bullets, tables as rows; a --- line starts a
+    new page (a presentation: one page per slide). WinAnsi encoding, so «—», «€» and curly quotes stay."""
+    pages, page, y = [], [], 792
+    for kind, value in md_blocks(text):
+        if kind == 'break':
+            if page:
+                pages.append(page)
+            page, y = [], 792
+            continue
+        font, size, leading = PDF_STYLE.get(kind, PDF_BODY)
+        value = '   '.join(value) if kind == 'row' else value
+        if kind in PDF_STYLE and page:
+            y -= leading // 2
+        for piece in wrap(value, int(990 / size)) or ['']:
+            if y < 50:
+                pages.append(page)
+                page, y = [], 792
+            if piece:
+                page.append((font, size, y, piece))
+            y -= leading
+    if page or not pages:
+        pages.append(page)
     font_id = 3 + 2 * len(pages)
     kids = " ".join(f"{3 + 2 * index} 0 R" for index in range(len(pages)))
     objects = {
         1: b"<< /Type /Catalog /Pages 2 0 R >>",
         2: f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>".encode(),
         font_id: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        font_id + 1: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>",
     }
-    for index, page in enumerate(pages):
+    for index, lines in enumerate(pages):
         page_id = 3 + 2 * index
         stream_id = page_id + 1
-        stream = page_stream(page)
+        stream = page_stream(lines)
         objects[stream_id] = (
             f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"
         )
         objects[page_id] = (
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-            f"/Contents {stream_id} 0 R /Resources << /Font << /F1 {font_id} 0 R >> >> >>"
+            f"/Contents {stream_id} 0 R /Resources << /Font << /F1 {font_id} 0 R /F2 {font_id + 1} 0 R >> >> >>"
         ).encode()
     return assemble(objects)
 
 
-def page_stream(lines: list[str]) -> bytes:
-    commands = ["BT", "/F1 11 Tf", "50 800 Td", "14 TL"]
-    for line in lines:
-        commands.append(f"({pdf_escape(line)}) Tj")
-        commands.append("T*")
-    commands.append("ET")
-    return "\n".join(commands).encode("latin-1", "replace")
+def page_stream(lines: list) -> bytes:
+    commands = []
+    for font, size, y, text in lines:
+        commands.append(f"BT /{font} {size} Tf 50 {y} Td ({pdf_escape(text)}) Tj ET")
+    return "\n".join(commands).encode("cp1252", "replace")
 
 
 def pdf_escape(text: str) -> str:
-    encoded = text.encode("latin-1", "replace").decode("latin-1")
+    encoded = text.encode("cp1252", "replace").decode("cp1252")
     return encoded.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def pdf_readable(payload: bytes, content: str) -> bool:
+    """The PDF opens again: pages above zero and, when there was text, text read back from them. With the
+    bundle's pypdf it is opened as a reader would; without it, its page tree and shown text are checked."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        PdfReader = None
+    try:
+        if PdfReader is not None:
+            reader = PdfReader(io.BytesIO(payload))
+            text = "".join(page.extract_text() or "" for page in reader.pages)
+            return len(reader.pages) > 0 and (bool(text.strip()) or not content.strip())
+        count = re.search(rb"/Type /Pages /Kids \[[^\]]*\] /Count (\d+)", payload)
+        shown = re.search(rb"\((?:\\.|[^\\)])+\) Tj", payload)
+        return bool(count) and int(count.group(1)) > 0 and payload.rstrip().endswith(b"%%EOF") \
+            and (bool(shown) or not content.strip())
+    except Exception:
+        return False
 
 
 def wrap(text: str, width: int) -> list[str]:
@@ -638,11 +744,21 @@ def assemble(objects: dict[int, bytes]) -> bytes:
     return b"".join(chunks)
 
 
+DOCX_SIZE = {'h1': 40, 'h2': 32, 'h3': 26}
+
+
 def docx_bytes(text: str) -> bytes:
+    """Word paragraphs from the content: headings bold and larger, bullets, table rows tab-separated,
+    a --- line a page break."""
     paragraphs = []
-    for line in text.splitlines() or [""]:
+    for kind, value in md_blocks(text) or [('text', '')]:
+        if kind == 'break':
+            paragraphs.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+            continue
+        value = '\t'.join(value) if kind == 'row' else value
+        style = f'<w:rPr><w:b/><w:sz w:val="{DOCX_SIZE[kind]}"/></w:rPr>' if kind in DOCX_SIZE else ''
         paragraphs.append(
-            f"<w:p><w:r><w:t xml:space=\"preserve\">{xml_escape(line)}</w:t></w:r></w:p>"
+            f"<w:p><w:r>{style}<w:t xml:space=\"preserve\">{xml_escape(value)}</w:t></w:r></w:p>"
         )
     document = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -671,7 +787,7 @@ def docx_bytes(text: str) -> bytes:
 
 
 def xlsx_bytes(text: str) -> bytes:
-    rows = list(csv.reader(io.StringIO(text if text.strip() else "")))
+    rows = md_rows(text) or list(csv.reader(io.StringIO(text if text.strip() else "")))
     if not rows:
         rows = [[""]]
     sheet_rows = []
@@ -732,6 +848,40 @@ def xlsx_bytes(text: str) -> bytes:
     )
 
 
+def pptx_bytes(text: str) -> bytes:
+    """A PowerPoint deck with the bundle's python-pptx: each # or ## heading, or a --- line, starts a
+    slide; the lines under it are its bullets. Without the library, a plain answer (NO_PPTX)."""
+    try:
+        from pptx import Presentation
+    except ImportError:
+        raise ValueError(say(NO_PPTX))
+    slides, current = [], None
+    for kind, value in md_blocks(text):
+        if kind == 'break':
+            current = None
+            continue
+        if kind in ('h1', 'h2'):
+            current = [value, []]
+            slides.append(current)
+            continue
+        if kind == 'text' and not value:
+            continue
+        if current is None:
+            current = ['', []]
+            slides.append(current)
+        current[1].append('   '.join(value) if kind == 'row' else value.removeprefix('\u2022 '))
+    deck = Presentation()
+    for title, lines in slides or [['', []]]:
+        slide = deck.slides.add_slide(deck.slide_layouts[1])
+        slide.shapes.title.text = title
+        frame = slide.placeholders[1].text_frame
+        for index, line in enumerate(lines):
+            (frame.paragraphs[0] if index == 0 else frame.add_paragraph()).text = line
+    buffer = io.BytesIO()
+    deck.save(buffer)
+    return buffer.getvalue()
+
+
 def column_name(index: int) -> str:
     name = ""
     index += 1
@@ -768,7 +918,7 @@ TOOL_DOCS_EN = {
 """,
     'write_file': """Creates a file in the chat, ready to open and download. Use it every time a file of any type needs to be created, saved or exported.
 :param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py
-:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx and xlsx pass the document's text.
+:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx and pptx write the text in Markdown (# headings, - lists, a --- line for a new page or slide): the tool makes the real file. For xlsx and csv, CSV rows or a Markdown table.
 """,
 }
 if earendel_english():
