@@ -156,12 +156,24 @@ pub const SHELL_ARGV: [&str; 2] = ["/bin/sh", "-c"];
 pub const TOOL_INSTRUCTION: &str = include_str!("jobs_texts/tools_tool_instruction.txt");
 /// The sentence of [`TOOL_INSTRUCTION`] that states the protected terminal's wall, and what an
 /// open terminal's job reads in its place (Settings › Security › Arc's terminal).
-pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no network except the loopback ports in $EARENDEL_TEST_PORTS, and nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
+pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no network except pip, npm and cargo downloading from their official registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org) through Earendel's proxy, and the loopback ports in $EARENDEL_TEST_PORTS; nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
 pub const TERMINAL_OPEN: &str = "The person opened this terminal for the job: it is the Mac's own, with the network and every folder and program their account reaches, and libraries can be downloaded. Work in the project folder unless the request needs something outside it: what a command changes outside the project the person cannot undo from the app.";
+/// The sentence of [`TOOL_INSTRUCTION`] that says where libraries come from (the protected and the
+/// open terminal: the registries, the mirror without network).
+pub const TERMINAL_LIBRARIES: &str = "Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).";
+/// What a strict job (the sandbox with no proxy: the bench, the tests) reads in place of the two
+/// sentences above: no network at all, libraries from the mirror only.
+pub const TERMINAL_WALL_STRICT: &str = "Outside the project the terminal is closed: no network except the loopback ports in $EARENDEL_TEST_PORTS, and nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
+pub const TERMINAL_LIBRARIES_STRICT: &str = "Libraries come from the offline mirror (the read_skill tool with name offline-packages lists them; it is a tool, not a command): pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust.";
 
-/// The system instruction for a job whose terminal is at `level` ("open" swaps the wall sentence).
+/// The system instruction for a job whose terminal is at `level`: "open" swaps the wall sentence,
+/// "strict" (no registry proxy) the wall and the libraries sentences.
 pub fn instruction_for(instruction: &str, level: &str) -> String {
-    if level == "open" { instruction.replace(TERMINAL_WALL, TERMINAL_OPEN) } else { instruction.to_string() }
+    match level {
+        "open" => instruction.replace(TERMINAL_WALL, TERMINAL_OPEN),
+        "strict" => instruction.replace(TERMINAL_WALL, TERMINAL_WALL_STRICT).replace(TERMINAL_LIBRARIES, TERMINAL_LIBRARIES_STRICT),
+        _ => instruction.to_string(),
+    }
 }
 /// The same instruction for jobs without the shell (bench/run.py --no-shell), as before 2026-10-24.
 pub const NO_SHELL_INSTRUCTION: &str = include_str!("jobs_texts/tools_no_shell_instruction.txt");
@@ -1195,6 +1207,12 @@ mod environment_gap_tests {
         assert_eq!(instruction_for(TOOL_INSTRUCTION, "ask"), TOOL_INSTRUCTION);
         let open = instruction_for(TOOL_INSTRUCTION, "open");
         assert!(open.contains(TERMINAL_OPEN) && !open.contains("is closed"), "{open}");
+        // Founder, 2026-11-29: tools download from the official registries; the strict sandbox has no
+        // proxy and is told so.
+        assert!(TOOL_INSTRUCTION.contains(TERMINAL_LIBRARIES) && TERMINAL_WALL.contains("registry.npmjs.org"));
+        let strict = instruction_for(TOOL_INSTRUCTION, "strict");
+        assert!(strict.contains(TERMINAL_WALL_STRICT) && strict.contains(TERMINAL_LIBRARIES_STRICT), "{strict}");
+        assert!(!strict.contains("pypi.org") && !strict.contains("download from the official registries"), "{strict}");
         let run_command = tools().as_array().unwrap().iter().find(|t| t["function"]["name"] == "run_command").unwrap()["function"]["description"].as_str().unwrap().to_string();
         for text in [TOOL_INSTRUCTION, run_command.as_str()] {
             assert!(!text.contains("only in build/") && text.contains("anywhere in the project") && text.contains("pytest") && text.contains("cargo"), "{text}");

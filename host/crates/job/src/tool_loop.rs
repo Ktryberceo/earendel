@@ -377,6 +377,10 @@ pub fn wall_sign_in(output: &str, root: &str) -> Option<&'static str> {
         return Some("install");
     }
     // The resolver's codes as written (in lower case «FileNotFoundError» holds «enotfound»).
+    // The registry proxy's refusal (sandbox registry_proxy::REFUSED): a host not on its list.
+    if any(&["forbidden by earendel", "method not allowed by earendel"]) {
+        return Some("network");
+    }
     if any(&["could not resolve host", "couldn't resolve host", "name or service not known", "nodename nor servname provided", "temporary failure in name resolution",
              "network is unreachable", "failed to connect to", "urlopen error"]) || output.contains("ENOTFOUND") || output.contains("EAI_AGAIN") {
         return Some("network");
@@ -437,10 +441,10 @@ pub fn missing_library(output: &str) -> Option<String> {
 fn wall_note(kind: &str, output: &str) -> String {
     match kind {
         "install" => {
-            let which = missing_library(output).map(|name| format!("«{name}» is not in the offline mirror")).unwrap_or_else(|| "That library is not in the offline mirror".to_string());
-            format!("{which} and this terminal has no network, so it cannot be downloaded. Install the others without it (one name per command shows which are there; the read_skill tool with name offline-packages lists them all), do without that one, and say so in the delivery. Do not retry the same install.")
+            let which = missing_library(output).map(|name| format!("«{name}» was not found")).unwrap_or_else(|| "That library was not found".to_string());
+            format!("{which}: not in its official registry (check the name and the version), and, when the Mac has no network, not in the offline mirror either. Install the others without it (one name per command shows which are there; the read_skill tool with name offline-packages lists the mirror), do without that one, and say so in the delivery. Do not retry the same install.")
         }
-        "network" => "This terminal has no network: only the loopback ports in $EARENDEL_TEST_PORTS answer (a server you start listens on 127.0.0.1 at one of them). Do not retry the download: use what is on this Mac and say so in the delivery.".to_string(),
+        "network" => "This terminal reaches only the official package registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org), through Earendel's proxy for pip, npm and cargo, and the loopback ports in $EARENDEL_TEST_PORTS (a server you start listens on 127.0.0.1 at one of them); any other host stays closed. Do not retry: use what is on this Mac or a library from those registries, and say so in the delivery.".to_string(),
         _ => "That is outside the project folder, and this terminal is closed there: nothing is read or written outside the project (not /tmp, not the home folder). Keep every file inside the project folder; temporary files go in $TMPDIR.".to_string(),
     }
 }
