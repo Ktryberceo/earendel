@@ -570,9 +570,18 @@ pub struct ChatStream {
     pub upstream_error: Option<Value>,
     content_repeats: Repeats,
     thinking_repeats: Repeats,
+    /// Whether the text is watched for repetition: not when the text is the file itself (a turn
+    /// offered no tool writes its page as text).
+    check_content: bool,
 }
 
 impl ChatStream {
+    /// The text is the delivery (no tool offered): only the reasoning is watched for repetition.
+    pub fn without_content_check(mut self) -> Self {
+        self.check_content = false;
+        self
+    }
+
     /// `think_budget` is applied only when truthy, as `if think_budget and …`.
     pub fn new(model: &str, think_budget: Option<f64>, max_plan_bytes: usize) -> Self {
         ChatStream {
@@ -591,6 +600,7 @@ impl ChatStream {
             upstream_error: None,
             content_repeats: Repeats::default(),
             thinking_repeats: Repeats::default(),
+            check_content: true,
         }
     }
 
@@ -674,7 +684,7 @@ impl ChatStream {
             sink.progress(self.outputbytes, self.thinkingbytes)?;
         }
         // A model looping on the same lines: this turn stops here (founder decision 2026-11-29).
-        let repeating_content = self.content_repeats.push(fragment);
+        let repeating_content = self.check_content && self.content_repeats.push(fragment);
         if repeating_content | self.thinking_repeats.push(thinking) {
             return Err(code(REPEATING));
         }
@@ -735,7 +745,6 @@ pub struct PlanStream {
     pub thinkingbytes: usize,
     pub upstream_error: Option<Value>,
     durations: Option<Map<String, Value>>,
-    repeats: Repeats,
     thought_repeats: Repeats,
 }
 
@@ -754,7 +763,6 @@ impl PlanStream {
             thinkingbytes: 0,
             upstream_error: None,
             durations: None,
-            repeats: Repeats::default(),
             thought_repeats: Repeats::default(),
         }
     }
@@ -826,8 +834,8 @@ impl PlanStream {
         if !fragment.is_empty() || !thinking.is_empty() {
             sink.progress(self.outputbytes, self.thinkingbytes)?;
         }
-        let repeating = self.repeats.push(fragment);
-        if repeating | self.thought_repeats.push(thinking) {
+        // The content is the plan (structured output): only the reasoning is watched.
+        if self.thought_repeats.push(thinking) {
             return Err(code(REPEATING));
         }
         if dict_get(&response, "done") == Some(&Value::Bool(true)) {
@@ -958,9 +966,16 @@ mod tests {
         assert_eq!(feed("content", &normal), Ok(()), "braces, blank lines and varying rows");
         let few: Vec<String> = (0..20).map(|_| "Running the tests again.\n".to_string()).collect();
         assert_eq!(feed("thinking", &few), Ok(()), "twenty repeats are not yet a loop");
+        // Text that is the file itself (a direct page, a plan's JSON) may repeat a line by design: only
+        // its reasoning is watched.
+        let cells: String = (0..64).map(|_| frame("content", "<div class=\"cell\"></div>\n")).collect();
+        let mut page = ChatStream::new("m", None, MAX_PLAN_BYTES).without_content_check();
+        assert_eq!(page.feed(cells.as_bytes(), 0.0, &mut NoSink), Ok(()), "a grid of identical cells");
         let mut plan = PlanStream::new("m", MAX_PLAN_BYTES);
-        let looping = same.iter().map(|l| frame("content", l)).collect::<String>();
-        assert_eq!(plan.feed(looping.as_bytes(), 0.0, &mut NoSink), Err(code(REPEATING)));
+        assert_eq!(plan.feed(cells.as_bytes(), 0.0, &mut NoSink), Ok(()), "a plan's content is the plan");
+        let mut plan = PlanStream::new("m", MAX_PLAN_BYTES);
+        let looping = same.iter().map(|l| frame("thinking", l)).collect::<String>();
+        assert_eq!(plan.feed(looping.as_bytes(), 0.0, &mut NoSink), Err(code(REPEATING)), "its reasoning is watched");
     }
 
     /// The embedded engine names a tool call when it begins (`earendel_call`): the sink hears it, and

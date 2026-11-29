@@ -457,6 +457,11 @@ pub(crate) async fn chat_turn_with_budget(
     let request = t.request_with_budget(budget);
     let started = Instant::now();
     let mut lines = ChatStream::new(&t.model, t.think_budget, t.max_plan_bytes);
+    // A turn offered no tool writes its delivery as text (a direct page, a brief's JSON): only its
+    // reasoning is watched for repetition.
+    if !t.tools.as_array().is_some_and(|tools| !tools.is_empty()) {
+        lines = lines.without_content_check();
+    }
     let outcome = bounded(
         t.timeout,
         cancel,
@@ -1281,6 +1286,28 @@ mod tests {
             slow.silence_s = Some(0.5);
             let (reply, _) = chat_turn(&slow, &mut NoSink, never()).await.unwrap();
             assert_eq!(reply["content"], json!("ok"));
+        });
+    }
+
+    /// Review of 575cedd6: a turn offered no tool writes its page as text, where a line may repeat by
+    /// design (a grid of identical cells): its text is not watched for repetition; a tool turn's is.
+    #[test]
+    fn a_page_written_as_text_may_repeat_a_line() {
+        crate::bridge::block_on(async {
+            let mut body = String::new();
+            for _ in 0..64 {
+                body.push_str(&format!("{}\n", json!({"model": "m", "done": false, "message": {"content": "<div class=\"cell\"></div>\n"}})));
+            }
+            body.push_str(&format!("{}\n", json!({"model": "m", "done": true, "message": {"content": ""}})));
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes();
+            let (port, _) = serve(reply.clone(), false).await;
+            let (page, _) = chat_turn(&turn(port, 5.0), &mut NoSink, never()).await.unwrap();
+            assert_eq!(page["content"].as_str().unwrap().lines().count(), 64);
+            let (port, _) = serve(reply, false).await;
+            let mut tooled = turn(port, 5.0);
+            tooled.tools = json!([{"type": "function", "function": {"name": "write_file"}}]);
+            let Raised(e) = chat_turn(&tooled, &mut NoSink, never()).await.unwrap_err();
+            assert_eq!(e["args"], json!(["model_repeating"]));
         });
     }
 
