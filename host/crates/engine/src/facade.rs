@@ -1038,13 +1038,22 @@ fn is_light(inner: &Inner, id: &str) -> bool {
     catalog_now(inner).entries.iter().any(|e| e.router_id() == id && e.role == Role::Light)
 }
 
-/// Developer jobs open now: one open longer than `job_hold_max` is dropped, wherever jobs are
-/// counted (audit 2026-11-29: they were dropped only while Light was held out, so a job never
-/// closed kept the engine busy for good in one-model mode).
+/// Developer jobs open now: one with no model request for longer than `job_hold_max` is dropped,
+/// wherever jobs are counted (audit 2026-11-29: they were dropped only while Light was held out, so
+/// a job never closed kept the engine busy for good in one-model mode). The hold runs from the last
+/// request ([`touch_jobs`]), never from the opening: a job slower than the hold is not cut.
 fn open_jobs(inner: &Inner) -> usize {
     let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
     jobs.retain(|opened| opened.elapsed() < inner.cfg.job_hold_max);
     jobs.len()
+}
+
+/// A model request starts or ends: the open jobs' holds run again from now. Requests carry no job
+/// id, so any request refreshes every open job; a job the host never closed still goes
+/// `job_hold_max` after the last request.
+fn touch_jobs(inner: &Inner) {
+    let now = Instant::now();
+    inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().for_each(|t| *t = now);
 }
 
 /// Whether Light is still kept out for open jobs; holds older than `job_hold_max` are dropped.
@@ -1257,6 +1266,7 @@ impl<'a> InFlight<'a> {
 
     fn enter(inner: &'a Inner, id: &str, requested: &Value, explicit: bool) -> InFlight<'a> {
         wait_for_step_down(inner, id);
+        touch_jobs(inner);
         {
             let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
             let k = keep.entry(id.into()).or_default();
@@ -1307,6 +1317,7 @@ impl Drop for InFlight<'_> {
 fn leave(inner: &Inner, id: &str, requested_keep: Option<Option<Duration>>) {
     {
         let default = inner.cfg.keep_alive_default;
+        touch_jobs(inner);
         let job_open = open_jobs(inner) > 0;
         let unload_now = {
             let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());

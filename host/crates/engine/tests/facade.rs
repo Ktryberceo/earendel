@@ -3182,3 +3182,24 @@ fn a_job_never_closed_stops_counting_after_the_hold() {
     let again: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(again["jobs"], json!(1), "{again}");
 }
+
+/// Review 2026-11-29 of the hold above: it was measured from the job's opening, so a real job
+/// slower than the hold (a slow model is never cut) stopped counting while its requests still came.
+/// The hold runs from the job's last request: a job still calling the model stays open.
+#[test]
+fn a_job_still_calling_the_model_keeps_counting_past_the_hold() {
+    let w = world_with(vec![], |c| {
+        c.one_model = true;
+        c.job_hold_max = Duration::from_millis(600);
+    });
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(opened["jobs"], json!(1), "{opened}");
+    for _ in 0..5 {
+        std::thread::sleep(Duration::from_millis(250));
+        let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+        assert_eq!(status, 200);
+    }
+    // 1.25 s after the opening, 0.25 s after its last request: still open, so the next job is the second.
+    let again: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(again["jobs"], json!(2), "{again}");
+}
