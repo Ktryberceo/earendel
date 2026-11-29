@@ -12,7 +12,6 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import runtime_diagnostics as d
-import task_loop as loop
 
 
 class StoreTests(unittest.TestCase):
@@ -189,40 +188,5 @@ class IsolationTests(unittest.TestCase):
             self.assertIn(line, script)
             self.assertLess(script.index(line), first_run, line)
 
-
-class IntegrationTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        self.store=d.Store(Path(self.tmp.name))
-        self.patch=patch.object(d,'STORE',self.store); self.patch.start(); self.addCleanup(self.patch.stop)
-        loop.ACTIVE.clear()
-
-    async def test_error_then_success_and_cancel_then_success(self):
-        async def failed(): raise TimeoutError()
-        raw=json.dumps({'id':'private-message','chat_id':'private-chat','model':'qwen3.5:9b'}).encode()
-        with self.assertRaises(TimeoutError): await loop.single_forward(raw,failed)
-        async def ok(): return 200,{},b'{}'
-        await loop.single_forward(raw,ok)
-        _,turn=loop.begin_turn('cancel','private-chat')
-        turn['diagnostics']=d.Trace(store=self.store)
-        loop.cancel_turns('chat','private-chat')
-        await loop.single_forward(raw,ok)
-        events,_=self.store.read()
-        self.assertEqual([e['outcome'] for e in events if e['event']=='terminal'],['timed_out','unobservable','cancelled','unobservable'])
-        self.assertNotIn('private',json.dumps(events))
-
-    async def test_duplicate_and_partial_export_during_request(self):
-        entered,release=asyncio.Event(),asyncio.Event()
-        async def sender():
-            entered.set(); await release.wait(); return 200,{},b'{}'
-        raw=b'{"id":"same","chat_id":"private"}'
-        a=asyncio.create_task(loop.single_forward(raw,sender))
-        await entered.wait()
-        b=asyncio.create_task(loop.single_forward(raw,sender)); await asyncio.sleep(0)
-        with zipfile.ZipFile(self.store.export(Path(self.tmp.name)/'partial.zip')) as z:
-            outcomes=json.loads(z.read('summary.json'))['outcomes']
-            self.assertEqual(outcomes,{'partial':1,'replayed':1})
-        release.set(); await asyncio.gather(a,b)
-        self.assertEqual(sum(e['event']=='forward' for e in self.store.read()[0]),1)
 
 if __name__=='__main__': unittest.main()

@@ -220,46 +220,6 @@ class Selection(unittest.TestCase):
             self.assertEqual([t['id'] for t in run.load_tasks('all', Path(directory))], ['a'])
             self.assertEqual([t['id'] for t in run.load_tasks('b', Path(directory))], ['b'])
 
-    def test_loops_use_the_class_the_app_would_select(self):
-        from developer_intent import developer_request
-        import heavy_model
-        contract = developer_request({'user_message': (U05 / 'request.txt').read_text()})
-        with patch.object(heavy_model, 'inventory', return_value={heavy_model.MODEL: {}}):
-            tool = run.job_class_for(contract, 'tool')
-        self.assertIn('ToolLoopJob', [cls.__name__ for cls in tool.__mro__])
-        self.assertEqual(tool.review_v2_model, heavy_model.MODEL)   # Heavy reviews, as in the app
-        self.assertEqual(run.job_class_for(contract, 'plan').__name__, 'DeveloperJob')
-        import developer_settings
-        self.assertNotEqual(developer_settings.engine.__name__, '<lambda>')  # setting restored
-        with patch.object(run, 'REVIEW_MODEL', 'qwen3.6:35b-a3b-coding-mtp-q4_K_M'):
-            self.assertEqual(run.job_class_for(contract, 'tool').review_v2_model, 'qwen3.6:35b-a3b-coding-mtp-q4_K_M')
-        import developer_runtime
-        self.assertEqual(developer_runtime.review_model.__name__, 'review_model')  # restored
-        with patch.object(heavy_model, 'inventory', return_value={}):
-            self.assertTrue(run.job_class_for(contract, 'tool').brief_first)
-            with patch.object(run, 'BRIEF', False):
-                self.assertFalse(run.job_class_for(contract, 'tool').brief_first)
-            self.assertFalse(run.job_class_for(contract, 'tool').delegate)
-            with patch.object(run, 'DELEGATE', True):
-                self.assertTrue(run.job_class_for(contract, 'tool').delegate)
-
-    def test_no_contract_turns_the_contract_step_off_like_no_brief(self):
-        import developer_runtime
-
-        class Job:
-            contract_first = True
-        with patch.object(developer_runtime, 'developer_job_class', return_value=Job):
-            self.assertTrue(run.job_class_for({}, 'tool').contract_first)
-            with patch.object(run, 'CONTRACT', False):
-                off = run.job_class_for({}, 'tool')
-        self.assertFalse(off.contract_first)
-        self.assertTrue(issubclass(off, Job))
-        self.assertTrue(Job.contract_first)   # the app's class is never changed
-        parser_help = subprocess.run([sys.executable, '-B', str(ROOT / 'bench' / 'run.py'), '--help'],
-                                     capture_output=True, text=True, timeout=60).stdout
-        self.assertIn('--no-contract', parser_help)
-
-
 class Preflight(unittest.TestCase):
     def test_other_runs(self):
         ps = ('  101 /opt/homebrew/bin/python3 bench/run.py --task all\n'

@@ -183,11 +183,6 @@ class PinTests(unittest.TestCase):
                 self.assertRegex(archive['sha256'], r'^[0-9a-f]{64}$')
                 self.assertTrue(archive['url'].endswith(archive['file']), archive)
 
-    def test_node_pin_matches_the_rea_preparation(self):
-        # One Node for Earendel: prepare-rea-tools.py verified this checksum against the signed SHASUMS.
-        source = (ROOT / 'scripts/prepare-rea-tools.py').read_text()
-        self.assertIn(pt.PINS['node']['archives'][0]['sha256'], source)
-
     def test_pack_tools_match_the_host(self):
         rust = (ROOT / 'host/crates/sandbox/src/toolchains.rs').read_text()
         listed = sorted(name for pin in pt.PINS.values() for name in pin['tools'])

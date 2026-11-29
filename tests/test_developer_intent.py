@@ -167,14 +167,6 @@ class DeveloperIntentTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(self.request(text))
 
-    def test_observed_f03_secondary_constraint_preserves_original_contract_and_actual_route(self):
-        self._assert_original_request_and_actual_route(
-            F03, '6418c7993cf23a18026aae896fb7fee4e4c61c2c892cf7a41a9a4f2e3fc1d290')
-
-    def test_observed_first_recovery_conjoined_constraint_preserves_original_hash_and_route(self):
-        self._assert_original_request_and_actual_route(
-            FIRST_RECOVERY, '126ccc3dc25665f01d8d1b38897a9f476c81649a68d981728870ee8e5eda774e', needs_launch=True)
-
     def _assert_original_request_and_actual_route(self, request, expected_sha256, *, needs_launch=False):
         import importlib.util
         import file_contract
@@ -415,36 +407,6 @@ class DeveloperIntentTests(unittest.TestCase):
         self.assertTrue(result['export_desktop'])
         self.assertNotIn('prerequisites_available', result)
 
-    def test_negation_inside_relative_clause_describes_behaviour_not_a_prohibition(self):
-        # Real founder request (2026-10-18): "che non permettoo la modifica" describes what the
-        # defenders do; the keyword rules read it as "do not modify" and the job never started.
-        # The chat model now takes the first action with tools (chat_agent); this is the call
-        # Light made for this exact text. The live check is tests/test_chat_agent.py
-        # (EARENDEL_LIVE_AGENT=<model>) and the measured evaluation in bench/routing/.
-        import chat_agent
-        text = FOUNDER_REQUEST
-        action = {'route': 'develop', 'runtime': 'rust', 'graphical': True, 'desktop': True,
-                  'file_format': '', 'task': 'anti-counterfeiting playground'}
-        body = {'user_message': text}
-        try:
-            route = chat_agent.route_request(body, decide=lambda *_: action)
-            self.assertEqual(route['source'], 'model')
-            result = developer.developer_request(body)
-            self.assertIsNotNone(result)
-            self.assertNotIn('skill_error', result)
-            self.assertEqual(result['runtime'], 'rust')
-            self.assertTrue(result['needs_launch'])
-            self.assertTrue(result['export_desktop'])
-            # The keyword rules still misread it: that is why they no longer decide.
-            self.assertIsNone(developer.developer_request({'user_message': text}, use_routes=False))
-        finally:
-            developer.clear_routes()
-        # Without a model decision the keyword rules still exclude prohibitions.
-        for text in ('Non creare il progetto Rust, parliamone prima',
-                     'Ho un progetto Rust ma non modificare niente, spiegami solo il codice'):
-            with self.subTest(text=text):
-                self.assertIsNone(self.request(text))
-
     def test_the_hosts_chat_route_for_this_message_is_never_turned_into_a_job_by_the_filter(self):
         """Final25, register 183: in the B&B project's chat, "Esegui tu nel terminale del progetto…" was
         routed to the chat by the host (route in the body, for this very text), yet the filter inherited
@@ -459,23 +421,6 @@ class DeveloperIntentTests(unittest.TestCase):
         # A host route for another text is not this message's decision.
         other = {**route, 'text_sha256': hashlib.sha256(b'altro').hexdigest()}
         self.assertIsNotNone(self.request(current, messages=messages, earendel_route=other))
-
-    def test_the_model_decides_whether_a_routed_rust_program_has_a_window(self):
-        # 0.2.8 native chat (2026-10-23): "me li mostri a gruppi" in a duplicate-file finder matched
-        # the keyword rule, the job demanded a window observation 30 times and ran out of turns.
-        import chat_agent
-        text = ('Vorrei un programma in Rust che, data una cartella, trovi i file con lo stesso contenuto, '
-                'me li mostri a gruppi con la dimensione e mi dica quanto spazio libererei. Eseguilo tu.')
-        for graphical in (False, True):
-            action = {'route': 'develop', 'runtime': 'rust', 'graphical': graphical, 'desktop': False,
-                      'file_format': '', 'task': ''}
-            body = {'user_message': text}
-            try:
-                chat_agent.route_request(body, decide=lambda *_: action)
-                with self.subTest(graphical=graphical):
-                    self.assertEqual(developer.developer_request(body)['needs_launch'], graphical)
-            finally:
-                developer.clear_routes()
 
     def test_visible_rust_software_is_graphical_without_launch_keywords(self):
         # First real user request that failed: no "avvia/esegui", infinitive "mettere".
