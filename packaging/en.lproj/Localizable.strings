@@ -22,6 +22,12 @@
 "Annulla" = "Cancel";
 "Arresta il lavoro di Arc" = "Stop Arc's job";
 "Non sono riuscito a fermare il lavoro di Arc: riprova" = "Could not stop Arc's job: try again";
+"Lavoro di Arc fermato." = "Arc's job stopped.";
+"Il lavoro di Arc non si è ancora fermato. Premi di nuovo il pulsante per fermarlo." = "Arc's job has not stopped yet. Press the button again to stop it.";
+"Non sono riuscito a fermare il lavoro di Arc: %@ Premi di nuovo il pulsante per riprovare." = "Could not stop Arc's job: %@ Press the button again to try again.";
+"il lavoro non ha confermato l’arresto." = "the job did not confirm that it stopped.";
+"il servizio di Earendel non ha risposto." = "Earendel's service did not answer.";
+"la chat ha rifiutato la richiesta (errore %@)." = "the chat refused the request (error %@).";
 "Arresto in corso…" = "Stopping…";
 "Manca il programma della copia." = "The backup program is missing.";
 "Non riesco a fare la copia." = "I cannot make the backup.";

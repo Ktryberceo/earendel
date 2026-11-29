@@ -2548,6 +2548,13 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
     let stopLabel = L("Arresta il lavoro di Arc")
     let stoppingLabel = L("Arresto in corso…")
     let stopFailedLabel = L("Non sono riuscito a fermare il lavoro di Arc: riprova")
+    // The note under the composer: stopping, stopped, or why it could not stop and what to do.
+    let stoppedLabel = L("Lavoro di Arc fermato.")
+    let stopNotYet = L("Il lavoro di Arc non si è ancora fermato. Premi di nuovo il pulsante per fermarlo.")
+    let stopFailedNote = L("Non sono riuscito a fermare il lavoro di Arc: \("{reason}") Premi di nuovo il pulsante per riprovare.")
+    let stopUnconfirmed = L("il lavoro non ha confermato l’arresto.")
+    let stopUnanswered = L("il servizio di Earendel non ha risposto.")
+    let stopRefusedStatus = L("la chat ha rifiutato la richiesta (errore \("{status}")).")
     let source = """
     (function() {
       var host = location.hostname;
@@ -2586,6 +2593,30 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       // floating red pill was detached from the composer and styled outside the theme).
       (function() {
         let button = null, chat = null, stopping = null, failed = null, misses = 0;
+        // The note: its element, the chat it speaks of, and the chat whose stop the host accepted.
+        let note = null, noteChat = null, accepted = null;
+        const say = function(text, target, kind) {
+          noteChat = text ? target : null;
+          const box = document.getElementById('message-input-container');
+          if (!text) { if (note) note.style.display = 'none'; return; }
+          if (!box) return;
+          if (!note) {
+            note = document.createElement('div');
+            note.id = 'earendel-arc-stop-note';
+            note.setAttribute('role', 'status');
+            note.setAttribute('aria-live', 'polite');
+          }
+          // Open WebUI may draw the composer again: the note follows it, set only when it changes so
+          // the page's observer below does not see a mutation at every call.
+          if (note.nextElementSibling !== box) box.insertAdjacentElement('beforebegin', note);
+          const look = 'text-xs px-3 pb-1 ' + (kind === 'error' ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400');
+          if (note.className !== look) note.className = look;
+          if (note.textContent !== text) note.textContent = text;
+          note.style.display = '';
+        };
+        const fade = function(target, text) {
+          setTimeout(function() { if (noteChat === target && note && note.textContent === text) say('', null); }, 8000);
+        };
         const login = function() {
           return {'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'X-Earendel-Window': '\(windowSessionID)'};
         };
@@ -2607,17 +2638,39 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             const target = chat;
             stopping = target;
             failed = null;
+            accepted = null;
+            say('\(jsString(stoppingLabel))', target);
             show(true);
-            // Refused or unanswered: the button says so and can be pressed again, at once.
-            const refused = function() {
+            // Refused or unanswered: the note says why and what to do, the button can be pressed again.
+            const refused = function(reason) {
               failed = target;
+              say('\(jsString(stopFailedNote))'.replace('{reason}', reason), target, 'error');
               if (chat === target) show(true);
               setTimeout(function() { if (failed === target) { failed = null; if (chat === target) show(true); } }, 8000);
             };
             window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', headers: {
               'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
-            }, body: '{}'}).then(r => { if (!r.ok && stopping === target) stopping = null; if (!r.ok) refused(); })
-              .catch(() => { if (stopping === target) stopping = null; refused(); })
+            }, body: '{}'}).then(r => {
+              if (!r.ok && stopping === target) stopping = null;
+              if (r.ok) {
+                accepted = target;
+                // Accepted, and the job still runs a while later: say so, and let it be pressed again.
+                setTimeout(function() {
+                  if (stopping === target && chat === target) {
+                    stopping = null;
+                    say('\(jsString(stopNotYet))', target);
+                    show(true);
+                  }
+                }, 15000);
+                return;
+              }
+              // The host's own sentence when it gives one (403: the job belongs to another window).
+              return Promise.resolve().then(() => r.json()).catch(() => null).then(body => {
+                const detail = body && typeof body.detail === 'string' && body.detail.trim() ? body.detail.trim() : '';
+                refused(detail || (r.status === 503 ? '\(jsString(stopUnconfirmed))'
+                  : '\(jsString(stopRefusedStatus))'.replace('{status}', String(r.status))));
+              });
+            }).catch(() => { if (stopping === target) stopping = null; refused('\(jsString(stopUnanswered))'); })
               .finally(() => setTimeout(poll, 500));
           });
           return made;
@@ -2660,6 +2713,7 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         };
         const poll = function() {
           const id = openChat();
+          if (noteChat !== null && noteChat !== id) say('', null);
           if (!id) { chat = null; show(false); return; }
           // One slow or failed answer keeps what the window last knew; three in a row, or another
           // chat open, and no Stop is offered for a job the window cannot see.
@@ -2670,6 +2724,13 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
               const running = Array.isArray(v.chats) && v.chats.indexOf(id) >= 0;
               chat = running ? id : null;
               if (stopping !== null && stopping !== id) stopping = null;
+              if (!running && accepted === id) {
+                accepted = null;
+                say('\(jsString(stoppedLabel))', id);
+                fade(id, '\(jsString(stoppedLabel))');
+              } else if (!running && noteChat === id) {
+                say('', null);
+              }
               if (!running && stopping === id) stopping = null;
               show(running);
             })
@@ -2680,7 +2741,11 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
         };
         setInterval(poll, 2000);
         // Typing swaps the voice-mode button for send (and back): the Stop follows at once, not at the next poll.
-        new MutationObserver(function() { if (chat) show(true); }).observe(document.documentElement, {childList: true, subtree: true});
+        // A composer drawn again takes the note along (say() moves it only when it is not in place).
+        new MutationObserver(function() {
+          if (chat) show(true);
+          if (noteChat !== null && note && note.style.display !== 'none') say(note.textContent, noteChat, note.className.indexOf('text-red') >= 0 ? 'error' : '');
+        }).observe(document.documentElement, {childList: true, subtree: true});
       })();
       \(tokenLine)
       localStorage.setItem('locale', '\(preferredLocale())');
