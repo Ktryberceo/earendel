@@ -44,11 +44,12 @@ import urllib.request
 
 OLLAMA_URL = "http://host.docker.internal:11434"
 VISION_MODEL = "qwen3-vl:8b"
-# These chat models already accept an image. The dedicated vision model
-# remains the fallback when the selected model cannot see. Since 2026-11-25
-# Light (Qwen3.5 4B) and Medium (Gemma 4 26B-A4B) have no image projector:
-# only Heavy (Qwen3.6 35B-A3B) sees an image itself.
-VISION_CHAT = {"qwen3.6:35b-coding"}
+# Chat models that accept an image themselves; the others get the dedicated
+# vision model's description. Since 2026-11-29 none of Arc's levels loads an
+# image projector (Light Gemma 4 E4B, Medium Gemma 4 26B-A4B, Heavy Inkling 2
+# Mini are pinned without theirs, engine catalog.rs), so every level gets the
+# description. Heavy, Qwen3.6 35B-A3B until then, saw images itself.
+VISION_CHAT = set()
 MARKER = "Foto allegata, letta sul Mac:"
 FAILURES = {
     "tempo": "La foto non si è potuta leggere: tempo scaduto.",
