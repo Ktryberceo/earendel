@@ -137,10 +137,11 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
         unloadIdle { [weak self] code, value in
             guard let self = self else { return }
             self.freeMemory.isEnabled = true
-            let names = value["unloaded"] as? [String] ?? []
+            // The engine's level names; «Documenti» and «Immagini» in the app's language.
+            let names = (value["unloaded"] as? [String] ?? []).map(engineLabel)
             // The levels whose unload the engine refused (audit 2026-11-29 #12): named, with what to
             // do, and the button stays for another try.
-            let refused = (value["not_unloaded"] as? [String] ?? []).joined(separator: ", ")
+            let refused = (value["not_unloaded"] as? [String] ?? []).map(engineLabel).joined(separator: ", ")
             if code == 200 {
                 let freed = L10n.number((value["freed_gb"] as? NSNumber)?.doubleValue ?? 0, digits: 1)
                 if !refused.isEmpty {
