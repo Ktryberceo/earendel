@@ -1395,12 +1395,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// when it is downloaded only when chosen (Heavy on a 64 GB Mac); the row shows the new state.
     @objc func downloadModelPressed(_ sender: Any?) {
         let role = (sender as? NSView)?.identifier?.rawValue.replacingOccurrences(of: "download-", with: "") ?? ""
-        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] code, value in
+        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] resumed, resumeAnswer in
             guard let self else { return }
-            guard code == 200 else { self.sayDownloadFailure(code, value); return self.refreshModels() }
-            guard !role.isEmpty else { return self.refreshModels() }
+            // The level's download is asked even when the resume was refused, as before (the two
+            // routes are gated apart); the person reads the download's refusal, else the resume's.
+            guard !role.isEmpty else {
+                if resumed != 200 { self.sayDownloadFailure(resumed, resumeAnswer) }
+                return self.refreshModels()
+            }
             self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] code, value in
-                if code != 200 { self?.sayDownloadFailure(code, value) }
+                if code != 200 { self?.sayDownloadFailure(code, value) } else if resumed != 200 { self?.sayDownloadFailure(resumed, resumeAnswer) }
                 self?.refreshModels()
             }
         }
