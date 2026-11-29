@@ -1,7 +1,7 @@
 //! `earendel-verify-bridge`: `earendel-core-bridge` (host/crates/bridge/src/main.rs, copied) plus
 //! `earendel_verify::bridge` for `portable_verification.*`. JSON lines on stdin and stdout. Test
 //! tooling only: the shipped host never starts it. `earendel-core-bridge` now dispatches
-//! `portable_verification.*` too (combined runs, tests/rust_port/run_all.py); this binary stays
+//! `portable_verification.*` too (combined runs, the removed tests/rust_port/run_all.py); this binary stays
 //! for the commands written against it.
 //!
 //! Request `{"id": n, "fn": name, "params": {...}, "state": {...}}`; reply `{"id": n, "ok": value}`

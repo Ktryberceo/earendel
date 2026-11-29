@@ -464,8 +464,8 @@ pub fn account_home() -> Option<PathBuf> {
 ///
 /// Python also counts any process that imported unittest or pytest. Rust cannot see a test
 /// runner: in the shipped host `EARENDEL_TEST_ISOLATION=1` is the only trigger. scripts/check.sh
-/// sets it, and so do the Python harnesses that drive this code (tests/rust_port/shim.py and
-/// run_all.py; the bridge inherits it). Test tooling has two more triggers the app never has: a
+/// sets it (the Python harnesses that once drove this code, removed on 2026-11-29, did too; the
+/// bridge inherits it). Test tooling has two more triggers the app never has: a
 /// bridge entry point ran (bridge mode), or this crate's own `cargo test` (`cfg!(test)`).
 /// `EARENDEL_BRIDGE_ALLOW_HOME=1` lifts all of them.
 pub fn test_isolation() -> bool {
@@ -1676,9 +1676,8 @@ mod tests {
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 
-    /// test_runtime_diagnostics.IsolationTests.test_check_script_isolates_home_and_turns_the_guard_on,
-    /// plus the Python harnesses that drive this code: Rust cannot see a unittest process, so they
-    /// must set EARENDEL_TEST_ISOLATION for it.
+    /// test_runtime_diagnostics.IsolationTests.test_check_script_isolates_home_and_turns_the_guard_on:
+    /// Rust cannot see a unittest process, so check.sh must set EARENDEL_TEST_ISOLATION for it.
     #[test]
     fn test_check_script_isolates_home_and_turns_the_guard_on() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -1688,7 +1687,5 @@ mod tests {
         for line in ["export EARENDEL_TEST_ISOLATION=1", "export HOME="] {
             assert!(script.find(line).is_some_and(|at| at < first_run), "{line}");
         }
-        assert!(read("tests/rust_port/shim.py").contains("os.environ.setdefault('EARENDEL_TEST_ISOLATION', '1')"));
-        assert!(read("tests/rust_port/run_all.py").contains("EARENDEL_TEST_ISOLATION='1'"));
     }
 }
