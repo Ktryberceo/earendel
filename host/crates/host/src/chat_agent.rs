@@ -955,10 +955,22 @@ const PRAISE_WORDS: [&str; 18] = [
     "thanks", "thank", "perfect", "works", "worked", "great", "awesome", "excellent", "nice",
 ];
 
-/// The route of the latest earlier request this host remembers.
+/// The project route of the latest earlier request this host remembers as a project, past chat
+/// turns and requests it does not remember, up to a message that ends the project (the walk of
+/// `di::continued_project`). Audit 2026-11-29: the nearest route of any kind was taken, so one question
+/// in a project chat made the next correction lose the follow-up rule and the project note.
 fn nearest_route(priors: &[String], routes: &Routes) -> Option<Value> {
     let empty = json!({});
-    priors.iter().rev().find_map(|prior| di::route_of(&empty, Some(prior), routes)).map(|r| r.value)
+    for prior in priors.iter().rev() {
+        if di::ends_project(prior) {
+            return None;
+        }
+        match di::route_of(&empty, Some(prior), routes) {
+            Some(r) if get(&r.value, "route") == &json!("develop") => return Some(r.value),
+            _ => continue,
+        }
+    }
+    None
 }
 
 /// A command that only reads small text attachments (it writes nothing to out/) is answered in the

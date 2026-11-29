@@ -741,6 +741,47 @@ fn a_correction_in_a_chat_with_a_project_reopens_that_project() {
     assert_ne!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["rescued"], json!("project_followup"));
 }
 
+/// Audit 2026-11-29: one question in a project chat made the host forget the project: the nearest
+/// remembered route was the question's chat route, so the next correction lost the follow-up rule and
+/// the project note. The project is the latest project route on the branch, past any chat turn, up to
+/// a message that ends it.
+#[test]
+fn a_question_in_between_does_not_make_the_chat_forget_its_project() {
+    let chat_only = json!({"route": "chat", "reply": "answer", "runtime": null, "graphical": false, "desktop": false, "file_format": "", "task": ""});
+    let mut routes = Routes::new();
+    let mut decide = |_: Value, _: bool| Ok(chat_only.clone());
+    let mut idle = Script::new(vec![]);
+    let first = "Scrivimi uno script Python che riassume un file di log per livello";
+    let ask = "che cosa stampa se il file non esiste?";
+    let fix = "non funziona: con un file vuoto si blocca, fai che dica che il file è vuoto";
+    let turn = |texts: &[&str]| {
+        let mut messages = Vec::new();
+        for (i, t) in texts.iter().enumerate() {
+            if i > 0 {
+                messages.push(json!({"role": "assistant", "content": "Fatto."}));
+            }
+            messages.push(json!({"role": "user", "content": t}));
+        }
+        json!({"user_message": texts.last().unwrap(), "model": "qwen3.6:35b-coding", "messages": messages})
+    };
+    let mut body = turn(&[first]);
+    assert_eq!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["route"], "develop");
+    let mut body = turn(&[first, ask]);
+    assert_eq!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["route"], "chat");
+    let mut body = turn(&[first, ask, fix]);
+    let route = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap();
+    assert_eq!((route["route"].clone(), route["rescued"].clone()), (json!("develop"), json!("project_followup")), "{route}");
+    let note = project_note(&turn(&[first, ask, "e con un file di 2 GB?"]), "e con un file di 2 GB?", None, &routes).unwrap();
+    assert!(note.contains("già scritto, verificato e consegnato"), "{note}");
+    // A message that ends the project closes it: the next correction is not a follow-up.
+    let stop = "lascia perdere il programma";
+    let mut body = turn(&[first, ask, stop]);
+    let _ = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap();
+    let mut body = turn(&[first, ask, stop, fix]);
+    let after = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap();
+    assert_ne!(after["rescued"], json!("project_followup"), "{after}");
+}
+
 /// Audit 2026-11-29: in a chat with a project, thanks («Ho provato, funziona, grazie»), a question
 /// («perché non funziona con Python 3.9?») or an unrelated request («traduci questa frase…») reopened
 /// the project job by rule. They are the classifier's; a correction or a change still reopens it.
