@@ -15,7 +15,8 @@
 //! - `GET /earendel/connectors/apps` → which known apps (Blender, Unity, Unreal Engine) are installed
 //! - `POST /earendel/connectors/{id}/writes` `{"on": bool}` → writes allowed or not
 //! - `POST /earendel/connectors/{id}/tools/{tool}` `{"on": bool}` → one tool offered or not
-//! - `POST /earendel/connectors/pending/{pending}` `{"allow": bool}` → answer a write
+//! - `POST /earendel/connectors/pending/{pending}` `{"allow": bool, "answer_id"?}` → answer a write
+//!   (a repeat with the card's answer id gets the answer taken: person_questions::answer_id)
 //!
 //! The person's browser, after the service's consent page (only a `state` this host issued):
 //! - `GET /earendel/connectors/callback?code=…&state=…` → a short page in Italian
@@ -90,7 +91,10 @@ pub fn app(service: &Service, method: &str, route: &str, body: &[u8]) -> Reply {
     };
     match parts.as_slice() {
         ["pending", id] => match flag(body, "allow") {
-            Some(allow) => row(service.answer_pending(id, allow)),
+            Some(allow) => {
+                let key = serde_json::from_slice::<Value>(body).ok().and_then(|v| crate::person_questions::answer_id(&v));
+                row(service.answer_pending_keyed(id, allow, key.as_deref()))
+            }
             None => Reply::json(400, json!({"reason": "allow_required"})),
         },
         [id] => match flag(body, "on") {

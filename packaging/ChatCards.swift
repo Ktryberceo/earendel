@@ -19,8 +19,31 @@ struct ChatCardBoard {
         let at: Date
     }
 
+    /// An answer sent from here that the host has not settled yet (no 200, no 404). `key` is the
+    /// card's answer id, the same on every send of that card: a repeat whose first reply was lost
+    /// gets the answer the host took (`"repeat": true`), never «Troppo tardi» (audit 2026-11-29).
+    struct Attempt {
+        let key: String
+        var answer: CommandAnswer
+        var sending: Bool
+        var error: String?
+        /// The page's number for the click this attempt answers, sent back so the page knows its
+        /// click was taken.
+        var ack: Int?
+        var tries: Int
+        /// The host may have taken it (in flight, no reply, or a 5xx): asked again when the card goes.
+        var unsure: Bool
+    }
+
     /// The cards waiting, in the order of the host's lists.
     private(set) var pending: [Confirmation] = []
+    /// Unsettled answers by card id.
+    private(set) var attempts: [String: Attempt] = [:]
+    /// Cards gone from the host's lists while an answer from here was unsettled: kept, and asked
+    /// again with the same answer id, until the host says what it took.
+    private(set) var vanished: [Confirmation] = []
+    /// How many sends of one gone card's answer before its line says the answer is not confirmed.
+    static let vanishedTries = 3
     /// When each pending card was last seen and how many seconds it had left then.
     private var seen: [String: (left: Int?, at: Date)] = [:]
     private var closed: [Closed] = []
@@ -35,7 +58,13 @@ struct ChatCardBoard {
     /// scaduto» near its end, otherwise «Chiusa» (answered elsewhere, or its job stopped).
     mutating func update(_ cards: [Confirmation], now: Date) {
         let ids = Set(cards.map(\.id))
+        vanished.removeAll { ids.contains($0.id) }
         for card in pending where !ids.contains(card.id) && !isClosed(card.id) {
+            // Our answer may be what closed it: asked again with its answer id, not called «elsewhere».
+            if attempts[card.id]?.unsure == true {
+                if !vanished.contains(where: { $0.id == card.id }) { vanished.append(card) }
+                continue
+            }
             if let last = seen[card.id], let left = last.left, left - Int(now.timeIntervalSince(last.at)) <= Self.expiryMargin {
                 let text = card.kind == .question ? L("Nessuna risposta in tempo: ha deciso Arc.") : L("Nessuna risposta in tempo: vale come Nega.")
                 close(card, badge: L("Tempo scaduto"), tone: "warn", text: text, now: now)
@@ -44,6 +73,8 @@ struct ChatCardBoard {
             }
         }
         pending = cards.filter { !isClosed($0.id) }
+        let kept = Set(pending.map(\.id) + vanished.map(\.id))
+        attempts = attempts.filter { kept.contains($0.key) }
         seen = Dictionary(pending.map { ($0.id, (left: $0.secondsLeft, at: now)) }, uniquingKeysWith: { a, _ in a })
     }
 
@@ -61,28 +92,115 @@ struct ChatCardBoard {
         return (card, card.answerFor(button))
     }
 
-    /// The host's reply to the answer: 200 closes the card with what was answered, 404 «Troppo
-    /// tardi» (already closed: expired, withdrawn, answered); anything else keeps it to try again.
-    mutating func sent(_ card: Confirmation, _ answer: CommandAnswer, status: Int, now: Date) {
+    /// An answer taken from the page is on its way: the card shows it is sending. Returns the
+    /// card's answer id, made at its first answer and kept for every later one.
+    mutating func begin(_ card: Confirmation, _ answer: CommandAnswer, ack: Int?) -> String {
+        let key = attempts[card.id]?.key ?? UUID().uuidString
+        attempts[card.id] = Attempt(key: key, answer: answer, sending: true, error: nil, ack: ack, tries: (attempts[card.id]?.tries ?? 0) + 1, unsure: true)
+        return key
+    }
+
+    /// A click on a card whose answer is still travelling: taken as seen, nothing sent twice.
+    mutating func acknowledge(_ id: String, ack: Int?) {
+        if attempts[id]?.sending == true { attempts[id]?.ack = ack }
+    }
+
+    /// A click the app could not take as an answer (a button or words the card does not have): the
+    /// card says so and stays answerable, never left disabled.
+    mutating func refuse(_ body: [String: Any]) {
+        guard let id = body["id"] as? String, pending.contains(where: { $0.id == id }) else { return }
+        let error = L("Questa risposta non vale per la richiesta: scegli di nuovo.")
+        if var attempt = attempts[id] {
+            attempt.sending = false
+            attempt.error = error
+            attempt.ack = body["seq"] as? Int
+            attempts[id] = attempt
+        } else {
+            attempts[id] = Attempt(key: UUID().uuidString, answer: .deny, sending: false, error: error, ack: body["seq"] as? Int, tries: 0, unsure: false)
+        }
+    }
+
+    /// The host's reply to the answer: 200 closes the card with the answer the host took (its own
+    /// on a repeat), 404 «Troppo tardi» (closed with nobody's answer from here: a repeat of ours
+    /// would have been a 200); anything else keeps the card answerable and says what went wrong.
+    mutating func sent(_ card: Confirmation, _ answer: CommandAnswer, status: Int, reply: [String: Any]? = nil, now: Date) {
         guard !isClosed(card.id) else { return }
+        let gone = vanished.contains { $0.id == card.id }
         switch status {
         case 200:
-            let line = Self.line(card, answer)
+            let line = Self.line(card, Self.taken(card, reply) ?? answer)
             close(card, badge: line.badge, tone: line.tone, text: line.text, now: now)
         case 404:
             close(card, badge: L("Troppo tardi"), tone: "warn", text: L("La richiesta era già chiusa: la tua risposta non è arrivata."), now: now)
         default:
-            return
+            if gone && (attempts[card.id]?.tries ?? 0) >= Self.vanishedTries {
+                close(card, badge: L("Non confermata"), tone: "warn", text: L("Earendel non ha risposto: non so se la tua risposta è arrivata."), now: now)
+            } else {
+                attempts[card.id]?.sending = false
+                attempts[card.id]?.error = Self.failure(status)
+                // A 400 is the host's no: nothing was taken, so a gone card closes as any other.
+                attempts[card.id]?.unsure = status != 400
+                if status == 400, gone, let lost = vanished.first(where: { $0.id == card.id }) {
+                    vanished.removeAll { $0.id == card.id }
+                    attempts[card.id] = nil
+                    close(lost, badge: L("Chiusa"), tone: "warn", text: L("Risposta data altrove o lavoro fermato."), now: now)
+                }
+                return
+            }
         }
+        attempts[card.id] = nil
+        vanished.removeAll { $0.id == card.id }
         pending.removeAll { $0.id == card.id }
+    }
+
+    /// The gone cards whose answer must be asked again (none in flight): card, answer, answer id.
+    mutating func toConfirm() -> [(card: Confirmation, answer: CommandAnswer, key: String)] {
+        vanished.compactMap { card in
+            guard let attempt = attempts[card.id], attempt.unsure, !attempt.sending else { return nil }
+            _ = begin(card, attempt.answer, ack: attempt.ack)
+            return (card, attempt.answer, attempt.key)
+        }
+    }
+
+    /// What the person reads when the host did not settle the answer.
+    static func failure(_ status: Int) -> String {
+        switch status {
+        case 0: return L("Earendel non ha confermato la risposta: forse non è arrivata. Rispondi di nuovo: se era arrivata, resta quella.")
+        case 400: return L("Earendel non ha accettato questa risposta (errore 400). Scegli di nuovo.")
+        default: return L("Earendel non ha registrato la risposta (errore \(status)). Rispondi di nuovo: se era arrivata, resta quella.")
+        }
+    }
+
+    /// The answer the host took, from its reply to a repeat (`"repeat": true`); nil otherwise.
+    static func taken(_ card: Confirmation, _ reply: [String: Any]?) -> CommandAnswer? {
+        guard let reply, reply["repeat"] as? Bool == true else { return nil }
+        switch card.kind {
+        case .command, .connector:
+            guard let allowed = reply["allowed"] as? Bool else { return nil }
+            if !allowed { return .deny }
+            return reply["always"] as? Bool == true ? .allowAlways : .allow
+        case .question:
+            if let words = reply["text"] as? String { return .text(words) }
+            if let index = reply["choice"] as? Int { return .choice(index) }
+            return reply["choice"] is NSNull ? .choice(nil) : nil
+        }
     }
 
     /// What the page draws: the cards waiting, the closed lines, chat titles and the page's words.
     func payload(titles: [String: String], now: Date) -> [String: Any] {
-        let cards: [[String: Any]] = pending.map { card in
+        let cards: [[String: Any]] = (pending + vanished).map { card in
             var row: [String: Any] = ["id": card.id, "kind": card.kind.rawValue, "title": card.title, "body": card.body, "note": card.note,
                                       "buttons": card.buttons, "free": card.free, "left": left(card, now: now)]
             if let chat = card.chatID { row["chat"] = chat }
+            if let attempt = attempts[card.id] {
+                // A gone card can no longer be answered from here (take() reads only `pending`): the
+                // app asks again with its answer id on its own, so the page shows that, controls off,
+                // never «failed» with a «rispondi di nuovo» no click could honour (review 2026-11-29).
+                if attempt.sending { row["state"] = "sending" }
+                else if vanished.contains(where: { $0.id == card.id }) { row["state"] = "confirming" }
+                else if let error = attempt.error { row["state"] = "failed"; row["error"] = error }
+                if let ack = attempt.ack { row["ack"] = ack }
+            }
             return row
         }
         let clock = DateFormatter()
@@ -94,7 +212,10 @@ struct ChatCardBoard {
         }
         let words = ["placeholder": L("Oppure scrivi la tua risposta…"), "send": L("Invia"), "open": L("Apri"),
                      "elsewhere": L("Arc aspetta una tua risposta in un’altra chat"),
-                     "elsewhereTitled": L("Arc aspetta una tua risposta in «{{title}}»"), "count": L("({{count}} in attesa)")]
+                     "elsewhereTitled": L("Arc aspetta una tua risposta in «{{title}}»"), "count": L("({{count}} in attesa)"),
+                     "sending": L("Invio la risposta…"),
+                     "confirming": L("Earendel non ha ancora confermato la risposta: la chiedo di nuovo da sola, non serve rispondere."),
+                     "notTaken": L("La risposta non è arrivata all’app: rispondi di nuovo.")]
         return ["cards": cards, "closed": lines, "titles": titles, "words": words]
     }
 
@@ -142,8 +263,9 @@ final class ChatCardsBridge: NSObject, WKScriptMessageHandler {
     /// Chat titles from the sidebar's rows, for the line that leads to another chat.
     var titles: [String: String] = [:]
     weak var webView: WKWebView?
-    /// Sends the answer (ArcActivity.send) and calls back with the host's status.
-    var onAnswer: ((Confirmation, CommandAnswer, @escaping (Int) -> Void) -> Void)?
+    /// Sends the answer with the card's answer id (ArcActivity.send) and calls back with the host's
+    /// status and reply.
+    var onAnswer: ((Confirmation, CommandAnswer, String, @escaping (Int, [String: Any]?) -> Void) -> Void)?
     /// The page's «Apri»: show that chat.
     var onOpen: ((String) -> Void)?
 
@@ -159,7 +281,16 @@ final class ChatCardsBridge: NSObject, WKScriptMessageHandler {
     /// The requests just read: the board, then the page.
     func update(_ cards: [Confirmation]) {
         board.update(cards, now: Date())
+        for again in board.toConfirm() { send(again.card, again.answer, key: again.key) }
         push()
+    }
+
+    private func send(_ card: Confirmation, _ answer: CommandAnswer, key: String) {
+        onAnswer?(card, answer, key) { [weak self] status, reply in
+            guard let self else { return }
+            self.board.sent(card, answer, status: status, reply: reply, now: Date())
+            self.push()
+        }
     }
 
     /// The board to the page's script, in its world.
@@ -177,11 +308,19 @@ final class ChatCardsBridge: NSObject, WKScriptMessageHandler {
             onOpen?(chat)
             return
         }
-        guard let taken = board.take(body) else { return }
-        onAnswer?(taken.card, taken.answer) { [weak self] status in
-            guard let self else { return }
-            self.board.sent(taken.card, taken.answer, status: status, now: Date())
-            self.push()
+        guard let taken = board.take(body) else {
+            board.refuse(body)
+            push()
+            return
         }
+        // One answer in flight per card: a second click while it travels waits for the first reply.
+        if board.attempts[taken.card.id]?.sending == true {
+            board.acknowledge(taken.card.id, ack: body["seq"] as? Int)
+            push()
+            return
+        }
+        let key = board.begin(taken.card, taken.answer, ack: body["seq"] as? Int)
+        push()
+        send(taken.card, taken.answer, key: key)
     }
 }

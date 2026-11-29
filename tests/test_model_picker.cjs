@@ -87,7 +87,7 @@ function selector(ids) {
 
 const MODELS = ['qwen3.5:9b', 'qwen3.8:27b', 'qwen3.6:35b-coding', 'cloud/anthropic/claude-opus-5-5', 'cloud/chatgpt/gpt-6.1-terra'];
 
-function load() {
+function load(extra = {}) {
   const body = new El('body');
   const head = new El('head');
   const ui = selector(MODELS);
@@ -119,6 +119,7 @@ function load() {
   const context = {
     window, document, fetch, Event, KeyboardEvent: Event, setTimeout, Date, Math, Number, Object, Array,
     localStorage: { getItem: () => 'token' }, MutationObserver: class { observe() {} },
+    ...extra,
   };
   vm.runInNewContext(section, context);
   return { ui, window, document, chosen, Event, picker: window.__earendelPicker };
@@ -219,4 +220,18 @@ test('an unchanged selector row causes no further child-list mutation', async ()
   // Replacing even identical text creates a fresh text child and wakes the observer.
   picker.ensure();
   assert.equal(replacements, 1, 'the observer must reach a stable DOM');
+});
+
+// Audit 2026-11-29: a menu box Open WebUI no longer marks «z-40» still gets the rail, and the
+// console names the control once instead of failing in silence.
+test('a menu box without its class name still gets the rail, said once in the console', async () => {
+  const warnings = [];
+  const { ui, picker } = load({ console: { warn: (...a) => warnings.push(a.join(' ')), error() {}, log() {} } });
+  ui.box.className = ui.box.className.replace('z-40 ', '');
+  picker.ensure();
+  await settle();
+  picker.ensure();
+  assert.ok(ui.box.querySelector('.earendel-rail'), 'the rail is in the box around the search field');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Model menu rail.*div\.z-40/);
 });
