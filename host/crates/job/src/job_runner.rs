@@ -1453,14 +1453,27 @@ mod tests {
     /// librerie-offline, 2026-11-25: the job's install_package tool reaches the offline mirror
     /// through the runner's workspace (the path a job in the app takes): a listed name is installed
     /// in the real sandbox, an unlisted one is refused with close names. Skipped without the mirror.
+    ///
+    /// The interpreter is the one a job in the app gets: EARENDEL_PYTHON (the app's own Python 3.12,
+    /// which the copy's wheels are filled for: engine mirror.rs, python/cp312). It took Homebrew's
+    /// python3 instead, a 3.15 no job of the app runs, for which the copy holds no wheels, and failed on
+    /// this Mac (wheels are per interpreter). Without EARENDEL_PYTHON, an interpreter the copy has
+    /// wheels for, as python_test_runs_pytest_when_the_venv_has_it does (56a12468).
     #[test]
     fn install_package_through_the_job_workspace_uses_the_offline_mirror() {
-        if earendel_sandbox::toolchains::offline_packages().is_none() {
+        let Some(packages) = earendel_sandbox::toolchains::offline_packages() else {
             eprintln!("no offline mirror here: skipped");
             return;
-        }
+        };
         let root = std::env::temp_dir().join(format!("earendel-job-install-{}", std::process::id()));
-        let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).unwrap();
+        let app = std::env::var("EARENDEL_PYTHON").ok().filter(|p| Path::new(p).exists());
+        let has_wheels = |p: &str| earendel_sandbox::offline::wheelhouse(&packages, &earendel_sandbox::sweep::py_realpath(p)).is_some();
+        let candidates = ["/opt/homebrew/bin/python3.12", "/usr/local/bin/python3.12", "/opt/homebrew/bin/python3", "/usr/bin/python3"];
+        let python = app.unwrap_or_else(|| {
+            candidates.iter().find(|p| Path::new(p).exists() && has_wheels(p)).map(|p| p.to_string())
+                .unwrap_or_else(|| panic!("the offline copy {} has wheels for none of {candidates:?}: set EARENDEL_PYTHON to the app's Python", packages.display()))
+        });
+        let python = python.as_str();
         let ws = RustWs::open(&root, &HostConfig { python: python.into(), support_dir: None }, None, Event::default()).unwrap();
         let installed = ws.install_package(&json!("pyyaml"), &json!(null)).unwrap();
         assert_eq!((installed["ok"].clone(), installed["ecosystem"].clone()), (json!(true), json!("pip")), "{installed}");

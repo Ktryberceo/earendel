@@ -3067,7 +3067,7 @@ impl Job {
                 let result = h.workspace.install_package(&arg("name"), &ecosystem)?;
                 // The open terminal reaches the internet (audit 2026-11-29: it answered «nothing can be
                 // downloaded here»): a library missing from the mirror comes from pip or npm there.
-                if h.workspace.terminal() == "open" && get(&result, "reason").as_str() == Some("not_available_offline") {
+                if h.workspace.terminal() == "open" && matches!(get(&result, "reason").as_str(), Some("not_available_offline" | "python_not_in_mirror")) {
                     let name = py::str_or_empty(&arg("name"));
                     let eco = py::str_or_empty(&ecosystem);
                     let eco = if eco.is_empty() { py::str_or_empty(get(&result, "ecosystem")) } else { eco };
