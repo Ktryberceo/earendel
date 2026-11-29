@@ -344,6 +344,11 @@ fn protected_listing_holds_more_than_128_files_and_writes_go_on() {
     assert_eq!(workspace.read_file("main.py").unwrap(), "print(1)\n");
     workspace.rollback_file("zz_new.py").unwrap();
     assert_eq!(workspace.sources().unwrap().len(), 201);
+    // The same project opened at the strict level (the job then checks the strict limits) is
+    // listed tolerantly, at the strict limits: the rest is listed apart.
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).unwrap().to_string();
+    let strict = Workspace::new(&_top.join("project"), &HostConfig { python, support_dir: None }).unwrap();
+    assert_eq!(strict.sources().unwrap().len(), earendel_sandbox::workspace::MAX_FILES);
 }
 
 /// A guarded write onto a file that exists but is not a source (listed apart: not text, or past

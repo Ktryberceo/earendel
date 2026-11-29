@@ -425,14 +425,21 @@ impl Workspace {
         (MAX_FILES, MAX_SOURCE_BYTES, MAX_ARCHIVE_BYTES)
     }
 
-    /// The sources a tolerant listing holds ([`crate::terminal::TOLERANT_MAX_FILES`] and
-    /// [`crate::terminal::TOLERANT_MAX_SOURCE_BYTES`]); the tests' patched limits when set.
+    /// The sources a tolerant listing holds: [`crate::terminal::TOLERANT_MAX_FILES`] and
+    /// [`crate::terminal::TOLERANT_MAX_SOURCE_BYTES`] while the level lets commands write (what
+    /// the job checks too), the strict limits for a marked project opened at the strict level;
+    /// the tests' patched limits when set.
     pub(crate) fn tolerant_limits(&self) -> (usize, u64) {
+        let (files, bytes, _) = self.limits();
         #[cfg(test)]
-        if let Some((files, bytes, _)) = self.hooks.lock().unwrap_or_else(|e| e.into_inner()).limits {
+        if self.hooks.lock().unwrap_or_else(|e| e.into_inner()).limits.is_some() {
             return (files, bytes);
         }
-        (crate::terminal::TOLERANT_MAX_FILES, crate::terminal::TOLERANT_MAX_SOURCE_BYTES)
+        if self.terminal.tolerant() {
+            (crate::terminal::TOLERANT_MAX_FILES, crate::terminal::TOLERANT_MAX_SOURCE_BYTES)
+        } else {
+            (files, bytes)
+        }
     }
 
     /// `subprocess.run` of a host tool (codesign, ditto) for package_app and copy_app_to.

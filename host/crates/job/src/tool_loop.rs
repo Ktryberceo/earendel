@@ -2240,9 +2240,18 @@ impl Job {
             }
         }
         let find = |p: &str| paths.iter().find(|(k, _)| k == p).map(|(_, r)| r.clone());
+        // The protected terminal lists up to 1024 sources: an answer names at most LISTED of them,
+        // so a small model's context is not filled with paths (audit 2026-11-29).
+        const LISTED: usize = 256;
+        let more_note = |more: usize| format!("{more} more files are not shown: find them with search_files and a glob.");
         let sorted_paths = || {
             let mut v: Vec<String> = paths.iter().map(|(p, _)| p.clone()).collect();
             v.sort();
+            if v.len() > LISTED {
+                let more = v.len() - LISTED;
+                v.truncate(LISTED);
+                v.push(format!("({})", more_note(more)));
+            }
             json!(v)
         };
         let arg = |k: &str| get(arguments, k).clone();
@@ -2261,6 +2270,11 @@ impl Job {
                         item
                     })
                     .collect();
+                if files.len() > LISTED {
+                    let more = files.len() - LISTED;
+                    let shown: Vec<Value> = files.into_iter().take(LISTED).collect();
+                    return Ok((Some(dict(vec![("ok", json!(true)), ("files", Value::Array(shown)), ("more", json!(more)), ("detail", s(&more_note(more)))])), None));
+                }
                 return Ok((Some(dict(vec![("ok", json!(true)), ("files", Value::Array(files))])), None));
             }
             crate::search_files::NAME => {

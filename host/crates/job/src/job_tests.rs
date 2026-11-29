@@ -1661,6 +1661,33 @@ fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
     assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 files")), "{answer}");
 }
 
+/// With up to 1024 sources in the protected terminal, list_files and a file_missing answer name at
+/// most 256 paths and say how many more there are and how to find them.
+#[test]
+fn a_long_listing_is_cut_with_a_note() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    for i in 0..300 {
+        ws.files.lock().unwrap().insert(format!("data/f{i:03}.txt"), format!("row {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let listed = call("list_files", json!({}));
+    assert_eq!((listed["files"].as_array().map(Vec::len), listed["more"].clone()), (Some(256), json!(45)), "{listed}");
+    assert!(listed["detail"].as_str().is_some_and(|d| d.contains("45 more files") && d.contains("search_files")), "{listed}");
+    let missing = call("read_file", json!({"path": "nope.py"}));
+    let files = missing["files"].as_array().unwrap();
+    assert_eq!(files.len(), 257, "{missing}");
+    assert!(files[256].as_str().is_some_and(|n| n.contains("45 more files")), "{missing}");
+}
+
 /// Audit 2026-11-29: while a background command (a server, a long build) held the project, an edit
 /// answered a bare `workspace_busy`, and the model repeated it. Writes are still refused, but the
 /// answer names the command and says to stop it, change the file, and start it again.
