@@ -3589,21 +3589,42 @@ impl Job {
         let ended = run.handle.finished();
         let (text, next, missed) = run.handle.output_since(run.read);
         let root = self.root_prefix(h).unwrap_or_default();
+        let cap = self.tcfg().output_excerpt_bytes.max(1);
+        // Audit 2026-11-29: the middle of a long output was cut and the read moved past it, so it could
+        // never be read. Now one part at a time (ending at a line when one ends in the second half),
+        // and the read moves only past what was shown.
+        let shown = if text.len() > cap {
+            let mut end = cap;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            match text[..end].rfind('\n') {
+                Some(line) if line + 1 > cap / 2 => line + 1,
+                _ => end,
+            }
+        } else {
+            text.len()
+        };
+        let more = shown < text.len();
+        let read = next.saturating_sub(text.len() - shown);
         let mut out = dict(vec![("ok", json!(true)), ("id", json!(run.id)), ("running", json!(ended.is_none()))]);
-        let cap = self.tcfg().output_excerpt_bytes;
-        py::set(&mut out, "output", s(&dt::excerpt(&without_root(&s(&text), &root), cap)));
+        py::set(&mut out, "output", s(&without_root(&s(&text[..shown]), &root)));
+        if more {
+            py::set(&mut out, "more", json!(true));
+            py::set(&mut out, "detail", s("More output follows: call command_status again to read the next part."));
+        }
         if missed > 0 {
             py::set(&mut out, "missed_bytes", json!(missed));
         }
         self.tl(|t| {
             if let Some(r) = t.background.iter_mut().find(|r| r.id == run.id) {
-                r.read = next;
+                r.read = read;
             }
-            if ended.is_some() {
+            if ended.is_some() && !more {
                 t.background.retain(|r| r.id != run.id);
             }
         });
-        if let Some(result) = ended {
+        if let Some(result) = ended.filter(|_| !more) {
             for key in ["exit_code", "timed_out", "cancelled", "reason"] {
                 if !get(&result, key).is_null() {
                     py::set(&mut out, key, get(&result, key).clone());
@@ -3812,10 +3833,17 @@ impl Job {
             }
         }
         let cap = self.tcfg().output_excerpt_bytes;
+        let mut cut = false;
         for stream in ["stdout", "stderr"] {
             if py::truthy(get(&result, stream)) {
-                py::set(&mut feedback, stream, s(&dt::excerpt(&without_root(get(&result, stream), &root), cap)));
+                let text = without_root(get(&result, stream), &root);
+                cut |= text.len() > cap;
+                py::set(&mut feedback, stream, s(&dt::excerpt(&text, cap)));
             }
+        }
+        if cut && self.a().shell {
+            // Audit 2026-11-29: a failing test run's first error sat in the cut middle, with no way named.
+            py::set(&mut feedback, "omitted", s("The middle of the output was left out. To read it, run the command again with its output in a file (for example: pytest -q > build/out.txt 2>&1), then read the part you need with run_command: grep -n error build/out.txt, sed -n '100,200p' build/out.txt or tail -n 100 build/out.txt."));
         }
         Ok(feedback)
     }

@@ -4794,3 +4794,42 @@ fn a_request_for_tests_keeps_the_test_check_and_drops_the_ban() {
     assert!(!checks.contains(&"python_test".to_string()), "the plain script keeps the default: {checks:?}");
     assert!(opening.contains("do not write unit tests"), "{opening}");
 }
+
+/// Audit 2026-11-29: command_status showed 1.5 KiB from each end of what was printed since the last
+/// read and moved past the middle, which could then never be read; run_command cut the middle of a
+/// long output without saying how to see it. command_status now pages: it shows the next part and
+/// says more follows, so every byte can be read; run_command says how to read what it left out.
+#[test]
+fn long_output_can_be_read_in_full() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let printed: String = (1..=600).map(|i| format!("line {i:04} of the build log\n")).collect();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
+    *run.printed.lock().unwrap() = printed.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let mut read = String::new();
+    for turn in 2..20 {
+        let part = guarded(&job, &h, "command_status", json!({"id": "1"}), turn);
+        assert_eq!(part["ok"], json!(true), "{part}");
+        let text = py::str_of(&part["output"]);
+        assert!(!text.contains("bytes omitted"), "nothing is skipped: {text}");
+        read.push_str(&text);
+        if part["more"] != json!(true) {
+            assert_eq!(part["exit_code"], json!(0), "the end is reported with the last part: {part}");
+            break;
+        }
+    }
+    assert_eq!(read, printed, "every line was read");
+
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": printed, "stderr": ""}));
+    let long = guarded(&job, &h, "run_command", json!({"command": "pytest -q"}), 30);
+    assert!(py::str_of(&long["stdout"]).contains("bytes omitted"), "{long}");
+    let hint = py::str_of(&long["omitted"]);
+    assert!(hint.contains("build/out.txt") && hint.contains("grep"), "says how to read the rest: {long}");
+}
