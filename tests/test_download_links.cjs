@@ -16,6 +16,7 @@ function button(messageId) {
 }
 const nodes = [button('first'), button('second')];
 const boxes = [{id:'message-first'},{id:'message-second'}];
+const doneButtons = [];
 const messages = Object.fromEntries(['first','second','hidden-branch'].map((key)=>[key,
   {files:[{type:'file',id:key+'-file',name:'nota.txt'}]}]));
 let clock = 0;
@@ -29,7 +30,7 @@ const context = {location:{pathname:'/c/synthetic'}, Date:{now:()=>clock}, Promi
   setInterval:(cb)=>{timers.push(cb);return 1;},
   document:{body:{appendChild:(node)=>elements.set(node.id,node)},readyState:'complete',
     addEventListener:(kind,callback)=>listeners.set(kind,callback),getElementById:(id)=>elements.get(id),
-    querySelectorAll:(selector)=>selector==='[id^="message-"]'?boxes:nodes,
+    querySelectorAll:(selector)=>selector==='[id^="message-"]'?boxes:selector==='.buttons button'?doneButtons:nodes,
     createElement:()=>({dataset:{},style:{},setAttribute(){},addEventListener(){},
       appendChild(node){(this.children=this.children||[]).push(node);if(node.id)elements.set(node.id,node);},
       classList:{contains:(x)=>x==='earendel-scarica'}})}};
@@ -122,6 +123,12 @@ vm.runInNewContext(src, context);
   // ...but at most a minute later, in case the host added a file without a page change.
   clock=71000;timers[0]();await new Promise(setImmediate);
   assert.equal(chatReads,before+1);
+  // A job that showed only status lines delivers its files with no new message and no streaming
+  // cursor: the done message's buttons (ResponseMessage.svelte) are what changes, and the chat is read.
+  const beforeDone=chatReads;
+  doneButtons.push({}, {});
+  clock=72000;timers[0]();await new Promise(setImmediate);
+  assert.equal(chatReads,beforeDone+1,'read when the answer is done');
   // A failed read keeps the files already placed instead of forgetting them.
   context.fetch=async()=>({ok:false,status:503});
   boxes.push({id:'message-fifth'});

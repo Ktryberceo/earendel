@@ -106,12 +106,15 @@
 
   // The chat's files, read again only when the page shows something new (audit 2026-11-29: the
   // whole chat was fetched every 5 s): another chat, another message, a turn that ends (its
-  // streaming cursor goes), or a minute since the last read. A failed read keeps the list it had.
+  // streaming cursor goes, or ResponseMessage.svelte draws the buttons of a done message: a job that
+  // showed only status lines never has the cursor), or a minute since the last read. A failed read
+  // keeps the list it had.
   var REREAD_MS = 60000;
   function shape() {
     var boxes = document.querySelectorAll('[id^="message-"]');
+    var done = document.querySelectorAll(".buttons button");
     var busy = typeof document.querySelector === "function" && document.querySelector("#response-content-container .animate-pulse");
-    return chatId() + "|" + boxes.length + "|" + (busy ? "busy" : "idle");
+    return chatId() + "|" + boxes.length + "|" + done.length + "|" + (busy ? "busy" : "idle");
   }
   function loadFiles() {
     var id = chatId();
