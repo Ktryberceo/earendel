@@ -37,16 +37,12 @@ pub fn limit_s(kind: &str) -> u64 {
 }
 
 // A plain chat reply streams to the person, so its limit counts silence, not length: each
-// time the visible answer, its reasoning or its tool calls grow it gets its limit again, up to a
-// ceiling that a full-length turn fits at the slowest measured chat speed (Medium ≈ 8 tokens/s,
-// LEARNINGS 2026-10-16). Founder, 2026-11-29: a model writes up to its maximum (the largest served
-// context), so streaming reasoning is progress too; before, reasoning with nothing visible kept the
-// plain limit (2026-10-24: 7,458 tokens, no answer) and the ceiling fit 4,800 tokens. A turn now stops
-// only when the model goes silent for its limit, or at the person's Stop.
+// time the visible answer, its reasoning or its tool calls grow it gets its limit again. Founder,
+// 2026-11-29: a slow model is never cut, only a dead engine is. There is no ceiling (until then a
+// full-length turn at 8 tokens/s, ≈ 9 h): a turn stops only when nothing arrives for its limit while
+// the engine reports no work on it ([`engine_holds`]: not queued, not reading its prompt, not
+// generating), or at the person's Stop.
 pub const STREAMING: [&str; 2] = [EXTRACTION, ANALYSIS];
-pub const MAX_TURN_TOKENS: u64 = 262_144;
-pub const SLOWEST_TOKENS_PER_S: u64 = 8;
-pub const CEILING_S: f64 = MAX_TURN_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64;
 // Before its first word the model reads the whole prompt, attachments included. rc1 trial
 // (2026-10-29): a 212 KB register (≈ 76K tokens, 2.8 bytes per token) needed ≈ 160 s of reading at
 // ≈ 480 tokens/s and the 120 s analysis limit stopped it at 52K tokens. The reading time comes from
@@ -58,15 +54,23 @@ pub fn think(kind: &str) -> bool {
     kind == ANALYSIS
 }
 
-pub const EXPIRED: &str = "Questa richiesta è scaduta. Non uso una risposta parziale.";
-pub const INCOMPLETE: &str = "Risposta incompleta: il tempo è finito dopo {seconds} s, prima della fine. Il testo sopra non è completo.";
-pub const THOUGHT_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc stava ancora ragionando e non aveva scritto \
-una risposta. Non uso un ragionamento interrotto come risposta. Prova con una domanda più \
-circoscritta; se ti serve un programma, usa Progetto.";
-pub const TOOLS_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc aveva usato {tools} strumenti ma non aveva \
-ancora scritto una risposta. Non uso una risposta parziale.";
-pub const TOOL_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc aveva usato 1 strumento ma non aveva \
-ancora scritto una risposta. Non uso una risposta parziale.";
+// A turn stops only when nothing arrives for its limit while the engine reports no work on it
+// ([`engine_holds`]): the texts say so, and what to do next.
+pub const EXPIRED: &str = "Questa richiesta si è fermata: non arrivava più niente e il motore dei modelli non stava \
+lavorando su di essa. Non uso una risposta parziale. Invia di nuovo il messaggio; se si ferma ancora, riavvia Earendel.";
+pub const INCOMPLETE: &str = "Risposta incompleta: si è fermata dopo {seconds} s, quando per {silence} s non è arrivato \
+niente e il motore dei modelli non stava lavorando su di essa. Il testo sopra non è completo: invia di nuovo il \
+messaggio; se si ferma ancora, riavvia Earendel.";
+pub const THOUGHT_EXPIRED: &str = "Questa richiesta si è fermata dopo {seconds} s: Arc stava ragionando e non aveva scritto \
+una risposta, poi per {silence} s non è arrivato niente e il motore dei modelli non stava lavorando su di essa. Non uso \
+un ragionamento interrotto come risposta. Invia di nuovo il messaggio; se si ferma ancora, riavvia Earendel.";
+// After a tool call the silence may be the tool's (an Open WebUI tool still running) as well as the engine's.
+pub const TOOLS_EXPIRED: &str = "Questa richiesta si è fermata dopo {seconds} s: Arc aveva usato {tools} strumenti ma non \
+aveva ancora scritto una risposta, poi per {silence} s non è arrivato niente: uno strumento non ha risposto, o il motore \
+dei modelli si è fermato. Non uso una risposta parziale. Invia di nuovo il messaggio; se si ferma ancora, riavvia Earendel.";
+pub const TOOL_EXPIRED: &str = "Questa richiesta si è fermata dopo {seconds} s: Arc aveva usato 1 strumento ma non aveva \
+ancora scritto una risposta, poi per {silence} s non è arrivato niente: lo strumento non ha risposto, o il motore dei \
+modelli si è fermato. Non uso una risposta parziale. Invia di nuovo il messaggio; se si ferma ancora, riavvia Earendel.";
 pub const ENDED_EMPTY: &str = "Arc ha terminato senza scrivere una risposta{after}. Non invento un risultato: \
 riprova la domanda.";
 pub const CANCELLED: &str = "Richiesta annullata.";
@@ -555,11 +559,7 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
             return;
         }
         turn["streamed_extended"] = json!(streamed as i64);
-        let started = num(get(turn, "started_at")).unwrap_or(now);
-        let deadline = num(get(turn, "deadline")).unwrap_or(now);
-        let new_deadline = (started + CEILING_S).min(deadline.max(now + plain_limit(turn, &kind)));
-        turn["deadline"] = pycompat::json::float(new_deadline);
-        turn["limit_s"] = pycompat::json::float(new_deadline - started);
+        renew(turn, &kind, now);
         return;
     }
     // Progress is the visible answer growing or a new tool call: a turn still calling tools is
@@ -577,33 +577,35 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
     turn["shown_chars"] = json!(chars.max(shown as usize));
     turn["tools_extended"] = json!(tools.max(counted) as i64);
     turn["streamed_extended"] = json!(streamed.max(streamed_seen) as i64);
+    renew(turn, &kind, now);
+}
+
+/// The turn's whole silence limit again from `now`, never earlier than its deadline already is.
+fn renew(turn: &mut Value, kind: &str, now: f64) {
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let deadline = num(get(turn, "deadline")).unwrap_or(now);
-    let read = num(get(turn, "read_s")).unwrap_or(0.0);
-    let new_deadline = (started + CEILING_S + read).min(deadline.max(now + plain_limit(turn, &kind)));
+    let new_deadline = deadline.max(now + plain_limit(turn, kind));
     turn["deadline"] = pycompat::json::float(new_deadline);
     turn["limit_s"] = pycompat::json::float(new_deadline - started);
 }
 
-/// The engine still holds this turn: it is queued behind other work on a busy model (`queued`), or
-/// the engine is reading its prompt (`reading`, already attributed to this turn, has processed <
-/// total). Waiting for the engine is not silence (audit 2026-11-29: a question beside a running job
-/// expired at 45 / 120 s «Questa richiesta è scaduta»): before the first streamed text the turn gets
-/// its limit again, up to the same ceiling as [`extend`]. An empty reading moves nothing, so a turn
-/// of a dead engine still expires at its limit.
-pub fn engine_holds(turn: &mut Value, reading: &Value, queued: bool, now: f64) {
+/// The engine still holds this turn, so it is not silent (founder, 2026-11-29: a slow model is never
+/// cut, only a dead engine is): the engine reports it in progress under the turn's own message id
+/// (`working`: waiting for a slot or a model load, reading its prompt or generating, until its request
+/// ends, ends with the engine's process or loses its caller); or, before the first streamed text, the
+/// engine queues it behind other work on a busy model (`queued`) or reads its prompt (`reading`,
+/// already attributed to this turn, processed < total). Each time the turn gets its whole limit again,
+/// with no ceiling. A turn the engine reports nothing for (a dead engine, or a request that is gone)
+/// moves nothing and expires once its limit passes with nothing new.
+pub fn engine_holds(turn: &mut Value, reading: &Value, queued: bool, working: bool, now: f64) {
     let Some(kind) = kind_of(turn).map(str::to_string) else { return };
     let started_streaming = num(get(turn, "shown_chars")).unwrap_or(0.0) > 0.0 || num(get(turn, "streamed_chars")).unwrap_or(0.0) > 0.0;
     let reads = matches!((get(reading, "total").as_i64(), get(reading, "processed").as_i64()), (Some(total), Some(done)) if done < total);
-    if started_streaming || !(queued || reads) {
+    // The queue and the reading name no turn: they are this turn's only before its first text.
+    if !working && (started_streaming || !(queued || reads)) {
         return;
     }
-    let started = num(get(turn, "started_at")).unwrap_or(now);
-    let deadline = num(get(turn, "deadline")).unwrap_or(now);
-    let read = num(get(turn, "read_s")).unwrap_or(0.0);
-    let new_deadline = (started + CEILING_S + read).min(deadline.max(now + plain_limit(turn, &kind)));
-    turn["deadline"] = pycompat::json::float(new_deadline);
-    turn["limit_s"] = pycompat::json::float(new_deadline - started);
+    renew(turn, &kind, now);
 }
 
 fn outcome(outcome: &str, text: &str, accept: bool, wait: bool, replaced: bool) -> Value {
@@ -614,6 +616,7 @@ fn outcome(outcome: &str, text: &str, accept: bool, wait: bool, replaced: bool) 
 pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let seconds = (now - started).trunc() as i64;
+    let silence = kind_of(turn).map(|k| plain_limit(turn, k).trunc() as i64).unwrap_or(0).to_string();
     let streaming = kind_of(turn).map(|k| STREAMING.contains(&k)).unwrap_or(false);
     let shown_value = get(turn, "shown");
     let source = if truthy(shown_value) { py::py_str(shown_value) } else { prose.to_string() };
@@ -622,7 +625,7 @@ pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
         if shown.matches("```").count() % 2 == 1 {
             shown.push_str("\n```");
         }
-        let notice = tr(INCOMPLETE).replace("{seconds}", &seconds.to_string());
+        let notice = tr(INCOMPLETE).replace("{seconds}", &seconds.to_string()).replace("{silence}", &silence);
         let mut out = outcome("scaduta", &format!("{shown}\n\n---\n\n{notice}"), false, false, true);
         // Python's dict order: outcome, text, notice, accept, wait, replaced.
         let map = out.as_object_mut().unwrap();
@@ -639,11 +642,11 @@ pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
     let tools = num(get(turn, "tools_seen")).unwrap_or(0.0) as i64;
     if tools > 0 {
         let template = if tools == 1 { tr(TOOL_EXPIRED) } else { tr(TOOLS_EXPIRED) };
-        let text = template.replace("{seconds}", &seconds.to_string()).replace("{tools}", &tools.to_string());
+        let text = template.replace("{seconds}", &seconds.to_string()).replace("{tools}", &tools.to_string()).replace("{silence}", &silence);
         return outcome("scaduta", &text, false, false, true);
     }
     if streaming && truthy(get(turn, "thought_seen")) {
-        let text = tr(THOUGHT_EXPIRED).replace("{seconds}", &seconds.to_string());
+        let text = tr(THOUGHT_EXPIRED).replace("{seconds}", &seconds.to_string()).replace("{silence}", &silence);
         return outcome("scaduta", &text, false, false, true);
     }
     outcome("scaduta", tr(EXPIRED), false, false, true)
@@ -881,7 +884,8 @@ mod tests {
 
     /// Live final28m: a project-session turn was stopped at the 45 s extraction limit while it was
     /// still calling tools. A new tool call is progress, as a growing answer is: the limit starts
-    /// again, up to the same ceiling.
+    /// again. Founder, 2026-11-29: with no ceiling (the old «never past the ceiling» expectation was
+    /// the defect: a turn still making progress was cut ≈ 9 h after it started).
     #[test]
     fn a_new_tool_call_gives_the_turn_its_limit_again() {
         let mut turn = json!({"kind": EXTRACTION, "started_at": 0.0, "deadline": 45.0});
@@ -891,12 +895,12 @@ mod tests {
         extend(&mut turn, "", 80.0);
         assert_eq!(turn["deadline"].as_f64(), Some(85.0), "the same tool count is no new progress");
         turn["tools_seen"] = json!(2);
-        extend(&mut turn, "", CEILING_S - 10.0);
-        assert_eq!(turn["deadline"].as_f64(), Some(CEILING_S), "never past the ceiling: {turn}");
+        extend(&mut turn, "", 100_000.0);
+        assert_eq!(turn["deadline"].as_f64(), Some(100_045.0), "no ceiling: {turn}");
     }
 
     /// Founder, 2026-11-29: no cap on thinking, so reasoning that streams is progress (before, a
-    /// reasoning with nothing visible was cut at the plain limit); the ceiling fits a full-length turn.
+    /// reasoning with nothing visible was cut at the plain limit).
     #[test]
     fn streaming_reasoning_gives_the_turn_its_limit_again() {
         let mut turn = json!({"kind": ANALYSIS, "started_at": 0.0, "deadline": 120.0});
@@ -905,7 +909,6 @@ mod tests {
         assert_eq!(turn["deadline"].as_f64(), Some(230.0), "{turn}");
         extend(&mut turn, "", 200.0);
         assert_eq!(turn["deadline"].as_f64(), Some(230.0), "no new tokens, no new limit");
-        assert!(CEILING_S >= MAX_TURN_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64);
         // Every kind: a calculation that reasons is not silent either; a visible answer alone does
         // not extend it (as before).
         let mut calc = json!({"kind": CALCULATION, "started_at": 0.0, "deadline": 20.0});
@@ -961,6 +964,8 @@ mod tests {
     /// read, was silence to the watcher and expired at 45 / 120 s («Questa richiesta è scaduta») though
     /// nothing was wrong. While the engine holds the turn the deadline moves; an empty reading (a dead
     /// engine, or nothing for this turn) moves nothing, so a really silent turn still expires.
+    /// Founder, 2026-11-29: a turn the engine reports in progress by its id (`working`) is never cut,
+    /// after its first text too and with no ceiling (the old «never past the ceiling» was the defect).
     #[test]
     fn a_turn_the_engine_still_holds_is_not_silent() {
         let routes = Routes::new();
@@ -975,25 +980,34 @@ mod tests {
         // Queued for 200 s: still alive at its limit, with its whole limit from now.
         let mut queued = fresh();
         let now = 100.0 + limit + 150.0;
-        engine_holds(&mut queued, &json!({}), true, now);
+        engine_holds(&mut queued, &json!({}), true, false, now);
         assert_eq!(queued["deadline"].as_f64(), Some(now + limit));
         assert_eq!(queued["limit_s"].as_f64(), Some(now + limit - 100.0));
         assert!(expired_at(&queued, 100.0 + limit + 1.0) == false);
         // Reading the prompt (processed < total) is the same.
         let mut reading = fresh();
-        engine_holds(&mut reading, &json!({"total": 90_000, "processed": 40_000}), false, 140.0);
+        engine_holds(&mut reading, &json!({"total": 90_000, "processed": 40_000}), false, false, 140.0);
         assert_eq!(reading["deadline"].as_f64(), Some(140.0 + limit));
         // A finished read, an empty reading or text already streaming: nothing moves.
         for (reading, streamed) in [(json!({"total": 90_000, "processed": 90_000}), 0), (json!({}), 0), (json!({"total": 9, "processed": 1}), 12)] {
             let mut turn = fresh();
             turn["streamed_chars"] = json!(streamed);
-            engine_holds(&mut turn, &reading, false, 140.0);
+            engine_holds(&mut turn, &reading, false, false, 140.0);
             assert_eq!(turn["deadline"].as_f64(), Some(100.0 + limit), "{reading}");
         }
-        // Never past the ceiling.
-        let mut late = fresh();
-        engine_holds(&mut late, &json!({}), true, 100.0 + CEILING_S);
-        assert_eq!(late["deadline"].as_f64(), Some(100.0 + CEILING_S));
+        // Generating, after text came (a long tool call shows nothing until it is whole): alive, with
+        // no ceiling however long it has run.
+        let mut generating = fresh();
+        generating["streamed_chars"] = json!(500);
+        let late = 100.0 + 1_000_000.0;
+        engine_holds(&mut generating, &json!({}), false, true, late);
+        assert_eq!(generating["deadline"].as_f64(), Some(late + limit));
+        // A dead engine (nothing reported) leaves it to expire at its deadline.
+        engine_holds(&mut generating, &json!({}), false, false, late + limit - 1.0);
+        assert!(expired_at(&generating, late + limit));
+        let said = expired(&generating, "", late + limit);
+        let text = said["text"].as_str().unwrap();
+        assert!(text.contains("il motore dei modelli non stava lavorando") && text.contains("riavvia Earendel"), "{text}");
     }
 
     fn expired_at(turn: &Value, now: f64) -> bool {

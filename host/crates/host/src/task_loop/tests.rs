@@ -313,10 +313,17 @@ fn test_stop_wins_over_final_response_and_publication_errors_fail() {
 
 // test_reasoning ----------------------------------------------------------------------------
 
+/// Founder, 2026-11-29: a slow model is never cut, only a dead engine is. The recall budget cut every
+/// turn once it had run that long (the 9 h ceiling plus 15 minutes), however its deadline had moved:
+/// that expectation pinned the defect. Now only the turn's own deadline ends it; the budget stands in
+/// for a turn that has none.
 #[test]
-fn test_a_growing_answer_gets_its_limit_again_up_to_the_ceiling() {
-    // The task-loop half: the ceiling fits inside the recall budget.
-    assert!(reasoning::CEILING_S < super::recall_budget() as f64);
+fn test_a_turn_whose_deadline_moves_is_never_cut_by_the_recall_budget() {
+    use super::recall::turn_due;
+    let budget = super::recall_budget() as f64;
+    assert!(!turn_due(Some(10.0 * budget + 60.0), 0.0, 10.0 * budget, budget), "deadline ahead: not due however long it ran");
+    assert!(turn_due(Some(100.0), 0.0, 100.0, budget), "deadline passed: due");
+    assert!(!turn_due(None, 0.0, budget - 1.0, budget) && turn_due(None, 0.0, budget, budget), "no deadline: the budget");
 }
 
 #[test]
@@ -376,10 +383,9 @@ fn test_a_stalled_answer_is_shown_as_it_was_and_declared_incomplete() {
     let (host, calls, _dir) = fixture(streamed(vec![("Ecco lo script:\n\n```python\nimport csv\n", false)]));
     fast(&host);
     let now = monotonic();
-    // Python shortens LIMIT_S to 0.3 s; here the turn sits 0.3 s before its ceiling, so the
-    // growing answer cannot extend it further (same deadline, no patched constant).
-    let turn = chat_turn("analysis", 0.3, now - reasoning::CEILING_S + 0.3);
-    turn.set("deadline", pycompat::json::float(now + 0.3));
+    // Python shortens LIMIT_S to 0.3 s; here the turn's own limit is 0.3 s: the answer stops growing
+    // and nothing else holds it, so it expires 0.3 s after its last growth.
+    let turn = chat_turn("analysis", 0.3, now);
     run(&host, async {
         recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
     });
@@ -1284,6 +1290,17 @@ fn test_an_answer_the_engine_still_holds_keeps_its_deadline_moving() {
     keep_engine_waits(&host, 320.0, &json!({}));
     keep_engine_waits(&host, 320.0, &json!({"queued_ms": [4_000]}));
     assert_eq!(turn.get("deadline").as_f64(), Some(325.0));
+    // Founder, 2026-11-29: after its first text too, an answer the engine reports in progress under its
+    // message id (generating a long tool call, which shows nothing) is never cut; another answer's id,
+    // or the engine's reading or queue without the id, moves nothing once text has come.
+    turn.set("shown_chars", json!(40));
+    keep_engine_waits(&host, 320.0, &json!({"working": ["m2"], "total": 9, "processed": 1, "queued_ms": [219_500]}));
+    assert_eq!(turn.get("deadline").as_f64(), Some(325.0));
+    keep_engine_waits(&host, 40_000.0, &json!({"working": ["m1"]}));
+    assert_eq!(turn.get("deadline").as_f64(), Some(40_045.0), "no ceiling");
+    turn.set("settled", json!(true));
+    keep_engine_waits(&host, 41_000.0, &json!({"working": ["m1"]}));
+    assert_eq!(turn.get("deadline").as_f64(), Some(40_045.0), "a settled answer is left alone");
 }
 
 #[test]

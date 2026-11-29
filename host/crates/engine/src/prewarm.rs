@@ -209,6 +209,56 @@ impl Reading {
     }
 }
 
+/// The chat answers this engine is working on now, by the answer's message id (`options.earendel_turn`,
+/// set by the chat filter): from the moment the request arrives (waiting for a slot or a model load,
+/// reading the prompt, generating) until it ends, however it ends: the answer is done, the caller went
+/// away, or the model's server died and its stream broke. `GET /earendel/reading` lists them as
+/// `working`, so the host cuts a silent answer only when the engine does not hold it (founder,
+/// 2026-11-29: a slow model is never cut, only a dead engine is).
+#[derive(Default, Clone)]
+pub struct Working(std::sync::Arc<Mutex<(u64, Vec<(u64, String)>)>>);
+
+impl Working {
+    /// Held while the answer `turn` is in the engine; the returned guard ends it on drop.
+    pub fn enter(&self, turn: &str) -> WorkGuard {
+        let mut st = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        st.0 += 1;
+        let id = st.0;
+        st.1.push((id, turn.to_string()));
+        WorkGuard(self.clone(), id)
+    }
+
+    /// The message ids of the answers in progress, each once.
+    pub fn turns(&self) -> Vec<String> {
+        let st = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out: Vec<String> = Vec::new();
+        for (_, turn) in &st.1 {
+            if !out.contains(turn) {
+                out.push(turn.clone());
+            }
+        }
+        out
+    }
+}
+
+/// One answer in progress ([`Working::enter`]); dropping it ends it.
+pub struct WorkGuard(Working, u64);
+
+impl Drop for WorkGuard {
+    fn drop(&mut self) {
+        let mut st = (self.0).0.lock().unwrap_or_else(|e| e.into_inner());
+        st.1.retain(|(id, _)| *id != self.1);
+    }
+}
+
+/// The answer's message id a chat request carries (`options.earendel_turn`), not for a prewarm.
+pub fn turn_of(body: &Value) -> Option<&str> {
+    if is_prewarm(body) {
+        return None;
+    }
+    body["options"]["earendel_turn"].as_str().filter(|t| !t.is_empty() && t.len() <= 80)
+}
+
 /// Where a request starting with `marks` parts from a prewarm's `start`, for the log: mark 0 is the
 /// model and tools, then one per message ([`crate::slots::marks`]).
 pub fn parting(start: &[String], marks: &[String]) -> String {

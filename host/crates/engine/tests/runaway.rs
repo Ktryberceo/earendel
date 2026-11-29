@@ -112,6 +112,17 @@ fn serve(mut stream: TcpStream, log: &Shared) {
         }
         return;
     }
+    if text == "die" {
+        // The model's server dies while it streams: three tokens, then the connection closes.
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+        for _ in 0..3 {
+            let c = format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": "x"}}]}));
+            let _ = write!(stream, "{:x}\r\n{c}\r\n", c.len());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+        return;
+    }
     // Never stops: a token every 20 ms while streaming; a whole answer that never comes otherwise.
     let streaming = body["stream"] == true;
     if streaming {
@@ -305,4 +316,49 @@ fn a_model_that_stays_dead_is_reloaded_a_bounded_number_of_times_with_a_clear_er
     }
     let loads = shared.lock().unwrap().calls.iter().filter(|c| *c == "load").count();
     assert!((1..=earendel_engine::facade::MAX_RELOADS).contains(&loads), "{loads} reloads for six requests");
+}
+
+/// `GET /earendel/reading` of the facade at `port`.
+fn reading(port: u16) -> Value {
+    let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    write!(s, "GET /earendel/reading HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").unwrap();
+    let raw = body_of(s);
+    serde_json::from_str(raw.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or(Value::Null)
+}
+
+fn working_until(port: u16, wanted: bool, limit: Duration) -> bool {
+    let since = Instant::now();
+    while since.elapsed() < limit {
+        if reading(port)["working"].as_array().is_some_and(|w| w.contains(&json!("m1"))) == wanted {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// Founder, 2026-11-29: a slow model is never cut, only a dead engine is. The engine lists the chat
+/// answers it works on by their message id (`options.earendel_turn`) for as long as their request is
+/// in it, so the host cuts a silent answer only when the engine does not hold it: an answer still
+/// generating is listed; one whose caller went away, or whose model server died mid-stream, is not.
+#[test]
+fn the_answers_in_progress_are_listed_until_their_request_ends() {
+    let (f, _shared) = facade(|_| {});
+    let caller = send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "options": {"earendel_turn": "m1"},
+                                        "messages": [{"role": "user", "content": "go"}]}));
+    assert!(working_until(f.port(), true, Duration::from_secs(5)), "listed while it generates: {}", reading(f.port()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(working_until(f.port(), true, Duration::from_millis(200)), "still listed");
+    drop(caller);
+    assert!(working_until(f.port(), false, Duration::from_secs(5)), "gone with its caller: {}", reading(f.port()));
+    let dying = send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "options": {"earendel_turn": "m1"},
+                                       "messages": [{"role": "user", "content": "die"}]}));
+    let text = body_of(dying);
+    assert!(text.contains("\"x\""), "{text}");
+    assert!(working_until(f.port(), false, Duration::from_secs(2)), "gone with the dead server: {}", reading(f.port()));
+    // A request that names no answer (a job's turn) is not listed.
+    let job = send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "messages": [{"role": "user", "content": "go"}]}));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(reading(f.port()).get("working").is_none(), "{}", reading(f.port()));
+    drop(job);
 }

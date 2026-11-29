@@ -296,6 +296,8 @@ struct Inner {
     chosen: Mutex<std::collections::HashSet<String>>,
     /// The long prompt being read now, for the status line under the message (`/earendel/reading`).
     reading: crate::prewarm::Reading,
+    /// The chat answers in progress, by message id (`/earendel/reading`'s `working`).
+    working: crate::prewarm::Working,
 }
 
 pub struct Facade {
@@ -353,6 +355,7 @@ impl Facade {
             warming: Default::default(),
             chosen: Default::default(),
             reading: Default::default(),
+            working: Default::default(),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let handler_inner = inner.clone();
@@ -2375,6 +2378,21 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
 /// tok/s), and a prewarm waits for its model and the jobs to be idle.
 const PREWARM_WAIT: Duration = Duration::from_secs(300);
 
+/// `response` with `work` held until its stream ends (dropped at once for a whole answer).
+fn holding(response: Response, work: Option<crate::prewarm::WorkGuard>) -> Response {
+    match (response.body, work) {
+        (http::Body::Stream(f), Some(work)) => Response {
+            status: response.status,
+            content_type: response.content_type,
+            body: http::Body::Stream(Box::new(move |out| {
+                let _work = work;
+                f(out)
+            })),
+        },
+        (body, _) => Response { status: response.status, content_type: response.content_type, body },
+    }
+}
+
 /// The reading shown for `id` ends with its request, however it ends.
 struct ReadingEnd<'a>(&'a Inner, &'a str);
 
@@ -3538,7 +3556,11 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("GET", "/api/tags") => tags(inner),
         ("GET", "/api/ps") => ps(inner),
         ("POST", "/api/show") => show(inner, &body),
-        ("POST", "/api/chat") => complete(inner, body, Mode::Chat, req.peer.clone()),
+        ("POST", "/api/chat") => {
+            // Held from now (a wait for a slot or a load included) until the answer's stream ends.
+            let work = crate::prewarm::turn_of(&body).map(|turn| inner.working.enter(turn));
+            holding(complete(inner, body, Mode::Chat, req.peer.clone()), work)
+        }
         ("POST", "/api/generate") => complete(inner, body, Mode::Generate, req.peer.clone()),
         ("POST", "/api/embed") => embed(inner, &body, false),
         ("POST", "/api/embeddings") => embed(inner, &body, true),
@@ -3564,6 +3586,11 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             let queued = inner.cfg.slots.as_ref().map(|c| c.queued_ms()).unwrap_or_default();
             if !queued.is_empty() {
                 v["queued_ms"] = json!(queued);
+            }
+            // The answers in progress: the host never cuts one of them for silence.
+            let working = inner.working.turns();
+            if !working.is_empty() {
+                v["working"] = json!(working);
             }
             Response::json(200, &v)
         }

@@ -373,6 +373,14 @@ async fn sleep_for(seconds: f64) {
     }
 }
 
+/// The turn is due: its deadline passed, or, for a turn without one, `budget` seconds since `started`.
+/// The deadline moves while the turn makes progress or the engine works on it (reasoning::extend,
+/// engine_holds), so no budget cuts a turn that has one (founder, 2026-11-29: a slow model is never
+/// cut, only a dead engine is; until then the budget cut every turn ≈ 9 h after it started).
+pub fn turn_due(deadline: Option<f64>, started: f64, now: f64, budget: f64) -> bool {
+    now >= deadline.unwrap_or(started + budget)
+}
+
 /// Poll the saved reply until it is settled, the limit passes, or the turn is cancelled.
 pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers: &Headers, previous: Option<&str>, turn: &TurnRef) -> Res<Option<Value>> {
     let mut saw_change = previous.is_none();
@@ -704,8 +712,7 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
                 return Ok(());
             }
             let now = monotonic();
-            let deadline = turn.deadline().unwrap_or(started + host.recall_budget as f64);
-            if now >= deadline || now - started > host.recall_budget as f64 {
+            if turn_due(turn.deadline(), started, now, host.recall_budget as f64) {
                 let decided = decide(&turn, "", false, now.max(turn.deadline().unwrap_or(now)));
                 apply_decision(&host, &turn, &auth, &chat_id, &message_id, None, &decided).await?;
                 line(step);
