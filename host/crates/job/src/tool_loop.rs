@@ -2921,7 +2921,16 @@ impl Job {
                     t.memory_note = memory;
                     t.finish_summary = summary.clone();
                 });
-                self.finish(h, &summary, turn).await
+                // The reserve kept for the limit pass exists so that a finish in flight can complete
+                // (audit 2026-11-29: a finish in the last minutes failed its own deadline check and the
+                // limit pass ran every check again, «stopped at the time limit»). The model's own
+                // finish runs to the real deadline; the reserve comes back if the work goes on.
+                let reserve = std::mem::take(&mut self.st().reserve_s);
+                let outcome = self.finish(h, &summary, turn).await;
+                if !matches!(&outcome, Ok((_, Some(_)))) {
+                    self.st().reserve_s = reserve;
+                }
+                outcome
             }
         }
     }

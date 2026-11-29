@@ -2030,6 +2030,52 @@ fn ask_person_waits_for_a_choice_and_leaves_it_to_arc_otherwise() {
     assert_eq!(crate::journal::effect("ask_person"), "none");
 }
 
+/// Audit 2026-11-29: a normal finish in the job's last minutes (inside the reserve kept for the limit
+/// pass) failed its own deadline check, so the limit pass ran every check again and the delivery said
+/// the job stopped at the time limit. The reserve exists for a finish in flight: the model's own finish
+/// is delivered as a finish.
+#[test]
+fn a_finish_in_the_last_minutes_is_a_finish_not_a_time_limit() {
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    // Inside the reserve (20 s left of a 60 s reserve), the model's finish delivers.
+    let ws = MemWs::with(&[("main.py", "print(2)\n")]);
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    {
+        let mut st = job.st();
+        st.reserve_s = 60.0;
+        st.deadline = monotonic() + 20.0;
+    }
+    let arguments = job.tool_arguments("finish", &json!({"summary": "main.py prints 2."})).unwrap();
+    let (_, delivered) = block(job.call_tool(&h, "finish", &arguments, 3)).unwrap();
+    let delivered = delivered.expect("delivered by the model's own finish");
+    assert_eq!(delivered["ok"], json!(true), "{delivered}");
+    assert!(job.st().tl.limit_reached.is_none(), "not a time-limit delivery");
+    // A finish that sends the work back keeps the reserve for a later limit pass.
+    let ws = MemWs::with(&[("main.py", "print(2)\n")]);
+    let failing = Fixed { value: json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "Traceback (most recent call last):\nNameError: name 'x' is not defined\n"}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &failing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    {
+        let mut st = job.st();
+        st.reserve_s = 60.0;
+        st.deadline = monotonic() + 600.0;
+    }
+    let (back, delivered) = block(job.call_tool(&h, "finish", &arguments, 3)).unwrap();
+    assert!(delivered.is_none(), "sent back for the failing check: {back:?}");
+    assert_eq!(job.st().reserve_s, 60.0, "the reserve is kept for a later limit pass");
+}
+
 /// A question card the person answers after `delay` seconds (never, when None).
 struct SlowAsk {
     asked_at: Mutex<Option<std::time::Instant>>,
