@@ -25,6 +25,11 @@ pub enum Unpack {
     /// A tar.xz whose folder `root` holds the entries `take` (the official Node build:
     /// `node-v24.19.0-darwin-arm64/{bin,lib,…}`), fetched beside its place and moved there whole.
     TarXz { root: String, take: Vec<String> },
+    /// The official Rust dist tar.xz (`rust-1.97.1-aarch64-apple-darwin/`): only `components` are
+    /// extracted, each installed by its own `manifest.in` (`file:`/`dir:` lines) into one prefix, as
+    /// the dist's install.sh would lay it out without running it; `keep` are files at the top
+    /// (the licences), placed beside them.
+    RustDist { root: String, components: Vec<String>, keep: Vec<String> },
     /// A crates.io source archive (`<name>-<version>.crate`, tar.gz of the folder `<name>-<version>`),
     /// unpacked as `cargo vendor --versioned-dirs` leaves it: the folder and its
     /// `.cargo-checksum.json` (every file's SHA-256, the archive's as `package`).
@@ -73,6 +78,7 @@ impl Piece {
             "packages-npm" => earendel_i18n::tr("Librerie Node"),
             "packages-cargo" => earendel_i18n::tr("Librerie Rust"),
             "tools-node" => "Node.js",
+            "tools-rust" => "Rust",
             _ => self.id.as_str(),
         };
         if self.label.is_empty() {
@@ -126,7 +132,7 @@ impl Piece {
     /// sandbox takes any `cargo/vendor` as ready, so a half-filled one must never be there; a tool of
     /// the toolchain pack likewise, and a pack folder no download made is never replaced).
     fn staged(&self) -> bool {
-        self.files.iter().any(|f| matches!(f.unpack, Unpack::Crate | Unpack::Npm { .. } | Unpack::TarXz { .. }))
+        self.files.iter().any(|f| matches!(f.unpack, Unpack::Crate | Unpack::Npm { .. } | Unpack::TarXz { .. } | Unpack::RustDist { .. }))
     }
 
     /// Where the piece is used from: the verified download, else the app's copy, else nowhere.
@@ -240,6 +246,22 @@ impl Piece {
                         out(entry, &from)?;
                     }
                 }
+                Unpack::RustDist { root, components, keep } => {
+                    let tmp = work.join(format!("untar-{}", f.name));
+                    let _ = std::fs::remove_dir_all(&tmp);
+                    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+                    // Only what is installed is extracted (the docs alone are 67,000 files).
+                    let members: Vec<String> = std::iter::once("components".to_string()).chain(components.iter().cloned()).chain(keep.iter().cloned()).map(|m| format!("{root}/{m}")).collect();
+                    let mut args: Vec<&std::ffi::OsStr> = vec!["-xJf".as_ref(), file.as_os_str(), "-C".as_ref(), tmp.as_os_str()];
+                    args.extend(members.iter().map(|m| m.as_ref() as &std::ffi::OsStr));
+                    run("/usr/bin/tar", &args)?;
+                    install_rust_components(&tmp.join(root), components, &dir).map_err(|e| format!("{}: {e}", f.name))?;
+                    for entry in keep {
+                        out(entry, &tmp.join(root).join(entry))?;
+                    }
+                    let _ = std::fs::remove_file(&file);
+                    let _ = std::fs::remove_dir_all(&tmp);
+                }
             }
         }
         std::fs::remove_dir_all(&work).map_err(|e| e.to_string())?;
@@ -259,6 +281,72 @@ impl Piece {
             std::fs::rename(&dir, &place).map_err(|e| format!("{}: {e}", place.display()))?;
         }
         Ok(())
+    }
+}
+
+/// Each of `components` of the unpacked Rust dist at `source` installed into `prefix` by its own
+/// `manifest.in`, as scripts/prepare_toolchains.py does: a component the dist does not list, an entry
+/// that is not a plain relative path, or one that is a link or of the other kind, installs nothing.
+fn install_rust_components(source: &Path, components: &[String], prefix: &Path) -> Result<(), String> {
+    let available = std::fs::read_to_string(source.join("components")).map_err(|e| format!("components: {e}"))?;
+    let available: Vec<&str> = available.split_whitespace().collect();
+    let mut moves: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for component in components {
+        if !available.contains(&component.as_str()) {
+            return Err(format!("the archive has no component {component}"));
+        }
+        let base = source.join(component);
+        let listed = std::fs::read_to_string(base.join("manifest.in")).map_err(|e| format!("{component}/manifest.in: {e}"))?;
+        for line in listed.lines().filter(|l| !l.trim().is_empty()) {
+            let (kind, entry) = line.split_once(':').ok_or_else(|| format!("{component}: unreadable line {line:?}"))?;
+            let relative = Path::new(entry);
+            let plain = !entry.is_empty() && relative.components().all(|c| matches!(c, std::path::Component::Normal(_)));
+            let origin = base.join(relative);
+            let kind_ok = std::fs::symlink_metadata(&origin).is_ok_and(|m| match kind {
+                "file" => m.file_type().is_file(),
+                "dir" => m.file_type().is_dir(),
+                _ => false,
+            });
+            if !plain || !kind_ok {
+                return Err(format!("{component}: unsafe entry {line:?}"));
+            }
+            moves.push((origin, prefix.join(relative)));
+        }
+    }
+    // Every line is checked before anything moves.
+    for (from, to) in moves {
+        merge_into(&from, &to)?;
+    }
+    Ok(())
+}
+
+/// `from` moved to `to`; a folder already there receives `from`'s entries (two components share
+/// `lib/`), a file already there is replaced (a resumed install).
+fn merge_into(from: &Path, to: &Path) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("{}: {e}", to.display());
+    let from_dir = std::fs::symlink_metadata(from).map_err(err)?.file_type().is_dir();
+    match std::fs::symlink_metadata(to) {
+        Ok(m) if m.file_type().is_dir() && from_dir => {
+            for entry in std::fs::read_dir(from).map_err(err)? {
+                let entry = entry.map_err(err)?;
+                merge_into(&entry.path(), &to.join(entry.file_name()))?;
+            }
+            Ok(())
+        }
+        Ok(m) => {
+            if m.file_type().is_dir() {
+                std::fs::remove_dir_all(to).map_err(err)?;
+            } else {
+                std::fs::remove_file(to).map_err(err)?;
+            }
+            std::fs::rename(from, to).map_err(err)
+        }
+        Err(_) => {
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent).map_err(err)?;
+            }
+            std::fs::rename(from, to).map_err(err)
+        }
     }
 }
 

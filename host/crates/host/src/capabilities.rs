@@ -86,7 +86,7 @@ pub const ENTRIES: &[Entry] = &[
     Entry { job: &["run_check"], ..entry("run_check", Group::Code, "Compilare e testare", "Compila e lancia i test con i profili del linguaggio del progetto.") },
     Entry { job: &["install_package"], internet: true, ..entry("install_package", Group::Code, "Installare pacchetti", "Aggiunge al progetto una libreria dai registri ufficiali (pip, npm, cargo), o dal mirror offline quando manca la rete.") },
     Entry { check: Check::WriteDiagnostics, ..entry("write_diagnostics", Group::Code, "Errori dopo ogni scrittura", "Controlla col compilatore ogni file appena scritto e riporta gli errori subito.") },
-    Entry { check: Check::Programs(&[("cargo", "Rust"), ("rustc", "Rust")]), ..entry("toolchain_rust", Group::Code, "Rust", "Toolchain per compilare e testare progetti Rust.") },
+    Entry { check: Check::Programs(&[("cargo", "Rust"), ("rustc", "Rust"), ("clang", "Apple")]), ..entry("toolchain_rust", Group::Code, "Rust", "Toolchain per compilare e testare progetti Rust.") },
     Entry { check: Check::Programs(&[("python3", "Python")]), ..entry("toolchain_python", Group::Code, "Python", "Interprete per eseguire e testare progetti Python.") },
     Entry { check: Check::Programs(&[("node", "Node")]), ..entry("toolchain_node", Group::Code, "Node", "Runtime per progetti JavaScript e TypeScript.") },
     Entry { check: Check::Programs(&[("go", "Go")]), ..entry("toolchain_go", Group::Code, "Go", "Toolchain per i progetti Go con una ricetta di build.") },
@@ -128,8 +128,8 @@ pub struct Probe {
     pub chat_bundle: Option<PathBuf>,
     /// Context window per model as the host asks for it.
     pub context: Box<dyn Fn(&str) -> Option<i64>>,
-    /// The engine's download status (`offline-packages/status.json`): the Node build it fetches for
-    /// a Mac without Node (`node-toolchain`).
+    /// The engine's download status (`offline-packages/status.json`): the Node and Rust builds it
+    /// fetches for a Mac without them (`node-toolchain`, `rust-toolchain`).
     pub downloads: Value,
 }
 
@@ -174,19 +174,32 @@ pub fn voice_chat(bundle: Option<&Path>) -> (Value, Option<String>) {
     }
 }
 
+/// The engine's download of a row's toolchain: its key in `offline-packages/status.json` and the name
+/// the person reads (engine/src/mirror.rs).
+fn downloaded(id: &str) -> Option<(&'static str, &'static str)> {
+    match id {
+        "toolchain_node" => Some(("node-toolchain", "Node.js")),
+        "toolchain_rust" => Some(("rust-toolchain", "Rust")),
+        _ => None,
+    }
+}
+
 fn evaluate(entry: &Entry, probe: &Probe) -> (Value, Option<String>) {
     match entry.check {
         Check::Always => (state(true), None),
         Check::Programs(programs) => match programs.iter().find(|(name, _)| (probe.program)(name).is_none()) {
             Some((name, _)) if entry.id == "chat_command" => unavailable(&trf!("{} non installato", name)),
-            Some(_) if entry.id == "toolchain_node" && probe.downloads["node-toolchain"].is_object() => {
-                let node = &probe.downloads["node-toolchain"];
-                let percent = node["percent"].as_u64().unwrap_or(0);
-                match node["state"].as_str() {
-                    Some("queued" | "downloading") => unavailable(&trf!("Node.js si sta scaricando ({}%)", percent)),
-                    Some("paused") => unavailable(&trf!("download di Node.js in pausa ({}%)", percent)),
-                    Some("failed") => unavailable(tr("download di Node.js non riuscito: Earendel riprova da solo")),
-                    _ => unavailable(&trf!("toolchain {} non installata", "Node")),
+            // Only the person can install Apple's command line tools (xcode-select's licence).
+            Some(("clang", _)) => unavailable(tr("mancano gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install")),
+            // The toolchains the engine downloads for a Mac without them: how far, not «not installed».
+            Some((_, label)) if downloaded(entry.id).is_some_and(|(key, _)| probe.downloads[key].is_object()) => {
+                let (key, name) = downloaded(entry.id).unwrap_or_default();
+                let percent = probe.downloads[key]["percent"].as_u64().unwrap_or(0);
+                match probe.downloads[key]["state"].as_str() {
+                    Some("queued" | "downloading") => unavailable(&trf!("{} si sta scaricando ({}%)", name, percent)),
+                    Some("paused") => unavailable(&trf!("download di {} in pausa ({}%)", name, percent)),
+                    Some("failed") => unavailable(&trf!("download di {} non riuscito: Earendel riprova da solo", name)),
+                    _ => unavailable(&trf!("toolchain {} non installata", label)),
                 }
             }
             Some((_, label)) => unavailable(&trf!("toolchain {} non installata", label)),
@@ -378,6 +391,13 @@ fn find_program_in(pack: &Path, home: &Path, name: &str) -> Option<String> {
     if let Some(tool) = earendel_sandbox::toolchains::pack_tool(pack, name) {
         return Some(tool);
     }
+    // /usr/bin/clang is on every Mac, also without Apple's command line tools (it only opens their
+    // installer): the sandbox asks xcrun, and so does the page.
+    if name == "clang" {
+        let out = std::process::Command::new("/usr/bin/xcrun").args(["--find", "clang"]).env_clear().env("PATH", "/usr/bin:/bin").stdin(std::process::Stdio::null()).output().ok()?;
+        let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        return (out.status.success() && is_executable(Path::new(&path))).then_some(path);
+    }
     let mut dirs: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/local/go/bin"].iter().map(PathBuf::from).collect();
     dirs.push(home.join(".cargo/bin"));
     dirs.extend(["/usr/bin", "/bin"].iter().map(PathBuf::from));
@@ -499,6 +519,43 @@ mod tests {
         let failed = row(json!({"node-toolchain": {"state": "failed", "percent": 3}}));
         assert_eq!(failed["reason"], "download di Node.js non riuscito: Earendel riprova da solo");
         let _ = [pack, home, dir].map(std::fs::remove_dir_all);
+    }
+
+    /// The Rust row: the engine's Rust download (`rust-toolchain`) says how far while it is on its way,
+    /// and with rustc in place but no Apple command line tools the person reads how to install them
+    /// (only they can: xcode-select's licence), not «Rust toolchain not installed».
+    #[test]
+    fn the_rust_row_sees_its_download_and_the_missing_apple_tools() {
+        let dir = scratch("rust-row");
+        let row = |missing: &'static [&'static str], status: Value| {
+            let mut p = probe(&dir);
+            p.program = Box::new(move |name| (!missing.contains(&name)).then(|| format!("/usr/bin/{name}")));
+            p.downloads = status;
+            let row = find(&payload(&p), "toolchain_rust").clone();
+            (row["state"].as_str().unwrap_or("").to_string(), row["reason"].as_str().unwrap_or("").to_string())
+        };
+        let no_rust: &[&str] = &["rustc", "cargo"];
+        assert_eq!(row(no_rust, json!({})), ("unavailable".into(), "toolchain Rust non installata".into()));
+        assert_eq!(row(no_rust, json!({"rust-toolchain": {"state": "downloading", "percent": 40}})).1, "Rust si sta scaricando (40%)");
+        assert_eq!(row(no_rust, json!({"rust-toolchain": {"state": "paused", "percent": 7}})).1, "download di Rust in pausa (7%)");
+        assert_eq!(row(no_rust, json!({"rust-toolchain": {"state": "failed", "percent": 3}})).1, "download di Rust non riuscito: Earendel riprova da solo");
+        let apple = row(&["clang"], json!({}));
+        assert_eq!(apple, ("unavailable".into(), "mancano gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install".into()));
+        let english = earendel_i18n::in_english(|| row(&["clang"], json!({})).1);
+        assert_eq!(english, "Apple's command line tools are missing: run xcode-select --install in Terminal");
+        assert_eq!(row(&[], json!({})), ("active".into(), String::new()));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// clang is found where the sandbox finds it (`xcrun --find clang`): /usr/bin/clang is on every
+    /// Mac, also without Apple's command line tools, where it only opens the installer.
+    #[test]
+    fn clang_is_found_through_xcrun_as_the_sandbox_does() {
+        let (pack, home) = (scratch("clang-pack"), scratch("clang-home"));
+        let xcrun = std::process::Command::new("/usr/bin/xcrun").args(["--find", "clang"]).env("PATH", "/usr/bin:/bin").output().ok()
+            .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|p| std::path::Path::new(p).is_file());
+        assert_eq!(super::find_program_in(&pack, &home, "clang"), xcrun);
+        let _ = [pack, home].map(std::fs::remove_dir_all);
     }
 
     #[test]

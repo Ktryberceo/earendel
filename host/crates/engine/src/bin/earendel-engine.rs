@@ -370,7 +370,10 @@ fn serve() -> i32 {
     // Mac with its own Node keeps it and fetches nothing. With downloads off it is not listed, and a
     // status left by an earlier start is cleared (the chat then names nodejs.org).
     let node = earendel_engine::mirror::node_for_this_mac(&support, !cfg.background.is_empty(), earendel_engine::mirror::node_on_mac());
-    let mirror: Vec<earendel_engine::pieces::Piece> = [earendel_engine::mirror::python_piece(), node, earendel_engine::mirror::npm_piece(), earendel_engine::mirror::cargo_piece()].into_iter().flatten().collect();
+    // Rust likewise for a Mac without it (about 205 MB, after the crates): a Rust job then starts
+    // wherever Apple's command line tools are installed, which only the person can do.
+    let rust = earendel_engine::mirror::rust_for_this_mac(&support, !cfg.background.is_empty(), earendel_engine::mirror::rust_on_mac());
+    let mirror: Vec<earendel_engine::pieces::Piece> = [earendel_engine::mirror::python_piece(), node, earendel_engine::mirror::npm_piece(), earendel_engine::mirror::cargo_piece(), rust].into_iter().flatten().collect();
     for (i, p) in mirror.into_iter().enumerate() {
         if !cfg.background.is_empty() {
             cfg.background.insert((1 + i).min(cfg.background.len()), p.id.clone());

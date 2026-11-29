@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Tools download what they need from official sources (2026-11-29)
+- On a Mac without Node or Rust, Earendel downloads the pinned official builds after setup (nodejs.org
+  24.19.0, 27 MB; static.rust-lang.org 1.97.1, 205 MB, only rustc, cargo and the standard library), checks
+  their SHA-256 and uses them for jobs by default. The chat, Settings › Capabilities and the downloads chip
+  say how far each download is; Apple's command line tools, which only the person can install, are named
+  with `xcode-select --install`.
+
 ### Default models of the first alpha (2026-11-29)
 - Capability first, speed never decides: each catalog model carries a capability rank and its measured costs,
   and the engine makes the working model the most capable that fits with at least a 64K window (16-24 GB

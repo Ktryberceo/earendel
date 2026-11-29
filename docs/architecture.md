@@ -264,8 +264,10 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    `EARENDEL_WRITE_DIAGNOSTICS=off`; the Python host has no such profile and adds nothing.
    **Toolchain pack** (M2, 2026-10-29) — node, rustc, cargo, ffmpeg and ffprobe come first from
    `~/Library/Application Support/Earendel/toolchains/manifest.json` (`host/crates/sandbox/src/toolchains.rs`,
-   prepared by `scripts/prepare_toolchains.py` from pinned archives), then from `PATH` (Homebrew, rustup);
-   clang, the SDK and swiftc always come from Apple's tools. Inventory: `docs/offline/dependencies.md`.
+   prepared by `scripts/prepare_toolchains.py` from pinned archives, or filled by the engine on a Mac
+   without Node or Rust: the pinned nodejs.org and static.rust-lang.org builds, `engine/src/mirror.rs`),
+   then from `PATH` (Homebrew, rustup); clang, the SDK and swiftc always come from Apple's tools, which
+   only the person can install (`xcode-select --install`). Inventory: `docs/offline/dependencies.md`.
    **Offline libraries** (2026-11-25) — `<support>/offline-packages` (or `EARENDEL_OFFLINE_PACKAGES`),
    filled by `scripts/offline-packages.sh`, is read-only in every policy (`policy::read_additions`).
    Cargo replaces crates-io with its vendor folder; pip gets `PIP_NO_INDEX` and `PIP_FIND_LINKS` (the

@@ -1289,22 +1289,29 @@ pub fn broken_job_text(reason: &str, notice: &str) -> String {
 }
 
 /// [`broken_job_text`] with the engine's download status (`offline-packages/status.json`): on a Mac
-/// without Node the engine fetches the pinned Node build (`node-toolchain`, engine/src/mirror.rs).
+/// without Node or Rust the engine fetches the pinned official build (`node-toolchain`,
+/// `rust-toolchain`, engine/src/mirror.rs).
 pub fn broken_job_text_with(reason: &str, notice: &str, status: &Value) -> String {
     // A tool the Mac lacks, named with the way to get it (first install, 2026-11-26: a new user's Mac
     // has no Node, no Rust and no Apple command line tools; the reason carries them after «: »).
     if let Some(tools) = reason.strip_prefix("project_prerequisite_missing: ") {
-        let node = &status["node-toolchain"];
-        let percent = node["percent"].as_u64().unwrap_or(0);
+        // While Earendel downloads the toolchain it says how far; failed, it also names the way by hand.
+        let fetched = |key: &str, name: &str, site: &str| -> Option<String> {
+            let percent = status[key]["percent"].as_u64().unwrap_or(0);
+            match status[key]["state"].as_str() {
+                Some("queued" | "downloading") => Some(trf!("Earendel sta ancora scaricando {} ({}%): chiedimelo di nuovo tra qualche minuto.", name, percent)),
+                Some("paused") => Some(trf!("Il download di {} per Earendel è in pausa ({}%): quando riprende e finisce, chiedimelo di nuovo.", name, percent)),
+                Some("failed") => Some(trf!("Il download di {} per Earendel non è riuscito e riprova da solo: chiedimelo di nuovo tra qualche minuto, oppure installalo da {}.", name, site)),
+                _ => None,
+            }
+        };
         let mut lines: Vec<String> = Vec::new();
         for tool in tools.split(", ") {
-            let line = match (tool, node["state"].as_str()) {
-                ("node", Some("queued" | "downloading")) => trf!("Earendel sta ancora scaricando Node.js ({}%): chiedimelo di nuovo tra qualche minuto.", percent),
-                ("node", Some("paused")) => trf!("Il download di Node.js per Earendel è in pausa ({}%): quando riprende e finisce, chiedimelo di nuovo.", percent),
-                ("node", Some("failed")) => tr("Il download di Node.js per Earendel non è riuscito e riprova da solo: chiedimelo di nuovo tra qualche minuto, oppure installalo da nodejs.org.").to_string(),
-                ("node", _) => tr("Node.js non è installato su questo Mac: installalo da nodejs.org, poi chiedimelo di nuovo.").to_string(),
-                ("rustc" | "cargo", _) => tr("Rust non è installato su questo Mac: installalo da rustup.rs, poi chiedimelo di nuovo.").to_string(),
-                ("clang", _) => tr("Per compilare servono gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install, poi chiedimelo di nuovo.").to_string(),
+            let line = match tool {
+                "node" => fetched("node-toolchain", "Node.js", "nodejs.org").unwrap_or_else(|| tr("Node.js non è installato su questo Mac: installalo da nodejs.org, poi chiedimelo di nuovo.").to_string()),
+                "rustc" | "cargo" => fetched("rust-toolchain", "Rust", "rustup.rs").unwrap_or_else(|| tr("Rust non è installato su questo Mac: installalo da rustup.rs, poi chiedimelo di nuovo.").to_string()),
+                // Only the person can install them (xcode-select asks them to accept Apple's licence).
+                "clang" => tr("Per compilare servono gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install, poi chiedimelo di nuovo.").to_string(),
                 _ => continue,
             };
             if !lines.contains(&line) {

@@ -39,8 +39,6 @@ security-framework = "=3.7.0"
 # «Continua con ChatGPT» (cloud/chatgpt.rs): PKCE's SHA-256, random state and the ID token's RS256
 # check (Apache-2.0 AND ISC; the same 0.17.14 the workspace already locks through rustls).
 ring = "=0.17.14"
-
-[dev-dependencies]
-# tests/mirror.rs: the Node toolchain the engine downloads resolves through the sandbox's own
-# `toolchains::pack_tool` (already linked through earendel-host).
+# mirror::rust_on_mac finds rustc and cargo with the sandbox's own resolver; tests/mirror.rs resolves
+# the downloaded toolchains through its `toolchains::pack_tool` (already linked through earendel-host).
 earendel-sandbox = { path = "../sandbox" }
