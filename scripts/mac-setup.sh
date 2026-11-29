@@ -142,7 +142,7 @@ check_memory() {
   if [[ "$answer" =~ ^tight\ ([0-9.]+)\ ([0-9.]+)$ ]]; then
     # A start with the engine already up (Riprova, a relaunch): Arc's own loaded models take that
     # memory, so the apps are not to blame and nothing is said.
-    if curl -sf --max-time 2 http://127.0.0.1:11434/api/version 2>/dev/null | grep -q '"engine"'; then
+    if curl -sf --max-time 2 "$(engine_url)/api/version" 2>/dev/null | grep -q '"engine"'; then
       return 0
     fi
     need="${BASH_REMATCH[1]}"

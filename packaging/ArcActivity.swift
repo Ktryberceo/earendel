@@ -119,7 +119,7 @@ struct ServiceWatch {
     }
 }
 
-/// The model engine (`GET /api/version` on 127.0.0.1:11434) at each poll. Only a refused connection
+/// The model engine (`GET /api/version` at EngineAddress) at each poll. Only a refused connection
 /// counts: an engine loading a model may answer late, and a late engine is never a dead one.
 struct EngineWatch {
     private var refusals = 0

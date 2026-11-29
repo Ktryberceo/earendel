@@ -1634,12 +1634,13 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         probeEngine()
     }
 
-    /// The model engine (earendel-engine, or Ollama when chosen) on 11434: any HTTP answer is alive,
+    /// The model engine (earendel-engine, or Ollama when chosen) at its address (EngineAddress, 11434
+    /// unless another program held it): any HTTP answer is alive,
     /// a refused connection is nothing listening, a late answer is a busy engine.
     private func probeEngine() {
         guard !probingEngine else { return }
         probingEngine = true
-        var request = URLRequest(url: URL(string: "http://127.0.0.1:11434/api/version")!)
+        var request = URLRequest(url: EngineAddress.url("/api/version"))
         request.timeoutInterval = 4
         URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
             let answered = response is HTTPURLResponse
