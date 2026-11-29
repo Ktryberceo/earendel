@@ -1,66 +1,16 @@
-# Verifica Earendel — portable backend verification
+# Portable backend verification
 
-EAR-003 supplies the quick runner; EAR-004 adds an extended schedule. Task state, verified delivery baseline and the next task live only in [ROADMAP.md](../ROADMAP.md). Implementation in source does not establish release acceptance.
+Open verification from the app's Diagnostics settings. Choose Quick or Extended and start the run. The native panel shows progress, can request cancellation and can export a saved report to a chosen destination. The Rust runner exercises synthetic cases through the local backend. [Native panel](../packaging/VerificationWindow.swift) · [Runner](../host/crates/verify/src/runner.rs) · [Native backend](../host/crates/verify/src/native/)
 
-## Native use
+| Profile | Schedule | What it exercises |
+| --- | --- | --- |
+| [Quick](../scripts/verification-fixtures/quick-v1.json) | 15 cases, 600-second dispatch budget | Arithmetic, structured extraction, context recall, short and long inputs, text/PDF/CSV artifacts, image input, model switching, cancellation, recovery and idle observation |
+| [Extended](../scripts/verification-fixtures/extended-v1.json) | 48 cases, three cycles, 3,600-second dispatch budget | Repeats the quick operations with longer idle observation and additional recovery cases |
 
-Choose **Earendel → Verifica Earendel…**, select **Rapido** or **Esteso**, then **Avvia verifica**. The native panel shows the active case, completed/total cases, active repetition and observed elapsed seconds. **Stop** interrupts runner-owned work. **Mostra report** opens the saved readable report; **Esporta report…** saves a ZIP via a native destination chooser, including after cancellation or failure. Closing the panel leaves verification running; quitting Earendel requests scoped cancellation. The last saved report remains available after reopening, including when the backend cannot be reached. A restored running record is partial, not evidence of completion.
+The fixture deadlines apply to this test suite. They are separate from the normal developer job. The runner uses a dedicated verification workspace. Admission and cancellation checks can stop a run or leave individual cases skipped. The backend checks actual content, structured results or retrieved artifacts against known expectations. The report distinguishes passed, failed, skipped, cancelled, timed-out and unobservable cases. A run can finish with failures.
 
-Verification creates an archived chat titled `Verifica Earendel — <random run suffix>` and a private local workspace in `~/Library/Application Support/Earendel/Verification/<random run ID>`. Its inputs are synthetic. It does not read, modify or delete personal chats/documents. Retrieved synthetic artifacts remain in that workspace and the dedicated archived test chat. Old runs are retained for manual inspection. It needs the already prepared local backend/models; it does not install models, invoke Heavy or introduce an online requirement. No Accessibility permission is required for these backend checks.
+## Reading and exporting the report
 
-## Execution and admission
+The [report format](../host/crates/verify/src/report.rs) records case outcomes and bounded measurements. The [exporter](../host/crates/verify/src/export.rs) creates the report archive. Partial results can be inspected, and missing observations stay visible. Runtime evidence associated with the verification run is described in [runtime diagnostics](runtime-diagnostics.md).
 
-The runner lives inside the task module, shares its active-turn registry, authenticates with the native local account, creates an ordinary backend Socket.IO session and calls the production completion handler. Requests therefore traverse the same reasoning/context/filter/tool/file-verification/recall/finalization path as chat. It does not call a substitute inference endpoint. Backend session and chat creation have bounded I/O deadlines. Every case has its own timeout; the quick run has a 600-second dispatch budget and the extended run a 3,600-second budget. Cancellation/cleanup may take additional bounded time so a late provider acknowledgement can still be stopped safely.
-
-Admission refuses a second runner, active application/provider tasks, an unavailable provider-task inventory, unobservable memory conditions, elevated macOS memory pressure, or less than 2 GiB of free/inactive/speculative pages. These are conservative observed admission conditions, not a guarantee that a model can never increase memory pressure. They are checked again before each inference. A bounded pause of at most 15 seconds allows memory pressure to settle; otherwise that case is skipped. Read-only idle observation can still run without new inference.
-
-Typing in the native composer or submitting a user completion interrupts further runner dispatch. Stop operates only on the runner's private window/chat/provider IDs. Stop requests and residency management are serialized; a newly acknowledged task gets up to five seconds to publish an observable response before cancellation is requested. The cancellation case requires an actually cancelled turn, not a response that already finished. Late completions remain tracked; an unacknowledged stop prevents another inference until scoped cleanup succeeds. No shared Docker/Ollama restart or direct model eviction occurs. After each owned request stops, the runner checks the provider inventory and uses Earendel's existing empty-request residency-management operation to set a five-second idle lease on models touched by that run. It verifies the resulting expiry. The installed backend overrides per-request keep-alive parameters with the saved model policy, so a request parameter alone does not prove release. This operation generates no answer, forces no immediate unload and never targets Heavy. User model selection preferences are not rewritten; a subsequent ordinary request uses the normal application policy. Model files and shared services are preserved.
-
-Admission observes Earendel/Open WebUI tasks. Ollama does not expose a reliable inventory of other applications' active requests through `/api/ps`; residency is not activity. This limitation is explicit in every report. Do not run competing inference clients during verification.
-
-## Versioned cases and deterministic oracles
-
-`scripts/verification-fixtures/quick-v1.json`, suite `ear-003.quick.1`, defines the prompts, timeouts and expected outputs. The red PNG is deterministically generated by the bundled runner and identified by its byte hash in evidence.
-
-| Case | Backend evidence |
-|---|---|
-| Exact arithmetic | Actual final response equals 391 through the production arithmetic policy |
-| Extraction | Parsed JSON exactly matches the synthetic integer fields |
-| Context setup/follow-up | Two requests, preserved actual prior response/context, exact recovered code |
-| Short/long input | Exact output on a short prompt and about 4 KiB of synthetic notes |
-| Harmless tool | Real text-file receipt, authorized metadata/bytes/hash and exact content |
-| PDF | Real receipt and authorized retrieval; xref offsets, object/page references, stream lengths, text operators and expected procedure text |
-| CSV | Real receipt and retrieval; parsed rows/columns exactly match the fixture |
-| Artifact replay | Repeat the identical production file request; same receipt, no active generation/extra attachment |
-| Image | Red-square PNG through the actual vision-capable model path; exact color response |
-| Light/Medium/Light | Requests use the actual installed models; absent/unsafe models are skipped |
-| Cancel/recovery | Cancel an active owned provider request, confirm no remaining provider tasks, then require an exact successful reply |
-| Idle/residency | Two actual EAR-002 residency samples separated by three seconds; no long-idle/sleep claim |
-
-PDF validation deliberately supports the app writer's uncompressed PDF 1.4 format. It validates structure and extracts literal text; it is not a general-purpose PDF parser. Unsupported or corrupt structures fail rather than pass on a magic header. No case asks another model to judge correctness. File prose, an HTTP 200 and a claimed filename do not prove an artifact.
-
-## Reports and privacy
-
-`report.json` and `LEGGIMI.txt` are atomically saved before and after cases. The export contains these results, `cases.csv` and EAR-002's five-member diagnostic archive under `diagnostics/`, filtered by the random `validation_run_id`. It never bundles synthetic artifact bytes, source chat histories, credentials, account/chat/file IDs, personal paths or model text. The structured result exporter re-applies an allowlist, and the EAR-002 exporter retains its ingestion/export allowlist and 24-hour / 4 MiB diagnostic retention. There is no automatic remote transfer. Very old diagnostics may have rotated out; the saved case report still exists, and a missing event is not fabricated.
-
-Outcomes are `passed`, `failed`, `skipped`, `cancelled`, `timed_out`, and `unobservable`. Pending cases in a partial export are explicitly unobservable; interrupted/completed cases retain their actual outcome. `finished` means the suite stopped normally, not that every case passed. `cancelled` is a run interrupted by Stop/user activity. A failed result includes a fixed reason code, never raw backend exception text.
-
-Schema 2 timing data retains each observed case wall time and repetition, with count, median, minimum, maximum and sample standard deviation grouped strictly by case, configured model, outcome and planned idle duration. Different idle durations are separate groups with n=1. A single observation has no standard deviation. No heterogeneous timing aggregate is produced. These wall times include admission, backend execution, retrieval and resource release, and are not token throughput or universal model latency thresholds. Raw resource samples retain EAR-002 numeric/boolean fields and observed elapsed time; missing metrics remain absent. Configuration records include suite hash, complete schedule/timeouts, application/build/OS/Python/context, CPU count, architecture, physical memory, Ollama version and allowlisted Light/Medium model digests. No hostname, serial number or personal path is collected. EAR-002 `first_content` remains a backend polling observation, not native rendering latency.
-
-Native response rendering, attachment preview, accepted/cancelled download dialogs, background-startup layout and receiving-Mac behavior remain separate evidence. The previously observed blank window on some background launches is not diagnosed or claimed fixed. The quick suite does not certify fresh/offline installation, broad semantic correctness, other Macs, sleep/wake, restart or login.
-
-## Extended schedule (EAR-004)
-
-`extended-v1.json`, suite `ear-004.extended.1`, defines 48 cases in three sequential cycles. Each cycle repeats all 15 quick operations, with idle observations of respectively 30, 90 and 180 seconds, then an exact `idle-recovery` response. It uses the real EAR-003 production completion/backend path and the same deterministic oracles. Context setup/follow-up and cancellation/recovery remain adjacent. Light/Medium/Light is repeated in each cycle; absent models/tools or unsafe memory are skipped. No Heavy download, restart, login or sleep/wake is performed.
-
-The sum of case timeout caps is 2,550 seconds, including 300 seconds of deliberate idle and 15 seconds of sampling allowance per idle case, under the 3,600-second dispatch budget. Each inference also has its explicit fixture deadline. Cleanup is bounded separately and may extend wall time beyond the dispatch budget; an unconfirmed stop quarantines all later sends. There is no padding to fill an hour. Runtime/memory admission repeats before new inference. During idle, resource observations occur approximately every five seconds and user Stop/activity is checked at most every 200 ms between bounded backend reads. Idle observations do not demand residency: they record actual loaded/unloaded state after the runner's short lease. Recovery measures the subsequent real response.
-
-Reports include per-repetition results, artifact byte counts and SHA-256, deterministic match/replay evidence and raw resource samples. Fixture artifacts remain in the dedicated run directory and archived chat; export only contains allowlisted evidence. Pending cases in partial exports are unobservable. Old schema-1 quick reports remain exportable; their timing summaries are regenerated by case rather than pooled. Recipient Accessibility is unnecessary for all backend cases. Developer native controls/rendering/save-dialog evidence and receiving-Mac reports are separate.
-
-## Local package evidence
-
-[0.1.18 release evidence](releases/release-0.1.18.md) records the native-started final-package 48/48 extended run (482.750 seconds), subsequent 15/15 quick run, real exported reports, native regressions and post-use signature checks. These are observations on one Mac, not universal performance thresholds or receiving-Mac acceptance.
-
-[0.1.19 regression evidence](releases/release-0.1.19.md) records final-package native-started extended 48/48 (509.549 s) and quick 15/15 (68.988 s), with actual exported artifact checks and separate native chat/PDF/Stop/download acceptance. The suite and runner are unchanged; both profiles were repeated because EAR-005 adds missing-Heavy admission and download coordination.
-
-[0.1.20 regression evidence](releases/release-0.1.20.md) records native-started final-package quick 15/15 (71.049 s) and extended 48/48 (533.086 s), actual partial/final native exports, Stop/typing recovery, native PDF/Markdown and post-use integrity. Backend suite/runner unchanged; file-format and MIME corrections evaluated separately on a frozen 40-case corpus.
+Results establish behavior of the prepared backend on the machine tested. Native rendering, attachment dialogs, fresh installation, restart, sleep/wake and another Mac require separate checks. Earlier package runs are recorded for [0.1.18](releases/release-0.1.18.md), [0.1.19](releases/release-0.1.19.md) and [0.1.20](releases/release-0.1.20.md).
