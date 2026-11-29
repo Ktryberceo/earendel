@@ -2848,7 +2848,7 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
         Box::new(move |out| {
             // The background downloads may hold this model: show their progress until they end.
             let lock = inner.cfg.downloads.lock_for(&entry.name);
-            while lock.try_lock().is_err() {
+            while matches!(lock.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
                 if let Some(p) = inner.cfg.downloads.get(&entry.name).filter(|p| p.total > 0) {
                     out.send(format!("{}\n", json!({"status": format!("pulling {}", entry.name), "digest": format!("download:{}", entry.name), "total": p.total, "completed": p.done})).as_bytes())?;
                 }
@@ -2889,7 +2889,7 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
                 };
                 repeat(out, &mut last)?;
                 let since = Instant::now();
-                while since.elapsed() < wait || lock.try_lock().is_err() {
+                while since.elapsed() < wait || matches!(lock.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
                     if last.1.elapsed() >= PULL_KEEPALIVE {
                         repeat(out, &mut last)?;
                     }

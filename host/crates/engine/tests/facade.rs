@@ -3203,3 +3203,39 @@ fn a_job_still_calling_the_model_keeps_counting_past_the_hold() {
     let again: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(again["jobs"], json!(2), "{again}");
 }
+
+/// Review 2026-11-29: the wait before trying again (and the wait for the background downloader)
+/// looped while the model's download lock could not be taken. A lock poisoned by a panicked
+/// thread never can be, so the setup got keepalives for good and no other attempt. Only a lock
+/// another download holds is waited for; a poisoned one is used, as pull_tracked does.
+#[test]
+fn the_setup_s_download_resumes_even_with_a_poisoned_download_lock() {
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let (hf, ranges) = fake_hugging_face(bytes.clone(), "cut-once");
+    let dir = scratch("facade-hf-poisoned");
+    let mut light = Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q8_0", &"ab".repeat(32));
+    light.hf = Some(earendel_engine::catalog::HfFile::new("org/level-GGUF", &"1".repeat(40), "level-Q8_0.gguf", bytes.len() as u64, &common::digest(&bytes)));
+    let (router, _seen, _) = fake_router(vec![]);
+    let mut cfg = FacadeConfig::new(Catalog::new(vec![light]), Store::new(dir.join("own"), None), router);
+    cfg.listen_port = 0;
+    cfg.registry = "http://127.0.0.1:1".into();
+    cfg.offers_base = hf;
+    cfg.pull_retry = Duration::from_millis(50);
+    let lock = cfg.downloads.lock_for("qwen3.5:9b");
+    let _ = std::thread::spawn(move || {
+        let _held = lock.lock().unwrap();
+        panic!("a download thread panics holding the lock");
+    })
+    .join();
+    let f = Facade::start(cfg).unwrap();
+    let port = f.port();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(request(port, "POST", "/api/pull", Some(json!({"model": "qwen3.5:9b"}))));
+    });
+    let (status, body) = rx.recv_timeout(Duration::from_secs(20)).expect("the pull ends instead of waiting for a poisoned lock");
+    assert_eq!(status, 200);
+    let events = lines(&body);
+    assert_eq!(events.last().unwrap()["status"], "success", "{events:?}");
+    assert_eq!(*ranges.lock().unwrap(), vec!["bytes=150000-".to_string()]);
+}
