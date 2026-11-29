@@ -67,6 +67,9 @@ pub struct FacadeConfig {
     pub pull_retry: Duration,
     /// An answer the facade bounds (the caller set no `num_predict`) stops after this long.
     pub answer_time_limit: Duration,
+    /// How long a streamed answer may send nothing before the relay looks whether llama-server still
+    /// works on it ([`HEARTBEAT`]; tests shorten it).
+    pub heartbeat: Duration,
     /// The cloud gate (`cloud/<provider>/<model>` names); `None` answers every such name locally.
     pub cloud: Option<Arc<crate::cloud::Cloud>>,
     /// GB all loaded models may take together ([`crate::catalog::models_budget_gb`]); `None` leaves
@@ -178,6 +181,7 @@ impl FacadeConfig {
             // the largest served context) at the slowest measured speed, 8 tokens/s, plus two minutes of
             // reading; a caller that leaves or a Stop ends it sooner.
             answer_time_limit: ANSWER_TIME_LIMIT,
+            heartbeat: HEARTBEAT,
             cloud: None,
             memory_budget_gb: None,
             memory_bytes: None,
@@ -2212,7 +2216,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
     let payload = request.to_string();
     let mut revived = false;
-    let (watch, mut up) = loop {
+    let (watch, up) = loop {
         let asked = Instant::now();
         let sent = match router_send(inner, "POST", "/v1/chat/completions", Some(payload.as_bytes())) {
             Ok(s) => s,
@@ -2320,8 +2324,44 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             // an empty frame now and then: a caller that hears nothing at all for long knows the engine
             // stopped working (audit 2026-11-29, the job's dead-engine detection).
             let mut last_sent = Instant::now();
+            let heartbeat = inner.cfg.heartbeat;
+            // llama-server's lines are read on a thread of their own, so the relay can look at the
+            // engine while nothing arrives: an empty frame goes out only while llama-server says it
+            // works (a line of any kind, or its slot's decoded count growing), never on a timer alone,
+            // so a caller that hears nothing for long knows the engine stopped working.
+            let (lines, read_lines) = std::sync::mpsc::channel();
+            let mut up = up;
+            let reader = std::thread::Builder::new().name("earendel-relay-read".into()).spawn(move || loop {
+                let line = up.line();
+                let end = !matches!(line, Ok(Some(_)));
+                if lines.send(line).is_err() || end {
+                    break;
+                }
+            });
+            if let Err(e) = reader {
+                return out.send(format!("{}\n", json!({"error": format!("llama-server stream: {e}")})).as_bytes());
+            }
+            let mut decoded: Option<i64> = None;
             loop {
-                let read = up.line();
+                let read = match read_lines.recv_timeout(heartbeat) {
+                    Ok(read) => read,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        match ended(&watch) {
+                            http::Ended::CallerGone => return Err(std::io::Error::other("the caller went away")),
+                            http::Ended::TimeLimit => {
+                                s.mark_cut();
+                                break;
+                            }
+                            http::Ended::Running => {}
+                        }
+                        if slot_working(&inner, &id, &mut decoded) {
+                            out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                            last_sent = Instant::now();
+                        }
+                        continue;
+                    }
+                };
                 match ended(&watch) {
                     http::Ended::CallerGone => return Err(std::io::Error::other("the caller went away")),
                     http::Ended::TimeLimit => {
@@ -2350,7 +2390,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 if let Some(p) = crate::prewarm::progress_of(&v) {
                     inner.reading.set(&id, p, false);
-                    if last_sent.elapsed() >= HEARTBEAT {
+                    if last_sent.elapsed() >= heartbeat {
                         out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
                         last_sent = Instant::now();
                     }
@@ -2362,7 +2402,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     return out.send(format!("{}\n", json!({"error": msg})).as_bytes());
                 }
                 let frames = s.push(&v);
-                if frames.is_empty() && last_sent.elapsed() >= HEARTBEAT {
+                if frames.is_empty() && last_sent.elapsed() >= heartbeat {
                     out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
                     last_sent = Instant::now();
                 }
@@ -2385,8 +2425,29 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     )
 }
 
-/// How often an answer that has nothing to send yet sends an empty frame (see the relay loop).
-const HEARTBEAT: Duration = Duration::from_secs(5);
+/// How often an answer that has nothing to send yet, while llama-server works on it, sends an empty
+/// frame ([`FacadeConfig::heartbeat`]; see the relay loop).
+pub const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// Whether llama-server's slot for `router_id` is decoding now: some slot is processing and the slots'
+/// decoded count changed since the last look (`last`). A tool call's arguments may come in one piece
+/// at the end; this is the sign that the model is still writing them.
+fn slot_working(inner: &Inner, router_id: &str, last: &mut Option<i64>) -> bool {
+    let Ok(slots) = router_get(inner, &format!("/slots?model={router_id}")) else { return false };
+    let decoded = |slot: &Value| {
+        let next = &slot["next_token"];
+        let one = |v: &Value| v["n_decoded"].as_i64().unwrap_or(0);
+        next.as_array().map_or_else(|| one(next), |all| all.iter().map(one).sum())
+    };
+    let busy: Vec<&Value> = slots.as_array().map(|all| all.iter().filter(|s| s["is_processing"] == true).collect()).unwrap_or_default();
+    if busy.is_empty() {
+        return false;
+    }
+    let now: i64 = busy.iter().map(|s| decoded(s)).sum();
+    let moved = *last != Some(now);
+    *last = Some(now);
+    moved
+}
 
 /// How long a question waits for the prewarm of its start (≤160 KB of text: ≈55K tokens at ≈400
 /// tok/s), and a prewarm waits for its model and the jobs to be idle.
