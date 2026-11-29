@@ -702,6 +702,29 @@ fn an_html_page_chosen_as_a_file_goes_to_the_project_job() {
     assert_eq!(chat["route"], json!("chat"));
 }
 
+/// Review 2026-11-29: a command that the classifier saw being written in a loop was not run and the turn
+/// fell back to the chat without a word. The chat turn now carries one sentence to say: the command did
+/// not run, why, and what to do.
+#[test]
+fn a_command_written_in_a_loop_is_not_run_and_the_person_is_told() {
+    let text = "Esegui il mio script sui numeri";
+    let mut routes = Routes::new();
+    let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+    let mut decide = |_: Value, _: bool| Err(AgentError::Unavailable("repetition".into()));
+    let mut idle = Script::new(vec![]);
+    let route = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap();
+    assert_eq!((route["route"].clone(), route["unavailable_reason"].clone()), (json!("chat"), json!("repetition")), "{route}");
+    let first = &body["messages"][0];
+    assert_eq!(first["role"], json!("system"), "{body}");
+    let note = first["content"].as_str().unwrap();
+    assert!(note.contains("Non ho eseguito il comando") && note.contains("invia di nuovo"), "{note}");
+    // Any other reason adds nothing.
+    let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+    let mut timeout = |_: Value, _: bool| Err(AgentError::Unavailable("timeout".into()));
+    route_request(&mut body, false, None, Some(&mut timeout), &mut routes, None, &mut idle).unwrap();
+    assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+}
+
 /// Coordinator, 2026-11-25 (top blocker): a request to make something goes to the project path by
 /// rule, whatever the verb and with or without a language, and the classifier cannot turn it into
 /// chat; questions, explanations and snippets stay in chat. Phrasings written for this test only.

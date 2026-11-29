@@ -374,7 +374,7 @@ pub fn command_inputs(value: &Value) -> Vec<Value> {
 /// data (a column of zeros), not for a model writing in a loop. It bounds no ordinary input: every typed
 /// input with a plain name reaches the command, however many and however long. Only a text whose end
 /// repeats one piece of at most [`REPEAT_UNIT`] characters for more than this is taken for a model
-/// stuck in a loop while it writes the call, and the route falls back to the chat (no command runs).
+/// stuck in a loop while it writes the call: no command runs, and the answer says so ([`REPETITION_NOTE`]).
 pub const COMMAND_INPUT_CHARS: usize = 65536;
 
 /// [`command_inputs`] and the ones that cannot be written, each `{"name", "why"}`: `name` (not a plain
@@ -1590,7 +1590,24 @@ pub fn route_request(
     if !reason.is_empty() {
         route.insert("unavailable_reason".into(), json!(reason));
     }
+    // A command written as one short piece repeated over and over ([`loops`]) is not run: the answer
+    // tells the person so in one sentence, and what to do (review 2026-11-29: it fell back to the chat
+    // without a word).
+    if reason == "repetition" && route.get("route") == Some(&json!("chat")) {
+        add_system_note(body, &format!("{REPETITION_NOTE_HEAD} {}", tr(REPETITION_NOTE)));
+    }
     keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some)
+}
+
+/// What the chat turn is told when a command was not run because it was written in a loop.
+pub const REPETITION_NOTE_HEAD: &str = "Earendel: begin your answer with this sentence, in the person's language, then answer as best you can without running anything:";
+pub const REPETITION_NOTE: &str = "Non ho eseguito il comando: mentre lo scriveva il modello ripeteva lo stesso pezzo senza fine; invia di nuovo il messaggio, magari con i dati in un file allegato.";
+
+/// Adds `text` as a system message at the head of the body's messages.
+fn add_system_note(body: &mut Value, text: &str) {
+    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        messages.insert(0, json!({"role": "system", "content": text}));
+    }
 }
 
 /// Put the route in the body and remember it by text; a project route is also saved to the file.

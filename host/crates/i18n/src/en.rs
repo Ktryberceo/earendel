@@ -555,6 +555,9 @@ pub static EN: &[(&str, &str)] = &[
      "Not copying 1 file into the project: {}. A project takes at most {} files per request: put them in one .zip archive (up to 1 MB) and attach it."),
     ("Non copio nel progetto {} file: {}. Un progetto riceve al massimo {} file per richiesta: mettili in un solo archivio .zip (fino a 1 MB) e allegalo.",
      "Not copying {} files into the project: {}. A project takes at most {} files per request: put them in one .zip archive (up to 1 MB) and attach it."),
+    // host/chat_agent.rs (route_request, a command written in a loop)
+    ("Non ho eseguito il comando: mentre lo scriveva il modello ripeteva lo stesso pezzo senza fine; invia di nuovo il messaggio, magari con i dati in un file allegato.",
+     "I did not run the command: while writing it the model kept repeating the same piece; send the message again, perhaps with the data in an attached file."),
     // host/chat_agent.rs (dropped_inputs_line)
     ("nome non semplice", "not a plain name"),
     ("nome già dato a un altro file", "a name already given to another file"),
