@@ -156,7 +156,7 @@ impl Config {
             bundle,
             data,
             port,
-            ollama: var("EARENDEL_OLLAMA_URL").unwrap_or_else(|| "http://127.0.0.1:11434".into()),
+            ollama: var("EARENDEL_OLLAMA_URL").unwrap_or_else(earendel_address::url),
             search: match Search::from_vars(&var) {
                 Search::Off => {
                     let port = var("EARENDEL_TEST_TASK_LOOP_PORT").and_then(|p| p.parse().ok()).unwrap_or(crate::task_loop::LISTEN.1);
@@ -367,6 +367,26 @@ impl Config {
             ("web.fetch.max_content_length", serde_json::json!(CHAT_PAGE_CHARS)),
         ];
         let audio = format!("{}/v1", self.ollama.trim_end_matches('/'));
+        // The engine's address (earendel-address): it moves off 11434 when another program holds
+        // that port, and a saved address would keep the chat on the old one. Earendel's loopback
+        // entry is replaced in place (its per-connection settings keep their index); a server the
+        // person added stays.
+        let engine = self.ollama.trim_end_matches('/').to_string();
+        let saved_urls: Option<Vec<serde_json::Value>> = db
+            .query_row("SELECT value FROM config WHERE key = 'ollama.base_urls'", [], |r| r.get::<_, String>(0))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok());
+        let mut urls = saved_urls.unwrap_or_default();
+        let ours = |u: &serde_json::Value| {
+            u.as_str().is_some_and(|u| ["http://127.0.0.1:", "http://localhost:", "http://[::1]:", "http://host.docker.internal:"].iter().any(|p| u.starts_with(p)))
+        };
+        if urls.iter().any(ours) {
+            urls.iter_mut().filter(|u| ours(u)).for_each(|u| *u = serde_json::json!(engine));
+        } else {
+            urls.push(serde_json::json!(engine));
+        }
+        values.push(("ollama.base_urls", serde_json::Value::Array(urls)));
+        values.push(("rag.ollama.base_url", serde_json::json!(engine)));
         if self.reads_media() {
             // Saved as `[]` at a chat's first start, it hid every video from the reader (live H-022).
             values.push(("audio.stt.supported_content_types", serde_json::json!(UPLOAD_MEDIA_TYPES)));
