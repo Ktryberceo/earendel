@@ -11,7 +11,7 @@ use crate::http::{self, PyResult, Request};
 use crate::py::{self, dict, s};
 use crate::pyjson;
 use earendel_data::pyjson::{py_eq, Val};
-use earendel_host::chat_context::{self, Docker, Profile};
+use earendel_host::chat_context::{self, Profile};
 use earendel_host::resident_model::io::{self, PyExc};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -68,71 +68,10 @@ Give this chat a short title in the same language as the user.
 {{MESSAGES:END:2}}
 </chat_history>";
 
-const PSQL: [&str; 11] = chat_context::PSQL;
-
-// One memory, Earendel's (founder's decision after live test final26): Open WebUI's own stays off.
-// This SQL once turned it back on after ensure_memories_off, and the chat's add_memory kept «uso Zed»
-// where the Memoria page never looks. Its rows stay; import_chat_memories proposes them on the page.
-const DISABLE_CHAT_MEMORY_SQL: &str = "
-UPDATE config SET value = 'false'::json WHERE key = 'memories.enable';
-UPDATE config SET value = 'false'::json WHERE key = 'memories.background_review.enable';
-UPDATE \"user\"
-   SET settings = jsonb_set(
-     CASE
-       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
-       ELSE settings::jsonb
-     END,
-     '{memory}',
-     'false'::jsonb
-   );
-";
-
-/// Open WebUI's memories of every user as one JSON array of `[user_id, id, content]` (read only).
-const CHAT_MEMORIES_SQL: &str =
-    "SELECT COALESCE(json_agg(json_build_array(user_id, id, content) ORDER BY created_at), '[]'::json) FROM memory;";
-
-const FULL_FILE_CONTEXT_SQL: &str = "
-UPDATE \"user\"
-   SET settings = jsonb_set(
-     CASE
-       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
-       ELSE settings::jsonb
-     END,
-     '{ui,defaultUploadContext}',
-     '\"full\"'::jsonb,
-     true
-   );
-";
-
-// Open WebUI's «Novità» (its own release notes, in English) means nothing to an Earendel user: it
-// opens for an admin while ui.showChangelog is not false (final26, after a clean reset).
-const HIDE_RELEASE_NOTES_SQL: &str = "
-UPDATE \"user\"
-   SET settings = jsonb_set(
-     CASE
-       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
-       ELSE settings::jsonb
-     END,
-     '{ui,showChangelog}',
-     'false'::jsonb,
-     true
-   );
-";
-
-const RETIRE_SAVED_MODEL_SQL: &str = "
-UPDATE \"user\"
-   SET settings = jsonb_set(
-     CASE
-       WHEN settings IS NULL OR jsonb_typeof(settings::jsonb) <> 'object' THEN '{}'::jsonb
-       ELSE settings::jsonb
-     END,
-     '{ui,models}',
-     '[\"qwen3.5:9b\"]'::jsonb
-   )
- WHERE settings::jsonb #>> '{ui,models,0}' = 'qwen3.5:4b';
-";
-
-// SQLite (the chat without Docker, EARENDEL_CHAT_DB): the same rows as scripts/pin-chat-models.py
+// One memory, Earendel's (founder's decision after live test final26): Open WebUI's own stays off
+// and its rows stay; import_chat_memories proposes them on the Memoria page. Open WebUI's «Novità»
+// (its own release notes, in English) stays closed (ui.showChangelog false, final26).
+// SQLite (the chat's webui.db, EARENDEL_CHAT_DB): the same rows as scripts/pin-chat-models.py
 // writes there. A settings value that is not an object starts again from {}; "ui" is made first
 // where missing (json_set would skip the user otherwise).
 const SQLITE_SETTINGS: &str =
@@ -167,22 +106,6 @@ fn chat_memories_sqlite(path: &Path) -> Result<Vec<(String, String, String)>, St
         }
     }
     Ok(found)
-}
-
-/// `[[user_id, id, content], …]` as psql printed it.
-fn chat_memories_json(text: &str) -> Result<Vec<(String, String, String)>, String> {
-    if text.trim().is_empty() {
-        return Ok(Vec::new());
-    }
-    let value: serde_json::Value = serde_json::from_str(text.trim()).map_err(|e| e.to_string())?;
-    let rows = value.as_array().ok_or("not a list")?;
-    Ok(rows
-        .iter()
-        .filter_map(|row| {
-            let part = |i: usize| row.get(i).and_then(serde_json::Value::as_str).map(str::to_string);
-            Some((part(0)?, part(1)?, part(2)?))
-        })
-        .collect())
 }
 
 fn full_file_context_sqlite() -> String {
@@ -353,18 +276,18 @@ impl Payload {
 }
 
 /// The module globals and its I/O.
-pub struct Pins<'a> {
+pub struct Pins {
     pub chat_url: String,
     pub ollama_url: String,
     pub email: String,
     pub password: String,
     pub scripts: PathBuf,
     pub profile: Profile,
-    pub docker: &'a dyn Docker,
     /// Lines written to stderr, in order (also echoed when `echo`).
     pub messages: RefCell<Vec<String>>,
     pub echo: bool,
-    /// `EARENDEL_CHAT_DB`: the chat runs without Docker; its rows go to this SQLite file.
+    /// `EARENDEL_CHAT_DB`: the chat's SQLite file, where its settings rows go. `None` only for a
+    /// value built without a chat (`plugin-source model-body`, tests): nothing is written then.
     pub chat_db: Option<PathBuf>,
     /// The engine's cloud pass (earendel_address::CLOUD_PASS_FILE): the chat's connection to the
     /// engine sends it, so the chat's cloud models answer. None leaves the connection's headers as
@@ -414,9 +337,19 @@ fn text_of(v: &Val) -> String {
     py::str_of(v)
 }
 
-impl Pins<'_> {
+impl Pins {
     /// As the module computes its globals at import (`CHAT_URL`, `OLLAMA_URL`, credentials).
-    pub fn from_env(docker: &dyn Docker) -> PyResult<Pins<'_>> {
+    pub fn from_env() -> PyResult<Pins> {
+        Pins::from_env_with(chat_context::chat_db())
+    }
+
+    /// The chat runs inside the app and keeps its rows in SQLite: without that file
+    /// (`EARENDEL_CHAT_DB`) the command line stops, naming it. Nothing here writes through Docker
+    /// (the chat in Docker left on 2026-11-29, and its psql path with it).
+    pub fn from_env_with(chat_db: Option<PathBuf>) -> PyResult<Pins> {
+        if chat_db.is_none() {
+            return Err(PyExc::new("SystemExit", "EARENDEL_CHAT_DB is not set: it names the chat's SQLite file (webui.db)"));
+        }
         let profile = Profile::from_env()?;
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
         Ok(Pins {
@@ -426,10 +359,9 @@ impl Pins<'_> {
             password: env("EARENDEL_PASSWORD", ""),
             scripts: scripts_dir(),
             profile,
-            docker,
             messages: RefCell::new(Vec::new()),
             echo: true,
-            chat_db: chat_context::chat_db(),
+            chat_db,
             engine_pass: earendel_address::cloud_pass_in(&earendel_address::support_dir()).ok(),
         })
     }
@@ -943,24 +875,19 @@ impl Pins<'_> {
         Ok(())
     }
 
-    /// Docker keeps the chat in Postgres; the chat without Docker in SQLite (`chat_db`).
-    fn run_sql(&self, postgres: &str, sqlite: &str, failure: &str) -> PyResult<()> {
+    /// The chat's settings rows, in its SQLite file (`chat_db`).
+    fn run_sql(&self, sqlite: &str, failure: &str) -> PyResult<()> {
         if let Some(path) = &self.chat_db {
             if sqlite_script(path, sqlite).is_err() {
                 self.say(failure);
             }
-            return Ok(());
-        }
-        let completed = self.docker.psql(&PSQL, postgres.as_bytes())?;
-        if completed.returncode != 0 {
-            self.say(failure);
         }
         Ok(())
     }
 
-    /// Open WebUI's own memory off, for the instance and every user (see DISABLE_CHAT_MEMORY_SQL).
+    /// Open WebUI's own memory off, for the instance and every user.
     pub fn disable_chat_memory(&self) -> PyResult<()> {
-        self.run_sql(DISABLE_CHAT_MEMORY_SQL, &disable_chat_memory_sqlite(), "Non sono riuscito a spegnere la memoria propria della chat.")
+        self.run_sql(&disable_chat_memory_sqlite(), "Non sono riuscito a spegnere la memoria propria della chat.")
     }
 
     /// What the chat kept in Open WebUI's `memory` table becomes proposals on the Memoria page of
@@ -969,16 +896,7 @@ impl Pins<'_> {
         let rows = match &self.chat_db {
             Some(path) if !path.is_file() => return Ok(()),
             Some(path) => chat_memories_sqlite(path),
-            None => {
-                let mut argv: Vec<&str> = PSQL.to_vec();
-                argv.extend(["-A", "-t", "-q"]);
-                let completed = self.docker.psql(&argv, CHAT_MEMORIES_SQL.as_bytes())?;
-                if completed.returncode != 0 {
-                    Err(String::from_utf8_lossy(&completed.stderr).trim().to_string())
-                } else {
-                    chat_memories_json(&String::from_utf8_lossy(&completed.stdout))
-                }
-            }
+            None => return Ok(()),
         };
         match rows {
             Ok(rows) if !rows.is_empty() => {
@@ -992,17 +910,17 @@ impl Pins<'_> {
 
     /// The window otherwise asks the model to search a file it already extracted.
     pub fn prefer_full_file_context(&self) -> PyResult<()> {
-        self.run_sql(FULL_FILE_CONTEXT_SQL, &full_file_context_sqlite(), "Non sono riuscito a impostare il contesto pieno dei file.")
+        self.run_sql(&full_file_context_sqlite(), "Non sono riuscito a impostare il contesto pieno dei file.")
     }
 
     /// Open WebUI's release notes stay closed: Earendel's own changes are in its menus.
     pub fn hide_release_notes(&self) -> PyResult<()> {
-        self.run_sql(HIDE_RELEASE_NOTES_SQL, &hide_release_notes_sqlite(), "Non sono riuscito a chiudere le note di rilascio di Open WebUI.")
+        self.run_sql(&hide_release_notes_sqlite(), "Non sono riuscito a chiudere le note di rilascio di Open WebUI.")
     }
 
     /// A profile can still name a model that left the menu.
     pub fn retire_saved_model(&self) -> PyResult<()> {
-        self.run_sql(RETIRE_SAVED_MODEL_SQL, RETIRE_SAVED_MODEL_SQLITE, "Non sono riuscito a togliere il modello ritirato dal profilo.")
+        self.run_sql(RETIRE_SAVED_MODEL_SQLITE, "Non sono riuscito a togliere il modello ritirato dal profilo.")
     }
 
     /// 0 done; [`EXIT_DONE_WITH_SESSION`] done with the session made on this Mac;
@@ -1107,7 +1025,7 @@ impl Pins<'_> {
         self.hide_release_notes()?;
         let applied = match &self.chat_db {
             Some(path) => chat_context::apply_chat_context_sqlite(&self.profile, &chat_context::CHAT_MODELS, chat_context::SUMMARY_PROMPT, path),
-            None => chat_context::apply_chat_context(&self.profile, &chat_context::CHAT_MODELS, chat_context::SUMMARY_PROMPT, self.docker),
+            None => Ok(()),
         };
         match applied {
             Ok(()) => {}
@@ -1177,8 +1095,7 @@ fn get(item: &Val, key: &str) -> PyResult<Option<Val>> {
 pub fn cli() -> i32 {
     // What it writes into the chat (model descriptions, filter names) follows the app's language.
     earendel_i18n::install();
-    let docker = chat_context::NativeDocker;
-    let outcome = Pins::from_env(&docker).and_then(|p| p.main());
+    let outcome = Pins::from_env().and_then(|p| p.main());
     match outcome {
         Ok(code) => code,
         Err(e) => py::exit_with(&e),
@@ -1210,7 +1127,6 @@ pub fn plugin_source_cli(args: &[String]) -> i32 {
             Some("model-body") => {
                 let id = pyjson::loads_str(args.get(1).map(String::as_str).unwrap_or("null"))?;
                 let truthy = |i: usize| pyjson::loads_str(args.get(i).map(String::as_str).unwrap_or("false")).map(|v| v.truthy());
-                let docker = chat_context::NativeDocker;
                 let pins = Pins {
                     chat_url: String::new(),
                     ollama_url: String::new(),
@@ -1218,7 +1134,6 @@ pub fn plugin_source_cli(args: &[String]) -> i32 {
                     password: String::new(),
                     scripts: scripts.clone(),
                     profile,
-                    docker: &docker,
                     messages: RefCell::new(vec![]),
                     echo: false,
                     chat_db: None,
@@ -1263,16 +1178,16 @@ mod tests {
         assert!(!tool.lines().any(|l| l.starts_with("from file_contract import ")));
     }
 
-    /// psql always succeeds (the Python test patches every docker-touching function).
-    struct OkDocker;
-    impl Docker for OkDocker {
-        fn psql(&self, _argv: &[&str], _input: &[u8]) -> PyResult<io::Completed> {
-            Ok(io::Completed { returncode: 0, stdout: vec![], stderr: vec![] })
-        }
+    /// The chat in Docker is gone (2026-11-29): without the chat's SQLite file the command line
+    /// stops, naming it.
+    #[test]
+    fn the_command_line_needs_the_chats_sqlite_file_and_never_docker() {
+        let error = Pins::from_env_with(None).err().expect("refused without EARENDEL_CHAT_DB");
+        assert!(error.message.contains("EARENDEL_CHAT_DB"), "{}", error.message);
+        let pins = Pins::from_env_with(Some(PathBuf::from("/nowhere/webui.db"))).unwrap();
+        assert_eq!(pins.chat_db, Some(PathBuf::from("/nowhere/webui.db")));
     }
 
-    /// `test_first_launch.FirstLaunchTests.test_only_installed_chat_models_are_enabled`: Ollama
-    /// holds Light and the vision model; only Light is pinned and only Light is made active.
     #[test]
     fn test_only_installed_chat_models_are_enabled() {
         use crate::testing::{respond, FakeServer};
@@ -1286,7 +1201,6 @@ mod tests {
             };
             respond(stream, 200, body);
         });
-        let docker = OkDocker;
         let pins = Pins {
             chat_url: server.url.clone(),
             ollama_url: server.url.clone(),
@@ -1294,7 +1208,6 @@ mod tests {
             password: "test".into(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
@@ -1325,7 +1238,6 @@ mod tests {
                 "/api/v1/auths/signin" => respond(stream, status, b"{\"detail\": \"The email or password provided is incorrect.\"}"),
                 _ => respond(stream, 200, b"{}"),
             });
-            let docker = OkDocker;
             let pins = Pins {
                 chat_url: server.url.clone(),
                 ollama_url: server.url.clone(),
@@ -1333,7 +1245,6 @@ mod tests {
                 password: "old".into(),
                 scripts: repo_scripts(),
                 profile: Profile::new(32768).unwrap(),
-                docker: &docker,
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
@@ -1368,7 +1279,6 @@ mod tests {
             "/api/v1/models/create" => respond(stream, 200, b"{\"is_active\": true}"),
             _ => respond(stream, 200, b"{\"data\": [{\"id\": \"qwen3.5:9b\"}], \"RAG_FULL_CONTEXT\": true, \"BYPASS_EMBEDDING_AND_RETRIEVAL\": true}"),
         });
-        let docker = OkDocker;
         let pins = Pins {
             chat_url: server.url.clone(),
             ollama_url: server.url.clone(),
@@ -1376,7 +1286,6 @@ mod tests {
             password: "old".into(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: Some(temp.path().join("open-webui/webui.db")),
@@ -1407,7 +1316,6 @@ mod tests {
                 "/api/config" => respond(stream, 200, config),
                 _ => respond(stream, 200, b"{}"),
             });
-            let docker = OkDocker;
             let pins = Pins {
                 chat_url: server.url.clone(),
                 ollama_url: server.url.clone(),
@@ -1415,7 +1323,6 @@ mod tests {
                 password: "new".into(),
                 scripts: repo_scripts(),
                 profile: Profile::new(32768).unwrap(),
-                docker: &docker,
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
@@ -1441,7 +1348,6 @@ mod tests {
             };
             respond(stream, 200, body);
         });
-        let docker = OkDocker;
         let pins = Pins {
             chat_url: server.url.clone(),
             ollama_url: server.url.clone(),
@@ -1449,7 +1355,6 @@ mod tests {
             password: "test".into(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
@@ -1475,7 +1380,6 @@ mod tests {
     /// same tool fields as the one written here at start (live final27l: the host's had none of them).
     #[test]
     fn cloud_records_after_collega_match_the_ones_written_at_start() {
-        let docker = OkDocker;
         let pins = Pins {
             chat_url: String::new(),
             ollama_url: String::new(),
@@ -1483,7 +1387,6 @@ mod tests {
             password: String::new(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
@@ -1517,7 +1420,6 @@ mod tests {
                 };
                 respond(stream, 200, body.as_bytes());
             });
-            let docker = OkDocker;
             let pins = Pins {
                 chat_url: server.url.clone(),
                 ollama_url: server.url.clone(),
@@ -1525,7 +1427,6 @@ mod tests {
                 password: "test".into(),
                 scripts: repo_scripts(),
                 profile: Profile::new(32768).unwrap(),
-                docker: &docker,
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
@@ -1563,7 +1464,6 @@ mod tests {
                 };
                 respond(stream, 200, body.as_bytes());
             });
-            let docker = OkDocker;
             let pins = Pins {
                 chat_url: server.url.clone(),
                 ollama_url: "http://127.0.0.1:11435".into(),
@@ -1571,7 +1471,6 @@ mod tests {
                 password: "test".into(),
                 scripts: repo_scripts(),
                 profile: Profile::new(32768).unwrap(),
-                docker: &docker,
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
@@ -1621,7 +1520,6 @@ mod tests {
                 };
                 respond(stream, 200, body.as_bytes());
             });
-            let docker = OkDocker;
             let pins = Pins {
                 chat_url: server.url.clone(),
                 ollama_url: "http://127.0.0.1:11435".into(),
@@ -1629,7 +1527,6 @@ mod tests {
                 password: "test".into(),
                 scripts: repo_scripts(),
                 profile: Profile::new(32768).unwrap(),
-                docker: &docker,
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
@@ -1659,7 +1556,6 @@ mod tests {
             let body = if seen.method == "GET" { "null".to_string() } else { "{\"is_active\": true, \"is_global\": true}".to_string() };
             respond(stream, if seen.method == "GET" { 404 } else { 200 }, body.as_bytes());
         });
-        let docker = OkDocker;
         let pins = Pins {
             chat_url: server.url.clone(),
             ollama_url: "http://127.0.0.1:11435".into(),
@@ -1667,7 +1563,6 @@ mod tests {
             password: "test".into(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
@@ -1705,7 +1600,6 @@ mod tests {
                 };
                 respond(stream, 200, body.as_bytes());
             });
-            let docker = OkDocker;
             let pins = Pins {
                 chat_url: server.url.clone(),
                 ollama_url: format!("http://127.0.0.1:{engine}"),
@@ -1713,7 +1607,6 @@ mod tests {
                 password: "test".into(),
                 scripts: repo_scripts(),
                 profile: Profile::new(32768).unwrap(),
-                docker: &docker,
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
@@ -1747,7 +1640,6 @@ mod tests {
             "/ollama/config" => respond(stream, 200, b"{\"ENABLE_OLLAMA_API\": true, \"OLLAMA_BASE_URLS\": [\"http://host.docker.internal:11434\"], \"OLLAMA_API_CONFIGS\": {}}"),
             _ => respond(stream, 200, b"{\"status\": true}"),
         });
-        let docker = OkDocker;
         let pins = Pins {
             chat_url: server.url.clone(),
             ollama_url: "http://127.0.0.1:11435".into(),
@@ -1755,7 +1647,6 @@ mod tests {
             password: "test".into(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
@@ -1779,7 +1670,6 @@ mod tests {
             "/ollama/config" => respond(stream, 200, b"{\"ENABLE_OLLAMA_API\": true, \"OLLAMA_BASE_URLS\": [\"http://host.docker.internal:11434\"], \"OLLAMA_API_CONFIGS\": {}}"),
             _ => respond(stream, 200, b"{\"status\": true}"),
         });
-        let docker = OkDocker;
         let pins = Pins {
             chat_url: server.url.clone(),
             ollama_url: "http://127.0.0.1:11435".into(),
@@ -1787,7 +1677,6 @@ mod tests {
             password: "test".into(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
@@ -1813,7 +1702,6 @@ mod tests {
                 };
                 respond(stream, 200, body.as_bytes());
             });
-            let docker = OkDocker;
             let pins = Pins {
                 chat_url: server.url.clone(),
                 ollama_url: server.url.clone(),
@@ -1821,7 +1709,6 @@ mod tests {
                 password: "test".into(),
                 scripts: repo_scripts(),
                 profile: Profile::new(32768).unwrap(),
-                docker: &docker,
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
@@ -1875,7 +1762,6 @@ mod tests {
                 };
                 respond(stream, 200, &body);
             });
-            let docker = OkDocker;
             let pins = Pins {
                 chat_url: server.url.clone(),
                 ollama_url: server.url.clone(),
@@ -1883,7 +1769,6 @@ mod tests {
                 password: "test".into(),
                 scripts: repo_scripts(),
                 profile: Profile::new(32768).unwrap(),
-                docker: &docker,
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
@@ -1892,15 +1777,6 @@ mod tests {
             pins.main().unwrap();
             let config = server.requests().iter().find(|r| r.path.ends_with("/configs/models")).unwrap().json();
             assert_eq!(config["DEFAULT_MODELS"], default, "working {working:?}");
-        }
-    }
-
-    /// The chat without Docker: every row goes to Open WebUI's SQLite file (EARENDEL_CHAT_DB) and
-    /// docker is never run (2026-10-29: the Python script once wrote these to the real Postgres).
-    struct NoDocker;
-    impl Docker for NoDocker {
-        fn psql(&self, argv: &[&str], _input: &[u8]) -> PyResult<io::Completed> {
-            panic!("docker must not run for the native chat: {argv:?}");
         }
     }
 
@@ -1931,7 +1807,6 @@ mod tests {
             };
             respond(stream, 200, body);
         });
-        let docker = NoDocker;
         let pins = Pins {
             chat_url: server.url.clone(),
             ollama_url: server.url.clone(),
@@ -1939,7 +1814,6 @@ mod tests {
             password: "test".into(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: Some(path.clone()),
@@ -1983,7 +1857,6 @@ mod tests {
 
     #[test]
     fn a_missing_chat_database_is_reported_not_created() {
-        let docker = NoDocker;
         let missing = std::env::temp_dir().join(format!("earendel-pins-missing-{}/webui.db", io::uuid4_hex()));
         let pins = Pins {
             chat_url: String::new(),
@@ -1992,7 +1865,6 @@ mod tests {
             password: String::new(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: Some(missing.clone()),
@@ -2017,7 +1889,6 @@ mod tests {
                                        ('r2', 'user-b', 'Si chiama Anna', 2, 2, 'context', NULL, NULL);",
         )
         .unwrap();
-        let docker = NoDocker;
         let pins = Pins {
             chat_url: String::new(),
             ollama_url: String::new(),
@@ -2025,7 +1896,6 @@ mod tests {
             password: String::new(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: Some(path.clone()),
@@ -2052,44 +1922,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The Docker chat keeps the same table in Postgres: read with one query, never written.
-    #[test]
-    fn open_webui_memories_of_the_docker_chat_are_read_with_psql() {
-        struct Rows(RefCell<Vec<(Vec<String>, String)>>);
-        impl Docker for Rows {
-            fn psql(&self, argv: &[&str], input: &[u8]) -> PyResult<io::Completed> {
-                self.0.borrow_mut().push((argv.iter().map(|a| a.to_string()).collect(), String::from_utf8_lossy(input).into_owned()));
-                Ok(io::Completed { returncode: 0, stdout: br#"[["user-a", "r1", "Usa Zed"]]"#.to_vec(), stderr: vec![] })
-            }
-        }
-        let docker = Rows(RefCell::new(vec![]));
-        let pins = Pins {
-            chat_url: String::new(),
-            ollama_url: String::new(),
-            email: String::new(),
-            password: String::new(),
-            scripts: repo_scripts(),
-            profile: Profile::new(32768).unwrap(),
-            docker: &docker,
-            messages: RefCell::new(vec![]),
-            echo: false,
-            chat_db: None,
-            engine_pass: None,
-        };
-        let memory = std::env::temp_dir().join(format!("earendel-pins-pg-memories-{}", io::uuid4_hex()));
-        pins.import_chat_memories(&memory, 5).unwrap();
-        let saved = earendel_host::personal_memory::load(&memory.join(format!("{}.json", earendel_host::personal_memory::key("user-a")))).unwrap();
-        assert_eq!(saved.entries[0].text, "Usa Zed");
-        let calls = docker.0.borrow();
-        assert_eq!(calls.len(), 1);
-        assert!(calls[0].1.trim_start().starts_with("SELECT") && calls[0].1.contains("FROM memory"), "{}", calls[0].1);
-        assert!(!calls[0].1.to_uppercase().contains("DELETE") && !calls[0].1.to_uppercase().contains("UPDATE"));
-        std::fs::remove_dir_all(&memory).unwrap();
-    }
-
     #[test]
     fn model_body_for_inactive_models_is_bare() {
-        let docker = chat_context::NativeDocker;
         let pins = Pins {
             chat_url: String::new(),
             ollama_url: String::new(),
@@ -2097,7 +1931,6 @@ mod tests {
             password: String::new(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
@@ -2150,7 +1983,6 @@ mod tests {
             };
             respond(stream, 200, body);
         });
-        let docker = OkDocker;
         let pins = Pins {
             chat_url: server.url.clone(),
             ollama_url: server.url.clone(),
@@ -2158,7 +1990,6 @@ mod tests {
             password: String::new(),
             scripts: repo_scripts(),
             profile: Profile::new(32768).unwrap(),
-            docker: &docker,
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,

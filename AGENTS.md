@@ -166,8 +166,10 @@ release builds; cleaning artifacts your own sessions created.
   role files, not here.
 
 - Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
-  Open WebUI `47322` (run by the host from the bundle, or Docker with `EARENDEL_CHAT=docker`);
-  Postgres, Qdrant and SearXNG run in Docker and hold real user data.
+  Open WebUI `47322` (run by the host from the app bundle, SQLite and Chroma in Application Support;
+  no Docker, [docs/chat.md](docs/chat.md)). An install from before 0.3.1 may still have Docker
+  containers and volumes with real user data (Postgres, Qdrant, SearXNG): never touch them; only the
+  one-time upgrade (`earendel-setup docker-chats`) reads Postgres and turns off `earendel-open-webui`.
 - Models (founder, 2026-11-29: capability first, speed never decides; output/ragionamento-2026-11-29/TABELLA.md),
   all GGUF Q8_0 (MLX builds crash or stall on M1/M2, see LEARNINGS): Light Gemma 4 E4B + MTP at 32K (6.0 GB,
   routes 65/68 with thinking off), Medium Qwen3.8 27B (dense, 38.0 GB at 256K, 10-12 tokens/s, levels

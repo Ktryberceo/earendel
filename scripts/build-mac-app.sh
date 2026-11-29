@@ -17,7 +17,6 @@ APP="${BUILD}/Earendel.app"
 STAGE="${BUILD}/Earendel-${VERSION}"
 mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 
-cp docker-compose.yml "${APP}/Contents/Resources/docker-compose.yml"
 cp scripts/mac-setup.sh "${APP}/Contents/Resources/mac-setup.sh"
 cp assets/brand/final/earendel-symbol-white-1024.png "${APP}/Contents/Resources/SetupSymbol.png"
 bash scripts/bundle-python.sh "${APP}/Contents/Resources" "$IDENTITY"
@@ -57,11 +56,7 @@ if [ "${EARENDEL_BUNDLE_MIRROR:-0}" = "1" ]; then
 fi
 cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
 cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
-cp scripts/backup.sh "${APP}/Contents/Resources/backup.sh"
-cp scripts/backup-common.sh "${APP}/Contents/Resources/backup-common.sh"
-cp scripts/restore.sh "${APP}/Contents/Resources/restore.sh"
 cp scripts/install-ollama-limits.sh "${APP}/Contents/Resources/install-ollama-limits.sh"
-cp searxng/settings.yml.template "${APP}/Contents/Resources/searxng-settings.yml"
 cp packaging/loader.js "${APP}/Contents/Resources/loader.js"
 cp packaging/chat-cards.js "${APP}/Contents/Resources/chat-cards.js"
 # English (docs/i18n.md): texts keyed by their Italian. English is the development region (the
@@ -235,9 +230,6 @@ required=(
   developer-support/web_check.swift
   developer-support/leggi_dati.py
   developer-support/leggi_dati.js
-  backup.sh
-  backup-common.sh
-  restore.sh
   verification-fixtures/quick-v1.json
   verification-fixtures/extended-v1.json
   mac-setup.sh
@@ -253,7 +245,6 @@ required=(
   open-webui/site-packages/open_webui/frontend/index.html
   open-webui/MANIFEST.tsv
   open-webui/PROVENANCE.txt
-  docker-compose.yml
   AppIcon.icns
 )
 # The voice's weights are in the app unless they download after the first chat (bundle-voice.sh).

@@ -120,9 +120,9 @@ class HostSelection(unittest.TestCase):
         self.home.mkdir()
         self.scripts = self.tmp / 'Resources'
         self.scripts.mkdir()
-        # A checkout (docker-compose.yml beside scripts/): without the bundle the chat stays in
-        # Docker there. The app has no such file; ChatWithoutDocker removes it.
-        (self.tmp / 'docker-compose.yml').write_text('# compose\n')
+        # The app's own chat (Resources/open-webui): the only chat there is (Docker left 2026-11-29).
+        (self.scripts / 'open-webui').mkdir()
+        (self.scripts / 'open-webui' / 'serve.py').write_text('# launcher\n')
         self.port = free_port()
         # A docker that records every call: choosing the chat mode must never run it.
         self.fake_bin = self.tmp / 'bin'
@@ -341,9 +341,9 @@ class TryAgainWording(unittest.TestCase):
 
 
 class NothingIsInstalled(unittest.TestCase):
-    """The app never downloads or installs Docker Desktop or the Ollama app. A missing Docker (only
-    an explicit EARENDEL_CHAT=docker asks for it) or a missing Ollama (only model-engine.json asks
-    for it) ends setup with a message; nothing is downloaded, opened or run as administrator."""
+    """The app never downloads or installs Docker Desktop or the Ollama app. A missing Ollama (only
+    model-engine.json asks for it) ends setup with a message; nothing is downloaded, opened or run as
+    administrator. Docker is not needed at all (the chat runs inside the app)."""
 
     def run_step(self, step, extra=()):
         with tempfile.TemporaryDirectory() as temp:
@@ -367,12 +367,6 @@ class NothingIsInstalled(unittest.TestCase):
             result = subprocess.run(['/bin/bash', '-c', '\n'.join(script)], env=env, capture_output=True,
                                     text=True, timeout=60)
             return result, (calls.read_text().splitlines() if calls.exists() else [])
-
-    def test_no_docker_means_a_message_not_an_install(self):
-        result, calls = self.run_step('ensure_docker')
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn('Earendel non installa Docker', result.stderr)
-        self.assertEqual(calls, [])
 
     def test_no_ollama_means_a_message_not_an_install(self):
         result, calls = self.run_step('ensure_ollama', extra=('ensure_engine',))
@@ -549,16 +543,11 @@ if __name__ == '__main__':
 class ChatWithoutDocker(HostSelection):
     """With Resources/open-webui the Rust host runs the chat itself (chat_server.rs); no Docker."""
 
-    def bundle(self):
-        (self.scripts / 'open-webui').mkdir()
-        (self.scripts / 'open-webui' / 'serve.py').write_text('# launcher\n')
-
     def chat_env(self, record):
         return {k: record['env'][k] for k in
                 ('EARENDEL_OPENWEBUI_DIR', 'EARENDEL_OPENWEBUI_DATA', 'EARENDEL_OPENWEBUI_ENV_FILE')}
 
     def test_the_bundle_makes_the_host_run_the_chat(self):
-        self.bundle()
         self.run_setup()
         record = self.starts()[-1]
         support = self.home / 'Library/Application Support/Earendel'
@@ -569,27 +558,30 @@ class ChatWithoutDocker(HostSelection):
             'EARENDEL_OPENWEBUI_ENV_FILE': f'{self.tmp}/root/.env'})
         self.assertEqual((support / 'chat-mode').read_text(), 'native\n')
 
-    def test_without_the_bundle_or_by_choice_the_chat_stays_in_docker(self):
+    def test_a_host_an_older_release_started_for_the_docker_chat_is_replaced(self):
         self.run_setup()
-        self.assertEqual(set(self.chat_env(self.starts()[-1]).values()), {None})
-        self.bundle()
+        self.assertEqual(len(self.starts()), 1)
+        self.run_setup()
+        self.assertEqual(len(self.starts()), 1, 'same sources and mode: the host is kept')
+        # A host started by a release whose chat ran in Docker (chat-mode «docker»): replaced, and
+        # the new one runs the chat itself.
+        (self.home / 'Library/Application Support/Earendel/chat-mode').write_text('docker\n')
         self.run_setup()
         self.assertEqual(len(self.starts()), 2, 'a change of chat mode must restart the host')
         self.assertEqual(self.starts()[-1]['env']['EARENDEL_OPENWEBUI_DIR'], str(self.scripts / 'open-webui'))
-        self.run_setup()
-        self.assertEqual(len(self.starts()), 2, 'same sources and mode: the host is kept')
-        self.run_setup(chat='docker')
-        self.assertEqual(len(self.starts()), 3)
-        self.assertEqual(set(self.chat_env(self.starts()[-1]).values()), {None})
 
-    def test_a_running_docker_chat_does_not_change_the_choice(self):
-        # Earlier the app ran `docker ps` and chose Docker when its old container was up.
-        self.bundle()
-        self.run_setup()
+    def test_an_explicit_docker_chat_is_answered_in_one_sentence_and_starts_nothing(self):
+        # The Docker chat left the repository (founder decision 2026-11-29).
+        result = self.run_setup(chat='docker', code=1)
+        failures = [l for l in result.stderr.splitlines() if l.startswith('EARENDEL_FAILURE\t')]
+        self.assertEqual(failures, ["EARENDEL_FAILURE\tLa chat ora gira dentro l'app e Docker non serve più: "
+                                    "apri Earendel senza EARENDEL_CHAT=docker."])
+        self.assertEqual(self.starts(), [])
+        self.run_setup(chat='native')
         self.assertEqual(self.starts()[-1]['env']['EARENDEL_OPENWEBUI_DIR'], str(self.scripts / 'open-webui'))
 
     def test_the_app_without_its_chat_stops_instead_of_using_docker(self):
-        (self.tmp / 'docker-compose.yml').unlink()
+        (self.scripts / 'open-webui' / 'serve.py').unlink()
         result = self.run_setup(code=1)
         self.assertIn('pacchetto di Earendel è incompleto', result.stderr)
         self.assertEqual(self.starts(), [])
@@ -871,7 +863,7 @@ class DockerChatsStep(unittest.TestCase):
     conversations (earendel-setup docker-chats); without Docker running the window says where they
     are and how they come over; nothing here ever stops the start."""
 
-    def run_step(self, answer, code=0, postgres=True, mode='native'):
+    def run_step(self, answer, code=0, postgres=True, step='import_docker_chats'):
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             scripts = temp / 'Resources'
@@ -880,11 +872,11 @@ class DockerChatsStep(unittest.TestCase):
                 (temp / 'data/postgres').mkdir(parents=True)
                 (temp / 'data/postgres/PG_VERSION').write_text('16\n')
             (scripts / 'earendel-setup').write_text(
-                f'#!/bin/sh\n[ "$1" = docker-chats ] || exit 9\necho "$EARENDEL_ROOT" > {temp}/root-seen\nprintf "%s\\n" "{answer}"\nexit {code}\n')
+                f'#!/bin/sh\n[ "$1" = docker-chats ] || exit 9\necho "$EARENDEL_ROOT $*" > {temp}/root-seen\nprintf "%s\\n" "{answer}"\nexit {code}\n')
             (scripts / 'earendel-setup').chmod(0o755)
-            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'ROOT={temp}', f'CHAT_MODE={mode}',
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'ROOT={temp}',
                                  'CHAT_URL=http://127.0.0.1:9', function('note'), function('failure'),
-                                 function('import_docker_chats'), 'import_docker_chats', 'echo went-on'])
+                                 function(step), step, 'echo went-on'])
             result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
                                     capture_output=True, text=True, timeout=30)
             seen = (temp / 'root-seen').read_text().strip() if (temp / 'root-seen').exists() else None
@@ -896,7 +888,7 @@ class DockerChatsStep(unittest.TestCase):
     def test_conversations_brought_over_are_said(self):
         result, seen, root = self.run_step('docker-chats: imported 12')
         self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
-        self.assertEqual(seen, root)
+        self.assertEqual(seen, f'{root} docker-chats')
         events = self.events(result)
         self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'done')])
         self.assertEqual(events[0]['message'], 'Ho portato nella chat 12 conversazioni della versione precedente.')
@@ -921,18 +913,29 @@ class DockerChatsStep(unittest.TestCase):
         self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'warning')])
         self.assertIn('la chat non ha preso le conversazioni (busy)', events[0]['detail'])
         self.assertIn('Riprovo al prossimo avvio', events[0]['detail'])
+        self.assertIn('la vecchia chat resta ferma e non si perde niente', events[0]['detail'])
 
     def test_nothing_to_do_is_quiet_and_docker_is_never_asked_without_its_data(self):
         result, _, _ = self.run_step('docker-chats: nothing')
         self.assertEqual(self.events(result), [])
         result, seen, _ = self.run_step('docker-chats: imported 1', postgres=False)
         self.assertIsNone(seen)
-        result, seen, _ = self.run_step('docker-chats: imported 1', mode='docker')
+
+    def test_before_the_chat_starts_the_old_chat_is_moved_off_its_port_quietly(self):
+        # The old chat container holding the chat's port is stopped (or, its conversations all here,
+        # turned off) before the chat waits for its port (docker_chats.rs Mode::BeforeChat), quietly.
+        for answer, code in (('docker-chats: nothing', 0), ('non riesco a spegnere la vecchia chat', 1)):
+            result, seen, root = self.run_step(answer, code=code, step='retire_docker_chat')
+            self.assertEqual((result.returncode, result.stdout.strip(), result.stderr), (0, 'went-on', ''))
+            self.assertEqual(seen, f'{root} docker-chats before-chat')
+        _, seen, _ = self.run_step('docker-chats: nothing', postgres=False, step='retire_docker_chat')
         self.assertIsNone(seen)
+        start = SETUP.split('\nphase docker "Servizi locali nel pacchetto: nessun Docker."\n', 1)[1]
+        self.assertLess(start.index('retire_docker_chat'), start.index('ensure_task_loop'), start)
 
     def test_the_app_offers_to_bring_them_over_once_the_chat_opens(self):
         swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
-        line = re.search(r'    private func preparationLine\(_ line: String\) \{.*?\n    \}\n', swift, re.S).group(0)
+        line = re.search(r'    private func preparationLine\(_ line: String[^)]*\)[^{]*\{.*?\n    \}\n', swift, re.S).group(0)
         self.assertIn('dockerChatsState(line)', line)
         offer = re.search(r'    private func offerDockerChats\(\) \{.*?\n    \}\n', swift, re.S).group(0)
         self.assertIn('withBundleIdentifier: "com.docker.docker"', offer)
@@ -941,5 +944,5 @@ class DockerChatsStep(unittest.TestCase):
 
     def test_it_runs_once_the_native_chat_is_signed_in(self):
         for branch in (SETUP.split('\nif stack_ready; then\n', 1)[1].split('\nfi\n', 1)[0],
-                       SETUP.split('\nif [ "$CHAT_MODE" = native ]; then\n', 1)[1].split('\nfi\n', 1)[0]):
+                       SETUP.split('\nphase docker "Servizi locali nel pacchetto: nessun Docker."\n', 1)[1]):
             self.assertLess(branch.index('pin_chat_models'), branch.index('import_docker_chats'), branch)

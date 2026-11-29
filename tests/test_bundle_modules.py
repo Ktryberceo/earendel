@@ -41,7 +41,7 @@ class BundleModules(unittest.TestCase):
         build = (ROOT / 'scripts/build-mac-app.sh').read_text()
         swift = re.findall(r'^\s+(packaging/\S+\.swift)', build, re.M)
         self.assertIn('packaging/EarendelWindow.swift', swift)
-        for path in ['scripts/mac-setup.sh', 'scripts/backup.sh', 'scripts/restore.sh', 'scripts/backup-common.sh', *swift]:
+        for path in ['scripts/mac-setup.sh', *swift]:
             text = (ROOT / path).read_text()
             for name in removed:
                 # A path the shell or the app runs (comments may still name the old scripts).
