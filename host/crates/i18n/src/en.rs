@@ -2,6 +2,11 @@
 //! (`tr("…")`, `trf!("…", …)`, or a `const` handed to `tr`). Grouped by the file that writes it.
 //! Values keep the same `{}` / `{N}` / `{name}` placeholders as their key.
 pub static EN: &[(&str, &str)] = &[
+    // engine/bin/earendel-engine.rs, engine/facade.rs: a model file that failed its checksum
+    ("il file di {} sul disco non corrispondeva al checksum sha256 fissato: l'ho rimosso e lo scarico di nuovo",
+     "the file of {} on disk did not match its pinned sha256 checksum: it was removed and is being downloaded again"),
+    ("{}. I download sono spenti su questo Mac: con \"allow_pull\": true in model-engine.json e un riavvio di Earendel si scarica di nuovo.",
+     "{}. Downloads are off on this Mac: with \"allow_pull\": true in model-engine.json and a restart of Earendel it downloads again."),
     // core/reasoning.rs
     ("Questa richiesta è scaduta. Non uso una risposta parziale.", "This request expired. I am not using a partial answer."),
     ("Risposta incompleta: il tempo è finito dopo {seconds} s, prima della fine. Il testo sopra non è completo.",

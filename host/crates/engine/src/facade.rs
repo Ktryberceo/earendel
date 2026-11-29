@@ -296,6 +296,8 @@ struct Inner {
     warming: crate::prewarm::Warming,
     /// Levels downloading because the person chose them ([`request_download`]): one thread each.
     chosen: Mutex<std::collections::HashSet<String>>,
+    /// Models downloaded again because their file failed its checksum ([`repair`]), until back.
+    repairs: Mutex<std::collections::HashSet<String>>,
     /// The long prompt being read now, for the status line under the message (`/earendel/reading`).
     reading: crate::prewarm::Reading,
 }
@@ -305,6 +307,7 @@ pub struct Facade {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     downloads: Arc<Downloads>,
+    inner: Arc<Inner>,
 }
 
 impl Facade {
@@ -354,6 +357,7 @@ impl Facade {
             settle: Mutex::new(crate::policy::Settle::new(room_window, engine_settle)),
             warming: Default::default(),
             chosen: Default::default(),
+            repairs: Default::default(),
             reading: Default::default(),
         });
         let stop = Arc::new(AtomicBool::new(false));
@@ -393,11 +397,19 @@ impl Facade {
             std::thread::Builder::new().name("background downloads".into()).spawn(move || background(&bg_inner, &s))?;
         }
         let downloads = inner.cfg.downloads.clone();
-        Ok(Facade { port, stop, threads: vec![server, reaper], downloads })
+        Ok(Facade { port, stop, threads: vec![server, reaper], downloads, inner })
     }
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// `(name, why)`: a catalog model whose file failed its checksum and was removed is downloaded
+    /// again now, in this run, its `/earendel/downloads` row saying `why` while it downloads
+    /// ([`repair`]). For the start's check, which runs on its own thread.
+    pub fn repairer(&self) -> Arc<dyn Fn(&str, &str) + Send + Sync> {
+        let inner = self.inner.clone();
+        Arc::new(move |name: &str, why: &str| repair(&inner, name, why))
     }
 
     pub fn stop(mut self) {
@@ -1469,18 +1481,38 @@ fn on_request(inner: &Inner, e: &Entry) -> bool {
         && inner.cfg.store.resolve(e).is_err()
 }
 
+/// A model whose file failed its checksum and was removed (the start's check, audit 2026-11-29 #8)
+/// is downloaded again now, as a level the person chose is ([`request_download`]): its row says
+/// `why` until it is downloaded, a failure is tried again, a pause ends it and the bar's resume
+/// starts it again. With downloads off its row fails with `why` and what to do instead.
+fn repair(inner: &Arc<Inner>, name: &str, why: &str) {
+    let Some(e) = catalog_now(inner).entries.iter().find(|e| e.name == name).cloned() else { return };
+    if inner.cfg.registry.is_empty() {
+        inner.cfg.downloads.fail(&e.name, &trf!("{}. I download sono spenti su questo Mac: con \"allow_pull\": true in model-engine.json e un riavvio di Earendel si scarica di nuovo.", why));
+        return;
+    }
+    inner.cfg.downloads.set_note(&e.name, Some(why));
+    inner.repairs.lock().unwrap_or_else(|p| p.into_inner()).insert(e.name.clone());
+    request_download_because(inner, &e, "its file failed its checksum");
+}
+
 /// The person chose `e` (the chat's model selector, Impostazioni › Modelli): its download starts now,
 /// with its progress in `/earendel/downloads` and in the stand-in's note. One thread per model; a
 /// failure is tried again after `retry_after`, as the background's models are; a pause ends it, and
 /// the bar's resume starts it again ([`resume_chosen`]).
 fn request_download(inner: &Arc<Inner>, e: &Entry) {
+    request_download_because(inner, e, "the person chose it");
+}
+
+/// [`request_download`], its log line saying `why`.
+fn request_download_because(inner: &Arc<Inner>, e: &Entry, why: &str) {
     if !inner.chosen.lock().unwrap_or_else(|p| p.into_inner()).insert(e.name.clone()) {
         return;
     }
     if !inner.cfg.downloads.paused() {
         inner.cfg.downloads.set_state(&e.name, State::Downloading);
     }
-    eprintln!("[earendel-engine] {} downloads because the person chose it", e.name);
+    eprintln!("[earendel-engine] {} downloads because {why}", e.name);
     let (inner, e) = (inner.clone(), e.clone());
     let spawned = std::thread::Builder::new().name("download on request".into()).spawn({
         let (inner, e) = (inner.clone(), e.clone());
@@ -1488,7 +1520,10 @@ fn request_download(inner: &Arc<Inner>, e: &Entry) {
             loop {
                 // No setup check stands before this one (a level chosen in the chat): the background's floor.
                 match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause, DOWNLOAD_DISK_FLOOR_GB) {
-                    Ok(()) => break,
+                    Ok(()) => {
+                        inner.repairs.lock().unwrap_or_else(|p| p.into_inner()).remove(&e.name);
+                        break;
+                    }
                     Err(err) if err == crate::pull::PAUSED || inner.cfg.downloads.paused() => break,
                     Err(err) => eprintln!("[earendel-engine] download of {} failed: {err}; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs()),
                 }
@@ -1508,9 +1543,11 @@ fn request_download(inner: &Arc<Inner>, e: &Entry) {
     }
 }
 
-/// The bar's resume: a level the person chose and whose download stopped (paused, failed) goes on.
+/// The bar's resume: a level the person chose, or a model being repaired ([`repair`]), whose download
+/// stopped (paused, failed) goes on.
 fn resume_chosen(inner: &Arc<Inner>) {
-    for e in catalog_now(inner).entries.iter().filter(|e| on_request(inner, e)) {
+    let repairs = inner.repairs.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for e in catalog_now(inner).entries.iter().filter(|e| on_request(inner, e) || repairs.contains(&e.name)) {
         if inner.cfg.downloads.get(&e.name).is_some_and(|p| matches!(p.state, State::Paused | State::Failed | State::Downloading)) {
             request_download(inner, e);
         }

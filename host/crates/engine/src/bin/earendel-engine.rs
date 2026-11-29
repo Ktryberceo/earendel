@@ -196,6 +196,25 @@ fn verify_all_with(models: &[Resolved], store: &Store, cache_file: &std::path::P
     bad
 }
 
+/// After the start's check (`found`: the files that did not match): a model whose file was removed
+/// is downloaded again now, in this run, its row saying why (`repair`, the facade's
+/// [`Facade::repairer`]; audit 2026-11-29 #8: it read as failed and waited for Riprova or the next
+/// start). Returns the files to keep out of the router: only those still on disk (Ollama's, or one
+/// that could not be removed). A removed path kept there would keep the repaired model, which comes
+/// back at the same path, out of the preset until the next start.
+fn after_verify(models: &[Resolved], found: &BTreeSet<PathBuf>, repair: &dyn Fn(&str, &str)) -> BTreeSet<PathBuf> {
+    for r in models {
+        let removed = [Some(&r.model), r.projector.as_ref(), r.draft.as_ref()].into_iter().flatten().any(|p| found.contains(p) && !p.exists());
+        if removed {
+            repair(&r.entry.name, &earendel_i18n::trf!(
+                "il file di {} sul disco non corrispondeva al checksum sha256 fissato: l'ho rimosso e lo scarico di nuovo",
+                r.entry.name
+            ));
+        }
+    }
+    found.iter().filter(|p| p.exists()).cloned().collect()
+}
+
 fn write_preset(path: &std::path::Path, models: &[Resolved]) -> std::io::Result<()> {
     std::fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension("ini.tmp");
@@ -385,7 +404,6 @@ fn serve() -> i32 {
         }
         cfg.pieces.insert(i, p);
     }
-    let verify_downloads = cfg.downloads.clone();
     let facade = match Facade::start(cfg) {
         Ok(f) => f,
         Err(e) => {
@@ -410,25 +428,15 @@ fn serve() -> i32 {
 
     // EARENDEL_ENGINE_VERIFY=0 skips the one-time full hash (smoke runs that must not load the disk).
     let verify = std::env::var("EARENDEL_ENGINE_VERIFY").map(|v| v != "0").unwrap_or(true);
-    let (vs, vb, vr, vd) = (store.clone(), bad.clone(), refresh.clone(), verify_downloads);
+    let (vs, vb, vr, repair) = (store.clone(), bad.clone(), refresh.clone(), facade.repairer());
     std::thread::spawn(move || {
         if !verify {
             return;
         }
         let found = verify_all(&models, &vs, true);
-        // A removed file's model reads as failed with the reason, not «queued» (the background may
-        // have ended already): the setup's Riprova or «Scarica» downloads it again.
-        for r in &models {
-            let removed = [Some(&r.model), r.projector.as_ref()].into_iter().flatten().any(|p| found.contains(p) && !p.exists());
-            if removed {
-                vd.fail(&r.entry.name, &format!(
-                    "il file di {} sul disco non corrispondeva al checksum sha256 fissato: l'ho rimosso. Premi Riprova per scaricarlo di nuovo.",
-                    r.entry.name
-                ));
-            }
-        }
+        let kept_out = after_verify(&models, &found, &*repair);
         if !found.is_empty() {
-            vb.lock().unwrap().extend(found);
+            vb.lock().unwrap().extend(kept_out);
             vr();
         }
     });
@@ -632,6 +640,33 @@ mod tests {
         assert_eq!(bad.len(), 1);
         assert!(!blobs.join(format!("sha256-{hex}")).exists(), "the corrupt file is removed");
         assert!(store.resolve(&entry).is_err(), "the model reads as missing, so it is downloaded again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit 2026-11-29 (#8): after the start's check, a model whose file was removed is downloaded
+    /// again at once (its row says why), and only a mismatching file still on disk (Ollama's, or
+    /// one that could not be removed) stays out of the router: a removed path kept there would keep
+    /// the repaired model out of the preset until the next start.
+    #[test]
+    fn a_removed_file_is_repaired_and_only_files_still_on_disk_stay_out_of_the_router() {
+        let dir = std::env::temp_dir().join(format!("earendel-repair-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let kept = dir.join("ollama-blob");
+        std::fs::write(&kept, b"x").unwrap();
+        let gone = dir.join("own-blob");
+        let resolved = |name: &str, model: &std::path::Path| Resolved {
+            entry: Entry::new(name, Role::Embedding, "r", "t", &"0".repeat(64)), model: model.to_path_buf(), model_hex: String::new(),
+            projector: None, params: Default::default(), origin: earendel_engine::store::Origin::Own, size: 1, draft: None,
+        };
+        let models = vec![resolved("removed:1", &gone), resolved("ollamas:1", &kept), resolved("fine:1", &dir.join("fine"))];
+        let found: BTreeSet<PathBuf> = [gone.clone(), kept.clone()].into_iter().collect();
+        let asked = Mutex::new(vec![]);
+        let bad = after_verify(&models, &found, &|name: &str, why: &str| asked.lock().unwrap().push((name.to_string(), why.to_string())));
+        let asked = asked.into_inner().unwrap();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0].0, "removed:1");
+        assert!(asked[0].1.contains("removed:1") && asked[0].1.contains("sha256"), "{asked:?}");
+        assert_eq!(bad, [kept].into_iter().collect::<BTreeSet<PathBuf>>());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

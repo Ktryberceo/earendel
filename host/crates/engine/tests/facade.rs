@@ -3078,6 +3078,9 @@ fn fake_hugging_face(bytes: Vec<u8>, mode: &'static str) -> (String, Arc<Mutex<V
                 }
             }
             let mut stream = stream;
+            if mode == "slow" {
+                std::thread::sleep(Duration::from_millis(800));
+            }
             if mode == "missing" || (mode == "cut-then-missing" && cuts > 0) {
                 let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 continue;
@@ -3172,6 +3175,50 @@ fn the_setup_s_download_still_fails_at_once_when_retrying_cannot_help() {
     let last = lines(&body).last().cloned().unwrap();
     assert!(last["error"].as_str().is_some_and(|e| e.contains("HTTP Error 404")), "{last}");
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+}
+
+/// Audit 2026-11-29 (#8): a model whose file failed its checksum and was removed read as failed
+/// and waited for Riprova or the next start. It is downloaded again by itself in the same run,
+/// its row saying why while it downloads, and the router's preset follows once it is back.
+#[test]
+fn a_model_whose_file_failed_its_checksum_is_downloaded_again_in_the_same_run() {
+    let bytes: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
+    let (hf, _) = fake_hugging_face(bytes.clone(), "slow");
+    let changed = Arc::new(Mutex::new(0usize));
+    let seen = changed.clone();
+    let (f, dir) = world_hf_level_with(hf, &bytes, move |c| c.on_models_changed = Some(Arc::new(move || *seen.lock().unwrap() += 1)));
+    let row = |f: &Facade| -> Value {
+        let v: Value = serde_json::from_slice(&request(f.port(), "GET", "/earendel/downloads", None).1).unwrap();
+        v["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3.5:9b").unwrap().clone()
+    };
+    let repair = f.repairer();
+    repair("qwen3.5:9b", "the file did not match its checksum: it is downloaded again");
+    let now = row(&f);
+    assert_eq!(now["state"], "downloading", "{now}");
+    assert_eq!(now["note"], "the file did not match its checksum: it is downloaded again", "the person sees why: {now}");
+    let t = std::time::Instant::now();
+    while row(&f)["state"] != "downloaded" && t.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let done = row(&f);
+    assert_eq!(done["state"], "downloaded", "{done}");
+    assert!(done["note"].is_null(), "{done}");
+    let file = earendel_engine::catalog::HfFile::new("org/level-GGUF", &"1".repeat(40), "level-Q8_0.gguf", bytes.len() as u64, &common::digest(&bytes)).path(&dir.join("own"));
+    assert_eq!(std::fs::read(file).unwrap(), bytes);
+    assert!(*changed.lock().unwrap() >= 1, "the preset is written again with the model back");
+}
+
+/// With downloads off (model-engine.json `allow_pull`), a removed model cannot come back by itself:
+/// its row says so, and what to do.
+#[test]
+fn with_downloads_off_a_removed_model_says_how_to_get_it_back() {
+    let (f, _) = world_hf_level_with("http://127.0.0.1:1".into(), &[1, 2, 3], |c| c.registry = String::new());
+    f.repairer()("qwen3.5:9b", "the file did not match its checksum");
+    let v: Value = serde_json::from_slice(&request(f.port(), "GET", "/earendel/downloads", None).1).unwrap();
+    let row = v["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3.5:9b").unwrap().clone();
+    assert_eq!(row["state"], "failed", "{row}");
+    let error = row["error"].as_str().unwrap_or("");
+    assert!(error.contains("allow_pull") && error.contains("the file did not match its checksum"), "{row}");
 }
 
 /// Audit 2026-11-29: the setup checks the first model's size plus 5 GB free, then the engine
