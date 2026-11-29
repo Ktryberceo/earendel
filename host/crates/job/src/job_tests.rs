@@ -2035,6 +2035,29 @@ fn a_project_past_the_plan_frame_is_sent_to_the_tool_loop() {
     let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("build/out.txt", &"x".repeat(2 * 1024 * 1024))]);
     assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
 }
+/// A project within the plan engine's file count and text, with one source longer than the frame
+/// holds for one file, stayed on the plan engine: its frame left that file out and showed the model
+/// only its name, with no way to read it. Whatever the frame would leave out sends the project to
+/// the tool loop, which reads any file: the router and the frame use one rule.
+#[test]
+fn a_project_whose_frame_would_leave_a_file_out_is_sent_to_the_tool_loop() {
+    let cfg = cfg();
+    let long = "x".repeat(cfg.ws.max_file_bytes + 1);
+    let many: Vec<(String, String)> = (0..cfg.ws.max_files + 1).map(|i| (format!("m{i:03}.py"), format!("X = {i}\n"))).collect();
+    let cases: Vec<Vec<(String, String)>> = vec![
+        vec![("main.py".into(), "print('ok')\n".into())],
+        vec![("main.py".into(), "print('ok')\n".into()), ("data/rows.py".into(), long.clone())],
+        many,
+        vec![("main.py".into(), "print('ok')\n".into()), ("build/out.txt".into(), long)],
+    ];
+    for files in cases {
+        let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        let ws = MemWs::with(&refs);
+        let sources: Map<String, Value> = files.iter().filter(|(p, _)| !p.starts_with("build/")).map(|(p, t)| (p.clone(), json!(t))).collect();
+        let (_, omitted) = dj::frame_selection(sources, &["Check that main.py runs"], &cfg);
+        assert_eq!(dj::plan_frame_fits(&ws, &cfg).unwrap(), omitted.is_empty(), "the plan engine only where its frame leaves nothing out: {omitted:?}");
+    }
+}
 
 /// The other side of the frame: a project just inside it builds the plan engine's message, with a
 /// migration's selected data and a failed check's output beside its sources, without

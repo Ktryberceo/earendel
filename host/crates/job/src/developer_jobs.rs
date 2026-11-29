@@ -416,25 +416,31 @@ fn validate_plan_bounded(value: &Value, migration_allowed: bool, max_plan_bytes:
 /// last checks' output and the plan schema.
 pub const PLAN_FRAME_RESERVE_BYTES: usize = 64 * 1024;
 
-/// True when the project's sources fit the plan engine's one message: at most the workspace's file
-/// count, and no more text than that message holds beside its instructions. The plan engine (a data
-/// migration, a check that keeps every source, the «plan» setting) frames every source at once;
-/// a project past this runs on the tool loop, which reads it in parts (review 2026-11-29: an
-/// imported repository of any ordinary size stopped with source_limit). build/ and target/ are not
-/// sources the job reads.
+/// True when the project's sources fit the plan engine's one message ([`frame_holds`]): at most the
+/// workspace's file count, no source longer than one framed file, and no more text than that message
+/// holds beside its instructions. The plan engine (a data migration, a check that keeps every source,
+/// the «plan» setting) frames every source at once; a project past this runs on the tool loop, which
+/// reads any file (review 2026-11-29: an imported repository of any ordinary size stopped with
+/// source_limit; a project with one long source kept the plan engine, whose frame showed that file's
+/// name only). build/ and target/ are not sources the job reads.
 pub fn plan_frame_fits(workspace: &dyn Workspace, cfg: &JobsConfig) -> JR<bool> {
     let rows = workspace.list_files()?;
-    let (mut files, mut total) = (0usize, 0usize);
-    for row in py::list(&rows) {
-        let path = py::str_of(get(row, "path"));
-        if path.starts_with("build/") || path.starts_with("target/") {
-            continue;
-        }
-        files += 1;
-        total += py::num(get(row, "bytes")).unwrap_or(0.0) as usize;
-    }
-    let bytes = cfg.ws.max_source_bytes.min(cfg.context_bytes.saturating_sub(PLAN_FRAME_RESERVE_BYTES));
-    Ok(files <= cfg.ws.max_files && total <= bytes)
+    let sizes: Vec<usize> = py::list(&rows)
+        .iter()
+        .filter(|row| {
+            let path = py::str_of(get(row, "path"));
+            !path.starts_with("build/") && !path.starts_with("target/")
+        })
+        .map(|row| py::num(get(row, "bytes")).unwrap_or(0.0) as usize)
+        .collect();
+    Ok(frame_holds(&sizes, cfg))
+}
+
+/// Whether the plan engine's one message holds sources of these sizes whole: the one rule
+/// [`plan_frame_fits`] routes by and [`frame_selection`] frames by.
+fn frame_holds(sizes: &[usize], cfg: &JobsConfig) -> bool {
+    let budget = cfg.ws.max_source_bytes.min(cfg.context_bytes.saturating_sub(PLAN_FRAME_RESERVE_BYTES));
+    sizes.len() <= cfg.ws.max_files && sizes.iter().sum::<usize>() <= budget && sizes.iter().all(|n| *n <= cfg.ws.max_file_bytes)
 }
 
 /// The sources the plan engine's one message holds when the project is larger than it: first the files
@@ -445,8 +451,7 @@ pub fn plan_frame_fits(workspace: &dyn Workspace, cfg: &JobsConfig) -> JR<bool> 
 pub fn frame_selection(snapshot: Map<String, Value>, named: &[&str], cfg: &JobsConfig) -> (Map<String, Value>, Vec<String>) {
     let budget = cfg.ws.max_source_bytes.min(cfg.context_bytes.saturating_sub(PLAN_FRAME_RESERVE_BYTES));
     let size = |t: &Value| py::str_of(t).len();
-    let total: usize = snapshot.values().map(size).sum();
-    if snapshot.len() <= cfg.ws.max_files && total <= budget && snapshot.values().all(|t| size(t) <= cfg.ws.max_file_bytes) {
+    if frame_holds(&snapshot.values().map(size).collect::<Vec<_>>(), cfg) {
         return (snapshot, Vec::new());
     }
     let mentioned = |path: &str| {
