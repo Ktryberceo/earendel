@@ -1597,11 +1597,24 @@
     if (box) box.remove();
     box = null;
     shown = "";
+    drawnFor = "";
+  }
+
+  // A failed or slow answer (Open WebUI busy, a dropped request) keeps the stack drawn for this chat;
+  // only FAILURES answers in a row, or the host's own {active: false}, take it away.
+  var FAILURES = 5;
+  var failures = 0;
+  var drawnFor = "";
+  function failed(id) {
+    failures += 1;
+    if (drawnFor !== id || failures >= FAILURES) remove();
   }
 
   function render(id, data) {
+    failures = 0;
     var composer = document.getElementById("message-input-container");
     if (!composer || !composer.parentElement || !data || !data.active) return remove();
+    drawnFor = id;
     var key = JSON.stringify([id, data, folded(id), advanced()]);
     if (key !== shown || !box || !box.isConnected) {
       var next = build(id, data);
@@ -1616,14 +1629,22 @@
     style();
     var id = chatId();
     if (!id) return remove();
+    if (drawnFor && drawnFor !== id) remove();
     if (pending) return;
     pending = true;
     var token = stored("token") || "";
-    fetch("/earendel/sessions/" + id + "/stack", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" })
-      .then(function (response) { return response.ok ? response.json() : null; })
-      .then(function (data) { if (chatId() === id) render(id, data); })
+    // A status poll, not a model: an answer that has not come in 4 s is a failed one, so `pending`
+    // never sticks.
+    var abort = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = abort ? setTimeout(function () { abort.abort(); }, 4000) : null;
+    var options = { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" };
+    if (abort) options.signal = abort.signal;
+    Promise.resolve()
+      .then(function () { return fetch("/earendel/sessions/" + id + "/stack", options); })
+      .then(function (response) { return response && response.ok ? response.json() : Promise.reject(new Error("no stack")); })
+      .then(function (data) { if (chatId() === id) render(id, data); }, function () { if (chatId() === id) failed(id); })
       .catch(function () { remove(); })
-      .then(function () { pending = false; });
+      .then(function () { if (timer) clearTimeout(timer); pending = false; });
   }
 
   setInterval(tick, 1000);
