@@ -1233,6 +1233,11 @@ fn questions_refusals_and_pages_are_not_taken_by_the_document_rule() {
         "Create one self-contained HTML file showing an interactive clock",
         "Dimmi cos'è un file PDF",
         "Leggi il PDF allegato",
+        "I need help with a PDF that won't open",
+        "Mi serve una mano con un file Excel che non si apre",
+        "Voglio capire perché il PDF esce vuoto",
+        "Give me your opinion on this spreadsheet layout",
+        "Scrivimi due righe per spiegare a mia madre cos'è un PDF",
     ] {
         let mut routes = Routes::new();
         let mut body = user(text);

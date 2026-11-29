@@ -1411,6 +1411,12 @@ const DOCUMENT_VERBS: [&str; 70] = [
 /// Words before a format that make it the source, not what is asked: «un riassunto del PDF».
 const SOURCE_TIES: [&str; 14] = ["di", "del", "della", "dal", "dalla", "dai", "nel", "nella", "sul", "sulla", "of", "from", "about", "on"];
 const NEGATIONS: [&str; 4] = ["non", "senza", "not", "don"];
+/// Words that, between the verb and the format, make the format something talked about, not what is
+/// made: «help with a PDF», «una mano con un file Excel», «perché il PDF esce vuoto».
+const DOCUMENT_STOPS: [&str; 18] = [
+    "con", "with", "on", "su", "sul", "sulla", "per", "for", "about", "perché", "perche", "why", "help", "aiuto", "mano",
+    "opinione", "opinion", "problema",
+];
 const EXPLAIN_WORDS: [&str; 10] = ["spiega", "spiegami", "explain", "cos", "significa", "what", "tutorial", "istruzioni", "come", "how"];
 /// Words of software or of a page: the project path and the classifier decide those («crea un file Python»).
 const DOCUMENT_CODE_WORDS: [&str; 22] = [
@@ -1441,9 +1447,16 @@ pub fn asks_for_a_document(text: &str) -> Option<&'static str> {
     if (0..words.len()).any(|i| verb_at(i) && (1..=3).any(|back| i >= back && NEGATIONS.contains(&words[i - back].as_str()))) {
         return None;
     }
+    // The format is what a verb makes: it follows the verb within a few words, with nothing between them
+    // that ties it to something else (as in asks_to_make).
+    let made_by_verb = |i: usize| {
+        (i.saturating_sub(8)..i).rev().any(|j| {
+            verb_at(j) && words[j + 1..i].iter().all(|w| !DOCUMENT_STOPS.contains(&w.as_str()) && !KNOW_VERBS.contains(&w.as_str()))
+        })
+    };
     let mut found: Option<&'static str> = None;
     for (i, word) in words.iter().enumerate() {
-        if i > 0 && SOURCE_TIES.contains(&words[i - 1].as_str()) {
+        if i > 0 && SOURCE_TIES.contains(&words[i - 1].as_str()) || !made_by_verb(i) {
             continue;
         }
         let next = words.get(i + 1).map(String::as_str).unwrap_or("");
