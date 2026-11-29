@@ -283,7 +283,7 @@ struct Inner {
     jobs: Mutex<Vec<JobOpen>>,
     /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
     light_held: AtomicBool,
-    /// A job's unload of Light was refused: when it is tried again ([`held_light_leaves`]).
+    /// When Light, busy or refused when a job opened, is sent away again ([`held_light_leaves`]).
     light_leave_retry: Mutex<Option<Instant>>,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
     /// The level each recent chat turn ran at, by the turn id the chat filter puts in the options
@@ -1078,11 +1078,11 @@ fn stand_in_leaves(inner: &Inner) {
     }
 }
 
-/// A job's unload of Light was refused ([`job_open`], audit 2026-11-29 #12): while a job still holds
-/// Light out, it is tried again every [`unload_retry`] once Light is idle, until it leaves. A job
-/// that ended, or a Light no longer loaded, ends the retry.
+/// Light a job could not send away when it opened ([`job_open`]): busy then, it leaves once its
+/// requests end; refused by the router (audit 2026-11-29 #12), it is tried again every
+/// [`unload_retry`] until it leaves. A job that ended, or a Light no longer loaded, ends it.
 fn held_light_leaves(inner: &Inner) {
-    // Never held with the room lock ([`job_open`] takes the room first, then this).
+    // Its lock is never held while waiting for the room lock ([`job_open`] takes it with the room held).
     let set = |at: Option<Instant>| *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) = at;
     let Some(at) = *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) else { return };
     if !inner.light_held.load(Ordering::SeqCst) {
@@ -1283,6 +1283,10 @@ fn job_open(inner: &Inner, id: Option<String>, owner: Option<String>) {
     } else {
         eprintln!("[earendel-engine] job opened ({open} open): {light_id} kept out for the job, {} (pressure {level}, {} has {slots} slots)",
             if loaded(&light_id) { "unloaded once idle" } else { "not loaded" }, heavy.router_id());
+        if loaded(&light_id) {
+            // [`held_light_leaves`] waits for its running requests to end, then sends it away.
+            *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
     }
     // A loaded Heavy runs the job as it is: it is never unloaded only for more slots or room (final
     // build, «two»: every job paid «unloaded to load again with the room Light left», 25.4 GB read

@@ -1394,6 +1394,13 @@ fn a_preload_or_passthrough_whose_room_a_refused_unload_did_not_free_is_refused(
     assert_eq!(status, 503, "{text}");
     assert!(text.contains("Riprova"), "{text}");
     assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/v1/chat/completions" && b["model"] == "qwen3.6-35b-coding"), "nor answers through the router");
+    // A prewarm skips its reading (an empty answer, engine.log says why) and loads nothing.
+    let prewarm = json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": earendel_engine::prewarm::MARK}]});
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(prewarm));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((status, v["message"]["content"].as_str()), (200, Some("")), "{v}");
+    assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/v1/chat/completions" && b["model"] == "qwen3.6-35b-coding"), "the prewarm read nothing");
+    assert_eq!(calls("/models/load", "qwen3.6-35b-coding"), 0, "and loaded nothing");
 }
 
 /// Live test final15: six web searches in a row and Open WebUI's "Tool-call limit reached" instead
@@ -1768,7 +1775,8 @@ fn a_step_down_whose_unload_is_refused_is_tried_again_and_the_waiting_request_go
     let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
     assert_eq!((turn.join().unwrap(), status), (200, 200));
     assert!(started.elapsed() < Duration::from_secs(10), "the waiting request went on: {:?}", started.elapsed());
-    assert_eq!(unloads(&w), 1, "the step-down was asked once, and refused");
+    // The reaper may already have tried again by now.
+    assert!(unloads(&w) >= 1, "the step-down was asked, and refused");
     let t = std::time::Instant::now();
     while unloads(&w) < 2 && t.elapsed() < Duration::from_secs(5) {
         std::thread::sleep(Duration::from_millis(50));
@@ -1804,6 +1812,36 @@ fn a_job_s_refused_unload_of_light_is_tried_again() {
     assert!(!ps["models"].as_array().unwrap().iter().any(|m| m["name"] == "qwen3.5:9b"), "Light left: {ps}");
     std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(unloads(&w), 2, "once it left, nothing more is tried");
+}
+
+/// A job that opens while Light answers a chat said «unloaded once idle», but nothing unloaded it:
+/// Light stayed loaded for the whole job. It now leaves once its request ends.
+#[test]
+fn a_job_opened_while_light_is_busy_unloads_it_once_idle() {
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.memory_budget_gb = Some(38.0);
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+    });
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.5-9b").count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let port = w.port;
+    let chat = std::thread::spawn(move || request(port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "risposta lenta"}]}))).0);
+    std::thread::sleep(Duration::from_millis(300));
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(opened["light_held"], json!(true), "{opened}");
+    assert_eq!(unloads(&w), 0, "the running chat is not cut");
+    assert_eq!(chat.join().unwrap(), 200);
+    let t = std::time::Instant::now();
+    while unloads(&w) < 1 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(unloads(&w), 1, "Light left once its chat ended");
 }
 
 /// final22 gym: during a developer job Light (11 GB) stayed loaded, serving nothing, while Heavy had
