@@ -5452,6 +5452,8 @@ fn a_long_command_is_moved_to_the_background_not_stopped() {
     *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
     let status = guarded(&job, &h, "command_status", json!({"id": "1"}), 2);
     assert!(py::str_of(&status["output"]).contains("Epoch 50/50") && status["exit_code"] == json!(0), "{status}");
+    let facts = job.facts();
+    assert!(facts.iter().any(|f| f["what"] == "python3 train.py" && f["exit_code"] == json!(0)), "once ended it is a fact of what ran: {facts:?}");
     // A moved run the idle rule stopped says why when it is read.
     let hung = Arc::new(FakeRun::default());
     *hung.printed.lock().unwrap() = "Notes service running on port 51358\n".into();
@@ -5987,7 +5989,7 @@ fn a_failed_command_shows_its_error_and_all_its_output_can_be_read() {
         let mut st = job.st();
         st.tl.background_ids += 1;
         let id = st.tl.background_ids;
-        st.tl.background.push(crate::tool_loop::BackgroundRun { id, command: "python3 serve.py".into(), handle: server.clone(), read: 0, tail_shown: false, kept: false });
+        st.tl.background.push(crate::tool_loop::BackgroundRun { id, command: "python3 serve.py".into(), handle: server.clone(), read: 0, tail_shown: false, kept: false, moved: false, noted: false });
         id
     };
     let ids: Vec<u64> = (0..4).map(|_| {

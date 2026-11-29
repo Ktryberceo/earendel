@@ -32,6 +32,10 @@ pub struct BackgroundRun {
     pub tail_shown: bool,
     /// An ended run kept only so its whole output can be read ([`Job::keep_output`]).
     pub kept: bool,
+    /// Arc's own foreground command moved to the background: when it ends it is a fact of what ran
+    /// (`noted` once it is).
+    pub moved: bool,
+    pub noted: bool,
 }
 
 impl std::fmt::Debug for BackgroundRun {
@@ -3792,7 +3796,7 @@ impl Job {
         self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: true, kept: true });
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: true, kept: true, moved: false, noted: false });
             // Only kept outputs give way: a background command's unread end stays.
             let kept: Vec<u64> = t.background.iter().filter(|r| r.kept).map(|r| r.id).collect();
             if kept.len() > KEPT_OUTPUTS {
@@ -3866,7 +3870,7 @@ impl Job {
         let id = self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false });
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false, moved: false, noted: false });
             id
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
@@ -3968,8 +3972,24 @@ impl Job {
             }
             // A run moved to the background that the sandbox stopped: why, from all it printed.
             let (all, _, _) = run.handle.bytes_since(0);
-            if let Some(note) = still_open_note(&String::from_utf8_lossy(&all), py::truthy(get(&result, "timed_out")) && !stop, get(&result, "reason").as_str()) {
+            let printed = String::from_utf8_lossy(&all).into_owned();
+            if let Some(note) = still_open_note(&printed, py::truthy(get(&result, "timed_out")) && !stop, get(&result, "reason").as_str()) {
                 py::set(&mut out, "still_open", s(&note));
+            }
+            // Arc's own command, moved because it ran long: once it ends it is a fact of what ran, as
+            // a foreground run is (review 2026-11-29: the longest runs were missing from the delivery).
+            if run.moved && !run.noted {
+                let ran = dt::without_comments(&run.command);
+                if !ran.is_empty() {
+                    let mut fact = dict(vec![("ok", json!(py::truthy(get(&result, "ok")))), ("exit_code", get(&result, "exit_code").clone())]);
+                    py::set(&mut fact, "stdout", s(&without_root(&s(&printed), &root)));
+                    self.note_ran(&ran_key(&ran), &ran, &fact);
+                }
+                self.tl(|t| {
+                    if let Some(r) = t.background.iter_mut().find(|r| r.id == run.id) {
+                        r.noted = true;
+                    }
+                });
             }
         }
         out
@@ -4084,7 +4104,7 @@ impl Job {
         let id = self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false });
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false, kept: false, moved: true, noted: false });
             id
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("moved", json!(true)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
