@@ -93,6 +93,8 @@ fn same(a: &str, b: &str) -> bool {
 /// The project's own site is marked in its snippet (earendel_web::official), first in the list.
 /// How the chat sees an official result.
 pub const OFFICIAL_MARK: &str = "[Sito ufficiale del progetto]";
+/// [`OFFICIAL_MARK`] in the English app: the model reads the label in Earendel's language.
+pub const OFFICIAL_MARK_EN: &str = "[Official project site]";
 
 pub fn external_json(out: &SearchOutcome) -> Value {
     Value::Array(
@@ -100,8 +102,10 @@ pub fn external_json(out: &SearchOutcome) -> Value {
             .iter()
             .map(|h| {
                 // A page cannot mark itself: the label is removed from what the page wrote.
-                let (title, snippet) = (earendel_web::unmark(&h.title, OFFICIAL_MARK), earendel_web::unmark(&h.snippet, OFFICIAL_MARK));
-                let snippet = if earendel_web::official(&out.query, &h.url) { format!("{OFFICIAL_MARK} {snippet}") } else { snippet };
+                let unmark = |t: &str| earendel_web::unmark(&earendel_web::unmark(t, OFFICIAL_MARK), OFFICIAL_MARK_EN);
+                let (title, snippet) = (unmark(&h.title), unmark(&h.snippet));
+                let mark = crate::language::pick(OFFICIAL_MARK, OFFICIAL_MARK_EN);
+                let snippet = if earendel_web::official(&out.query, &h.url) { format!("{mark} {snippet}") } else { snippet };
                 json!({"link": h.url, "title": title, "snippet": snippet})
             })
             .collect(),

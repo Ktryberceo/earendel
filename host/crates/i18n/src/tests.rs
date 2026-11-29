@@ -269,6 +269,7 @@ const TABLES: &[(&str, &str, usize)] = &[
     ("host/src/capabilities.rs", "GROUPS", 1),
     ("host/src/capabilities.rs", "ENTRIES", 0),
     ("host/src/connectors.rs", "DESCRIPTIONS", 2),
+    ("host/src/external/acp.rs", "STEPS", 1),
 ];
 
 /// A key handed to `tr` / `trf!` and where.
@@ -485,6 +486,48 @@ fn the_table_has_no_duplicate_or_unused_entry() {
 const KEEP: &[(&str, &str)] = &[
     // Code and data another program reads, not text (Python source, «del» is a keyword).
     ("host/src/connectors/desktop.rs", "import sys\n"),
+    ("host/src/literal_input.rs", "\nfunction earendelLiteralCandidate"),
+    // The routine's mark is the same in both languages: «(Routine «name» …)».
+    ("host/src/routines/service.rs", "(Routine «"),
+    // English with «per»: protocol errors another program reads.
+    ("host/src/external/mcp_http.rs", "one JSON-RPC message per request"),
+    // A self-check's own sample answers and request (task_loop/check.rs, earendel-tables-check): input
+    // data the check feeds itself, never shown.
+    ("host/src/task_loop/check.rs", "Il casco"),
+    ("host/src/task_loop/check.rs", "Adesso cerco le informazioni"),
+    ("host/src/task_loop/check.rs", "<think>"),
+    ("host/src/bin/earendel-tables-check.rs", "analizza il file"),
+    // Words and phrases matched in the person's own messages (Italian and English alike).
+    ("host/src/chat_agent.rs", "niente codice"),
+    ("host/src/chat_agent.rs", "nessun programma"),
+    ("host/src/chat_agent.rs", "non scrivere "),
+    ("host/src/chat_agent.rs", "versione più recente"),
+    ("host/src/chat_agent.rs", "uscita più recente"),
+    ("host/src/chat_agent.rs", "non funziona"),
+    ("host/src/chat_agent.rs", "non va"),
+    ("host/src/chat_agent.rs", "non parte"),
+    ("host/src/chat_agent.rs", "non compila"),
+    ("host/src/chat_agent.rs", "non si "),
+    ("host/src/chat_agent.rs", "fai che"),
+    ("host/src/chat_agent.rs", "fa che"),
+    ("host/src/chat_agent.rs", "invece di"),
+    ("host/src/chat_agent.rs", "come lo"),
+    ("host/src/chat_agent.rs", "che ne dici di"),
+    ("host/src/chat_agent.rs", "per favore"),
+    ("host/src/chat_agent.rs", "ho bisogno"),
+    ("host/src/chat_agent.rs", "con calma"),
+    ("host/src/chat_agent.rs", "in una "),
+    ("host/src/chat_agent.rs", "solo il numero"),
+    ("host/src/chat_agent.rs", "che stampa"),
+    ("host/src/chat_agent.rs", "che restituisce"),
+    ("host/src/chat_agent.rs", "che output"),
+    ("host/src/lessons.rs", "ancora niente"),
+    ("host/src/lessons.rs", "non va"),
+    ("host/src/lessons.rs", "non funziona"),
+    ("host/src/lessons.rs", "non c'è "),
+    ("host/src/lessons.rs", "non male"),
+    ("host/src/task_loop/services.rs", "(?:puoi\\s+|per favore"),
+    ("host/src/task_loop/services.rs", "(?:(?:ok|s[iì]|bene)"),
     // Model prompts: what Arc's model reads, not what the person reads.
     ("engine/src/cloud/anthropic.rs", "Rispondi solo con un oggetto JSON valido"),
     ("core/src/reasoning.rs", "Calcolo non verificato da Earendel."),
@@ -547,7 +590,7 @@ const KEEP: &[(&str, &str)] = &[
 fn has_english_twin(code: &str, at: usize) -> bool {
     let Some(start) = code[..at].rfind("const ") else { return false };
     let name: String = code[start + 6..].chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
-    if name.is_empty() || name.ends_with("_EN") {
+    if name.is_empty() {
         return false;
     }
     // The declaration ends at the first `;` outside a literal after its `=` (a `[T; N]` type has one before).
@@ -564,7 +607,8 @@ fn has_english_twin(code: &str, at: usize) -> bool {
         }
         i += 1;
     }
-    at < i && (code.contains(&format!("const {name}_EN:")) || code.contains(&format!("static {name}_EN:")))
+    // `NAME_EN` itself is the English twin.
+    at < i && (name.ends_with("_EN") || code.contains(&format!("const {name}_EN:")) || code.contains(&format!("static {name}_EN:")))
 }
 
 fn italian_looking(text: &str) -> bool {
@@ -622,21 +666,6 @@ const NOT_YET: &[&str] = &[
     "engine/src/role_files.rs",
     "engine/src/translate.rs",
     "engine/src/voice.rs",
-    "host/src/bin/earendel-tables-check.rs",
-    "host/src/chat_agent.rs",
-    "host/src/developer_runtime/webui.rs",
-    "host/src/external/acp.rs",
-    "host/src/external/backend.rs",
-    "host/src/external/clients.rs",
-    "host/src/external/mcp_http.rs",
-    "host/src/lessons.rs",
-    "host/src/literal_input.rs",
-    "host/src/resident_model.rs",
-    "host/src/routines/service.rs",
-    "host/src/runtime_diagnostics.rs",
-    "host/src/task_loop/check.rs",
-    "host/src/task_loop/http.rs",
-    "host/src/task_loop/services.rs",
     "job/src/agent_board.rs",
     "job/src/check_digits.rs",
     "job/src/command_approval.rs",

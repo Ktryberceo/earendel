@@ -7,6 +7,7 @@
 //! person approves or the app refreshes it, so no Open WebUI credential is written to disk.
 //! Revoking is immediate. A client token reaches only the routes in [`ALLOWED`].
 
+use crate::language::tr;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -266,7 +267,7 @@ pub fn answer(reg: &Registry, method: &str, route: &str, body: &[u8], app: Optio
     match (method, route) {
         ("POST", "/earendel/clients/request") => match reg.request(&field("name"), &field("kind"), now) {
             Some((id, token)) => (201, json!({"client_id": id, "code": pairing_code(&token), "token": token, "state": "pending",
-                                              "approve": "Apri Earendel e approva questo collegamento: lo chiede da sé, oppure menu Earendel › App collegate."})),
+                                              "approve": tr("Apri Earendel e approva questo collegamento: lo chiede da sé, oppure menu Earendel › App collegate.")})),
             None => (400, json!({"reason": "name_required"})),
         },
         _ => {
@@ -324,8 +325,8 @@ pub fn gate(reg: &Registry, token: &str, method: &str, route: &str, headers: &Ma
     match reg.verify(token, now) {
         Verdict::Unknown => Gate::Refuse(401, json!({"reason": "unknown_client"})),
         Verdict::Pending { name, .. } => Gate::Refuse(401, json!({"reason": "client_not_approved", "name": name,
-                                                                  "detail": "Approva questo collegamento in Earendel: menu Earendel › App collegate."})),
-        Verdict::Approved { auth: None, .. } => Gate::Refuse(503, json!({"reason": "app_signed_out", "detail": "Apri Earendel: il collegamento riprende da solo."})),
+                                                                  "detail": tr("Approva questo collegamento in Earendel: menu Earendel › App collegate.")})),
+        Verdict::Approved { auth: None, .. } => Gate::Refuse(503, json!({"reason": "app_signed_out", "detail": tr("Apri Earendel: il collegamento riprende da solo.")})),
         Verdict::Approved { auth: Some(auth), .. } => {
             if !allowed(method, route) {
                 return Gate::Refuse(403, json!({"reason": "route_not_allowed"}));

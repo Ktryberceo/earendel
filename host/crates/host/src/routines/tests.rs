@@ -681,6 +681,23 @@ mod service_flow {
         assert!(crate::chat_agent::names_existing_project(&sent, &|id| id == PROJECT), "{sent}");
         assert_eq!(crate::routines::service::routine_request(&sent), Some((r.request.as_str(), PROJECT)), "{sent}");
     }
+
+    /// The English app writes the routine's message in English (2026-11-29: «sul progetto» and the
+    /// Italian notes lead reached the English chat); both languages are read back.
+    #[test]
+    fn the_english_app_writes_the_routines_text_in_english_and_reads_both() {
+        let mut r = routine("a", Schedule::EveryHours { hours: 2 }, 0);
+        r.project = PROJECT.into();
+        r.request = "Run the project's tests.".into();
+        r.notes = "Slow tests can be skipped.".into();
+        crate::language::FORCED.with(|f| f.set(Some(true)));
+        let sent = run_text(&r);
+        crate::language::FORCED.with(|f| f.set(None));
+        assert!(sent.starts_with("Routine notes, to keep in mind: ") && sent.ends_with(&format!("» on project {PROJECT})")), "{sent}");
+        assert!(!sent.contains("sul progetto") && !sent.contains("Note della routine"), "{sent}");
+        assert!(crate::routines::service::is_routine_text(&sent), "{sent}");
+        assert_eq!(crate::routines::service::routine_request(&sent), Some((r.request.as_str(), PROJECT)), "{sent}");
+    }
 }
 
 /// final22: an `ls` monitor's run said "Modificati: main.py", which the new listing alone cannot tell,
