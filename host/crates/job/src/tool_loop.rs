@@ -302,6 +302,10 @@ pub const RETRY_INVITED: [&str; 5] = ["second_implementation", "file_of_the_show
 /// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).
 pub const NO_PROGRESS_TURNS: usize = 8;
 
+/// Turns in a row that change no file, once the program is written and every check run so far passed
+/// at its latest run, before the job delivers what it has with the facts of what ran (see `run_turns`).
+pub const QUIET_TURNS_AFTER_PASS: usize = 4;
+
 /// A call that did something: it ran and answered (a failed command that ran counts), and was neither
 /// refused (`reason`), nor not executed, nor an unchanged plan.
 fn made_progress(result: &Value) -> bool {
@@ -568,6 +572,49 @@ fn file_hashes(rows: &Value) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// A tool call running now: its name, what it works on ([`in_flight_subject`]), when it began, and
+/// whether it waits for the person's yes (an approval) rather than working.
+#[derive(Debug, Clone)]
+pub struct InFlight {
+    pub id: u64,
+    pub name: String,
+    pub subject: String,
+    pub started: f64,
+    pub waiting: bool,
+}
+
+/// What a tool call works on, as the person reads it in the status: the package, the command's first
+/// line, the check, the file. Short; empty when the tool names nothing.
+pub fn in_flight_subject(name: &str, arguments: &Value) -> String {
+    let arg = |k: &str| get(arguments, k).as_str().map(str::trim).unwrap_or("").to_string();
+    let subject = match name {
+        "install_package" => arg("name"),
+        "run_command" | "try_input_variants" => arg("command").lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("").to_string(),
+        "run_check" => format!("{} {}", arg("profile"), arg("path")).trim().to_string(),
+        "delegate" => arg("task"),
+        _ => ["path", "url", "query", "name"].iter().map(|k| arg(k)).find(|v| !v.is_empty()).unwrap_or_default(),
+    };
+    let subject = subject.split_whitespace().collect::<Vec<_>>().join(" ");
+    if subject.chars().count() > 60 {
+        format!("{}…", subject.chars().take(59).collect::<String>())
+    } else {
+        subject
+    }
+}
+
+/// Takes its call off [`ToolState::in_flight`] when the call ends, however it ends (an error, a
+/// cancellation that drops the future).
+struct InFlightGuard<'a> {
+    job: &'a Job,
+    id: u64,
+}
+
+impl Drop for InFlightGuard<'_> {
+    fn drop(&mut self) {
+        self.job.tl(|t| t.in_flight.retain(|c| c.id != self.id));
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ToolState {
     /// Questions asked with ask_person in this job.
@@ -663,6 +710,11 @@ pub struct ToolState {
     pub source_refusals: usize,
     /// Turns in a row that changed nothing (every call refused or repeated, files unchanged).
     pub idle_turns: usize,
+    /// Turns in a row that changed no file while the program was written and its checks passed
+    /// ([`QUIET_TURNS_AFTER_PASS`]).
+    pub quiet_turns: usize,
+    /// The model was told once that the checks passed and it can call finish.
+    pub quiet_told: bool,
     /// A rework is open (a finish was sent back, the next finish closes it): it is answered with
     /// edits; the files whose whole rewrite was already refused once.
     pub rework_open: bool,
@@ -698,6 +750,15 @@ pub struct ToolState {
     /// What a finish gate that only guesses (a form, an intention) found: written in the delivery for
     /// the person, never a refusal (coordinator's rule, 2026-11-25).
     pub delivery_notes: Vec<String>,
+    /// The tool calls running now, oldest first ([`Job::tool_in_flight`]): the status the person sees
+    /// says what runs and for how long while a slow tool works.
+    pub in_flight: Vec<InFlight>,
+    pub in_flight_ids: u64,
+    /// The model's window before the engine was asked (the measured table): the served window
+    /// never raises it ([`Job::learn_served_context`]).
+    pub measured_num_ctx: Option<i64>,
+    /// The window was read again once the job's first request had loaded the model.
+    pub window_confirmed: bool,
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
@@ -1101,6 +1162,39 @@ fn tail(value: &str, n: usize) -> String {
 impl Job {
     fn tl<R>(&self, f: impl FnOnce(&mut ToolState) -> R) -> R {
         f(&mut self.st().tl)
+    }
+
+    /// The tool call running now (the newest, when builders run several), as the status shows it:
+    /// `{"name", "subject", "elapsed_ms", "waiting"}`, its time read at `now`; Null when none runs.
+    pub fn tool_in_flight(&self, now: f64) -> Value {
+        let st = self.st();
+        let Some(call) = st.tl.in_flight.last() else { return Value::Null };
+        let ms = ((now - call.started) * 1000.0).max(0.0).min(86_400_000.0) as i64;
+        json!({"name": call.name, "subject": call.subject, "elapsed_ms": ms, "waiting": call.waiting})
+    }
+
+    fn begin_in_flight(&self, name: &str, arguments: &Value) -> InFlightGuard<'_> {
+        let subject = in_flight_subject(name, arguments);
+        let id = self.tl(|t| {
+            t.in_flight_ids += 1;
+            let id = t.in_flight_ids;
+            t.in_flight.push(InFlight { id, name: name.to_string(), subject, started: monotonic(), waiting: false });
+            id
+        });
+        InFlightGuard { job: self, id }
+    }
+
+    /// The newest running call waits for the person (`true`) or works again (`false`, its clock
+    /// starting over): the status says it waits, not that it runs.
+    fn in_flight_waiting(&self, waiting: bool) {
+        self.tl(|t| {
+            if let Some(call) = t.in_flight.last_mut() {
+                call.waiting = waiting;
+                if !waiting {
+                    call.started = monotonic();
+                }
+            }
+        });
     }
 
     /// [`ToolsConfig::no_tool_streak_limit`], for a helper's own streak (developer_subagent.rs).
@@ -2285,6 +2379,24 @@ impl Job {
         }
     }
 
+    /// Every check run so far (run_check, the finish's own) passed at its latest run for its profile
+    /// and path, at least one ran, and each profile the finish runs ([`Job::mandatory_checks`]) has
+    /// such a run: one syntax check of one file is not the project's tests.
+    pub fn checks_green(&self, h: &Host<'_>) -> JR<bool> {
+        let mut latest: BTreeMap<(String, String), bool> = BTreeMap::new();
+        for row in self.st().history.iter().filter(|row| get(row, "phase").as_str() == Some("check")) {
+            latest.insert((py::str_or_empty(get(row, "profile")), py::str_or_empty(get(row, "path"))), py::truthy(get(row, "ok")));
+        }
+        if latest.is_empty() || !latest.values().all(|ok| *ok) {
+            return Ok(false);
+        }
+        let mandatory = self.mandatory_checks(h)?;
+        Ok(mandatory.iter().all(|check| {
+            let profile = py::str_or_empty(get(check, "profile"));
+            latest.keys().any(|(ran, _)| *ran == profile)
+        }))
+    }
+
     pub fn source_state(&self, h: &Host<'_>) -> JR<String> {
         let files = h.workspace.list_files()?;
         let mut rows = Vec::new();
@@ -2561,7 +2673,10 @@ impl Job {
         let changes = ["write_file", "apply_edit", "notebook_edit", "delete_file"].contains(&name);
         let before_change = if changes { Some(self.source_snapshot(h)?) } else { None };
         let started = monotonic();
-        let (result, final_) = self.call_tool(h, name, arguments, turn).await?;
+        let in_flight = self.begin_in_flight(name, arguments);
+        let called = self.call_tool(h, name, arguments, turn).await;
+        drop(in_flight);
+        let (result, final_) = called?;
         let mut result = match result {
             Some(result) => result,
             None => {
@@ -4153,7 +4268,9 @@ impl Job {
         let cancel = h.cancel;
         let chat = self.st().tl.chat_id.clone();
         let asked = monotonic();
+        self.in_flight_waiting(true);
         let yes = crate::command_approval::approved_with(gate, &words, "lavoro", &chat, left, &|| cancel.is_set()).await;
+        self.in_flight_waiting(false);
         self.pause_clock(monotonic() - asked, "approval");
         if yes {
             return Ok(None);
@@ -4173,10 +4290,12 @@ impl Job {
         let cancel = h.cancel;
         let chat = self.st().tl.chat_id.clone();
         let asked = monotonic();
+        self.in_flight_waiting(true);
         let yes = match crate::command_approval::installed() {
             Some(gate) => crate::command_approval::approved_outside(gate, &words, why, "lavoro", &chat, left, &|| cancel.is_set()).await,
             None => false,
         };
+        self.in_flight_waiting(false);
         self.pause_clock(monotonic() - asked, "approval");
         let phase = if yes { "command_opened" } else { "command_denied" };
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s(phase)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
@@ -5302,6 +5421,8 @@ impl Job {
     /// The person's messages not yet seen by the model, as their own words in its context.
     fn take_corrections(&self) {
         for text in self.tl(|t| std::mem::take(&mut t.corrections)) {
+            // The person's words may ask for a change: quiet turns count again from there.
+            self.tl(|t| t.quiet_turns = 0);
             self.host_note(&format!("The person wrote in the chat while you work: «{text}». These are the person's own words: follow them from now on; where they differ from the request, they win."));
         }
     }
@@ -5811,15 +5932,32 @@ impl Job {
     /// (review of 9dbc0738: the engine fits the working model from 64K up by the Mac's memory, and a
     /// view or a helper sized for 256K overflowed a model served at 64K). Arc's view, every helper's
     /// conversation and every turn's num_ctx follow `num_ctx_for`, so they all take it from here.
+    ///
+    /// Read at the job's start, the window is the engine's prediction for a model not loaded yet; if
+    /// free memory changes before the first request loads it, it loads at another window. So it is
+    /// read again once that request has loaded the model ([`Job::confirm_served_context`]), and each
+    /// read sets the window, smaller or back up, never past the measured one.
     pub async fn learn_served_context(&self, h: &Host<'_>) {
         let model = py::str_of(&self.st().model);
         let Some(served) = h.transport.served_context(&s(&model)).await else { return };
         let mut st = self.st();
+        let before = st.tl.cfg.num_ctx_for(&model);
+        let measured = *st.tl.measured_num_ctx.get_or_insert(before);
         let cfg = &mut st.tl.cfg;
-        if served > 0 && served < cfg.num_ctx_for(&model) {
+        if served > 0 {
             cfg.model_num_ctx.retain(|(m, _)| *m != model);
-            cfg.model_num_ctx.push((model, served));
+            cfg.model_num_ctx.push((model, served.min(measured)));
         }
+    }
+
+    /// After the job's first request that succeeded: the model is loaded now, so the engine reports the
+    /// window it really serves (`/api/show` of a loaded model is its live window, as `/api/ps`), and
+    /// every later step is sized for it. Once per job, on the tool loop.
+    pub async fn confirm_served_context(&self, h: &Host<'_>) {
+        if !self.kind.tool_loop || std::mem::replace(&mut self.st().tl.window_confirmed, true) {
+            return;
+        }
+        self.learn_served_context(h).await;
     }
 
     async fn run_turns(&self, h: &Host<'_>) -> JR<Value> {
@@ -6234,6 +6372,7 @@ impl Job {
             let mut ready = self.build_parts_together(h, &calls, cfg.max_calls_per_turn, turn).await;
             let mut direct_write_failed = false;
             let state_before = self.source_state(h)?;
+            let green_before = self.checks_green(h)?;
             let mut progressed = false;
             let runs = calls_that_run(&calls, cfg.max_calls_per_turn);
             for (index, call) in calls.iter().enumerate() {
@@ -6306,7 +6445,37 @@ impl Job {
             // A turn whose every call was refused or repeated, on unchanged files, changed nothing
             // (collaudo-f72833bb e4: 62 identical runs refused; e5: 39 identical plans). After
             // NO_PROGRESS_TURNS of them the job delivers what it has, as at the turn limit.
-            if progressed || self.source_state(h)? != state_before {
+            let state_after = self.source_state(h)?;
+            // The board-games job (2026-11-29, 20261129T221332791Z-fab8adc4): node_check and node_test
+            // passed at turns 25-26, then one edit and only different commands that exited 0 (jest again,
+            // curl, the port, the server in the foreground). Each counted as progress below, finish was
+            // never called, and the job went on until the person stopped it. Once the program is
+            // written and every check passed at its latest run, QUIET_TURNS_AFTER_PASS turns that change
+            // no file deliver the files with the facts of what ran (finish runs the checks again on them).
+            let written = self.st().tl.start_state.as_deref().is_some_and(|start| start != state_after);
+            if written && green_before && state_after == state_before && self.checks_green(h)? {
+                let (quiet, told) = self.tl(|t| {
+                    t.quiet_turns += 1;
+                    (t.quiet_turns, std::mem::replace(&mut t.quiet_told, true))
+                });
+                if quiet >= QUIET_TURNS_AFTER_PASS {
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("checks_passed_quiet")), ("turns", json!(quiet))]));
+                    if let Some(final_) = self.finish_at_limit(h, turn + 1, "checks_passed_quiet").await? {
+                        return Ok(self.with_summary(final_));
+                    }
+                    // Nothing was delivered (no source with content, or a refusal): the job goes on as
+                    // before, not as one at a limit.
+                    self.tl(|t| {
+                        t.limit_reached = None;
+                        t.quiet_turns = 0;
+                    });
+                } else if !told {
+                    self.host_note(&format!("Every check you ran passed at its last run, and your last turn changed no file. If the work is done, call finish now to deliver it. After {} more turns in a row that change no file, the job delivers the files as they are, with what ran.", QUIET_TURNS_AFTER_PASS - 1));
+                }
+            } else {
+                self.tl(|t| t.quiet_turns = 0);
+            }
+            if progressed || state_after != state_before {
                 self.tl(|t| t.idle_turns = 0);
             } else {
                 let idle = self.tl(|t| {

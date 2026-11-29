@@ -1030,6 +1030,42 @@ async def show_web_progress(event, body, metadata, emitter):
 
 
 DEVELOPER_KEY = 'earendel_developer'
+# A sentence the host writes ahead of the answer, already in the app's language (chat_agent.rs LEAD_KEY:
+# a command not run because the model wrote it in a loop). The inlet keeps it in the turn's metadata;
+# stream() puts it before the answer's first words, so its wording is the host's, never the model's.
+LEAD_KEY = 'earendel_lead'
+
+
+def take_lead(body, metadata):
+    """Move the host's sentence (LEAD_KEY) from the request into the turn's metadata."""
+    lead = body.pop(LEAD_KEY, None) if isinstance(body, dict) else None
+    if isinstance(metadata, dict):
+        metadata.pop(LEAD_KEY, None)
+        if isinstance(lead, str) and lead.strip():
+            metadata[LEAD_KEY] = lead.strip()
+
+
+def lead_first(event, metadata):
+    """Put the host's sentence before the first words of the answer, once; an answer that ends with no
+    words gets the sentence alone."""
+    lead = metadata.get(LEAD_KEY) if isinstance(metadata, dict) else None
+    if not lead or not isinstance(event, dict):
+        return
+    for choice in event.get('choices') or []:
+        if not isinstance(choice, dict):
+            continue
+        delta = choice.get('delta')
+        text = delta.get('content') if isinstance(delta, dict) else None
+        if isinstance(text, str) and text:
+            delta['content'] = lead + '\n\n' + text
+        elif choice.get('finish_reason'):
+            if not isinstance(delta, dict):
+                delta = choice['delta'] = {}
+            delta['content'] = lead
+        else:
+            continue
+        metadata.pop(LEAD_KEY, None)
+        return
 
 
 def developer_verdict(body, metadata):
@@ -1095,6 +1131,7 @@ class Filter:
 
     async def stream(self, event, __body__=None, __metadata__=None, __event_emitter__=None):
         await show_web_progress(event, __body__ or {}, __metadata__, __event_emitter__)
+        lead_first(event, __metadata__)
         # Tool arguments/results still flow. Only the module can conclude a file action. The inlet
         # judged the request on the body as sent; Open WebUI hands stream() its form_data after the
         # files step (files popped, the question wrapped in sources), where the host's route no longer
@@ -1116,6 +1153,7 @@ class Filter:
         # never this generic provider path. Caller metadata cannot bypass it.
         if developer_request(body):
             raise ValueError(say(DEVELOPER_HOST_REQUIRED))
+        take_lead(body, __metadata__)
         if isinstance(__metadata__, dict):
             __metadata__.pop('earendel_skill_request', None)
             __metadata__.pop('earendel_frontend_written', None)

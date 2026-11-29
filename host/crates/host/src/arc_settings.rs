@@ -58,9 +58,9 @@ pub struct ArcSettings {
     pub approval_mode: String,
     /// Commands the person allowed for good («Consenti sempre»), as command_approval::shown writes them.
     pub allow_commands: Vec<String>,
-    /// How open a job's terminal is (founder decision 2026-11-26): "protected" (default: a normal
-    /// terminal in the project folder, closed outside), "ask" (the same, and what goes outside is
-    /// asked one command at a time) or "open" (the Mac's own terminal, no sandbox).
+    /// How open a job's terminal is (founder decisions 2026-11-26 and 2026-11-29): "open" (the
+    /// default: the Mac's own terminal, no sandbox), "protected" (a normal terminal in the project
+    /// folder, closed outside) or "ask" (protected, and what goes outside is asked one command at a time).
     pub terminal_level: String,
     pub max_turns: i64,
     pub generation_retries: usize,
@@ -116,7 +116,7 @@ impl ArcSettings {
             redact_secrets: v.get("redact_secrets").and_then(Value::as_bool).unwrap_or(true),
             approval_minutes: v.get("approval_minutes").and_then(Value::as_u64).map(|n| n.clamp(2, 30)).unwrap_or(30),
             approval_mode: v.get("approval_mode").and_then(Value::as_str).filter(|m| ["never", "risky", "always"].contains(m)).unwrap_or("never").to_string(),
-            terminal_level: v.get("terminal_level").and_then(Value::as_str).filter(|l| ["protected", "ask", "open"].contains(l)).unwrap_or("protected").to_string(),
+            terminal_level: v.get("terminal_level").and_then(Value::as_str).filter(|l| ["protected", "ask", "open"].contains(l)).unwrap_or(earendel_sandbox::terminal::DEFAULT_LEVEL).to_string(),
             allow_commands: v.get("allow_commands").and_then(Value::as_array)
                 .map(|a| a.iter().filter_map(Value::as_str).filter(|c| !c.is_empty() && c.chars().count() <= 300).take(100).map(str::to_string).collect())
                 .unwrap_or_default(),
@@ -212,12 +212,13 @@ mod tests {
         assert_eq!(ArcSettings::from_value(&json!({"output_excerpt_bytes": 999999})).output_excerpt_bytes, 32768);
         // «Oscura i segreti» on from the start (founder decision 2026-11-02).
         assert_eq!((today.max_helpers, today.approval_minutes, today.redact_secrets), (4, 30, true));
-        // Arc's terminal: protected unless the person chose another level; an unknown word is protected.
-        assert_eq!(today.terminal_level, "protected");
-        for (written, read) in [("open", "open"), ("ask", "ask"), ("protected", "protected"), ("wide", "protected")] {
+        // Arc's terminal (founder decision 2026-11-29): open unless the person chose another level; a
+        // chosen level is kept; an unknown word is the default. This pinned «protected» until then.
+        assert_eq!(today.terminal_level, "open");
+        for (written, read) in [("open", "open"), ("ask", "ask"), ("protected", "protected"), ("wide", "open")] {
             assert_eq!(ArcSettings::from_value(&json!({"terminal_level": written})).terminal_level, read);
         }
-        assert_eq!(ArcSettings::from_value(&json!({"terminal_level": true})).terminal_level, "protected");
+        assert_eq!(ArcSettings::from_value(&json!({"terminal_level": true})).terminal_level, "open");
         assert_eq!((today.helper_turns, today.helper_think_bytes), (10, 8 * 1024));
         // No time cap on a helper (founder, 2026-11-29): the minutes an older build wrote change nothing.
         let helpers = ArcSettings::from_value(&json!({"helper_turns": 99, "helper_minutes": 2, "helper_effort": "off"}));

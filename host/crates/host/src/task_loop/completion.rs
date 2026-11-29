@@ -360,6 +360,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
     let Some(mut body) = body else { return Ok(raw.to_vec()) };
     if let Value::Object(m) = &mut body {
         m.shift_remove(crate::chat_agent::ROUTE_KEY);
+        m.shift_remove(crate::chat_agent::LEAD_KEY);
         m.shift_remove(crate::chat_agent::DELIVERED_KEY);
         m.shift_remove(crate::chat_agent::PREVIEW_KEY);
         m.shift_remove(crate::chat_agent::TEXT_KEY);

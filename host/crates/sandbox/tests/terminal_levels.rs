@@ -635,3 +635,51 @@ fn npm_installs_a_version_the_mirror_lacks_when_online() {
     let report = sh(&mut workspace, "npm install --prefix build --no-audit --no-fund express@4.21.2 && node -e \"console.log(require('./build/node_modules/express/package.json').version)\"");
     assert!(report.ok && report.stdout.trim_end().ends_with("4.21.2"), "{report:?}");
 }
+
+/// What the person's own Terminal finds for `names` (a login and interactive zsh started from the
+/// bare session variables, as Terminal.app starts it), asked here independently of the host.
+fn persons_shell(script: &str) -> String {
+    let home = std::env::var("HOME").unwrap();
+    let mut command = std::process::Command::new("/bin/zsh");
+    command.env_clear().env("HOME", &home).env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin").args(["-li", "-c", script]);
+    for key in ["USER", "LOGNAME", "SHELL", "TMPDIR", "LANG"] {
+        if let Ok(value) = std::env::var(key) {
+            command.env(key, value);
+        }
+    }
+    let out = command.stdin(std::process::Stdio::null()).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.lines().filter(|l| l.starts_with('/')).collect::<Vec<_>>().join("\n")
+}
+
+/// Founder decision 2026-11-29: at the open level the job uses what is on the Mac, as an ordinary
+/// terminal does. `node`, `python3`, `cargo` and the rest resolve exactly as in the person's own shell
+/// (their PATH from ~/.zprofile and ~/.zshrc: Homebrew, rustup, nvm/asdf), not the host's copies or a
+/// venv the host made; their home, the network, and the project folder as the working directory.
+#[test]
+fn the_open_terminal_finds_tools_as_the_persons_shell_does() {
+    let (_temp, top, mut workspace) = project(Terminal::Open);
+    let names = "command -v node python3 cargo rustc npm pip3 git clang brew 2>/dev/null; true";
+    let expected = persons_shell(names);
+    // A command that names Python first: the host makes no venv of its own at this level.
+    let report = sh(&mut workspace, &format!("python3 -c 'print(1)' >/dev/null 2>&1; {names}"));
+    assert!(report.ok, "{report:?}");
+    let found = report.stdout.lines().filter(|l| l.starts_with('/')).collect::<Vec<_>>().join("\n");
+    assert_eq!(found, expected, "the open terminal finds what the person's shell finds");
+    assert!(!top.join("project/build/venv").exists(), "no venv of the host's Python in front of the person's python3");
+    // The PATH is the person's own, in its order (the downloaded Node or Rust of Earendel, when there,
+    // only after it), and the working directory is the project folder.
+    let path = sh(&mut workspace, "printf '%s\\n' \"$PATH\"; pwd -P");
+    let lines: Vec<&str> = path.stdout.lines().collect();
+    // The person's folders in their order, each once (a shell's PATH may name one twice; an entry
+    // that is no absolute folder, such as a literal ~/.dotnet/tools, finds nothing in either).
+    let mut persons: Vec<String> = Vec::new();
+    for dir in persons_shell("printf '%s\\n' \"$PATH\"").split(':').filter(|d| d.starts_with('/')) {
+        if !persons.iter().any(|d| d == dir) {
+            persons.push(dir.to_owned());
+        }
+    }
+    let open: Vec<&str> = lines[0].split(':').collect();
+    assert_eq!(open[..persons.len()], persons.iter().map(String::as_str).collect::<Vec<_>>()[..], "{}", lines[0]);
+    assert_eq!(lines[1], top.join("project").to_string_lossy());
+}

@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Arc's terminal is the person's own by default (2026-11-29)
+- Founder decision: the open level is the default for a new install and for one that never chose a
+  level (`earendel_sandbox::terminal::DEFAULT_LEVEL`, read by the host and mirrored in Settings ›
+  Security, now listed first as «Open (default)»). A chosen Protected or Ask is written to
+  arc-settings.json and kept; an earlier «Protected» choice left no key and reads as Open.
+- At the open level a command gets the person's own shell environment (a login and interactive zsh
+  asked once from the bare session variables: PATH from ~/.zprofile and ~/.zshrc, NVM_DIR, CARGO_HOME,
+  SSL_CERT_FILE…), less the host's own variables and anything named like a key or token. Nothing of
+  the host's comes before the person's PATH any more (no project venv, node_modules/.bin or host
+  toolchain folders); Earendel's downloaded Node or Rust is appended after it. The host makes no venv
+  of its own there, and the workspace's tools (what run_check starts) are the person's.
+- A missing Node.js, Rust or Apple's command line tools at a job's start is a question card in the
+  chat («<Tool> is not installed on this Mac. Download it?», with what and from where). Yes downloads
+  the pinned Node.js through `earendel-engine fetch-tool node`, runs the official rustup installer, or
+  opens macOS's own `xcode-select --install` and waits for clang; the job then continues. No, «Decidi
+  tu» or no answer stops it with one sentence. While the engine is already downloading the same
+  toolchain the job waits for it instead of asking. At the open level a Mac whose only python3 is
+  Apple's installer stub reports Python missing, so a Python job offers Apple's tools. The bench runner keeps its protected default and
+  its old error.
+
 ### The chat needs no Docker, and the Docker path left the repository (2026-11-29)
 - The chat runs only inside the app (Open WebUI from the bundle, SQLite and Chroma, the host's own web
   search). `docker-compose.yml`, the Docker toolchain image, the Docker stack's backup, restore and

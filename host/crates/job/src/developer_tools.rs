@@ -176,7 +176,19 @@ pub const TOOL_INSTRUCTION: &str = include_str!("jobs_texts/tools_tool_instructi
 /// The sentence of [`TOOL_INSTRUCTION`] that states the protected terminal's wall, and what an
 /// open terminal's job reads in its place (Settings › Security › Arc's terminal).
 pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no network except pip, npm and cargo downloading from their official registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org) through Earendel's proxy, and the loopback ports in $EARENDEL_TEST_PORTS; nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
-pub const TERMINAL_OPEN: &str = "The person opened this terminal for the job: it is the Mac's own, with the network and every folder and program their account reaches, and libraries can be downloaded. Work in the project folder unless the request needs something outside it: what a command changes outside the project the person cannot undo from the app.";
+pub const TERMINAL_OPEN: &str = "This terminal is the person's own on this Mac: their PATH and programs, the network, every folder their account reaches; libraries can be downloaded. Work in the project folder unless the request needs something outside it: what a command changes outside the project the person cannot undo from the app.";
+/// What the open terminal's job reads in place of «one Python, the project's own» (founder decision
+/// 2026-11-29: python3 is the Mac's own there, as in the person's Terminal).
+pub const PYTHON_OPEN: &str = "python3 is the Mac's own. For libraries make the project's venv once (python3 -m venv build/venv) and use build/venv/bin/python and build/venv/bin/pip; run_check uses build/venv.";
+/// The (closed, opened) passages the open terminal's opening swaps ([`instruction_with`]). A sixth,
+/// about the no-shell instruction's mirror sentence, matched no text any more and was dropped.
+pub const OPEN_PASSAGES: [(&str, &str); 5] = [
+    (TERMINAL_WALL, TERMINAL_OPEN),
+    ("python3, pip and pytest are one Python, the project's own (build/venv).", PYTHON_OPEN),
+    ("They download from the official registries;", "They download from the internet (pypi.org, registry.npmjs.org, crates.io);"),
+    ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
+    ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
+];
 /// The sentence of [`TOOL_INSTRUCTION`] that says where libraries come from (the protected and the
 /// open terminal: the registries, the mirror without network).
 pub const TERMINAL_LIBRARIES: &str = "Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).";
@@ -217,20 +229,7 @@ pub const WEB_LINE_OPEN: &str = "- web_search and read_web_page reach the intern
 /// (no registry proxy) reads the wall and the passages about libraries as before the proxy.
 pub fn instruction_with(instruction: &str, level: &str, web: bool) -> String {
     let mut text = match level {
-        "open" => {
-            let mut text = instruction.to_string();
-            for (closed, opened) in [
-                (TERMINAL_WALL, TERMINAL_OPEN),
-                ("They download from the official registries;", "They download from the internet (pypi.org, registry.npmjs.org, crates.io);"),
-                // The instruction without a shell still names only the mirror.
-                ("offline-packages lists them; it is a tool, not a command):", "offline-packages lists them; it is a tool, not a command) or, in this open terminal, from the internet:"),
-                ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
-                ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
-            ] {
-                text = text.replace(closed, opened);
-            }
-            text
-        }
+        "open" => OPEN_PASSAGES.iter().fold(instruction.to_string(), |text, (closed, opened)| text.replace(closed, opened)),
         "strict" => STRICT_PASSAGES.iter().fold(instruction.replace(TERMINAL_WALL, TERMINAL_WALL_STRICT), |text, (now, strict)| text.replace(now, strict)),
         _ => instruction.to_string(),
     };
@@ -1352,6 +1351,20 @@ mod environment_gap_tests {
     /// Founder decision 2026-11-26: the job is told the terminal it really has. The protected one is
     /// a normal terminal closed outside the project; the open one has no wall, and no text still
     /// says «writes only in build/».
+    /// Founder decision 2026-11-29: the open terminal (now the default) is the person's own; its
+    /// opening says so, and python3 is the Mac's own there. Each swapped passage is really in one of
+    /// the instructions, so no swap is silently lost when a text changes.
+    #[test]
+    fn every_open_passage_is_found_and_python_is_the_macs_own() {
+        for (closed, _) in OPEN_PASSAGES {
+            assert!(TOOL_INSTRUCTION.contains(closed) || NO_SHELL_INSTRUCTION.contains(closed), "{closed}");
+        }
+        let open = instruction_for(TOOL_INSTRUCTION, "open");
+        assert!(open.contains(PYTHON_OPEN) && !open.contains("one Python, the project's own"), "{open}");
+        assert!(open.contains("the person's own on this Mac") && !open.contains("The person opened this terminal"), "{open}");
+        assert_eq!(instruction_for(TOOL_INSTRUCTION, "protected"), TOOL_INSTRUCTION, "protected unchanged");
+    }
+
     #[test]
     fn the_instruction_describes_the_terminal_of_the_level() {
         assert!(TOOL_INSTRUCTION.contains(TERMINAL_WALL), "the wall sentence is in the instruction");

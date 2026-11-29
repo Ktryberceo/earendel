@@ -100,7 +100,8 @@ fn clock(ms: i64) -> String {
 /// `reasoning.status_line(live)`: one line saying what a turn is doing, from `progress_of`'s
 /// values, shown inside the answer (S4, 2026-10-28: it was a floating box over the sidebar).
 /// Clocks alone never imply finished work; job counts appear only when they are consistent; no
-/// model text, path or id is read.
+/// model text, path or id is read, except the short subject of the tool call in flight ([`tool_text`]:
+/// the package, command or file the person asked about).
 pub fn status_line(live: &Value) -> String {
     // In English the same words (crate::language); the Italian phase names stay the matched values.
     let en = crate::language::english();
@@ -109,25 +110,9 @@ pub fn status_line(live: &Value) -> String {
     if let Some(elapsed) = count(get(live, "elapsed_ms"), 3600000) {
         detail.push(format!("{} {}", say("Tempo trascorso", "Time elapsed"), clock(elapsed)));
     }
-    let route = match get(live, "route").as_str() {
-        Some("develop") => Some(say("progetto", "project")),
-        Some("file") => Some("file"),
-        Some("chat") => Some("chat"),
-        _ => None,
-    };
-    let source = match get(live, "route_source").as_str() {
-        Some("model") => Some(say("scelto dal modello", "chosen by the model")),
-        Some("rule") => Some(say("una domanda da chat, riconosciuta dalle regole", "a chat question, recognized by the rules")),
-        Some("keyword") => Some(say("una domanda da chat, riconosciuta dalle parole", "a chat question, recognized by its words")),
-        Some("project") => Some(say("modalità Progetto", "Project mode")),
-        Some("unavailable") => Some(say("il modello non ha scelto in tempo", "the model did not choose in time")),
-        Some("project_unavailable") => Some(say("modalità Progetto, il modello non ha risposto", "Project mode, the model did not answer")),
-        Some("clarification") => Some(say("risposta alle domande del progetto", "answer to the project’s questions")),
-        _ => None,
-    };
-    if let (Some(route), Some(source)) = (route, source) {
-        detail.push(format!("{}: {route} ({source})", say("Percorso", "Path")));
-    }
+    // The route the host chose (and how) is the host's own wording, not the person's: it stays in the
+    // traces (`route`, `route_source`), never in the line (founder, 2026-11-29: «Path: chat (the model
+    // did not choose in time)» under the answer).
     let notice = get(live, "notice");
     let label = get(live, "label");
     let fallback = if truthy(notice) { notice } else { label };
@@ -192,7 +177,7 @@ pub fn status_line(live: &Value) -> String {
                 detail.push(format!("{} {grouped} B", say("Dati ricevuti", "Data received")));
             }
         }
-        if matches!(job_phase, Some("Progetto: genero le modifiche" | "Progetto: eseguo la review statica")) {
+        if matches!(job_phase, Some("Progetto: genero le modifiche" | "Progetto: eseguo la review statica")) && !get(live, "tool").is_object() {
             let raw = progress.get("last_fragment_age_ms");
             if raw.is_some_and(Value::is_null) {
                 detail.push(say("Attendo i primi dati dal modello", "Waiting for the model’s first data").into());
@@ -200,6 +185,11 @@ pub fn status_line(live: &Value) -> String {
                 detail.push(if en { format!("Last data from the model {} s ago", age / 1000) } else { format!("Ultimo dato dal modello {} s fa", age / 1000) });
             }
         }
+    }
+    // A tool call running now (the job's `tool_in_flight`): what runs and for how long, while the model
+    // waits for it (live 2026-11-29: 14 minutes of an npm install showed nothing).
+    if let (false, Some(tool)) = (terminal_phase(live), tool_text(get(live, "tool"), en)) {
+        text = tool;
     }
     // A long prompt being read (the engine's `/earendel/reading`): how far, in tokens.
     if let (Some(done), Some(total)) = (count(get(get(live, "reading"), "processed"), 10_000_000), count(get(get(live, "reading"), "total"), 10_000_000)) {
@@ -221,6 +211,44 @@ pub fn status_line(live: &Value) -> String {
         return String::new();
     }
     std::iter::once(text).chain(detail).collect::<Vec<_>>().join(" \u{b7} ")
+}
+
+fn terminal_phase(live: &Value) -> bool {
+    truthy(get(live, "outcome")) || matches!(get(live, "phase").as_str(), Some("annullata" | "fallita" | "scaduta" | "risposta"))
+}
+
+/// The status of a tool call in flight (`{"name", "subject", "elapsed_ms", "waiting"}`), as the person
+/// reads it: «Installing express… 2 min», «Writing index.html… 12 s». None when no call runs.
+pub fn tool_text(tool: &Value, en: bool) -> Option<String> {
+    let name = get(tool, "name").as_str().filter(|n| !n.is_empty())?;
+    let subject = get(tool, "subject").as_str().unwrap_or("").trim();
+    let say = |italian: &str, english: &str| if en { english.to_string() } else { italian.to_string() };
+    let with = |italian: &str, english: &str, alone_it: &str, alone_en: &str| {
+        if subject.is_empty() { say(alone_it, alone_en) } else { format!("{} {subject}", say(italian, english)) }
+    };
+    let what = if get(tool, "waiting") == &json!(true) {
+        with("Attendo la tua conferma per", "Waiting for your approval of", "Attendo la tua conferma", "Waiting for your approval")
+    } else {
+        match name {
+            "install_package" => with("Installo", "Installing", "Installo un pacchetto", "Installing a package"),
+            "run_command" | "try_input_variants" => with("Eseguo", "Running", "Eseguo un comando", "Running a command"),
+            "run_check" => with("Eseguo la verifica", "Running the check", "Eseguo una verifica", "Running a check"),
+            "write_file" | "apply_edit" | "notebook_edit" => with("Scrivo", "Writing", "Scrivo il file", "Writing the file"),
+            "delete_file" => with("Elimino", "Deleting", "Elimino un file", "Deleting a file"),
+            "read_file" | "list_files" | "search_files" | "read_skill" => with("Leggo", "Reading", "Leggo i file", "Reading the files"),
+            "read_web_page" => with("Leggo la pagina", "Reading the page", "Leggo la pagina", "Reading the page"),
+            "web_search" => with("Cerco in rete:", "Searching the web:", "Cerco in rete", "Searching the web"),
+            "check_web" => with("Provo la pagina", "Trying the page", "Provo la pagina", "Trying the page"),
+            "observe_app" => say("Osservo l'app", "Watching the app"),
+            "view_image" => with("Guardo", "Looking at", "Guardo un'immagine", "Looking at an image"),
+            "delegate" => with("Un aiuto lavora a:", "A helper works on:", "Un aiuto lavora", "A helper is working"),
+            "ask_person" => say("Attendo la tua risposta", "Waiting for your answer"),
+            other => format!("{} {other}", say("Uso", "Using")),
+        }
+    };
+    let seconds = count(get(tool, "elapsed_ms"), 86_400_000).unwrap_or(0) / 1000;
+    let took = if seconds < 60 { format!("{seconds} s") } else { format!("{} min", seconds / 60) };
+    Some(format!("{what}… {took}"))
 }
 
 /// `n` with its thousands marked by `mark`: 12.000.

@@ -1110,7 +1110,7 @@ except (SyntaxError, ValueError) as e:
             request.cwd = working.clone();
             if open {
                 request.open = true;
-                request.env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, None, &crate::terminal::person_path())));
+                request.env_set.push(("PATH".into(), crate::terminal::open_path()));
             }
             let outcome = self.execute(request)?;
             result = Report {
@@ -1504,8 +1504,9 @@ except (SyntaxError, ValueError) as e:
                 }
                 let shims = shell_bin.to_string_lossy().into_owned();
                 if open {
-                    let rest = beside.iter().cloned().chain([crate::terminal::person_path()]).collect::<Vec<_>>().join(":");
-                    env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, None, &rest)));
+                    // The person's own PATH, nothing of the host's in front of it (founder decision
+                    // 2026-11-29): `node`, `python3`, `cargo` are what their Terminal finds.
+                    env_set.push(("PATH".into(), crate::terminal::open_path()));
                     (Sweep::No, String::new())
                 } else {
                     let rest = beside.iter().cloned().chain([crate::terminal::SYSTEM_PATH.to_owned()]).collect::<Vec<_>>().join(":");
@@ -1695,7 +1696,8 @@ except (SyntaxError, ValueError) as e:
         // Not on a background twin: its setup run would take the background slot and publish its own
         // leased ports as the command's (audit 2026-11-29). The owner prepares it first
         // ([`Workspace::prepare_background`]).
-        if self.terminal.tolerant() && self.live.is_none() {
+        // At the open level `python3` is the person's own, as in their Terminal: no venv of the host's.
+        if self.terminal == crate::terminal::Terminal::Protected && self.live.is_none() {
             self.ensure_python(script, cancel);
         }
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
@@ -1736,7 +1738,7 @@ except (SyntaxError, ValueError) as e:
     }
 
     /// The project's one Python (`build/venv`), made before the first command that uses Python in a
-    /// protected or open terminal, so `python3`, `pip` and `pytest` are the same interpreter from
+    /// protected terminal (at the open level `python3` is the person's own), so `python3`, `pip` and `pytest` are the same interpreter from
     /// the start (pytest comes from the offline mirror when it is there). The venv is made with the
     /// host's interpreter by its real path, so it never records a run's private PATH folder. A
     /// failure is left for the command itself to show.
@@ -1796,7 +1798,7 @@ except (SyntaxError, ValueError) as e:
     /// twin ([`Workspace::command_runner`]) runs `script`: the project's venv, made by a run of its
     /// own, so the twin's only run is the model's command and the ports it publishes are its own.
     pub fn prepare_background(&mut self, script: &str, cancel: Option<&Event>) {
-        if self.terminal.tolerant() {
+        if self.terminal == crate::terminal::Terminal::Protected {
             self.ensure_python(script, cancel);
         }
     }
@@ -1820,7 +1822,7 @@ except (SyntaxError, ValueError) as e:
         // «zsh: command not found: npm»).
         let no_node = |package: &str| {
             json!({"ok": false, "reason": "missing_node", "package": pycompat::text::head(package, 100),
-                   "detail": "Node.js is not installed on this Mac, so npm packages cannot be installed. Tell the person in one sentence: install Node.js from nodejs.org, then ask again. Or write the program in Python, whose libraries are here."})
+                   "detail": "Node.js is not installed on this Mac, so npm packages cannot be installed in this job. Write the program in Python, whose libraries are here, or say in one sentence in finish that a Node.js request will offer to download Node.js."})
         };
         let asked = crate::offline::requested(ecosystem);
         if asked == Some("npm") && self.tool_path("node").is_none() {
@@ -1909,7 +1911,7 @@ except (SyntaxError, ValueError) as e:
         };
         if ecosystem == "npm" && self.tool_path("node").is_none() {
             return Ok(json!({"ok": false, "reason": "missing_node", "package": package,
-                "detail": "Node.js is not installed on this Mac, so npm packages cannot be installed. Tell the person in one sentence: install Node.js from nodejs.org, then ask again. Or write the program in Python."}));
+                "detail": "Node.js is not installed on this Mac, so npm packages cannot be installed in this job. Write the program in Python, or say in one sentence in finish that a Node.js request will offer to download Node.js."}));
         }
         let (line, use_hint) = match ecosystem.as_str() {
             "pip" => {

@@ -115,7 +115,8 @@ enum ArcSettingsCheck {
         let odd = ArcHostSettings(url: file)
         expect(odd.personality == "" && odd.timeZone == "" && odd.number("max_helpers") == 1 && odd.redactSecrets && odd.approvalMinutes == 30, "damaged values: \(odd)")
 
-        // Terminale di Arc: protected unless the file names another level; a default is not written.
+        // Terminale di Arc (founder decision 2026-11-29; it pinned «protected» until then): open unless
+        // the file names another level; the default is not written, a chosen Protetto or Chiedi is.
         try! #"{"terminal_level": "wide"}"#.write(to: file, atomically: true, encoding: .utf8)
         // Modelli › «Quanto pensa Arc mentre lavora» (2026-11-29): per model, Automatico not written.
         var thinking = ArcHostSettings(url: file)
@@ -133,10 +134,13 @@ enum ArcSettingsCheck {
         thinking.jobThinking = [:]
         expect(thinking.save(to: file), "back to Automatico")
         var level = ArcHostSettings(url: file)
-        expect(level.terminalLevel == "protected" && level.json["terminal_level"] == nil, "an unknown level is protected")
-        level.terminalLevel = "open"
-        expect(level.save(to: file) && ArcHostSettings(url: file).terminalLevel == "open", "open saved")
+        expect(level.terminalLevel == "open" && level.json["terminal_level"] == nil, "an unknown level is the default, open")
+        expect(ArcHostSettings([:]).terminalLevel == "open", "an install that never chose a level is open")
         level.terminalLevel = "protected"
+        expect(level.save(to: file) && ArcHostSettings(url: file).terminalLevel == "protected", "a chosen protected is saved and kept")
+        level.terminalLevel = "ask"
+        expect(level.save(to: file) && ArcHostSettings(url: file).terminalLevel == "ask", "a chosen ask is saved and kept")
+        level.terminalLevel = "open"
         expect(level.save(to: file) && (try! String(contentsOf: file, encoding: .utf8)).contains("terminal_level") == false, "back to the default leaves no key")
 
         // 5. Approvazione dei comandi: the mode saved, «Consenti sempre» kept from the host, the card.

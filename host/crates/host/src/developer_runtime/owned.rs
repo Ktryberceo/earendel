@@ -347,6 +347,79 @@ impl<'e> Rt<'e> {
         Ok(())
     }
 
+    /// A tool the job needs is missing (`missing` is [`Self::check_prerequisites`]'s error): with the
+    /// question card installed (the app), the person is asked to download it and the job goes on
+    /// after the install (missing_tools.rs); without the card (bench, bridge) the error stands. The
+    /// time spent on the person and the install is given back to the turn, as the line's wait is.
+    pub(super) fn offer_missing_tools(&self, lp: &Value, turn: &Value, workspace: &Value, runtime: &Value, missing: RtErr) -> R<()> {
+        use super::missing_tools::{kits, offer, MacInstaller};
+        let Some(gate) = earendel_job::person_questions::installed() else { return Err(missing) };
+        let message = missing.message();
+        let Some(names) = message.strip_prefix("project_prerequisite_missing: ") else { return Err(missing) };
+        let names: Vec<&str> = names.split(", ").collect();
+        let kits = kits(&names);
+        if kits.is_empty() {
+            return Err(missing);
+        }
+        let since = monotonic();
+        let chat = self.get(turn, "chat_id").ok().and_then(|c| c.as_str().map(str::to_string)).unwrap_or_default();
+        let stopped = std::cell::Cell::new(false);
+        // A refresh of the workspace's tools that failed: its own error, not «installed, not found».
+        let failed: std::cell::RefCell<Option<RtErr>> = std::cell::RefCell::new(None);
+        // About a second; false once the job is stopped.
+        let tick = || {
+            if self.sleep(&json!(1.0)).is_err() || self.cancelled_check(turn).is_err() {
+                stopped.set(true);
+            }
+            !stopped.get()
+        };
+        let ended = offer(
+            &kits,
+            &MacInstaller,
+            &mut |kit| match self.sync(workspace, Some("refresh_tools"), vec![]) {
+                Ok(found) => {
+                    let tools = found.get("prerequisites").and_then(|p| p.get("tools")).cloned().unwrap_or(Value::Null);
+                    names.iter().filter(|n| super::missing_tools::Kit::of(n) == Some(kit)).all(|n| py::truthy(tools.get(*n).unwrap_or(&Value::Null)))
+                }
+                Err(error) => {
+                    failed.borrow_mut().get_or_insert(error);
+                    false
+                }
+            },
+            &mut |question, options| {
+                let id = gate.ask(question, options, &chat);
+                loop {
+                    if let Some(answer) = gate.answer(&id) {
+                        return answer;
+                    }
+                    if !tick() {
+                        gate.withdraw(&id);
+                        return earendel_job::person_questions::Answer::Arc;
+                    }
+                }
+            },
+            &mut || tick(),
+            &mut |text| {
+                let _ = self.event(lp, turn, &s(text));
+            },
+        );
+        let deadline = self.get(turn, "deadline")?;
+        if let Ok(at) = py::number(&deadline) {
+            self.set(turn, "deadline", pycompat::json::float(at + (monotonic() - since)))?;
+        }
+        if stopped.get() {
+            return Err(RtErr::Cancelled);
+        }
+        if let Some(error) = failed.into_inner() {
+            return Err(error);
+        }
+        ended.map_err(|refusal| RtErr::value(refusal.reason()))?;
+        // Installed: the tools as the workspace finds them now must hold every one the runtime needs.
+        let found = self.sync(workspace, Some("refresh_tools"), vec![])?;
+        let tools = self.item(&self.item(&found, "prerequisites")?, "tools")?;
+        self.check_prerequisites(runtime, &tools)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_owned_body(
         &self,
@@ -411,7 +484,16 @@ impl<'e> Rt<'e> {
         }
         let tools = self.item(&self.item(&admission, "prerequisites")?, "tools")?;
         let runtime = self.item(&self.item(turn, "developer_contract")?, "runtime")?;
-        self.check_prerequisites(&runtime, &tools)?;
+        if let Err(missing) = self.check_prerequisites(&runtime, &tools) {
+            let since = monotonic();
+            self.offer_missing_tools(lp, turn, workspace, &runtime, missing)?;
+            // The job's own deadline (set from the turn's above) moves by the same time.
+            if self.has_attr(&job, "deadline")? {
+                if let Ok(at) = py::number(&self.attr(&job, "deadline")?) {
+                    self.set_attr(&job, "deadline", pycompat::json::float(at + (monotonic() - since)))?;
+                }
+            }
+        }
         self.cancelled_check(turn)?;
         self.add_attachments(lp, turn, body, &job)?;
         self.publication_remaining(turn)?;

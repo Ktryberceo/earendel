@@ -365,21 +365,32 @@ enum AppearanceCheck {
         func shown(_ id: String) -> Bool { run("(function(){var e=document.getElementById('\(id)'); return !!e && e.getClientRects().length > 0;})()") == "1" }
         func boxes() -> String { run("Array.prototype.map.call(document.querySelectorAll('[id$=\"-tc\"]'), function(s){var b=s.querySelector('.rounded-2xl'); return s.id + (b ? (b.getClientRects().length ? ':open' : ':hidden') : ':closed');}).join(' ')") }
 
-        // Open WebUI 0.11.4 groups consecutive reasoning and steps (MarkdownTokens getDisplayTokens): the
-        // group is open at every level, so each step is one line and the reasoning in it can show.
+        // Open WebUI 0.11.4 groups consecutive reasoning and steps (MarkdownTokens getDisplayTokens). The
+        // blocks of a tool call, the group and its steps, start closed at every level and open only on
+        // the person's click (founder, 2026-11-29: drawn open they filled the chat; until then the group
+        // was opened at every level and Dettagliata opened every step).
         level(.normal)
-        expect(!shown("thinkHead") && !shown("innerThink") && shown("groupBody") && shown("groupHead") && shown("answer") && boxes() == "j-0-0-tc:closed j-0-1-tc:closed",
-               "Normale: no reasoning, each step one line: think \(shown("thinkHead")) inner \(shown("innerThink")) group \(shown("groupBody")) \(boxes())")
+        expect(!shown("thinkHead") && !shown("groupBody") && shown("groupHead") && shown("answer") && boxes() == "",
+               "Normale: no reasoning, the tool call folded on its line: think \(shown("thinkHead")) group \(shown("groupBody")) \(boxes())")
         expect(shown("liveHead"), "Normale still shows that Arc is thinking (its line, not the thoughts)")
         level(.reasoning)
-        expect(shown("thinkHead") && shown("innerThink") && !shown("thinkHeadBody") && !shown("innerThinkBody") && boxes() == "j-0-0-tc:closed j-0-1-tc:closed",
-               "Ragionamento: the reasoning in place, folded, inside the group too; steps folded: \(boxes())")
+        expect(shown("thinkHead") && !shown("thinkHeadBody") && !shown("groupBody"),
+               "Ragionamento: the reasoning in place, folded; the tool call folded")
         level(.detailed)
-        expect(shown("thinkHeadBody") && shown("innerThinkBody") && shown("groupBody"), "Dettagliata: reasoning and steps open")
-        expect(boxes() == "j-0-0-tc:open j-0-1-tc:closed", "every step open on input and output; never an empty box: \(boxes())")
+        expect(shown("thinkHeadBody") && !shown("groupBody"), "Dettagliata: the reasoning open, the tool call folded")
+        // The person opens the group: its steps show, each folded on its line; the reasoning in it opens
+        // at this level.
+        _ = run("document.getElementById('groupHead').click(); 'ok'")
+        _ = run("window.__earendelTranscript.apply('chat-one'); window.__earendelTranscript.apply('chat-one'); 'ok'")
+        expect(shown("groupBody") && shown("innerThinkBody") && boxes() == "j-0-0-tc:closed j-0-1-tc:closed", "the group the person opened stays open, its steps folded: \(boxes())")
+        // A step with nothing inside, once opened, is marked and has nothing to open.
+        _ = run("document.querySelector('#j-0-1-tc > [role=button]').click(); window.__earendelTranscript.apply('chat-one'); 'ok'")
         expect(run("document.getElementById('j-0-1-tc').getAttribute('data-earendel-empty')") == "true", "the empty step is marked")
         expect(run("getComputedStyle(document.querySelector('#j-0-1-tc .chev')).display") == "none", "a step with nothing has nothing to open")
-        // The person folds a step: the level does not reopen it.
+        // The person opens a step: it stays open; then folds it: it stays closed.
+        _ = run("document.querySelector('#j-0-0-tc > [role=button]').click(); 'ok'")
+        _ = run("window.__earendelTranscript.apply('chat-one'); window.__earendelTranscript.apply('chat-one'); 'ok'")
+        expect(boxes() == "j-0-0-tc:open j-0-1-tc:closed", "a step the person opened stays open on input and output: \(boxes())")
         _ = run("document.querySelector('#j-0-0-tc > [role=button]').click(); 'ok'")
         _ = run("window.__earendelTranscript.apply('chat-one'); 'ok'")
         expect(boxes() == "j-0-0-tc:closed j-0-1-tc:closed", "a block the person closed stays closed: \(boxes())")

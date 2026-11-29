@@ -421,7 +421,10 @@ pub fn stack_payload(job: Option<&Value>, live: &Value) -> Value {
         .collect();
     let doing = plan.iter().find(|r| r["status"] == json!("doing")).and_then(|r| r["step"].as_str());
     let line = status_line(live);
-    let step = doing.map(str::to_string).unwrap_or_else(|| line.split(" \u{b7} ").next().unwrap_or("").to_string());
+    // A tool call in flight is what happens now, over the plan's step (live 2026-11-29: an npm install
+    // of 14 minutes left «ADESSO» on the step that asked for it, as if nothing ran).
+    let running = crate::task_loop::handle::tool_text(get(live, "tool"), crate::language::english());
+    let step = running.or_else(|| doing.map(str::to_string)).unwrap_or_else(|| line.split(" \u{b7} ").next().unwrap_or("").to_string());
     let progress = get(live, "developer_progress");
     let checks = match (get(progress, "checks_passed").as_i64(), get(progress, "checks_failed").as_i64()) {
         (Some(passed), Some(failed)) if passed + failed > 0 => json!({"passed": passed, "failed": failed}),
@@ -690,7 +693,10 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         let Some(turn) = turn else { return writer.write(&reply(200, json!({"active": false}))).await };
         let job = host.services.runtime.job_view(&turn);
         let data = lock(&turn.data).clone();
-        let live = progress_of(&data, now, host.services.runtime.progress(&turn, now));
+        let mut live = progress_of(&data, now, host.services.runtime.progress(&turn, now));
+        if let Some(tool) = job.as_ref().map(|j| get(j, "tool")).filter(|t| t.is_object()) {
+            live["tool"] = tool.clone();
+        }
         let mut payload = stack_payload(job.as_ref(), &live);
         // The turn's connector calls (connectors.rs): the chat's, by this chat's id, and the job's.
         let service = crate::connectors::shared();
@@ -1057,6 +1063,13 @@ mod tests {
         assert_eq!(got["step"], json!("Scrivere i test"));
         assert_eq!(got["checks"], json!({"passed": 2, "failed": 1}));
         assert!(got["detail"].as_str().unwrap().starts_with("Progetto: eseguo build e test"));
+        // A tool call in flight is what happens now, over the plan's step (live 2026-11-29).
+        let mut busy = live.clone();
+        busy["tool"] = json!({"name": "install_package", "subject": "express", "elapsed_ms": 61000, "waiting": false});
+        crate::language::FORCED.with(|f| f.set(Some(false)));
+        let got = stack_payload(Some(&job), &busy);
+        crate::language::FORCED.with(|f| f.set(None));
+        assert_eq!(got["step"], json!("Installo express… 1 min"));
         let plain = stack_payload(None, &progress_of(&json!({"phase": "attesa", "started_at": 1.0}), 2.0, None));
         assert_eq!(plain["goal"], json!(""));
         assert_eq!(plain["step"], json!("In attesa della risposta."));

@@ -835,6 +835,10 @@ impl NativeEnv {
                 return Some(self.put(Obj::Bound(id, static_name(name))));
             }
             "live_sink" if tool => lock(&job.live_sink).clone(),
+            "tool_in_flight" if tool => {
+                drop(st);
+                return Some(job.job.tool_in_flight(earendel_job::jobs_host::monotonic()));
+            }
             "brief" if tool => st.tl.brief.clone(),
             "review_v2_model" if tool => job.job.a().review_v2_model.clone(),
             // The id lessons.rs keeps for the job: the learned skill waits under the same one.
@@ -1104,6 +1108,13 @@ impl Env for NativeEnv {
             (Obj::Workspace(ws), Some("admission")) => {
                 let ws = ws.clone();
                 self.await_job(async move { ws.rust.admission().await }, timeout)
+            }
+            // The tools found again after a missing one was installed (developer_runtime/missing_tools.rs).
+            (Obj::Workspace(ws), Some("refresh_tools")) => {
+                let shared = ws.rust.shared();
+                let mut guard = lock(&shared);
+                guard.refresh_tools();
+                Ok(json!({"prerequisites": guard.prerequisites().to_json()}))
             }
             (Obj::Workspace(ws), Some("copy_app_to")) => {
                 let directory = PathBuf::from(py::str_of(&arg(0)));
@@ -1617,9 +1628,10 @@ impl DeveloperRuntime for NativeRuntime {
     fn job_view(&self, turn: &TurnRef) -> Option<Value> {
         let env = self.env.get()?;
         let job = env.job_of(turn)?;
+        let tool = job.job.tool_in_flight(earendel_job::jobs_host::monotonic());
         let st = job.job.st();
         let request = earendel_job::jobs_py::get(&st.contract, "request").clone();
-        Some(json!({"request": request, "connector_calls": st.tl.connector_calls, "brief": st.tl.brief, "plan": st.tl.plan, "acceptance_contract": st.tl.acceptance_contract, "checker_verdict": st.tl.checker_verdict}))
+        Some(json!({"request": request, "connector_calls": st.tl.connector_calls, "brief": st.tl.brief, "plan": st.tl.plan, "acceptance_contract": st.tl.acceptance_contract, "checker_verdict": st.tl.checker_verdict, "tool": tool}))
     }
 }
 

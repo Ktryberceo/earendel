@@ -61,6 +61,8 @@ struct MemWs {
     shell_timeouts: Mutex<Vec<f64>>,
     /// What stage_migration answers (None: not here).
     stage: Mutex<Option<Value>>,
+    /// install_package waits for a message on this before it answers (a slow npm install).
+    install_wait: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
@@ -264,6 +266,9 @@ impl Workspace for MemWs {
         Ok(json!([]))
     }
     fn install_package(&self, n: &Value, _e: &Value) -> JR<Value> {
+        if let Some(wait) = self.install_wait.lock().unwrap().take() {
+            let _ = wait.recv();
+        }
         if self.level.lock().unwrap().as_str() == "open" {
             return Ok(json!({"ok": false, "reason": "not_available_offline", "package": py::str_of(n), "close": []}));
         }
@@ -488,7 +493,11 @@ fn tool_results(messages: &Value) -> Vec<Value> {
     py::list(messages)
         .iter()
         .filter(|m| m["role"] == "tool")
-        .map(|m| serde_json::from_str(m["content"].as_str().unwrap()).unwrap())
+        // A host note ([`crate::tool_loop::Job::host_note`]) follows the result's JSON on its own line.
+        .map(|m| {
+            let content = m["content"].as_str().unwrap();
+            serde_json::from_str(content.split("\n[host] ").next().unwrap_or(content)).unwrap()
+        })
         .collect()
 }
 
@@ -2034,6 +2043,30 @@ fn a_project_past_the_plan_frame_is_sent_to_the_tool_loop() {
     // What is not a source the job reads does not count.
     let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("build/out.txt", &"x".repeat(2 * 1024 * 1024))]);
     assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+}
+
+/// A project within the plan engine's file count and text, with one source longer than the frame
+/// holds for one file, stayed on the plan engine: its frame left that file out and showed the model
+/// only its name, with no way to read it. Whatever the frame would leave out sends the project to
+/// the tool loop, which reads any file: the router and the frame use one rule.
+#[test]
+fn a_project_whose_frame_would_leave_a_file_out_is_sent_to_the_tool_loop() {
+    let cfg = cfg();
+    let long = "x".repeat(cfg.ws.max_file_bytes + 1);
+    let many: Vec<(String, String)> = (0..cfg.ws.max_files + 1).map(|i| (format!("m{i:03}.py"), format!("X = {i}\n"))).collect();
+    let cases: Vec<Vec<(String, String)>> = vec![
+        vec![("main.py".into(), "print('ok')\n".into())],
+        vec![("main.py".into(), "print('ok')\n".into()), ("data/rows.py".into(), long.clone())],
+        many,
+        vec![("main.py".into(), "print('ok')\n".into()), ("build/out.txt".into(), long)],
+    ];
+    for files in cases {
+        let refs: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        let ws = MemWs::with(&refs);
+        let sources: Map<String, Value> = files.iter().filter(|(p, _)| !p.starts_with("build/")).map(|(p, t)| (p.clone(), json!(t))).collect();
+        let (_, omitted) = dj::frame_selection(sources, &["Check that main.py runs"], &cfg);
+        assert_eq!(dj::plan_frame_fits(&ws, &cfg).unwrap(), omitted.is_empty(), "the plan engine only where its frame leaves nothing out: {omitted:?}");
+    }
 }
 
 /// The other side of the frame: a project just inside it builds the plan engine's message, with a
@@ -4336,6 +4369,90 @@ fn the_served_window_is_read_again_when_the_engine_comes_back() {
     assert_eq!(options[1]["num_ctx"], json!(65536), "the turn after the engine came back asks for the served window");
 }
 
+/// Live 2026-11-29: during an npm install the person saw 14 minutes of nothing: the model was not
+/// writing and the status did not say what ran. The job now keeps the tool call in flight, readable
+/// from another thread while the call blocks, with its subject and a clock that moves; it is gone once
+/// the call ends.
+#[test]
+fn the_tool_in_flight_is_readable_while_it_runs() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let (release, wait) = std::sync::mpsc::channel();
+    *ws.install_wait.lock().unwrap() = Some(wait);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![call("install_package", json!({"name": "express", "ecosystem": "npm"}))]), turn(vec![])]);
+    let job = tool_job(contract("python"));
+    std::thread::scope(|scope| {
+        let runner = scope.spawn(|| {
+            let h = host(&ws, &cancel, Some(&chat), None, None);
+            block(job.init(&h, Value::Null)).unwrap();
+            job.init_tool_loop(2);
+            let _ = block(job.run_tool_loop(&h));
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let first = loop {
+            let seen = job.tool_in_flight(monotonic());
+            if !seen.is_null() || std::time::Instant::now() > deadline {
+                break seen;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        };
+        assert_eq!((first["name"].clone(), first["subject"].clone(), first["waiting"].clone()), (json!("install_package"), json!("express"), json!(false)), "{first}");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let later = job.tool_in_flight(monotonic());
+        assert!(later["elapsed_ms"].as_i64().unwrap() >= first["elapsed_ms"].as_i64().unwrap() + 250, "the clock moves: {first} then {later}");
+        release.send(()).unwrap();
+        runner.join().unwrap();
+    });
+    assert!(job.tool_in_flight(monotonic()).is_null(), "nothing in flight once the call ended");
+    assert_eq!(crate::tool_loop::in_flight_subject("run_command", &json!({"command": "# set up\n  npm   install\nnpm test"})), "npm install");
+    let long = crate::tool_loop::in_flight_subject("run_command", &json!({"command": "x".repeat(200)}));
+    assert_eq!(long.chars().count(), 60, "{long}");
+    assert_eq!(crate::tool_loop::in_flight_subject("run_check", &json!({"profile": "python_test", "path": "tests"})), "python_test tests");
+}
+
+/// An engine that predicts `0` for the job's model before it is loaded (the first `/api/show`) and
+/// serves it at `1` once a request has loaded it.
+struct LoadedAt(i64, i64, std::sync::atomic::AtomicUsize);
+
+impl Transport for LoadedAt {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { Some(if self.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 { self.0 } else { self.1 }) })
+    }
+}
+
+/// A job read the window before its model was loaded; when free memory changed in between, the model
+/// loaded at another window and the job stayed sized for the predicted one until a turn failed. The
+/// job now reads the window again once its first request has loaded the model, with no failed turn,
+/// and follows it smaller or back up, never past the measured window.
+#[test]
+fn the_window_is_read_again_once_the_first_request_has_loaded_the_model() {
+    for (predicted, loaded) in [(131072, 65536), (65536, 131072), (65536, 1_048_576)] {
+        let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+        let cancel = Flag::default();
+        let chat = Script::new(vec![turn(vec![call("list_files", json!({}))]), turn(vec![call("list_files", json!({"path": "."}))]), turn(vec![])]);
+        let mut h = host(&ws, &cancel, Some(&chat), None, None);
+        let engine = LoadedAt(predicted, loaded, Default::default());
+        h.transport = &engine;
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(3);
+        let _ = block(job.run_tool_loop(&h));
+        assert!(!job.history().iter().any(|r| r["phase"] == "engine_retry"), "no failed turn: {:?}", job.history());
+        let expected = loaded.min(262144);
+        assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), expected, "{predicted} -> {loaded}");
+        let options = chat.options.lock().unwrap().clone();
+        assert!(options.len() >= 2, "{options:?}");
+        assert!(options[1..].iter().all(|o| o["num_ctx"] == json!(expected)), "every step after the load: {options:?}");
+        assert!(engine.2.load(std::sync::atomic::Ordering::SeqCst) == 2, "read once at the start, once after the load");
+    }
+}
+
 /// Revisione 2026-11-29: a helper's not_allowed refusal listed view_image to a job without vision,
 /// a tool it was never offered. It lists the tools the helper has.
 #[test]
@@ -5531,6 +5648,149 @@ fn turns_that_change_nothing_end_in_a_delivery() {
     assert!(warned, "the model was told before the end");
     let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
     assert!(first.contains("rifiutate o ripetute di fila"), "{first}");
+}
+
+const BOARD_GAMES_REQUEST: &str = "Set up a small Node service with Express where friends can lend each other board games: add a game, lend it to someone, give it back, and list who has what. Write jest tests that call the real routes.";
+
+/// The jest output the node checks gave in job 20261129T221332791Z-fab8adc4 (both passed, turns 25-26).
+fn jest_passed() -> Value {
+    json!({"ok": true, "exit_code": 0, "stdout": "ℹ tests 20\nℹ fail 0\n",
+           "stderr": "PASS tests/games.spec.js\nTest Suites: 1 passed, 1 total\nTests:       20 passed, 20 total\nRan all test suites.\n"})
+}
+
+/// The board-games job (2026-11-29, Inkling 2 Mini, 20261129T221332791Z-fab8adc4) from its first write:
+/// four files, three own runs, run_check node_check and node_test both passed (turns 25-26), one edit of
+/// the tests (27), then only commands that ran and exited 0, each different (jest again, curl against
+/// the server, the port handling, `node main.js` in the foreground). Every one counted as progress, so
+/// the no-progress bound never moved, `finish` was never called and the job went on until the person
+/// stopped it. Here the replies go on to turn 30.
+fn board_games_replay() -> Vec<Value> {
+    let mut turns = vec![
+        turn(vec![call("write_file", json!({"path": "main.js", "content": "const express = require('express');\nconst app = express();\napp.use(express.json());\nconst games = [];\napp.get('/games', (req, res) => res.json(games));\nmodule.exports = app;\n"}))]),
+        turn(vec![call("write_file", json!({"path": "package.json", "content": "{\"name\": \"board-games\", \"scripts\": {\"test\": \"jest\"}}\n"}))]),
+        turn(vec![call("write_file", json!({"path": "tests/games.spec.js", "content": "const app = require('../main.js');\nafterAll(() => {});\ntest('lists games', async () => {});\n"}))]),
+        turn(vec![call("write_file", json!({"path": "tests/server.test.js", "content": "test('server starts', () => {});\n"}))]),
+        turn(vec![call("run_command", json!({"command": "rm -rf build/probe build/probe2 && node --check main.js && echo \"syntax ok\""}))]),
+        turn(vec![call("run_command", json!({"command": "npx jest 2>&1 | tail -40"}))]),
+        turn(vec![call("run_command", json!({"command": "jest 2>&1 | tail -8; echo \"=== node --test ===\"; node --test tests/ 2>&1 | tail -15"}))]),
+        turn(vec![
+            call("update_plan", json!({"steps": [{"step": "Run checks (node_check, jest, node_test) and fix issues", "status": "doing"},
+                                                  {"step": "Run the service as the user would and verify end-to-end", "status": "todo"}]})),
+            call("run_check", json!({"profile": "node_check", "path": "main.js"})),
+        ]),
+        turn(vec![call("run_check", json!({"profile": "node_test"}))]),
+        turn(vec![call("apply_edit", json!({"path": "tests/games.spec.js", "old": "afterAll(() => {});", "new": "afterAll(() => { /* close the server */ });"}))]),
+        turn(vec![call("run_command", json!({"command": "jest 2>&1 | tail -10"}))]),
+        turn(vec![call("run_command", json!({"command": "PORT=$(echo \"$EARENDEL_TEST_PORTS\" | cut -d, -f1)\nnode main.js $PORT > build/server.log 2>&1 &\ncurl -s 127.0.0.1:$PORT/games"}))]),
+        turn(vec![call("run_command", json!({"command": "node main.js not-a-port 2>&1; echo \"exit=$?\""}))]),
+        turn(vec![call("run_command", json!({"command": "PORT=$PORT node main.js > build/envport.log 2>&1 &\ncat build/envport.log"}))]),
+        turn(vec![call("run_command", json!({"command": "node main.js 2>&1; echo \"exit=$?\""}))]),
+    ];
+    for i in 0..15 {
+        turns.push(turn(vec![call("run_command", json!({"command": format!("curl -s 127.0.0.1:$PORT/games?page={i}")}))]));
+    }
+    turns
+}
+
+fn board_games_job(ws: &MemWs, replies: Vec<Value>) -> (Value, Vec<Value>, Vec<Value>) {
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "Tests:       20 passed, 20 total\n", "stderr": ""}));
+    let count = replies.len();
+    let cancel = Flag::default();
+    let chat = Script::new(replies);
+    let h = host(ws, &cancel, Some(&chat), None, None);
+    let mut board_games = contract("node");
+    board_games["request"] = s(BOARD_GAMES_REQUEST);
+    let job = tool_job(board_games);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(count as i64);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap().clone();
+    (result, seen, job.history())
+}
+
+/// The board-games job: once the checks pass and the model's next turns change no file, the host
+/// delivers the files with the facts of what ran, instead of letting distinct commands that exit 0
+/// keep the job going. The model is told at the first such turn that it can call finish.
+#[test]
+fn checks_passed_and_turns_that_change_no_file_end_in_a_delivery() {
+    let ws = MemWs::with(&[]);
+    ws.results.lock().unwrap().insert("node_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    ws.results.lock().unwrap().insert("node_test".into(), jest_passed());
+    let (result, seen, history) = board_games_job(&ws, board_games_replay());
+    assert_eq!(result["ok"], json!(true), "delivered: {}", result["reason"]);
+    // Turns 1-9 write and check, turn 10 edits, then QUIET_TURNS_AFTER_PASS turns change no file.
+    let expected = 10 + crate::tool_loop::QUIET_TURNS_AFTER_PASS;
+    assert_eq!(seen.len(), expected, "delivered after the quiet turns, not at the turn limit");
+    assert!(history.iter().any(|r| r["phase"] == "checks_passed_quiet"), "the history says why it stopped");
+    assert!(history.iter().any(|r| r["phase"] == "check" && r["origin"] == "finish"), "the delivery ran the checks on the files as they are");
+    // node_test first ran at turn 9 and turn 10 edited: turn 11 is the first that changed no file
+    // with both profiles the finish runs passed, and the note rides on its result (request 12).
+    let told = seen[11].to_string();
+    assert!(told.contains("Every check you ran passed") && told.contains("call finish"), "told at the first quiet turn: {told}");
+    assert_eq!(seen.iter().filter(|m| m.to_string().contains("Every check you ran passed")).count(), 3, "told once, kept in the later requests");
+    let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
+    assert!(first.contains("checks passed") && first.contains("changed no file"), "{first}");
+}
+
+/// The same rule never ends a job that has not written its program (turns 1-17 of the board-games job
+/// probed the Mac with commands only), nor one whose last check failed.
+#[test]
+fn quiet_turns_end_a_job_only_after_its_program_is_written_and_its_checks_pass() {
+    let probes: Vec<Value> = (0..12).map(|i| turn(vec![call("run_command", json!({"command": format!("ls build/node_modules | head -{i}")}))])).collect();
+    let ws = MemWs::with(&[]);
+    let (_, seen, history) = board_games_job(&ws, probes);
+    assert_eq!(seen.len(), 12, "commands before any file are not cut");
+    assert!(!history.iter().any(|r| r["phase"] == "checks_passed_quiet"));
+
+    // One syntax check of one file is not the project's tests: install, list and read turns after it
+    // (turns 10-17 of the same journal came before any file only by chance) are not cut.
+    let mut half: Vec<Value> = vec![
+        turn(vec![call("write_file", json!({"path": "main.js", "content": "const express = require('express');\n"}))]),
+        turn(vec![call("run_check", json!({"profile": "node_check", "path": "main.js"}))]),
+    ];
+    half.extend((0..10).map(|i| turn(vec![call("run_command", json!({"command": format!("npm ls --prefix build | head -{i}")}))])));
+    let ws = MemWs::with(&[]);
+    ws.results.lock().unwrap().insert("node_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    let (_, seen, history) = board_games_job(&ws, half);
+    assert_eq!(seen.len(), 12, "a half-written program with only a syntax check is not delivered");
+    assert!(!history.iter().any(|r| r["phase"] == "checks_passed_quiet"));
+
+    let ws = MemWs::with(&[]);
+    ws.results.lock().unwrap().insert("node_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    ws.results.lock().unwrap().insert("node_test".into(), json!({"ok": false, "exit_code": 1, "stdout": "ℹ tests 20\nℹ fail 3\n", "stderr": "Tests:       3 failed, 17 passed, 20 total\n"}));
+    let replies = board_games_replay();
+    let count = replies.len();
+    let (_, seen, history) = board_games_job(&ws, replies);
+    assert!(!history.iter().any(|r| r["phase"] == "checks_passed_quiet"), "a failed check is not a passed one");
+    assert!(seen.len() > 10 + crate::tool_loop::QUIET_TURNS_AFTER_PASS, "not ended by this rule: {} of {count}", seen.len());
+}
+
+/// When the delivery at quiet turns gives nothing (here no source has content), the job goes on as
+/// before, not as one stopped at a limit: the limit is cleared and the quiet turns count again.
+#[test]
+fn quiet_turns_that_deliver_nothing_leave_the_job_going() {
+    let mut replies = vec![
+        turn(vec![call("write_file", json!({"path": "main.js", "content": "\n"}))]),
+        turn(vec![call("run_check", json!({"profile": "node_check", "path": "main.js"}))]),
+        turn(vec![call("run_check", json!({"profile": "node_test"}))]),
+    ];
+    replies.extend((0..10).map(|i| turn(vec![call("run_command", json!({"command": format!("cat main.js | head -{i}")}))])));
+    let ws = MemWs::with(&[]);
+    ws.results.lock().unwrap().insert("node_check".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}));
+    ws.results.lock().unwrap().insert("node_test".into(), jest_passed());
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let chat = Script::new(replies);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let mut board_games = contract("node");
+    board_games["request"] = s(BOARD_GAMES_REQUEST);
+    let job = tool_job(board_games);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let _ = block(job.run_tool_loop(&h));
+    let quiet: Vec<Value> = job.history().iter().filter(|r| r["phase"] == "checks_passed_quiet").map(|r| r["step"].clone()).collect();
+    assert_eq!(quiet, vec![json!(7), json!(11)], "counted again after the empty delivery: {quiet:?}");
+    assert_eq!(chat.seen.lock().unwrap().len(), 12, "the job went on to its turn limit");
 }
 
 /// collaudo ce4ad10e g1: `build/venv/bin/python bakery_analysis.py` failed on a missing library, the

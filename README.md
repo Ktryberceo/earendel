@@ -48,7 +48,7 @@ You look at the result, and if something is off you say so in the same chat and 
 | **Voice** | Dictation, reading aloud and a spoken conversation, all on the Mac. |
 | **Web search** | Built in, for when the answer is out there. Building and running never need it. |
 | **Offline libraries** | Python, Node and Rust packages that projects use most, mirrored on the Mac at first start and used when there is no network. |
-| **A closed terminal by default** | Inside a project Arc's terminal works like any terminal. On the network it reaches only the official package registries (pip, npm and cargo download from PyPI, npm and crates.io), never other hosts or the rest of the Mac, unless you open it in Settings › Security. |
+| **Your own terminal** | In a project Arc's commands run in your Mac's own terminal: your programs and PATH (Homebrew, rustup, nvm), the network, your folders. Arc's commands can do what your own terminal can. When a tool a job needs is missing (Node.js, Rust, Apple's command line tools), Arc asks in the chat whether to download it. Settings › Security has a protected level, closed outside the project, for whoever wants it. |
 | **Cloud models, if you want them** | Off until you turn them on, with a daily budget, and a per-project consent before anything leaves the Mac. |
 
 ## Quick start

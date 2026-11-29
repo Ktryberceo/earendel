@@ -1993,7 +1993,9 @@ fn a_swift_helper_the_app_ships_is_used_without_swiftc() {
 }
 
 /// First-install review, 2026-11-26: on a Mac without Node.js, install_package for npm answered
-/// «zsh: command not found: npm». It says what is missing and what the person can do.
+/// «zsh: command not found: npm». It says what is missing and what the person can do. Founder
+/// decision 2026-11-29: it no longer sends the person to nodejs.org (it pinned that until then): a
+/// Node.js request offers to download Node.js in the chat.
 #[test]
 fn installing_an_npm_package_without_node_says_node_is_missing() {
     let temp = Temp::new();
@@ -2001,7 +2003,8 @@ fn installing_an_npm_package_without_node_says_node_is_missing() {
     workspace.tools.node = None;
     let answer = workspace.install_offline("express", "npm", None, 60.0).unwrap();
     assert_eq!(answer["reason"], "missing_node", "{answer}");
-    assert!(answer["detail"].as_str().unwrap().contains("nodejs.org"), "{answer}");
+    let detail = answer["detail"].as_str().unwrap();
+    assert!(detail.contains("Node.js is not installed") && detail.contains("offer to download Node.js") && !detail.contains("nodejs.org"), "{answer}");
 }
 
 /// Founder decision 2026-11-29: no fixed wall-clock ceiling cuts a command that still prints or
@@ -2179,4 +2182,80 @@ fn a_page_naming_an_earendel_library_is_delivered_with_the_file_inside() {
     let mut plain = open(&temp.0.join("plain"));
     plain.write_file("index.html", "<!doctype html><p>three little pigs</p>").unwrap();
     assert!(plain.bring_libraries().unwrap().is_empty() && !temp.0.join("plain/vendor").exists());
+}
+
+/// Founder decision 2026-11-29 (open is the default): at the open level python3 is the person's own.
+/// Apple's /usr/bin/python3 counts only with the developer tools; without them (or with no python3)
+/// python is missing, so the job offers Apple's tools instead of running commands on the host's
+/// Python while the person's terminal has none. A refresh finds Apple's tools again (after
+/// `xcode-select --install`), and leaving the open level puts the host's tools back.
+#[test]
+fn the_open_levels_python_is_the_persons_or_missing() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("open-python"));
+    let host_python = workspace.tools.python.clone();
+    workspace.sdk = None;
+    let bare = workspace.open_tools_on("/usr/bin:/bin");
+    assert_eq!(bare.python, "", "only Apple's stub, no developer tools: missing");
+    assert_eq!(workspace.open_tools_on("/nowhere").python, "", "no python3 at all: missing");
+    workspace.sdk = Some("/sdk".into());
+    if Path::new("/usr/bin/python3").exists() {
+        assert_eq!(workspace.open_tools_on("/usr/bin:/bin").python, "/usr/bin/python3", "with the developer tools Apple's python3 runs");
+    }
+    workspace.sdk = None;
+    workspace.set_terminal(crate::terminal::Terminal::Open);
+    workspace.refresh_tools();
+    let (sdk, clang) = crate::workspace::developer_tools();
+    assert_eq!((workspace.sdk.clone(), workspace.tools.clang.clone()), (sdk, clang), "the refresh asks xcrun again");
+    workspace.set_terminal(crate::terminal::Terminal::Protected);
+    assert_eq!(workspace.tools.python, host_python, "the host's tools are back");
+}
+
+/// A delivered page that names the pinned Three.js r128 on a CDN (unpkg, jsDelivr, cdnjs, as a
+/// model copies it, with cdnjs's integrity and crossorigin) kept that address in the project file:
+/// opened outside Earendel it needed the internet. The finish step now points it at the project's own
+/// copy, as it does an `earendel:three/…` address; another version, a module script or an integrity
+/// that does not match the pinned bytes keeps its address.
+#[test]
+fn a_page_naming_the_pinned_library_on_a_cdn_is_delivered_with_the_file_inside() {
+    use base64::Engine as _;
+    use sha2::Digest as _;
+    let temp = Temp::new();
+    let root = temp.0.join("cdn");
+    let mut ws = open(&root);
+    let (three, controls) = (crate::offline_html::library_files()[0].1, crate::offline_html::library_files()[1].1);
+    let sri = format!("sha512-{}", base64::engine::general_purpose::STANDARD.encode(sha2::Sha512::digest(three)));
+    let top = format!(r#"<!doctype html><title>t</title><script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" integrity="{sri}" crossorigin="anonymous" referrerpolicy="no-referrer"></script><script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script><script>document.title = THREE.REVISION + typeof THREE.OrbitControls</script>"#);
+    let nested = r#"<!doctype html><script src=" https://unpkg.com/three@0.128.0/build/three.min.js "></script><script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script><script>document.title = THREE.REVISION</script>"#;
+    let kept = r#"<!doctype html><script src="https://unpkg.com/three@0.129.0/build/three.min.js"></script><script type="module" src="https://unpkg.com/three@0.128.0/build/three.min.js"></script><script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js" integrity="sha512-incorrect"></script>"#;
+    ws.write_file("index.html", &top).unwrap();
+    ws.write_file("pages/moon.html", nested).unwrap();
+    ws.write_file("other.html", kept).unwrap();
+    let brought = ws.bring_libraries().unwrap();
+    for path in ["index.html", "pages/moon.html", "vendor/three-r128/three.min.js", "vendor/three-r128/OrbitControls.js"] {
+        assert!(brought.iter().any(|p| p == path), "{path} in {brought:?}");
+    }
+    let raw = |p: &str| String::from_utf8(std::fs::read(root.join(p)).unwrap()).unwrap();
+    let (page, moon) = (raw("index.html"), raw("pages/moon.html"));
+    assert!(page.contains(r#"src="vendor/three-r128/three.min.js""#) && page.contains(r#"src="vendor/three-r128/OrbitControls.js""#), "{page}");
+    assert!(moon.contains(r#"src="../vendor/three-r128/three.min.js""#) && moon.contains(r#"src="../vendor/three-r128/OrbitControls.js""#), "{moon}");
+    for text in [&page, &moon] {
+        assert!(!text.contains("http") && !text.contains("integrity") && !text.contains("crossorigin"), "nothing loads from the network, nothing asks for CORS: {text}");
+    }
+    assert!(page.contains("referrerpolicy"), "other attributes stay: {page}");
+    assert_eq!(raw("other.html"), kept, "another version, a module, a mismatched integrity keep their address");
+    assert_eq!(std::fs::read(root.join("vendor/three-r128/three.min.js")).unwrap(), three);
+    assert_eq!(std::fs::read(root.join("vendor/three-r128/OrbitControls.js")).unwrap(), controls);
+    // Opened from the file system, as a person opens the delivered file.
+    if let Some(node) = crate::workspace::which("node") {
+        let runner = temp.0.join("open-from-disk.js");
+        std::fs::write(&runner, OPEN_FROM_DISK).unwrap();
+        for (file, title) in [("index.html", "128function"), ("pages/moon.html", "128")] {
+            let out = std::process::Command::new(&node).arg(&runner).arg(root.join(file)).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), title, "{file}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+    } else {
+        eprintln!("SKIPPED (open from disk): node unavailable");
+    }
+    assert!(ws.bring_libraries().unwrap().is_empty(), "once in place, nothing changes");
 }

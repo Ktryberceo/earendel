@@ -946,7 +946,10 @@ impl Job {
         let mut budget: Option<f64> = None;
         loop {
         match self.generation_once(h, generator, messages.clone()).await {
-            Ok(value) => return Ok(value),
+            Ok(value) => {
+                self.confirm_served_context(h).await;
+                return Ok(value);
+            }
             // The engine is loading the model (503 while it waits for memory): asked again, not a
             // retry (live final27t, 2026-11-03: a job ended in 1.9 s while Heavy reloaded for it).
             Err(error) if waits_for_model(&error) && waited + poll <= wait_limit.min(*budget.get_or_insert((self.remaining(h)? - 60.0).max(0.0))) => {

@@ -255,6 +255,36 @@ pub fn node_for_this_mac(support: &Path, downloads: bool, own_node: bool) -> Opt
     None
 }
 
+/// `earendel-engine fetch-tool <name>`: the pinned toolchain `name` ("node") fetched now into
+/// `support`'s pack, on the person's yes to the job's question (host developer_runtime/missing_tools.rs),
+/// with `progress(percent)` as it arrives; marked ready as the background download marks it. Nothing
+/// is written to the status while it runs, so a stopped fetch never reads as «still downloading».
+pub fn fetch_tool(support: &Path, name: &str, progress: &mut dyn FnMut(u64), stop: &std::sync::atomic::AtomicBool) -> Result<(), String> {
+    let piece = match name {
+        "node" => node_piece(),
+        _ => None,
+    }
+    .ok_or_else(|| format!("unknown tool: {name}"))?;
+    if !piece.verified(support) {
+        let total = piece.total().max(1);
+        let mut before = 0u64;
+        let mut done_files: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+        piece.fetch(
+            support,
+            &mut |file, bytes| {
+                done_files.insert(file.to_string(), bytes);
+                let percent = done_files.values().sum::<u64>() * 100 / total;
+                if percent != before {
+                    before = percent;
+                    progress(percent.min(100));
+                }
+            },
+            stop,
+        )?;
+    }
+    finished(support, &piece)
+}
+
 /// `ecosystem` taken out of `offline-packages/status.json`, the others kept.
 pub fn clear_status(support: &Path, ecosystem: &str) -> Result<(), String> {
     let path = support.join("offline-packages/status.json");
