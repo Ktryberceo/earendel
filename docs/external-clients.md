@@ -1,15 +1,13 @@
 # External clients: MCP and ACP
 
-Earendel can be reached from other programs on this Mac. Nothing leaves the Mac: every
-transport is stdio or a socket on `127.0.0.1`, and Arc runs the same local models, routing,
-jobs and checks as in the app.
+Earendel accepts clients on this Mac over stdio or a loopback socket. A local transport describes the client connection. Services used by a request can still require network access.
 
 - **MCP server** (`earendel-host mcp`): Arc's tools for Claude Desktop, Claude Code, Cursor,
   Hermes Agent and any other MCP client.
 - **ACP agent** (`earendel-host acp`): Arc as the coding agent of an editor that speaks the Agent
   Client Protocol (Zed, JetBrains).
 
-The binary is inside the app: `/Applications/Earendel.app/Contents/Resources/earendel-host`.
+The configuration examples below assume an installed app at `/Applications/Earendel.app`. If the app lives elsewhere, use its own `Contents/Resources/earendel-host`. A source checkout contains the [host implementation](../host/crates/host/src/mcp.rs) and [external-client adapters](../host/crates/host/src/external/).
 
 ## Approval: one token per client
 
@@ -24,10 +22,10 @@ six-character code. Until then every Arc tool answers with what to approve.
   `~/Library/Application Support/Earendel/external-clients/<name>.token` (mode 0600). `mcp pair
   --name NAME` and `mcp --name NAME` read and write the same file. A client paired by hand is
   therefore found by the stdio server, with no second request.
-- **Managing clients.** The menu Earendel › App collegate… lists the approved clients, with when
-  they were connected and last used, and **Revoca** for each. It also lists requests still waiting,
-  with their code and Consenti or Non consentire.
-- The app keeps only the token's SHA-256, in `external-clients.json`.
+- **Managing clients.** The menu Earendel › Connected apps lists the approved clients, with when
+  they were connected and last used, and **Revoke** for each. It also lists requests still waiting,
+  with their code and Allow or Deny.
+- The app's approval registry stores a token hash in `external-clients.json`. The separate client token file holds the credential.
 - The app's login, which the client acts as, stays in memory. After a restart, the app binds it
   again when it is opened.
 - Revoking a client stops its next request. That client's next start asks for a new permission.
@@ -45,14 +43,14 @@ The build tools (`start_build`, `build_status`) run in the MCP server's own proc
 | `chat_status` | The reply to a message, with live progress while it runs |
 | `ask_document` | A question about a local file (`path`, absolute) or one sent as `content_base64` |
 | `project_start` / `project_continue` / `project_correct` | Build, extend or correct a project; returns at once |
-| `project_status` | Progress and Earendel's verdict; accepted only when Earendel's own checks accepted it |
+| `project_status` | Saved response state and current project progress |
 | `list_sessions`, `list_artifacts`, `get_artifact` | Chats, delivered files and their content |
 | `list_routines`, `run_routine` | Routines; a run starts in its chat in the app |
 | `agents_status`, `stop` | What the agents are doing; stop a chat's job or one agent |
-| `start_build`, `build_status` | A verified build in a fresh folder, without the app |
+| `start_build`, `build_status` | Start a job in a fresh project and inspect its reported status |
 
 Protocol: MCP revisions 2025-11-25, 2025-06-18 and 2025-03-26, negotiated in `initialize`.
-Revision 2026-07-28 drops `initialize`; its clients fall back to these.
+The server negotiates one of these supported revisions during initialization.
 
 ### Claude Desktop
 
@@ -71,9 +69,7 @@ Revision 2026-07-28 drops `initialize`; its clients fall back to these.
 
 ### Claude Code
 
-```bash
-claude mcp add earendel -- /Applications/Earendel.app/Contents/Resources/earendel-host mcp --name "Claude Code"
-```
+Use the stdio configuration above with the installed host executable and the arguments `mcp`, `--name`, `Claude Code`.
 
 ### Cursor
 
@@ -92,13 +88,7 @@ claude mcp add earendel -- /Applications/Earendel.app/Contents/Resources/earende
 
 Or over HTTP. Start the server and pair the client, then approve "Cursor" in the app:
 
-```bash
-/Applications/Earendel.app/Contents/Resources/earendel-host mcp --http 127.0.0.1:47330
-```
-
-```bash
-/Applications/Earendel.app/Contents/Resources/earendel-host mcp pair --name Cursor
-```
+Use the installed host executable with arguments `mcp --http 127.0.0.1:47330` for the server and `mcp pair --name Cursor` for pairing.
 
 `pair` saves the token for "Cursor" and prints it on standard output. On standard error it prints the
 pairing code and both configurations, stdio and HTTP, ready to paste. It then waits for the
@@ -149,8 +139,7 @@ mcp_servers:
 
 ## ACP (Zed, JetBrains)
 
-Pinned: ACP protocol version 1, as in `agent-client-protocol-schema` 1.12.0 (Apache-2.0,
-2026-10-16). Implemented from the published spec; no ACP code is copied.
+The [ACP implementation](../host/crates/host/src/external/acp.rs) handles version 1 sessions, prompts, progress, cancellation and change permissions.
 
 ### Zed
 
@@ -176,19 +165,18 @@ AI Assistant › Agents › Add custom agent, with command
 
 1. The editor's folder is copied into a staging folder, under
    `~/Library/Application Support/Earendel/Projects/acp/`. Hidden folders, `target`,
-   `node_modules`, build output, binary files and files over 1 MB are left out.
+   `node_modules`, build output, binary files and files over 1 MiB are left out. The snapshot is limited to 2,000 files and 50 MiB in total.
 2. Earendel's developer job, the one the app and Arc Bench run, works on the copy. Its progress
    reaches the editor as a plan and as a tool call with the job's lines.
-3. Only if Earendel's own checks accepted the result does each changed file go to the editor as a
-   diff with a permission request: Applica, Applica tutte, Salta, Salta tutte.
+3. If the job reports success, the adapter proposes changes as diffs and asks the editor for permission to apply or skip each change or the remaining changes.
 4. An allowed change is written through the editor (`fs/write_text_file`), so unsaved buffers and
    undo stay right. Without that capability, the agent writes the file itself, only after the
    permission. Deletions are not proposed.
-5. If the result is not accepted, nothing is proposed, and the reason is said.
+5. A failed job reports its reason. A cancelled job ends the turn without proposing changes.
 
 Limits:
 
-- One job at a time on this Mac.
+- A session refuses a second prompt while it is already running.
 - The editor's Stop (`session/cancel`) stops the job itself. It sets the job's cancellation event,
   the one the app's Stop sets, which ends the job's tool loop and the processes it runs. The turn
   ends `cancelled` with nothing proposed.

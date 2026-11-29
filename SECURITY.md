@@ -1,29 +1,14 @@
 # Security
 
-Earendel runs models and programs on your own Mac. A problem that lets a model, a web page or a
-file reach outside what the person allowed is a security problem, and we want to hear about it.
+Report issues that expose a person's data, bypass a chosen restriction, or let a model, web page or file perform an action outside its granted access.
 
 ## Reporting
 
-Please do not open a public issue for a vulnerability. Use GitHub's private report
-(the repository's **Security** tab, «Report a vulnerability»). Say what you did, what happened and
-what you expected, with the Earendel version and the macOS version. You will get an answer within
-a few days.
+Use the repository's private vulnerability reporting option when available. Include the Earendel and macOS versions, the relevant settings, the expected boundary and what you observed. Remove credentials, personal files and conversation content from supporting material.
 
-## What counts
+## Expected boundaries
 
-- A job that reads or writes outside its project folder, or reaches the network, while Arc's
-  terminal is on «Protected».
-- Anything that sends the person's data to a service they did not turn on.
-- A secret (an API key, a password, a cookie) written to a log, a project or a chat.
-- A way around the approval of a command, a connector or a download.
-
-## What Earendel does by design
-
-- Cloud models are off until the person turns them on, with a daily budget.
-- The models and the libraries projects use are downloaded from pinned sources and checked by
-  SHA-256.
-- With Arc's terminal on «Open» the person has chosen to remove the protections: Arc can then do
-  what their account can.
-
-Security fixes are always released in the open.
+- Terminal permissions depend on the selected level. Protected restricts commands using the macOS sandbox and allows selected system resources and services required by tools. Open executes with the account's permissions. A project's action journal can account for changes inside that project. [Terminal implementation](host/crates/sandbox/src/terminal.rs)
+- Cloud inference requires an authorized Earendel request and an enabled provider. Metered providers have a daily budget. The ChatGPT subscription path uses the plan's own limits. [Engine gate](host/crates/engine/src/cloud/) · [Inference dispatch](host/crates/engine/src/facade.rs)
+- The bundled package mirror and embedded model catalog use pinned sources and integrity checks. Programs running in an open terminal can access other sources according to the account's permissions. [Mirror](host/crates/engine/src/mirror.rs) · [Model catalog](host/crates/engine/src/catalog.rs)
+- External clients require local pairing for access to the app's tools. The app can revoke an approved client. [External clients](docs/external-clients.md)
