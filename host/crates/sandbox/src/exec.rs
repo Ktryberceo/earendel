@@ -718,6 +718,13 @@ impl Sandbox {
         }
         result.stdout = stdout.unwrap_or_default();
         result.stderr = stderr.unwrap_or_default();
+        if let Some(note) = (!request.open).then(|| limit_note(code, cpu_limit(request.timeout), request.file_limit)).flatten() {
+            if !result.stderr.is_empty() && !result.stderr.ends_with('\n') {
+                result.stderr.push('\n');
+            }
+            result.stderr.push_str(&note);
+            result.stderr.push('\n');
+        }
         result.exit_code = Some(code);
         result.ok = code == 0
             && !result.cancelled
@@ -792,6 +799,29 @@ fn kill_group(pid: Pid) {
     let _ = rustix::process::kill_process_group(pid, Signal::KILL);
 }
 
+/// The run's RLIMIT_CPU: a backstop, not a second wall limit. It counts the CPU time of every
+/// thread, so it is the wall limit times the cores, plus 2 s; the wall timer and the group kill
+/// end a run at its time limit (audit 2026-11-29: at the wall limit + 2 s, a correct program on
+/// eight cores died with -24 in a few seconds).
+pub fn cpu_limit(timeout: f64) -> u64 {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as u64;
+    let seconds = if timeout.is_finite() { (timeout.ceil() as i64).max(1) as u64 } else { 1 };
+    seconds.saturating_mul(cores).saturating_add(2)
+}
+
+/// One line for the model when a limit of ours ended the program: SIGXCPU and SIGXFSZ otherwise
+/// show only as a negative exit code and empty output.
+fn limit_note(code: i32, cpu: u64, file_limit: u64) -> Option<String> {
+    if code == -libc::SIGXCPU {
+        Some(format!("Earendel stopped this program: it used its CPU-time limit of {cpu} seconds (all threads together). Make one run do less work, or check for a loop that never ends."))
+    } else if code == -libc::SIGXFSZ {
+        let size = if file_limit >= 1 << 20 { format!("{} MB", file_limit >> 20) } else { format!("{file_limit} bytes") };
+        Some(format!("Earendel stopped this program: it wrote a file larger than the file-size limit of {size}. Write smaller files."))
+    } else {
+        None
+    }
+}
+
 /// `process.returncode` from a wait status: the exit code, or minus the terminating signal.
 fn return_code(status: rustix::process::WaitStatus) -> i32 {
     status
@@ -853,7 +883,7 @@ impl Child {
             }
             None => None,
         };
-        let cpu = (request.timeout.ceil() as i64).max(1) + 2;
+        let cpu = cpu_limit(request.timeout);
         let spawned = ffi::spawn(&ffi::Spawn {
             path: &path,
             argv: &args,
@@ -873,7 +903,7 @@ impl Child {
                 core: 0,
                 file_size: request.file_limit,
                 open_files: 256,
-                cpu_seconds: cpu.max(0) as u64,
+                cpu_seconds: cpu,
             }),
         });
         let raw = spawned.map_err(os)?;
