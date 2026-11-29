@@ -5120,22 +5120,23 @@ fn the_opening_promises_a_run_at_finish_only_on_the_persons_file() {
 fn an_edit_required_refusal_says_when_a_rewrite_is_taken() {
     let short: String = (1..=60).map(|i| format!("echo line{i}\n")).collect();
     let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
-    let ws = MemWs::with(&[]);
+    // The project had both files when the job started: a file the job wrote itself is its own draft
+    // and may be rewritten whole (c33fac16, founder decision 2026-11-29).
+    let ws = MemWs::with(&[("conta.sh", short.as_str()), ("game.js", long.as_str())]);
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
     let job = tool_job(contract("shell"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
+    job.st().tl.start_files.extend(["conta.sh".to_string(), "game.js".to_string()]);
     let call = |name: &str, arguments: Value, turn: i64| {
         let arguments = job.tool_arguments(name, &arguments).unwrap();
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
     };
     let detail = |v: &Value| v["detail"].as_str().unwrap_or_default().to_string();
-    call("write_file", json!({"path": "conta.sh", "content": short.clone()}), 1);
     let refused = detail(&call("write_file", json!({"path": "conta.sh", "content": short.replace("line7", "riga7")}), 2));
     assert!(!refused.contains("only when the person asks"), "{refused}");
     assert!(refused.contains("the next write_file of this file is accepted"), "{refused}");
-    call("write_file", json!({"path": "game.js", "content": long.clone()}), 3);
     let first = detail(&call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 5;")}), 4));
     assert!(first.contains("accepted after 2 more refusals"), "{first}");
     call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 6;")}), 5);
