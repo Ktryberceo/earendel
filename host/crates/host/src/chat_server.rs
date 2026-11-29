@@ -368,22 +368,33 @@ impl Config {
         ];
         let audio = format!("{}/v1", self.ollama.trim_end_matches('/'));
         // The engine's address (earendel-address): it moves off 11434 when another program holds
-        // that port, and a saved address would keep the chat on the old one. Earendel's loopback
-        // entry is replaced in place (its per-connection settings keep their index); a server the
-        // person added stays.
+        // that port, and a saved address would keep the chat on the old one. Only Earendel's entry
+        // follows the engine (earendel_address::follow): the one on the port the chat was last given
+        // (the saved embedding address, which only Earendel writes), else 11434, else the first local
+        // one. A server the person added stays, a local Ollama on 127.0.0.1:11434 included.
         let engine = self.ollama.trim_end_matches('/').to_string();
-        let saved_urls: Option<Vec<serde_json::Value>> = db
-            .query_row("SELECT value FROM config WHERE key = 'ollama.base_urls'", [], |r| r.get::<_, String>(0))
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok());
-        let mut urls = saved_urls.unwrap_or_default();
-        let ours = |u: &serde_json::Value| {
-            u.as_str().is_some_and(|u| ["http://127.0.0.1:", "http://localhost:", "http://[::1]:", "http://host.docker.internal:"].iter().any(|p| u.starts_with(p)))
+        let saved_json = |key: &str| -> Option<serde_json::Value> {
+            db.query_row("SELECT value FROM config WHERE key = ?1", [key], |r| r.get::<_, String>(0)).ok().and_then(|t| serde_json::from_str(&t).ok())
         };
-        if urls.iter().any(ours) {
-            urls.iter_mut().filter(|u| ours(u)).for_each(|u| *u = serde_json::json!(engine));
-        } else {
-            urls.push(serde_json::json!(engine));
+        let previous = saved_json("rag.ollama.base_url").and_then(|u| u.as_str().and_then(earendel_address::local_port));
+        let mut urls: Vec<serde_json::Value> = saved_json("ollama.base_urls").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let texts: Vec<&str> = urls.iter().map(|u| u.as_str().unwrap_or("")).collect();
+        let port = earendel_address::local_port(&engine).unwrap_or_else(earendel_address::port);
+        match earendel_address::follow(&texts, port, previous) {
+            earendel_address::Follow::Keep => {}
+            earendel_address::Follow::Replace(i) => urls[i] = serde_json::json!(engine),
+            earendel_address::Follow::Add => urls.push(serde_json::json!(engine)),
+            earendel_address::Follow::Drop(i) => {
+                // Its per-connection settings go with it; the ones after it keep up with their index.
+                let gone = urls.remove(i);
+                if let Some(serde_json::Value::Object(configs)) = saved_json("ollama.api_configs") {
+                    let moved: serde_json::Map<String, serde_json::Value> = configs
+                        .into_iter()
+                        .filter_map(|(k, v)| earendel_address::key_after_drop(&k, i, gone.as_str().unwrap_or("")).map(|k| (k, v)))
+                        .collect();
+                    values.push(("ollama.api_configs", serde_json::Value::Object(moved)));
+                }
+            }
         }
         values.push(("ollama.base_urls", serde_json::Value::Array(urls)));
         values.push(("rag.ollama.base_url", serde_json::json!(engine)));
