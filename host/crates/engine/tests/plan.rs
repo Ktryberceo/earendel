@@ -152,6 +152,35 @@ fn a_resident_that_waits_for_memory_says_what_it_waits_for() {
     assert_eq!(plan.wait_why(Role::Heavy, &grew), "Arc Heavy aspetta che il Mac liberi memoria: lo swap è cresciuto di 2,0 GB di recente (servono 30,4 GB compreso il margine, macOS ne ha liberi 37,7)");
 }
 
+/// Live test 2026-11-29: «Arc Heavy is waiting for the Mac to free memory (it needs 43.8 GB including the
+/// margin, macOS has 43.8 free)» for ten minutes. Inkling 2 Mini's 38.82 + the 5 GB margin (43.82) was a few
+/// hundredths over what macOS had beside Light leaving (43.78): a true refusal printed as two equal numbers.
+/// A refusal never shows the two equal; and a load that needs exactly what is free is not refused.
+#[test]
+fn a_refusal_never_prints_the_need_equal_to_what_is_free() {
+    use earendel_engine::policy::{fit, Model, Note, Reading, View};
+    let plan = Plan::new(45.0, &pinned(1).entries);
+    let w = earendel_engine::plan::Wait { need_gb: 43.82, available_gb: 43.78, swap_growth_gb: None };
+    earendel_i18n::FORCED.with(|c| c.set(Some(true)));
+    let why = plan.wait_why(Role::Heavy, &w);
+    let note = Note { asked: Role::Heavy, need_gb: 38.82, left_gb: 38.78, swap_growth_gb: None, resident: true, waited_long: true }.why(45.0);
+    let small = Note { asked: Role::Embedding, need_gb: 3.82, left_gb: 3.78, swap_growth_gb: None, resident: false, waited_long: false }.why(45.0);
+    earendel_i18n::FORCED.with(|c| c.set(None));
+    assert_eq!(why, "Arc Heavy is waiting for the Mac to free memory (it needs 43.82 GB including the margin, macOS has 43.78 free)");
+    assert!(note.contains("it needs 43.82 GB including the margin, macOS has 43.78 free"), "{note}");
+    assert!(small.contains("3.82") && small.contains("3.78"), "{small}");
+    // Numbers that differ at one decimal keep one decimal.
+    let far = earendel_engine::plan::Wait { need_gb: 30.35, available_gb: 22.1, swap_growth_gb: None };
+    assert!(plan.wait_why(Role::Heavy, &far).contains("servono 30,4 GB compreso il margine, macOS ne ha liberi 22,1"));
+    // Exactly what is free (the model plus the margin): it loads, Light leaving for it.
+    let light = Model { id: "light".into(), role: Role::Light, gb: 6.0, cpu_gb: 0.0, loaded: true, busy: false, resident: false, kept: false, projector: false, last_used: None };
+    let heavy = Model { id: "heavy".into(), role: Role::Heavy, gb: 38.82, cpu_gb: 0.0, loaded: false, busy: false, resident: true, kept: true, projector: false, last_used: None };
+    let at = |room: f64| View { budget_gb: Some(45.0), models: vec![light.clone(), heavy.clone()], reading: Reading { strict_gb: Some(room), macos_gb: None, swap_growth_gb: None }, light_held: false };
+    let f = fit(&at(43.82 - 6.0), "heavy", 38.82, false, |m: &Model| m.id == "light");
+    assert!(f.ok && f.unload == ["light"], "{f:?}");
+    assert!(!fit(&at(43.78 - 6.0), "heavy", 38.82, false, |m: &Model| m.id == "light").ok);
+}
+
 /// final28b: engine.log read «qwen3-embedding-4b not loaded: Il modello Documenti non entra adesso in
 /// memoria…» with Earendel in Italian. The chat's note follows the app's language; engine.log is read
 /// by whoever debugs it beside its other lines, so its copy of the note is English in either.

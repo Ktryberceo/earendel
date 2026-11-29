@@ -252,17 +252,20 @@ impl Note {
     /// The same sentence for the chat's note (`by` answers) and engine.log, or for a refusal (`None`).
     pub fn why(&self, budget_gb: f64) -> String {
         let p = Plan { budget_gb, resident: Vec::new() };
-        let gb = |v: f64| if earendel_i18n::english() { format!("{v:.1}") } else { format!("{v:.1}").replace('.', ",") };
         if self.resident && !self.waited_long {
             return p.wait_why(self.asked, &self.wait());
         }
         let w = self.wait();
         match (self.resident, self.swap_growth_gb) {
-            (true, None) => trf!("{} non entra in memoria con quello che il Mac ha aperto adesso (servono {} GB compreso il margine, macOS ne ha liberi {})", self.asked.label(), gb(w.need_gb), gb(w.available_gb)),
+            (true, None) => {
+                let (need, free) = crate::plan::need_and_free(w.need_gb, w.available_gb);
+                trf!("{} non entra in memoria con quello che il Mac ha aperto adesso (servono {} GB compreso il margine, macOS ne ha liberi {})", self.asked.label(), need, free)
+            }
             (true, Some(_)) => p.wait_why(self.asked, &w),
             (false, Some(g)) => {
                 let name = if self.asked.chat() { self.asked.label().to_string() } else { trf!("Il modello {}", self.asked.label()) };
-                trf!("{} non entra adesso in memoria: lo swap è cresciuto di {} GB di recente (servono {} GB, ne restano {})", name, gb(g), gb(self.need_gb), gb(self.left_gb))
+                let (need, left) = crate::plan::need_and_free(self.need_gb, self.left_gb);
+                trf!("{} non entra adesso in memoria: lo swap è cresciuto di {} GB di recente (servono {} GB, ne restano {})", name, crate::plan::shown_gb(g, 1), need, left)
             }
             (false, None) => p.why(self.asked, self.need_gb, self.left_gb),
         }
