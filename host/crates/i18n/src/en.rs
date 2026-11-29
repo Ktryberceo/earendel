@@ -391,6 +391,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Riprova la domanda; se si ripete, scrivila con altre parole.", "Try the question again; if it happens again, put it in other words."),
     ("ha usato tutti i passi che un lavoro può fare", "it used all the steps a job can take"),
     ("il modello ha risposto più volte senza lavorare sul progetto", "the model answered several times without working on the project"),
+    ("Le ultime parole del modello: «{}»", "The model's last words: «{}»"),
     ("Chiedimi una parte alla volta, nominando i file che contano.", "Ask me for one part at a time, naming the files that matter."),
     ("il modello non era pronto (si stava caricando, o il motore non rispondeva)", "the model was not ready (it was loading, or the engine did not answer)"),
     ("Riprova tra qualche minuto, quando il modello è caricato.", "Try again in a few minutes, once the model is loaded."),

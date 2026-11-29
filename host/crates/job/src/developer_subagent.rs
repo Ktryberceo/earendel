@@ -386,6 +386,8 @@ impl<'a> Subagent<'a> {
         let started = monotonic();
         let (max_turns, context_bytes, wall_s) = self.budget();
         let mut budget: Option<&str> = None;
+        // Replies in a row with neither a tool call nor a word (developer_tools::NO_TOOL_STREAK_LIMIT).
+        let mut empty_streak = 0;
         loop {
             if self.agent.stop_asked() {
                 return Ok(stopped(job, h));
@@ -477,11 +479,21 @@ impl<'a> Subagent<'a> {
                     return Ok(answer(&dict(vec![("result", s(content))]), budget));
                 }
                 if forced {
-                    return Ok(refusal("subagent_no_report", vec![]));
+                    return Ok(refusal("subagent_no_report", vec![("detail", s("The helper stopped without a report or a word."))]));
+                }
+                // Audit 2026-11-29: empty replies went on until the turns ran out. After the job's own
+                // streak limit the helper is asked for its report at once, as at a budget; a builder's
+                // files then go to its part's check either way.
+                empty_streak += 1;
+                if empty_streak >= job.tcfg_no_tool_streak() {
+                    budget = Some("no_tool_calls");
+                    messages.push(dict(vec![("role", s("user")), ("content", s(&format!("You replied {empty_streak} times without a tool call or a word. Call report now with what you found and what you could not establish.")))]));
+                    continue;
                 }
                 messages.push(dict(vec![("role", s("user")), ("content", s("No tool was called. Continue, or call report."))]));
                 continue;
             }
+            empty_streak = 0;
             if forced {
                 return Ok(refusal("subagent_no_report", vec![]));
             }

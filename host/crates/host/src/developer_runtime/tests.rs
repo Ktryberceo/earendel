@@ -297,6 +297,10 @@ fn failure_texts_are_distinct_and_state_only_facts() {
         assert!(!t.contains("verificat") && !t.contains("incomplet") && !t.contains("review"), "{t}");
     }
     assert!(failure_text("x", &json!([]), &none).is_err(), "result.get on a list raises");
+    // Audit 2026-11-29: replies without a tool call and nothing written said why, but neither what to do
+    // next nor what the model had said; its words are the only answer the person can get.
+    let said = failure_text("no_tool_calls", &json!({"last_words": "The sum of 2 and 3 is 5."}), &none).unwrap();
+    assert!(said.contains("Riprova") && said.contains("«The sum of 2 and 3 is 5.»"), "{said}");
     let text = incomplete_text("Il lavoro si è fermato.");
     assert!(text.contains("usa Scarica") && !text.contains("incomplet"), "{text}");
 }

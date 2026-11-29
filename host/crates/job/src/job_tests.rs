@@ -5294,6 +5294,106 @@ fn replies_without_tool_calls_deliver_the_files_with_the_facts() {
     assert_eq!((result["ok"].clone(), result["reason"].clone()), (json!(false), json!("no_tool_calls")));
 }
 
+/// Audit 2026-11-29 (the parts left by 0a620ed7): a run-only job still stopped `no_tool_calls`, the same
+/// engine error three times in a row and an error that ended the turns still ended the job failed with
+/// the files in the folder, and a job with nothing written lost the model's words. Each now delivers
+/// what exists with the facts (a run-only job: its report with the model's words), and a stop with
+/// nothing to deliver carries the model's last words.
+#[test]
+fn every_stop_with_a_project_delivers_it_with_the_facts() {
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    // Run-only: the streak delivers the report with the model's words.
+    let ws = MemWs::with(&[("main.py", "print(2)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "2\n", "stderr": ""}));
+    let chat = Script::new(vec![
+        turn(vec![call("run_command", json!({"command": "python3 main.py"}))]),
+        prose("It prints 2."),
+        prose("It prints 2, as asked."),
+        prose("The program prints 2."),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let mut c = contract("python");
+    c["request"] = json!("Run main.py and tell me what it prints");
+    c["run_only"] = json!(true);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!((result["ok"].clone(), result["acceptance"]["state"].clone()), (json!(true), json!("run_only")), "{} {:?}", result["reason"], result["history"]);
+    assert_eq!(result["finish_summary"], json!("The program prints 2."));
+
+    // The same engine error three times in a row, with a file written: delivered with the facts.
+    let ws = MemWs::with(&[]);
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]),
+        // Each failed turn is tried again once (GENERATION_RETRIES): six failures, three turns.
+        json!({"raise": "local_model_failed"}),
+        json!({"raise": "local_model_failed"}),
+        json!({"raise": "local_model_failed"}),
+        json!({"raise": "local_model_failed"}),
+        json!({"raise": "local_model_failed"}),
+        json!({"raise": "local_model_failed"}),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{} {:?}", result["reason"], result["history"]);
+    let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
+    assert!(first.contains("failed the same way three times"), "{first}");
+
+    // An error that ends the turns (here the project grew past the context), with a file written.
+    let ws = MemWs::with(&[]);
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]),
+        json!({"raise": "project_context_too_large"}),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{} {:?}", result["reason"], result["history"]);
+    assert!(result["history"].as_array().unwrap().iter().any(|r| r["phase"] == "stopped_on_error" && r["reason"] == "project_context_too_large"));
+    let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
+    assert!(first.contains("stopped on an error"), "{first}");
+
+    // Nothing written: the stop carries the model's last words.
+    let ws = MemWs::with(&[]);
+    let chat = Script::new(vec![prose("2 + 3 is 5."), prose("The answer is 5."), prose("It is 5.")]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!((result["ok"].clone(), result["reason"].clone(), result["last_words"].clone()), (json!(false), json!("no_tool_calls"), json!("It is 5.")));
+}
+
+/// Audit 2026-11-29: a helper that replied with neither a tool call nor a word went on until its turns
+/// ran out. After the job's streak limit it is asked for its report at once, and its report then says
+/// the streak was its budget.
+#[test]
+fn a_helper_replying_with_nothing_is_asked_for_its_report() {
+    let ws = builder_ws(&[]);
+    let chat = Parts::new(vec![], vec![("Write table.py", vec![
+        turn(vec![call("write_file", json!({"path": "table.py", "content": "X = 1\n"}))]),
+        turn(vec![]),
+        turn(vec![]),
+        turn(vec![]),
+        turn(vec![call("report", json!({"result": "table.py holds X."}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Write table.py.", &["table.py"]);
+    assert_eq!((result["ok"].clone(), result["budget_reached"].clone()), (json!(true), json!("no_tool_calls")), "{result}");
+    assert_eq!(ws.files.lock().unwrap().get("table.py").map(String::as_str), Some("X = 1\n"));
+}
+
 /// Audit 2026-11-29: every Python or Node command-line job was told «do not write unit tests» and its
 /// `_test` check was dropped at finish, also when the request asked for tests. A request that asks for
 /// tests keeps the test check and the «with tests» opening; a plain script keeps the measured default

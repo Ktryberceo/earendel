@@ -997,6 +997,11 @@ impl Job {
         f(&mut self.st().tl)
     }
 
+    /// [`ToolsConfig::no_tool_streak_limit`], for a helper's own streak (developer_subagent.rs).
+    pub fn tcfg_no_tool_streak(&self) -> i64 {
+        self.st().tl.cfg.no_tool_streak_limit
+    }
+
     fn tcfg(&self) -> ToolsConfig {
         self.st().tl.cfg.clone()
     }
@@ -4754,8 +4759,9 @@ impl Job {
     /// Collaudo-02b1e52a n1 (2026-11-26): a script right from minute 4 ended «failed» at the turn limit
     /// because the final checks sent it back for rework. At a limit nothing is sent back (founder rule
     /// 2026-11-25: the host delivers the facts, the person decides): the files go out with what ran and a
-    /// note that the job stopped at the limit. `limit`: «turn_limit», «time_limit», «no_progress» or
-    /// «no_tool_calls» (replies without a tool call, audit 2026-11-29).
+    /// note that the job stopped at the limit. `limit`: «turn_limit», «time_limit», «no_progress»,
+    /// «no_tool_calls» (replies without a tool call), «model_failed» (the same engine error three times)
+    /// or «error» (an error ended the turns), audit 2026-11-29.
     pub async fn finish_at_limit(&self, h: &Host<'_>, turn: i64, limit: &str) -> JR<Option<Value>> {
         if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
             return Ok(None);
@@ -5262,13 +5268,27 @@ impl Job {
         if let Err(error) = &outcome {
             let past = self.st().deadline - reserved <= monotonic();
             let at_time_limit = error.is("TimeoutError") && (error.message() == "developer_deadline" || (error.message().is_empty() && past));
+            let turn = self.history().iter().filter(|row| get(row, "phase").as_str() == Some("turn")).count() as i64 + 1;
             if at_time_limit && reserved > 0.0 && !h.cancel.is_set() {
-                let turn = self.history().iter().filter(|row| get(row, "phase").as_str() == Some("turn")).count() as i64 + 1;
                 match self.finish_at_limit(h, turn, "time_limit").await {
                     Ok(Some(final_)) => outcome = Ok(self.with_summary(final_)),
                     Ok(None) => {}
                     Err(later) if later.is_exception() => {}
                     Err(later) => outcome = Err(later),
+                }
+                self.stop_background();
+            } else if error.is_exception() && !at_time_limit && !h.cancel.is_set() && !self.run_only() {
+                // Audit 2026-11-29: an error that ended the turns (the engine, the project's size, the
+                // host) ended the job failed with the files in the folder. They go out with the facts
+                // and the error in the history; if that fails too, the job fails as before.
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("stopped_on_error")), ("type", s(&error.type_name())), ("reason", s(error.message()))]));
+                // The error's own time is not the delivery's: a short room for the checks and the export.
+                {
+                    let mut st = self.st();
+                    st.deadline = st.deadline.max(monotonic() + LIMIT_GRACE_S);
+                }
+                if let Ok(Some(final_)) = self.finish_at_limit(h, turn, "error").await {
+                    outcome = Ok(self.with_summary(final_));
                 }
                 self.stop_background();
             }
@@ -5489,8 +5509,20 @@ impl Job {
                     let recent: Vec<&Value> = recent.iter().rev().take(3).rev().copied().collect();
                     if recent.len() == 3 && recent.iter().all(|row| !py::truthy(get(row, "ok")) && get(row, "reason").as_str() == Some(error.message())) {
                         // The engine refuses every turn the same way (2026-10-24: 80 turns in
-                        // seconds on a 400).
-                        return Ok(self.with_summary(self.stop_result(error.message())));
+                        // seconds on a 400). What was written goes out with the facts (audit
+                        // 2026-11-29: it ended failed with the files in the folder); a run-only
+                        // request's report is what ran, when something ran.
+                        let reason = error.message().to_string();
+                        if run_only {
+                            if !self.st().tl.ran.is_empty() {
+                                if let (_, Some(final_)) = self.run_only_report(h, turn + 1).await? {
+                                    return Ok(self.with_summary(final_));
+                                }
+                            }
+                        } else if let Some(final_) = self.finish_at_limit(h, turn + 1, "model_failed").await? {
+                            return Ok(self.with_summary(final_));
+                        }
+                        return Ok(self.with_summary(self.stop_result(&reason)));
                     }
                     self.host_note(&format!("Your previous turn failed on the host ({}). Make smaller tool calls: keep each write_file under about 400 lines and prefer apply_edit.", error.message()));
                     continue;
@@ -5598,19 +5630,28 @@ impl Job {
                 if no_tool_streak >= self.tcfg().no_tool_streak_limit {
                     // Audit 2026-11-29: «Done, the program is complete» in prose three times ended the
                     // job failed with the files in the folder. They go out with the facts, as at the
-                    // turn limit, with the model's last words as the summary.
+                    // turn limit, with the model's last words as the summary; a run-only request's
+                    // report is what ran and those words.
                     self.history_push(dict(vec![("step", json!(turn)), ("phase", s("no_tool_calls")), ("turns", json!(no_tool_streak))]));
-                    if !run_only {
-                        self.tl(|t| {
-                            if let Some(words) = t.last_prose.clone() {
-                                t.finish_summary = s(&words);
-                            }
-                        });
-                        if let Some(final_) = self.finish_at_limit(h, turn + 1, "no_tool_calls").await? {
+                    let words = self.tl(|t| {
+                        if let Some(words) = t.last_prose.clone() {
+                            t.finish_summary = s(&words);
+                        }
+                        t.last_prose.clone()
+                    });
+                    if run_only {
+                        if let (_, Some(final_)) = self.run_only_report(h, turn + 1).await? {
                             return Ok(self.with_summary(final_));
                         }
+                    } else if let Some(final_) = self.finish_at_limit(h, turn + 1, "no_tool_calls").await? {
+                        return Ok(self.with_summary(final_));
                     }
-                    return Ok(self.with_summary(self.stop_result("no_tool_calls")));
+                    // Nothing to deliver: the model's last words still reach the person.
+                    let mut stopped = self.stop_result("no_tool_calls");
+                    if let Some(words) = words {
+                        py::set(&mut stopped, "last_words", s(&words));
+                    }
+                    return Ok(self.with_summary(stopped));
                 }
                 self.host_note("No tool was called. Continue with tool calls. If the work is complete, call finish with this text as its summary.");
                 continue;
