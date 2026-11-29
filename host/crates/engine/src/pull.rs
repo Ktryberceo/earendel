@@ -52,7 +52,16 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
             hasher.update(&buf[..n]);
             have += n as u64;
         }
-        if have > l.size {
+        if have == l.size {
+            // The whole layer is already here (stopped between the last byte and the rename):
+            // asking for `bytes=<size>-` gets a 416 on every retry. Right bytes are kept, wrong
+            // ones are downloaded again from zero.
+            if hex(&hasher.clone().finalize()) == l.hex {
+                return std::fs::rename(&partial, &final_path).map_err(|err| err.to_string());
+            }
+            hasher = Sha256::new();
+            have = 0;
+        } else if have > l.size {
             hasher = Sha256::new();
             have = 0;
         }
@@ -94,6 +103,11 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
     }
     out.sync_all().map_err(|err| err.to_string())?;
     drop(out);
+    if have < l.size {
+        // The connection closed before the end (a clean close reads as the end of the body): the
+        // network, not a corrupt file. The partial stays for the next attempt's Range.
+        return Err(unreachable(&url, &format!("connessione chiusa dopo {have} di {} byte", l.size)));
+    }
     let actual = hex(&hasher.finalize());
     if have != l.size || actual != l.hex {
         let _ = std::fs::remove_file(&partial);
@@ -121,6 +135,11 @@ pub fn pull_until(e: &Entry, store: &Store, registry: &str, progress: &mut dyn F
 
 /// [`pull_until`] with `free_gb` the free space read on the models' disk.
 pub fn pull_with_disk(e: &Entry, store: &Store, registry: &str, progress: &mut dyn FnMut(Value), stop: &AtomicBool, free_gb: Option<f64>) -> Result<(), String> {
+    pull_with_floor(e, store, registry, progress, stop, free_gb, crate::facade::DOWNLOAD_DISK_FLOOR_GB)
+}
+
+/// [`pull_with_disk`] keeping `floor_gb` free beside the download.
+pub fn pull_with_floor(e: &Entry, store: &Store, registry: &str, progress: &mut dyn FnMut(Value), stop: &AtomicBool, free_gb: Option<f64>, floor_gb: f64) -> Result<(), String> {
     progress(json!({"status": "pulling manifest"}));
     if store.resolve(e).is_ok() {
         progress(json!({"status": "verifying sha256 digest"}));
@@ -143,7 +162,7 @@ pub fn pull_with_disk(e: &Entry, store: &Store, registry: &str, progress: &mut d
     // The disk check of every level's download (2026-11-26: Heavy's 40 GB had none and could fill
     // the disk): what is still to download, beside the floor that stays free.
     let need = layers.iter().filter(|l| store.blob(&l.hex, Some(l.size)).is_err()).map(|l| l.size).sum::<u64>() as f64 / 1e9;
-    if let Some(why) = crate::downloads::disk_short(&crate::facade::level_and_model(e), need, free_gb, crate::facade::DOWNLOAD_DISK_FLOOR_GB) {
+    if let Some(why) = crate::downloads::disk_short(&crate::facade::level_and_model(e), need, free_gb, floor_gb) {
         return Err(why);
     }
     // Every layer's size first, so the setup window shows the whole model's total from the start.

@@ -62,6 +62,9 @@ pub struct FacadeConfig {
     pub warm_after_download: Vec<String>,
     /// Wait after a failed background download before trying it again.
     pub retry_after: Duration,
+    /// First wait before a streamed `/api/pull` (the setup's) tries again after the network failed
+    /// mid-download; the next ones are 3, 6 and 12 times longer ([`pull_retry_wait`]).
+    pub pull_retry: Duration,
     /// An answer the facade bounds (the caller set no `num_predict`) stops after this long.
     pub answer_time_limit: Duration,
     /// The cloud gate (`cloud/<provider>/<model>` names); `None` answers every such name locally.
@@ -115,6 +118,10 @@ pub struct FacadeConfig {
     /// macOS's memory pressure (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4
     /// critical); `None` never looks.
     pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
+    /// GB free on the models' disk; `None` reads it with `statvfs` (the tests set it).
+    pub disk_free_gb: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
+    /// A developer job open longer than this counts as gone (a host that never closed it).
+    pub job_hold_max: Duration,
     /// Pressure in this long after a model's load is the load's own and does not count.
     pub pressure_settle: Duration,
     /// Pressure below "warn" this long lifts the one-slot cap held pressure set: Heavy may load with
@@ -166,6 +173,7 @@ impl FacadeConfig {
             pieces_support: crate::settings::support_dir(),
             warm_after_download: Vec::new(),
             retry_after: Duration::from_secs(60),
+            pull_retry: Duration::from_secs(5),
             // Long enough for a full-length answer (founder, 2026-11-29: the model's maximum output,
             // the largest served context) at the slowest measured speed, 8 tokens/s, plus two minutes of
             // reading; a caller that leaves or a Stop ends it sooner.
@@ -190,6 +198,8 @@ impl FacadeConfig {
             embedding_idle: Duration::from_secs(600),
             voice: None,
             pressure: None,
+            disk_free_gb: None,
+            job_hold_max: JOB_HOLD_MAX,
             pressure_hold: Duration::from_secs(30),
             command_timeout: Duration::from_secs(30),
             pressure_settle: Duration::from_secs(60),
@@ -786,7 +796,7 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
         .collect();
     // One model in memory: an open job holds Light out too (its level is the job's; a chat on Light
     // then goes to it instead of sending it away mid-job), with nothing unloaded for it.
-    let job_open = inner.cfg.one_model && inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|opened| opened.elapsed() < JOB_HOLD_MAX);
+    let job_open = inner.cfg.one_model && open_jobs(inner) > 0;
     crate::policy::View { budget_gb: inner.cfg.memory_budget_gb, models, reading, light_held: inner.light_held.load(Ordering::SeqCst) || job_open }
 }
 
@@ -1028,14 +1038,30 @@ fn is_light(inner: &Inner, id: &str) -> bool {
     catalog_now(inner).entries.iter().any(|e| e.router_id() == id && e.role == Role::Light)
 }
 
-/// Whether Light is still kept out for open jobs; holds older than [`JOB_HOLD_MAX`] are dropped.
+/// Developer jobs open now: one with no model request for longer than `job_hold_max` is dropped,
+/// wherever jobs are counted (audit 2026-11-29: they were dropped only while Light was held out, so
+/// a job never closed kept the engine busy for good in one-model mode). The hold runs from the last
+/// request ([`touch_jobs`]), never from the opening: a job slower than the hold is not cut.
+fn open_jobs(inner: &Inner) -> usize {
+    let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    jobs.retain(|opened| opened.elapsed() < inner.cfg.job_hold_max);
+    jobs.len()
+}
+
+/// A model request starts or ends: the open jobs' holds run again from now. Requests carry no job
+/// id, so any request refreshes every open job; a job the host never closed still goes
+/// `job_hold_max` after the last request.
+fn touch_jobs(inner: &Inner) {
+    let now = Instant::now();
+    inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().for_each(|t| *t = now);
+}
+
+/// Whether Light is still kept out for open jobs; holds older than `job_hold_max` are dropped.
 fn light_still_held(inner: &Inner) -> bool {
     if !inner.light_held.load(Ordering::SeqCst) {
         return false;
     }
-    let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-    jobs.retain(|opened| opened.elapsed() < JOB_HOLD_MAX);
-    if jobs.is_empty() {
+    if open_jobs(inner) == 0 {
         inner.light_held.store(false, Ordering::SeqCst);
         eprintln!("[earendel-engine] job hold expired: Light may load again");
         return false;
@@ -1178,7 +1204,7 @@ fn job_reply(inner: &Inner) -> Response {
     let models: serde_json::Map<String, Value> = catalog_now(inner).entries.iter().map(|e| (e.name.clone(), json!(slots(e)))).collect();
     let cat = catalog_now(inner);
     let limited: Vec<&str> = cat.entries.iter().filter(|e| slots(e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
-    let open = inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).len();
+    let open = open_jobs(inner);
     Response::json(200, &json!({"jobs": open, "light_held": inner.light_held.load(Ordering::SeqCst), "light_yields": light_yields(inner), "models": models, "memory_limited": limited}))
 }
 
@@ -1240,6 +1266,7 @@ impl<'a> InFlight<'a> {
 
     fn enter(inner: &'a Inner, id: &str, requested: &Value, explicit: bool) -> InFlight<'a> {
         wait_for_step_down(inner, id);
+        touch_jobs(inner);
         {
             let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
             let k = keep.entry(id.into()).or_default();
@@ -1257,15 +1284,46 @@ impl<'a> InFlight<'a> {
     }
 }
 
+impl InFlight<'_> {
+    /// The same mark, owned, for a stream that outlives this call: never let go in between, where
+    /// a `keep_alive: 0` or a step-down would unload the model answering (audit 2026-11-29).
+    fn hold(self, inner: Arc<Inner>) -> HeldInFlight {
+        let mut me = std::mem::ManuallyDrop::new(self);
+        HeldInFlight { inner, id: std::mem::take(&mut me.id), keep: me.keep }
+    }
+}
+
+/// [`InFlight`] moved into a streamed answer ([`InFlight::hold`]).
+struct HeldInFlight {
+    inner: Arc<Inner>,
+    id: String,
+    keep: Option<Option<Duration>>,
+}
+
+impl Drop for HeldInFlight {
+    fn drop(&mut self) {
+        leave(&self.inner, &self.id, self.keep);
+    }
+}
+
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        let default = self.inner.cfg.keep_alive_default;
-        let job_open = !self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        leave(self.inner, &self.id, self.keep);
+    }
+}
+
+/// A request on `id` ends: its deadline from `requested_keep` ([`keep_alive`]), unloaded at once
+/// for a zero one when no other request runs.
+fn leave(inner: &Inner, id: &str, requested_keep: Option<Option<Duration>>) {
+    {
+        let default = inner.cfg.keep_alive_default;
+        touch_jobs(inner);
+        let job_open = open_jobs(inner) > 0;
         let unload_now = {
-            let mut keep = self.inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-            let k = keep.entry(self.id.clone()).or_default();
+            let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+            let k = keep.entry(id.to_string()).or_default();
             k.inflight = k.inflight.saturating_sub(1);
-            match self.keep {
+            match requested_keep {
                 Some(None) => {
                     k.forever = true;
                     k.deadline = None;
@@ -1285,22 +1343,22 @@ impl Drop for InFlight<'_> {
                 }
             }
             // The documents model goes soon after its last use, whatever the caller asked.
-            let embedding = catalog_now(&self.inner).entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == self.id);
+            let embedding = catalog_now(inner).entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == id);
             if embedding {
-                let soon = Instant::now().checked_add(self.inner.cfg.embedding_idle);
+                let soon = Instant::now().checked_add(inner.cfg.embedding_idle);
                 if k.forever || k.deadline.is_none_or(|d| soon.is_some_and(|s| d > s)) {
                     k.forever = false;
                     k.deadline = soon;
                 }
             }
-            let now = matches!(self.keep, Some(Some(d)) if d.is_zero()) && k.inflight == 0;
+            let now = matches!(requested_keep, Some(Some(d)) if d.is_zero()) && k.inflight == 0;
             if now {
-                keep.remove(&self.id);
+                keep.remove(id);
             }
             now
         };
         if unload_now {
-            unload(self.inner, &self.id);
+            unload(inner, id);
         }
     }
 }
@@ -1359,7 +1417,8 @@ fn request_download(inner: &Arc<Inner>, e: &Entry) {
         let (inner, e) = (inner.clone(), e.clone());
         move || {
             loop {
-                match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause) {
+                // No setup check stands before this one (a level chosen in the chat): the background's floor.
+                match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause, DOWNLOAD_DISK_FLOOR_GB) {
                     Ok(()) => break,
                     Err(err) if err == crate::pull::PAUSED || inner.cfg.downloads.paused() => break,
                     Err(err) => eprintln!("[earendel-engine] download of {} failed: {err}; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs()),
@@ -1494,7 +1553,7 @@ fn modified_at(r: &Resolved) -> String {
 
 fn details(inner: &Inner, r: &Resolved) -> Value {
     let family = metadata(inner, r).and_then(|m| m.get("general.architecture").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
-    json!({"parent_model": "", "format": "gguf", "family": family, "families": [family], "parameter_size": "", "quantization_level": "Q4_K_M"})
+    json!({"parent_model": "", "format": "gguf", "family": family, "families": [family], "parameter_size": "", "quantization_level": entry_quantization(&r.entry)})
 }
 
 fn tag_of(inner: &Inner, name: &str, r: &Resolved) -> Value {
@@ -1810,20 +1869,30 @@ pub const MAX_TOOL_ROUNDS: usize = 4;
 /// The chat's web tools (Open WebUI's): the rounds [`answer_now`] counts.
 const CHAT_WEB_TOOLS: [&str; 2] = ["search_web", "fetch_url"];
 
-/// A chat turn that already made [`MAX_TOOL_ROUNDS`] rounds of web searches since the person's last
-/// message goes to the model without tools, with a note to answer from what it found. Only rounds
-/// whose calls are all the chat's web tools count: a developer job is one long turn of other tools
-/// (live test final20: seventeen job requests went out without tools).
+/// A chat turn that already made [`MAX_TOOL_ROUNDS`] rounds of tool calls since the person's last
+/// message goes to the model without tools, with a note to answer from what it found.
+///
+/// Only the chat page's turns are held: a developer job is one long turn of other tools (live test
+/// final20: seventeen job requests went out without tools). A request is the chat page's when Open
+/// WebUI's web tools ([`CHAT_WEB_TOOLS`]) are offered or called in it; the host's own callers never
+/// use those names (the job's search is `web_search`). There every round counts, whatever its tools
+/// (collaudo-finale g4 and h1, LEARNINGS final27y: rounds of document or file tools reached Open
+/// WebUI's stop at six and the turn ended with «Tool-call limit reached» and no text). Elsewhere only
+/// rounds whose calls are all web tools count, as before. A chat with web search switched off offers
+/// no such tool and is not recognised: Open WebUI's own stop is still its limit.
 fn answer_now(body: &mut Value) -> bool {
     let Some(messages) = body["messages"].as_array() else { return false };
     let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
-    let web_round = |m: &Value| {
-        m["role"] == "assistant"
-            && m["tool_calls"].as_array().is_some_and(|calls| {
-                !calls.is_empty() && calls.iter().all(|c| c["function"]["name"].as_str().is_some_and(|n| CHAT_WEB_TOOLS.contains(&n)))
-            })
+    let web = |n: Option<&str>| n.is_some_and(|n| CHAT_WEB_TOOLS.contains(&n));
+    let calls = |m: &Value| -> Vec<Value> { if m["role"] == "assistant" { m["tool_calls"].as_array().cloned().unwrap_or_default() } else { Vec::new() } };
+    let offered = body["tools"].as_array().is_some_and(|t| t.iter().any(|t| web(t["function"]["name"].as_str())));
+    let called = messages[start..].iter().any(|m| calls(m).iter().any(|c| web(c["function"]["name"].as_str())));
+    let chat_page = offered || called;
+    let counted = |m: &Value| {
+        let c = calls(m);
+        !c.is_empty() && (chat_page || c.iter().all(|c| web(c["function"]["name"].as_str())))
     };
-    let rounds = messages[start..].iter().filter(|m| web_round(m)).count();
+    let rounds = messages[start..].iter().filter(|m| counted(m)).count();
     if rounds < MAX_TOOL_ROUNDS || body.get("tools").is_none_or(|t| t.as_array().is_none_or(Vec::is_empty)) {
         return false;
     }
@@ -1832,7 +1901,7 @@ fn answer_now(body: &mut Value) -> bool {
     }
     if let Some(messages) = body["messages"].as_array_mut() {
         // A user message: the chat templates refuse a system message anywhere but first.
-        messages.push(json!({"role": "user", "content": "No more tool calls in this turn: answer now from the results above, name the sources you used and say what remains uncertain."}));
+        messages.push(json!({"role": "user", "content": "No more tool calls in this turn: answer now from the results above, name the sources or tools you used and say what remains uncertain."}));
     }
     true
 }
@@ -2092,6 +2161,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             crate::prewarm::Yield::Wait => eprintln!("[earendel-engine] {id}: waited {:.1} s for the prewarm of this request's start", waited.elapsed().as_secs_f64()),
             crate::prewarm::Yield::Cancel => eprintln!("[earendel-engine] {id}: a request of another start stopped the prewarm: {}",
                 warming.map(|w| crate::prewarm::parting(&w, &marks)).unwrap_or_default()),
+            crate::prewarm::Yield::Ahead => eprintln!("[earendel-engine] {id}: the prewarm of this request's start had not started reading: stopped, the request reads it now"),
             crate::prewarm::Yield::Go => {}
         }
     }
@@ -2212,6 +2282,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Ok(v) => v,
             Err(e) => return Response::error(500, &format!("llama-server answered something that is not JSON: {e}")),
         };
+        // A 200 with no answer in it (no `choices[0]`) is not an empty answer.
+        if v["choices"].as_array().and_then(|c| c.first()).is_none() {
+            return Response::error(500, "llama-server answered with no answer in it (no choices)");
+        }
         let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
         s.push(&v);
         save_slot(&inner.cfg, &id, &chat, slots::Usage::of(&v));
@@ -2228,12 +2302,12 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
         return Response::json(200, &answer);
     }
+    let guard = guard.hold(inner.clone());
     let inner = inner.clone();
-    drop(guard);
     Response::stream(
         "application/x-ndjson",
         Box::new(move |out| {
-            let _guard = InFlight::new(&inner, &id, &body["keep_alive"]);
+            let _guard = guard;
             // The slot stays taken while the answer streams; freed here on every way out.
             let mut slot_guard = slot_guard;
             let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
@@ -2254,6 +2328,12 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 }
                 let line = match read {
                     Ok(Some(l)) => l,
+                    // Ended with no finish_reason and no [DONE]: the model's server went away
+                    // mid-answer (audit 2026-11-29). Not a finished answer: no closing frame, no
+                    // half tool call, the slot is not saved as read.
+                    Ok(None) if !s.finished() => {
+                        return out.send(format!("{}\n", json!({"error": "llama-server ended the answer early: its model stopped before finishing"})).as_bytes());
+                    }
                     Ok(None) => break,
                     Err(e) => {
                         return out.send(format!("{}\n", json!({"error": format!("llama-server stream ended: {e}")})).as_bytes());
@@ -2320,7 +2400,7 @@ fn engine_busy(inner: &Inner) -> bool {
     let catalog = catalog_now(inner);
     let indexing = |id: &str| catalog.entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == id);
     inner.keep.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(id, k)| k.inflight > 0 && !indexing(id))
-        || !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        || open_jobs(inner) > 0
 }
 
 /// An attached document read before its question (`crate::prewarm`): `request` (as translated for
@@ -2382,14 +2462,19 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
         Err(e) => return done(&format!("llama-server: {e}")),
     };
     let mut usage = slots::Usage::default();
+    // A read that ends with no [DONE] and no finish_reason (the model's server went away) is not a
+    // slot read to the end: it is not saved as one.
+    let mut complete = false;
     loop {
         match up.line() {
             Ok(Some(line)) => {
                 let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
                 if data == "[DONE]" {
+                    complete = true;
                     break;
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                complete |= v["choices"][0]["finish_reason"].is_string();
                 match crate::prewarm::progress_of(&v) {
                     Some(p) => inner.reading.set(id, p, true),
                     None => usage = usage.merge(slots::Usage::of(&v)),
@@ -2400,7 +2485,7 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
         }
     }
     drop(watch);
-    if inner.warming.cancelled(ticket) || usage.prompt <= 0 {
+    if inner.warming.cancelled(ticket) || usage.prompt <= 0 || !complete {
         // The slot keeps what it read, as a cut request does (`SlotCache::abandon`).
         return done(&format!("stopped after {:.1} s", started.elapsed().as_secs_f64()));
     }
@@ -2584,9 +2669,22 @@ fn models_changed(inner: &Inner) {
 /// three Q8_0 levels).
 pub const DOWNLOAD_DISK_FLOOR_GB: f64 = 20.0;
 
+/// GB a download through `/api/pull` (the setup's, which checks the model's size + 5 GB first in
+/// prepare_models) leaves free, so the first start does not pass the setup's check and then stop at
+/// the engine's (audit 2026-11-29). A level chosen in the chat keeps [`DOWNLOAD_DISK_FLOOR_GB`].
+pub const REQUESTED_DOWNLOAD_DISK_FLOOR_GB: f64 = 5.0;
+
+/// GB free on the disk that holds the models.
+fn models_disk_free_gb(inner: &Inner) -> Option<f64> {
+    match &inner.cfg.disk_free_gb {
+        Some(read) => read(),
+        None => disk_free_gb(&inner.cfg.store.own),
+    }
+}
+
 /// A Hugging Face level ([`Entry::hf`]): its GGUF and its MTP head, each resumed, hashed and marked
 /// as the offers' downloads are, with `/api/pull`'s events (`digest`, `total`, `completed`).
-fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
+fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool, floor_gb: f64) -> Result<(), String> {
     let models = &inner.cfg.store.own;
     let files: Vec<&crate::catalog::HfFile> = e.hf.iter().chain(e.draft.iter()).collect();
     let missing: Vec<&&crate::catalog::HfFile> = files.iter().filter(|f| f.present(models).is_none()).collect();
@@ -2598,7 +2696,7 @@ fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &Ato
         return Err(format!("{} is not on this Mac and downloads are off", e.name));
     }
     let need = missing.iter().map(|f| f.size).sum::<u64>() as f64 / 1e9;
-    if let Some(why) = crate::downloads::disk_short(&level_and_model(e), need, disk_free_gb(models), DOWNLOAD_DISK_FLOOR_GB) {
+    if let Some(why) = crate::downloads::disk_short(&level_and_model(e), need, models_disk_free_gb(inner), floor_gb) {
         return Err(why);
     }
     for f in files {
@@ -2607,7 +2705,7 @@ fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &Ato
             progress(json!({"status": format!("pulling {}", &f.sha256[..12]), "digest": digest, "total": f.size, "completed": f.size}));
             continue;
         }
-        let url = f.url(crate::offer_downloads::HUGGING_FACE);
+        let url = f.url(&inner.cfg.offers_base);
         let result = crate::offer_downloads::fetch(&url, &f.path(models), f.size, &f.sha256, &mut |done| {
             progress(json!({"status": format!("pulling {}", &f.sha256[..12]), "digest": digest, "total": f.size, "completed": done}));
         }, stop);
@@ -2681,7 +2779,9 @@ fn fetch_piece(inner: &Inner, p: &crate::pieces::Piece, stop: &AtomicBool) -> Re
     result
 }
 
-fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
+/// `floor_gb`: [`REQUESTED_DOWNLOAD_DISK_FLOOR_GB`] for a download asked for, else
+/// [`DOWNLOAD_DISK_FLOOR_GB`] (the background's).
+fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool, floor_gb: f64) -> Result<(), String> {
     let lock = inner.cfg.downloads.lock_for(&e.name);
     let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
     if inner.cfg.store.resolve(e).is_err() {
@@ -2694,7 +2794,7 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
                 d.on_event(&e.name, &ev);
             }
             progress(ev);
-        }, stop);
+        }, stop, floor_gb);
         match &result {
             Ok(()) => {
                 inner.cfg.downloads.set_state(&e.name, State::Downloaded);
@@ -2705,7 +2805,7 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
         }
         return result;
     }
-    let result = crate::pull::pull_until(
+    let result = crate::pull::pull_with_floor(
         e,
         &inner.cfg.store,
         &inner.cfg.registry,
@@ -2717,6 +2817,8 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
             progress(ev);
         },
         stop,
+        models_disk_free_gb(inner),
+        floor_gb,
     );
     match &result {
         Ok(()) => {
@@ -2736,7 +2838,7 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
     };
     let inner = inner.clone();
     if body["stream"] == false {
-        return match pull_tracked(&inner, &entry, &mut |_| {}, &AtomicBool::new(false)) {
+        return match pull_tracked(&inner, &entry, &mut |_| {}, &AtomicBool::new(false), REQUESTED_DOWNLOAD_DISK_FLOOR_GB) {
             Ok(()) => Response::json(200, &json!({"status": "success"})),
             Err(e) => Response::error(500, &e),
         };
@@ -2746,34 +2848,110 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
         Box::new(move |out| {
             // The background downloads may hold this model: show their progress until they end.
             let lock = inner.cfg.downloads.lock_for(&entry.name);
-            while lock.try_lock().is_err() {
+            while matches!(lock.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
                 if let Some(p) = inner.cfg.downloads.get(&entry.name).filter(|p| p.total > 0) {
                     out.send(format!("{}\n", json!({"status": format!("pulling {}", entry.name), "digest": format!("download:{}", entry.name), "total": p.total, "completed": p.done})).as_bytes())?;
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            let mut send_err = None;
-            let result = pull_tracked(
-                &inner,
-                &entry,
-                &mut |ev| {
-                    if send_err.is_none() {
-                        if let Err(e) = out.send(format!("{ev}\n").as_bytes()) {
-                            send_err = Some(e);
-                        }
+            // The last event with numbers, and when anything was last sent: repeated while the pull
+            // waits to try again.
+            let mut last: (Option<Value>, Instant) = (None, Instant::now());
+            let mut result = pull_sending(&inner, &entry, out, &mut last, false)?;
+            // The network failed once bytes had arrived (a Wi-Fi drop, a lid closed, a CDN reset):
+            // tried again from the partial file while the setup waits, as its screen promises
+            // (audit 2026-11-29: one attempt, and the first start stopped). Nothing arrived yet (no
+            // network at all), an HTTP error, a checksum or the disk still end it with the reason.
+            let mut attempt = 0;
+            loop {
+                let err = match result {
+                    Ok(()) => return Ok(()),
+                    Err(e) => e,
+                };
+                let arrived = inner.cfg.downloads.get(&entry.name).is_some_and(|p| p.done > 0);
+                if !(arrived && network_failure(&err)) {
+                    return out.send(format!("{}\n", json!({"error": err})).as_bytes());
+                }
+                let wait = pull_retry_wait(inner.cfg.pull_retry, attempt);
+                attempt += 1;
+                eprintln!("[earendel-engine] download of {} interrupted ({err}); tried again in {:.0} s from what arrived", entry.name, wait.as_secs_f64());
+                inner.cfg.downloads.set_state(&entry.name, State::Downloading);
+                // The setup reads with a 120 s timeout: the last event with numbers again (the same
+                // digest and bytes, so its totals stay right) now, every so often while waiting for
+                // the next attempt or for the background holding the model, and just before the
+                // attempt. A stalled read (60 s) plus a re-hash and a connect stay under its limit.
+                let mut repeat = |out: &mut crate::http::Chunks, last: &mut (Option<Value>, Instant)| -> std::io::Result<()> {
+                    if let Some(ev) = &last.0 {
+                        out.send(format!("{ev}\n").as_bytes())?;
                     }
-                },
-                &AtomicBool::new(false),
-            );
-            if let Some(e) = send_err {
-                return Err(e);
-            }
-            match result {
-                Ok(()) => Ok(()),
-                Err(e) => out.send(format!("{}\n", json!({"error": e})).as_bytes()),
+                    last.1 = Instant::now();
+                    Ok(())
+                };
+                repeat(out, &mut last)?;
+                let since = Instant::now();
+                while since.elapsed() < wait || matches!(lock.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
+                    if last.1.elapsed() >= PULL_KEEPALIVE {
+                        repeat(out, &mut last)?;
+                    }
+                    std::thread::sleep(Duration::from_millis(50).min(wait));
+                }
+                repeat(out, &mut last)?;
+                result = pull_sending(&inner, &entry, out, &mut last, true)?;
             }
         }),
     )
+}
+
+/// [`pull_tracked`] with its events sent to `out`; `last` keeps the last one with numbers (`total`)
+/// and when anything was sent. On a `retry` only events with numbers and the success go out: a
+/// «pulling manifest» without numbers reads in the setup as the files being verified. The caller
+/// gone is the outer error.
+fn pull_sending(inner: &Inner, entry: &Entry, out: &mut crate::http::Chunks, last: &mut (Option<Value>, Instant), retry: bool) -> std::io::Result<Result<(), String>> {
+    let mut send_err = None;
+    let result = pull_tracked(
+        inner,
+        entry,
+        &mut |ev| {
+            let numbers = ev.get("total").is_some();
+            if retry && !numbers && ev["status"] != "success" {
+                return;
+            }
+            if send_err.is_none() {
+                if let Err(e) = out.send(format!("{ev}\n").as_bytes()) {
+                    send_err = Some(e);
+                }
+            }
+            last.1 = Instant::now();
+            if numbers {
+                last.0 = Some(ev);
+            }
+        },
+        &AtomicBool::new(false),
+        REQUESTED_DOWNLOAD_DISK_FLOOR_GB,
+    );
+    match send_err {
+        Some(e) => Err(e),
+        None => Ok(result),
+    }
+}
+
+/// How often a streamed pull waiting to try again repeats its numbers: under the setup's 120 s read
+/// timeout, and rare enough that its «non avanza» hint (after 30 s without news) stays up.
+const PULL_KEEPALIVE: Duration = Duration::from_secs(90);
+
+/// The wait before attempt `attempt + 1` of a streamed pull: 1, 3, 6, then 12 times `first`.
+fn pull_retry_wait(first: Duration, attempt: u32) -> Duration {
+    first * [1, 3, 6, 12][attempt.min(3) as usize]
+}
+
+/// A download error that is the network (connect, timeout, a connection cut or closed before the
+/// end): worth trying again from the partial file. Not an HTTP status, a checksum, the disk.
+fn network_failure(err: &str) -> bool {
+    const LEAD: &str = " non raggiungibile (";
+    if let Some(i) = err.find(LEAD) {
+        return !err[i + LEAD.len()..].starts_with("HTTP Error");
+    }
+    err.contains(": arrivati ") && err.contains(" byte su ")
 }
 
 /// The models of `cfg.background` that are missing, one after the other; a failed one is tried
@@ -2823,7 +3001,7 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             continue;
         }
         let Some(e) = entries.iter().find(|e| e.name == name) else { return };
-        match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
+        match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause, DOWNLOAD_DISK_FLOOR_GB) {
             Ok(()) if inner.cfg.store.resolve(e).is_err() => {
                 // Reported done but not on disk: wait as for a failure, never a loop without pause.
                 eprintln!("[earendel-engine] background download of {} ended but the model is not on disk; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs());
@@ -2889,7 +3067,7 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
 
 /// Whether a job or a turn runs on the level with router id `id`: its change waits.
 fn level_busy(inner: &Inner, id: &str) -> bool {
-    !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    open_jobs(inner) > 0
         || inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|k| k.inflight > 0)
 }
 
@@ -3064,6 +3242,14 @@ pub fn quantization(tag: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The quantization of the model a level uses: the chosen file's, else its tag's ("" when none).
+fn entry_quantization(e: &crate::catalog::Entry) -> String {
+    match &e.file {
+        Some(f) => quantization(f.gguf.file_stem().and_then(|s| s.to_str()).unwrap_or("")),
+        None => quantization(&e.tag),
+    }
+}
+
 /// `GET /earendel/downloads`: every pinned model's state for the setup screen and the bar.
 fn downloads_status(inner: &Inner) -> Response {
     let loaded: Vec<String> = router_models(inner).unwrap_or_default().into_iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id).collect();
@@ -3102,10 +3288,7 @@ fn downloads_status(inner: &Inner) -> Response {
             // Impostazioni › Arc's card: «Qwen3.6 35B-A3B coding», or the chosen offer's name.
             row["title"] = json!(if e.file.is_some() { level_model_name(e) } else { e.title() });
             // Impostazioni › Modelli di Arc: the model itself, not only its download.
-            row["quant"] = json!(match &e.file {
-                Some(f) => quantization(f.gguf.file_stem().and_then(|s| s.to_str()).unwrap_or("")),
-                None => quantization(&e.tag),
-            });
+            row["quant"] = json!(entry_quantization(e));
             row["ctx"] = json!(e.ctx);
             row["slots"] = json!(slots_of(inner, e));
             row["path"] = json!(on_disk.as_ref().map(|r| r.model.display().to_string()));
@@ -3175,7 +3358,7 @@ fn unload_idle(inner: &Inner) -> Value {
 const UNLOAD_IDLE_HOLD: Duration = Duration::from_secs(15 * 60);
 
 /// `/v1/*` (OpenAI-compatible clients): the model name rewritten to the router's id.
-fn passthrough(inner: &Inner, req: &Request) -> Response {
+fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
     let generates = req.method == "POST" && matches!(req.path(), "/v1/chat/completions" | "/v1/completions");
     let mut limit = None;
     if req.method == "GET" && req.path() == "/v1/models" {
@@ -3226,11 +3409,13 @@ fn passthrough(inner: &Inner, req: &Request) -> Response {
         drop(guard);
         return Response::raw(status, &ctype, b);
     }
-    drop(guard);
+    // Held while the answer streams (audit 2026-11-29: let go here, the model counted idle).
+    let guard = guard.map(|g| g.hold(inner.clone()));
     let mut resp = Response::stream(
         &ctype,
         Box::new(move |out| {
             let _watch = watch;
+            let _guard = guard;
             let mut buf = vec![0u8; 16 * 1024];
             loop {
                 let n = up.read(&mut buf)?;
