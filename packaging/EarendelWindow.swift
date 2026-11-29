@@ -452,10 +452,25 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         return settings
     }
 
-    /// The chat's token for a native panel; a new sign-in only when the chat has none yet.
+    /// The chat's token for a native panel; a new sign-in only when the chat has none yet, and that
+    /// sign-in then reaches everything the first one should have (setToken).
     private func panelSessionToken() async -> String {
         if let token = await MainActor.run(body: { panelToken(chat: client.token) }) { return token }
-        return await localSession()?.token ?? ""
+        let token = await localSession()?.token ?? ""
+        if !token.isEmpty { await MainActor.run { self.setToken(token) } }
+        return token
+    }
+
+    /// The chat's sign-in, for everything that asks the host as the person: the workspace client,
+    /// the panels, Arc's activity, the approvals and the routines. A sign-in that failed at launch
+    /// left them all empty for the session; a later one now reaches them. Never "" over a token.
+    private func setToken(_ token: String) {
+        guard !token.isEmpty || heavyToken.isEmpty else { return }
+        heavyToken = token
+        client.token = token
+        arcActivity.start(token: token)
+        clientApprovals.start(token: token)
+        startRoutines(token: token)
     }
 
     @objc func openProjects(_ sender: Any?) {
@@ -627,13 +642,26 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let waiting = await MainActor.run { webView == nil }
         guard waiting else { return }
         if code == 0, await chatIsUp() {
-            let session = await localSession()
+            let session = await signInWithRetries()
             await MainActor.run { showChat(session: session) }
         } else {
             await MainActor.run {
                 setupView.fail()
             }
         }
+    }
+
+    /// The first sign-in, tried again a few times a second apart when the chat's account exists but
+    /// the chat did not answer it yet; the chat opens without one after that (reloadChat signs in again).
+    private func signInWithRetries() async -> LocalSession? {
+        var session = await localSession()
+        var tries = 1
+        while session == nil, tries < 4, localAccount() != nil {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            session = await localSession()
+            tries += 1
+        }
+        return session
     }
 
     private func chatIsUp() async -> Bool {
@@ -720,9 +748,10 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     }
 
     private func showChat(session: LocalSession?) {
-        heavyToken = session?.token ?? ""
-        client.token = heavyToken
-        guard webView == nil else { return }
+        // The workspace client signs its first requests below; the rest starts at the end, as before.
+        let token = session?.token ?? ""
+        if !token.isEmpty || heavyToken.isEmpty { heavyToken = token; client.token = token }
+        guard webView == nil else { return setToken(token) }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController.addUserScript(startupScript(session: session))
@@ -791,9 +820,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         // Fetch the local entry page so its versioned input assets cannot stay
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
-        arcActivity.start(token: session?.token ?? "")
-        clientApprovals.start(token: session?.token ?? "")
-        startRoutines(token: session?.token ?? "")
+        setToken(token)
     }
 
     private func showFile(_ url: URL) {
@@ -1036,7 +1063,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 controller.removeAllUserScripts()
                 controller.addUserScript(startupScript(session: session))
                 controller.addUserScript(self.workspaceScript())
-                if let token = session?.token { self.client.token = token }
+                if let token = session?.token { self.setToken(token) }
                 view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
             }
         }
