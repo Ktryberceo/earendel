@@ -370,8 +370,9 @@ impl Config {
         // The engine's address (earendel-address): it moves off 11434 when another program holds
         // that port, and a saved address would keep the chat on the old one. Only Earendel's entry
         // follows the engine (earendel_address::follow): the one on the port the chat was last given
-        // (the saved embedding address, which only Earendel writes), else 11434, else the first local
-        // one. A server the person added stays, a local Ollama on 127.0.0.1:11434 included.
+        // (the saved embedding address, which only Earendel writes); with none known, the one on
+        // 11434, else the first local one. A server the person added stays, a local Ollama on
+        // 127.0.0.1:11434 included.
         let engine = self.ollama.trim_end_matches('/').to_string();
         let saved_json = |key: &str| -> Option<serde_json::Value> {
             db.query_row("SELECT value FROM config WHERE key = ?1", [key], |r| r.get::<_, String>(0)).ok().and_then(|t| serde_json::from_str(&t).ok())

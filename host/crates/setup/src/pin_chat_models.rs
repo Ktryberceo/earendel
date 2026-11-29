@@ -686,23 +686,23 @@ impl Pins<'_> {
     /// documents' embedding address, and a saved value wins over the environment. The engine moves
     /// off 11434 when another program holds it (earendel-address), so Earendel's entry, and only it
     /// (earendel_address::follow: the one on the port the chat was last given, which the saved
-    /// embedding address names, else 11434, else the first local one), is moved to the engine's port.
+    /// embedding address names; with none known, the one on 11434, else the first local one), is
+    /// moved to the engine's port.
     /// A server the person added stays, a local Ollama on 127.0.0.1:11434 included. Nothing is
     /// written when they already match.
     pub fn ensure_engine_address(&self, token: &str) -> PyResult<bool> {
         let Some(port) = earendel_address::local_port(&self.ollama_url) else {
             return Ok(true);
         };
+        // Read first: its port is the one the chat was last given. Unreadable, the connection is
+        // still moved (by 11434, then the first local entry) before the failure is said.
         let (status, emb) = self.get("/api/v1/retrieval/embedding", token)?;
-        let Some(emb) = emb.dict().filter(|_| status == 200) else {
-            self.say("Non sono riuscito a leggere la configurazione dei documenti.");
-            return Ok(false);
-        };
-        let saved_embedding = emb.get("ollama_config").and_then(|c| c.get("url")).and_then(Val::as_str).map(str::to_string);
+        let emb = emb.dict().filter(|_| status == 200).cloned();
+        let saved_embedding = emb.as_ref().and_then(|e| e.get("ollama_config")).and_then(|c| c.get("url")).and_then(Val::as_str).map(str::to_string);
         let previous = saved_embedding.as_deref().and_then(earendel_address::local_port);
         let (status, cfg) = self.get("/ollama/config", token)?;
         let Some(cfg) = cfg.dict().filter(|_| status == 200) else {
-            self.say("Non sono riuscito a leggere il collegamento della chat al motore.");
+            self.say("Non sono riuscito a leggere il collegamento della chat al motore. Riapri Earendel per riprovare.");
             return Ok(false);
         };
         if let Some(Val::List(urls)) = cfg.get("OLLAMA_BASE_URLS") {
@@ -741,6 +741,10 @@ impl Pins<'_> {
                 }
             }
         }
+        let Some(emb) = emb else {
+            self.say("Non sono riuscito a leggere la configurazione dei documenti, quindi la ricerca nei documenti può ancora chiedere la porta vecchia del motore. Riapri Earendel per riprovare.");
+            return Ok(false);
+        };
         let url = saved_embedding.as_deref().filter(|_| previous != Some(port)).and_then(|u| earendel_address::with_port(u, port));
         if let (Some(url), Some("ollama")) = (url, emb.get("RAG_EMBEDDING_ENGINE").and_then(Val::as_str)) {
             let mut ollama = emb.get("ollama_config").cloned().unwrap_or(Val::Dict(vec![]));
@@ -1535,6 +1539,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The documents' configuration cannot be read: the chat's connection is still moved to the
+    /// engine (by 11434, nothing else being known) and the failure is said.
+    #[test]
+    fn an_unreadable_embedding_still_moves_the_connection() {
+        use crate::testing::{respond, FakeServer};
+        let server = FakeServer::start(|seen, stream| match seen.path.as_str() {
+            "/api/v1/retrieval/embedding" => respond(stream, 500, b"{\"detail\": \"no\"}"),
+            "/ollama/config" => respond(stream, 200, b"{\"ENABLE_OLLAMA_API\": true, \"OLLAMA_BASE_URLS\": [\"http://host.docker.internal:11434\"], \"OLLAMA_API_CONFIGS\": {}}"),
+            _ => respond(stream, 200, b"{\"status\": true}"),
+        });
+        let docker = OkDocker;
+        let pins = Pins {
+            chat_url: server.url.clone(),
+            ollama_url: "http://127.0.0.1:11435".into(),
+            email: "test".into(),
+            password: "test".into(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+            chat_db: None,
+        };
+        assert!(!pins.ensure_engine_address("t").unwrap());
+        let connection: Vec<serde_json::Value> = server.requests().iter().filter(|r| r.path == "/ollama/config/update").map(|r| r.json()).collect();
+        assert_eq!(connection.len(), 1);
+        assert_eq!(connection[0]["OLLAMA_BASE_URLS"], serde_json::json!(["http://host.docker.internal:11435"]));
+        assert!(pins.messages.borrow().iter().any(|m| m.contains("configurazione dei documenti") || m.contains("documents")), "{:?}", pins.messages.borrow());
     }
 
     /// Live test final17: Open WebUI's own add_memory made the chat say "Ho memorizzato" and loaded
