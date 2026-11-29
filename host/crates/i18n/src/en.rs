@@ -723,6 +723,9 @@ pub static EN: &[(&str, &str)] = &[
     ("modello vocale non incluso", "voice model not included"),
     ("{} non installato", "{} not installed"),
     ("toolchain {} non installata", "{} toolchain not installed"),
+    ("Node.js si sta scaricando ({}%)", "Node.js is downloading ({}%)"),
+    ("download di Node.js in pausa ({}%)", "Node.js download paused ({}%)"),
+    ("download di Node.js non riuscito: Earendel riprova da solo", "Node.js download failed: Earendel tries again by itself"),
     ("Ollama non risponde", "Ollama is not responding"),
     ("modello {} non installato", "model {} not installed"),
     // engine/facade.rs (settings), engine/cloud/chatgpt.rs (sign-in)

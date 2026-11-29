@@ -128,6 +128,9 @@ pub struct Probe {
     pub chat_bundle: Option<PathBuf>,
     /// Context window per model as the host asks for it.
     pub context: Box<dyn Fn(&str) -> Option<i64>>,
+    /// The engine's download status (`offline-packages/status.json`): the Node build it fetches for
+    /// a Mac without Node (`node-toolchain`).
+    pub downloads: Value,
 }
 
 pub const VISION_MODEL: &str = "qwen3-vl:8b";
@@ -176,6 +179,16 @@ fn evaluate(entry: &Entry, probe: &Probe) -> (Value, Option<String>) {
         Check::Always => (state(true), None),
         Check::Programs(programs) => match programs.iter().find(|(name, _)| (probe.program)(name).is_none()) {
             Some((name, _)) if entry.id == "chat_command" => unavailable(&trf!("{} non installato", name)),
+            Some(_) if entry.id == "toolchain_node" && probe.downloads["node-toolchain"].is_object() => {
+                let node = &probe.downloads["node-toolchain"];
+                let percent = node["percent"].as_u64().unwrap_or(0);
+                match node["state"].as_str() {
+                    Some("queued" | "downloading") => unavailable(&trf!("Node.js si sta scaricando ({}%)", percent)),
+                    Some("paused") => unavailable(&trf!("download di Node.js in pausa ({}%)", percent)),
+                    Some("failed") => unavailable(tr("download di Node.js non riuscito: Earendel riprova da solo")),
+                    _ => unavailable(&trf!("toolchain {} non installata", "Node")),
+                }
+            }
             Some((_, label)) => unavailable(&trf!("toolchain {} non installata", label)),
             None => (state(true), None),
         },
@@ -339,6 +352,7 @@ pub fn this_mac() -> Probe {
     let program_home = home.clone();
     Probe {
         program: Box::new(move |name| find_program(&program_home, name)),
+        downloads: earendel_sandbox::toolchains::mirror_status(&earendel_sandbox::toolchains::mirror_dir()),
         env: Box::new(|name| std::env::var(name).ok()),
         models,
         settings: home.join("Library/Application Support/Earendel").join(crate::developer_settings::FILE),
@@ -355,6 +369,15 @@ pub fn this_mac() -> Probe {
 
 /// The folders the sandbox's recipe tools come from (`recipe::program_dirs`), then `PATH`.
 fn find_program(home: &Path, name: &str) -> Option<String> {
+    find_program_in(&earendel_sandbox::toolchains::pack_dir(), home, name)
+}
+
+/// The toolchain pack at `pack` first, as the sandbox takes it (the engine's Node download lands
+/// there), then the usual folders and `PATH`.
+fn find_program_in(pack: &Path, home: &Path, name: &str) -> Option<String> {
+    if let Some(tool) = earendel_sandbox::toolchains::pack_tool(pack, name) {
+        return Some(tool);
+    }
     let mut dirs: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/local/go/bin"].iter().map(PathBuf::from).collect();
     dirs.push(home.join(".cargo/bin"));
     dirs.extend(["/usr/bin", "/bin"].iter().map(PathBuf::from));
@@ -412,6 +435,7 @@ mod tests {
             settings: dir.join("developer-settings.json"),
             chat_bundle: None,
             context: Box::new(|name| (!name.contains("embedding")).then_some(262144)),
+            downloads: json!({}),
         }
     }
 
@@ -445,6 +469,36 @@ mod tests {
         // And nothing on the page claims a tool that is not registered.
         assert_eq!(listed_chat.difference(&chat).collect::<Vec<_>>(), Vec::<&String>::new());
         assert_eq!(listed_job.difference(&job).collect::<Vec<_>>(), Vec::<&String>::new());
+    }
+
+    /// The Node build the engine downloads lands in the toolchain pack, where the sandbox takes it
+    /// first: the page finds it there too (it said «toolchain Node non installata» while jobs ran
+    /// it), and while it downloads the row says how far, not just «not installed».
+    #[test]
+    fn the_node_row_sees_the_downloaded_build_and_its_download() {
+        use std::os::unix::fs::PermissionsExt;
+        let pack = scratch("pack");
+        std::fs::create_dir_all(pack.join("node/bin")).unwrap();
+        std::fs::write(pack.join("node/bin/node"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(pack.join("node/bin/node"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(pack.join("manifest.json"), r#"{"schema": 1, "tools": {"node": {"path": "node/bin/node", "bytes": 10}}}"#).unwrap();
+        let home = scratch("home");
+        let found = super::find_program_in(&pack, &home, "node").expect("the pack's node");
+        assert_eq!(std::fs::canonicalize(found).unwrap(), std::fs::canonicalize(pack.join("node/bin/node")).unwrap());
+        let dir = scratch("node-row");
+        let row = |status: Value| {
+            let mut p = probe(&dir);
+            p.program = Box::new(|name| (name != "node").then(|| format!("/usr/bin/{name}")));
+            p.downloads = status;
+            find(&payload(&p), "toolchain_node").clone()
+        };
+        let none = row(json!({}));
+        assert_eq!((none["state"].as_str(), none["reason"].as_str()), (Some("unavailable"), Some("toolchain Node non installata")));
+        let going = row(json!({"node-toolchain": {"state": "downloading", "percent": 40}}));
+        assert_eq!(going["reason"], "Node.js si sta scaricando (40%)");
+        let failed = row(json!({"node-toolchain": {"state": "failed", "percent": 3}}));
+        assert_eq!(failed["reason"], "download di Node.js non riuscito: Earendel riprova da solo");
+        let _ = [pack, home, dir].map(std::fs::remove_dir_all);
     }
 
     #[test]
