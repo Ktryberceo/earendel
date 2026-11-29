@@ -267,7 +267,7 @@ fn live_routing_sets() {
             let chat = std::env::var("EARENDEL_LIVE_ROUTING_CHAT").unwrap_or_else(|_| "qwen3.6:35b-coding".into());
             let mut body = json!({"model": chat, "messages": messages, "files": files});
             let mut routes = Routes::new();
-            let mut stream = OllamaHttp::new(&std::env::var("EARENDEL_LIVE_ROUTING_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into()));
+            let mut stream = OllamaHttp::new(&std::env::var("EARENDEL_LIVE_ROUTING_URL").unwrap_or_else(|_| earendel_address::url()));
             let started = monotonic();
             let route = route_request(&mut body, false, None, None, &mut routes, None, &mut stream);
             let seconds = monotonic() - started;
@@ -930,7 +930,7 @@ fn a_command_on_attached_tables_becomes_the_chat() {
 #[ignore]
 fn live_turns() {
     let Ok(out) = std::env::var("EARENDEL_LIVE_TURNS") else { return };
-    let url = std::env::var("EARENDEL_LIVE_ROUTING_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let url = std::env::var("EARENDEL_LIVE_ROUTING_URL").unwrap_or_else(|_| earendel_address::url());
     let chat = std::env::var("EARENDEL_LIVE_ROUTING_CHAT").unwrap_or_else(|_| "qwen3.6:35b-coding".into());
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let doc: String = ["docs/LEARNINGS.md", "CHANGELOG.md"].iter().map(|f| std::fs::read_to_string(root.join(f)).unwrap_or_default()).collect::<String>().chars().take(70_000).collect();

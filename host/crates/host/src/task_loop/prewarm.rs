@@ -278,7 +278,7 @@ fn cancel_in_engine() {
     if cfg!(test) {
         return; // never the running engine from a unit test
     }
-    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
     let mut request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/prewarm/cancel"), 5.0);
     request.method = Some("POST".into());
     request.data = Some(b"{}".to_vec());

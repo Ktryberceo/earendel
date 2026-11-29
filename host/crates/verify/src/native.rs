@@ -325,8 +325,9 @@ impl Diagnostics for LoopDiagnostics {
 // ---------------------------------------------------------------------------------------------
 // The backend
 
-/// Ports a test or harness never opens under test isolation: the real task module, chat and Ollama.
-const LIVE_PORTS: [u16; 3] = [47321, 47322, 11434];
+/// Ports a test or harness never opens under test isolation: the real task module and chat; the
+/// engine's live ports (earendel-address `is_live`) beside them.
+const LIVE_PORTS: [u16; 2] = [47321, 47322];
 
 /// `portable_verification.Backend(task_loop)`.
 pub struct LoopBackend {
@@ -420,7 +421,7 @@ impl BackendEnv for LoopBackend {
         io::native_check_output(argv, Some(timeout))
     }
     fn socket_open(&self, host: &str, port: u16, token: &str, t: &mut Turn) -> Res<Val> {
-        if io::test_isolation() && LIVE_PORTS.contains(&port) {
+        if io::test_isolation() && (LIVE_PORTS.contains(&port) || earendel_address::is_live(port)) {
             return Err(PyExc::os(libc::ECONNREFUSED as i64, None).into());
         }
         let deadline = t.cancel.deadline.map(|d| std::time::Instant::now() + Duration::from_secs_f64((d - io::monotonic()).max(0.0)));

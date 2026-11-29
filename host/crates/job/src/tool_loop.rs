@@ -925,7 +925,7 @@ impl crate::developer_checker::Vision for CheckerVision<'_> {
                         messages,
                         tools: json!([]),
                         timeout: Some(checker::VISION_LIMIT_S as f64),
-                        port: 11434,
+                        port: earendel_address::port(),
                         format_schema: Some(checker::vision_schema().clone()),
                         think: json!(false),
                         num_predict: json!(600),

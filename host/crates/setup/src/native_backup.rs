@@ -62,7 +62,7 @@ const ENTRIES: [&str; 16] = [
 /// What the host keeps in the support folder and the backup leaves out on purpose, with why. A
 /// test fails when the code writes a name that is in neither list.
 #[cfg_attr(not(test), allow(dead_code))]
-const NOT_COPIED: [(&str, &str); 26] = [
+const NOT_COPIED: [(&str, &str); 27] = [
     ("backup.key", "the archive's own key: it never travels inside the archive"),
     ("backup.lock", "the running backup's lock"),
     ("backups", "the archives themselves"),
@@ -70,6 +70,7 @@ const NOT_COPIED: [(&str, &str); 26] = [
     ("pieces", "model download parts: downloaded again"),
     ("offline-packages", "downloaded packages: downloaded again"),
     ("engine", "the engine's running state"),
+    ("engine-port", "the port the engine bound (earendel-address): written again at every start"),
     ("media", "the media engine's running state and models"),
     ("web-cache.sqlite3", "a cache of web pages"),
     ("session-index.sqlite3", "the search index: rebuilt from the chat"),

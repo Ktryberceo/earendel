@@ -150,7 +150,7 @@ struct ProxyObject {
 fn new_proxy(p: &Value) -> Result<Arc<dyn BridgeObject>, String> {
     super::proxy::BRIDGE.store(true, Ordering::Relaxed);
     let a = &p["args"];
-    let port = a["upstream_port"].as_u64().unwrap_or(super::proxy::OLLAMA_PORT as u64) as u16;
+    let port = a["upstream_port"].as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or_else(earendel_address::port);
     Ok(Arc::new(ProxyObject { model: a["model"].clone(), upstream_port: port, thinking: py::truthy(&a["thinking"]), proxy: Mutex::new(None) }))
 }
 

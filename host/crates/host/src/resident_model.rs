@@ -98,7 +98,7 @@ pub struct Config {
 impl Config {
     /// As the module computes them at import.
     pub fn from_env() -> PyResult<Config> {
-        let url = std::env::var("OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+        let url = std::env::var("OLLAMA_URL").unwrap_or_else(|_| earendel_address::url());
         let profile = crate::chat_context::Profile::from_env()?;
         Ok(Config {
             ollama_url: url.trim_end_matches('/').to_string(),

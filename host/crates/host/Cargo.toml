@@ -22,6 +22,8 @@ path = "src/bin/earendel-tables-check.rs"
 # The task module on 127.0.0.1:47321 and everything around it (seam S4): edge proxy, chat agent
 # and commands, project runtime, sessions, preview, API, diagnostics, verification, setup.
 [dependencies]
+# The engine's address: one setting, one default (11434), the port the engine recorded.
+earendel-address = { path = "../address" }
 earendel-i18n = { path = "../i18n" }
 earendel-core = { path = "../core" }
 earendel-job = { path = "../job" }

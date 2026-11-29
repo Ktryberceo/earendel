@@ -419,7 +419,7 @@ impl v2::Chat for NativeChat<'_> {
 
 async fn native_chat(model: &Value, messages: Value, tools: Value, call: &ChatCall) -> JR<Value> {
     use crate::ollama;
-    let port = call.port.as_ref().and_then(Value::as_u64).unwrap_or(11434) as u16;
+    let port = call.port.as_ref().and_then(Value::as_u64).and_then(|p| u16::try_from(p).ok()).unwrap_or_else(earendel_address::port);
     let turn = ollama::ChatTurn {
         model: py::str_of(model),
         messages,
@@ -546,7 +546,7 @@ impl Transport for NativeTransport {
             let cache = CACHE.get_or_init(Default::default);
             let known = cache.lock().unwrap().clone();
             let model = py::str_of(model);
-            match crate::ollama::thinking_supported(&model, 11434, &known).await {
+            match crate::ollama::thinking_supported(&model, earendel_address::port(), &known).await {
                 Ok(t) => {
                     if t.cache {
                         cache.lock().unwrap().insert(model, json!(t.value));
@@ -564,7 +564,7 @@ impl Transport for NativeTransport {
             let deadline = crate::jobs_host::monotonic() + limit;
             while crate::jobs_host::monotonic() < deadline {
                 let attempt = async {
-                    let stream = tokio::net::TcpStream::connect(("127.0.0.1", 11434)).await.ok()?;
+                    let stream = tokio::net::TcpStream::connect(("127.0.0.1", earendel_address::port())).await.ok()?;
                     let mut stream = tokio::io::BufReader::new(stream);
                     stream.get_mut().write_all(b"GET /api/version HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").await.ok()?;
                     let mut line = Vec::new();

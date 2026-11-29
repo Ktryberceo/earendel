@@ -333,7 +333,7 @@ pub fn ollama_ps(ollama: &str) -> Option<Vec<u8>> {
 pub fn this_mac() -> Probe {
     let home = PathBuf::from(earendel_sandbox::workspace::home());
     let config = crate::resident_model::Config::from_env().ok();
-    let ollama = config.as_ref().map(|c| c.ollama_url.clone()).unwrap_or_else(|| "http://127.0.0.1:11434".into());
+    let ollama = config.as_ref().map(|c| c.ollama_url.clone()).unwrap_or_else(earendel_address::url);
     let models = ollama_models(&ollama);
     let contexts: Vec<(String, i128)> = config.map(|c| c.model_num_ctx).unwrap_or_default();
     let program_home = home.clone();

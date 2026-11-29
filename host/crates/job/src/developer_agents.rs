@@ -649,7 +649,7 @@ impl ExternalAgentJob {
             return Err(JobError::timeout("developer_deadline"));
         }
         let model = h.model()?;
-        let proxy = ModelProxy::start(model.clone(), proxy::OLLAMA_PORT, self.config.thinking).map_err(|e| fs::os_error(&e, None))?;
+        let proxy = ModelProxy::start(model.clone(), earendel_address::port(), self.config.thinking).map_err(|e| fs::os_error(&e, None))?;
         let outcome = self.run_agent_proxied(h, prompt, index, timeout, &model, &proxy);
         // finally: await proxy.close()
         proxy.close();

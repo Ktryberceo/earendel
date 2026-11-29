@@ -359,7 +359,7 @@ impl Pins<'_> {
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
         Ok(Pins {
             chat_url: env("CHAT_URL", "http://127.0.0.1:47321").trim_end_matches('/').to_string(),
-            ollama_url: env("OLLAMA_URL", "http://127.0.0.1:11434").trim_end_matches('/').to_string(),
+            ollama_url: env("OLLAMA_URL", &earendel_address::url()).trim_end_matches('/').to_string(),
             email: env("EARENDEL_EMAIL", ""),
             password: env("EARENDEL_PASSWORD", ""),
             scripts: scripts_dir(),

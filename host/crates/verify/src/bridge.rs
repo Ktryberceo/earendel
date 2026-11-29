@@ -354,8 +354,9 @@ fn sockets() -> &'static Mutex<HashMap<u64, Drain>> {
     SOCKETS.get_or_init(Default::default)
 }
 
-/// Ports the bridge never opens: the real task module, chat and Ollama.
-const REFUSED_PORTS: [u16; 3] = [47321, 47322, 11434];
+/// Ports the bridge never opens: the real task module and chat; the engine's live ports
+/// (earendel-address `is_live`) are refused beside them.
+const REFUSED_PORTS: [u16; 2] = [47321, 47322];
 
 struct PyBackendEnv {
     attrs: PyAttrs,
@@ -402,7 +403,7 @@ impl BackendEnv for PyBackendEnv {
     }
     fn socket_open(&self, host: &str, port: u16, token: &str, t: &mut Turn) -> Res<Val> {
         let loopback = matches!(host, "127.0.0.1" | "localhost" | "::1");
-        if !loopback || REFUSED_PORTS.contains(&port) {
+        if !loopback || REFUSED_PORTS.contains(&port) || earendel_address::is_live(port) {
             return Err(PyExc::os(libc::ECONNREFUSED as i64, None).into());
         }
         let deadline = t.cancel.deadline.map(|d| std::time::Instant::now() + std::time::Duration::from_secs_f64((d - io::monotonic()).max(0.0)));

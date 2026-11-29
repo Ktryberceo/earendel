@@ -169,7 +169,7 @@ pub fn comparison_with(urlopen: Urlopen, check_output: CheckOutput) -> PyResult<
     }
     for endpoint in ["version", "tags"] {
         let outcome = (|| -> PyResult<()> {
-            let data = io::loads_bytes(&urlopen(&HttpRequest::get(format!("http://127.0.0.1:11434/api/{endpoint}"), 2.0))?)?;
+            let data = io::loads_bytes(&urlopen(&HttpRequest::get(format!("{}/api/{endpoint}", earendel_address::url()), 2.0))?)?;
             if endpoint == "version" {
                 match &get_or(&data, "version", s(""))? {
                     Val::Str(v) if pyre!(r"\d+(?:\.\d+){1,3}").is_fullmatch(v) => result.set("ollama_version", Val::Str(v.clone())),
@@ -500,7 +500,8 @@ fn release_inner(env: &dyn BackendEnv, t: &mut Turn) -> Res<Val> {
         return Ok(Val::Bool(false));
     }
     let adjust = || -> PyResult<bool> {
-        let ps = HttpRequest::get("http://127.0.0.1:11434/api/ps", 2.0);
+        let engine = earendel_address::url();
+        let ps = HttpRequest::get(format!("{engine}/api/ps"), 2.0);
         let listed = io::loads_bytes(&env.urlopen(&ps)?)?;
         let mut resident = Vec::new();
         for m in iterate(&get_or(&listed, "models", Val::List(vec![]))?)? {
@@ -508,7 +509,7 @@ fn release_inner(env: &dyn BackendEnv, t: &mut Turn) -> Res<Val> {
         }
         for model in touched.iter().filter(|m| resident.iter().any(|r| eq(r, m))) {
             let request = HttpRequest {
-                url: "http://127.0.0.1:11434/api/generate".into(),
+                url: format!("{engine}/api/generate"),
                 method: None,
                 data: Some(dumps(&dict(vec![("model", model.clone()), ("keep_alive", s("5s")), ("stream", Val::Bool(false))])).into_bytes()),
                 headers: vec![("Content-Type".into(), "application/json".into())],

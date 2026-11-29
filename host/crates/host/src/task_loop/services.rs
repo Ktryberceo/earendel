@@ -332,7 +332,8 @@ impl RouteModel for NativeRouteModel {
     fn route_request(&self, host: &Host, body: &mut Value, project_mode: bool, history: Option<&Value>) -> Res<Option<Value>> {
         let url = crate::chat_agent::ollama_url();
         // Test isolation: never the live Ollama (port 1 refuses: the route is "unavailable").
-        let url = if url.ends_with(":11434") && crate::resident_model::io::refuse_live_ollama(11434) { "http://127.0.0.1:1".to_string() } else { url };
+        let port = earendel_job::job_runner::Endpoint::parse(&url).map(|e| e.port).ok();
+        let url = if port.is_some_and(crate::resident_model::io::refuse_live_ollama) { "http://127.0.0.1:1".to_string() } else { url };
         // While a job runs, the routing model may be out of memory (the engine keeps Light out for
         // jobs): loading it to route took 96 s at 40 GB of swap (final25, register 181). The words of
         // the request route it then, as when the model gives no action in time.

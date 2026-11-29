@@ -46,8 +46,6 @@ use std::sync::{Arc, Mutex};
 pub const HEAVY_MODEL: &str = "qwen3.6:35b-coding";
 /// `bench/run.py` `REQUIRED_TOOLS`.
 pub const REQUIRED_TOOLS: [(&str, &[&str]); 4] = [("rust", &["rustc", "clang"]), ("python", &["python"]), ("node", &["node"]), ("shell", &[])];
-/// `resident_model.OLLAMA_URL`'s default.
-pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
 // ---------------------------------------------------------------------------------------------
 // Output
@@ -139,7 +137,7 @@ impl Spec {
         let flag = |key: &str| v.get(key).map(py::truthy).unwrap_or(true);
         let url = match v["ollama_url"].as_str() {
             Some(u) => u.to_string(),
-            None => std::env::var("OLLAMA_URL").unwrap_or_else(|_| DEFAULT_OLLAMA_URL.into()),
+            None => std::env::var("OLLAMA_URL").unwrap_or_else(|_| earendel_address::url()),
         };
         Ok(Spec {
             request: text("request")?,

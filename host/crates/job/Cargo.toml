@@ -8,6 +8,8 @@ publish.workspace = true
 # The developer job (seam S3): Ollama client, tool loop, brief, acceptance, review v2.
 # One tokio current-thread runtime, like the Python host's single asyncio loop (README §2.2 item 9).
 [dependencies]
+# The engine's address: one setting, one default (11434), the port the engine recorded.
+earendel-address = { path = "../address" }
 earendel-i18n = { path = "../i18n" }
 earendel-core = { path = "../core" }
 pycompat = { path = "../pycompat" }

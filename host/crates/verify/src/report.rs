@@ -129,7 +129,7 @@ pub const VERIFICATION_NEED_GB: f64 = 2.0 * 1024.0 * 1024.0 * 1024.0 / 1e9;
 /// lo swap è quasi pieno» with Heavy answering and 15.5 of 16.4 GB of old swap not growing.
 pub fn memory_admission() -> Val {
     use earendel_engine::memory;
-    let engine = earendel_engine::http::call(11434, "GET", "/earendel/machine", None, Some(std::time::Duration::from_secs(2)))
+    let engine = earendel_engine::http::call(earendel_address::port(), "GET", "/earendel/machine", None, Some(std::time::Duration::from_secs(2)))
         .ok()
         .filter(|r| r.status == 200)
         .and_then(|r| r.read_all().ok())
