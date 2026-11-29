@@ -230,4 +230,3 @@ pub fn main(args: &[String], here: PathBuf) -> i32 {
         Err(_) => 1,
     }
 }
-

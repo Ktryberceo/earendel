@@ -27,4 +27,3 @@ earendel-sandbox = { path = "../sandbox" }
 [[bin]]
 name = "earendel-migrate"
 path = "src/bin/earendel-migrate.rs"
-
