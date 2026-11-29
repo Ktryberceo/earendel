@@ -699,7 +699,11 @@ impl Pins<'_> {
         let (status, emb) = self.get("/api/v1/retrieval/embedding", token)?;
         let emb = emb.dict().filter(|_| status == 200).cloned();
         let saved_embedding = emb.as_ref().and_then(|e| e.get("ollama_config")).and_then(|c| c.get("url")).and_then(Val::as_str).map(str::to_string);
-        let previous = saved_embedding.as_deref().and_then(earendel_address::local_port);
+        // Open WebUI answers the environment's address when none was saved, and docker compose gives
+        // a recreated chat the engine's new port: on the engine's port it says nothing about the old
+        // one, and is treated as unknown (then 11434, then the first local entry). The corner given
+        // up: a chat whose Earendel entry the person removed, leaving their own Ollama on 11434.
+        let previous = saved_embedding.as_deref().and_then(earendel_address::local_port).filter(|p| *p != port);
         let (status, cfg) = self.get("/ollama/config", token)?;
         let Some(cfg) = cfg.dict().filter(|_| status == 200) else {
             self.say("Non sono riuscito a leggere il collegamento della chat al motore. Riapri Earendel per riprovare.");
@@ -745,7 +749,7 @@ impl Pins<'_> {
             self.say("Non sono riuscito a leggere la configurazione dei documenti, quindi la ricerca nei documenti può ancora chiedere la porta vecchia del motore. Riapri Earendel per riprovare.");
             return Ok(false);
         };
-        let url = saved_embedding.as_deref().filter(|_| previous != Some(port)).and_then(|u| earendel_address::with_port(u, port));
+        let url = saved_embedding.as_deref().filter(|u| earendel_address::local_port(u) != Some(port)).and_then(|u| earendel_address::with_port(u, port));
         if let (Some(url), Some("ollama")) = (url, emb.get("RAG_EMBEDDING_ENGINE").and_then(Val::as_str)) {
             let mut ollama = emb.get("ollama_config").cloned().unwrap_or(Val::Dict(vec![]));
             ollama.set("url", Val::Str(url));
@@ -1539,6 +1543,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// docker compose recreated the chat with the engine's new port in its environment, and Open
+    /// WebUI answers the environment's embedding address when none was saved: it already names the
+    /// engine's port and says nothing about the old one. A connection list the person once saved
+    /// (on 11434) is still moved to the engine.
+    #[test]
+    fn a_recreated_container_still_moves_a_saved_connection() {
+        use crate::testing::{respond, FakeServer};
+        let server = FakeServer::start(|seen, stream| match seen.path.as_str() {
+            "/api/v1/retrieval/embedding" => respond(stream, 200, b"{\"RAG_EMBEDDING_ENGINE\": \"ollama\", \"ollama_config\": {\"url\": \"http://host.docker.internal:11435\", \"key\": \"\"}}"),
+            "/ollama/config" => respond(stream, 200, b"{\"ENABLE_OLLAMA_API\": true, \"OLLAMA_BASE_URLS\": [\"http://host.docker.internal:11434\"], \"OLLAMA_API_CONFIGS\": {}}"),
+            _ => respond(stream, 200, b"{\"status\": true}"),
+        });
+        let docker = OkDocker;
+        let pins = Pins {
+            chat_url: server.url.clone(),
+            ollama_url: "http://127.0.0.1:11435".into(),
+            email: "test".into(),
+            password: "test".into(),
+            scripts: repo_scripts(),
+            profile: Profile::new(32768).unwrap(),
+            docker: &docker,
+            messages: RefCell::new(vec![]),
+            echo: false,
+            chat_db: None,
+        };
+        assert!(pins.ensure_engine_address("t").unwrap());
+        let requests = server.requests();
+        let connection: Vec<serde_json::Value> = requests.iter().filter(|r| r.path == "/ollama/config/update").map(|r| r.json()).collect();
+        assert_eq!(connection.len(), 1);
+        assert_eq!(connection[0]["OLLAMA_BASE_URLS"], serde_json::json!(["http://host.docker.internal:11435"]));
+        assert!(requests.iter().all(|r| r.path != "/api/v1/retrieval/embedding/update"), "the embedding already names the engine");
     }
 
     /// The documents' configuration cannot be read: the chat's connection is still moved to the
