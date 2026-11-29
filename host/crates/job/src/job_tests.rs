@@ -5047,6 +5047,27 @@ fn number_and_boolean_arguments_are_taken_as_their_text() {
     assert!(detail.contains("command"), "names the argument: {detail}");
 }
 
+/// Audit 2026-11-29: a call with a wrong or missing argument name came back as a bare
+/// `arguments_mismatch`, so the model had to guess which name was wrong. The refusal names the
+/// unknown and the missing arguments and says what to send, in the job and in a helper.
+#[test]
+fn an_arguments_mismatch_names_the_unknown_and_the_missing_arguments() {
+    let job = tool_job(contract("python"));
+    let error = job.tool_arguments("run_command", &json!({"cmd": "ls", "background": "true"})).unwrap_err();
+    assert_eq!(error.message(), "arguments_mismatch");
+    assert_eq!(error.attr("unknown"), Some(&json!(["cmd"])));
+    assert_eq!(error.attr("missing"), Some(&json!(["command"])));
+    let detail = py::str_of(error.attr("detail").unwrap_or(&Value::Null));
+    assert!(detail.contains("`cmd`") && detail.contains("`command`"), "{detail}");
+    let extra = job.tool_arguments("read_file", &json!({"path": "a.py", "range": "1-9"})).unwrap_err();
+    assert_eq!((extra.attr("unknown"), extra.attr("missing")), (Some(&json!(["range"])), Some(&json!([]))));
+    // The result the model reads (the job's turn and a helper's) carries them.
+    let result = job.argument_refusal("run_command", &error);
+    assert_eq!((result["unknown"].clone(), result["missing"].clone()), (json!(["cmd"]), json!(["command"])));
+    assert!(py::str_of(&result["detail"]).contains("`command`"));
+    assert!(result["expected"]["required"].as_array().is_some_and(|r| r.contains(&json!("command"))));
+}
+
 /// Audit 2026-11-29 (collaudo-02b1e52a n3 and n5 journals): write_file build/test_server.js came back
 /// `{"ok":false,"reason":"restricted_file"}` and nothing else, while other tools tell the model to keep
 /// test data under build/; `./src/main.py` and a file over the size limit got bare codes too. Each

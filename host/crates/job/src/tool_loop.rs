@@ -1827,7 +1827,20 @@ impl Job {
         let fits = required.iter().all(|r| keys.iter().any(|k| k == r))
             && keys.iter().all(|k| required.contains(&k.as_str()) || optional.contains(&k.as_str()));
         if !fits {
-            return Err(JobError::value("arguments_mismatch"));
+            // Audit 2026-11-29: a bare code left the model guessing which name was wrong.
+            let unknown: Vec<String> = keys.iter().filter(|k| !required.contains(&k.as_str()) && !optional.contains(&k.as_str())).cloned().collect();
+            let missing: Vec<String> = required.iter().filter(|r| !keys.iter().any(|k| k == *r)).map(|r| r.to_string()).collect();
+            let quoted = |names: &[String]| names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+            let mut detail = Vec::new();
+            if !unknown.is_empty() {
+                detail.push(format!("{name} has no argument {}", quoted(&unknown)));
+            }
+            if !missing.is_empty() {
+                detail.push(format!("it needs {}", quoted(&missing)));
+            }
+            let allowed: Vec<String> = required.iter().chain(optional.iter()).map(|n| n.to_string()).collect();
+            let detail = format!("{}. Send the call again with only these arguments: {}.", detail.join("; "), quoted(&allowed));
+            return Err(JobError::value("arguments_mismatch").with("unknown", json!(unknown)).with("missing", json!(missing)).with("detail", s(&detail)));
         }
         if name == "update_plan" {
             if let Some(steps) = arguments["steps"].as_str() {
@@ -1882,6 +1895,22 @@ impl Job {
             }
         }
         Ok(arguments)
+    }
+
+    /// What the model reads when [`Self::tool_arguments`] refused a call: the reason, what it said
+    /// (`detail`, the `unknown` and `missing` names) and the tool's arguments.
+    pub fn argument_refusal(&self, name: &str, error: &JobError) -> Value {
+        let delegate = self.a().delegate;
+        let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names(delegate))]);
+        for key in ["detail", "unknown", "missing"] {
+            if let Some(value) = error.attr(key) {
+                py::set(&mut result, key, value.clone());
+            }
+        }
+        if let Some((required, optional)) = dt::tool_contract(name).filter(|_| name != "delegate" || delegate) {
+            py::set(&mut result, "expected", json!({"required": required, "optional": optional}));
+        }
+        result
     }
 
     pub fn check_feedback(&self, h: &Host<'_>, check: &Value, result: &Value) -> JR<Value> {
@@ -5482,17 +5511,7 @@ impl Job {
                     }
                     let raw_arguments = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
                     match self.tool_arguments(&name, &raw_arguments) {
-                        Err(error) if error.is("ValueError") => {
-                            let delegate = self.a().delegate;
-                            let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names(delegate))]);
-                            if let Some(detail) = error.attr("detail") {
-                                py::set(&mut result, "detail", detail.clone());
-                            }
-                            if let Some((required, optional)) = dt::tool_contract(&name).filter(|_| name != "delegate" || delegate) {
-                                py::set(&mut result, "expected", json!({"required": required, "optional": optional}));
-                            }
-                            result
-                        }
+                        Err(error) if error.is("ValueError") => self.argument_refusal(&name, &error),
                         Err(error) => return Err(error),
                         Ok(arguments) => {
                             let (result, f) = match ready.remove(&index) {

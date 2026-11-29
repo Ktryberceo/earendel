@@ -525,7 +525,12 @@ impl<'a> Subagent<'a> {
         let raw = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
         let arguments = match self.job.tool_arguments(&name, &raw) {
             Ok(arguments) => arguments,
-            Err(error) if error.is("ValueError") => return Ok(refusal(error.message(), vec![])),
+            Err(error) if error.is("ValueError") => {
+                // The same result the job's own turn reads: what was wrong and what to send.
+                let mut refused = self.job.argument_refusal(&name, &error);
+                py::set(&mut refused, "tools", Value::Array(self.allowed().iter().map(|n| s(n)).collect()));
+                return Ok(refused);
+            }
             Err(error) => return Err(error),
         };
         // A background command belongs to Arc's own turns: a helper's would outlive its report.
