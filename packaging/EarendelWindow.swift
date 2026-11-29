@@ -546,7 +546,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let line = NSStackView(views: [spinner, NSTextField(labelWithString: L("Fermo Arc…"))])
         line.spacing = 8
         line.edgeInsets = NSEdgeInsets(top: 18, left: 24, bottom: 18, right: 24)
-        let panel = NSPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        let panel = WindowChrome.panel(.zero, style: [.titled])
         panel.title = L("Earendel")
         panel.isReleasedWhenClosed = false
         panel.contentView = line
@@ -555,7 +555,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             let frame = window.frame
             panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.midY - panel.frame.height / 2))
         } else {
-            panel.center()
+            WindowChrome.place(panel)
         }
         panel.orderFrontRegardless()
         stoppingPanel = panel

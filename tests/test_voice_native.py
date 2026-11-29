@@ -109,7 +109,9 @@ class VoiceNativeTests(unittest.TestCase):
 
     def test_the_app_asks_for_the_microphone_and_is_signed_to_use_it(self):
         info = plistlib.loads((PACKAGING / 'Info.plist').read_bytes())
-        self.assertIn('microfono', info['NSMicrophoneUsageDescription'])
+        # English is the base language since 59e3f6ca; the Italian sentence is in it.lproj.
+        self.assertIn('microphone', info['NSMicrophoneUsageDescription'])
+        self.assertIn('microfono', (PACKAGING / 'it.lproj/InfoPlist.strings').read_text())
         entitlements = plistlib.loads((PACKAGING / 'Earendel.entitlements').read_bytes())
         self.assertIs(entitlements.get('com.apple.security.device.audio-input'), True)
         build = (ROOT / 'scripts/build-mac-app.sh').read_text()
