@@ -138,11 +138,19 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
             guard let self = self else { return }
             self.freeMemory.isEnabled = true
             let names = value["unloaded"] as? [String] ?? []
+            // The levels whose unload the engine refused (audit 2026-11-29 #12): named, with what to
+            // do, and the button stays for another try.
+            let refused = (value["not_unloaded"] as? [String] ?? []).joined(separator: ", ")
             if code == 200 {
                 let freed = L10n.number((value["freed_gb"] as? NSNumber)?.doubleValue ?? 0, digits: 1)
-                self.notice = names.isEmpty ? L("Nessun modello inattivo da togliere dalla memoria: chiudi qualche app e riprova.")
-                    : L("Liberati \(freed) GB: \(names.joined(separator: ", ")). Puoi avviare la verifica.")
-                self.freeMemory.isHidden = !names.isEmpty
+                if !refused.isEmpty {
+                    self.notice = names.isEmpty ? L("Memoria non liberata: il motore non ha tolto dalla memoria \(refused). Riprova; se succede ancora, riavvia Earendel.")
+                        : L("Liberati \(freed) GB: \(names.joined(separator: ", ")). Il motore non ha tolto dalla memoria \(refused): riprova; se succede ancora, riavvia Earendel.")
+                } else {
+                    self.notice = names.isEmpty ? L("Nessun modello inattivo da togliere dalla memoria: chiudi qualche app e riprova.")
+                        : L("Liberati \(freed) GB: \(names.joined(separator: ", ")). Puoi avviare la verifica.")
+                }
+                self.freeMemory.isHidden = !names.isEmpty && refused.isEmpty
             } else {
                 self.notice = L("Memoria non liberata: il motore non ha risposto.")
             }

@@ -164,6 +164,8 @@
 "Nessun modello inattivo da togliere dalla memoria: chiudi qualche app e riprova." = "No idle model to unload from memory: close some apps and try again.";
 "Liberati %@ GB: %@. Puoi avviare la verifica." = "Freed %@ GB: %@. You can start the check.";
 "Memoria non liberata: il motore non ha risposto." = "Memory not freed: the engine did not answer.";
+"Memoria non liberata: il motore non ha tolto dalla memoria %@. Riprova; se succede ancora, riavvia Earendel." = "Memory not freed: the engine did not unload %@. Try again; if it happens again, restart Earendel.";
+"Liberati %@ GB: %@. Il motore non ha tolto dalla memoria %@: riprova; se succede ancora, riavvia Earendel." = "Freed %@ GB: %@. The engine did not unload %@: try again; if it happens again, restart Earendel.";
 "Arresto del lavoro della verifica…" = "Stopping the check’s job…";
 "Arresto non confermato. Il report parziale resta disponibile." = "Stop not confirmed. The partial report is still available.";
 "Backend non raggiungibile. Puoi esportare l’ultimo report parziale salvato." = "Backend not reachable. You can export the last partial report saved.";
