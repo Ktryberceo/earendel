@@ -372,7 +372,8 @@ fn a_write_onto_a_file_too_large_to_keep_says_why() {
     std::fs::create_dir_all(&root).unwrap();
     let root = Temp(root.canonicalize().unwrap());
     std::fs::write(root.0.join("main.py"), "print('main')\n").unwrap();
-    let table = "1,2,3\n".repeat(40_000);
+    // Past the size a previous version is kept at (MAX_OTHER_HASH_BYTES): a recording, not text.
+    let table = vec![0u8; (earendel_sandbox::terminal::MAX_OTHER_HASH_BYTES as usize) + 1];
     std::fs::write(root.0.join("big.csv"), &table).unwrap();
     let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
     let ws = RustWs::open_at(&root.0, &config, None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
@@ -385,7 +386,7 @@ fn a_write_onto_a_file_too_large_to_keep_says_why() {
     assert!(refused.is("ValueError"), "{refused:?}");
     let detail = refused.attr("plan_error").and_then(Value::as_str).unwrap_or_default().to_string();
     assert!(detail.contains("big.csv") && detail.contains("another path"), "{detail}");
-    assert_eq!(std::fs::read_to_string(root.0.join("big.csv")).unwrap(), table, "left as it was");
+    assert!(std::fs::read(root.0.join("big.csv")).unwrap() == table, "left as it was");
 }
 
 /// collaudo-app, build 23 (progetto-3753cb058ab5): the football job delivered index.html and a tkinter

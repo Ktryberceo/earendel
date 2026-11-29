@@ -62,16 +62,15 @@ pub fn skipped_folder(name: &str) -> bool {
     crate::paths::restricted_piece(name) || matches!(name, "venv" | "env" | "dist-packages" | "site-packages")
 }
 
-/// The sources a tolerant listing holds, by count and total size: past them a file is listed apart
-/// (`other_files`). Higher than the strict limits (128 files, 1 MiB) because commands make files
-/// in the project here (audit 2026-11-29: a scaffold or 128 generated text files hid the rest and
-/// refused every new file). Every tool call reads and hashes them, so they stay bounded.
-pub const TOLERANT_MAX_FILES: usize = 1024;
-pub const TOLERANT_MAX_SOURCE_BYTES: u64 = 8 * 1024 * 1024;
+/// The size of one source in a project whose commands may write in it (or ever did): a text file up
+/// to this size is listed, read and written like any source, however many the project holds; a
+/// larger one is followed apart (`other_files`) and reached with commands. There is no count or
+/// total: a project holds what it needs (audit 2026-11-29: 128, then 1024 files hid the rest), and
+/// what is bounded is what one message to the model carries (the job pages its listings). Contents
+/// are hashed once per change of a file's size, times and inode, not at every listing.
+pub const TOLERANT_MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 
-/// A file other than a source that the journal still follows, at most this many and this large
-/// (a larger file is listed by size and time, not by content).
-pub const MAX_OTHER_FILES: usize = 512;
+/// A file other than a source is followed by its content up to this size, by its size and time past it.
 pub const MAX_OTHER_HASH_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Programs that exist only to act on the Mac or to gain rights: refused by name in `Protected`,

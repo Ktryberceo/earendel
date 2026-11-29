@@ -16,7 +16,7 @@ use crate::workspace::{
     digest, Error, Kind, Result, Row, Workspace, MAX_FILES, MAX_SOURCE_BYTES, MEMORY_FILE,
     MEMORY_MAX_BYTES,
 };
-use crate::{WorkspaceError, MAX_FILE_BYTES};
+use crate::WorkspaceError;
 
 /// `read_output`'s default `limit` (`1024 * 1024`).
 pub const READ_OUTPUT_LIMIT: usize = 1024 * 1024;
@@ -102,14 +102,14 @@ pub(crate) fn is_symlink(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// What stands for the content of a file that is not a source: its SHA-256, read without following
-/// a link; for a file too large to read each time, its size and modification time.
-fn other_digest(root: &crate::fsops::Root, path: &str, info: &std::fs::Metadata) -> Option<String> {
+/// What says a file is unchanged since it was hashed: its size, modification and change times (in
+/// nanoseconds) and its inode.
+pub(crate) type Stamp = (u64, i128, i128, u64);
+
+fn stamp(info: &std::fs::Metadata) -> Stamp {
     use std::os::unix::fs::MetadataExt;
-    if info.len() > crate::terminal::MAX_OTHER_HASH_BYTES {
-        return Some(format!("size-{}-mtime-{}", info.len(), info.mtime()));
-    }
-    root.bytes(path, false, info.len() as usize + 1).ok().map(|payload| digest(&payload))
+    let ns = |s: i64, n: i64| i128::from(s) * 1_000_000_000 + i128::from(n);
+    (info.len(), ns(info.mtime(), info.mtime_nsec()), ns(info.ctime(), info.ctime_nsec()), info.ino())
 }
 
 /// The host directories `_sources` and `remove_stray_outputs` skip at the root.
@@ -213,8 +213,10 @@ impl Workspace {
     /// The listing of a workspace whose commands may write in the project
     /// ([`crate::terminal::Terminal::tolerant`]): the same sources, but what a command left that is
     /// no source is skipped, never an error. Folders tools generate, hidden folders and links are
-    /// not walked; a file with a restricted name or a link is left out; a file that is not text,
-    /// is too large, or comes after the source limits goes to `others` when the caller asks.
+    /// not walked; a file with a restricted name or a link is left out; every text file up to
+    /// [`Workspace::source_file_limit`] is a source, however many there are, and a file that is not
+    /// text or is larger goes to `others` when the caller asks. Contents come from
+    /// [`Workspace::hashes`] while a file's stamp is unchanged.
     fn walk_tolerant(
         &self,
         base: PathBuf,
@@ -234,7 +236,7 @@ impl Workspace {
         });
         dirs.sort();
         names.sort();
-        let (max_files, max_source_bytes) = self.tolerant_limits();
+        let limit = self.source_file_limit() as u64;
         for name in names {
             let path = join(&relative, &name);
             if parts(&path, false).is_err() {
@@ -245,23 +247,26 @@ impl Workspace {
             if !info.is_file() {
                 continue;
             }
-            let source = (info.len() <= MAX_FILE_BYTES as u64)
-                .then(|| self.root.read(&path, false).ok())
-                .flatten()
-                .filter(|payload| std::str::from_utf8(payload).is_ok())
-                .filter(|payload| *total + payload.len() as u64 <= max_source_bytes && rows.len() < max_files);
-            match source {
-                Some(payload) => {
-                    *total += payload.len() as u64;
-                    rows.push(Row { path, bytes: payload.len() as u64, sha256: digest(&payload), kind: Kind::Source, executable: false, mode: None });
+            let hashed = if info.len() <= limit || (others.is_some() && info.len() <= crate::terminal::MAX_OTHER_HASH_BYTES) {
+                self.hashed(&path, &info)
+            } else {
+                None
+            };
+            match hashed {
+                Some((sha256, true)) if info.len() <= limit => {
+                    *total += info.len();
+                    rows.push(Row { path, bytes: info.len(), sha256, kind: Kind::Source, executable: false, mode: None });
                 }
-                None => {
+                hashed => {
                     if let Some(others) = others.as_deref_mut() {
-                        if others.len() < crate::terminal::MAX_OTHER_FILES {
-                            if let Some(sha256) = other_digest(&self.root, &path, &info) {
-                                others.push(Row { path, bytes: info.len(), sha256, kind: Kind::Other, executable: false, mode: None });
+                        let sha256 = match hashed {
+                            Some((sha256, _)) => sha256,
+                            None => {
+                                use std::os::unix::fs::MetadataExt;
+                                format!("size-{}-mtime-{}", info.len(), info.mtime())
                             }
-                        }
+                        };
+                        others.push(Row { path, bytes: info.len(), sha256, kind: Kind::Other, executable: false, mode: None });
                     }
                 }
             }
@@ -270,6 +275,25 @@ impl Workspace {
             self.walk_tolerant(base.join(&name), join(&relative, &name), rows, total, others)?;
         }
         Ok(())
+    }
+
+    /// A project file's SHA-256 and whether it is UTF-8 text, read without following a link, or
+    /// from [`Workspace::hashes`] when its stamp has not changed since; None when it cannot be read.
+    fn hashed(&self, path: &str, info: &std::fs::Metadata) -> Option<(String, bool)> {
+        let now = stamp(info);
+        if let Some((seen, sha256, text)) = self.hashes.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
+            if *seen == now {
+                return Some((sha256.clone(), *text));
+            }
+        }
+        let payload = self.root.bytes(path, false, info.len() as usize + 1).ok()?;
+        // Changed while it was read: hashed again at the next listing.
+        if payload.len() as u64 != info.len() {
+            return None;
+        }
+        let found = (digest(&payload), std::str::from_utf8(&payload).is_ok());
+        self.hashes.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_owned(), (now, found.0.clone(), found.1));
+        Some(found)
     }
 
     /// The project files a tolerant listing does not hold as sources (a picture a program drew, a
@@ -444,7 +468,7 @@ impl Workspace {
 
     /// `read_file(relative_path)`
     pub fn read_file(&self, relative_path: &str) -> Result<String> {
-        let payload = self.root.read(relative_path, false)?;
+        let payload = self.root.bytes(relative_path, false, self.source_file_limit())?;
         String::from_utf8(payload).map_err(|_| WorkspaceError::BinarySource.into())
     }
 
@@ -452,7 +476,7 @@ impl Workspace {
     /// absence) is kept in the history for `rollback_file`; verified artifacts are invalidated.
     pub fn write_file(&mut self, relative_path: &str, text: &str) -> Result<Written> {
         let payload = text.as_bytes();
-        if payload.len() > MAX_FILE_BYTES {
+        if payload.len() > self.source_file_limit() {
             return Err(WorkspaceError::FileTooLarge.into());
         }
         if self.writes_held() {
@@ -476,9 +500,9 @@ impl Workspace {
             && self.tolerant
             && self.root.path().join(relative_path).symlink_metadata().is_ok_and(|info| info.is_file());
         let previous = if old_row.is_some() {
-            Some(self.root.read(relative_path, false)?)
+            Some(self.root.bytes(relative_path, false, self.source_file_limit())?)
         } else if unlisted {
-            match self.root.read(relative_path, false) {
+            match self.root.bytes(relative_path, false, crate::terminal::MAX_OTHER_HASH_BYTES as usize) {
                 Err(crate::fsops::FsError::Workspace(WorkspaceError::FileTooLarge)) => {
                     return Err(WorkspaceError::PreviousVersionTooLarge.into());
                 }
@@ -527,7 +551,7 @@ impl Workspace {
         if !self.sources()?.iter().any(|row| row.path == relative_path) {
             return Err(WorkspaceError::FileMissing.into());
         }
-        let previous = self.root.read(relative_path, false)?;
+        let previous = self.root.bytes(relative_path, false, self.source_file_limit())?;
         let snapshot = format!(".earendel/history/{}", uuid4_hex());
         self.root.atomic(&snapshot, &previous, true, 0o600)?;
         self.root
@@ -575,7 +599,8 @@ impl Workspace {
                     Ok(())
                 })?,
             Some(snapshot) => {
-                let payload = self.root.read(&snapshot, true)?;
+                // A previous version is a source, or a file kept whole before a write over it.
+                let payload = self.root.bytes(&snapshot, true, crate::terminal::MAX_OTHER_HASH_BYTES as usize)?;
                 let rows = self.sources()?;
                 let total = rows
                     .iter()

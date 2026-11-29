@@ -385,6 +385,9 @@ pub struct Workspace {
     /// Listings skip what they cannot hold instead of failing: once commands may write in the
     /// project (or ever did: [`TOLERANT_MARK`]), a picture, a node_modules/ or a link is expected.
     pub(crate) tolerant: bool,
+    /// A tolerant listing's file contents by path: (size, mtime, ctime, inode) when read, its
+    /// SHA-256 and whether it is UTF-8 text. A file whose stamp is unchanged is not read again.
+    pub(crate) hashes: Mutex<HashMap<String, (crate::files::Stamp, String, bool)>>,
     /// What Python tests reach with `patch.object` (crate unit tests only).
     #[cfg(test)]
     pub(crate) hooks: Mutex<Hooks>,
@@ -428,20 +431,14 @@ impl Workspace {
         (MAX_FILES, MAX_SOURCE_BYTES, MAX_ARCHIVE_BYTES)
     }
 
-    /// The sources a tolerant listing holds: [`crate::terminal::TOLERANT_MAX_FILES`] and
-    /// [`crate::terminal::TOLERANT_MAX_SOURCE_BYTES`] while the level lets commands write (what
-    /// the job checks too), the strict limits for a marked project opened at the strict level;
-    /// the tests' patched limits when set.
-    pub(crate) fn tolerant_limits(&self) -> (usize, u64) {
-        let (files, bytes, _) = self.limits();
-        #[cfg(test)]
-        if self.hooks.lock().unwrap_or_else(|e| e.into_inner()).limits.is_some() {
-            return (files, bytes);
-        }
-        if self.terminal.tolerant() {
-            (crate::terminal::TOLERANT_MAX_FILES, crate::terminal::TOLERANT_MAX_SOURCE_BYTES)
+    /// The size of one source file: [`MAX_FILE_BYTES`] for a strict project, and
+    /// [`crate::terminal::TOLERANT_MAX_FILE_BYTES`] for a project whose commands may write in it (or
+    /// ever did: the mark decides, whatever level it is opened at), which has no count or total.
+    pub fn source_file_limit(&self) -> usize {
+        if self.tolerant {
+            crate::terminal::TOLERANT_MAX_FILE_BYTES
         } else {
-            (files, bytes)
+            MAX_FILE_BYTES
         }
     }
 
@@ -703,6 +700,7 @@ impl Workspace {
             live: None,
             terminal: crate::terminal::Terminal::Strict,
             tolerant: false,
+            hashes: Mutex::new(HashMap::new()),
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -754,6 +752,7 @@ impl Workspace {
             live: Some(live),
             terminal: self.terminal,
             tolerant: self.tolerant,
+            hashes: Mutex::new(HashMap::new()),
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),

@@ -2556,6 +2556,17 @@ impl Job {
                     if let Some(read) = self.read_input(&py::str_of(&path), &arg("page")) {
                         return Ok((Some(read), None));
                     }
+                    // A file the project holds that is no source (not text, or larger than one
+                    // source): it exists, and commands read it in parts (audit 2026-11-29).
+                    let shown = py::str_of(&path);
+                    if let Some(other) = py::list(&h.workspace.list_other_files().unwrap_or(Value::Null)).iter().find(|r| py::str_of(get(r, "path")) == shown) {
+                        let detail = format!(
+                            "{shown} exists ({} bytes) but is not a source read_file shows: it is not UTF-8 text, or larger than {} MiB. Read parts of it with run_command: head -c 2000, sed -n '1,80p', grep -n 'word'.",
+                            get(other, "bytes"),
+                            earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES >> 20
+                        );
+                        return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("not_a_source")), ("path", path.clone()), ("detail", s(&detail))])), None));
+                    }
                     return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("file_missing")), ("files", sorted_paths())])), None));
                 };
                 let content = h.workspace.read_file(&path)?;

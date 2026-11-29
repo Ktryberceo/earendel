@@ -699,7 +699,7 @@ impl Job {
     fn plan_limits_checked(&self, snapshot: Map<String, Value>) -> JR<Map<String, Value>> {
         if !self.kind.tool_loop {
             // The plan engine frames every source in one context and its review, both bounded by
-            // the workspace limits. The protected listing holds more (up to TOLERANT_MAX_FILES),
+            // the workspace limits. The protected listing holds every source the project has,
             // which answered invalid_framed_context or invalid_review_source round after round
             // (review 2026-11-29): past the limits the job stops at once and says why.
             let ws = self.cfg().ws;

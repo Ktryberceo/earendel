@@ -942,3 +942,25 @@ fn a_write_beside_a_background_command_is_journaled_as_its_own_file_only() {
     assert_eq!(files, [json!("main.py")], "{rows:?}");
     assert_eq!(read(&t.0, "main.py").as_deref(), Some("print('changed')\n"));
 }
+
+/// Audit 2026-11-29: a file the project holds that is no source (not text, or past the size of one)
+/// answered `file_missing` with the listing, as if it did not exist. read_file says it exists and
+/// how to read it in parts.
+#[test]
+fn read_file_of_a_file_listed_apart_says_it_exists_and_how_to_read_it() {
+    let t = Temp::new("not-a-source");
+    write(&t.0, "main.py", "print('ok')\n");
+    std::fs::write(t.0.join("trace.log"), "line\n".repeat(earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES / 5 + 1)).unwrap();
+    let ws = RustWs::open_at(&t.0, &config(), None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel);
+    let contract = json!({"request": "Leggi il log.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract, s("fixture-model"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let (answer, _) = crate::bridge::block_on(job.guarded_call(&h, "read_file", &json!({"path": "trace.log"}), 1)).unwrap();
+    assert_eq!(answer["reason"], json!("not_a_source"), "{answer}");
+    assert!(answer["detail"].as_str().is_some_and(|d| d.contains("trace.log exists") && d.contains("sed -n")), "{answer}");
+    let (missing, _) = crate::bridge::block_on(job.guarded_call(&h, "read_file", &json!({"path": "nothing.txt"}), 2)).unwrap();
+    assert_eq!(missing["reason"], json!("file_missing"), "{missing}");
+}

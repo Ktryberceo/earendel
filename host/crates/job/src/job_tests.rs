@@ -1645,14 +1645,15 @@ fn read_file_gives_an_attached_recording_as_its_transcript_with_times() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Audit 2026-11-29: the job refused every new file once the project held 128 text files or 1 MiB,
-/// even in the protected terminal, where commands make files in the project and the sandbox's
-/// listing holds up to TOLERANT_MAX_FILES. Strict keeps its limits, and the refusal now says why.
+/// Audit 2026-11-29: the job refused every new file once the project held 128 text files or 1 MiB
+/// (then 1024 files or 8 MiB), and every edit of a file above 128 KiB, even in the protected
+/// terminal, where a project holds as many sources as it needs. Strict keeps its limits, and the
+/// refusal says why.
 #[test]
 fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
     let call_on = |level: &str| {
         let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
-        for i in 0..200 {
+        for i in 0..2000 {
             ws.files.lock().unwrap().insert(format!("data/f{i}.txt"), format!("row {i}\n"));
         }
         *ws.level.lock().unwrap() = level.to_string();
@@ -1668,6 +1669,26 @@ fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
     };
     let (answer, written) = call_on("protected");
     assert!(written && answer["ok"] != json!(false), "{answer}");
+    // A 300 KB source is edited in place there; at the strict level it is past one file's size.
+    let edit_on = |level: &str| {
+        let lock = format!("{{\"v\": 3, \"pad\": \"{}\"}}\n", "x".repeat(300 * 1024));
+        let ws = MemWs::with(&[("package-lock.json", lock.as_str())]);
+        *ws.level.lock().unwrap() = level.to_string();
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(80);
+        let arguments = job.tool_arguments("apply_edit", &json!({"path": "package-lock.json", "old": "\"v\": 3", "new": "\"v\": 4"})).unwrap();
+        let answer = block(job.call_tool(&h, "apply_edit", &arguments, 1)).unwrap().0.unwrap();
+        let edited = ws.files.lock().unwrap()["package-lock.json"].starts_with("{\"v\": 4");
+        (answer, edited)
+    };
+    let (answer, edited) = edit_on("protected");
+    assert!(edited && answer["ok"] != json!(false), "{answer}");
+    let (answer, edited) = edit_on("");
+    assert!(!edited && answer["reason"] == json!("file_too_large"), "{answer}");
+    assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 KiB")), "{answer}");
     let (answer, written) = call_on("");
     assert!(!written, "{answer}");
     assert_eq!(answer["reason"], json!("source_limit"), "{answer}");

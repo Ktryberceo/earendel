@@ -545,10 +545,18 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
         }
         changes.push((path.clone(), s(&updated)));
     }
+    // Where commands write in the project (any level but strict) a project holds as many sources as
+    // it needs, each up to the sandbox's TOLERANT_MAX_FILE_BYTES (audit 2026-11-29: 128 files, then
+    // 1024, then 128 KiB a file refused writes a real project needs); what is bounded is one message,
+    // by the plan's own size. Strict keeps the workspace's limits. The plan engine keeps them at every
+    // level: it frames every source in one context.
+    let raised = a.tool_loop && workspace.terminal() != "strict";
+    let max_file_bytes = if raised { earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES } else { cfg.ws.max_file_bytes };
     for (path, content) in &changes {
         let size = py::encode(content).map(|b| b.len()).unwrap_or(0);
-        if size > cfg.ws.max_file_bytes {
-            return Err(JobError::value("file_too_large"));
+        if size > max_file_bytes {
+            let detail = format!("One file may hold at most {} here: split it into smaller files.", if raised { format!("{} MiB", max_file_bytes >> 20) } else { format!("{} KiB", max_file_bytes >> 10) });
+            return Err(JobError::value("file_too_large").with("plan_error", s(&detail)));
         }
         let key = py::str_of(path);
         match sizes.iter_mut().find(|(k, _, _)| *k == key) {
@@ -557,20 +565,11 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
         }
     }
     let total: f64 = sizes.iter().map(|(_, _, b)| py::num(b).unwrap_or(0.0)).sum();
-    // Where commands write in the project (any level but strict) the sandbox's listing holds more
-    // sources, and these are its limits; strict keeps the workspace's (audit 2026-11-29: the job
-    // refused every new file past 128 even there). Past them a new file would push another out
-    // of the listing, so it is still refused, with the reason. The plan engine keeps the
-    // workspace's limits at every level: it frames every source in one context.
-    let (max_files, max_bytes) = if !a.tool_loop || workspace.terminal() == "strict" {
-        (cfg.ws.max_files, cfg.ws.max_source_bytes as u64)
-    } else {
-        (earendel_sandbox::terminal::TOLERANT_MAX_FILES, earendel_sandbox::terminal::TOLERANT_MAX_SOURCE_BYTES)
-    };
-    if sizes.len() > max_files || total > max_bytes as f64 {
+    if !raised && (sizes.len() > cfg.ws.max_files || total > cfg.ws.max_source_bytes as f64) {
         let detail = format!(
-            "The project holds the most source files the job can track ({max_files} files, {} MB of text). Delete files you no longer need or put generated data under build/, then write again.",
-            max_bytes >> 20
+            "The project holds the most source files the job can track ({} files, {} MB of text). Delete files you no longer need or put generated data under build/, then write again.",
+            cfg.ws.max_files,
+            cfg.ws.max_source_bytes >> 20
         );
         return Err(JobError::value("source_limit").with("plan_error", s(&detail)));
     }

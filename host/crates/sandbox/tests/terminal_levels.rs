@@ -69,7 +69,8 @@ fn what_tools_leave_behind_never_breaks_the_listing() {
     std::fs::write(root.join(".git/HEAD"), "ref").unwrap();
     std::fs::write(root.join(".gitignore"), "target\n").unwrap();
     std::fs::write(root.join("id_rsa"), "key").unwrap();
-    std::fs::write(root.join("big.csv"), "1,2,3\n".repeat(40_000)).unwrap();
+    // Past the size of one source (audit 2026-11-29: 128 KiB then, TOLERANT_MAX_FILE_BYTES now).
+    std::fs::write(root.join("big.csv"), "1,2,3\n".repeat(earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES / 6 + 1)).unwrap();
     std::os::unix::fs::symlink(top.join("outside/secret.txt"), root.join("link.txt")).unwrap();
     std::os::unix::fs::symlink(top.join("outside"), root.join("linked")).unwrap();
     let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
@@ -324,32 +325,45 @@ fn protected_commands_can_use_python_multiprocessing() {
     assert_eq!(report.stdout, "closed\n", "{report:?}");
 }
 
-/// Audit 2026-11-29: in the protected terminal the listing stopped at 128 files / 1 MiB, so once a
-/// command had made that many text files, files late in the alphabet did not exist for the job and
-/// a full listing refused every new file. The listing now holds up to
-/// TOLERANT_MAX_FILES / TOLERANT_MAX_SOURCE_BYTES; a write and its rollback work past 128 files.
+/// Audit 2026-11-29: in the protected terminal the listing stopped at 128 files / 1 MiB, then at
+/// 1024 files / 8 MiB, so files late in the alphabet did not exist for the job, and a source above
+/// 128 KiB (a lock file, a generated module) could be neither read nor edited. The project may hold
+/// as many sources as it needs: every text file up to TOLERANT_MAX_FILE_BYTES is listed, read and
+/// written; what is bounded is what one message carries (the job pages its listings). The same
+/// project opened afterwards at the strict level (the preview, the undo) lists the same files.
 #[test]
-fn protected_listing_holds_more_than_128_files_and_writes_go_on() {
-    use earendel_sandbox::terminal::{TOLERANT_MAX_FILES, TOLERANT_MAX_SOURCE_BYTES};
-    assert!(TOLERANT_MAX_FILES >= 1000 && TOLERANT_MAX_SOURCE_BYTES >= 8 << 20);
-    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+fn protected_listing_holds_every_source_and_large_ones_are_read_and_written() {
+    use earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES;
+    assert!(TOLERANT_MAX_FILE_BYTES >= 8 << 20);
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
     workspace.write_file("main.py", "print(1)\n").unwrap();
-    let report = sh(&mut workspace, "mkdir -p data && for i in $(seq 1 200); do echo row $i > data/f$i.txt; done");
+    let report = sh(&mut workspace, "mkdir -p data && for i in $(seq 1 3000); do echo row $i > data/f$i.txt; done && head -c 9437184 /dev/zero | tr '\\0' a > data/big.txt");
     assert!(report.ok, "{report:?}");
     let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
-    assert_eq!(sources.len(), 201, "{sources:?}");
-    assert!(sources.contains(&"main.py".to_string()), "a file late in the alphabet is listed");
+    assert_eq!(sources.len(), 3001, "every text file up to the size of one source is listed");
+    assert!(sources.contains(&"main.py".to_string()) && !sources.contains(&"data/big.txt".to_string()));
+    let others: Vec<String> = workspace.other_files().unwrap().into_iter().map(|r| r.path).collect();
+    assert_eq!(others, ["data/big.txt"], "past the size of one source a file is followed apart");
+    // A source above the old 128 KiB per file: listed, read, written, rolled back.
+    let lock = format!("{{\"lockfileVersion\": 3, \"pad\": \"{}\"}}\n", "x".repeat(300 * 1024));
+    std::fs::write(top.join("project/package-lock.json"), &lock).unwrap();
+    assert!(workspace.sources().unwrap().iter().any(|r| r.path == "package-lock.json"));
+    assert_eq!(workspace.read_file("package-lock.json").unwrap(), lock);
+    let edited = lock.replace("\"lockfileVersion\": 3", "\"lockfileVersion\": 4");
+    workspace.write_file("package-lock.json", &edited).unwrap();
     workspace.write_file("zz_new.py", "x = 1\n").unwrap();
     workspace.write_file("main.py", "print(2)\n").unwrap();
     workspace.rollback_file("main.py").unwrap();
     assert_eq!(workspace.read_file("main.py").unwrap(), "print(1)\n");
-    workspace.rollback_file("zz_new.py").unwrap();
-    assert_eq!(workspace.sources().unwrap().len(), 201);
-    // The same project opened at the strict level (the job then checks the strict limits) is
-    // listed tolerantly, at the strict limits: the rest is listed apart.
+    workspace.rollback_file("package-lock.json").unwrap();
+    assert_eq!(workspace.read_file("package-lock.json").unwrap(), lock);
+    workspace.delete_file("data/f1.txt").unwrap();
+    workspace.rollback_file("data/f1.txt").unwrap();
+    assert_eq!(workspace.sources().unwrap().len(), 3003);
+    // Opened again at the strict level: the mark, not the level, decides how it is listed.
     let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).unwrap().to_string();
-    let strict = Workspace::new(&_top.join("project"), &HostConfig { python, support_dir: None }).unwrap();
-    assert_eq!(strict.sources().unwrap().len(), earendel_sandbox::workspace::MAX_FILES);
+    let strict = Workspace::new(&top.join("project"), &HostConfig { python, support_dir: None }).unwrap();
+    assert_eq!(strict.sources().unwrap().len(), 3003);
 }
 
 /// A guarded write onto a file that exists but is not a source (listed apart: not text, or past
@@ -366,11 +380,18 @@ fn a_write_onto_a_file_listed_apart_is_rolled_back_to_it() {
     assert_eq!(workspace.read_file("chart.png").unwrap(), "a,b\n");
     workspace.rollback_file("chart.png").unwrap();
     assert_eq!(std::fs::read(top.join("project/chart.png")).unwrap(), picture, "the person's file is back");
+    // A 240 KB table is a source now (audit 2026-11-29): written and rolled back like one.
     let table = "1,2,3\n".repeat(40_000);
-    std::fs::write(top.join("project/big.csv"), &table).unwrap();
+    std::fs::write(top.join("project/table.csv"), &table).unwrap();
+    workspace.write_file("table.csv", "a,b\n").unwrap();
+    workspace.rollback_file("table.csv").unwrap();
+    assert_eq!(std::fs::read_to_string(top.join("project/table.csv")).unwrap(), table);
+    // Past the size a previous version is kept at, the write is refused and the file left alone.
+    let recording = vec![0u8; (earendel_sandbox::terminal::MAX_OTHER_HASH_BYTES as usize) + 1];
+    std::fs::write(top.join("project/big.csv"), &recording).unwrap();
     // Its own reason (review 2026-11-29): file_too_large read as the new content being too large.
     assert_eq!(workspace.write_file("big.csv", "a,b\n").unwrap_err().to_string(), "previous_version_too_large");
-    assert_eq!(std::fs::read_to_string(top.join("project/big.csv")).unwrap(), table, "left as it was");
+    assert!(std::fs::read(top.join("project/big.csv")).unwrap() == recording, "left as it was");
 }
 
 /// Audit 2026-11-29: /dev/stdout, /dev/stderr, /dev/stdin, /dev/fd/N and /dev/zero were closed in
