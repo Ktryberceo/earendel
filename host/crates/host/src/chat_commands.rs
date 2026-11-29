@@ -751,7 +751,24 @@ where
         // An input named like an attachment is not written: the person's file is kept, and the reply says so.
         let shadowed: Vec<String> = all_typed.iter().filter(|(name, _)| taken.iter().any(|t| t == name)).map(|(name, _)| name.clone()).collect();
         let typed: Vec<(String, String)> = all_typed.into_iter().filter(|(name, _)| !taken.iter().any(|t| t == name)).collect();
+        let refused = !dropped.is_empty();
         let not_written = crate::chat_agent::dropped_inputs_line(&Value::Array(dropped), &shadowed);
+        // A typed input that cannot be written (its name, its shape): the command would run without it and
+        // fail, so it does not run, and the reply names each one and why (audit 2026-11-29).
+        if let (true, Some(line)) = (refused, &not_written) {
+            lp.declare_message(&turn.item("chat_id")?, &turn.item("message_id")?, &turn.item("auth")?, line, &[])?;
+            turn.update(fields(vec![
+                ("outcome", json!("fallita")),
+                ("phase", json!("fallita")),
+                ("notice", json!(line)),
+                ("settled", json!(true)),
+            ]))?;
+            if let Some(trace) = &trace {
+                trace.emit("error", fields(vec![("error", json!("invalid_request"))]))?;
+                trace.finish("failed")?;
+            }
+            return Ok(());
+        }
         for (name, text) in &typed {
             sandbox.add_input(name, text.as_bytes())?;
         }

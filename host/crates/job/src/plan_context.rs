@@ -330,6 +330,17 @@ pub fn context(job: &Job, h: &Host<'_>) -> JR<Value> {
         c.insert("runtime".into(), runtime.clone());
         c.insert("role".into(), py::idx(&contract, "role")?.clone());
         c.insert("source".into(), Value::Object(snapshot.clone()));
+        // A project larger than this message: the sources left out are named, so the plan neither
+        // recreates nor deletes them by mistake (coordinator, 2026-11-29).
+        let omitted = job.st().frame_omitted.clone();
+        if !omitted.is_empty() {
+            let shown: Vec<&String> = omitted.iter().take(200).collect();
+            c.insert("sources_not_shown".into(), json!({
+                "count": omitted.len(),
+                "paths": shown,
+                "note": "These project files exist but are not in this message (the project is larger than it). Leave them as they are unless the request needs one; to change one, write it whole only if you know its content.",
+            }));
+        }
         c.insert("source_sha256".into(), Value::Object(source_hashes.clone()));
         let iteration = history
             .iter()

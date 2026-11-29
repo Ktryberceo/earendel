@@ -1892,9 +1892,16 @@ except (SyntaxError, ValueError) as e:
                 "detail": "Give one package name, optionally with a version (pandas==3.1, express@5): no spaces, options or other words."}));
         }
         let bare = crate::offline::bare_name(name);
+        // A name the local copy holds for another Python (none, or other wheels, for this one) is a pip
+        // package all the same: it comes
+        // from PyPI for this job's Python (item 8 of 2026-11-29: it answered «ecosystem_needed»).
         let ecosystem = asked.map(str::to_owned).or_else(|| {
             let packages = crate::toolchains::offline_packages()?;
-            crate::offline::find(&packages, &self.tools.python, name, "").ok().map(|(eco, _, _)| eco)
+            match crate::offline::find(&packages, &self.tools.python, name, "") {
+                Ok((eco, _, _)) => Some(eco),
+                Err(_) if !crate::offline::python_tags_listing(&packages, &crate::offline::bare_name(name)).is_empty() => Some("pip".to_owned()),
+                Err(_) => None,
+            }
         });
         let Some(ecosystem) = ecosystem else {
             return Ok(json!({"ok": false, "reason": "ecosystem_needed", "package": package,

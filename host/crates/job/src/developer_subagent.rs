@@ -348,7 +348,10 @@ impl<'a> Subagent<'a> {
     }
 
     fn opening(&self) -> JR<Vec<Value>> {
+        let (place, network) = crate::developer_tools::subagent_place(&self.h.workspace.terminal());
         let system = INSTRUCTION
+            .replace("{place}", place)
+            .replace("{network}", network)
             .replace("{rule}", rule(&self.kind))
             .replace("{calls}", &MAX_CALLS_PER_TURN.to_string())
             .replace("{reads}", &crate::developer_tools::MAX_READS_PER_TURN.to_string())

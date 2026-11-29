@@ -184,7 +184,10 @@ pub const TERMINAL_LIBRARIES: &str = "Libraries: pip install NAME for Python, np
 pub const TERMINAL_WALL_STRICT: &str = "Outside the project the terminal is closed: no network except the loopback ports in $EARENDEL_TEST_PORTS, and nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
 /// The other passages of [`TOOL_INSTRUCTION`] a strict job reads as they were before the registry
 /// proxy (2026-11-29), byte for byte: (the text now, the strict text).
-pub const STRICT_PASSAGES: [(&str, &str); 3] = [
+pub const STRICT_PASSAGES: [(&str, &str); 4] = [
+    // The protected terminal reaches the registries (review 2026-11-29: the role line still said
+    // «offline» there); only the strict one is offline.
+    ("working in a local project workspace", "working in a local, offline project workspace"),
     (
         "python3, pip and pytest are one Python, the project's own (build/venv).\n  Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).\n  Programs and tests may call",
         "python3, pip and pytest are one Python, the project's own (build/venv). Libraries come from the\n  offline mirror (the read_skill tool with name offline-packages lists them; it is a tool, not a command): pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. Programs and\n  tests may call",
@@ -218,7 +221,6 @@ pub fn instruction_with(instruction: &str, level: &str, web: bool) -> String {
             let mut text = instruction.to_string();
             for (closed, opened) in [
                 (TERMINAL_WALL, TERMINAL_OPEN),
-                ("in a local, offline project workspace", "in a local project workspace"),
                 ("They download from the official registries;", "They download from the internet (pypi.org, registry.npmjs.org, crates.io);"),
                 // The instruction without a shell still names only the mirror.
                 ("offline-packages lists them; it is a tool, not a command):", "offline-packages lists them; it is a tool, not a command) or, in this open terminal, from the internet:"),
@@ -241,6 +243,15 @@ pub fn instruction_with(instruction: &str, level: &str, web: bool) -> String {
         text = text.replacen("<workspace>\n", &format!("<workspace>\n{line}\n"), 1);
     }
     text
+}
+/// The subagent's opening at the job's terminal `level`: where it works and what the network is, as for
+/// the job itself (review 2026-11-29: it said «offline» and «There is no network» at every level).
+pub fn subagent_place(level: &str) -> (&'static str, &'static str) {
+    match level {
+        "open" => ("a local project workspace", "The terminal is the Mac's own, with the network."),
+        "strict" => ("a local, offline project workspace", "There is no network."),
+        _ => ("a local project workspace", "The terminal's pip, npm and cargo reach only the package registries; there is no other network."),
+    }
 }
 /// The same instruction for jobs without the shell (bench/run.py --no-shell), as before 2026-10-24.
 pub const NO_SHELL_INSTRUCTION: &str = include_str!("jobs_texts/tools_no_shell_instruction.txt");
@@ -362,7 +373,7 @@ pub fn web_tool() -> Value {
         "parameters": {"type": "object", "properties": {
             "steps": {"type": "array", "description": "In order, at most 10, e.g. [{\"action\": \"click\", \"target\": \"GIOCA\"}, {\"action\": \"press\", \"text\": \"Space\"}, {\"action\": \"wait\", \"seconds\": 3}]. click (target: a visible name; none: the page's drawing), type (target: the field's label, text), press (text: a key, Space, Enter, ArrowLeft…), hold (text: a key, seconds), drag (text: dx,dy), wait (seconds, up to 5). Each step returns the page text after it and which numbers changed.",
                       "items": {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "type", "press", "hold", "drag", "wait"]}, "target": {"type": "string"}, "text": {"type": "string"}, "seconds": {"type": "number"}}, "required": ["action"]}},
-            "path": {"type": "string", "description": "Project-relative HTML path (optional for the only HTML page or index.html)."}}, "required": []}}})
+            "path": {"type": "string", "description": "Project-relative HTML path (optional for the only HTML page or index.html), or http://127.0.0.1:PORT/... for the page your background command serves on one of its ports."}}, "required": []}}})
 }
 
 /// `NO_SHELL_TOOLS`: run_command of jobs without the shell (bench/run.py --no-shell): one
@@ -1319,6 +1330,26 @@ mod environment_gap_tests {
         assert!(brief.to_string().contains("can be downloaded"), "{brief}");
         let closed = crate::developer_brief::brief_messages_for(&json!("Write a CSV parser."), &json!("python"), &Value::Null, None, false).unwrap();
         assert!(!closed.to_string().contains("can be downloaded"));
+    }
+
+    /// Review 2026-11-29: the role line said «a local, offline project workspace» at the protected level,
+    /// whose terminal reaches the package registries, and a subagent read «There is no network» at every
+    /// level. Each level reads what is true for it: offline only at strict.
+    #[test]
+    fn every_text_about_the_terminal_says_what_is_true_for_its_level() {
+        for level in ["protected", "ask", "open"] {
+            let text = instruction_with(TOOL_INSTRUCTION, level, true);
+            assert!(text.contains("working in a local project workspace") && !text.contains("offline project workspace"), "{level}: {text}");
+        }
+        assert!(instruction_for(TOOL_INSTRUCTION, "strict").contains("working in a local, offline project workspace"));
+        let subagent = |level: &str| {
+            let (place, network) = subagent_place(level);
+            crate::developer_subagent::INSTRUCTION.replace("{place}", place).replace("{network}", network)
+        };
+        assert!(subagent("protected").contains("reach only the package registries") && !subagent("protected").contains("offline"));
+        assert!(subagent("open").contains("with the network") && !subagent("open").contains("offline"));
+        assert!(subagent("strict").contains("offline project workspace") && subagent("strict").contains("There is no network."));
+        assert!(!crate::developer_subagent::INSTRUCTION.contains("offline") && crate::developer_subagent::INSTRUCTION.contains("{network}"));
     }
 
     /// Founder decision 2026-11-26: the job is told the terminal it really has. The protected one is

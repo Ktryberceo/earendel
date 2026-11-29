@@ -556,7 +556,10 @@ fn sweep_falls_back_to_lsof_without_libproc() {
     assert!(killed.contains(&boxed.pid()));
 }
 
-/// The two tables agree on this user's processes (pid → directory) for processes alive in both.
+/// The two tables agree (pid → directory). They are compared on processes that stay put for the whole
+/// test: twelve children of this test, each sleeping in a folder of its own, and the sandboxed sleeper.
+/// Every other process of the user may exit, or a new one take its pid, between the two readings (the
+/// test raced over all of them and failed now and then).
 #[test]
 fn libproc_and_lsof_report_the_same_directories() {
     let project = Project::new();
@@ -565,20 +568,28 @@ fn libproc_and_lsof_report_the_same_directories() {
         project.temp.file_name().unwrap().to_string_lossy()
     );
     let boxed = boxed_sleeper(&project, &marker);
+    let mut children = Vec::new();
+    for i in 0..12 {
+        let folder = project.temp.join(format!("agree-{i}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let child = std::process::Command::new("/bin/sleep").arg("30").current_dir(&folder).spawn().unwrap();
+        children.push((child, std::fs::canonicalize(&folder).unwrap()));
+    }
     std::thread::sleep(Duration::from_millis(300));
     let libproc = sweep::working_directories().unwrap();
     let lsof = sweep::lsof_directories().unwrap();
-    let mut compared = 0;
-    for (pid, directory) in lsof.rows() {
-        if let Some(found) = libproc.get(*pid) {
-            if alive(*pid) {
-                compared += 1;
-                assert_eq!(found, directory, "pid {pid}");
-            }
-        }
+    for (child, folder) in &children {
+        let pid = child.id() as i32;
+        let expected = folder.to_string_lossy();
+        assert_eq!(libproc.get(pid), Some(expected.as_ref()), "libproc, pid {pid}");
+        assert_eq!(lsof.get(pid), Some(expected.as_ref()), "lsof, pid {pid}");
     }
-    assert!(compared > 10, "{compared}");
-    assert!(lsof.get(boxed.pid()).is_some());
+    assert!(lsof.get(boxed.pid()).is_some(), "lsof sees the sandboxed sleeper");
+    assert_eq!(libproc.get(boxed.pid()), lsof.get(boxed.pid()), "the sandboxed sleeper's directory");
+    for (mut child, _) in children {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 /// test_compiler_setcontrol_does_not_block_setsid_and_cargo_is_closed (the `_execute` part)

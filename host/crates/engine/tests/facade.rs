@@ -535,11 +535,11 @@ fn a_silent_but_working_engine_sends_heartbeats_and_a_stopped_one_does_not() {
 
 /// Review 2026-11-29: nobody has yet seen llama-server's router answer GET /slots?model= on a running
 /// model. If it answers in another shape (no endpoint through the router, or slots without the fields
-/// the relay reads), the relay cannot tell whether the engine works, and a slow model writing a long
-/// tool call must not be cut for that (founder decision: only a dead engine is stopped). It sends its
-/// empty frames then; a slot that says it is not decoding still gets none.
+/// the relay reads), the relay cannot tell whether the engine works: its caller still gets the empty
+/// frames, so the caller does not take the engine for stopped; the server's own silence keeps counting
+/// (`a_stuck_server_whose_slots_cannot_be_read_is_stopped_at_its_silence_limit`).
 #[test]
-fn an_engine_whose_slots_cannot_be_read_is_taken_as_working() {
+fn an_engine_whose_slots_cannot_be_read_still_sends_heartbeats_to_its_caller() {
     let _one = SLOTS_SET.lock().unwrap_or_else(|e| e.into_inner());
     let w = world_with(vec![], |c| c.heartbeat = Duration::from_millis(300));
     let ask = |text: &str| {
@@ -555,6 +555,45 @@ fn an_engine_whose_slots_cannot_be_read_is_taken_as_working() {
         assert!(beats(&frames) >= 2, "shape {shape}: heartbeats while the slots cannot be read: {frames:?}");
         assert!(frames.iter().any(|f| f["message"]["tool_calls"][0]["function"]["name"] == "write_file"), "{frames:?}");
     }
+}
+
+/// Review 2026-11-29: the heartbeats of a server whose /slots could not be read (an HTTP error, another
+/// shape) also started its silence again, so a stuck server that answers nothing and reports nothing was
+/// never stopped. Only a decoded count that moves is work in progress: with unreadable slots the request
+/// ends at its silence limit with the stall notice and no tool call; with slots that decode, the same
+/// silent stretch, longer than the limit, still ends with the whole tool call. A stopped server is
+/// unloaded, so the next request loads it again and is answered.
+#[test]
+fn a_stuck_server_whose_slots_cannot_be_read_is_stopped_at_its_silence_limit() {
+    let _one = SLOTS_SET.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world_with(vec![], |c| {
+        c.heartbeat = Duration::from_millis(200);
+        c.silence_between = Duration::from_millis(400);
+        c.load_timeout = Duration::from_millis(100);
+    });
+    let ask = |text: &str| {
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}], "tools": [{"type": "function", "function": {"name": "write_file"}}]})));
+        assert_eq!(status, 200);
+        lines(&body)
+    };
+    let called = |frames: &[Value]| frames.iter().any(|f| f["message"]["tool_calls"][0]["function"]["name"] == "write_file");
+    for shape in [1u8, 2] {
+        SLOT_SHAPE.store(shape, std::sync::atomic::Ordering::SeqCst);
+        let frames = ask("chiamata silenziosa");
+        SLOT_SHAPE.store(0, std::sync::atomic::Ordering::SeqCst);
+        assert!(!called(&frames), "shape {shape}: stopped before the call arrived: {frames:?}");
+        let text: String = frames.iter().filter_map(|f| f["message"]["content"].as_str()).collect();
+        assert!(text.contains("server"), "shape {shape}: the stall notice: {frames:?}");
+        // The stuck server is unloaded, so the next request loads it again and is answered.
+        let unloads = w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+        assert!(unloads >= 1, "shape {shape}: the stuck server was unloaded");
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "hi"}]})));
+        assert_eq!(status, 200);
+        assert_eq!(lines(&body).iter().filter_map(|f| f["message"]["content"].as_str()).collect::<String>(), "Hello", "shape {shape}: the next request works");
+    }
+    SLOT_GROWS.store(true, std::sync::atomic::Ordering::SeqCst);
+    let working = ask("chiamata silenziosa");
+    assert!(called(&working), "a slot that decodes keeps the server alive past the limit: {working:?}");
 }
 
 /// A whole (non-streamed) answer whose 200 carries no `choices` is an error, not an empty answer.

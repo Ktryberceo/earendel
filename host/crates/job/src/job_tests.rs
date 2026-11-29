@@ -1922,15 +1922,13 @@ fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
     assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 files")), "{answer}");
 }
 
-/// Review 2026-11-29: the plan engine (loop=plan, needs_migration, source_readonly) frames every
-/// source in one context bounded by the workspace limits (128 files, 1 MiB). With the protected
-/// listing raised to 1024 files the context answered invalid_framed_context round after round.
-/// The app and the bench now build such a project's job on the tool loop
-/// (`a_project_past_the_plan_frame_is_sent_to_the_tool_loop`); a plan engine that still meets one
-/// (a project that grew during the job) stops at once with source_limit and says why, and a plan
-/// write keeps those limits.
+/// Coordinator, 2026-11-29: the plan engine (loop=plan, needs_migration, source_readonly) stopped with
+/// source_limit on a project past its frame (128 files, 1 MiB), and refused a plan write that took the
+/// project past it, its own migration.sql included. It no longer refuses for size: its frame holds the
+/// files the request names first, then what fits, and names the rest; a write is bounded as the tool
+/// loop's at the same level (strict keeps the workspace's limits).
 #[test]
-fn a_plan_job_past_the_workspace_limits_stops_with_source_limit() {
+fn a_plan_job_on_a_project_past_its_frame_frames_a_selection_and_is_never_refused_for_size() {
     let run_on = |files: Vec<(String, String)>, readonly: bool| {
         let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
         for (path, text) in files {
@@ -1941,27 +1939,43 @@ fn a_plan_job_past_the_workspace_limits_stops_with_source_limit() {
         let actor = Script::new(vec![]);
         let h = host(&ws, &cancel, None, None, Some(&actor));
         let mut terms = contract("python");
+        terms["request"] = json!("Fix main.py so that it reads data/f499.txt");
         if readonly {
             terms["source_readonly"] = json!(true);
         }
         let job = plan_job(terms);
         block(job.init(&h, Value::Null)).unwrap();
-        block(job.run_plan(&h)).unwrap()
+        let context = crate::plan_context::context(&job, &h).unwrap().to_string();
+        let omitted = job.st().frame_omitted.clone();
+        (block(job.run_plan(&h)).unwrap(), context, omitted)
     };
-    let many: Vec<(String, String)> = (0..128).map(|i| (format!("data/f{i:03}.txt"), format!("row {i}\n"))).collect();
+    let many: Vec<(String, String)> = (0..500).map(|i| (format!("data/f{i:03}.txt"), format!("row {i}\n"))).collect();
     let large: Vec<(String, String)> = (0..10).map(|i| (format!("data/big{i}.txt"), "x".repeat(120 * 1024))).collect();
     for (files, readonly) in [(many.clone(), false), (large, false), (many, true)] {
-        let result = run_on(files, readonly);
-        assert_eq!(result["reason"], json!("source_limit"), "{result}");
-        let failure = result["history"].as_array().unwrap().last().unwrap().clone();
-        assert!(failure["plan_error"].as_str().is_some_and(|d| d.contains("128 files")), "{failure}");
+        let (result, context, omitted) = run_on(files, readonly);
+        assert_ne!(result["reason"], json!("source_limit"), "{result}");
+        assert!(!omitted.is_empty() && context.contains("sources_not_shown"), "the frame names what it leaves out: {omitted:?}");
+        assert!(context.contains("main.py") && !omitted.iter().any(|p| p == "main.py"), "a file the request names is framed");
     }
-    // A plan that adds file 129 in the protected terminal is refused as on the strict level.
+    let (_, context, omitted) = run_on((0..500).map(|i| (format!("data/f{i:03}.txt"), format!("row {i}\n"))).collect(), false);
+    assert!(!omitted.iter().any(|p| p == "data/f499.txt") && context.contains("data/f499.txt"), "named by the request, framed though deepest and last");
+
+    // Exactly 128 sources plus the migration's own migration.sql, at the protected level: the write is
+    // applied, and the next frame holds migration.sql.
     let ws = MemWs::with(&[]);
     for i in 0..128 {
         ws.files.lock().unwrap().insert(format!("f{i:03}.py"), format!("x = {i}\n"));
     }
     *ws.level.lock().unwrap() = "protected".to_string();
+    let plan = json!({"files": [{"path": "migration.sql", "content": "ALTER TABLE t ADD COLUMN c INTEGER;\n"}], "edits": [], "checks": [], "finish": false, "summary": ""});
+    let apply = dj::Apply { support: &Value::Null, require_source_change: false, migration_allowed: true, source_readonly: false, tool_loop: false };
+    dj::apply_plan_changes(&ws, &plan, &apply, &cfg()).unwrap();
+    let snapshot: Map<String, Value> = ws.files.lock().unwrap().iter().map(|(p, t)| (p.clone(), json!(t))).collect();
+    assert_eq!(snapshot.len(), 129);
+    let (framed, left) = dj::frame_selection(snapshot, &["Add a column c to t"], &cfg());
+    assert!(framed.contains_key("migration.sql") && framed.len() == 128 && left.len() == 1, "{left:?}");
+    // The strict level the person chose keeps the workspace's limits.
+    *ws.level.lock().unwrap() = String::new();
     let plan = json!({"files": [{"path": "new.py", "content": "x = 1\n"}], "edits": [], "checks": [], "finish": false, "summary": ""});
     let apply = dj::Apply { support: &Value::Null, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: false };
     let refused = dj::apply_plan_changes(&ws, &plan, &apply, &cfg()).unwrap_err();
@@ -2293,6 +2307,34 @@ fn files_are_written_while_a_background_command_runs() {
     assert_eq!(files.get("main.py").map(String::as_str), Some("print('edited')\n"));
     assert_eq!(files.get("new.py").map(String::as_str), Some("x = 1\n"));
     assert!(!files.contains_key("old.py"));
+}
+
+/// Review 2026-11-29: every call but run_command was refused while a background command ran, check_web
+/// included, so the page of a server the job started could not be opened. check_web of a loopback address
+/// (its port) goes through beside it, to the workspace; a check_web of a project page still waits, and
+/// its refusal says how to open the served page.
+#[test]
+fn check_web_opens_the_page_a_background_command_serves() {
+    let ws = MemWs::with(&[("index.html", "<!DOCTYPE html><html><body>Hi</body></html>"), ("app.py", "print('ok')\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true, "text": "Clic: 1", "status": 200}));
+    *ws.background.lock().unwrap() = Some(Arc::new(FakeRun { ports: vec![40001, 40002, 40003], ..FakeRun::default() }));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.st().tl.start_files.insert("index.html".into());
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("run_command", json!({"command": "python3 app.py", "background": "true"}))["id"], json!(1));
+    let served = call("check_web", json!({"path": "http://127.0.0.1:40001/", "steps": []}));
+    assert_eq!((served["ok"].clone(), served["text"].clone()), (json!(true), json!("Clic: 1")), "{served}");
+    assert!(ws.log.lock().unwrap().iter().any(|l| l == "web:http://127.0.0.1:40001/"), "the address reached the workspace");
+    let page = call("check_web", json!({"path": "index.html", "steps": []}));
+    assert_eq!(page["reason"], json!("background_running"), "{page}");
+    assert!(page["detail"].as_str().unwrap().contains("http://127.0.0.1:PORT/"), "{page}");
 }
 
 #[test]

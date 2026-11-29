@@ -359,42 +359,47 @@ fn chat_agent_a_refused_command_continues_the_project_or_answers() {
     assert_eq!(plain["route"], json!("chat"), "no project: answered in the chat");
 }
 
-/// owui-native live test 2026-10-30, row 43: data the person wrote, as files for the command.
+/// owui-native live test 2026-10-30, row 43: data the person wrote, as files for the command. A long
+/// input is written whole (audit 2026-11-29: past 65,536 characters it was dropped and the command failed).
 #[test]
-fn chat_agent_command_inputs_are_small_plain_files() {
+fn chat_agent_command_inputs_are_plain_files() {
     let call = json!({"function": {"name": "run_command", "arguments": {"command": "python3 progetto/main.py in/voti.txt",
         "inputs": [{"name": "voti.txt", "text": "5\n6\n10\n7\n"}, {"name": "../x", "text": "no"}, {"name": "big.txt", "text": "x".repeat(70000)}, "no"]}}});
     let action = action_from_call(&call).unwrap().unwrap();
-    assert_eq!(action["inputs"], json!([{"name": "voti.txt", "text": "5\n6\n10\n7\n"}]));
+    assert_eq!(action["inputs"], json!([{"name": "voti.txt", "text": "5\n6\n10\n7\n"}, {"name": "big.txt", "text": "x".repeat(70000)}]));
     let plain = action_from_call(&json!({"function": {"name": "run_command", "arguments": {"command": "ls"}}})).unwrap().unwrap();
     assert!(plain.get("inputs").is_none());
     assert!(plain.get("inputs_dropped").is_none(), "nothing dropped, nothing to say");
 }
 
-/// Audit 2026-11-29 (review of 273b4b57): an input past the fourth, with a name that is not plain, longer
-/// than 65,536 characters or not a name and a text was skipped without a word, and the command ran without
-/// it. Each one is kept in the action with why, and the reply names it with what to do.
+/// Audit 2026-11-29: inputs past the fourth or longer than 65,536 characters were dropped and the command
+/// ran without them and failed. Every input with a plain name reaches the command, however many and however
+/// long; one that cannot be written (its name, its shape, a name given twice) is kept in the action with why,
+/// and the line says the command did not run, which data and why, and what to do.
 #[test]
-fn every_input_the_command_does_not_get_is_named_with_why() {
-    let five: Vec<Value> = ["a", "b", "c", "d", "e"].iter().map(|n| json!({"name": format!("{n}.txt"), "text": "1"})).collect();
-    let mut items = vec![json!({"name": "../x", "text": "no"}), json!({"name": "big.txt", "text": "x".repeat(70000)}), json!("no")];
-    items.extend(five);
+fn every_input_reaches_the_command_or_is_named_with_why() {
+    let ten: Vec<Value> = (0..10).map(|n| json!({"name": format!("f{n}.txt"), "text": "x".repeat(70_000 + n)})).collect();
+    let call = json!({"function": {"name": "run_command", "arguments": {"command": "python3 main.py", "inputs": ten.clone()}}});
+    let action = action_from_call(&call).unwrap().unwrap();
+    assert_eq!(action["inputs"], Value::Array(ten), "ten inputs past 65,536 characters each, all of them whole");
+    assert!(action.get("inputs_dropped").is_none());
+
+    let items = vec![json!({"name": "a.txt", "text": "1"}), json!({"name": "../x", "text": "no"}), json!("no"), json!({"name": "a.txt", "text": "2"})];
     let call = json!({"function": {"name": "run_command", "arguments": {"command": "python3 main.py", "inputs": items}}});
     let action = action_from_call(&call).unwrap().unwrap();
-    assert_eq!(action["inputs"].as_array().unwrap().len(), 4);
+    assert_eq!(action["inputs"], json!([{"name": "a.txt", "text": "1"}]));
     assert_eq!(action["inputs_dropped"], json!([
         {"name": "../x", "why": "name"},
-        {"name": "big.txt", "why": "size"},
         {"name": "3", "why": "shape"},
-        {"name": "e.txt", "why": "limit"},
+        {"name": "a.txt", "why": "twice"},
     ]));
     let line = dropped_inputs_line(&action["inputs_dropped"], &[]).unwrap();
-    for part in ["../x", "big.txt", "e.txt", "4", "65.536", "allega"] {
+    for part in ["Non ho eseguito il comando", "../x", "nome non semplice", "senza un nome e un testo", "a.txt", "nome già dato", "invia di nuovo", "allega"] {
         assert!(line.contains(part), "{part} in {line}");
     }
-    // An input named like an attachment: the attachment is used, and the reply says so.
+    // An input named like an attachment: the attachment is used, and the reply says so; the command runs.
     let attached = dropped_inputs_line(&json!([]), &["dati.csv".to_string()]).unwrap();
-    assert!(attached.contains("dati.csv") && attached.contains("allegato"), "{attached}");
+    assert!(attached.contains("dati.csv") && attached.contains("allegato") && !attached.contains("Non ho eseguito"), "{attached}");
     assert_eq!(dropped_inputs_line(&json!([]), &[]), None);
     assert_eq!(dropped_inputs_line(&Value::Null, &[]), None);
 }
@@ -695,6 +700,29 @@ fn an_html_page_chosen_as_a_file_goes_to_the_project_job() {
     let mut chat = empty_action("chat");
     rescue_page_to_project(&mut chat, "Cos'è un file HTML?");
     assert_eq!(chat["route"], json!("chat"));
+}
+
+/// Review 2026-11-29: a command that the classifier saw being written in a loop was not run and the turn
+/// fell back to the chat without a word. The chat turn now carries one sentence to say: the command did
+/// not run, why, and what to do.
+#[test]
+fn a_command_written_in_a_loop_is_not_run_and_the_person_is_told() {
+    let text = "Esegui il mio script sui numeri";
+    let mut routes = Routes::new();
+    let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+    let mut decide = |_: Value, _: bool| Err(AgentError::Unavailable("repetition".into()));
+    let mut idle = Script::new(vec![]);
+    let route = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap();
+    assert_eq!((route["route"].clone(), route["unavailable_reason"].clone()), (json!("chat"), json!("repetition")), "{route}");
+    let first = &body["messages"][0];
+    assert_eq!(first["role"], json!("system"), "{body}");
+    let note = first["content"].as_str().unwrap();
+    assert!(note.contains("Non ho eseguito il comando") && note.contains("invia di nuovo"), "{note}");
+    // Any other reason adds nothing.
+    let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+    let mut timeout = |_: Value, _: bool| Err(AgentError::Unavailable("timeout".into()));
+    route_request(&mut body, false, None, Some(&mut timeout), &mut routes, None, &mut idle).unwrap();
+    assert_eq!(body["messages"].as_array().unwrap().len(), 1);
 }
 
 /// Coordinator, 2026-11-25 (top blocker): a request to make something goes to the project path by

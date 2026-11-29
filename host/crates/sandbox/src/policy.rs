@@ -181,9 +181,16 @@ const READS: &[&str] = &[
 /// SBPL goldens remove exactly these): mime.types, because pip (ensurepip, `pip install`) runs
 /// mimetypes.init(), which sees the file (metadata is readable) and then may not read it, an OSError
 /// that aborted every install (librerie-offline, 2026-11-25); and the curated offline libraries,
-/// read and never written (outside every write rule).
+/// read and never written (outside every write rule); and the CA files of Homebrew's OpenSSL
+/// (`/opt/homebrew/etc/openssl@N/cert.pem` and `certs/`, linking into `ca-certificates`), which a tool
+/// linked to it (Homebrew's Node, so npm) checks every certificate against: unreadable, npm failed with
+/// UNABLE_TO_GET_ISSUER_CERT_LOCALLY (check of 7d24670d). Public certificates only: OpenSSL's
+/// `private/` folder and its configuration stay closed.
 pub fn read_additions() -> Vec<String> {
-    let mut lines = vec!["(allow file-read* (literal \"/private/etc/apache2/mime.types\"))".to_owned()];
+    let mut lines = vec![
+        "(allow file-read* (literal \"/private/etc/apache2/mime.types\"))".to_owned(),
+        "(allow file-read* (subpath \"/opt/homebrew/etc/ca-certificates\") (regex #\"^/opt/homebrew/etc/openssl[^/]*/(cert\\.pem|certs(/.*)?)$\"))".to_owned(),
+    ];
     if let Some(packages) = crate::toolchains::offline_packages() {
         lines.push(format!("(allow file-read* (subpath {}))", quote(&packages.to_string_lossy())));
     }

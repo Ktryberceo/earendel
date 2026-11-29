@@ -364,21 +364,26 @@ fn or_dict(value: &Value) -> Value {
 }
 
 /// `_action_from_call(call)`.
-/// run_command's inputs: at most four small text files with plain names (owui-native live test,
+/// run_command's inputs: text files with plain names the command finds in in/ (owui-native live test,
 /// 2026-10-30: "se gli passo 5, 6, 10 e 7 cosa stampa?" had no way to give the delivered program data).
 pub fn command_inputs(value: &Value) -> Vec<Value> {
     command_inputs_checked(value).0
 }
 
-/// At most this many typed inputs per command, each at most [`COMMAND_INPUT_CHARS`] characters.
-pub const COMMAND_INPUTS: usize = 4;
+/// The longest run of one repeated piece inside a typed input's text that [`loops`] still takes for
+/// data (a column of zeros), not for a model writing in a loop. It bounds no ordinary input: every typed
+/// input with a plain name reaches the command, however many and however long. Only a text whose end
+/// repeats one piece of at most [`REPEAT_UNIT`] characters for more than this is taken for a model
+/// stuck in a loop while it writes the call: no command runs, and the answer says so ([`REPETITION_NOTE`]).
 pub const COMMAND_INPUT_CHARS: usize = 65536;
 
-/// [`command_inputs`] and the ones not kept, each `{"name", "why"}`: `limit` (past the fourth), `name`
-/// (not a plain file name), `size` (longer than [`COMMAND_INPUT_CHARS`]), `shape` (not a name and a text;
-/// named by its position from 1). Audit 2026-11-29: they were skipped without a word.
+/// [`command_inputs`] and the ones that cannot be written, each `{"name", "why"}`: `name` (not a plain
+/// file name), `shape` (not a name and a text; named by its position from 1), `twice` (a name already
+/// given: the second would replace the first). Audit 2026-11-29: inputs past the fourth or longer than
+/// 65,536 characters were dropped and the command ran without them and failed; now there is no count or
+/// size per input, and a command with an input it cannot get does not run (`chat_commands::run_turn`).
 pub fn command_inputs_checked(value: &Value) -> (Vec<Value>, Vec<Value>) {
-    let mut found = Vec::new();
+    let mut found: Vec<Value> = Vec::new();
     let mut dropped = Vec::new();
     for (i, item) in value.as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
         let (Some(name), Some(text)) = (get(item, "name").as_str(), get(item, "text").as_str()) else {
@@ -388,10 +393,8 @@ pub fn command_inputs_checked(value: &Value) -> (Vec<Value>, Vec<Value>) {
         };
         let why = if !pycompat::pyre!(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}").is_fullmatch(name) {
             "name"
-        } else if text.chars().count() > COMMAND_INPUT_CHARS {
-            "size"
-        } else if found.len() == COMMAND_INPUTS {
-            "limit"
+        } else if found.iter().any(|f| f["name"].as_str() == Some(name)) {
+            "twice"
         } else {
             found.push(json!({"name": name, "text": text}));
             continue;
@@ -401,9 +404,9 @@ pub fn command_inputs_checked(value: &Value) -> (Vec<Value>, Vec<Value>) {
     (found, dropped)
 }
 
-/// What the person and the model read when typed inputs were not written in in/ (`dropped` from
-/// [`command_inputs_checked`]) or an attachment of the same name was used instead (`shadowed`).
-/// `None` when every input was written.
+/// What the person and the model read when typed inputs cannot be written in in/ (`dropped` from
+/// [`command_inputs_checked`]: then the command does not run) or an attachment of the same name is used
+/// instead (`shadowed`: the command runs on the attachment). `None` when every input is written.
 pub fn dropped_inputs_line(dropped: &Value, shadowed: &[String]) -> Option<String> {
     let mut parts: Vec<String> = dropped
         .as_array()
@@ -412,9 +415,8 @@ pub fn dropped_inputs_line(dropped: &Value, shadowed: &[String]) -> Option<Strin
         .map(|d| {
             let name = get(d, "name").as_str().unwrap_or("?");
             let why = match get(d, "why").as_str() {
-                Some("limit") => tr("oltre il quarto"),
                 Some("name") => tr("nome non semplice"),
-                Some("size") => tr("oltre 65.536 caratteri"),
+                Some("twice") => tr("nome già dato a un altro file"),
                 _ => tr("senza un nome e un testo"),
             };
             format!("{name} ({why})")
@@ -425,12 +427,13 @@ pub fn dropped_inputs_line(dropped: &Value, shadowed: &[String]) -> Option<Strin
     if parts.is_empty() {
         return None;
     }
-    let mut line = trf!("Il comando non ha ricevuto in in/ questi dati scritti nel messaggio: {}.", parts.join(", "));
     if lost > 0 {
+        let mut line = trf!("Non ho eseguito il comando: non potevo scrivere in in/ questi dati scritti nel messaggio: {}.", parts.join(", "));
         line.push(' ');
-        line.push_str(tr("Un comando riceve al massimo 4 file scritti nel messaggio, ciascuno con un nome semplice (lettere, cifre, . _ -) e al massimo 65.536 caratteri: allega i dati come file, o invia di nuovo il messaggio con meno dati."));
+        line.push_str(tr("Ogni file scritto nel messaggio ha un nome semplice e diverso dagli altri (lettere, cifre, . _ -) e un testo: invia di nuovo il messaggio con nomi così, o allega i dati come file."));
+        return Some(line);
     }
-    Some(line)
+    Some(trf!("Il comando non ha ricevuto in in/ questi dati scritti nel messaggio: {}.", parts.join(", ")))
 }
 
 pub fn action_from_call(call: &Value) -> Result<Option<Value>, Raise> {
@@ -1587,7 +1590,24 @@ pub fn route_request(
     if !reason.is_empty() {
         route.insert("unavailable_reason".into(), json!(reason));
     }
+    // A command written as one short piece repeated over and over ([`loops`]) is not run: the answer
+    // tells the person so in one sentence, and what to do (review 2026-11-29: it fell back to the chat
+    // without a word).
+    if reason == "repetition" && route.get("route") == Some(&json!("chat")) {
+        add_system_note(body, &format!("{REPETITION_NOTE_HEAD} {}", tr(REPETITION_NOTE)));
+    }
     keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some)
+}
+
+/// What the chat turn is told when a command was not run because it was written in a loop.
+pub const REPETITION_NOTE_HEAD: &str = "Earendel: begin your answer with this sentence, in the person's language, then answer as best you can without running anything:";
+pub const REPETITION_NOTE: &str = "Non ho eseguito il comando: mentre lo scriveva il modello ripeteva lo stesso pezzo senza fine; invia di nuovo il messaggio, magari con i dati in un file allegato.";
+
+/// Adds `text` as a system message at the head of the body's messages.
+fn add_system_note(body: &mut Value, text: &str) {
+    if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        messages.insert(0, json!({"role": "system", "content": text}));
+    }
 }
 
 /// Put the route in the body and remember it by text; a project route is also saved to the file.

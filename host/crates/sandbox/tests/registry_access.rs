@@ -69,9 +69,12 @@ fn mirror() -> &'static PathBuf {
         let dir = scratch("mirror");
         let real = earendel_sandbox::sweep::py_realpath(&python());
         let tag = earendel_sandbox::offline::python_tag(&real).expect("python tag");
-        let wheels = dir.join("python").join(tag);
+        let wheels = dir.join("python").join(&tag);
         std::fs::create_dir_all(&wheels).unwrap();
         wheel(&wheels, "tinymirror", "from the mirror");
+        // The copy's manifest: tinymirror for this Python, tinyregistry for another one only (the copy
+        // is filled per interpreter; the job's may be another).
+        std::fs::write(dir.join("manifest.json"), serde_json::json!({"python": {tag.clone(): [{"name": "tinymirror", "version": "1.0"}], "cp399": [{"name": "tinyregistry", "version": "1.0"}]}, "npm": [], "crates": []}).to_string()).unwrap();
         // Read by every workspace of this binary, set before the first one exists.
         std::env::set_var("EARENDEL_OFFLINE_PACKAGES", &dir);
         dir
@@ -111,7 +114,7 @@ fn fake_registry() -> FakeRegistry {
     std::fs::create_dir_all(&files).unwrap();
     wheel(&files, "tinyregistry", "from the registry");
     let made = Command::new("/usr/bin/openssl")
-        .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=fake.test", "-addext", "subjectAltName=DNS:fake.test", "-keyout"])
+        .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=fake.test", "-addext", "subjectAltName=DNS:fake.test,DNS:pypi.org", "-keyout"])
         .arg(dir.join("key.pem")).arg("-out").arg(dir.join("cert.pem"))
         .stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
     assert!(made.success(), "openssl");
@@ -181,6 +184,29 @@ fn a_package_installs_from_a_registry_through_the_proxy() {
     assert!(report.ok && report.stdout.trim_end().ends_with("from the registry"), "{report:?}");
     let asked = std::fs::read_to_string(&registry.log).unwrap_or_default();
     assert!(asked.contains("/simple/tinyregistry") && asked.contains("/files/tinyregistry-1.0-py3-none-any.whl"), "the registry was reached through the proxy: {asked}");
+}
+
+/// Item 8 of 2026-11-29: the local copy holds tinyregistry for another Python only (cp399 here). At the
+/// default protected level, with the registry gate, install_package named without an ecosystem asked
+/// which registry («ecosystem_needed») instead of installing; it comes from PyPI through the gate (the
+/// fake registry stands in for pypi.org, its certificate trusted through the venv's pip.conf).
+#[test]
+fn install_package_falls_through_to_the_registry_when_the_copy_has_no_wheel_for_this_python() {
+    let registry = fake_registry();
+    let addr: SocketAddr = format!("127.0.0.1:{}", registry.port).parse().unwrap();
+    let proxy = Proxy::start(Rules { allow: vec![("pypi.org".into(), 443)], resolve: HashMap::from([("pypi.org".into(), addr)]), private_targets: true }).unwrap().port();
+    let (top, mut workspace) = project("other-python", Terminal::Protected, Reach::Through(proxy));
+    let made = sh(&mut workspace, "python3 -m venv build/venv");
+    assert!(made.ok, "{made:?}");
+    let ca = top.0.join("project/build/venv/registry-ca.pem");
+    std::fs::copy(&registry.cert, &ca).unwrap();
+    std::fs::write(top.0.join("project/build/venv/pip.conf"), format!("[global]\ncert = {}\nuse-deprecated = legacy-certs\n", ca.display())).unwrap();
+    let installed = workspace.install_offline("tinyregistry", "", None, 300.0).unwrap();
+    assert_eq!((installed["ok"].clone(), installed["ecosystem"].clone(), installed["source"].clone()), (serde_json::json!(true), serde_json::json!("pip"), serde_json::json!("registry")), "{installed}");
+    let report = sh(&mut workspace, "python3 -c 'import tinyregistry; print(tinyregistry.VALUE)'");
+    assert!(report.ok && report.stdout.contains("from the registry"), "{report:?}");
+    let asked = std::fs::read_to_string(&registry.log).unwrap_or_default();
+    assert!(asked.contains("/simple/tinyregistry"), "PyPI (the fake) was asked through the gate: {asked}");
 }
 
 #[test]
@@ -264,6 +290,71 @@ fn a_real_npm_install_reaches_the_npm_registry() {
     workspace.write_file("pad.js", "console.log(require('left-pad')('7', 3, '0'));\n").unwrap();
     let report = sh(&mut workspace, "npm install --prefix build --no-audit --no-fund left-pad && node pad.js");
     assert!(report.ok && report.stdout.trim_end().ends_with("007"), "{report:?}");
+}
+
+/// Check of 7d24670d (scripts/check.sh): with Homebrew's Node first on PATH and HOME a fresh folder,
+/// npm failed with UNABLE_TO_GET_ISSUER_CERT_LOCALLY. HOME was not the cause (a run's HOME is always a
+/// private folder of the job): Homebrew's Node links Homebrew's OpenSSL, which checks certificates
+/// against its own CA file (`/opt/homebrew/etc/openssl@N/cert.pem`, a link into
+/// `/opt/homebrew/etc/ca-certificates`), and the job's sandbox could not read it. The CA files are
+/// readable now; OpenSSL's private folder beside them stays closed. No network needed.
+#[test]
+fn the_ca_files_homebrew_openssl_verifies_with_are_readable_in_the_sandbox() {
+    let mut files: Vec<PathBuf> = std::fs::read_dir("/opt/homebrew/etc").into_iter().flatten().flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("openssl"))
+        .map(|e| e.path().join("cert.pem"))
+        .filter(|p| p.exists())
+        .collect();
+    files.extend([PathBuf::from("/opt/homebrew/etc/ca-certificates/cert.pem")].into_iter().filter(|p| p.exists()));
+    if files.is_empty() {
+        eprintln!("no Homebrew OpenSSL here: skipped");
+        return;
+    }
+    let (_top, mut workspace) = project("ca-files", Terminal::Protected, Reach::Offline);
+    for file in &files {
+        let report = sh(&mut workspace, &format!("grep -c 'BEGIN CERTIFICATE' '{}'", file.display()));
+        assert!(report.ok && report.stdout.trim().parse::<u32>().is_ok_and(|n| n > 50), "{}: {report:?}", file.display());
+    }
+    for private in std::fs::read_dir("/opt/homebrew/etc").into_iter().flatten().flatten().map(|e| e.path().join("private")).filter(|p| p.is_dir()) {
+        let report = sh(&mut workspace, &format!("ls '{}'", private.display()));
+        assert!(!report.ok, "{} stays closed: {report:?}", private.display());
+    }
+}
+
+/// The installs from the registries as on a person's clean Mac: the test binary runs again with HOME a
+/// fresh folder (only ~/.cargo and ~/.rustup linked into it, as scripts/check.sh does) and the Mac's own
+/// tools first on PATH (Homebrew's Node, when there is one), for npm, pip and cargo. None of them may
+/// be skipped there, and none passes by turning certificate checks off.
+#[test]
+fn the_real_installs_work_with_a_fresh_home() {
+    if std::env::var_os("EARENDEL_REGISTRY_FRESH_HOME").is_some() || !online() {
+        return;
+    }
+    let real = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let home = scratch("fresh-home");
+    for tool in [".cargo", ".rustup"] {
+        if real.join(tool).is_dir() {
+            std::os::unix::fs::symlink(real.join(tool), home.join(tool)).unwrap();
+        }
+    }
+    let brew = Path::new("/opt/homebrew/bin/node").exists().then_some("/opt/homebrew/bin:").unwrap_or("");
+    let path = format!("{brew}{}/.cargo/bin:{}", real.display(), std::env::var("PATH").unwrap_or_default());
+    for name in ["a_real_npm_install_reaches_the_npm_registry", "a_real_pip_install_reaches_pypi", "a_real_crate_from_crates_io_builds_in_the_terminal_and_in_the_checks"] {
+        let ran = Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .env("CARGO_HOME", real.join(".cargo"))
+            .env("RUSTUP_HOME", real.join(".rustup"))
+            .env("EARENDEL_REGISTRY_FRESH_HOME", "1")
+            .env_remove("NODE_EXTRA_CA_CERTS")
+            .env_remove("SSL_CERT_FILE")
+            .output()
+            .unwrap();
+        let out = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(ran.status.success() && out.contains("1 passed") && !out.contains("skipped"), "{name} with a fresh HOME:\n{out}");
+    }
+    let _ = std::fs::remove_dir_all(&home);
 }
 
 /// cargo from crates.io: a crate that is not in the offline mirror, built in the terminal and by the

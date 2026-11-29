@@ -402,6 +402,17 @@ pub fn close_names(name: &str, names: &[String]) -> Vec<String> {
     scored.into_iter().take(5).map(|(_, n)| n.clone()).collect()
 }
 
+/// The Python tags (`cp312`, …) whose wheels in the folder's manifest include `name`.
+pub fn python_tags_listing(packages: &Path, name: &str) -> Vec<String> {
+    let Ok(text) = std::fs::read(packages.join("manifest.json")) else { return Vec::new() };
+    let Ok(manifest) = serde_json::from_slice::<Value>(&text) else { return Vec::new() };
+    let Some(tags) = manifest.get("python").and_then(Value::as_object) else { return Vec::new() };
+    tags.iter()
+        .filter(|(tag, rows)| tag.starts_with("cp3") && rows.as_array().is_some_and(|rows| rows.iter().any(|r| r["name"].as_str().is_some_and(|n| same("pip", n, name)))))
+        .map(|(tag, _)| tag.clone())
+        .collect()
+}
+
 /// Which ecosystem a name belongs to when the caller did not say: the first that lists it.
 pub fn find(packages: &Path, python: &str, name: &str, ecosystem: &str) -> Result<(String, String, String), Value> {
     let ecosystems: Vec<&str> = match ecosystem {
@@ -419,6 +430,20 @@ pub fn find(packages: &Path, python: &str, name: &str, ecosystem: &str) -> Resul
         }
         let names: Vec<String> = rows.into_iter().map(|(n, _)| n).collect();
         close.extend(close_names(&bare, &names).into_iter().map(|n| format!("{n} ({eco})")));
+    }
+    // The copy holds the name for another Python only (its wheels are built per interpreter): saying
+    // «not in the offline mirror» sent the model to other libraries for a package that is there
+    // (pyyaml for cp312 while the job ran Homebrew's 3.15).
+    if ecosystems.contains(&"pip") && listed(packages, python, "pip").is_empty() {
+        let others = python_tags_listing(packages, &bare);
+        if !others.is_empty() {
+            let version = |tag: &str| format!("3.{}", &tag[3..]);
+            let mine = python_tag(python).map(|t| version(&t)).unwrap_or_else(|| "this one".to_owned());
+            let theirs: Vec<String> = others.iter().map(|t| version(t)).collect();
+            return Err(json!({"ok": false, "reason": "python_not_in_mirror", "package": pycompat::text::head(&bare, 100),
+                "python": mine, "mirror_pythons": theirs,
+                "detail": format!("The offline copy has {} for Python {} only, and this job's Python is {}: its wheels cannot be installed here without the internet. Use the standard library, or a pure-Python file of your own, and say so in the delivery.", pycompat::text::head(&bare, 100), theirs.join(", "), mine)}));
+        }
     }
     close.truncate(5);
     Err(json!({"ok": false, "reason": "not_available_offline", "package": pycompat::text::head(&bare, 100),
@@ -455,6 +480,24 @@ mod tests {
         // In place: nothing to say.
         std::fs::create_dir_all(dir.join("npm/cache")).unwrap();
         assert_eq!(missing_libraries(&dir, "node"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// install_package_through_the_job_workspace_uses_the_offline_mirror on the founder's Mac: the copy held
+    /// PyYAML for cp312 (the app's Python) and the job ran Homebrew's 3.15; the answer was «not in the
+    /// offline mirror: nothing can be downloaded here». It says the copy has it for another Python only.
+    #[test]
+    fn a_package_the_copy_has_for_another_python_is_named_so() {
+        let dir = std::env::temp_dir().join(format!("earendel-other-python-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("python/cp312")).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"python": {"cp312": [{"name": "PyYAML", "version": "6.0.4"}]}, "npm": [], "crates": []}"#).unwrap();
+        let other = find(&dir, "/opt/homebrew/Cellar/python@3.15/3.15.2/bin/python3.15", "pyyaml", "").unwrap_err();
+        assert_eq!(other["reason"], "python_not_in_mirror", "{other}");
+        let detail = other["detail"].as_str().unwrap();
+        assert!(detail.contains("3.12") && detail.contains("3.15") && detail.contains("pyyaml"), "{detail}");
+        assert_eq!(find(&dir, "/x/bin/python3.12", "pyyaml", "").unwrap().1, "PyYAML", "the copy's own Python finds it");
+        assert_eq!(find(&dir, "/x/bin/python3.15", "nopackage", "pip").unwrap_err()["reason"], "not_available_offline");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
