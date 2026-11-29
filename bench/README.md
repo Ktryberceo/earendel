@@ -111,8 +111,8 @@ turn), or `null` when the engine did not say.
 Since 2026-10-28 runner lines also carry:
 
 - `labelled_verified` (bool): whether the app would have opened the delivery with "Progetto
-  verificato", computed by `developer_checker.labelled_verified(job_result)`, the same function the
-  chat uses (job ok, no open review concern, acceptance state `observed_pass`);
+  verificato", computed by `labelled_verified` in `bench/run.py` (the old chat's rule: job ok, no
+  open review concern, acceptance state `observed_pass`; always false since 2026-11-25);
 - `acceptance`: `{"state": "observed_pass" | "reserved", "reason": <code or null>}` from the job's
   acceptance checker, or `null` when the job carried none;
 - `contract: false` on older lines run with `--no-contract` (an option of the removed Python job).

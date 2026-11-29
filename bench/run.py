@@ -294,15 +294,23 @@ def classify(job, verifier, engine_lines):
 
 # Delivery label --------------------------------------------------------------------------
 
+def labelled_verified(job):
+    """Whether the old app would have opened the delivery with "Progetto verificato": the job
+    delivered, no review concern is open, and the acceptance state is `observed_pass` (the rule of
+    the removed Python checker, kept so results lines stay comparable). Since 2026-11-25 the host
+    labels nothing verified, so this is false for every new run."""
+    acceptance = (job or {}).get('acceptance') or {}
+    return bool((job or {}).get('ok')) and not (job or {}).get('review_concerns') \
+        and acceptance.get('state') == 'observed_pass'
+
+
 def delivery_label(job):
-    """(labelled_verified, acceptance) for a results row: whether the app would have said "Progetto
-    verificato" (developer_checker.labelled_verified, the function the chat uses) and the checker's
-    state and reason, or None when the job carries no acceptance."""
-    import developer_checker
+    """(labelled_verified, acceptance) for a results row: labelled_verified above, and the
+    acceptance state and reason, or None when the job carries no acceptance."""
     acceptance = job.get('acceptance')
     acceptance = ({'state': acceptance.get('state'), 'reason': acceptance.get('reason')}
                   if isinstance(acceptance, dict) else None)
-    return bool(developer_checker.labelled_verified(job)), acceptance
+    return labelled_verified(job), acceptance
 
 
 def summary(lines):

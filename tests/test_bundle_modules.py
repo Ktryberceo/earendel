@@ -29,9 +29,7 @@ class BundleModules(unittest.TestCase):
 
     def test_every_module_a_plugin_source_imports_is_shipped(self):
         for name in self.PLUGIN_SOURCES:
-            # Top-level imports: reasoning.progress_of imports runtime_diagnostics inside the function,
-            # and only the Python host called it.
-            for module in re.findall(r'^(?:import|from) ([a-z_]+)', (ROOT / 'scripts' / name).read_text(), re.M):
+            for module in re.findall(r'^\s*(?:import|from) ([a-z_]+)', (ROOT / 'scripts' / name).read_text(), re.M):
                 if (ROOT / 'scripts' / (module + '.py')).is_file() and module != 'earendel_tabular':
                     # earendel_tabular goes into the chat's site-packages (bundle-open-webui.sh).
                     self.assertIn(module + '.py', self.PLUGIN_SOURCES, f'{name} imports {module}')
@@ -56,8 +54,7 @@ class BundleModules(unittest.TestCase):
         kept = self.PLUGIN_SOURCES | {
             'earendel_tabular.py', 'earendel_media.py', 'earendel_project_reply.py', 'open_webui_serve.py',
             'patch_open_webui.py', 'bundle_bytecode.py', 'bench_shingles.py', 'rea_job.py', 'rea_contract.py',
-            'chat_context.py', 'developer_checker.py', 'developer_acceptance.py',
-            'developer_workspace.py', 'developer_data.py', 'developer_memory.py', 'runtime_diagnostics.py',
+            'developer_workspace.py', 'developer_data.py', 'developer_memory.py',
             'i18n_strings.py', 'provider_logo_layout.py', 'pin_unity_mcp_server.py', 'prepare_toolchains.py',
             'build-brand.py', 'build-brand-final.py', 'check-model-library.py', 'engine-residency-probe.py',
             'list-mcp-tools.py', 'measure-connector-tokens.py', 'measure-local.py'}

@@ -13,8 +13,8 @@ cause was misattributed (results stay append-only; the superseded line is kept, 
 Frontier: the highest difficulty level whose pass rate is >= 70 % (ROADMAP north-star).
 False PASS: lines with outcome `false_pass` (a PASS later found broken), plus runs where the
 job's own host checks and review accepted work that the hidden verifier rejected.
-False accept: a delivery labelled "Progetto verificato" (`labelled_verified`, written by bench/run.py
-from developer_checker.labelled_verified) that the hidden verifier rejected. false_accept_rate =
+False accept: a delivery labelled "Progetto verificato" (`labelled_verified`, written by
+bench/run.py `labelled_verified`) that the hidden verifier rejected. false_accept_rate =
 false accepts / runs labelled verified, per model and overall, over the same runs as the pass rate;
 null when no run was labelled. Lines older than the field are unknown and never part of the rate.
 Since 2026-11-25 (founder decision: the host does not judge, it shows facts) the app labels nothing

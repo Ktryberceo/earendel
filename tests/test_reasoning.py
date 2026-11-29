@@ -186,21 +186,5 @@ class ReadingTime(unittest.TestCase):
         self.assertEqual(reasoning.attachment_bytes({"files": [image]}), 0)
 
 
-class JobProgressExposureTests(unittest.TestCase):
-    def test_progress_exposes_only_sanitized_snapshot_and_does_not_invent_stream_activity(self):
-        from types import SimpleNamespace
-        turn = {'started_at': 10, 'developer_job': SimpleNamespace(progress_snapshot=lambda now: {
-            'phase':'generation','round':2,'round_limit':12,'output_bytes':24,
-            'thinking_bytes':0,'checks_started':0,'checks_completed':0,'checks_passed':0,'checks_failed':0,
-            'last_fragment_age_ms':1000,'last_event_age_ms':1000,'phase_elapsed_ms':2000,
-            'prompt':'PRIVATE','path':'/private/source'})}
-        actual = reasoning.progress_of(turn, 20)['developer_progress']
-        self.assertEqual(actual['output_bytes'],24)
-        self.assertNotIn('PRIVATE',json.dumps(actual)); self.assertNotIn('path',actual)
-        turn['developer_job'].progress_snapshot = lambda now: {'phase':'PRIVATE','output_bytes':True,'round':9999,'checks_failed':-1}
-        self.assertEqual(reasoning.progress_of(turn,20).get('developer_progress'),None)
-
-
-
 if __name__ == "__main__":
     unittest.main()
