@@ -1719,11 +1719,16 @@ fn engine_base() -> String {
 
 /// `POST {base}{path}` with a JSON body: the engine's reply, or None when it does not serve it
 /// (Ollama, an older engine, no answer).
-fn engine_post(base: &str, path: &str, body: &Value, timeout_s: f64) -> Option<Vec<u8>> {
+/// A POST to the engine's controls, with the host's admin token (`admin`): the engine takes them
+/// from Earendel's host only.
+fn engine_post(base: &str, path: &str, body: &Value, timeout_s: f64, admin: Option<&str>) -> Option<Vec<u8>> {
     let mut request = crate::resident_model::io::HttpRequest::get(format!("{base}{path}"), timeout_s);
     request.method = Some("POST".into());
     request.data = Some(serde_json::to_vec(body).unwrap_or_default());
     request.headers.push(("Content-Type".into(), "application/json".into()));
+    if let Some(token) = admin {
+        request.headers.push(("X-Earendel-Admin".into(), token.to_string()));
+    }
     crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
 }
 
@@ -1734,7 +1739,8 @@ fn engine_job(what: &str, id: &str) -> Option<Vec<u8>> {
     if cfg!(test) {
         return None;
     }
-    engine_post(&engine_base(), &format!("/earendel/job/{what}"), &json!({"id": id, "owner": ENGINE_OWNER.get()}), 30.0)
+    let admin = crate::cloud_gate::host_admin_token();
+    engine_post(&engine_base(), &format!("/earendel/job/{what}"), &json!({"id": id, "owner": ENGINE_OWNER.get()}), 30.0, admin.as_deref())
 }
 
 /// This host in the engine's job list: its listen port, the same after a restart, so a restarted
@@ -1762,9 +1768,9 @@ fn engine_jobs_open() -> usize {
 
 /// `POST /earendel/jobs/declare` with this host's open job ids, as `owner`: the engine's reply, or
 /// None.
-fn declare_engine_jobs(base: &str, owner: &str) -> Option<Vec<u8>> {
+fn declare_engine_jobs(base: &str, owner: &str, admin: Option<&str>) -> Option<Vec<u8>> {
     let jobs = engine_jobs();
-    engine_post(base, "/earendel/jobs/declare", &json!({"owner": owner, "ids": *jobs}), 5.0)
+    engine_post(base, "/earendel/jobs/declare", &json!({"owner": owner, "ids": *jobs}), 5.0, admin)
 }
 
 /// From the host's start, as the host on `port`: its jobs declared now (none, after a crash: the
@@ -1777,7 +1783,7 @@ pub fn declare_engine_jobs_in_background(port: u16) {
     }
     let owner = ENGINE_OWNER.get_or_init(|| port.to_string()).clone();
     let _ = std::thread::Builder::new().name("engine jobs".into()).spawn(move || loop {
-        declare_engine_jobs(&engine_base(), &owner);
+        declare_engine_jobs(&engine_base(), &owner, crate::cloud_gate::host_admin_token().as_deref());
         std::thread::sleep(DECLARE_EVERY);
     });
 }
@@ -1943,7 +1949,7 @@ mod engine_job_tests {
                     if let Some((head, body)) = text.split_once("\r\n\r\n") {
                         let len = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
                         if body.len() >= len {
-                            seen.push((head.lines().next().unwrap().to_string(), body.to_string()));
+                            seen.push((head.lines().next().unwrap().to_string(), body.to_string(), head.to_string()));
                             break;
                         }
                     }
@@ -1962,12 +1968,14 @@ mod engine_job_tests {
         let (b, _) = EngineJob::open();
         assert_ne!(a.id, b.id, "every job has its own id");
         assert!(a.id.starts_with(&format!("{}-", std::process::id())), "{}", a.id);
-        assert!(declare_engine_jobs(&base, "47321").is_some(), "the engine's reply comes back");
+        let token = "ad".repeat(32);
+        assert!(declare_engine_jobs(&base, "47321", Some(&token)).is_some(), "the engine's reply comes back");
         let a_id = a.id.clone();
         drop(a);
-        declare_engine_jobs(&base, "47321");
+        declare_engine_jobs(&base, "47321", Some(&token));
         let seen = server.join().unwrap();
         assert_eq!(seen[0].0, "POST /earendel/jobs/declare HTTP/1.1");
+        assert!(seen.iter().all(|(_, _, head)| head.contains(&format!("X-Earendel-Admin: {token}"))), "the engine takes job declarations from the host only: {seen:?}");
         let first: serde_json::Value = serde_json::from_str(&seen[0].1).unwrap();
         assert_eq!(first["owner"], "47321", "the host names itself by its port: {first}");
         let ids = |v: &serde_json::Value| v["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect::<Vec<_>>();

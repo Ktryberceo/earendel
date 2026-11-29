@@ -169,6 +169,12 @@ pub(crate) fn admin_token_for_jobs(dir: &Path) -> Option<String> {
     admin_token(dir)
 }
 
+/// The engine's admin token for the host's own calls to the engine's controls (job declarations, a
+/// prewarm's cancel), read from Earendel's support folder.
+pub(crate) fn host_admin_token() -> Option<String> {
+    admin_token(&support_dir())
+}
+
 /// The model engine's port (`OLLAMA_URL`), unless test isolation keeps the live one closed.
 fn engine_port() -> Option<u16> {
     let port = earendel_job::job_runner::Endpoint::parse(&crate::chat_agent::ollama_url()).ok()?.port;

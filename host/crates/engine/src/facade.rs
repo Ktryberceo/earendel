@@ -4259,6 +4259,11 @@ fn audio(inner: &Inner, req: &Request) -> Response {
     }
 }
 
+/// Whether `req` comes from Earendel's host: it carries the admin token (`X-Earendel-Admin`).
+fn from_host(inner: &Inner, req: &Request) -> bool {
+    inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER)))
+}
+
 /// Whether `req` carries the cloud pass (the host and the chat Earendel configures send it).
 fn from_earendel(inner: &Inner, req: &Request) -> bool {
     inner.cfg.cloud.as_ref().is_some_and(|c| c.from_earendel(req.header(earendel_address::CLOUD_PASS_HEADER)))
@@ -4323,7 +4328,12 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             Response::json(200, &v)
         }
         // The host: the file was removed, a newer one attached or the window closed.
-        ("POST", "/earendel/prewarm/cancel") => Response::json(200, &json!({"cancelled": inner.warming.cancel_all()})),
+        ("POST", "/earendel/prewarm/cancel") => {
+            if !from_host(inner, &req) {
+                return Response::error(403, "forbidden: Earendel's host only");
+            }
+            Response::json(200, &json!({"cancelled": inner.warming.cancel_all()}))
+        }
         ("GET", "/earendel/downloads") => downloads_status(inner),
         ("GET", "/earendel/reasoning") => Response::json(200, &reasoning_table(inner)),
         ("GET", "/earendel/reasoning/applied") => Response::json(200, &applied_for(inner, req.target.split_once('?').map_or("", |(_, q)| q))),
@@ -4446,6 +4456,10 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             // (the host asks with a 1 s limit, then runs jobs on one slot).
             let loading = loading_in(&cat.entries, &loading_now(inner));
             Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner), "loading": loading}))
+        }
+        // The job flag decides which models stay loaded: the host's to change (its admin token).
+        ("POST", "/earendel/job/open") | ("POST", "/earendel/job/close") | ("POST", "/earendel/jobs/declare") if !from_host(inner, &req) => {
+            Response::error(403, "forbidden: Earendel's host only")
         }
         ("POST", "/earendel/job/open") => {
             job_open(inner, short_name(&body["id"]), short_name(&body["owner"]));
