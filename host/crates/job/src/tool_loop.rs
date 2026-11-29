@@ -3590,28 +3590,33 @@ impl Job {
             }
         }
         let ended = run.handle.finished();
-        let (text, next, missed) = run.handle.output_since(run.read);
+        let (raw, next, missed) = run.handle.bytes_since(run.read);
         let root = self.root_prefix(h).unwrap_or_default();
         let cap = self.tcfg().output_excerpt_bytes.max(1);
         // Audit 2026-11-29: the middle of a long output was cut and the read moved past it, so it could
         // never be read. Now one part at a time (ending at a line when one ends in the second half),
-        // and the read moves only past what was shown.
-        let shown = if text.len() > cap {
-            let mut end = cap;
-            while !text.is_char_boundary(end) {
-                end -= 1;
-            }
-            match text[..end].rfind('\n') {
+        // and the read moves only past what was shown. The cut is made in the raw bytes the offsets
+        // count (review 2026-11-29: text decoded lossily is longer than non-UTF-8 bytes, and the read
+        // went backwards).
+        let shown = if raw.len() > cap {
+            match raw[..cap].iter().rposition(|&b| b == b'\n') {
                 Some(line) if line + 1 > cap / 2 => line + 1,
-                _ => end,
+                _ => {
+                    // Do not split a UTF-8 character: back off over at most 3 continuation bytes.
+                    let mut end = cap;
+                    while end > cap.saturating_sub(3).max(1) && raw[end] & 0xC0 == 0x80 {
+                        end -= 1;
+                    }
+                    end
+                }
             }
         } else {
-            text.len()
+            raw.len()
         };
-        let more = shown < text.len();
-        let read = next.saturating_sub(text.len() - shown);
+        let more = shown < raw.len();
+        let read = next - raw.len() + shown;
         let mut out = dict(vec![("ok", json!(true)), ("id", json!(run.id)), ("running", json!(ended.is_none()))]);
-        py::set(&mut out, "output", s(&without_root(&s(&text[..shown]), &root)));
+        py::set(&mut out, "output", s(&without_root(&s(&String::from_utf8_lossy(&raw[..shown])), &root)));
         if more {
             py::set(&mut out, "more", json!(true));
             py::set(&mut out, "detail", s("More output follows: call command_status again to read the next part."));
@@ -3628,7 +3633,7 @@ impl Job {
             }
         });
         if more {
-            py::set(&mut out, "remaining_bytes", json!(text.len() - shown));
+            py::set(&mut out, "remaining_bytes", json!(raw.len() - shown));
         }
         if let Some(result) = ended {
             for key in ["exit_code", "timed_out", "cancelled", "reason"] {

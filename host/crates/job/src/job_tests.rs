@@ -58,6 +58,9 @@ struct MemWs {
 #[derive(Default)]
 struct FakeRun {
     printed: Mutex<String>,
+    /// When not empty, the raw bytes printed instead of `printed`, read as the sandbox's `Live` reads
+    /// them: the text is decoded lossily, the offsets count bytes.
+    raw: Mutex<Vec<u8>>,
     result: Mutex<Option<Value>>,
     stopped: AtomicBool,
     ports: Vec<u16>,
@@ -65,8 +68,14 @@ struct FakeRun {
 
 impl crate::jobs_host::Background for FakeRun {
     fn output_since(&self, from: usize) -> (String, usize, usize) {
+        let (bytes, next, missed) = self.bytes_since(from);
+        (String::from_utf8_lossy(&bytes).into_owned(), next, missed)
+    }
+    fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
+        let raw = self.raw.lock().unwrap();
         let printed = self.printed.lock().unwrap();
-        (printed[from.min(printed.len())..].to_string(), printed.len(), 0)
+        let all: &[u8] = if raw.is_empty() { printed.as_bytes() } else { &raw };
+        (all[from.min(all.len())..].to_vec(), all.len(), 0)
     }
     fn finished(&self) -> Option<Value> {
         self.result.lock().unwrap().clone()
@@ -4835,4 +4844,44 @@ fn long_output_can_be_read_in_full() {
     assert!(py::str_of(&long["stdout"]).contains("bytes omitted"), "{long}");
     let hint = py::str_of(&long["omitted"]);
     assert!(hint.contains("build/out.txt") && hint.contains("grep"), "says how to read the rest: {long}");
+}
+
+/// Review 2026-11-29 (6e8d8242): command_status moved its read by the length of the decoded text,
+/// while the offsets count raw bytes; each invalid byte decodes to 3 bytes of text, so output that is
+/// not UTF-8 (binary, Latin-1) sent the read backwards and the same part came back on every call.
+#[test]
+fn output_that_is_not_utf8_is_read_to_its_end() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let mut raw: Vec<u8> = Vec::new();
+    for i in 0..200 {
+        raw.extend_from_slice(format!("row {i:03} caf").as_bytes());
+        raw.extend_from_slice(&[0xE9, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, b'\n']);
+    }
+    raw.extend_from_slice(b"DONE marker\n");
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
+    *run.raw.lock().unwrap() = raw.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let mut read = String::new();
+    let mut left = u64::MAX;
+    let mut ended = false;
+    for turn in 2..30 {
+        let part = guarded(&job, &h, "command_status", json!({"id": "1"}), turn);
+        read.push_str(&py::str_of(&part["output"]));
+        if part["more"] != json!(true) {
+            ended = true;
+            break;
+        }
+        let now = part["remaining_bytes"].as_u64().unwrap();
+        assert!(now < left, "the read moves forward: {now} after {left}");
+        left = now;
+    }
+    assert!(ended && read.ends_with("DONE marker\n"), "the end is reached: {}", &read[read.len().saturating_sub(200)..]);
+    assert_eq!(read, String::from_utf8_lossy(&raw), "every byte was read once");
 }

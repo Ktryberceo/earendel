@@ -493,6 +493,9 @@ impl crate::jobs_host::Background for ShellRun {
     fn output_since(&self, from: usize) -> (String, usize, usize) {
         self.live.lock().unwrap_or_else(|e| e.into_inner()).since(from)
     }
+    fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).bytes_since(from)
+    }
     fn finished(&self) -> Option<Value> {
         self.result.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
