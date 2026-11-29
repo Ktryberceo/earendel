@@ -72,11 +72,12 @@ pub const REPEAT_UNIT: usize = 256;
 
 /// [`REPEAT_WINDOW`] / [`REPEAT_UNIT`]: the end of `arguments` is one short piece repeated.
 pub fn repeats(arguments: &str) -> bool {
-    let chars: Vec<char> = arguments.chars().collect();
-    if chars.len() < REPEAT_WINDOW {
+    // Only the end is read: the check runs as the call grows, and a long call stays cheap to check.
+    let mut tail: Vec<char> = arguments.chars().rev().take(REPEAT_WINDOW).collect();
+    if tail.len() < REPEAT_WINDOW {
         return false;
     }
-    let tail = &chars[chars.len() - REPEAT_WINDOW..];
+    tail.reverse();
     (1..=REPEAT_UNIT).any(|p| (p..tail.len()).all(|i| tail[i] == tail[i - p]))
 }
 
@@ -314,7 +315,7 @@ pub fn command_inputs_checked(value: &Value) -> (Vec<Value>, Vec<Value>) {
     let mut dropped = Vec::new();
     for (i, item) in value.as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
         let (Some(name), Some(text)) = (get(item, "name").as_str(), get(item, "text").as_str()) else {
-            let label = get(item, "name").as_str().filter(|n| !n.is_empty()).map_or_else(|| (i + 1).to_string(), str::to_string);
+            let label = get(item, "name").as_str().filter(|n| !n.is_empty()).map_or_else(|| (i + 1).to_string(), |n| text::head(n, 80).to_string());
             dropped.push(json!({"name": label, "why": "shape"}));
             continue;
         };

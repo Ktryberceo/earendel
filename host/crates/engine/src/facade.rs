@@ -2354,8 +2354,8 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
         let mut usage = slots::Usage::default();
         if up.header("content-type").is_some_and(|t| t.contains("event-stream")) {
-            // The whole answer gathered from llama-server's stream, the same way as a streamed one.
-            let _reading = ReadingEnd(inner, &id);
+            // The whole answer gathered from llama-server's stream, the same way as a streamed one (its
+            // reading steps only say the server works: the status line shows the streamed answers').
             let mut answered = false;
             let mut silent = false;
             loop {
@@ -2385,8 +2385,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     break;
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
-                if let Some(p) = crate::prewarm::progress_of(&v) {
-                    inner.reading.set(&id, p, false);
+                if crate::prewarm::progress_of(&v).is_some() {
                     continue;
                 }
                 usage = usage.merge(slots::Usage::of(&v));
