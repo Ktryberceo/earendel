@@ -15,6 +15,69 @@
   window.__earendelEnglish = english;
 })();
 
+// One watcher of the page for the sections that react to Open WebUI's DOM changes (audit
+// 2026-11-29: each had its own MutationObserver, and the usage tooltip, the "+" menu and the avatars
+// scanned the whole document on every change while an answer streamed). Changes are gathered and
+// handed over once per animation frame, before the page is painted, with the nodes added since the
+// last frame; a hidden page (no frames) gets them within 100 ms. A section run alone (a test) has
+// no window.__earendelDom and keeps its own observer.
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined" || typeof MutationObserver !== "function" ||
+      !document.documentElement || window.__earendelDom) return;
+  var subscribers = [];
+  var added = [];
+  var queued = false;
+  var frame = 0;
+  var timer = 0;
+  function flush() {
+    if (!queued) return;
+    queued = false;
+    if (frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
+    if (timer) clearTimeout(timer);
+    frame = timer = 0;
+    var batch = added;
+    added = [];
+    for (var i = 0; i < subscribers.length; i++) {
+      try { subscribers[i](batch); } catch (error) { if (typeof console !== "undefined" && console.error) console.error("earendel: page watcher", error); }
+    }
+  }
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(flush);
+    timer = setTimeout(flush, 100);
+  }
+  new MutationObserver(function (records) {
+    for (var i = 0; i < records.length; i++) {
+      var nodes = records[i].addedNodes;
+      for (var j = 0; nodes && j < nodes.length; j++) added.push(nodes[j]);
+    }
+    schedule();
+  }).observe(document.documentElement, {childList: true, subtree: true});
+  // The elements matching `selector` in or around the added nodes: each node's own nearest match
+  // (a text node set inside a matching element) and the matches inside it.
+  function within(nodes, selector) {
+    var found = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var element = node && node.nodeType === 1 ? node : node && node.parentElement;
+      if (!element || (element.isConnected === false)) continue;
+      var hit = typeof element.closest === "function" ? element.closest(selector) : null;
+      if (hit && found.indexOf(hit) < 0) found.push(hit);
+      if (node.nodeType === 1 && typeof element.querySelectorAll === "function") {
+        var inner = element.querySelectorAll(selector);
+        for (var k = 0; k < inner.length; k++) if (found.indexOf(inner[k]) < 0) found.push(inner[k]);
+      }
+    }
+    return found;
+  }
+  window.__earendelDom = {
+    on: function (callback) { subscribers.push(callback); },
+    within: within,
+    flush: flush,
+  };
+})();
+
 // Puts Scarica next to a file in the chat. Open WebUI loads this file.
 (function () {
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
@@ -1401,7 +1464,8 @@
     setTimeout(function () { choose(open.box, id, 16); }, 30);
   }, true);
 
-  new MutationObserver(ensure).observe(document.documentElement, { childList: true, subtree: true });
+  if (window.__earendelDom) window.__earendelDom.on(function () { ensure(); });
+  else new MutationObserver(ensure).observe(document.documentElement, { childList: true, subtree: true });
   window.__earendelPicker = { ensure: ensure, family: family, models: function () { return models; }, reload: function () { loadedAt = 0; } };
 })();
 
@@ -1783,7 +1847,11 @@
 
   window.__earendelPaintAvatars = paint;
   window.addEventListener("earendel-avatars", paint);
-  if (typeof MutationObserver === "function" && document.documentElement) {
+  // Once a frame through the page's watcher; the whole page, since Open WebUI may set an image's
+  // src back without adding a node.
+  if (window.__earendelDom) {
+    window.__earendelDom.on(paint);
+  } else if (typeof MutationObserver === "function" && document.documentElement) {
     var pending = false;
     new MutationObserver(function () {
       if (pending) return;
@@ -2519,7 +2587,10 @@
   }
 
   function tidy(root) {
-    var items = (root || document).querySelectorAll(ITEM);
+    tidyItems((root || document).querySelectorAll(ITEM));
+  }
+
+  function tidyItems(items) {
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
       // The menu's own box (DropdownMenu.svelte) carries "[&>button]:h-[1.6875rem]" in its class and
@@ -2538,7 +2609,12 @@
     }
   }
 
-  if (typeof MutationObserver === "function" && document.documentElement) {
+  // Only the items the frame added (or whose label it changed): a menu is drawn when it opens.
+  if (typeof window !== "undefined" && window.__earendelDom) {
+    var dom = window.__earendelDom;
+    dom.on(function (nodes) { if (nodes.length) tidyItems(dom.within(nodes, ITEM)); });
+    tidy(document);
+  } else if (typeof MutationObserver === "function" && document.documentElement) {
     var pending = false;
     new MutationObserver(function () {
       if (pending) return;
@@ -2718,21 +2794,25 @@
     return false;
   }
   function arrive(records) {
+    var nodes = [];
+    records.forEach(function (record) { for (var i = 0; i < record.addedNodes.length; i++) nodes.push(record.addedNodes[i]); });
+    arriveNodes(nodes);
+  }
+  function arriveNodes(nodes) {
     if (Date.now() - started < 2000) return;
     var answers = document.getElementsByClassName("chat-assistant");
     var last = answers.length ? answers[answers.length - 1] : null;
     if (!last) return;
-    records.forEach(function (record) {
-      for (var i = 0; i < record.addedNodes.length; i++) {
-        var node = record.addedNodes[i];
-        if (node.nodeType !== 1 || !BLOCKS[node.tagName] || !last.contains(node) || inside(node, last)) continue;
-        node.classList.add("earendel-arrive");
-      }
-    });
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node.nodeType !== 1 || !BLOCKS[node.tagName] || !last.contains(node) || inside(node, last)) continue;
+      node.classList.add("earendel-arrive");
+    }
   }
   function start() {
     style();
-    new MutationObserver(arrive).observe(document.body, {childList: true, subtree: true});
+    if (typeof window !== "undefined" && window.__earendelDom) window.__earendelDom.on(arriveNodes);
+    else new MutationObserver(arrive).observe(document.body, {childList: true, subtree: true});
   }
   if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
 })();
@@ -3332,7 +3412,10 @@
   }
 
   function rewrite(root) {
-    var found = (root || document).querySelectorAll(".tippy-content pre");
+    rewriteAll((root || document).querySelectorAll(".tippy-content pre"));
+  }
+
+  function rewriteAll(found) {
     for (var i = 0; i < found.length; i++) {
       var pre = found[i];
       if (pre.getAttribute("data-earendel-usage")) continue;
@@ -3343,8 +3426,12 @@
     }
   }
 
-  // In the observer itself, before the tooltip is painted: the raw numbers never show.
-  if (typeof MutationObserver === "function" && document.documentElement) {
+  // Before the tooltip is painted (the page's watcher hands over each frame's added nodes before the
+  // paint): the raw numbers never show. Only the tooltips the frame added are read.
+  if (typeof window !== "undefined" && window.__earendelDom) {
+    var dom = window.__earendelDom;
+    dom.on(function (nodes) { if (nodes.length) rewriteAll(dom.within(nodes, ".tippy-content pre")); });
+  } else if (typeof MutationObserver === "function" && document.documentElement) {
     new MutationObserver(function () { rewrite(document); }).observe(document.documentElement, {childList: true, subtree: true});
   } else {
     setInterval(function () { rewrite(document); }, 500);
