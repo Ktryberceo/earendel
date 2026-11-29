@@ -256,7 +256,10 @@ impl Workspace for MemWs {
     fn remove_stray_outputs(&self) -> JR<Value> {
         Ok(json!([]))
     }
-    fn install_package(&self, _n: &Value, _e: &Value) -> JR<Value> {
+    fn install_package(&self, n: &Value, _e: &Value) -> JR<Value> {
+        if self.level.lock().unwrap().as_str() == "open" {
+            return Ok(json!({"ok": false, "reason": "not_available_offline", "package": py::str_of(n), "close": []}));
+        }
         Ok(json!({"ok": false, "reason": "package_mirror_unavailable"}))
     }
     fn package_app(&self) -> JR<()> {
@@ -2116,6 +2119,30 @@ fn a_cut_turn_runs_its_complete_calls_and_names_the_cause() {
     assert_eq!(result["ok"], json!(true), "three cut turns in a row deliver what exists: {} {:?}", result["reason"], result["history"]);
     let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
     assert!(first.contains("cut off"), "{first}");
+}
+
+/// Audit 2026-11-29: texts the model reads no longer matched the code. The opening said to keep each
+/// file under about 400 lines or lose it (the real limit is 128 KB a file), and in the open terminal,
+/// which reaches the internet, install_package still answered «not in the offline mirror: nothing can be
+/// downloaded». Now the opening names the real limit, and in the open terminal a library missing from
+/// the mirror is installed from the internet with the terminal's own pip or npm.
+#[test]
+fn the_texts_say_the_real_limits_and_the_open_terminal_installs_from_the_internet() {
+    for instruction in [crate::developer_tools::TOOL_INSTRUCTION, crate::developer_tools::NO_SHELL_INSTRUCTION] {
+        assert!(!instruction.contains("400 lines") && instruction.contains("128 KB"), "{instruction}");
+    }
+    let ws = MemWs::with(&[("main.py", "import yaml\n")]);
+    *ws.level.lock().unwrap() = "open".into();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let installed = guarded(&job, &h, "install_package", json!({"name": "pyyaml", "ecosystem": "pip"}), 1);
+    assert_eq!(installed["ok"], json!(true), "{installed}");
+    assert_eq!(installed["from"], json!("internet"), "{installed}");
+    let ran = ws.opened.lock().unwrap().clone();
+    assert!(ran.iter().any(|line| line.contains("pip install") && line.contains("pyyaml")), "{ran:?}");
 }
 
 /// A question card the person answers after `delay` seconds (never, when None).

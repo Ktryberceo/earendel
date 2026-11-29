@@ -42,14 +42,15 @@ project: that limit is not a bug in your code, so work with it instead of retryi
   stopped, such as a program waiting for input that never comes: pass `stdin` (at most 1 MB) or a
   file. A command started with `background="true"` runs until it ends, until finish, or until you
   stop it.
-- Feedback is shortened: about 3 KB of stdout/stderr per run, 32 KB per `read_file`. Print
-  summaries, not megabytes.
+- Feedback is shortened: 16 KB of stdout and of stderr per run (a failed run around its error;
+  the answer says how to read the rest, often with `command_status`), 32 KB per `read_file`.
+  Print summaries, not megabytes.
 
 ## Project files (write_file / apply_edit)
 - Paths are relative to the project root. write_file does not write into `build/`,
   `node_modules/`, `target/`, `__pycache__/`, hidden files (`.env`, `.gitignore`) or
   secret-looking names (`*.pem`, `*.key`, `credentials`); a command can create a hidden file.
-- Up to 128 KB per file, 128 files, 1 MB in total. Keep each write under about 400 lines.
+- Up to 128 KB per file, 128 files, 1 MB in total: split a larger program into modules.
 - Sample inputs that the user should keep go in the project (`samples/`); throwaway inputs go
   in `build/` or `$TMPDIR`.
 

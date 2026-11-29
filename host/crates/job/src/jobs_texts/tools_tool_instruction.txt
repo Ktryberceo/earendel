@@ -40,8 +40,8 @@ real compiler and test output after each step, and fixing what fails.
    matching build and test checks. When a check fails, read the reported errors,
    fix their cause, and run the check again.
 3. Use apply_edit for local fixes. Its old text must be copied exactly from the
-   current file and occur exactly once. Use write_file for new files, and keep
-   each one under about 400 lines: a very long single output is cut off and lost.
+   current file and occur exactly once. Use write_file for new files; a file holds
+   at most 128 KB, so split a larger program into modules.
    A file the project had before this job, or any file once the work came back
    for a problem, is changed with apply_edit, one call per place: its whole
    rewrite (40 lines or more) is refused as soon as write_file names it, unless

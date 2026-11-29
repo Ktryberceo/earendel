@@ -327,6 +327,17 @@ pub fn pip_install(command: &str) -> bool {
     }) || words.windows(3).any(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3") && w[2] == "install")
 }
 
+/// The command that installs `name` from the internet in the open terminal: pip (into the project's
+/// build/venv, the terminal's python3) or npm (into build/node_modules); None for a crate.
+pub fn open_install_line(name: &str, ecosystem: &str) -> Option<String> {
+    let quoted = format!("'{}'", name.replace('\'', ""));
+    match ecosystem {
+        "npm" => Some(format!("npm install --prefix build --no-audit --no-fund {quoted}")),
+        "cargo" => None,
+        _ => Some(format!("python3 -m pip install {quoted}")),
+    }
+}
+
 /// A pip install that would put the library somewhere the project's Python does not look.
 pub fn pip_elsewhere(command: &str) -> bool {
     command.split_whitespace().any(|w| matches!(w, "--target" | "-t" | "--user" | "--prefix" | "--root") || w.starts_with("--target=") || w.starts_with("--prefix=") || w.starts_with("--root="))
@@ -2895,7 +2906,36 @@ impl Job {
             }
             "install_package" => {
                 let ecosystem = if py::has(arguments, "ecosystem") { arg("ecosystem") } else { s("") };
-                Ok((Some(h.workspace.install_package(&arg("name"), &ecosystem)?), None))
+                let result = h.workspace.install_package(&arg("name"), &ecosystem)?;
+                // The open terminal reaches the internet (audit 2026-11-29: it answered «nothing can be
+                // downloaded here»): a library missing from the mirror comes from pip or npm there.
+                if h.workspace.terminal() == "open" && get(&result, "reason").as_str() == Some("not_available_offline") {
+                    let name = py::str_or_empty(&arg("name"));
+                    let eco = py::str_or_empty(&ecosystem);
+                    let eco = if eco.is_empty() { py::str_or_empty(get(&result, "ecosystem")) } else { eco };
+                    if let Some(line) = open_install_line(&name, &eco) {
+                        let argv = vec![s(dt::SHELL_ARGV[0]), s(dt::SHELL_ARGV[1]), s(&line)];
+                        if let Some(denied) = self.approve(h, &argv, &line, turn).await? {
+                            return Ok((Some(denied), None));
+                        }
+                        let ran = self.run_argv_open(h, &argv, py::float(self.remaining(h)?), Value::Null).await?;
+                        self.delivery_note(tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+                        let tail = |k: &str| s(&tail(&without_root(get(&ran, k), &self.root_prefix(h).unwrap_or_default()), 1500));
+                        return Ok((Some(dict(vec![
+                            ("ok", json!(py::truthy(get(&ran, "ok")))),
+                            ("from", s("internet")),
+                            ("command", s(&line)),
+                            ("exit_code", get(&ran, "exit_code").clone()),
+                            ("stdout", tail("stdout")),
+                            ("stderr", tail("stderr")),
+                            ("detail", s("Not in the offline mirror, so it was installed from the internet in this open terminal (pip into build/venv, npm into build/node_modules).")),
+                        ])), None));
+                    }
+                    let mut result = result;
+                    py::set(&mut result, "detail", s("This terminal is open: cargo downloads a crate from crates.io when it builds. Add it to Cargo.toml [dependencies] and build."));
+                    return Ok((Some(result), None));
+                }
+                Ok((Some(result), None))
             }
             "delegate" => {
                 // Boxed: the subagent runs its tools through this method again.
@@ -5667,7 +5707,7 @@ impl Job {
                         }
                         return Ok(self.with_summary(self.stop_result(&reason)));
                     }
-                    self.host_note(&format!("Your previous turn failed on the host ({}). Make smaller tool calls: keep each write_file under about 400 lines and prefer apply_edit.", error.message()));
+                    self.host_note(&format!("Your previous turn failed on the host ({}). Make smaller tool calls: prefer apply_edit, and write a long file in parts.", error.message()));
                     continue;
                 }
                 Err(error) => return Err(error),
