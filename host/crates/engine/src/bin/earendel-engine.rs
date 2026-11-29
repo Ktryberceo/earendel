@@ -153,24 +153,39 @@ fn verify_all(models: &[Resolved], store: &Store, remove_corrupt: bool) -> BTree
 }
 
 /// [`verify_all`] with its cache at `cache_file`. A file in Earendel's own store that does not
-/// match is removed, so the model reads as missing and is downloaded again (the setup's Riprova,
-/// «Scarica» or the next start's background); kept, it was dropped from the router but still
-/// offered as downloaded, and never fetched again (audit 2026-11-29). One in Ollama's store is
-/// Ollama's: it is only left unused.
+/// match is removed, so the model reads as missing and is downloaded again (the facade's repairer,
+/// [`after_verify`]); kept, it was dropped from the router but still offered as downloaded, and
+/// never fetched again (audit 2026-11-29). One in Ollama's store is Ollama's: it is only left unused.
+/// A Hugging Face level (the chat levels and their MTP heads, which have no manifest) is checked
+/// against its pinned SHA-256 too; the marker its download wrote once the hash matched stands for
+/// the check while the file is no newer than it, as the cache does for the others.
 fn verify_all_with(models: &[Resolved], store: &Store, cache_file: &std::path::Path, remove_corrupt: bool) -> BTreeSet<PathBuf> {
     let mut cache: BTreeMap<String, Value> = std::fs::read(cache_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let mut bad = BTreeSet::new();
     for r in models {
-        let Ok((bytes, _)) = store.manifest(&r.entry) else { continue };
-        let Ok(layers) = earendel_engine::store::parse_manifest(&bytes) else { continue };
-        for l in layers.iter().filter(|l| l.kind() == "model" || l.kind() == "projector") {
-            let Ok((path, origin)) = store.blob(&l.hex, Some(l.size)) else { continue };
+        let mut files: Vec<(PathBuf, String, earendel_engine::store::Origin)> = vec![];
+        if let (Some(h), None) = (&r.entry.hf, &r.entry.file) {
+            files.push((r.model.clone(), h.sha256.clone(), earendel_engine::store::Origin::Own));
+            if let (Some(d), Some(p)) = (&r.entry.draft, &r.draft) {
+                files.push((p.clone(), d.sha256.clone(), earendel_engine::store::Origin::Own));
+            }
+            files.retain(|(path, hex, _)| !marker_vouches(path, hex));
+        } else {
+            let Ok((bytes, _)) = store.manifest(&r.entry) else { continue };
+            let Ok(layers) = earendel_engine::store::parse_manifest(&bytes) else { continue };
+            for l in layers.iter().filter(|l| l.kind() == "model" || l.kind() == "projector") {
+                if let Ok((path, origin)) = store.blob(&l.hex, Some(l.size)) {
+                    files.push((path, l.hex.clone(), origin));
+                }
+            }
+        }
+        for (path, hex, origin) in files {
             let key = path.display().to_string();
             let stamp = file_key(&path);
             if stamp.is_some() && cache.get(&key).and_then(Value::as_str) == stamp.as_deref() {
                 continue;
             }
-            match verify_file(&path, &l.hex) {
+            match verify_file(&path, &hex) {
                 Ok(true) => {
                     if let Some(s) = stamp {
                         cache.insert(key, json!(s));
@@ -180,11 +195,15 @@ fn verify_all_with(models: &[Resolved], store: &Store, cache_file: &std::path::P
                     cache.remove(&key);
                     if remove_corrupt && origin == earendel_engine::store::Origin::Own {
                         match std::fs::remove_file(&path) {
-                            Ok(()) => log(&format!("{} does not match sha256:{}: removed, {} is downloaded again", path.display(), l.hex, r.entry.name)),
-                            Err(e) => log(&format!("{} does not match sha256:{}: not used (could not remove it: {e})", path.display(), l.hex)),
+                            Ok(()) => {
+                                // A level's marker goes with it: it vouched for bytes no longer there.
+                                let _ = std::fs::remove_file(path.with_extension("gguf.sha256"));
+                                log(&format!("{} does not match sha256:{hex}: removed, {} is downloaded again", path.display(), r.entry.name));
+                            }
+                            Err(e) => log(&format!("{} does not match sha256:{hex}: not used (could not remove it: {e})", path.display())),
                         }
                     } else {
-                        log(&format!("{} does not match sha256:{}: not used", path.display(), l.hex));
+                        log(&format!("{} does not match sha256:{hex}: not used", path.display()));
                     }
                     bad.insert(path);
                 }
@@ -194,6 +213,15 @@ fn verify_all_with(models: &[Resolved], store: &Store, cache_file: &std::path::P
     }
     let _ = std::fs::write(cache_file, serde_json::to_vec_pretty(&cache).unwrap_or_default());
     bad
+}
+
+/// The marker a level's download wrote once its SHA-256 matched (`<file>.gguf.sha256`, hash first)
+/// still stands for `path`: it names `hex` and the file was not written after it.
+fn marker_vouches(path: &std::path::Path, hex: &str) -> bool {
+    let marker = path.with_extension("gguf.sha256");
+    let names = std::fs::read_to_string(&marker).is_ok_and(|s| s.split_whitespace().next() == Some(hex));
+    let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    names && matches!((modified(path), modified(&marker)), (Some(f), Some(m)) if f <= m)
 }
 
 /// After the start's check (`found`: the files that did not match): a model whose file was removed
@@ -640,6 +668,45 @@ mod tests {
         assert_eq!(bad.len(), 1);
         assert!(!blobs.join(format!("sha256-{hex}")).exists(), "the corrupt file is removed");
         assert!(store.resolve(&entry).is_err(), "the model reads as missing, so it is downloaded again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit 2026-11-29 (#8): the start's check skipped every Hugging Face level (Light, Medium,
+    /// Heavy and their MTP heads have no manifest), so a level file rewritten since its download
+    /// was never compared with its pinned SHA-256. A level file newer than the marker its download
+    /// wrote is hashed: a mismatch is removed with its marker, so the level downloads again.
+    #[test]
+    fn a_hugging_face_level_rewritten_since_its_download_is_checked_and_removed_when_corrupt() {
+        let dir = std::env::temp_dir().join(format!("earendel-verify-hf-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let own = dir.join("own");
+        let level = |name: &str, role: Role, file: &str, bytes: &[u8]| {
+            let mut e = Entry::new(name, role, "r", "t", &"0".repeat(64));
+            e.hf = Some(earendel_engine::catalog::HfFile::new("org/level-GGUF", &"1".repeat(40), file, bytes.len() as u64, &sha256_hex(bytes)));
+            e
+        };
+        let good = b"the level's right weights".to_vec();
+        let mut bad_bytes = good.clone();
+        bad_bytes[0] ^= 1;
+        let corrupt = level("qwen3.6:35b-coding", Role::Heavy, "heavy-Q8_0.gguf", &good);
+        let fine = level("qwen3.5:9b", Role::Light, "light-Q8_0.gguf", &good);
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        for (e, bytes) in [(&corrupt, &bad_bytes), (&fine, &good)] {
+            let h = e.hf.as_ref().unwrap();
+            let path = h.path(&own);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, bytes).unwrap();
+            std::fs::write(path.with_extension("gguf.sha256"), &h.sha256).unwrap();
+            // Written again after its download: newer than its marker.
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+        }
+        let store = Store::new(own.clone(), None);
+        let models: Vec<Resolved> = [&corrupt, &fine].iter().map(|e| store.resolve(e).expect("size and marker match")).collect();
+        let bad = verify_all_with(&models, &store, &dir.join("verified.json"), true);
+        let heavy = corrupt.hf.as_ref().unwrap().path(&own);
+        assert_eq!(bad, [heavy.clone()].into_iter().collect::<BTreeSet<PathBuf>>());
+        assert!(!heavy.exists() && !heavy.with_extension("gguf.sha256").exists(), "the corrupt level and its marker are removed");
+        assert!(store.resolve(&corrupt).is_err(), "Heavy reads as missing, so it downloads again");
+        assert!(store.resolve(&fine).is_ok(), "the level that matched stays");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
