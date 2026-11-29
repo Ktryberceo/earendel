@@ -9,6 +9,7 @@ pub mod frontend_prototype;
 pub mod rea_intent;
 pub mod rea_contract;
 pub mod reasoning;
+pub mod thinking;
 pub mod skill_candidates;
 pub mod skill_usage;
 pub mod rpc;

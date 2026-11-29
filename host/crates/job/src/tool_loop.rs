@@ -496,6 +496,9 @@ pub struct ToolState {
     /// The vision model could not answer once in this job (in «one» it cannot load beside the worker):
     /// later view_image calls are refused at once instead of waiting again (collaudo-app, build 20: 50 s).
     pub vision_down: bool,
+    /// The model and the level its last turn thought at, as the engine applied them
+    /// (`earendel_reasoning`): the delivery's facts and the bench rows name them.
+    pub reasoning: Option<Value>,
     /// What the model ran itself (run_command, run_check, check_web), the last run per file or
     /// command: the facts the delivery lists (founder decision 2026-11-25: no verdict, only facts).
     pub ran: Vec<Value>,
@@ -694,16 +697,26 @@ impl Generator for ActorGenerator<'_> {
             };
             // ACTOR_THINK and not self._act_now and thinks
             let think = if !cfg.actor_think || act_now || self.direct_html { json!(false) } else { self.thinks.clone() };
+            // The person's level for this job, on a turn that would think (an «act now» turn and the
+            // direct page keep their own rules).
+            // The person's level for this job, on a turn that would think by the job's rules (an «act
+            // now» turn and the direct page keep theirs).
+            let chosen = cfg.think_level.as_deref().filter(|_| cfg.actor_think && !act_now && !self.direct_html)
+                .and_then(crate::developer_tools::chosen_thinking);
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             if self.direct_html {
                 kwargs.insert("thinking_budget_tokens".into(), json!(0));
             }
+            let think = chosen.unwrap_or(think);
+            let think_bytes = cfg.actor_think_budget_bytes;
             kwargs.insert("think".into(), think);
-            kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens));
-            kwargs.insert("num_ctx".into(), json!(cfg.num_ctx_for(model.as_str().unwrap_or(""))));
+            // The model's maximum output: the context it is served with (founder, 2026-11-29).
+            let num_ctx = cfg.num_ctx_for(model.as_str().unwrap_or(""));
+            kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens.min(num_ctx)));
+            kwargs.insert("num_ctx".into(), json!(num_ctx));
             kwargs.insert("model_sampling".into(), json!(true));
-            kwargs.insert("think_budget".into(), json!(cfg.actor_think_budget_bytes));
+            kwargs.insert("think_budget".into(), json!(think_bytes));
             match self.h.chat {
                 Some(chat) => chat.call(vec![model, messages, self.tools()], kwargs, scope).await,
                 None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
@@ -4053,10 +4066,12 @@ impl Job {
     /// earlier tests, then the model's own last run per file or command. Never a verdict.
     pub fn facts(&self) -> Vec<Value> {
         let st = self.st();
-        let mut out: Vec<Value> = st.feedback.iter().map(|row| {
+        // First the model and how much it thought, as the engine ran it (2026-11-29).
+        let mut out: Vec<Value> = st.tl.reasoning.iter().map(|r| json!({"what": "reasoning", "by": "engine", "model": r["model"], "level": r["level"], "tokens": r["tokens"]})).collect();
+        out.extend(st.feedback.iter().map(|row| {
             let what = format!("{} {}", py::str_or_empty(get(row, "profile")), py::str_or_empty(get(row, "path"))).trim().to_string();
             ran_entry(&what, row, "host")
-        }).collect();
+        }));
         if let Some((passed, output)) = &st.tl.existing_tests_outcome {
             out.push(json!({"what": "existing_tests", "by": "host", "ok": passed, "exit_code": Value::Null, "excerpt": text::head(output, 200)}));
         }
@@ -4260,6 +4275,7 @@ impl Job {
             ("actor", s("tool_loop")),
             ("turns", json!(turns)),
             ("finish_attempts", json!(st.tl.finish_attempts)),
+            ("reasoning", st.tl.reasoning.clone().unwrap_or(Value::Null)),
             ("tool_counts", Value::Object(st.tl.tool_counts.clone())),
             (
                 "phase_seconds",
@@ -4979,6 +4995,16 @@ impl Job {
             if let Some(journal) = self.journal() {
                 journal.model_call(turn, "actor", &metrics);
             }
+            // An «act now» or direct-page turn runs without thinking by the job's own rule: it never
+            // replaces the level the job's other turns thought at.
+            if let Some(r) = get(&metrics, "earendel_reasoning").as_object() {
+                let r = Value::Object(r.clone());
+                self.tl(|t| {
+                    if r["level"] != json!(earendel_core::thinking::OFF) || t.reasoning.is_none() {
+                        t.reasoning = Some(r);
+                    }
+                });
+            }
             let (eval_count, eval_duration) = (get(&metrics, "eval_count").clone(), get(&metrics, "eval_duration").clone());
             if py::truthy(&eval_count) && py::truthy(&eval_duration) {
                 let speed = py::num(&eval_count).unwrap_or(0.0) / (py::num(&eval_duration).unwrap_or(0.0) / 1e9);
@@ -5023,8 +5049,13 @@ impl Job {
                 let t = dt::excerpt(&content, 512);
                 self.add_exchange(vec![(json!({"role": "assistant", "content": t}), Some(json!({"role": "assistant", "content": text::head(&t, 160)})))]);
                 if calls.is_empty() && text::strip(&content).is_empty() {
-                    // Reasoning ran to the cap without acting: the next turn acts without thinking.
+                    // Reasoning ran to the cap without acting: the next turn acts without thinking,
+                    // and a missing page is written directly (what the old thinking stop triggered).
                     self.tl(|t| t.act_now = true);
+                    if !run_only && !tried_html {
+                        next_html = missing_html_delivery(self, h);
+                        tried_html = next_html.is_some();
+                    }
                     self.host_note("Your reasoning reached the output limit before any tool call. Act now: make the single most useful tool call for the next step.");
                 } else {
                     let tokens = self.tcfg().actor_output_tokens;

@@ -10,14 +10,10 @@
 /* Ragionamento in the composer */
 "Automatico" = "Automatic";
 "pensa quanto serve alla domanda" = "thinks as much as the question needs";
-"Rapido" = "Quick";
-"risponde quasi subito · fino a 128 token" = "answers almost at once · up to 128 tokens";
-"Equilibrato" = "Balanced";
-"pensa un poco · fino a 384 token" = "thinks a little · up to 384 tokens";
-"Accurato" = "Careful";
-"pensa di più · fino a 768 token" = "thinks more · up to 768 tokens";
-"Profondo" = "Deep";
-"pensa a fondo · fino a 1536 token, il tetto della chat" = "thinks in depth · up to 1536 tokens, the chat’s ceiling";
+"Acceso" = "On";
+"ragiona sempre, quanto gli serve" = "always reasons, as far as it needs";
+"ragionamento: {{level}}" = "thinking: {{level}}";
+"{{model}}, ragionamento: {{level}}" = "{{model}}, thinking: {{level}}";
 "Ragionamento" = "Reasoning";
 "Normale" = "Normal";
 "Dettagliata" = "Detailed";

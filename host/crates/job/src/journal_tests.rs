@@ -896,3 +896,16 @@ fn files_a_command_wrote_are_in_the_review_and_are_undone() {
     assert_eq!(std::fs::read(t.0.join("logo.png")).unwrap(), [0x89u8, b'P', b'N', b'G', 0, 1], "the picture is back byte for byte");
     assert!(!t.0.join("chart.png").exists() && !t.0.join("state.json").exists());
 }
+
+/// Each model turn names the model and the level it thought at, as the engine applied them
+/// (the done frame's `earendel_reasoning`, 2026-11-29).
+#[test]
+fn each_model_turn_names_the_model_and_the_level_that_ran() {
+    let t = Temp::new("model-levels");
+    let opened = Journal::start(&t.0, &journal::new_job_id(), json!({}), &Default::default()).unwrap();
+    opened.model_call(1, "actor", &json!({"eval_count": 3, "earendel_reasoning": {"model": "Qwen3.6 35B-A3B", "level": "acceso", "tokens": null, "effort": null}}));
+    let read = journal::read(opened.path()).unwrap();
+    let row = read.records.iter().find(|r| r["kind"] == "model").unwrap();
+    assert_eq!((row["model"].clone(), row["reasoning"].clone()), (json!("Qwen3.6 35B-A3B"), json!("acceso")), "{row}");
+    assert!(read.invalid.is_none() && !read.torn);
+}

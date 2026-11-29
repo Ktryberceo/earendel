@@ -16,6 +16,11 @@ use tokio::net::tcp::OwnedReadHalf;
 use tokio::net::{TcpListener, TcpStream};
 
 /// `reasoning.PHASE_LABEL`, in Earendel's language (crate::language).
+
+/// The engine's read-only routes the host passes on for the person signed in, the query as it came.
+pub const ENGINE_READS: [&str; 7] = ["/earendel/machine", "/earendel/models/catalog", "/earendel/models/search", "/earendel/models/files",
+    "/earendel/models/found", "/earendel/reasoning", "/earendel/reasoning/applied"];
+
 pub fn phase_label(phase: &str) -> &'static str {
     match phase {
         "inoltro" => crate::language::pick("Invio la richiesta.", "Sending the request."),
@@ -914,8 +919,9 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         writer.write(&reply_json(code, &text(&value))).await?;
         return Ok(());
     }
-    if method == "GET" && ["/earendel/machine", "/earendel/models/catalog", "/earendel/models/search", "/earendel/models/files", "/earendel/models/found"].contains(&route.as_str()) {
+    if method == "GET" && ENGINE_READS.contains(&route.as_str()) {
         // Impostazioni › Fornitori › Arc: the engine's «Questo Mac» and its catalog, for the person signed in.
+        // The chat page: each model's levels of reasoning and the level each answer ran at (2026-11-29).
         if !authenticated(host, &headers).await? {
             writer.write(&reply_json(403, "{}")).await?;
             return Ok(());

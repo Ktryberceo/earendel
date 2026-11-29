@@ -108,8 +108,10 @@ pub fn step_ceiling() -> i64 {
 }
 
 /// `RECALL_BUDGET = int(os.environ.get("EARENDEL_RECALL_BUDGET", "900"))`
+/// How long a chat turn is waited for at most: the streaming ceiling (a full-length turn at the
+/// slowest measured speed, reasoning::CEILING_S) plus 15 minutes of reading (900 s before 2026-11-29).
 pub fn recall_budget() -> i64 {
-    env_int("EARENDEL_RECALL_BUDGET", 900)
+    env_int("EARENDEL_RECALL_BUDGET", earendel_core::reasoning::CEILING_S as i64 + 900)
 }
 
 // ---------------------------------------------------------------------------------------------

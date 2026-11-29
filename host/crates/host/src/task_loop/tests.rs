@@ -89,7 +89,7 @@ fn chat_turn(kind: &str, limit: f64, now: f64) -> TurnRef {
     Turn::new(
         json!({"cancelled": false, "pending_forward": false, "chat_id": "chat", "message_id": "asst",
                "auth": {"authorization": "Bearer test"}, "kind": kind, "verified": "", "deadline": now + limit,
-               "started_at": now, "limit_s": limit, "phase": "attesa", "outcome": "", "notice": "", "settled": false,
+               "started_at": now, "limit_s": limit, "plain_limit_s": limit, "phase": "attesa", "outcome": "", "notice": "", "settled": false,
                "window_id": ""}),
         true,
     )
@@ -765,6 +765,19 @@ fn the_composer_thinking_level_travels_in_the_body_from_its_header_only() {
         assert_eq!(off[crate::chat_agent::THINKING_KEY], json!("spento"), "no login needed: it only lowers the work");
         let none = sent(headers(&[("authorization", "Bearer t")])).await;
         assert!(none.get(crate::chat_agent::THINKING_KEY).is_none(), "the client's body copy is dropped");
+        assert!(none.get(crate::chat_agent::JOB_THINKING_KEY).is_none());
+        // A picked level is also the job's (2026-11-29); Automatico leaves the job its own rules.
+        assert_eq!(level[crate::chat_agent::JOB_THINKING_KEY], json!("medio"));
+        let auto = sent(headers(&[("authorization", "Bearer t"), ("x-earendel-thinking", "auto")])).await;
+        assert!(auto.get(crate::chat_agent::JOB_THINKING_KEY).is_none(), "{auto}");
+        let text = "Scrivimi uno script che somma le colonne di un CSV";
+        let mut routes = earendel_core::developer_intent::Routes::new();
+        routes.remember(text, json!({"route": "develop", "runtime": null, "graphical": false, "desktop": false, "source": "model"}));
+        let mut asked = json!({"user_message": text});
+        asked[crate::chat_agent::JOB_THINKING_KEY] = json!("massimo");
+        let contract = crate::developer_runtime::project_request(&asked, &routes);
+        assert!(contract.is_object(), "a developer request: {contract}");
+        assert_eq!(contract["thinking"], json!("massimo"));
         for bad in ["9000", "alto; x", "", "unlivellomoltolungoperessereveroo"] {
             let got = sent(headers(&[("x-earendel-thinking", bad)])).await;
             assert!(got.get(crate::chat_agent::THINKING_KEY).is_none(), "{bad}");
@@ -2020,4 +2033,33 @@ fn test_the_chat_stop_over_tcp_ends_a_chat_answer_without_a_job() {
     assert!(turn.truthy("cancelled"), "the answer's turn is cancelled");
     assert!(lock(&stopped).is_empty(), "no job to stop");
     assert!(paths(&calls).contains(&"/api/tasks/chat/a3/stop".to_string()), "Open WebUI stops its own task: {:?}", paths(&calls));
+}
+
+/// The chat page reads each model's levels and each answer's level from the engine through the host
+/// (2026-11-29): both routes are read-only passes for the person signed in.
+#[test]
+fn the_page_reads_the_levels_and_the_applied_level_through_the_host() {
+    for route in ["/earendel/reasoning", "/earendel/reasoning/applied"] {
+        assert!(super::handle::ENGINE_READS.contains(&route), "{route}");
+    }
+}
+
+/// Founder, 2026-11-29: no cap on thinking. A reply whose reasoning keeps growing past the turn's
+/// limit is not cut: streaming reasoning is progress (reasoning::extend); the answer then comes.
+#[test]
+fn test_reasoning_that_keeps_streaming_is_not_cut_at_the_limit() {
+    let blocks: Vec<&'static str> = (1..=12)
+        .map(|n| &*Box::leak(format!("<details type=\"reasoning\" done=\"false\">\n<summary>Thinking…</summary>\n&gt; {}\n</details>", "passo ".repeat(n)).into_boxed_str()))
+        .collect();
+    let mut frames: Vec<(&'static str, bool)> = blocks.iter().flat_map(|b| std::iter::repeat_n((*b, false), 3)).collect();
+    frames.push(("<details type=\"reasoning\" done=\"true\">\n<summary>Thought</summary>\n&gt; fatto\n</details>\nLa risposta è 42.", true));
+    let (host, _calls, _dir) = fixture(streamed(frames));
+    fast(&host);
+    let turn = chat_turn("analysis", 0.3, monotonic());
+    let started = monotonic();
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert!(monotonic() - started > 0.3, "it ran past the first limit");
+    assert_ne!(turn.get("outcome"), json!("scaduta"), "{:?}", turn.get("outcome"));
 }

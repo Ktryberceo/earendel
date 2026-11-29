@@ -166,9 +166,10 @@ impl FacadeConfig {
             pieces_support: crate::settings::support_dir(),
             warm_after_download: Vec::new(),
             retry_after: Duration::from_secs(60),
-            // 15 minutes: the longest real answer took about 2 (8,000 tokens at 60 tokens/s), and
-            // Medium's 8-10 tokens/s fills the token bound in about 30, past the chat's own timeout.
-            answer_time_limit: Duration::from_secs(900),
+            // Long enough for a full-length answer (founder, 2026-11-29: the model's maximum output,
+            // the largest served context) at the slowest measured speed, 8 tokens/s, plus two minutes of
+            // reading; a caller that leaves or a Stop ends it sooner.
+            answer_time_limit: ANSWER_TIME_LIMIT,
             cloud: None,
             memory_budget_gb: None,
             memory_bytes: None,
@@ -267,6 +268,9 @@ struct Inner {
     /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
     light_held: AtomicBool,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
+    /// The level each recent chat turn ran at, by the turn id the chat filter puts in the options
+    /// (`earendel_turn`): the page shows it beside the answer's model.
+    applied: Mutex<std::collections::VecDeque<(String, Value)>>,
     /// Models that load without `mlock` since a load with it failed.
     mlock_dropped: Mutex<std::collections::HashSet<String>>,
     /// Swap used (GB) as the reaper read it, within [`FacadeConfig::swap_window`].
@@ -331,6 +335,7 @@ impl Facade {
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
             meta: Mutex::new(HashMap::new()),
+            applied: Mutex::new(std::collections::VecDeque::new()),
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
             swap_seen: Mutex::new(std::collections::VecDeque::new()),
             policy: Mutex::new(crate::policy::Policy::with_mode(light_return_after, one_model)),
@@ -1003,7 +1008,7 @@ fn step_down_when_idle(inner: &Inner) -> bool {
 /// A request for `id` while it waits to step down: it starts once the running ones end and the
 /// model is unloaded, so the router loads it again with one slot (at most the answer's time limit).
 fn wait_for_step_down(inner: &Inner, id: &str) {
-    let until = Instant::now() + inner.cfg.answer_time_limit;
+    let until = Instant::now() + WAIT_LIMIT;
     while inner.step_down.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(m, _)| m == id) {
         if step_down_when_idle(inner) || Instant::now() >= until {
             return;
@@ -1417,6 +1422,45 @@ fn metadata(inner: &Inner, r: &Resolved) -> Option<Map<String, Value>> {
     cache.entry(r.model.clone()).or_insert_with(|| crate::gguf::metadata(&r.model).ok()).clone()
 }
 
+/// Keep the level a chat turn ran at (the last 200 turns).
+fn remember_applied(inner: &Inner, turn: &str, record: &Value) {
+    let mut list = inner.applied.lock().unwrap_or_else(|e| e.into_inner());
+    list.retain(|(t, _)| t != turn);
+    list.push_back((turn.to_string(), record.clone()));
+    while list.len() > 200 {
+        list.pop_front();
+    }
+}
+
+/// `GET /earendel/reasoning/applied?turn=a,b`: the level each of these chat turns ran at.
+fn applied_for(inner: &Inner, query: &str) -> Value {
+    let wanted: Vec<&str> = query.split('&').filter_map(|kv| kv.strip_prefix("turn=")).flat_map(|v| v.split(',')).filter(|t| !t.is_empty()).take(100).collect();
+    let list = inner.applied.lock().unwrap_or_else(|e| e.into_inner());
+    let found: Map<String, Value> = list.iter().filter(|(t, _)| wanted.contains(&t.as_str())).map(|(t, v)| (t.clone(), v.clone())).collect();
+    json!({"turns": found})
+}
+
+/// `GET /earendel/reasoning`: for each chat model on this Mac, the levels its template really has
+/// and its defaults (earendel_core::thinking), keyed by the caller's name, with the model's title.
+fn reasoning_table(inner: &Inner) -> Value {
+    let mut models = Map::new();
+    for e in catalog_now(inner).entries.iter().filter(|e| e.role.chat()) {
+        let Ok(r) = inner.cfg.store.resolve(e) else { continue };
+        let family = earendel_core::thinking::family_of(metadata(inner, &r).as_ref());
+        let mut row = earendel_core::thinking::describe(&family);
+        row["title"] = json!(e.title());
+        models.insert(e.name.clone(), row);
+    }
+    json!({"models": models})
+}
+
+/// How long a request waits for a slot, a model to step down, or an embedding: 15 minutes, as the
+/// answer limit was before 2026-11-29 (a wait, not the length of an answer).
+pub const WAIT_LIMIT: Duration = Duration::from_secs(900);
+
+/// A full-length answer's time (see FacadeConfig::answer_time_limit).
+pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(crate::catalog::NATIVE_CTX as u64 / 8 + 120);
+
 fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
     if r.entry.embedding {
         return vec!["embedding"];
@@ -1427,7 +1471,9 @@ fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
     if template.as_deref().map_or(chat, |t| t.contains("tools")) {
         caps.push("tools");
     }
-    if template.as_deref().map_or(chat, |t| t.contains("<think>")) {
+    // From what the template reads (earendel_core::thinking), never a literal marker: Gemma 4 writes
+    // `<|think|>` and was reported as not thinking, so its jobs sent think: false (2026-11-29).
+    if earendel_core::thinking::can_think(metadata(inner, r).as_ref(), template.as_deref().map_or(chat, |t| t.contains("<think>"))) {
         caps.push("thinking");
     }
     if r.projector.is_some() {
@@ -1940,14 +1986,30 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
         return Response::json(200, &f);
     }
+    // What this model's template reads to think more or less (earendel_core::thinking), from its file.
+    let family = earendel_core::thinking::family_of(metadata(inner, &r).as_ref());
     let request = match mode {
-        Mode::Chat => translate::chat_request(&body, &r.params, &id),
-        Mode::Generate => translate::generate_request(&body, &r.params, &id),
+        Mode::Chat => translate::chat_request_with(&body, &r.params, &id, family.control),
+        Mode::Generate => translate::generate_request_with(&body, &r.params, &id, family.control),
     };
-    let request = match request {
+    let (mut request, applied) = match request {
         Ok(v) => v,
         Err(e) => return Response::error(400, &e),
     };
+    // The model's maximum output is the context this level is served with.
+    if r.entry.ctx > 0 && request["max_tokens"].as_i64().is_some_and(|n| n > i64::from(r.entry.ctx)) {
+        request["max_tokens"] = json!(r.entry.ctx);
+    }
+    // The model that ran: a level given a person's own file («Usa per») names that file's model.
+    let ran = match &r.entry.file {
+        Some(_) => metadata(inner, &r).and_then(|m| m.get("general.name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string))
+            .unwrap_or_else(|| r.model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| r.entry.title())),
+        None => r.entry.title(),
+    };
+    let reasoning = applied.record(&ran);
+    if let Some(turn) = body["options"]["earendel_turn"].as_str().filter(|t| !t.is_empty() && t.len() <= 80) {
+        remember_applied(inner, turn, &reasoning);
+    }
     if mode == Mode::Chat && crate::prewarm::is_prewarm(&body) {
         if note.is_some() {
             // Another model would stand in: its slot is not the question's.
@@ -1983,7 +2045,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     // chat in that slot is saved before this one replaces it (collaudo 2026-11-25, `slots`).
     let caller_here = || !peer.as_deref().is_some_and(http::gone);
     let chat = match (&inner.cfg.slots, mode) {
-        (Some(c), Mode::Chat) => c.acquire_request_waiting(inner.cfg.router_port, &id, &request, &caller_here, inner.cfg.answer_time_limit).map(|lease| {
+        (Some(c), Mode::Chat) => c.acquire_request_waiting(inner.cfg.router_port, &id, &request, &caller_here, WAIT_LIMIT).map(|lease| {
             if let Some(what) = &lease.note {
                 eprintln!("[earendel-engine] {what}");
             }
@@ -2084,7 +2146,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Ok(v) => v,
             Err(e) => return Response::error(500, &format!("llama-server answered something that is not JSON: {e}")),
         };
-        let mut s = Stream::new(&name, mode);
+        let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
         s.push(&v);
         save_slot(&inner.cfg, &id, &chat, slots::Usage::of(&v));
         slot_guard.disarm();
@@ -2108,7 +2170,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             let _guard = InFlight::new(&inner, &id, &body["keep_alive"]);
             // The slot stays taken while the answer streams; freed here on every way out.
             let mut slot_guard = slot_guard;
-            let mut s = Stream::new(&name, mode);
+            let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
             if let Some(n) = &note {
                 out.send(format!("{}\n", text_frame(&name, mode, n, false)).as_bytes())?;
             }
@@ -2421,7 +2483,7 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     let _guard = InFlight::new(inner, &id, &body["keep_alive"]);
     // A whole document's pieces on the CPU take longer than a command (final22: the 30 s of a
     // command cut the embedding twice, "os error 35", and the attached file was never indexed).
-    let within = inner.cfg.answer_time_limit;
+    let within = WAIT_LIMIT;
     let mut answer = router_post_within(inner, "/v1/embeddings", &request, within);
     if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
         // A refused connection may be a busy server: ask once more before reloading it.
@@ -3257,6 +3319,8 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         // The host: the file was removed, a newer one attached or the window closed.
         ("POST", "/earendel/prewarm/cancel") => Response::json(200, &json!({"cancelled": inner.warming.cancel_all()})),
         ("GET", "/earendel/downloads") => downloads_status(inner),
+        ("GET", "/earendel/reasoning") => Response::json(200, &reasoning_table(inner)),
+        ("GET", "/earendel/reasoning/applied") => Response::json(200, &applied_for(inner, req.target.split_once('?').map_or("", |(_, q)| q))),
         ("GET", "/earendel/machine") => Response::json(200, &machine(inner)),
         ("POST", "/earendel/models/use") => {
             // Changes what a level loads: Earendel's settings only (the cloud gate's admin token).

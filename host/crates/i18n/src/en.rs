@@ -140,6 +140,7 @@ pub static EN: &[(&str, &str)] = &[
     ("sì", "yes"),
     ("il progetto contiene anche {}, un\u{2019}altra versione: quella da aprire è {}", "the project also has {}, another version: the one to open is {}"),
     ("compila: sì", "compiles: yes"),
+    ("Modello: {}, ragionamento: {}.", "Model: {}, thinking: {}."),
     ("- non compila: «{}»", "- does not compile: “{}”"),
     (" Rileggendo il codice ho notato: {}.", " Rereading the code I noticed: {}."),
     ("Il lavoro precedente si era fermato prima della consegna.", "The previous work stopped before delivery."),

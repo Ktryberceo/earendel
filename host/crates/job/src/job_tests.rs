@@ -1134,9 +1134,13 @@ fn turn_limit_follows_the_measured_speed() {
     let cfg = crate::developer_tools::ToolsConfig::default();
     use crate::developer_tools::{turn_limit_for, ACTOR_TURN_FLOOR_S, ACTOR_TURN_LIMIT_S};
     assert_eq!(turn_limit_for(None, 0, &cfg), ACTOR_TURN_LIMIT_S);
-    assert!(turn_limit_for(Some(40.0), 0, &cfg) < 700);
+    // Long enough for a full-length turn at the measured speed (founder, 2026-11-29: the model's
+    // maximum output), and still below the first turn's limit at a faster speed.
+    let fast = turn_limit_for(Some(40.0), 0, &cfg);
+    assert!(fast as f64 >= crate::developer_tools::ACTOR_OUTPUT_TOKENS as f64 / 40.0 && fast < ACTOR_TURN_LIMIT_S, "{fast}");
     assert_eq!(turn_limit_for(Some(8.0), 0, &cfg), ACTOR_TURN_LIMIT_S);
-    assert_eq!(turn_limit_for(Some(1000.0), 0, &cfg), ACTOR_TURN_FLOOR_S);
+    let quick = turn_limit_for(Some(1000.0), 0, &cfg);
+    assert!(quick >= ACTOR_TURN_FLOOR_S && quick as f64 >= crate::developer_tools::ACTOR_OUTPUT_TOKENS as f64 / 1000.0, "{quick}");
     assert_eq!(turn_limit_for(Some(f64::NAN), 0, &cfg), ACTOR_TURN_LIMIT_S);
 }
 
@@ -4420,4 +4424,57 @@ fn a_plan_left_untouched_is_brought_back_to_the_model() {
     let mut after = json!({"ok": true});
     job.remind_plan("update_plan", &mut after);
     assert!(after.get("plan_reminder").is_none(), "the plan call itself resets the count");
+}
+
+/// The delivery's facts and the job's result name the model and the level its turns thought at, as
+/// the engine applied them (2026-11-29).
+#[test]
+fn the_facts_and_the_result_name_the_model_and_the_level_that_ran() {
+    let ws = MemWs::with(&[("main.sh", "echo ok\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("shell"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    assert!(job.facts().iter().all(|f| f["by"] != "engine"), "no turn yet, nothing said");
+    job.st().tl.reasoning = Some(json!({"model": "Gemma 4 26B-A4B", "level": "acceso", "tokens": null, "effort": null}));
+    let facts = job.facts();
+    assert_eq!((facts[0]["by"].clone(), facts[0]["model"].clone(), facts[0]["level"].clone()), (json!("engine"), json!("Gemma 4 26B-A4B"), json!("acceso")));
+    let summary: serde_json::Map<String, Value> = job.summary_fields().into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+    assert_eq!(summary["reasoning"]["level"], "acceso");
+}
+
+/// A job's thinking follows the person's level when they chose one (2026-11-29); without a choice
+/// the job's rule stays. The old token levels mean On.
+#[test]
+fn a_chosen_level_sets_the_jobs_thinking_and_no_choice_keeps_the_measured_rules() {
+    use crate::developer_tools::chosen_thinking;
+    for none in ["auto", "ultra", "", "effort:"] {
+        assert_eq!(chosen_thinking(none), None, "{none}");
+    }
+    assert_eq!(chosen_thinking("spento"), Some(json!(false)));
+    assert_eq!(chosen_thinking("acceso"), Some(json!(true)));
+    assert_eq!(chosen_thinking("alto"), None, "an old level only capped thinking: no choice");
+    assert_eq!(chosen_thinking("effort:high"), Some(json!("high")));
+    assert!(crate::developer_tools::ToolsConfig::default().think_level.is_none(), "no choice by default");
+}
+
+/// The person's level reaches the model call of the job's turn; without a choice the turn is sent
+/// as before (2026-11-29). No token cap of Earendel's goes with it.
+#[test]
+fn a_jobs_turn_sends_the_chosen_level_and_none_without_a_choice() {
+    for (level, think) in [(Some("spento"), json!(false)), (Some("effort:high"), json!("high")), (None, json!(true))] {
+        let ws = MemWs::with(&[("main.sh", "echo ok\n")]);
+        let cancel = Flag::default();
+        let actor = Script::new(vec![turn(vec![]), turn(vec![])]);
+        let h = host(&ws, &cancel, Some(&actor), None, None);
+        let job = tool_job(contract("shell"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(2);
+        job.st().tl.cfg.think_level = level.map(str::to_string);
+        let _ = block(job.run_tool_loop(&h));
+        let sent = actor.options.lock().unwrap()[0].clone();
+        assert_eq!(sent["think"], think, "{level:?}: {sent:?}");
+        assert!(sent.get("thinking_budget_tokens").is_none(), "{level:?}: {sent:?}");
+    }
 }

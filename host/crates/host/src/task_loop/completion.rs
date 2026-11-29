@@ -367,6 +367,7 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         m.shift_remove(crate::chat_agent::TEXT_KEY);
         m.shift_remove(crate::at_references::KEY);
         m.shift_remove(crate::chat_agent::THINKING_KEY);
+        m.shift_remove(crate::chat_agent::JOB_THINKING_KEY);
         m.shift_remove(crate::chat_agent::CLOUD_KEY);
         m.shift_remove(crate::cloud_projects::JOB_KEY);
     }
@@ -483,6 +484,13 @@ pub async fn route_entry(host: &Arc<Host>, raw: &[u8], headers: &Headers, trace:
         }
         if let Some((job, note)) = references {
             crate::at_references::apply(&mut body, job, &note);
+        }
+    }
+    // A level the person picked (not Automatico) is also how much a job started by this message thinks
+    // (earendel_core::thinking; developer_runtime::project_request puts it in the contract).
+    if let (Some(level), Value::Object(m)) = (crate::chat_agent::thinking_level(&Value::Object(headers.clone())), &mut body) {
+        if level != crate::chat_agent::AUTO_THINKING {
+            m.insert(crate::chat_agent::JOB_THINKING_KEY.into(), json!(level));
         }
     }
     // "auto": the person has not chosen a level, so the host picks it from the message.

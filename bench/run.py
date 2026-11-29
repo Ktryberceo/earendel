@@ -496,7 +496,9 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
         outcome, notes, flags = classify(job, verdict, engine_lines)
     line = {'date': today, 'git': git, 'task': task['id'], 'domain': task.get('domain'),
             'difficulty': task.get('difficulty'), 'model': model, 'model_digest': digest, 'loop': loop,
-            'review_model': job.get('review_model'), 'outcome': outcome, 'minutes': minutes,
+            'review_model': job.get('review_model'),
+            # The model and the level it thought at, as the engine ran them (earendel_core::thinking).
+            'reasoning': job.get('reasoning'), 'outcome': outcome, 'minutes': minutes,
             'rounds': job.get('turns', job.get('rounds')),
             'evidence': str(evidence.relative_to(EVIDENCE_ROOT)) if evidence.is_relative_to(EVIDENCE_ROOT)
             else str(evidence),

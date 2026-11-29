@@ -2770,3 +2770,72 @@ fn the_downloads_say_which_level_the_engine_keeps_for_work() {
     let (_, body) = request(world_with(vec![], |_| {}).port, "GET", "/earendel/downloads", None);
     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["working"], Value::Null, "no budget, no plan");
 }
+
+/// The level a chat turn ran at: in the done frame, and kept by the turn id the chat filter puts in
+/// the options so the page can show it beside the answer's model (2026-11-29).
+#[test]
+fn the_level_a_turn_ran_at_is_reported_and_kept_by_turn() {
+    let w = world(vec![]);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "think": true,
+        "options": {"thinking_budget_tokens": 768, "earendel_turn": "msg-1"}, "messages": [{"role": "user", "content": "2+2"}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["earendel_reasoning"]["level"], "acceso");
+    assert_eq!(v["earendel_reasoning"]["tokens"], 768, "a caller's own cap is said");
+    let (status, body) = request(w.port, "GET", "/earendel/reasoning/applied?turn=msg-1,msg-2", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["turns"]["msg-1"]["level"], "acceso");
+    assert!(v["turns"].get("msg-2").is_none());
+    let seen = w.seen.lock().unwrap();
+    let (_, _, sent) = seen.iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").unwrap();
+    assert!(sent.get("earendel_turn").is_none() && sent["options"].is_null(), "the turn id stays in the engine: {sent}");
+    drop(seen);
+    let (status, body) = request(w.port, "GET", "/earendel/reasoning", None);
+    assert_eq!(status, 200);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(v["models"]["qwen3.5:9b"]["levels"].as_array().is_some_and(|l| l.iter().any(|x| x["id"] == "acceso")), "{v}");
+}
+
+/// A GGUF header with string metadata only, for /api/show.
+fn gguf_with(meta: &[(&str, &str)]) -> Vec<u8> {
+    let mut b = b"GGUF".to_vec();
+    b.extend(3u32.to_le_bytes());
+    b.extend(0u64.to_le_bytes());
+    b.extend((meta.len() as u64).to_le_bytes());
+    for (k, v) in meta {
+        b.extend((k.len() as u64).to_le_bytes());
+        b.extend(k.as_bytes());
+        b.extend(8u32.to_le_bytes());
+        b.extend((v.len() as u64).to_le_bytes());
+        b.extend(v.as_bytes());
+    }
+    b.extend(vec![0u8; 256]);
+    b
+}
+
+/// misura-ragionamento, 2026-11-29: Gemma 4's template marks reasoning with `<|think|>`, not `<think>`,
+/// so /api/show did not declare «thinking» and every job turn on Medium sent think: false. Thinking
+/// support now comes from what the template reads.
+#[test]
+fn show_declares_thinking_for_a_template_that_reads_enable_thinking_without_think_tags() {
+    let dir = scratch("facade-gemma");
+    let ollama = FakeOllama::new(&dir.join("ollama"));
+    let template = "{%- set enable_thinking = enable_thinking | default(false) -%}{%- if enable_thinking -%}<|think|>{%- endif -%}";
+    let gemma = ollama.model_v2("gemma4", "26b", &gguf_with(&[("general.architecture", "gemma4"), ("general.name", "gemma-4-26B-A4B-it"), ("tokenizer.chat_template", template)]), None, json!({}));
+    let catalog = Catalog::new(vec![Entry::new("qwen3.8:27b", Role::Medium, "gemma4", "26b", &gemma.manifest)]);
+    let (router, _seen, _slots) = fake_router(vec![]);
+    let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
+    cfg.listen_port = 0;
+    cfg.registry = String::new();
+    let facade = Facade::start(cfg).unwrap();
+    let (status, body) = request(facade.port(), "POST", "/api/show", Some(json!({"model": "qwen3.8:27b"})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let show: Value = serde_json::from_slice(&body).unwrap();
+    assert!(show["capabilities"].as_array().unwrap().iter().any(|c| c == "thinking"), "{show}");
+    let (_, body) = request(facade.port(), "GET", "/earendel/reasoning", None);
+    let table: Value = serde_json::from_slice(&body).unwrap();
+    let row = &table["models"]["qwen3.8:27b"];
+    assert_eq!((row["family"].clone(), row["template_default_on"].clone(), row["server_default_on"].clone()), (json!("gemma4"), json!(false), json!(true)), "{table}");
+    assert_eq!(row["named_levels"], json!(false), "only on and off: no levels of ours");
+}

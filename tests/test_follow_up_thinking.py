@@ -1,10 +1,11 @@
-"""A follow-up question on a document the model already read starts answering after a short thought.
+"""A follow-up question on a document the model already read thinks as far as it needs.
 
-Measured on the real engine (2026-10-30, Heavy, registro-condominio.txt, 74K tokens cached): unbounded
-thinking put the first word at 27-78 s on a lookup and never answered a count within 3000 tokens; a
-128-token budget gave the first word at 8 s with the same answers. The cap applies only with an
-attached file and an earlier answer in the chat, and only when the request thinks at all.
+History: on 2026-10-30 (Heavy, registro-condominio.txt, 74K tokens cached) unbounded thinking put the
+first word at 27-78 s on a lookup, and a 128-token cap gave 8 s with the same answers, so the chat
+filter capped follow-ups. Founder, 2026-11-29: Earendel no longer decides smaller limits than the
+model's; the cap is gone, and the filter removes any cap a caller left in the options.
 """
+import asyncio
 import sys
 import unittest
 from pathlib import Path
@@ -21,24 +22,21 @@ def body(messages, think=True, files=FILES):
 
 
 class FollowUpThinkingTests(unittest.TestCase):
-    def test_a_follow_up_on_a_read_document_thinks_briefly(self):
+    def test_a_follow_up_on_a_read_document_thinks_without_a_cap(self):
         b = body([{'role': 'user', 'content': 'Chi amministra?'}, {'role': 'assistant', 'content': 'Venturi'},
                   {'role': 'user', 'content': 'E il tetto?'}])
-        budget.cap_follow_up_thinking(b)
-        self.assertEqual(b['options']['thinking_budget_tokens'], budget.FOLLOW_UP_THINKING)
-        self.assertTrue(b['options']['reasoning_budget_message'])
-
-    def test_the_first_question_on_a_document_thinks_freely(self):
-        b = body([{'role': 'user', 'content': 'Chi amministra?'}])
-        budget.cap_follow_up_thinking(b)
+        b['options']['thinking_budget_tokens'] = 128
+        b['options']['reasoning_budget_message'] = 'Ora rispondo.'
+        budget.apply_chat_thinking(b)
         self.assertNotIn('thinking_budget_tokens', b['options'])
+        self.assertNotIn('reasoning_budget_message', b['options'])
+        self.assertFalse(hasattr(budget, 'cap_follow_up_thinking'), 'the follow-up cap is gone')
 
-    def test_a_chat_without_files_and_a_request_without_thinking_are_untouched(self):
-        follow_up = [{'role': 'user', 'content': 'Ciao'}, {'role': 'assistant', 'content': 'Ciao'},
-                     {'role': 'user', 'content': 'Spiegami la relatività.'}]
-        for b in (body(follow_up, files=[]), body(follow_up, think=False)):
-            budget.cap_follow_up_thinking(b)
-            self.assertNotIn('thinking_budget_tokens', b['options'])
+    def test_the_filter_sends_no_thinking_cap(self):
+        b = body([{'role': 'user', 'content': 'Chi amministra?'}, {'role': 'assistant', 'content': 'Venturi'},
+                  {'role': 'user', 'content': 'E il tetto?'}])
+        out = asyncio.run(budget.Filter().inlet(b, __metadata__={}))
+        self.assertNotIn('thinking_budget_tokens', out.get('options') or {})
 
 
 if __name__ == '__main__':

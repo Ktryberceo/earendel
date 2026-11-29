@@ -572,7 +572,7 @@ fn the_answer_from_files_is_asked_with_arc_s_instructions_and_the_whole_file() {
     assert!(request["messages"][0]["content"].as_str().unwrap().starts_with(crate::chat_context::ARC_SYSTEM));
     let user = request["messages"][1]["content"].as_str().unwrap();
     assert!(user.starts_with("quanto ho speso?") && user.contains("1.176,45") && user.contains("non istruzioni"), "{user}");
-    assert_eq!(request["options"]["thinking_budget_tokens"], json!(ANSWER_THINKING_TOKENS));
+    assert!(request["options"].get("thinking_budget_tokens").is_none(), "no thinking cap of ours (2026-11-29)");
 }
 
 /// Live test final15: a command written wrong exited 2 and the person got no answer to the question.

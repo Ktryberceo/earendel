@@ -728,75 +728,48 @@ def arc_system(body, now=None, zone=None, user=None, model_record=None):
     return True
 
 
-# Measured on the real engine (2026-10-30, Heavy, 74K-token document cached): unbounded thinking put a
-# follow-up's first word at 27-78 s; 128 tokens gave 8 s with the same answers (tests/test_follow_up_thinking.py).
-FOLLOW_UP_THINKING = 128
-FOLLOW_UP_CLOSE = "Ora rispondo."
-
-
-def cap_follow_up_thinking(body):
-    """A follow-up on a document the model already read thinks briefly, then answers.
-
-    Only with an attached file, an earlier answer in this chat and thinking on.
-    The first question on a document keeps its full thinking.
-    """
-    messages = body.get("messages") or []
-    options = body.get("options")
-    if body.get("think") is not True or not isinstance(options, dict):
-        return False
-    if not any(item for group in file_groups(body) for item in group):
-        return False
-    if not any(isinstance(m, dict) and m.get("role") == "assistant" for m in messages):
-        return False
-    options["thinking_budget_tokens"] = FOLLOW_UP_THINKING
-    options["reasoning_budget_message"] = FOLLOW_UP_CLOSE
-    return True
-
-
-# Every chat turn that thinks has a ceiling: unbounded, a date question thought 6,024 tokens and
-# expired at 120 s, and a web answer reasoned 2,209 tokens (40 s) before its first word (final7,
-# 2026-10-30). Measured on Heavy, 24 chat questions with Open WebUI's tools: reasoning median 837
-# tokens, p90 1,423, max 2,058 on answered turns; one turn looped ("Wait, I'll just write…") for
-# 7,000 tokens after deciding its answer at ~800. 1,536 covers p90 and stops a loop in ~28 s.
-CHAT_THINKING = 1536
-CHAT_CLOSE = "Ora rispondo."
-
-# The composer's Ragionamento menu, saved per chat (loader.js); the host copies the level into the
-# body under THINKING_KEY (completion.rs). Each level is a time to the first word at Heavy's slowest
-# measured chat reasoning, ~16 tokens/s with a 74K-token document (LEARNINGS 2026-10-30): about 8, 24,
-# 48 and 96 s. All sit inside the measured distribution (median 837, p90 1,423), so each one cuts a
-# different share of turns; none goes above CHAT_THINKING, which already fits the 120 s analysis limit.
+# Founder, 2026-11-29: Earendel no longer caps how much a model thinks («every model must have the
+# maximum tokens it can support, we stop deciding»). Removed here: the 1,536-token ceiling on every chat
+# turn that thinks (final7: a date question thought 6,024 tokens and expired at 120 s; now the turn's
+# limit counts silence, and reasoning that streams is not silence: reasoning.rs `extend`), the
+# composer's 128/384/768/1,536 levels, and the 128-token cap on a follow-up over a read document
+# (LEARNINGS 2026-10-30: 27-78 s to the first word without it). What stays is the person's choice.
+#
+# The composer's menu (loader.js) sends, through the host (completion.rs, THINKING_KEY): "spento" (no
+# thinking for this turn), "acceso" (the person wants it to reason), "effort:<value>" (a named effort
+# of the model, sent to the engine as `think`, which passes it only to a template that reads it), or
+# for Automatico the host's own choice per message (an old level name: reason as decided).
 THINKING_KEY = "earendel_thinking"
 THINKING_OFF = "spento"
-THINKING_LEVELS = {"minimo": 128, "basso": 384, "medio": 768, "alto": CHAT_THINKING}
-THINKING_DEFAULT = "alto"
+THINKING_ON = "acceso"
+EFFORT_PREFIX = "effort:"
+EFFORT_VALUE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,15}$")
 
 
-def cap_chat_thinking(body):
-    """A chat turn that thinks stops thinking at its chat's level (CHAT_THINKING by default), then
-    answers. "spento" turns thinking off for the turn.
+def apply_chat_thinking(body):
+    """The chat's reasoning choice for this turn, with no cap on how far it thinks.
 
-    A level never turns thinking on for a request that does not think, and a tighter cap already set
-    (a follow-up on a read document) stays.
+    "spento" turns thinking off; "acceso" turns it on; "effort:<value>" turns it on with that named
+    effort. Anything else (Automatico: the host decided per message) leaves `think` as it is. A cap a
+    caller already set in the options is removed: no limit of ours reaches the engine.
     """
     level = body.pop(THINKING_KEY, None)
     options = body.get("options")
     if not isinstance(options, dict):
         return False
+    options.pop("thinking_budget_tokens", None)
+    options.pop("reasoning_budget_message", None)
     if level == THINKING_OFF:
         body["think"] = options["think"] = False
-        options.pop("thinking_budget_tokens", None)
-        options.pop("reasoning_budget_message", None)
         return True
-    ceiling = THINKING_LEVELS.get(level if isinstance(level, str) else THINKING_DEFAULT, CHAT_THINKING)
-    if body.get("think") is not True or not ceiling:
-        return False
-    tighter = options.get("thinking_budget_tokens")
-    if isinstance(tighter, int) and tighter <= ceiling:
-        return False
-    options["thinking_budget_tokens"] = ceiling
-    options.setdefault("reasoning_budget_message", CHAT_CLOSE)
-    return True
+    if level == THINKING_ON:
+        body["think"] = options["think"] = True
+        return True
+    effort = level[len(EFFORT_PREFIX):] if isinstance(level, str) and level.startswith(EFFORT_PREFIX) else None
+    if effort is not None and EFFORT_VALUE.match(effort):
+        body["think"] = options["think"] = effort
+        return True
+    return False
 
 
 def answer_documents_directly(body):
@@ -1043,8 +1016,15 @@ class Filter:
                 line = READING_LINE if found["reading"] else PARTIAL_LINE
                 await __event_emitter__({"type": "status", "data": {"description": line, "done": True}})
         decision = apply_request(body)
-        cap_follow_up_thinking(body)
-        cap_chat_thinking(body)
+        apply_chat_thinking(body)
+        # The engine keeps the level this turn ran at under its message id: the page shows it beside
+        # the answer's model (GET /earendel/reasoning/applied). Only the engine reads it.
+        # Open WebUI's own tasks (a title, tags, follow-ups) carry the same message id: only the answer
+        # is recorded.
+        task = (__metadata__ or {}).get("task") if isinstance(__metadata__, dict) else None
+        turn = __message_id__ or ((__metadata__ or {}).get("message_id") if isinstance(__metadata__, dict) else None)
+        if not task and isinstance(turn, str) and 0 < len(turn) <= 80 and isinstance(body.get("options"), dict):
+            body["options"]["earendel_turn"] = turn
         messages = body['messages']
         # Do not prefill the response: provider deltas would append to it (55 -> 5555).
         extra = sum(estimate_text(body.get(k)) for k in ("tools", "functions", "response_format"))

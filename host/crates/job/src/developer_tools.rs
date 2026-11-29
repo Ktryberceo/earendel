@@ -21,7 +21,9 @@ pub const TURN_OUTPUT_TOKENS: i64 = 8192;
 /// temperature 0 is what the Qwen cards warn against (repetition, endless loops), and a model run
 /// without thinking loses most of its published coding ability (2026-10-20, M1.9).
 pub const ACTOR_THINK: bool = true;
-pub const ACTOR_OUTPUT_TOKENS: i64 = 16384;
+/// The model's maximum (founder, 2026-11-29): a turn may write as far as the context it is served
+/// with; the turn's call sends that model's own context (`num_ctx_for`).
+pub const ACTOR_OUTPUT_TOKENS: i64 = ACTOR_NUM_CTX;
 /// The default actor context; `actor_num_ctx()` is what the job uses.
 pub const ACTOR_NUM_CTX: i64 = 262144;
 
@@ -59,8 +61,26 @@ pub const REVIEW_BREAKDOWNS: [&str; 8] = [
     "review_invalid_json",
     "review_invalid_answer",
 ];
-/// ~4k tokens; p99 of real turns is 14 KB, runaways went to 60 KB (M1.15).
-pub const ACTOR_THINK_BUDGET_BYTES: i64 = 16 * 1024;
+/// No stop of ours on a turn's thinking (founder, 2026-11-29; it was 16 KiB, M1.15: p99 of real turns
+/// 14 KB, runaways to 60 KB). 0 sends none. A turn that ends with reasoning and no tool call gets an
+/// «act now» turn next, as a stopped one did.
+pub const ACTOR_THINK_BUDGET_BYTES: i64 = 0;
+
+/// How a job's turn thinks when the person chose a level (earendel_core::thinking; in the chat for
+/// this job, or per model in Impostazioni › Modelli): the `think` to send. `None` (no choice,
+/// Automatico or a word that is no level) keeps the job's rule (think when the model can).
+pub fn chosen_thinking(level: &str) -> Option<Value> {
+    use earendel_core::thinking::{OFF, OLD_LEVELS, ON};
+    // The chat's old token levels only capped thinking, never turned it on: no choice.
+    if OLD_LEVELS.contains(&level) {
+        return None;
+    }
+    match level {
+        OFF => Some(json!(false)),
+        ON => Some(json!(true)),
+        other => other.strip_prefix("effort:").filter(|v| !v.is_empty()).map(|v| json!(v)),
+    }
+}
 /// The model and its prompt cache outlive a person trying the program (M1.15).
 pub const KEEP_ALIVE: &str = "30m";
 pub const STREAM_LIMIT_BYTES: usize = 48 * 1024 * 1024;
@@ -456,6 +476,9 @@ pub struct ToolsConfig {
     pub subagent_turns: i64,
     pub subagent_wall_s: f64,
     pub subagent_think_bytes: i64,
+    /// The level the person chose for this job's thinking ([`chosen_thinking`]); `None` keeps the
+    /// measured rules for the turns and the subagents.
+    pub think_level: Option<String>,
     /// A model the engine is still loading (503: it waits for memory) is asked again every this many
     /// seconds, for at most `model_wait_limit_s`, within the job's time (live final27t, 2026-11-03).
     pub model_wait_poll_s: f64,
@@ -489,6 +512,7 @@ impl Default for ToolsConfig {
             subagent_turns: crate::developer_subagent::MAX_TURNS,
             subagent_wall_s: crate::developer_subagent::WALL_LIMIT_S,
             subagent_think_bytes: crate::developer_subagent::THINK_BUDGET_BYTES as i64,
+            think_level: None,
             model_wait_poll_s: MODEL_WAIT_POLL_S,
             model_wait_limit_s: MODEL_WAIT_LIMIT_S,
         }

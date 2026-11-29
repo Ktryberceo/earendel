@@ -753,6 +753,7 @@ dependencies = [
 name = "earendel-engine"
 version = "0.1.0"
 dependencies = [
+ "earendel-core",
  "earendel-host",
  "earendel-i18n",
  "earendel-setup",
