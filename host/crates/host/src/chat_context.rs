@@ -4,10 +4,8 @@
 //! A request can still ask for less, and that reloads the model at the smaller
 //! window. Earendel's three chat models always send CHAT_NUM_CTX. The vision
 //! fallback and other programs on this Mac are separate requests.
-//!
-//! The SQL is built here; running it (`docker exec … psql`) goes through [`Docker`].
 
-use crate::resident_model::io::{self, Overrides, PyExc, PyResult};
+use crate::resident_model::io::{self, PyExc, PyResult};
 use serde_json::{json, Value};
 
 /// `CHAT_MODELS`
@@ -144,89 +142,6 @@ impl Profile {
     }
 }
 
-/// Runs psql in the Postgres container: `docker exec -i earendel-postgres psql …` with the SQL on
-/// stdin, returning the exit status and stderr.
-pub trait Docker {
-    fn psql(&self, argv: &[&str], input: &[u8]) -> PyResult<io::Completed> {
-        io::native_run(argv, Some(input), true, None)
-    }
-}
-
-pub struct NativeDocker;
-impl Docker for NativeDocker {}
-
-/// The test bridge: only a Python replacement of `subprocess.run` ever runs; the native path
-/// refuses `docker` in the bridge ([`io::native_run`]).
-pub struct BridgedDocker<'a>(pub &'a Overrides);
-impl Docker for BridgedDocker<'_> {
-    fn psql(&self, argv: &[&str], input: &[u8]) -> PyResult<io::Completed> {
-        match self.0.call("run", vec![json!(argv), json!(io::hex(input)), Value::Null]) {
-            Some(r) => crate::resident_model::completed(&r?),
-            None => io::native_run(argv, Some(input), true, None),
-        }
-    }
-}
-
-/// `'…'` escaping inside an SQL string literal: `'` doubled.
-fn sql_quote(text: &str) -> String {
-    text.replace('\'', "''")
-}
-
-/// The statements `apply_chat_context` sends, in order.
-pub fn statements(profile: &Profile, models: &[&str], summary_prompt: &str) -> Vec<String> {
-    let values: Vec<(&str, Value)> = vec![
-        ("chat.context_compaction.enable", json!(false)),
-        ("chat.context_compaction.token_threshold", json!(profile.compact_at as i64)),
-        ("chat.context_compaction.token_cap", json!(profile.compact_cap as i64)),
-        ("chat.context_compaction.retention_percentage", json!(40)),
-        ("chat.context_compaction.prompt_template", json!(summary_prompt)),
-        ("chat.context_compaction.model", json!("")),
-        (
-            "models.default_params",
-            pycompat::json::obj(vec![
-                ("num_ctx", json!(MINIMUM_NUM_CTX as i64)),
-                ("compact_token_threshold", json!(profile.compact_at as i64)),
-            ]),
-        ),
-    ];
-    let mut out = Vec::new();
-    for (key, value) in values {
-        let encoded = pycompat::json::dumps_utf8(&value);
-        out.push(format!(
-            "INSERT INTO config (key, value, updated_at) VALUES ('{key}', '{}'::json, EXTRACT(EPOCH FROM NOW())::bigint) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at;",
-            sql_quote(&encoded)
-        ));
-    }
-    for model_id in models {
-        let params = pycompat::json::dumps(&pycompat::json::obj(vec![
-            ("num_ctx", json!(profile.num_ctx_for(model_id) as i64)),
-            ("compact_token_threshold", json!(profile.compact_at as i64)),
-        ]));
-        out.push(format!("UPDATE model SET params = (params::jsonb || '{params}'::jsonb)::text WHERE id = '{model_id}';"));
-    }
-    out
-}
-
-/// The `docker exec` command line.
-pub const PSQL: [&str; 11] =
-    ["docker", "exec", "-i", "earendel-postgres", "psql", "-U", "earendel", "-d", "earendel", "-v", "ON_ERROR_STOP=1"];
-
-/// Turn on the context compaction already built into Open WebUI.
-///
-/// A failing psql is `SystemExit(stderr.decode()[-500:])`.
-pub fn apply_chat_context(profile: &Profile, models: &[&str], summary_prompt: &str, docker: &dyn Docker) -> PyResult<()> {
-    let input = statements(profile, models, summary_prompt).join("\n");
-    let completed = docker.psql(&PSQL, input.as_bytes())?;
-    if completed.returncode != 0 {
-        let stderr = io::decode_utf8(&completed.stderr)?;
-        let tail = pycompat::text::tail(&stderr, 500).to_string();
-        let mut e = PyExc::new("SystemExit", tail.clone());
-        e.args = vec![json!(tail)];
-        return Err(e);
-    }
-    Ok(())
-}
-
 /// The chat without Docker (`EARENDEL_CHAT_DB`, Open WebUI's SQLite file): the same rows, no
 /// `docker`. A missing file is `SystemExit`, never created.
 pub fn apply_chat_context_sqlite(profile: &Profile, models: &[&str], summary_prompt: &str, database: &std::path::Path) -> PyResult<()> {
@@ -275,16 +190,6 @@ pub fn chat_db() -> Option<std::path::PathBuf> {
     std::env::var_os("EARENDEL_CHAT_DB").filter(|v| !v.is_empty()).map(std::path::PathBuf::from)
 }
 
-/// `python3 chat_context.py`: apply, then print `ok`.
-pub fn main() -> PyResult<()> {
-    match chat_db() {
-        Some(database) => apply_chat_context_sqlite(&Profile::from_env()?, &CHAT_MODELS, SUMMARY_PROMPT, &database)?,
-        None => apply_chat_context(&Profile::from_env()?, &CHAT_MODELS, SUMMARY_PROMPT, &NativeDocker)?,
-    }
-    println!("ok");
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -323,14 +228,29 @@ mod tests {
         assert_eq!(Profile::new(4096).unwrap_err().message, "Unsupported Earendel context profile");
     }
 
+    /// Checked on the rows the chat reads: the SQLite database setup writes them into (the Postgres
+    /// statements this test read before went with the Docker chat).
     #[test]
     fn heavy_chats_at_its_measured_context_and_the_others_at_the_profile() {
-        let sql = statements(&Profile::new(32768).unwrap(), &CHAT_MODELS, SUMMARY_PROMPT).join("\n");
-        assert!(sql.contains("'{\"num_ctx\": 262144, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.6:35b-coding';"));
-        assert!(sql.contains("'{\"num_ctx\": 262144, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.5:9b';"));
-        assert!(sql.contains("'{\"num_ctx\": 262144, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.8:27b';"));
-        let small = statements(&Profile::new(8192).unwrap(), &CHAT_MODELS, SUMMARY_PROMPT).join("\n");
-        assert!(small.contains("'{\"num_ctx\": 262144, \"compact_token_threshold\": 4096}'::jsonb)::text WHERE id = 'qwen3.5:9b';"));
+        for (profile, threshold) in [(32768, 24000), (8192, 4096)] {
+            let dir = std::env::temp_dir().join(format!("earendel-chat-context-{}-{profile}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let database = dir.join("webui.db");
+            let db = rusqlite::Connection::open(&database).unwrap();
+            db.execute_batch("CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER); CREATE TABLE model (id TEXT PRIMARY KEY, params TEXT);").unwrap();
+            for model in CHAT_MODELS {
+                db.execute("INSERT INTO model (id, params) VALUES (?1, '{\"keep\": 1}')", [model]).unwrap();
+            }
+            apply_chat_context_sqlite(&Profile::new(profile).unwrap(), &CHAT_MODELS, SUMMARY_PROMPT, &database).unwrap();
+            for model in CHAT_MODELS {
+                let params: String = db.query_row("SELECT params FROM model WHERE id = ?1", [model], |row| row.get(0)).unwrap();
+                let params: Value = serde_json::from_str(&params).unwrap();
+                assert_eq!(params, json!({"keep": 1, "num_ctx": 262144, "compact_token_threshold": threshold}), "{model} at the {profile} profile");
+            }
+            drop(db);
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     /// Live test 2026-11-29 (A1): «What is the capital of Australia, and why was it chosen…» ran a web search.
@@ -361,21 +281,5 @@ mod tests {
         earendel_i18n::FORCED.with(|f| f.set(None));
         let filter = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/context_budget.py")).unwrap();
         assert!(filter.contains("ARC_SYSTEM_EN = \"\"\n") && filter.contains("ON_THE_MAC_EN = \"You are Arc on this Mac.\""));
-    }
-
-    struct Fails;
-    impl Docker for Fails {
-        fn psql(&self, argv: &[&str], input: &[u8]) -> PyResult<io::Completed> {
-            assert_eq!(argv, PSQL);
-            assert!(std::str::from_utf8(input).unwrap().contains("'{\"num_ctx\": 262144, \"compact_token_threshold\": 24000}'::jsonb"));
-            Ok(io::Completed { returncode: 3, stdout: vec![], stderr: "é".repeat(600).into_bytes() })
-        }
-    }
-
-    #[test]
-    fn failing_psql_exits_with_the_last_500_characters() {
-        let e = apply_chat_context(&Profile::new(32768).unwrap(), &CHAT_MODELS, SUMMARY_PROMPT, &Fails).unwrap_err();
-        assert!(e.is("SystemExit"));
-        assert_eq!(e.message.chars().count(), 500);
     }
 }
