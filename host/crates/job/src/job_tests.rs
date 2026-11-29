@@ -867,6 +867,34 @@ fn a_run_only_reading_is_a_hint_the_model_can_overrule() {
     assert!(notes.contains("changed files") || notes.contains("cambiato dei file"), "{notes}");
 }
 
+/// Audit 2026-11-29 (the contract decided by word lists), the static_format half: a request misread as
+/// a page. The model writes the program the person asked for; a second program beside a page is refused
+/// once, the model's second word stands, and the finish delivers what it wrote, not held to an HTML file.
+#[test]
+fn a_misread_page_contract_does_not_hold_the_program_back() {
+    let ws = MemWs::with(&[]);
+    // The host's browser finds no page to open (there is none).
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "no_page"}));
+    let cancel = Flag::default();
+    let script = json!({"path": "report.py", "content": "import csv, sys\nprint(sum(1 for _ in csv.reader(open(sys.argv[1]))))\n"});
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", script.clone())]),
+        turn(vec![call("write_file", script)]),
+        turn(vec![call("finish", json!({"summary": "report.py counts the rows of a CSV file."}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let mut c = contract("python");
+    c["request"] = json!("A script that turns a CSV file into an HTML page report");
+    c["static_format"] = json!("html");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert!(ws.files.lock().unwrap().contains_key("report.py"), "the program was written");
+    assert_eq!(result["ok"], json!(true), "delivered: {} {:?}", result["reason"], result["history"]);
+    assert!(result["delivered_files"].to_string().contains("report.py") || result["payload"].is_string() || result["payload"].is_object(), "{result}");
+}
+
 /// The newest tool result the model saw in one request.
 fn last_result(messages: &Value) -> Value {
     let content = py::list(messages).iter().rev().find(|m| m["role"] == "tool").expect("a tool result")["content"].clone();
