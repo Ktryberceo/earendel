@@ -187,24 +187,37 @@ fn downloaded(id: &str) -> Option<(&'static str, &'static str)> {
 fn evaluate(entry: &Entry, probe: &Probe) -> (Value, Option<String>) {
     match entry.check {
         Check::Always => (state(true), None),
-        Check::Programs(programs) => match programs.iter().find(|(name, _)| (probe.program)(name).is_none()) {
-            Some((name, _)) if entry.id == "chat_command" => unavailable(&trf!("{} non installato", name)),
-            // Only the person can install Apple's command line tools (xcode-select's licence).
-            Some(("clang", _)) => unavailable(tr("mancano gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install")),
+        Check::Programs(programs) => {
+            let missing: Vec<&(&str, &str)> = programs.iter().filter(|(name, _)| (probe.program)(name).is_none()).collect();
+            // Only the person can install Apple's command line tools (xcode-select's licence): said
+            // whenever they are missing, also beside a toolchain still downloading.
+            let apple = tr("mancano gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install");
+            let first = match missing.iter().find(|(name, _)| *name != "clang") {
+                None if missing.is_empty() => return (state(true), None),
+                None => return unavailable(apple),
+                Some((name, _)) if entry.id == "chat_command" => return unavailable(&trf!("{} non installato", name)),
+                Some(first) => first,
+            };
+            let label = first.1;
             // The toolchains the engine downloads for a Mac without them: how far, not «not installed».
-            Some((_, label)) if downloaded(entry.id).is_some_and(|(key, _)| probe.downloads[key].is_object()) => {
-                let (key, name) = downloaded(entry.id).unwrap_or_default();
-                let percent = probe.downloads[key]["percent"].as_u64().unwrap_or(0);
-                match probe.downloads[key]["state"].as_str() {
-                    Some("queued" | "downloading") => unavailable(&trf!("{} si sta scaricando ({}%)", name, percent)),
-                    Some("paused") => unavailable(&trf!("download di {} in pausa ({}%)", name, percent)),
-                    Some("failed") => unavailable(&trf!("download di {} non riuscito: Earendel riprova da solo", name)),
-                    _ => unavailable(&trf!("toolchain {} non installata", label)),
+            let download = downloaded(entry.id).filter(|(key, _)| probe.downloads[*key].is_object());
+            let mut reason = match download {
+                Some((key, name)) => {
+                    let percent = probe.downloads[key]["percent"].as_u64().unwrap_or(0);
+                    match probe.downloads[key]["state"].as_str() {
+                        Some("queued" | "downloading") => trf!("{} si sta scaricando ({}%)", name, percent),
+                        Some("paused") => trf!("download di {} in pausa ({}%)", name, percent),
+                        Some("failed") => trf!("download di {} non riuscito: Earendel riprova da solo", name),
+                        _ => trf!("toolchain {} non installata", label),
+                    }
                 }
+                None => trf!("toolchain {} non installata", label),
+            };
+            if missing.iter().any(|(name, _)| *name == "clang") {
+                reason = format!("{reason}; {apple}");
             }
-            Some((_, label)) => unavailable(&trf!("toolchain {} non installata", label)),
-            None => (state(true), None),
-        },
+            unavailable(&reason)
+        }
         Check::Web => (state(!switched_off((probe.env)("EARENDEL_WEB"))), None),
         Check::Vision => match &probe.models {
             None => unavailable(tr("Ollama non risponde")),
@@ -392,11 +405,11 @@ fn find_program_in(pack: &Path, home: &Path, name: &str) -> Option<String> {
         return Some(tool);
     }
     // /usr/bin/clang is on every Mac, also without Apple's command line tools (it only opens their
-    // installer): the sandbox asks xcrun, and so does the page.
+    // installer): the sandbox asks xcrun, and so does the page, with the sandbox's own runner and limit.
     if name == "clang" {
-        let out = std::process::Command::new("/usr/bin/xcrun").args(["--find", "clang"]).env_clear().env("PATH", "/usr/bin:/bin").stdin(std::process::Stdio::null()).output().ok()?;
+        let out = earendel_sandbox::host::run(&["/usr/bin/xcrun", "--find", "clang"], Some(&[("PATH", "/usr/bin:/bin")]), std::time::Duration::from_secs(5)).ok()?;
         let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
-        return (out.status.success() && is_executable(Path::new(&path))).then_some(path);
+        return (out.code == 0 && is_executable(Path::new(&path))).then_some(path);
     }
     let mut dirs: Vec<PathBuf> = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/local/go/bin"].iter().map(PathBuf::from).collect();
     dirs.push(home.join(".cargo/bin"));
@@ -544,6 +557,11 @@ mod tests {
         let english = earendel_i18n::in_english(|| row(&["clang"], json!({})).1);
         assert_eq!(english, "Apple's command line tools are missing: run xcode-select --install in Terminal");
         assert_eq!(row(&[], json!({})), ("active".into(), String::new()));
+        // A Mac with neither (the first-install case): the download and, at once, what only the person can do.
+        let neither = row(&["rustc", "cargo", "clang"], json!({"rust-toolchain": {"state": "downloading", "percent": 40}})).1;
+        assert_eq!(neither, "Rust si sta scaricando (40%); mancano gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install");
+        let english = earendel_i18n::in_english(|| row(&["rustc", "cargo", "clang"], json!({})).1);
+        assert_eq!(english, "Rust toolchain not installed; Apple's command line tools are missing: run xcode-select --install in Terminal");
         let _ = std::fs::remove_dir_all(dir);
     }
 
