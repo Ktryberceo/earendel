@@ -87,6 +87,51 @@ fn the_route_counts_silence_not_the_whole_call() {
     assert_eq!(action["reply"], json!("answer"));
 }
 
+/// Founder, 2026-11-29: a request to make a PDF went down the chat path, «the model did not choose in
+/// time», while a job held the model. A route call that waited and got no answer is asked again while
+/// the engine answers; an engine that is gone, or a refusal that comes at once, still falls back.
+#[test]
+fn a_busy_engine_does_not_turn_into_a_wrong_route() {
+    struct Busy { failures: Vec<StreamError>, then: std::vec::IntoIter<Value>, alive: bool, asked: usize, wait: f64 }
+    impl ModelStream for Busy {
+        fn start(&mut self, _payload: &Value, _timeout: f64) -> Result<(), StreamError> {
+            self.asked += 1;
+            if self.failures.is_empty() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            Err(self.failures.remove(0))
+        }
+        fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {
+            Ok(self.then.next())
+        }
+        fn engine_alive(&mut self) -> bool {
+            self.alive
+        }
+        fn busy_wait_s(&mut self) -> f64 {
+            self.wait
+        }
+    }
+    let busy = |alive: bool, wait: f64| Busy {
+        failures: vec![StreamError::Os("timed out".into()), StreamError::Os("HTTP Error 503: Service Unavailable".into())],
+        then: call("start_project", json!({"request": "make a PDF"})).into_iter(),
+        alive,
+        asked: 0,
+        wait,
+    };
+    let mut stream = busy(true, 0.01);
+    let action = first_action_with(&json!([]), &json!("qwen3.5:9b"), false, 0.2, &mut stream, false).unwrap();
+    assert_eq!((action["route"].clone(), stream.asked), (json!("develop"), 3), "{action}");
+    let mut gone = busy(false, 0.01);
+    assert!(matches!(first_action_with(&json!([]), &json!("qwen3.5:9b"), false, 0.2, &mut gone, false), Err(AgentError::Unavailable(r)) if r == "timeout"));
+    let mut endless = busy(true, 0.01);
+    endless.failures = (0..BUSY_RETRIES + 3).map(|_| StreamError::Os("timed out".into())).collect();
+    assert!(first_action_with(&json!([]), &json!("qwen3.5:9b"), false, 0.2, &mut endless, false).is_err());
+    assert_eq!(endless.asked, BUSY_RETRIES + 1, "an engine that fails slowly every time is asked a bounded number of times");
+    let mut refused = busy(true, 10.0);
+    assert!(matches!(first_action_with(&json!([]), &json!("qwen3.5:9b"), false, 0.2, &mut refused, false), Err(AgentError::Unavailable(r)) if r == "timeout"), "an answer that comes at once is not a wait");
+}
+
 impl Script {
     fn new(replies: Vec<Vec<Value>>) -> Script {
         Script { replies, sent: Vec::new(), chunks: Vec::new().into_iter(), read: 0, thinks: false }

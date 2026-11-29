@@ -311,20 +311,6 @@ impl HeavyStatus for NativeHeavy {
     }
 }
 
-/// Whether the request is routed by its words alone: a job runs and the routing model is not loaded
-/// (or the engine does not say what is loaded).
-pub fn keyword_route_only(job_busy: bool, agent: &str, loaded: impl FnOnce() -> Option<Vec<String>>) -> bool {
-    job_busy && !loaded().is_some_and(|names| names.iter().any(|n| n == agent))
-}
-
-/// The models the engine has loaded (`GET /api/ps`), None when it does not answer within a second.
-fn loaded_models(base: &str) -> Option<Vec<String>> {
-    let request = crate::resident_model::io::HttpRequest::get(format!("{base}/api/ps"), 1.0);
-    let raw = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()?;
-    let value: Value = serde_json::from_slice(&raw).ok()?;
-    Some(value["models"].as_array()?.iter().filter_map(|m| m["name"].as_str().or(m["model"].as_str()).map(str::to_string)).collect())
-}
-
 /// `chat_agent.route_request` asking the local model over HTTP (`OLLAMA_URL`).
 pub struct NativeRouteModel;
 
@@ -334,12 +320,10 @@ impl RouteModel for NativeRouteModel {
         // Test isolation: never the live Ollama (port 1 refuses: the route is "unavailable").
         let port = earendel_job::job_runner::Endpoint::parse(&url).map(|e| e.port).ok();
         let url = if port.is_some_and(crate::resident_model::io::refuse_live_ollama) { "http://127.0.0.1:1".to_string() } else { url };
-        // While a job runs, the routing model may be out of memory (the engine keeps Light out for
-        // jobs): loading it to route took 96 s at 40 GB of swap (final25, register 181). The words of
-        // the request route it then, as when the model gives no action in time.
-        let job_busy = host.active_values().iter().any(|t| super::state::turn_busy(Some(t)) && t.truthy("developer_contract"));
-        let agent = crate::chat_agent::agent_model(body).to_string();
-        let url = if keyword_route_only(job_busy, &agent, || loaded_models(&url)) { "http://127.0.0.1:1".to_string() } else { url };
+        // While a job runs the routing model may be out of memory; the route still asks the engine,
+        // which answers in turn or with the model it holds (founder, 2026-11-29: routed by its words
+        // alone while a job ran, a request to make a PDF went down the chat path in 1 ms, «the model
+        // did not choose in time»). A busy engine is waited for (chat_agent::first_action_busy).
         let mut stream = crate::chat_agent::OllamaHttp::new(&url).probing_router();
         let file = super::state::lock(&host.routes_file).clone();
         let mut routes = host.routes();
@@ -584,16 +568,3 @@ impl SkillPins for NoPins {
     }
 }
 
-#[cfg(test)]
-mod keyword_route_tests {
-    /// final25, register 181: with a job running and Light out of memory, routing a chat waited 96 s
-    /// for Light to load. Then the words route it at once; otherwise the model routes as before.
-    #[test]
-    fn with_a_job_running_and_the_routing_model_unloaded_the_words_route_the_request() {
-        let loaded = |names: &[&str]| -> Option<Vec<String>> { Some(names.iter().map(|n| n.to_string()).collect()) };
-        assert!(super::keyword_route_only(true, "qwen3.5:9b", || loaded(&["qwen3.6:35b-coding"])));
-        assert!(super::keyword_route_only(true, "qwen3.5:9b", || None), "the engine does not say: no wait");
-        assert!(!super::keyword_route_only(true, "qwen3.5:9b", || loaded(&["qwen3.5:9b", "qwen3.6:35b-coding"])));
-        assert!(!super::keyword_route_only(false, "qwen3.5:9b", || panic!("no job: the engine is not asked")));
-    }
-}

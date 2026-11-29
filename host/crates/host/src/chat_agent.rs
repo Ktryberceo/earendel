@@ -328,6 +328,19 @@ pub trait ModelStream {
     fn router_thinks(&mut self) -> bool {
         false
     }
+    /// The engine answers (it is alive, working on other requests or loading): a route call that
+    /// waited and got no answer is asked again ([`first_action_with`]). Unknown: false, as before.
+    fn engine_alive(&mut self) -> bool {
+        false
+    }
+    /// The pause before a busy route call is asked again (tests: none).
+    fn pause(&mut self, seconds: f64) {
+        let _ = seconds;
+    }
+    /// How long a call must have waited to count as waiting for a busy engine ([`BUSY_WAIT_S`]).
+    fn busy_wait_s(&mut self) -> f64 {
+        BUSY_WAIT_S
+    }
 }
 
 /// `hashlib.sha256((text or '').encode('utf-8')).hexdigest()`.
@@ -517,16 +530,49 @@ pub fn first_action_with(
     stream: &mut dyn ModelStream,
     think: bool,
 ) -> Result<Value, AgentError> {
-    match first_action_once(messages, model, project_mode, timeout, stream, &json!(think)) {
+    match first_action_busy(messages, model, project_mode, timeout, stream, &json!(think)) {
         Err(AgentError::Unavailable(reason)) if reason == "truncated" && think => {}
         other => return other,
     }
     // The timeout is silence, not a budget for both calls: the retry has it whole.
-    let mut action = first_action_once(messages, model, project_mode, timeout, stream, &json!(false))?;
+    let mut action = first_action_busy(messages, model, project_mode, timeout, stream, &json!(false))?;
     if let Value::Object(map) = &mut action {
         map.insert("think_retried".into(), json!(true));
     }
     Ok(action)
+}
+
+/// A route call that waited at least this long and got no action waited for a busy engine (a job's
+/// turn holding the model, a load), not for a refusal, which comes at once.
+pub const BUSY_WAIT_S: f64 = 30.0;
+
+/// How many times a busy route call is sent again: each waited at least [`BUSY_WAIT_S`] (the engine's
+/// own wait for a slot is 15 minutes), so this bounds only an engine that fails slowly every time.
+pub const BUSY_RETRIES: usize = 8;
+
+/// [`first_action_once`], asked again while the engine is busy: a call that waited [`BUSY_WAIT_S`] or
+/// more and ended without an answer (the engine's own wait limit, a 503, the silence limit) is sent
+/// again as long as the engine answers. Founder, 2026-11-29: a request to make a PDF went down the chat
+/// path because the classifier «did not choose in time» while a job held the model; only a dead engine
+/// stops the route, as it stops an answer.
+fn first_action_busy(messages: &Value, model: &Value, project_mode: bool, timeout: f64, stream: &mut dyn ModelStream, think: &Value) -> Result<Value, AgentError> {
+    let mut again = 0;
+    loop {
+        let asked = monotonic();
+        match first_action_once(messages, model, project_mode, timeout, stream, think) {
+            Err(AgentError::Unavailable(reason))
+                if matches!(reason.as_str(), "timeout" | "busy" | "model_error" | "unreachable")
+                    && again < BUSY_RETRIES
+                    && monotonic() - asked >= stream.busy_wait_s()
+                    && stream.engine_alive() =>
+            {
+                eprintln!("[earendel-host] route call ended without an answer after {:.0} s ({reason}) while the engine works: asked again", monotonic() - asked);
+                again += 1;
+                stream.pause(2.0);
+            }
+            other => return other,
+        }
+    }
 }
 
 /// The text of the last user message (plain or in parts).
@@ -742,7 +788,16 @@ pub fn reprime_after_job_in_background(jobs_open: fn() -> usize) {
 
 fn stream_error(error: StreamError) -> AgentError {
     match error {
-        StreamError::Os(text) => AgentError::Unavailable(if text.contains("timed out") { "timeout" } else { "unreachable" }.into()),
+        StreamError::Os(text) => AgentError::Unavailable(
+            if text.contains("timed out") {
+                "timeout"
+            } else if text.starts_with("HTTP Error 503") {
+                "busy"
+            } else {
+                "unreachable"
+            }
+            .into(),
+        ),
         StreamError::Value => AgentError::Unavailable("invalid_response".into()),
         StreamError::Raise(r) => AgentError::Raise(r),
     }
