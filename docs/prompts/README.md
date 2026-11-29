@@ -3,8 +3,6 @@
 | File | When to use |
 |---|---|
 | [continue.md](continue.md) | **Always.** The universal prompt for any AI session on Earendel |
-| [next-session-2026-11-27.md](next-session-2026-11-27.md) | The state after the first alpha and what is open |
-| [pre-public-2026-11-29.md](pre-public-2026-11-29.md) | **Next.** What to close before the repository becomes public |
 | [refactoring-rust.md](refactoring-rust.md) | Resuming the refactoring of the Rust host (R0 done on its branch, not merged) |
 | [M0-consolidate.md](M0-consolidate.md) | M0: one trunk, one verify command |
 | [M1-agent-core-and-bench.md](M1-agent-core-and-bench.md) | M1: default agent loop, Arc Bench v1, release 0.2.0 |
@@ -20,4 +18,4 @@ before writing or rewriting one:
 Prompts for local models inside Earendel (developer instructions, reviewer) live in code and
 are measured by Arc Bench; change them only with a bench run before and after.
 
-Superseded session prompts are in [../archive/prompts-2026-11/](../archive/prompts-2026-11/).
+Superseded session prompts are not kept in the repository.

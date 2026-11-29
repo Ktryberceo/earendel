@@ -288,7 +288,6 @@ is the product.
 -| `tests/` | Test suite (`scripts/check.sh` runs all of it) |
 +| `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` holds the differentials and shims that run the Python tests against Rust |
  | [docs/releases/](docs/releases/) | Release notes per version |
- | [docs/archive/](docs/archive/) | Superseded process and evidence, read-only history |
  
  ## 9. Runtime facts
  

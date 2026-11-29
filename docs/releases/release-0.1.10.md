@@ -17,22 +17,23 @@ An independent check confirmed a valid signature, Gatekeeper `accepted` / `Notar
 ## Checks run on 2026-09-24
 
 These are the checks for this close. They are not the same records as the night of 23 September.
+The register files named below were kept on the development Mac; they are not in the public repository.
 
 ### API acceptance suite
 
 `scripts/verify-delivery.py` talked to `http://127.0.0.1:47321`, the module used by the installed app. It did not type into the native window.
 
-Register: [acceptance-0.1.10-2026-09-24-api.jsonl](../output/delivery/acceptance-0.1.10-2026-09-24-api.jsonl)
+Register: `acceptance-0.1.10-2026-09-24-api.jsonl`
 
 20 cases, 20 passed, median 1.3255 s. Header and footer in that file name version `0.1.10`, commit `cc84d40`, date `2026-09-24`, and mode `api`.
 
-[acceptance-0.1.9.jsonl](../output/delivery/acceptance-0.1.9.jsonl) is an earlier API run, kept as-is. It is not a suite rerun of the installed 0.1.10 app.
+`acceptance-0.1.9.jsonl` is an earlier API run, kept as-is. It is not a suite rerun of the installed 0.1.10 app.
 
 ### Native window, three close and reopen cycles
 
 App: `/Applications/Earendel.app` only. Each cycle quit the installed app, opened it again, typed “Rispondi soltanto con 42.”, and waited for a new assistant message whose text was `42` and whose `done` flag was true.
 
-Register: [reopen-0.1.10-2026-09-24.jsonl](../output/delivery/reopen-0.1.10-2026-09-24.jsonl)
+Register: `reopen-0.1.10-2026-09-24.jsonl`
 
 | Cycle | Result |
 |---|---|
@@ -43,21 +44,21 @@ Register: [reopen-0.1.10-2026-09-24.jsonl](../output/delivery/reopen-0.1.10-2026
 
 Cycles 4–6 are the consecutive close/reopen proof. Cycle 1 stays in the register.
 
-[reopen.jsonl](../output/delivery/reopen.jsonl) is older: one pass and two failures. It was not overwritten and it is not the 0.1.10 proof.
+`reopen.jsonl` is older: one pass and two failures. It was not overwritten and it is not the 0.1.10 proof.
 
 ### Real file create and download
 
 Mode: API, with `tool_ids: ["write_file"]`, so the tool runs. The model’s sentence is not the proof.
 
-Register: [file-create-0.1.10-2026-09-24.json](../output/delivery/file-create-0.1.10-2026-09-24.json)
+Register: `file-create-0.1.10-2026-09-24.json`
 
 The assistant output contains `function_call` and `function_call_output`. File `verifica-chiusura-0.1.10.txt` (`b64d62e2-a111-4b3f-8104-1b6b51074569`) downloaded with HTTP 200 and body `VERIFICA-CHIUSURA-010`.
 
 ## Historical session, not repeated
 
-[session-45.jsonl](../output/delivery/session-45.jsonl) contains more than one run. The last run, on the installed 0.1.10 app, lasts 2703.6 seconds and has 669 events, each marked `ok`. Those events are repeated steps inside one session (255 short replies, 85 corrections, 85 PDF asks, and so on). They are not 669 independent tests.
+`session-45.jsonl` contains more than one run. The last run, on the installed 0.1.10 app, lasts 2703.6 seconds and has 669 events, each marked `ok`. Those events are repeated steps inside one session (255 short replies, 85 corrections, 85 PDF asks, and so on). They are not 669 independent tests.
 
-The harness marked a file step `ok` when the reply text contained the expected string, including a call that was only written out. That is not the file proof above. The harness is [session_45.py](../output/delivery/session_45.py).
+The harness marked a file step `ok` when the reply text contained the expected string, including a call that was only written out. That is not the file proof above. The harness is `session_45.py`.
 
 Swap lines of `0.0` mean no measured increase on that step. The machine already had about 11818 MB of swap at the start of that run and about 11803 MB at the end. They do not mean the Mac had no swap.
 

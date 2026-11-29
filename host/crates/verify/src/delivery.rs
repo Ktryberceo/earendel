@@ -1,8 +1,8 @@
 //! `scripts/verify-delivery.py`: repeatable synthetic acceptance checks through Earendel's real
 //! chat service.
 //!
-//! Uses the existing delivery websocket harness (`output/delivery/probe_live.py`, an untracked
-//! development helper that signs in with the founder's credentials), never prints credentials,
+//! Uses the existing delivery websocket harness (`tests/live/delivery/probe_live.py`, a
+//! development helper that signs in with the local chat account from `.env`), never prints credentials,
 //! and stops each owned probe before deleting it. Does not change model parameters.
 //!
 //! The harness itself is not ported (it handles credentials and talks to the live chat): it is the

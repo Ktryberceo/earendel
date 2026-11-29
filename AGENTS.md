@@ -126,7 +126,7 @@ release builds; cleaning artifacts your own sessions created.
 ## 7. End of every session
 
 1. ROADMAP **Now**: task status, evidence links, and the next task stated explicitly.
-2. [docs/PROGRESS.md](docs/PROGRESS.md): one entry in Italian, at most ten lines — date,
+2. [docs/PROGRESS.md](docs/PROGRESS.md): one entry in English, at most ten lines — date,
    task, what changed, the measured result, what comes next.
 3. [docs/LEARNINGS.md](docs/LEARNINGS.md): add anything durable you learned (a cause, a
    limit, a trick, a dead end), with date and evidence.
@@ -143,7 +143,7 @@ release builds; cleaning artifacts your own sessions created.
 |---|---|
 | [ROADMAP.md](ROADMAP.md) | Goal, north-star metric, milestones with exit criteria, **Now**, authorizations, decisions |
 | [docs/LEARNINGS.md](docs/LEARNINGS.md) | Durable project memory: causes, limits, dead ends |
-| [docs/PROGRESS.md](docs/PROGRESS.md) | Session log (Italian) |
+| [docs/PROGRESS.md](docs/PROGRESS.md) | Session log |
 | [docs/architecture.md](docs/architecture.md) | How Earendel works: components, ports, the developer job |
 | [docs/prompts/](docs/prompts/) | Session prompts: `continue.md` plus one per milestone |
 | [bench/](bench/) | Arc Bench: tasks, hidden verifiers, results |
@@ -154,7 +154,6 @@ release builds; cleaning artifacts your own sessions created.
 | `packaging/` | Native macOS app (Swift) and web loader |
 | `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` keeps the Rust test runner (`cargo_tests.py`) and, as history only, the Python-vs-Rust differentials and shims: not a gate, not run |
 | [docs/releases/](docs/releases/) | Release notes per version |
-| [docs/archive/](docs/archive/) | Superseded process and evidence, read-only history |
 
 ## 9. Runtime facts
 

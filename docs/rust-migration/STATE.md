@@ -332,7 +332,7 @@ Order: F2+F3, F4, F5, F6, each measured on the S2 task list on the Rust host. Th
 frozen as the rollback, with today's acceptance.
 
 Main-side work to mirror once it lands on `main` (main session, founder decisions 2026-10-26,
-direction from docs/research/hermes-agent/README.md on main), one main-sync per merge in SYNC.md:
+direction from the Hermes Agent study of 2026-10-26), one main-sync per merge in SYNC.md:
 - session A: skills learned from host-verified jobs (new module + hook in `developer_tools.py`),
   usage tracking, archive instead of delete, `skill_learning` setting;
 - session C: `prepare_models.py` readiness check (a short real answer, not only preload), model

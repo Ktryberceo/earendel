@@ -2,7 +2,7 @@
 
 Session C (M1.21). Survey with sources: [survey.md](survey.md). 128 GB: [plan-128gb.md](plan-128gb.md)
 and the Italian procedure [PROCEDURA-128GB.md](PROCEDURA-128GB.md). Hermes Agent items assigned here:
-`docs/research/hermes-agent/ecosystem.md` §8 #8–#12.
+#8–#12 of the 2026-10-26 adoption list (context, speculative decoding, supply chain).
 
 ## Downloads (official sources, pinned, 2026-10-25/26)
 

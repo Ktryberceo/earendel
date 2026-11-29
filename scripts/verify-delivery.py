@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'output/delivery'))
+sys.path.insert(0, str(ROOT / 'tests/live/delivery'))
 sys.path.insert(0, str(ROOT / 'scripts'))
 import probe_live as live
 from task_loop import visible

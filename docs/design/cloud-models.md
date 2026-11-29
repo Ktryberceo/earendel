@@ -25,7 +25,7 @@ where a claim could not be checked it says **non verificato**.
 
 ## 1. How Hermes Agent handles providers (v0.22.5, commit bf0203a7, MIT)
 
-Source: the release tarball verified in `docs/research/hermes-agent/ecosystem.md`. Paths are
+Source: the release tarball, checksum verified on 2026-10-26. Paths are
 relative to the source root. The description is neutral; each choice fits Hermes's own goal, a
 general agent for many messaging and cloud setups.
 

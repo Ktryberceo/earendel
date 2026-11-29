@@ -140,7 +140,7 @@ class PreparationTests(unittest.TestCase):
         return generate
 
     def test_light_that_loads_but_answers_nothing_is_a_failure(self):
-        # Hermes's rule (docs/research/hermes-agent): a loaded model is not a ready model. The MLX
+        # Hermes Agent's rule: a loaded model is not a ready model. The MLX
         # runners of 2026-10-16 loaded fine and then failed every generation (LEARNINGS).
         url = self.fake_ollama(self.generate_with_answer(
             lambda body: (200, {'model': body['model'], 'response': '', 'done': True})), [prep.LIGHT])
