@@ -65,9 +65,10 @@ pub struct FacadeConfig {
     /// First wait before a streamed `/api/pull` (the setup's) tries again after the network failed
     /// mid-download; the next ones are 3, 6 and 12 times longer ([`pull_retry_wait`]).
     pub pull_retry: Duration,
-    /// An answer the facade bounds (the caller set no `num_predict`) stops when the model's server
-    /// sends nothing for this long ([`http::Watch`]): a stuck server, never a slow model.
-    pub answer_time_limit: Duration,
+    /// How long the model's server may send nothing once it has sent a piece of an answer ([`SILENCE_BETWEEN`]);
+    /// before the first piece it may stay silent for a model load too (`load_timeout` + this). Past it
+    /// the server is stuck, never slow: the request is stopped ([`http::Silence`]), whoever bounds it.
+    pub silence_between: Duration,
     /// The cloud gate (`cloud/<provider>/<model>` names); `None` answers every such name locally.
     pub cloud: Option<Arc<crate::cloud::Cloud>>,
     /// GB all loaded models may take together ([`crate::catalog::models_budget_gb`]); `None` leaves
@@ -175,10 +176,7 @@ impl FacadeConfig {
             warm_after_download: Vec::new(),
             retry_after: Duration::from_secs(60),
             pull_retry: Duration::from_secs(5),
-            // Long enough for a full-length answer (founder, 2026-11-29: the model's maximum output,
-            // the largest served context) at the slowest measured speed, 8 tokens/s, plus two minutes of
-            // reading; a caller that leaves or a Stop ends it sooner.
-            answer_time_limit: ANSWER_TIME_LIMIT,
+            silence_between: SILENCE_BETWEEN,
             cloud: None,
             memory_budget_gb: None,
             memory_bytes: None,
@@ -1525,10 +1523,34 @@ fn reasoning_table(inner: &Inner) -> Value {
 /// answer limit was before 2026-11-29 (a wait, not the length of an answer).
 pub const WAIT_LIMIT: Duration = Duration::from_secs(900);
 
-/// How long the model's server may send nothing on a bounded answer (see
-/// FacadeConfig::answer_time_limit): a full-length answer's time at 8 tokens/s, the old wall-clock
-/// limit, now counted from the last piece that arrived, so a model still writing is never cut.
-pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(crate::catalog::NATIVE_CTX as u64 / 8 + 120);
+/// The longest a working llama-server goes without sending a piece of an answer once it has started
+/// (review of 2026-11-29: the length budget of before, ≈ 9 h, never stopped a stuck server in practice).
+/// The longest gap is one reading step: llama-server reads a prompt in steps of at most the preset's
+/// batch-size (512 tokens) and reports each one (`return_progress`); at the slowest reading measured
+/// (80 tokens/s, core reasoning::READ_TOKENS_PER_S) a step takes 6.4 s, and ten times that for a Mac in
+/// swap (generation fell from ≈ 55 to 8 tokens/s, LEARNINGS 2026-11): 64 s. Generating, a token comes
+/// far more often. Before the first piece a model load may come first: `load_timeout` (900 s) more.
+pub const SILENCE_BETWEEN: Duration = Duration::from_secs(READ_STEP_TOKENS * SWAP_SLOWDOWN / SLOWEST_READ_TOKENS_PER_S);
+/// The preset's batch-size (preset.rs, role_files.rs): one reading step of llama-server.
+const READ_STEP_TOKENS: u64 = 512;
+/// The slowest prompt reading measured, tokens per second (core reasoning::READ_TOKENS_PER_S).
+const SLOWEST_READ_TOKENS_PER_S: u64 = 80;
+/// How much slower a step may run while the Mac swaps (≈ 7× measured, rounded up).
+const SWAP_SLOWDOWN: u64 = 10;
+
+/// The silence a request to llama-server for `id` may keep ([`FacadeConfig::silence_between`]): a model
+/// load before its first piece, and a wait behind the model's other requests in flight (each watched
+/// the same way), which do not count.
+fn silence(inner: &Arc<Inner>, id: &str) -> http::Silence {
+    let (inner2, id2) = (inner.clone(), id.to_string());
+    http::Silence {
+        first: inner.cfg.load_timeout + inner.cfg.silence_between,
+        between: inner.cfg.silence_between,
+        queued: Some(Box::new(move || {
+            inner2.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id2).is_some_and(|k| k.inflight > 1)
+        })),
+    }
+}
 
 fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
     if r.entry.embedding {
@@ -2227,14 +2249,16 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     }
     let mut request = request;
     let streaming = request["stream"] == true;
-    if streaming && mode == Mode::Chat {
-        // llama-server reports how far it read a long prompt: the status line shows it.
-        request["return_progress"] = json!(true);
-    }
-    // Bounded by the facade (no bound of the caller's): a cut answer says so, and a time limit holds.
+    // Always streamed from llama-server, a whole answer too (gathered here): each piece and each reading
+    // step (`return_progress`, also shown on the status line) says the server works, so only a server
+    // that sends nothing is stopped, never a long answer (founder, 2026-11-29).
+    request["stream"] = json!(true);
+    request["return_progress"] = json!(true);
+    // Its counts in the last piece, as every streamed request asks (translate::common).
+    request["stream_options"] = json!({"include_usage": true});
+    // Bounded by the facade (no bound of the caller's): a cut answer says so.
     let bounded_here = translate::default_cap(&body, &r.params);
     let say_cut = bounded_here && body["format"].is_null();
-    let limit = bounded_here.then_some(inner.cfg.answer_time_limit);
     let guard = InFlight::enter(inner, &id, &body["keep_alive"], explicit && id == r.entry.router_id());
     // The chat this request continues; its saved slot is restored if the model holds another one.
     // Every slot busy (a job's turn writing): it waits here for one, while the caller stays, so the
@@ -2278,16 +2302,16 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Ok(s) => s,
             Err(e) => return Response::error(500, &format!("llama-server: {e}")),
         };
-        // The caller leaving (or the time limit) closes the upstream request: llama-server stops. It
-        // watches from the moment the request is sent: a whole answer has no head until it is done.
+        // The caller leaving (or the server's silence) closes the upstream request: llama-server stops.
+        // It watches from the moment the request is sent: the head comes after a model load.
         let watch = match sent.socket() {
-            Ok(socket) => Some(http::Watch::start(peer.clone(), socket, limit)),
+            Ok(socket) => Some(http::Watch::start(peer.clone(), socket, Some(silence(inner, &id)))),
             Err(_) => None,
         };
         let response = sent.response();
         match ended(&watch) {
             http::Ended::CallerGone => return Response::error(499, "the caller went away"),
-            http::Ended::TimeLimit if !streaming => {
+            http::Ended::TimeLimit => {
                 drop(guard);
                 let mut answer = text_frame(&name, mode, tr(STALL_TEXT).trim_start(), true);
                 answer["done_reason"] = json!("length");
@@ -2321,34 +2345,97 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         break (watch, up);
     };
     if !streaming {
-        let read = up.read_all();
-        match ended(&watch) {
-            http::Ended::CallerGone => return Response::error(499, "the caller went away"),
-            http::Ended::TimeLimit => {
-                drop(guard);
-                let mut answer = text_frame(&name, mode, tr(STALL_TEXT).trim_start(), true);
-                answer["done_reason"] = json!("length");
+        let stalled = |guard: InFlight| {
+            drop(guard);
+            let mut answer = text_frame(&name, mode, tr(STALL_TEXT).trim_start(), true);
+            answer["done_reason"] = json!("length");
+            Response::json(200, &answer)
+        };
+        let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
+        let mut usage = slots::Usage::default();
+        if up.header("content-type").is_some_and(|t| t.contains("event-stream")) {
+            // The whole answer gathered from llama-server's stream, the same way as a streamed one.
+            let _reading = ReadingEnd(inner, &id);
+            let mut answered = false;
+            let mut silent = false;
+            loop {
+                let read = up.line();
+                if let (Ok(Some(_)), Some(w)) = (&read, &watch) {
+                    w.touch();
+                }
+                match ended(&watch) {
+                    http::Ended::CallerGone => return Response::error(499, "the caller went away"),
+                    http::Ended::TimeLimit => {
+                        s.stall();
+                        silent = true;
+                        break;
+                    }
+                    http::Ended::Running => {}
+                }
+                let line = match read {
+                    Ok(Some(l)) => l,
+                    Ok(None) if answered && !s.finished() => {
+                        return Response::error(500, "llama-server ended the answer early: its model stopped before finishing");
+                    }
+                    Ok(None) => break,
+                    Err(e) => return Response::error(500, &format!("llama-server stream ended: {e}")),
+                };
+                let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
+                if data == "[DONE]" {
+                    break;
+                }
+                let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                if let Some(p) = crate::prewarm::progress_of(&v) {
+                    inner.reading.set(&id, p, false);
+                    continue;
+                }
+                usage = usage.merge(slots::Usage::of(&v));
+                if let Some(err) = v.get("error") {
+                    let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
+                    return Response::error(500, &msg);
+                }
+                answered |= v["choices"].as_array().is_some_and(|c| !c.is_empty());
+                s.push(&v);
+            }
+            drop(watch);
+            drop(guard);
+            if silent {
+                // What arrived stays, with what happened and what to do; the slot is not saved as read.
+                let mut answer = s.response();
+                let field = if mode == Mode::Chat { &mut answer["message"]["content"] } else { &mut answer["response"] };
+                let text = format!("{}{}", field.as_str().unwrap_or(""), tr(STALL_TEXT));
+                *field = json!(text.trim_start());
                 return Response::json(200, &answer);
             }
-            http::Ended::Running => {}
+            // A stream with no answer in it (no `choices`) is not an empty answer.
+            if !answered {
+                return Response::error(500, "llama-server answered with no answer in it (no choices)");
+            }
+        } else {
+            let read = up.read_all();
+            match ended(&watch) {
+                http::Ended::CallerGone => return Response::error(499, "the caller went away"),
+                http::Ended::TimeLimit => return stalled(guard),
+                http::Ended::Running => {}
+            }
+            drop(watch);
+            let b = match read {
+                Ok(b) => b,
+                Err(e) => return Response::error(500, &e.to_string()),
+            };
+            drop(guard);
+            let v: Value = match serde_json::from_slice(&b) {
+                Ok(v) => v,
+                Err(e) => return Response::error(500, &format!("llama-server answered something that is not JSON: {e}")),
+            };
+            // A 200 with no answer in it (no `choices[0]`) is not an empty answer.
+            if v["choices"].as_array().and_then(|c| c.first()).is_none() {
+                return Response::error(500, "llama-server answered with no answer in it (no choices)");
+            }
+            s.push(&v);
+            usage = slots::Usage::of(&v);
         }
-        drop(watch);
-        let b = match read {
-            Ok(b) => b,
-            Err(e) => return Response::error(500, &e.to_string()),
-        };
-        drop(guard);
-        let v: Value = match serde_json::from_slice(&b) {
-            Ok(v) => v,
-            Err(e) => return Response::error(500, &format!("llama-server answered something that is not JSON: {e}")),
-        };
-        // A 200 with no answer in it (no `choices[0]`) is not an empty answer.
-        if v["choices"].as_array().and_then(|c| c.first()).is_none() {
-            return Response::error(500, "llama-server answered with no answer in it (no choices)");
-        }
-        let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
-        s.push(&v);
-        save_slot(&inner.cfg, &id, &chat, slots::Usage::of(&v));
+        save_slot(&inner.cfg, &id, &chat, usage);
         slot_guard.disarm();
         let cut = s.cut();
         let mut answer = s.response();
@@ -2385,7 +2472,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 match ended(&watch) {
                     http::Ended::CallerGone => return Err(std::io::Error::other("the caller went away")),
                     http::Ended::TimeLimit => {
-                        s.mark_cut();
+                        s.stall();
                         stalled = true;
                         break;
                     }
@@ -2585,9 +2672,9 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
     text_answer(name, Mode::Chat, body, "")
 }
 
-/// Appended to an answer the facade's bound or time limit cut.
+/// Appended to an answer the facade's bound (the model's maximum output) cut.
 const CUT_TEXT: &str = "\n\n_Risposta interrotta: troppo lunga._";
-/// The model's server sent nothing for [`ANSWER_TIME_LIMIT`]: stuck, not slow.
+/// The model's server sent nothing for its silence ([`SILENCE_BETWEEN`], a load before the first piece): stuck, not slow.
 const STALL_TEXT: &str = "\n\n_Risposta interrotta: il server del modello non mandava più niente. Invia di nuovo il messaggio; se succede ancora, riavvia Earendel._";
 
 /// One Ollama frame carrying `text` from Earendel itself.
@@ -3441,10 +3528,12 @@ fn unload_idle(inner: &Inner) -> Value {
 /// After «Libera memoria», kept models wait this long (or a request) before they load again.
 const UNLOAD_IDLE_HOLD: Duration = Duration::from_secs(15 * 60);
 
-/// `/v1/*` (OpenAI-compatible clients): the model name rewritten to the router's id.
+/// `/v1/*` (OpenAI-compatible clients): the model name rewritten to the router's id. A generation is
+/// streamed from llama-server whatever the caller asked (a whole answer is gathered here), with its
+/// reading steps (`return_progress`, not passed on): only a server that sends nothing is stopped.
 fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
     let generates = req.method == "POST" && matches!(req.path(), "/v1/chat/completions" | "/v1/completions");
-    let mut limit = None;
+    let mut whole = false;
     if req.method == "GET" && req.path() == "/v1/models" {
         let data: Vec<Value> = inner
             .cfg
@@ -3465,8 +3554,14 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
                     let rid = r.entry.router_id();
                     v["model"] = json!(rid);
                     id = Some(rid);
-                    if generates && translate::bound_openai(&mut v) {
-                        limit = Some(inner.cfg.answer_time_limit);
+                    if generates {
+                        translate::bound_openai(&mut v);
+                        whole = v["stream"] != true;
+                        v["stream"] = json!(true);
+                        v["return_progress"] = json!(true);
+                        if whole {
+                            v["stream_options"] = json!({"include_usage": true});
+                        }
                     }
                     body = v.to_string().into_bytes();
                 }
@@ -3479,10 +3574,17 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
         Ok(s) => s,
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
     };
-    // A generation ends when its caller leaves (and, bounded here, at the time limit).
-    let watch = if generates { sent.socket().ok().map(|socket| http::Watch::start(req.peer.clone(), socket, limit)) } else { None };
+    // A generation ends when its caller leaves, or when its server sends nothing for its silence.
+    let watch = if generates {
+        sent.socket().ok().map(|socket| http::Watch::start(req.peer.clone(), socket, id.as_deref().map(|i| silence(inner, i))))
+    } else {
+        None
+    };
+    let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
+    let stalled = || Response::error(504, tr(STALL_TEXT).trim_start().trim_matches('_'));
     let mut up = match sent.response() {
         Ok(u) => u,
+        Err(_) if ended(&watch) == http::Ended::TimeLimit => return stalled(),
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
     };
     let ctype = up.header("content-type").unwrap_or("application/json").to_string();
@@ -3493,22 +3595,83 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
         drop(guard);
         return Response::raw(status, &ctype, b);
     }
+    if whole {
+        let mut gathered = translate::OpenAiGather::default();
+        loop {
+            let read = up.line();
+            if let (Ok(Some(_)), Some(w)) = (&read, &watch) {
+                w.touch();
+            }
+            match ended(&watch) {
+                http::Ended::CallerGone => return Response::error(499, "the caller went away"),
+                http::Ended::TimeLimit => return stalled(),
+                http::Ended::Running => {}
+            }
+            let line = match read {
+                Ok(Some(l)) => l,
+                Ok(None) if gathered.answered() && !gathered.finished() => {
+                    return Response::error(500, "llama-server ended the answer early: its model stopped before finishing");
+                }
+                Ok(None) => break,
+                Err(e) => return Response::error(500, &format!("llama-server stream ended: {e}")),
+            };
+            let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
+            if data == "[DONE]" {
+                break;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+            if crate::prewarm::progress_of(&v).is_some() {
+                continue;
+            }
+            if let Some(err) = v.get("error") {
+                let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
+                return Response::error(500, &msg);
+            }
+            gathered.push(&v);
+        }
+        drop(watch);
+        drop(guard);
+        if !gathered.answered() {
+            return Response::error(500, "llama-server answered with no answer in it (no choices)");
+        }
+        return Response::json(status, &gathered.response());
+    }
     // Held while the answer streams (audit 2026-11-29: let go here, the model counted idle).
     let guard = guard.map(|g| g.hold(inner.clone()));
     let mut resp = Response::stream(
         &ctype,
         Box::new(move |out| {
             let _guard = guard;
-            let mut buf = vec![0u8; 16 * 1024];
+            // The reading steps are the engine's own: the caller never asked for them.
+            let mut after_progress = false;
             loop {
-                let n = up.read(&mut buf)?;
-                if n == 0 {
-                    return Ok(());
-                }
-                if let Some(w) = &watch {
+                let read = up.line();
+                if let (Ok(Some(_)), Some(w)) = (&read, &watch) {
                     w.touch();
                 }
-                out.send(&buf[..n])?;
+                match ended(&watch) {
+                    http::Ended::CallerGone => return Err(std::io::Error::other("the caller went away")),
+                    http::Ended::TimeLimit => {
+                        let note = json!({"error": {"message": tr(STALL_TEXT).trim_start().trim_matches('_'), "type": "server_error", "code": 504}});
+                        return out.send(format!("data: {note}\n\n").as_bytes());
+                    }
+                    http::Ended::Running => {}
+                }
+                let Some(line) = read? else { return Ok(()) };
+                let progress = line
+                    .strip_prefix("data:")
+                    .and_then(|d| serde_json::from_str::<Value>(d.trim()).ok())
+                    .is_some_and(|v| crate::prewarm::progress_of(&v).is_some());
+                if progress {
+                    after_progress = true;
+                    continue;
+                }
+                if after_progress && line.is_empty() {
+                    after_progress = false;
+                    continue;
+                }
+                after_progress = false;
+                out.send(format!("{line}\n").as_bytes())?;
             }
         }),
     );

@@ -71,6 +71,30 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
         let b = v.to_string();
         write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap();
     };
+    // The facade streams every answer from llama-server (a whole one is gathered there): the replies
+    // below that are one message reach it as llama-server streams them, one piece with the whole
+    // message, its finish and counts; as one JSON body only to a caller that did not stream.
+    let whole_reply = |stream: &mut TcpStream, v: Value| {
+        if body["stream"] != true {
+            return json_reply(stream, "200 OK", v);
+        }
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+        let mut piece = json!({});
+        if let Some(c) = v["choices"].as_array().and_then(|c| c.first()) {
+            piece["choices"] = json!([{"index": 0, "delta": c["message"].clone(), "finish_reason": c["finish_reason"].clone()}]);
+        } else {
+            piece["choices"] = json!([]);
+        }
+        for key in ["usage", "timings"] {
+            if !v[key].is_null() {
+                piece[key] = v[key].clone();
+            }
+        }
+        for e in [format!("data: {piece}\n\n"), "data: [DONE]\n\n".to_string()] {
+            write!(stream, "{:x}\r\n{e}\r\n", e.len()).unwrap();
+        }
+        write!(stream, "0\r\n\r\n").unwrap();
+    };
     match (method.as_str(), path.split('?').next().unwrap()) {
         ("GET", "/models") => {
             // After "die-load:" and "stale-load:" below: a child that exited while loading is listed
@@ -157,18 +181,17 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
         ("POST", "/v1/chat/completions") if body["model"] == "missing-upstream" => {
             json_reply(&mut stream, "400 Bad Request", json!({"error": {"code": 400, "message": "model not found", "type": "invalid_request_error"}}))
         }
-        ("POST", "/v1/chat/completions") if body["stream"] == false && body["messages"].to_string().contains("risposta lenta") => {
+        ("POST", "/v1/chat/completions") if body["messages"].to_string().contains("risposta lenta") => {
             // A developer job's long turn.
             std::thread::sleep(std::time::Duration::from_millis(1500));
-            json_reply(&mut stream, "200 OK", json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}))
+            whole_reply(&mut stream, json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}))
         }
         // "senza scelte": a 200 with no answer in it.
-        ("POST", "/v1/chat/completions") if body["stream"] == false && body["messages"].to_string().contains("senza scelte") => {
-            json_reply(&mut stream, "200 OK", json!({"usage": {"prompt_tokens": 5}}))
+        ("POST", "/v1/chat/completions") if body["messages"].to_string().contains("senza scelte") => {
+            whole_reply(&mut stream, json!({"usage": {"prompt_tokens": 5}}))
         }
-        ("POST", "/v1/chat/completions") if body["stream"] == false => json_reply(
+        ("POST", "/v1/chat/completions") if body["stream"] == false || body["messages"].to_string().contains("2+2") => whole_reply(
             &mut stream,
-            "200 OK",
             json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "4", "reasoning_content": "add"}, "finish_reason": "stop"}],
                    "usage": {"prompt_tokens": 5, "completion_tokens": 1}, "timings": {"prompt_n": 5, "prompt_ms": 10.0, "predicted_n": 1, "predicted_ms": 5.0}}),
         ),
@@ -1790,7 +1813,6 @@ fn a_job_s_timed_keep_does_not_end_heavy_s_keep_forever() {
 fn a_slow_embedding_is_not_cut_at_the_command_time_limit() {
     let w = world_with(vec![], |c| {
         c.command_timeout = Duration::from_millis(300);
-        c.answer_time_limit = Duration::from_secs(5);
     });
     let (status, body) = request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": ["documento lungo, parte 1"]})));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -2592,7 +2614,8 @@ fn when_light_and_heavy_do_not_both_fit_heavy_stays_and_light_s_requests_go_to_i
     let (status, body) = request(w.port, "POST", "/api/chat", Some(classifier));
     assert_eq!(status, 200);
     let v: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["message"]["content"], "4", "no note in a classifier's answer: {v}");
+    // The model's own words and nothing else (the router's streamed reply, gathered whole by the engine).
+    assert_eq!(v["message"]["content"], "Hello", "no note in a classifier's answer: {v}");
     assert_eq!(v["model"], "qwen3.5:9b", "Ollama answers with the name asked for");
     let routed: Vec<Value> = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b["model"].clone()).collect();
     assert_eq!(routed, vec![json!("qwen3.6-35b-coding")]);

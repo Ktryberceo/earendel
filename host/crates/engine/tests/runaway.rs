@@ -100,7 +100,10 @@ fn serve(mut stream: TcpStream, log: &Shared) {
         // Stops by the token cap: llama-server's finish_reason "length".
         if body["stream"] == true {
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
-            for e in [json!({"choices": [{"index": 0, "delta": {"content": "molto testo"}}]}), json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]})] {
+            // A reading step first (`return_progress`), as llama-server sends it for a long prompt.
+            for e in [json!({"choices": [], "prompt_progress": {"total": 600, "cache": 0, "processed": 512, "time_ms": 3}}),
+                      json!({"choices": [{"index": 0, "delta": {"content": "molto testo"}}]}),
+                      json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}], "timings": {"prompt_n": 600, "predicted_n": 2}})] {
                 let c = format!("data: {e}\n\n");
                 let _ = write!(stream, "{:x}\r\n{c}\r\n", c.len());
             }
@@ -110,6 +113,26 @@ fn serve(mut stream: TcpStream, log: &Shared) {
             let b = json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "molto testo"}, "finish_reason": "length"}]}).to_string();
             let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len());
         }
+        return;
+    }
+    if text == "silent" {
+        // A stuck server that never sends a head: nothing at all until the caller closes the request.
+        while !closed(&stream) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        log.lock().unwrap().closed = Some(Instant::now());
+        return;
+    }
+    if text == "late" {
+        // Waits 3 s (behind another request), then answers.
+        std::thread::sleep(Duration::from_secs(3));
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+        for e in [json!({"choices": [{"index": 0, "delta": {"content": "late-ok"}}]}), json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})] {
+            let c = format!("data: {e}\n\n");
+            let _ = write!(stream, "{:x}\r\n{c}\r\n", c.len());
+        }
+        let done = "data: [DONE]\n\n";
+        let _ = write!(stream, "{:x}\r\n{done}\r\n0\r\n\r\n", done.len());
         return;
     }
     if text == "stall" {
@@ -250,45 +273,109 @@ fn a_caller_that_disconnects_cancels_the_upstream_request_streaming_or_not() {
     }
 }
 
+/// One second of silence after a piece, one more before the first (a load): the shortened limits.
+fn short(c: &mut FacadeConfig) {
+    c.silence_between = Duration::from_secs(1);
+    c.load_timeout = Duration::from_secs(1);
+}
+
 /// Founder, 2026-11-29: a slow model is never cut, only a dead one is. The answer limit counted from
 /// the start (a full-length answer at 8 tokens/s) and cut an answer still being written («Risposta
 /// interrotta: troppo lunga.»): that old expectation was the defect. It now counts silence: a server
 /// still sending is never cut; one that sends nothing for the limit is stopped, the slot freed, and
-/// the answer says the model's server stopped sending and what to do.
+/// the answer says the model's server stopped sending and what to do. Review of 2026-11-29: a whole
+/// answer was stopped the same way while its server was still writing (nothing arrives until it is
+/// whole): that expectation was the defect too. It is now streamed from the server and gathered, so a
+/// whole answer still being written is never cut either, and a silent one is.
 #[test]
 fn only_a_model_server_that_sends_nothing_is_stopped_at_the_limit() {
-    let (f, shared) = facade(|c| c.answer_time_limit = Duration::from_secs(1));
-    // Still writing (a token every 20 ms) after twice the limit: not cut.
-    let mut writing = send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "messages": [{"role": "user", "content": "go"}]}));
-    std::thread::sleep(Duration::from_millis(2_200));
-    assert!(shared.lock().unwrap().closed.is_none(), "a model still writing is not cut");
-    writing.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-    let mut buf = [0u8; 4096];
-    let mut seen = Vec::new();
-    while let Ok(n) = writing.read(&mut buf) {
-        if n == 0 || seen.len() > 64 * 1024 {
-            break;
+    let (f, shared) = facade(short);
+    // Still writing (a token every 20 ms) after twice the limit: not cut, streamed or whole.
+    for stream in [true, false] {
+        shared.lock().unwrap().closed = None;
+        let mut writing = send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": stream, "messages": [{"role": "user", "content": "go"}]}));
+        std::thread::sleep(Duration::from_millis(3_200));
+        assert!(shared.lock().unwrap().closed.is_none(), "stream {stream}: a model still writing is not cut");
+        writing.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+        let mut buf = [0u8; 4096];
+        let mut seen = Vec::new();
+        while let Ok(n) = writing.read(&mut buf) {
+            if n == 0 || seen.len() > 64 * 1024 {
+                break;
+            }
+            seen.extend_from_slice(&buf[..n]);
         }
-        seen.extend_from_slice(&buf[..n]);
+        assert!(!String::from_utf8_lossy(&seen).contains("Risposta interrotta"), "stream {stream}: no cut note while it writes");
+        drop(writing);
+        assert!(wait_closed(&shared, Instant::now(), Duration::from_secs(3)).is_some());
     }
-    assert!(!String::from_utf8_lossy(&seen).contains("Risposta interrotta"), "no cut note while it writes");
-    drop(writing);
-    assert!(wait_closed(&shared, Instant::now(), Duration::from_secs(3)).is_some());
-    // Stuck after one token: stopped about the limit after its last token, with the note.
-    shared.lock().unwrap().closed = None;
-    let started = Instant::now();
-    let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "messages": [{"role": "user", "content": "stall"}]})));
-    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
-    assert!(text.contains("il server del modello non mandava più niente") && !text.contains("troppo lunga"), "{text}");
-    assert!(text.contains("\"done\":true"), "the stream still closes properly: {text}");
-    assert!(wait_closed(&shared, started, Duration::from_secs(3)).is_some());
-    // A whole answer that never comes: nothing arrives, so it is stopped at the limit the same way.
-    shared.lock().unwrap().closed = None;
-    let started = Instant::now();
-    let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "go"}]})));
-    assert!(started.elapsed() < Duration::from_secs(5));
-    assert!(text.contains("il server del modello non mandava più niente"), "{text}");
-    assert!(wait_closed(&shared, started, Duration::from_secs(3)).is_some());
+    // Stuck after one token: stopped about the limit after its last token, with what arrived and the note.
+    for stream in [true, false] {
+        shared.lock().unwrap().closed = None;
+        let started = Instant::now();
+        let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": stream, "messages": [{"role": "user", "content": "stall"}]})));
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+        assert!(text.contains("il server del modello non mandava più niente") && !text.contains("troppo lunga"), "stream {stream}: {text}");
+        assert!(text.contains("\"done\":true") && text.contains('x'), "stream {stream}: the answer still closes properly: {text}");
+        assert!(wait_closed(&shared, started, Duration::from_secs(3)).is_some());
+    }
+}
+
+/// Review of 2026-11-29: a server that never sends a head (stuck while it loads or before its first
+/// piece) is stopped after a model load and one reading step, not after the old ≈ 9 h.
+#[test]
+fn a_server_silent_from_the_start_is_stopped_after_a_load_and_one_step() {
+    let (f, shared) = facade(short);
+    for stream in [true, false] {
+        shared.lock().unwrap().closed = None;
+        let started = Instant::now();
+        let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": stream, "messages": [{"role": "user", "content": "silent"}]})));
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(1_800) && took < Duration::from_secs(5), "stream {stream}: {took:?}");
+        assert!(text.contains("il server del modello non mandava più niente"), "stream {stream}: {text}");
+        assert!(wait_closed(&shared, started, Duration::from_secs(3)).is_some());
+    }
+}
+
+/// A request waiting in llama-server behind another one of the same model sends nothing until its turn:
+/// it is not stuck, and it is not stopped while the other one works.
+#[test]
+fn a_request_waiting_behind_another_is_not_stopped() {
+    let (f, _shared) = facade(short);
+    let busy = send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "messages": [{"role": "user", "content": "go"}]}));
+    std::thread::sleep(Duration::from_millis(200));
+    let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "messages": [{"role": "user", "content": "late"}]})));
+    assert!(text.contains("late-ok") && !text.contains("Risposta interrotta"), "{text}");
+    drop(busy);
+}
+
+/// Review of 2026-11-29: an answer whose caller set its own `num_predict` had no watch at all, so a
+/// stuck server held it forever. The silence is the server's liveness, not a bound: it holds for every
+/// answer.
+#[test]
+fn an_answer_the_caller_bounds_is_watched_for_silence_too() {
+    let (f, shared) = facade(short);
+    for stream in [true, false] {
+        shared.lock().unwrap().closed = None;
+        let started = Instant::now();
+        let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": stream, "options": {"num_predict": 50},
+                                                  "messages": [{"role": "user", "content": "stall"}]})));
+        assert!(started.elapsed() < Duration::from_secs(5), "stream {stream}: {:?}", started.elapsed());
+        assert!(text.contains("il server del modello non mandava più niente"), "stream {stream}: {text}");
+    }
+}
+
+/// The silence limits come from the longest gap a working server has, not from an answer's length:
+/// one reading step (512 tokens at the slowest measured 80 tokens/s, ten times over for swap) = 64 s,
+/// and before the first piece a model load (900 s) more: about 16 minutes where the old limit was ≈ 9 h.
+#[test]
+fn the_silence_limits_come_from_a_load_and_one_reading_step() {
+    let dir = scratch("runaway-limits");
+    let cfg = FacadeConfig::new(Catalog::new(vec![]), Store::new(dir.join("own"), None), 0);
+    assert_eq!(cfg.silence_between, Duration::from_secs(64));
+    assert_eq!(earendel_engine::facade::SILENCE_BETWEEN, Duration::from_secs(64));
+    assert_eq!(cfg.load_timeout, Duration::from_secs(900));
+    assert!(cfg.load_timeout + cfg.silence_between < Duration::from_secs(20 * 60));
 }
 
 #[test]
@@ -313,8 +400,40 @@ fn the_openai_path_is_bounded_and_cancelled_the_same_way() {
     assert!(sent.iter().all(|b| b["max_tokens"] == json!(translate::DEFAULT_OUTPUT_TOKENS)), "{sent:?}");
     shared.lock().unwrap().sent.clear();
     let s = post(&json!({"model": "qwen3.6:35b-coding", "stream": false, "max_tokens": 1_000_000, "messages": [{"role": "user", "content": "long"}]}));
-    let _ = body_of(s);
+    let text = body_of(s);
     assert_eq!(shared.lock().unwrap().sent[0]["max_tokens"], json!(translate::MAX_OUTPUT_TOKENS));
+    // A whole answer is streamed from the server and gathered: the caller gets the whole answer.
+    let answer: Value = serde_json::from_str(text.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap_or(Value::Null);
+    assert_eq!(answer["object"], "chat.completion", "{text}");
+    assert_eq!(answer["choices"][0]["message"]["content"], "molto testo", "{text}");
+    assert_eq!(answer["choices"][0]["finish_reason"], "length", "{text}");
+    assert_eq!(answer["timings"]["prompt_n"], 600, "{text}");
+    let sent = shared.lock().unwrap().sent[0].clone();
+    assert_eq!((&sent["stream"], &sent["return_progress"]), (&json!(true), &json!(true)), "{sent}");
+    // A streamed one gets the server's pieces, without the engine's reading steps.
+    let text = body_of(post(&json!({"model": "qwen3.6:35b-coding", "stream": true, "messages": [{"role": "user", "content": "long"}]})));
+    assert!(text.contains("molto testo") && text.contains("[DONE]") && !text.contains("prompt_progress"), "{text}");
+}
+
+/// The OpenAI path keeps the same liveness: a server that goes silent is stopped and the caller told
+/// what happened and what to do, streamed (an error event) or whole (504).
+#[test]
+fn the_openai_path_stops_a_silent_server_and_says_so() {
+    let (f, shared) = facade(short);
+    for stream in [true, false] {
+        shared.lock().unwrap().closed = None;
+        let mut s = TcpStream::connect(("127.0.0.1", f.port())).unwrap();
+        let b = json!({"model": "qwen3.6:35b-coding", "stream": stream, "messages": [{"role": "user", "content": "stall"}]}).to_string();
+        write!(s, "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{b}", b.len()).unwrap();
+        let started = Instant::now();
+        let text = body_of(s);
+        assert!(started.elapsed() < Duration::from_secs(5), "stream {stream}: {:?}", started.elapsed());
+        assert!(text.contains("il server del modello non mandava più niente"), "stream {stream}: {text}");
+        if !stream {
+            assert_eq!(status_of(&text), 504, "{text}");
+        }
+        assert!(wait_closed(&shared, started, Duration::from_secs(3)).is_some());
+    }
 }
 
 fn status_of(text: &str) -> u16 {
