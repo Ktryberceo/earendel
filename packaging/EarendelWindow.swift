@@ -886,9 +886,10 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         // Fetch the local entry page so its versioned input assets cannot stay
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
-        setToken(token)
+        // No session (client.token is set above): the one the person makes on the page is taken.
         if client.token.isEmpty { startTokenRecovery() }
         DispatchQueue.main.async { [weak self] in self?.offerDockerChats() }
+        setToken(token)
     }
 
     private var tokenRecovery: Timer?
@@ -896,10 +897,10 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     /// No session at launch (the sign-in refused and none could be made on this Mac: the chat in
     /// Docker with a changed password): the chat shows its own sign-in page, and once the person signs
     /// in there its session reaches the sidebar, Settings and the panels (recoveredToken), checked
-    /// with the chat first. Every 3 s until the app has a token.
+    /// with the chat first. Every 2 s until the app has a token.
     private func startTokenRecovery() {
         guard tokenRecovery == nil else { return }
-        tokenRecovery = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] timer in
+        tokenRecovery = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
             guard let self, self.client.token.isEmpty else {
                 timer.invalidate()
                 self?.tokenRecovery = nil
