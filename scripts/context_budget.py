@@ -516,7 +516,7 @@ def remind_personality(body, choices=None):
 # Earendel's language (Impostazioni › Generale, docs/i18n.md): the app writes "it" or "en" to the file
 # `language` in the support folder, beside arc-settings.json. ARC_SYSTEM already answers in the
 # message's language; in English this one line settles the messages that do not show one.
-LANGUAGE_LINES = {"en": "Se dalla richiesta la lingua non è chiara, rispondi in inglese."}
+LANGUAGE_LINES = {"en": "If the language of the request is not clear, answer in English."}
 
 
 def app_language(path=None):
@@ -541,6 +541,45 @@ def app_language(path=None):
 def language_line(path=None):
     """The answer-language line for Earendel's language, "" in Italian or without the file."""
     return LANGUAGE_LINES.get(app_language(path), "")
+
+
+# The language of the person's message, by its common words: English or Italian, None when it shows
+# neither (a number, a name, another language). Live test 2026-11-29 (A2): an English question was answered
+# in Italian by the Light model under Arc's Italian instructions, date and Memoria block; the last words of
+# the turn are what a small model follows (the personality's lesson, final28p).
+# Only words distinctive to each language: «a», «in», «me», «come», «dove» are Italian too, and «la», «un»,
+# «con», «del», «non», «il» Spanish or French.
+ENGLISH_WORDS = frozenset(
+    "the an is are was were be what how why which who whom when where there this that these those it its "
+    "and or of to on for with from by about at can could would should will do does did please give "
+    "write tell my you your we our they many much calculate explain make".split())
+ITALIAN_WORDS = frozenset(
+    "gli è sono era che quale quali chi quando questo questa questi della dei delle dal nel nella "
+    "ti ci puoi potresti dammi scrivi dimmi spiega quanti quante quanto anche più ho hai perché oggi "
+    "molto sempre già".split())
+LANGUAGE_REMINDERS = {"en": "\n\n[Earendel: answer in English.]", "it": "\n\n[Earendel: rispondi in italiano.]"}
+
+
+def message_language(text):
+    """"en" or "it" when the message's own words show it, else None."""
+    words = re.findall(r"[a-zàèéìòù']+", (text or "").lower().replace("’", "'"))
+    en = sum(w in ENGLISH_WORDS for w in words)
+    it = sum(w in ITALIAN_WORDS for w in words)
+    if max(en, it) < 2 or max(en, it) <= 2 * min(en, it):
+        return None
+    return "en" if en > it else "it"
+
+
+def remind_language(body):
+    """The language of the person's last message closes their turn; nothing when it shows none (the
+    system head's line keeps the app's language for those)."""
+    messages = body.get("messages") if isinstance(body, dict) else None
+    last = next((m for m in reversed(messages or []) if isinstance(m, dict) and m.get("role") == "user"), None)
+    if last is None:
+        return
+    language = message_language(_text_of(last.get("content")))
+    if language:
+        remind_last_user(body, LANGUAGE_REMINDERS[language])
 
 
 # The fixed lines this filter adds to an answer or shows the person (status lines, notes, errors), keyed
@@ -1064,6 +1103,9 @@ class Filter:
         found = await choose_file_context(body, question=question, tables=tables, user=__user__)
         arc_system(body, user=(__user__ or {}).get("id") if isinstance(__user__, dict) else None, model_record=__model__)
         remind_personality(body)
+        if not (contract and contract.get('skill_id')):
+            # An exact-file skill re-reads the turn as written; the table reminder, when there is one, stays last.
+            remind_language(body)
         figures = figures_note(tables)
         if figures:
             add_system_note(body, figures)

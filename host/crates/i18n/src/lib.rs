@@ -86,13 +86,10 @@ pub fn pick(italian: &'static str, english: &'static str) -> &'static str {
 
 /// The line Arc's Italian system prompt (`chat_context::ARC_SYSTEM`) gets when Earendel is in
 /// English, the same as `LANGUAGE_LINES` in scripts/context_budget.py: ARC_SYSTEM already answers
-/// in the message's language, this settles the messages that show none. "" in Italian.
+/// in the message's language, this settles the messages that show none. "" in Italian. Written in
+/// English (live test 2026-11-29: an Italian line in an English app pulled a small model to Italian).
 pub fn answer_language_line() -> &'static str {
-    if english() {
-        "Se dalla richiesta la lingua non è chiara, rispondi in inglese."
-    } else {
-        ""
-    }
+    answer_language_line_en()
 }
 
 /// The same for an English system prompt (the chat router's).
