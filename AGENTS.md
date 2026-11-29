@@ -167,7 +167,7 @@ release builds; cleaning artifacts your own sessions created.
 - Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
   Open WebUI `47322` (run by the host from the bundle, or Docker with `EARENDEL_CHAT=docker`);
   Postgres, Qdrant and SearXNG run in Docker and hold real user data.
-- Models (founder, 2026-11-25; docs/models/classifica-2026-11-25.md), all GGUF Q8_0 with MTP (MLX builds
+- Models (founder, 2026-11-25; docs/models/ranking-2026-11-25.md), all GGUF Q8_0 with MTP (MLX builds
   crash or stall on M1/M2, see LEARNINGS): Light Qwen3.5 4B at 32K, Medium Gemma 4 26B-A4B at 256K, Heavy
   Qwen3.6 35B-A3B at 256K (MoE; ≈55 tokens/s short, 100K read in ≈5 min). Their caller names stay
   `qwen3.5:9b`, `qwen3.8:27b` and `qwen3.6:35b-coding` (engine `catalog.rs`). Embedding

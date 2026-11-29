@@ -1,186 +1,187 @@
-# S4 · Prova di Giuseppe sull'app nativa con il motore Rust
+# S4 · Giuseppe's trial of the native app on the Rust host
 
-Questo è il copione per il giorno del passaggio. Serve a chiudere la voce S4 della
-"Rust switch checklist" in `ROADMAP.md`: l'app firmata, con il motore Rust, deve superare
-5 prove con 5 richieste nuove ciascuna (25 richieste in tutto).
+This is the script for the day of the switch. It closes item S4 of the
+"Rust switch checklist" in `ROADMAP.md`: the signed app, on the Rust host, must pass
+5 trials with 5 new requests each (25 requests in all).
 
-## Prima di cominciare
+## Before you start
 
-- **Le richieste le scrivi tu, quel giorno.** Nessuno le deve aver viste prima: né le sessioni
-  che hanno messo a punto Earendel, né questo documento. Qui non c'è nessun esempio di proposito.
-  Scrivile diverse tra loro, come le scriveresti davvero.
-- Una cosa alla volta: durante la prova non devono girare bench, altre sessioni con i modelli
-  o altri programmi che usano Ollama. Se ne vedi una, aspetta che finisca.
-- Modello: scegli **Arc Heavy** nel selettore dei modelli della chat, per tutte le prove.
-- Tieni aperto un foglio di appunti (anche un file di testo). Per ogni richiesta segna: prova
-  (1–5), numero della richiesta, ora di invio, ora del risultato, PASS o FAIL, e una riga su cosa
-  hai visto.
-- Prepara prima:
-  - un file tuo da allegare (un documento, una tabella, un PDF: qualcosa di cui conosci il
-    contenuto, così capisci subito se la risposta è giusta);
-  - un'immagine tua (una foto o uno screenshot di cui sai cosa mostra);
-  - cinque file e cinque immagini diversi, se vuoi cambiare a ogni richiesta (consigliato).
+- **You write the requests yourself, on that day.** Nobody may have seen them before: not the
+  sessions that tuned Earendel, not this document. There is deliberately no example here.
+  Make them different from each other, as you would really write them.
+- One thing at a time: during the trial no bench, no other session with models and no other
+  program using Ollama may run. If you see one, wait for it to finish.
+- Model: choose **Arc Heavy** in the chat's model picker, for every trial.
+- Keep a notes sheet open (a text file is enough). For each request write: trial (1–5), request
+  number, time sent, time of the result, PASS or FAIL, and one line on what you saw.
+- Prepare beforehand:
+  - a file of your own to attach (a document, a table, a PDF: something whose content you know,
+    so you see at once whether the answer is right);
+  - an image of your own (a photo or a screenshot whose content you know);
+  - five different files and five different images, if you want to change at every request
+    (recommended).
 
-## Copia di sicurezza, prima di tutto
+## Backup, first of all
 
-Le prove usano i tuoi dati veri: le chat, i progetti e le impostazioni sono gli stessi per i due
-motori. Prima della prima prova fai due copie, con l'Earendel installato ancora aperto per la prima:
+The trials use your real data: chats, projects and settings are the same for both hosts. Before
+the first trial make two copies, with the installed Earendel still open for the first one:
 
-1. Chat, documenti e database: nel Terminale, dalla cartella di Earendel, `./scripts/backup.sh`,
-   poi `./scripts/check-backup.sh` per controllare che l'archivio si riapra.
-2. Progetti e impostazioni, che `backup.sh` non copia: chiudi Earendel (menu Earendel → Esci da
-   Earendel), poi copia sul disco esterno di backup la cartella dei progetti e i file di stato:
-   `ditto ~/Library/Application\ Support/Earendel/Projects "<disco>/earendel-prima-di-S4/Projects"`
-   e `cp -p ~/Library/Application\ Support/Earendel/developer-settings.json "<disco>/earendel-prima-di-S4/"`.
-   Apri la copia sul disco e controlla che ci siano i progetti.
+1. Chats, documents and database: in Terminal, from the Earendel folder, `./scripts/backup.sh`,
+   then `./scripts/check-backup.sh` to check that the archive opens again.
+2. Projects and settings, which `backup.sh` does not copy: quit Earendel (Earendel menu → Quit
+   Earendel), then copy the projects folder and the state files to the external backup disk:
+   `ditto ~/Library/Application\ Support/Earendel/Projects "<disk>/earendel-prima-di-S4/Projects"`
+   and `cp -p ~/Library/Application\ Support/Earendel/developer-settings.json "<disk>/earendel-prima-di-S4/"`.
+   Open the copy on the disk and check that the projects are there.
 
-Se dopo le prove qualcosa non torna, con il motore Python o con l'Earendel installato, queste due
-copie riportano tutto com'era stamattina.
+If something is wrong after the trials, with the Python host or with the installed Earendel, these
+two copies bring everything back to how it was that morning.
 
-## Avviare l'app sul motore giusto
+## Starting the app on the right host
 
-L'app da provare è la build firmata che ti indica la sessione Rust (non quella in Applicazioni).
-Chiamiamo `<app>` il suo percorso, per esempio `.../dist/Earendel.app`.
+The app to try is the signed build the Rust session names (not the one in Applications).
+Call its path `<app>`, for example `.../dist/Earendel.app`.
 
-1. Chiudi l'Earendel installato (menu Earendel → Esci da Earendel), se è aperto.
-2. **Motore Rust** (normale): fai doppio clic su `<app>`, oppure nel Terminale:
+1. Quit the installed Earendel (Earendel menu → Quit Earendel), if it is open.
+2. **Rust host** (normal): double-click `<app>`, or in Terminal:
    `open "<app>"`
-3. **Motore Python** (solo per confronto): chiudi l'app, poi nel Terminale:
+3. **Python host** (for comparison only): quit the app, then in Terminal:
    `open --env EARENDEL_HOST=python "<app>"`
-   Alla prossima apertura normale torna da solo al motore Rust: la scelta non resta salvata.
+   The next normal start goes back to the Rust host by itself: the choice is not saved.
 
-Chiudere l'app non spegne il motore: resta acceso in sottofondo. Il cambio avviene all'apertura
-successiva, durante la preparazione.
+Quitting the app does not stop the host: it stays on in the background. The switch happens at the
+next start, during setup.
 
-### Quale motore sta girando
+### Which host is running
 
-Nel Terminale, a preparazione finita:
+In Terminal, once setup has finished:
 
 ```
 ps -p "$(lsof -nP -t -iTCP:47321 -sTCP:LISTEN)" -o args=
 ```
 
-- finisce con `earendel-host` → motore **Rust**;
-- contiene `task_loop.py` → motore **Python**.
+- ends with `earendel-host` → **Rust** host;
+- contains `task_loop.py` → **Python** host.
 
-Controllalo all'inizio di ogni prova e dopo ogni riapertura, e scrivilo negli appunti.
-Se il motore non è quello atteso, la prova non conta: fermati e avvisa la sessione Rust.
+Check it at the start of every trial and after every restart, and write it in the notes.
+If the host is not the expected one, the trial does not count: stop and tell the Rust session.
 
-## Le cinque prove
+## The five trials
 
-Tempi indicativi con Heavy su questo Mac. Il primo messaggio dopo l'apertura è più lento,
-perché Heavy deve essere caricato in memoria (uno o due minuti in più).
+Indicative times with Heavy on this Mac. The first message after a start is slower, because
+Heavy has to be loaded into memory (one or two minutes more).
 
-### Prova 1 · Risposta in chat (circa 1–3 minuti a richiesta)
+### Trial 1 · Answer in the chat (about 1–3 minutes per request)
 
-- **Prepara:** una chat nuova, Arc Heavy selezionato.
-- **Scrivi:** una domanda normale, senza allegati e senza chiedere programmi. Cambia argomento
-  a ogni richiesta; almeno una con un calcolo o un fatto che sai verificare.
-- **Cosa vedi, in ordine:** il tuo messaggio; l'indicazione che Arc sta lavorando; la risposta
-  che compare poco a poco; alla fine la chat è di nuovo libera.
-- **PASS:** la risposta arriva, è pertinente e, dove puoi controllarla, è giusta; nessun
-  messaggio di errore; il testo non è ripetuto due volte.
-- **FAIL:** nessuna risposta, errore, risposta tagliata, la chat resta bloccata, oppure parte
-  per sbaglio la costruzione di un progetto.
-- **Annota:** tempo fino alla prima parola e fino alla fine.
+- **Prepare:** a new chat, Arc Heavy selected.
+- **Write:** an ordinary question, with no attachments and no request for a program. Change the
+  subject at every request; at least one with a calculation or a fact you can check.
+- **What you see, in order:** your message; the sign that Arc is working; the answer appearing
+  bit by bit; at the end the chat is free again.
+- **PASS:** the answer arrives, is relevant and, where you can check it, right; no error
+  message; the text is not repeated twice.
+- **FAIL:** no answer, an error, a cut answer, the chat stays blocked, or a project build starts
+  by mistake.
+- **Note:** time to the first word and to the end.
 
-### Prova 2 · Progetto nuovo, costruito e consegnato (circa 10–60 minuti, di solito 30)
+### Trial 2 · New project, built and delivered (about 10–60 minutes, usually 30)
 
-- **Prepara:** una chat nuova. Pensa a un piccolo programma che sai giudicare usandolo.
-  Varia il tipo tra le cinque richieste (per esempio un'app con finestra, un programma che
-  lavora su file, un calcolo).
-- **Scrivi:** la descrizione del programma che vuoi, con le cose che deve fare.
-- **Cosa vedi, in ordine:**
-  1. Arc riconosce che è un lavoro di sviluppo e mostra "Ecco cosa preparo: …", cioè come ha
-     capito la richiesta. Se ha bisogno di una risposta da te, te la chiede: rispondi e continua.
-  2. Il riquadro dei progressi: fasi (scrittura, build e test, revisione, verifica), tentativo,
-     tempo trascorso e ultimo dato ricevuto. Deve muoversi; un'attesa da sola non vuol dire
-     che il programma è pronto.
-  3. "Salvo e verifico il progetto."
-  4. Il messaggio finale: "Progetto verificato: …" oppure "Consegnato con riserve: …", con il
-     pulsante Scarica e, per le app con finestra, "App salvata sulla Scrivania: …".
-  5. Il progetto compare in menu Earendel → Progetti locali….
-- **PASS:** arriva la consegna e il programma, **provato da te** (doppio clic sull'app della
-  Scrivania, oppure Scarica e avvio), fa quello che hai chiesto. Il messaggio di Arc da solo
-  non basta.
-- **FAIL:** il lavoro si ferma con un errore, scade il tempo, la consegna manca, il programma
-  non parte o non fa quello che hai chiesto, oppure i progressi restano fermi a lungo senza
-  spiegazione.
-- **Annota:** tempo totale, "verificato" o "con riserve" (e la riserva), nome del progetto,
-  cosa hai provato del programma e com'è andata.
+- **Prepare:** a new chat. Think of a small program you can judge by using it. Vary the kind
+  across the five requests (for example an app with a window, a program that works on files, a
+  calculation).
+- **Write:** the description of the program you want, with the things it must do.
+- **What you see, in order:**
+  1. Arc recognizes a development job and shows «Ecco cosa preparo: …» ("Here is what I will
+     prepare: …"), that is, how it understood the request. If it needs an answer from you, it
+     asks: answer and go on.
+  2. The progress box: phases (writing, build and tests, review, verification), attempt,
+     elapsed time and last data received. It must move; a wait alone does not mean the program
+     is ready.
+  3. «Salvo e verifico il progetto.» ("Saving and verifying the project.")
+  4. The final message: «Progetto verificato: …» ("Project verified") or «Consegnato con
+     riserve: …» ("Delivered with reservations"), with the Download button and, for apps with a
+     window, «App salvata sulla Scrivania: …» ("App saved on the Desktop").
+  5. The project appears under Earendel menu → Local projects….
+- **PASS:** the delivery arrives and the program, **tried by you** (double-click the app on the
+  Desktop, or Download and run), does what you asked. Arc's message alone is not enough.
+- **FAIL:** the job stops with an error, time runs out, the delivery is missing, the program
+  does not start or does not do what you asked, or the progress stays still for long without
+  an explanation.
+- **Note:** total time, "verified" or "with reservations" (and the reservation), project name,
+  what you tried of the program and how it went.
 
-### Prova 3 · Allegati: prima un file, poi un'immagine (circa 1–5 minuti a richiesta)
+### Trial 3 · Attachments: first a file, then an image (about 1–5 minutes per request)
 
-- **Prepara:** una chat nuova, il file e l'immagine pronti.
-- **Scrivi:** allega il file (graffetta o trascinamento) e fai una domanda sul suo contenuto.
-  Poi, nella stessa chat o in una nuova, allega l'immagine e chiedi qualcosa su cosa mostra.
-  Per le cinque richieste alterna, ma usa almeno due file e almeno due immagini.
-- **Cosa vedi, in ordine:** l'allegato appare nel tuo messaggio; Arc lavora (per le immagini
-  può caricare il modello per le immagini, quindi un po' di attesa in più); la risposta.
-- **PASS:** la risposta usa davvero il contenuto del file o dell'immagine, e lo descrive in modo
-  giusto rispetto a quello che sai.
-- **FAIL:** Arc dice di non vedere l'allegato, inventa un contenuto diverso, errore, oppure
-  l'allegato sparisce dal messaggio.
-- **Annota:** tipo e dimensione dell'allegato, tempo, se la risposta era giusta.
+- **Prepare:** a new chat, the file and the image ready.
+- **Write:** attach the file (paper clip or drag) and ask a question about its content. Then, in
+  the same chat or a new one, attach the image and ask something about what it shows. Alternate
+  across the five requests, but use at least two files and at least two images.
+- **What you see, in order:** the attachment appears in your message; Arc works (for images it
+  may load the image model, so a little more waiting); the answer.
+- **PASS:** the answer really uses the content of the file or the image, and describes it rightly
+  against what you know.
+- **FAIL:** Arc says it does not see the attachment, invents a different content, an error, or
+  the attachment disappears from the message.
+- **Note:** type and size of the attachment, time, whether the answer was right.
 
-### Prova 4 · Correzione di un progetto esistente (circa 10–40 minuti a richiesta)
+### Trial 4 · Correcting an existing project (about 10–40 minutes per request)
 
-- **Prepara:** un progetto consegnato nella prova 2 (o uno già presente in Progetti locali).
-  Provalo e trova una cosa da cambiare o un difetto.
-- **Scrivi:** nella **stessa chat** del progetto, cosa non va o cosa vuoi diverso.
-  Almeno una volta fallo da una chat nuova: in Progetti locali scegli il progetto, premi
-  "Copia nome per la chat" e incolla il nome nella richiesta.
-- **Cosa vedi, in ordine:** come nella prova 2 (comprensione, progressi, salvataggio,
-  consegna), ma Arc parte dal progetto esistente: non ne crea uno nuovo con un altro nome.
-- **PASS:** la nuova consegna contiene la correzione, **provata da te**, e quello che prima
-  funzionava funziona ancora.
-- **FAIL:** Arc riparte da zero, crea un progetto diverso, la correzione manca, si rompe
-  qualcosa che prima andava, oppure errore o tempo scaduto.
-- **Annota:** progetto, cosa hai chiesto di cambiare (a parole tue, brevi), tempo, esito.
+- **Prepare:** a project delivered in trial 2 (or one already in Local projects). Try it and
+  find something to change or a defect.
+- **Write:** in the **same chat** as the project, what is wrong or what you want different.
+  At least once do it from a new chat: in Local projects choose the project, press "Copy name for
+  the chat" and paste the name into the request.
+- **What you see, in order:** as in trial 2 (understanding, progress, saving, delivery), but Arc
+  starts from the existing project: it does not create a new one with another name.
+- **PASS:** the new delivery contains the correction, **tried by you**, and what worked before
+  still works.
+- **FAIL:** Arc starts from scratch, creates a different project, the correction is missing,
+  something that worked breaks, or an error or timeout.
+- **Note:** project, what you asked to change (in your own short words), time, outcome.
 
-### Prova 5 · Riapertura: progetti e impostazioni restano (circa 5–10 minuti a richiesta)
+### Trial 5 · Restart: projects and settings stay (about 5–10 minutes per request)
 
-- **Prepara:** prima di chiudere, segna: quanti progetti ci sono in Progetti locali, la lingua
-  scelta, il modello selezionato, se "Usa il motore di sviluppo precedente" è spuntato, le
-  ultime chat.
-- **Fai:** menu Earendel → Esci da Earendel; riapri `<app>` normalmente; aspetta la fine della
-  preparazione; controlla il motore (deve essere ancora Rust).
-- **Scrivi:** una richiesta nuova che usa qualcosa di prima (una chat precedente o un progetto).
-- **Cosa vedi, in ordine:** la preparazione (fasi e tempo trascorso), poi la chat; la cronologia
-  c'è ancora; Progetti locali mostra gli stessi progetti; lingua e impostazioni sono quelle di
-  prima; Arc risponde alla nuova richiesta.
-- **PASS:** tutto quello che hai segnato è uguale, il motore è Rust e la nuova richiesta riceve
-  risposta.
-- **FAIL:** un progetto o una chat manca, un'impostazione è tornata indietro, la preparazione
-  si ferma con un errore, il motore è cambiato, oppure la nuova richiesta non riceve risposta.
-- **Annota:** tempo della preparazione, cosa era uguale e cosa no.
+- **Prepare:** before quitting, write down: how many projects there are in Local projects, the
+  language chosen, the model selected, whether "Use the previous development engine" is ticked,
+  the latest chats.
+- **Do:** Earendel menu → Quit Earendel; open `<app>` normally; wait for setup to finish; check
+  the host (it must still be Rust).
+- **Write:** a new request that uses something from before (an earlier chat or a project).
+- **What you see, in order:** setup (phases and elapsed time), then the chat; the history is
+  still there; Local projects shows the same projects; language and settings are the ones from
+  before; Arc answers the new request.
+- **PASS:** everything you wrote down is the same, the host is Rust and the new request gets an
+  answer.
+- **FAIL:** a project or a chat is missing, a setting went back, setup stops with an error, the
+  host changed, or the new request gets no answer.
+- **Note:** setup time, what was the same and what was not.
 
-## Confronto con il motore Python (facoltativo, consigliato se una prova fallisce)
+## Comparison with the Python host (optional, recommended if a trial fails)
 
-1. Chiudi l'app e aprila con `open --env EARENDEL_HOST=python "<app>"`; controlla che il motore
-   sia Python.
-2. Ripeti la stessa richiesta che è fallita su Rust (qui la puoi riusare: serve a confrontare).
-   I dati sono gli stessi: progetti e chat sono condivisi tra i due motori.
-3. Segna se su Python va bene o fallisce allo stesso modo. Se fallisce anche su Python, il
-   problema non è del passaggio a Rust, ma va comunque scritto.
-4. Riapri l'app normalmente e controlla che sia tornata su Rust.
+1. Quit the app and open it with `open --env EARENDEL_HOST=python "<app>"`; check that the host is
+   Python.
+2. Repeat the same request that failed on Rust (here you may reuse it: it serves to compare).
+   The data are the same: projects and chats are shared between the two hosts.
+3. Write down whether on Python it works or fails the same way. If it fails on Python too, the
+   problem is not the switch to Rust, but it is still written down.
+4. Open the app normally again and check that it is back on Rust.
 
-## Se qualcosa va storto
+## If something goes wrong
 
-- Non riprovare la stessa richiesta più volte di fila: segna FAIL con quello che hai visto.
-- Se compare un errore, menu Earendel → Esporta diagnostica runtime (24 ore)… e conserva il file.
-- Per tornare subito al motore Python e usare Earendel come sempre: chiudi l'app e aprila con
-  `open --env EARENDEL_HOST=python "<app>"`, oppure riapri l'Earendel installato in Applicazioni.
+- Do not retry the same request several times in a row: mark FAIL with what you saw.
+- If an error appears, Earendel menu → Export runtime diagnostics (24 hours)… and keep the file.
+- To go back to the Python host at once and use Earendel as always: quit the app and open it with
+  `open --env EARENDEL_HOST=python "<app>"`, or open the installed Earendel in Applications again.
 
-## Quanto dura in tutto
+## How long it takes in all
 
-Con Heavy, per le 25 richieste sul motore Rust: prova 1 circa 15 minuti, prova 2 circa
-2–4 ore, prova 3 circa 20 minuti, prova 4 circa 1–3 ore, prova 5 circa 45 minuti.
-Contando le pause per provare i programmi, conviene dedicarci una giornata intera; le prove 2 e 4
-si possono lasciare andare mentre fai altro, controllando ogni tanto i progressi.
+With Heavy, for the 25 requests on the Rust host: trial 1 about 15 minutes, trial 2 about
+2–4 hours, trial 3 about 20 minutes, trial 4 about 1–3 hours, trial 5 about 45 minutes.
+Counting the pauses to try the programs, it is worth a whole day; trials 2 and 4 can run while
+you do something else, checking the progress now and then.
 
-## Esito
+## Outcome
 
-S4 è superata quando ognuna delle cinque prove ha 5 PASS su 5 sul motore Rust.
-Consegna gli appunti alla sessione Rust: li riporta in `ROADMAP.md` (voce S4) e in
+S4 is passed when each of the five trials has 5 PASS out of 5 on the Rust host.
+Hand the notes to the Rust session: it records them in `ROADMAP.md` (item S4) and in
 `docs/rust-migration/STATE.md`.

@@ -212,7 +212,7 @@ Next, in this order:
 Active milestone: **M1**. Session prompts: [docs/prompts/](docs/prompts/).
 
 **Default models (2026-11-25, `claude/default-modelli-81206b`, code `done`, live check `todo`)**: the founder approved
-the ranking of [docs/models/classifica-2026-11-25.md](docs/models/classifica-2026-11-25.md). Light Qwen3.5 4B Q8_0 +
+the ranking of [docs/models/ranking-2026-11-25.md](docs/models/ranking-2026-11-25.md). Light Qwen3.5 4B Q8_0 +
 MTP head at 32K, Medium Gemma 4 26B-A4B Q8_0 + MTP head at 256K (both Hugging Face, pinned by commit, size and
 SHA-256), Heavy Qwen3.6 35B-A3B Q8_0 with its MTP (registry manifest c61138a7). The previous defaults, Flint 40B and
 Inkling 2 Mini stay as choices in Impostazioni › Arc. Engine and setup tests and SettingsCheck green; `memory_mode`
