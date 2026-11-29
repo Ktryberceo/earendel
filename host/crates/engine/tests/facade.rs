@@ -3163,3 +3163,22 @@ fn a_download_asked_for_keeps_the_setup_s_floor_not_the_background_s() {
     let last = lines(&body).last().cloned().unwrap();
     assert!(last["error"].as_str().is_some_and(|e| e.starts_with("Spazio insufficiente") && e.contains("servono circa 6 GB")), "{last}");
 }
+
+/// Audit 2026-11-29: a developer job the host never closed (it crashed, or its close did not reach
+/// the engine) was dropped only while Light was held out for it; otherwise (one model in memory,
+/// or Light kept beside Heavy) the engine counted it open for good: busy for every prewarm, every
+/// level change waiting. A job open longer than the hold counts as gone wherever jobs are counted.
+#[test]
+fn a_job_never_closed_stops_counting_after_the_hold() {
+    let w = world_with(vec![], |c| {
+        c.one_model = true;
+        c.job_hold_max = Duration::from_millis(300);
+    });
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(opened["jobs"], json!(1), "{opened}");
+    assert_eq!(opened["light_held"], json!(false), "{opened}");
+    std::thread::sleep(Duration::from_millis(500));
+    // The next job finds only itself open.
+    let again: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(again["jobs"], json!(1), "{again}");
+}

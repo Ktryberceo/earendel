@@ -120,6 +120,8 @@ pub struct FacadeConfig {
     pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
     /// GB free on the models' disk; `None` reads it with `statvfs` (the tests set it).
     pub disk_free_gb: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
+    /// A developer job open longer than this counts as gone (a host that never closed it).
+    pub job_hold_max: Duration,
     /// Pressure in this long after a model's load is the load's own and does not count.
     pub pressure_settle: Duration,
     /// Pressure below "warn" this long lifts the one-slot cap held pressure set: Heavy may load with
@@ -197,6 +199,7 @@ impl FacadeConfig {
             voice: None,
             pressure: None,
             disk_free_gb: None,
+            job_hold_max: JOB_HOLD_MAX,
             pressure_hold: Duration::from_secs(30),
             command_timeout: Duration::from_secs(30),
             pressure_settle: Duration::from_secs(60),
@@ -793,7 +796,7 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
         .collect();
     // One model in memory: an open job holds Light out too (its level is the job's; a chat on Light
     // then goes to it instead of sending it away mid-job), with nothing unloaded for it.
-    let job_open = inner.cfg.one_model && inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|opened| opened.elapsed() < JOB_HOLD_MAX);
+    let job_open = inner.cfg.one_model && open_jobs(inner) > 0;
     crate::policy::View { budget_gb: inner.cfg.memory_budget_gb, models, reading, light_held: inner.light_held.load(Ordering::SeqCst) || job_open }
 }
 
@@ -1035,14 +1038,21 @@ fn is_light(inner: &Inner, id: &str) -> bool {
     catalog_now(inner).entries.iter().any(|e| e.router_id() == id && e.role == Role::Light)
 }
 
-/// Whether Light is still kept out for open jobs; holds older than [`JOB_HOLD_MAX`] are dropped.
+/// Developer jobs open now: one open longer than `job_hold_max` is dropped, wherever jobs are
+/// counted (audit 2026-11-29: they were dropped only while Light was held out, so a job never
+/// closed kept the engine busy for good in one-model mode).
+fn open_jobs(inner: &Inner) -> usize {
+    let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    jobs.retain(|opened| opened.elapsed() < inner.cfg.job_hold_max);
+    jobs.len()
+}
+
+/// Whether Light is still kept out for open jobs; holds older than `job_hold_max` are dropped.
 fn light_still_held(inner: &Inner) -> bool {
     if !inner.light_held.load(Ordering::SeqCst) {
         return false;
     }
-    let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-    jobs.retain(|opened| opened.elapsed() < JOB_HOLD_MAX);
-    if jobs.is_empty() {
+    if open_jobs(inner) == 0 {
         inner.light_held.store(false, Ordering::SeqCst);
         eprintln!("[earendel-engine] job hold expired: Light may load again");
         return false;
@@ -1185,7 +1195,7 @@ fn job_reply(inner: &Inner) -> Response {
     let models: serde_json::Map<String, Value> = catalog_now(inner).entries.iter().map(|e| (e.name.clone(), json!(slots(e)))).collect();
     let cat = catalog_now(inner);
     let limited: Vec<&str> = cat.entries.iter().filter(|e| slots(e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
-    let open = inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).len();
+    let open = open_jobs(inner);
     Response::json(200, &json!({"jobs": open, "light_held": inner.light_held.load(Ordering::SeqCst), "light_yields": light_yields(inner), "models": models, "memory_limited": limited}))
 }
 
@@ -1297,7 +1307,7 @@ impl Drop for InFlight<'_> {
 fn leave(inner: &Inner, id: &str, requested_keep: Option<Option<Duration>>) {
     {
         let default = inner.cfg.keep_alive_default;
-        let job_open = !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        let job_open = open_jobs(inner) > 0;
         let unload_now = {
             let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
             let k = keep.entry(id.to_string()).or_default();
@@ -2379,7 +2389,7 @@ fn engine_busy(inner: &Inner) -> bool {
     let catalog = catalog_now(inner);
     let indexing = |id: &str| catalog.entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == id);
     inner.keep.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(id, k)| k.inflight > 0 && !indexing(id))
-        || !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        || open_jobs(inner) > 0
 }
 
 /// An attached document read before its question (`crate::prewarm`): `request` (as translated for
@@ -3046,7 +3056,7 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
 
 /// Whether a job or a turn runs on the level with router id `id`: its change waits.
 fn level_busy(inner: &Inner, id: &str) -> bool {
-    !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    open_jobs(inner) > 0
         || inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|k| k.inflight > 0)
 }
 
