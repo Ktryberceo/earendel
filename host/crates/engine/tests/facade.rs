@@ -487,6 +487,32 @@ fn a_prewarm_does_not_wait_for_the_documents_model_indexing() {
     assert_eq!(indexing.join().unwrap().0, 200);
 }
 
+/// Review of 2026-11-29: Ollama shows a tool call only once it is whole, so the classifier could not tell
+/// a long command being written from a model writing one in a loop. For the host's internal calls
+/// (`options.earendel_internal`) the engine sends each piece of the call as it arrives (`earendel_call`,
+/// in a frame with no text); the person's chat (Open WebUI) never gets them.
+#[test]
+fn an_internal_call_sees_its_tool_call_being_written() {
+    let w = world(vec!["qwen3.6-35b-coding"]);
+    let ask = |internal: bool| {
+        let mut b = json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "hi"}]});
+        if internal {
+            b["options"] = json!({"earendel_internal": true});
+        }
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(b));
+        assert_eq!(status, 200);
+        lines(&body)
+    };
+    let frames = ask(true);
+    let pieces: String = frames.iter().filter_map(|f| f["earendel_call"].as_str()).collect();
+    assert_eq!(pieces, "finish{\"ok\": true}", "{frames:?}");
+    let piece = frames.iter().find(|f| f.get("earendel_call").is_some()).unwrap();
+    assert_eq!((&piece["message"]["content"], &piece["done"]), (&json!(""), &json!(false)));
+    let call = frames.iter().find(|f| f["message"]["tool_calls"].is_array()).unwrap();
+    assert_eq!(call["message"]["tool_calls"][0]["function"]["name"], "finish", "the whole call still comes once whole");
+    assert!(ask(false).iter().all(|f| f.get("earendel_call").is_none()), "not for the person's chat");
+}
+
 #[test]
 fn whole_chat_answer_and_alias_and_source_names() {
     let w = world(vec![]);

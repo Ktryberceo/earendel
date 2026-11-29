@@ -2451,13 +2451,14 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     }
     let guard = guard.hold(inner.clone());
     let inner = inner.clone();
+    let internal = internal_call(&body);
     Response::stream(
         "application/x-ndjson",
         Box::new(move |out| {
             let _guard = guard;
             // The slot stays taken while the answer streams; freed here on every way out.
             let mut slot_guard = slot_guard;
-            let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
+            let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone())).with_call_progress(internal);
             if let Some(n) = &note {
                 out.send(format!("{}\n", text_frame(&name, mode, n, false)).as_bytes())?;
             }

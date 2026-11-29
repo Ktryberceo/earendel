@@ -487,6 +487,8 @@ pub struct Stream {
     calls_sent: bool,
     /// The level the request ran at (`earendel_reasoning` in the done frame).
     reasoning: Option<Value>,
+    /// Each piece of a tool call as it arrives (`earendel_call`), for the host's internal calls.
+    call_progress: bool,
 }
 
 impl Stream {
@@ -506,7 +508,17 @@ impl Stream {
             predicted_ms: None,
             calls_sent: false,
             reasoning: None,
+            call_progress: false,
         }
+    }
+
+    /// Send each piece of a tool call as it arrives, in a frame with no text (`earendel_call`: its name
+    /// and argument pieces): Ollama shows a call only once it is whole, and the classifier must tell a
+    /// long call being written from one written in a loop (review of 2026-11-29). Only for the host's
+    /// internal calls (`options.earendel_internal`): the person's chat never gets them.
+    pub fn with_call_progress(mut self, on: bool) -> Stream {
+        self.call_progress = on;
+        self
     }
 
     /// The level the request runs at, for the done frame (thinking::Applied::record).
@@ -590,6 +602,7 @@ impl Stream {
             out.push(self.frame(content, thinking, None, false));
         }
         if let Some(calls) = delta["tool_calls"].as_array() {
+            let mut piece = String::new();
             for (n, c) in calls.iter().enumerate() {
                 let i = c["index"].as_u64().map(|i| i as usize).unwrap_or(n);
                 while self.calls.len() <= i {
@@ -601,12 +614,20 @@ impl Stream {
                 }
                 if let Some(name) = c["function"]["name"].as_str() {
                     slot.name.push_str(name);
+                    piece.push_str(name);
                 }
-                match &c["function"]["arguments"] {
-                    Value::String(a) => slot.arguments.push_str(a),
-                    Value::Null => {}
-                    other => slot.arguments.push_str(&other.to_string()),
-                }
+                let args = match &c["function"]["arguments"] {
+                    Value::String(a) => a.clone(),
+                    Value::Null => String::new(),
+                    other => other.to_string(),
+                };
+                slot.arguments.push_str(&args);
+                piece.push_str(&args);
+            }
+            if self.call_progress && !piece.is_empty() && self.mode == Mode::Chat {
+                let mut f = self.frame("", "", None, false);
+                f["earendel_call"] = json!(piece);
+                out.push(f);
             }
         }
         if let Some(reason) = choice["finish_reason"].as_str() {

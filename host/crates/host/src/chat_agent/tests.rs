@@ -18,6 +18,63 @@ struct Script {
     thinks: bool,
 }
 
+/// The engine's progress frames of a tool call being written (`earendel_call`, for the classifier's
+/// internal calls), one piece each, then the call itself once whole.
+fn call_written(pieces: &[String], name: &str, arguments: Value) -> Vec<Value> {
+    let mut out: Vec<Value> = pieces.iter().map(|p| json!({"message": {"role": "assistant", "content": ""}, "done": false, "earendel_call": p})).collect();
+    out.extend(call(name, arguments));
+    out
+}
+
+/// Review of 273b4b57: with no output cap, a degenerate tool call (Ollama shows nothing until a call is
+/// whole) ran until the 300 s wall clock before the turn fell back to the chat; the 320-token cap of
+/// before stopped it in seconds but also cut real commands. The engine now shows the classifier the
+/// call while it is written, and a call that turns into one short piece repeated over and over stops at
+/// once; a long call that does not repeat is written whole.
+#[test]
+fn a_tool_call_that_repeats_itself_stops_the_route_and_a_long_one_does_not() {
+    let looping: Vec<String> = std::iter::once("{\"command\": \"python3 in/a.py\", \"inputs\": [{\"name\": \"a.txt\", \"text\": \"".to_string())
+        .chain(std::iter::repeat_n("1, 2, 1, 2, ".to_string(), 5_000))
+        .collect();
+    let mut stream = Script::new(vec![call_written(&looping, "run_command", json!({"command": "never"}))]);
+    let started = monotonic();
+    let result = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream);
+    assert_eq!(result, Err(AgentError::Unavailable("repetition".into())));
+    assert!(stream.read < 400, "stopped after {} pieces of {}", stream.read, looping.len() + 2);
+    assert!(monotonic() - started < 2.0);
+    // A long call whose data do not repeat (numbers 1..3000) is read to its end and runs whole.
+    let data: Vec<String> = (1..3000).map(|n| format!("{n}\\n")).collect();
+    let text: String = (1..3000).map(|n| format!("{n}\n")).collect();
+    let mut stream = Script::new(vec![call_written(&data, "run_command", json!({"command": "python3 in/s.py", "inputs": [{"name": "n.txt", "text": text}]}))]);
+    let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
+    assert_eq!(action["route"], json!("command"));
+    assert_eq!(action["inputs"][0]["text"].as_str().unwrap().lines().count(), 2999);
+    assert!(!repeats(&"ab".repeat(500)), "too short to tell");
+    assert!(repeats(&format!("{{\"command\": \"x{}", "ab".repeat(2_000))));
+}
+
+/// A model that keeps sending is never cut by the route's limit: it counts silence between pieces, not
+/// the call's whole time (founder, 2026-11-29). A stream whose pieces come every 40 ms for 0.6 s passes
+/// a limit of 0.2 s.
+#[test]
+fn the_route_counts_silence_not_the_whole_call() {
+    struct Slow(std::vec::IntoIter<Value>);
+    impl ModelStream for Slow {
+        fn start(&mut self, _payload: &Value, _timeout: f64) -> Result<(), StreamError> {
+            Ok(())
+        }
+        fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            Ok(self.0.next())
+        }
+    }
+    let pieces: Vec<String> = (0..15).map(|n| format!("{n} ")).collect();
+    let mut stream = Slow(call_written(&pieces, "reply", json!({"kind": "answer"})).into_iter());
+    let action = first_action_with(&json!([]), &json!("qwen3.5:9b"), false, 0.2, &mut stream, false).unwrap();
+    assert_eq!(action["route"], json!("chat"));
+    assert_eq!(action["reply"], json!("answer"));
+}
+
 impl Script {
     fn new(replies: Vec<Vec<Value>>) -> Script {
         Script { replies, sent: Vec::new(), chunks: Vec::new().into_iter(), read: 0, thinks: false }
@@ -890,6 +947,10 @@ fn the_route_waits_for_a_slow_model() {
     }
     // A tool call of 320 tokens (the old cap, twice the longest recorded) plus 768 of reasoning at 8 tok/s.
     assert!(agent_timeout_s() >= (320 + 768) as f64 / 8.0 + 120.0, "{}", agent_timeout_s());
+    // Review of 273b4b57: it is the silence between pieces, longer than the engine's own for a stuck
+    // server before its first piece (a model load, 900 s, and one reading step, 64 s: engine facade.rs
+    // SILENCE_BETWEEN), so the engine's answer saying what happened arrives first.
+    assert!(agent_timeout_s() > 900.0 + 64.0, "{}", agent_timeout_s());
 }
 
 /// Audit 2026-11-29: a table between 24,000 characters and 64 KB went whole in the person's message

@@ -54,11 +54,31 @@ pub fn agent_timeout_s() -> f64 {
     std::env::var("EARENDEL_AGENT_TIMEOUT_S").ok().and_then(|v| text::strip(&v).parse::<f64>().ok()).unwrap_or(AGENT_TIMEOUT_S)
 }
 
-/// The route's whole call, a model load included (founder, 2026-11-29: no cap cuts a slow model): 90 s
-/// until then. A model that always reasons a little (Inkling 2 Mini) may write a tool call of a few
-/// hundred tokens plus the engine's 768 for its reasoning (thinking.rs `off_floor`) at the slowest
-/// 8 tokens/s (about 136 s), after loading (a 28 GB file) and reading the classifier's prompt.
-pub const AGENT_TIMEOUT_S: f64 = 300.0;
+/// How long the route's call may receive nothing (founder, 2026-11-29: no cap cuts a slow model, only a
+/// stuck or dead one is stopped). It counts silence, never the call's whole time: each piece resets it,
+/// and the engine sends the classifier the pieces of a tool call while it is written (`earendel_call`).
+/// Before the first piece the model may load and read the prompt; the engine itself stops a server that
+/// sends nothing for a load and one reading step (900 + 64 s, engine facade.rs SILENCE_BETWEEN) and says
+/// so, so the host waits a little longer and reads that answer. Review of 273b4b57: it was a 300 s wall
+/// clock, itself a cap on a slow model.
+pub const AGENT_TIMEOUT_S: f64 = 1_000.0;
+
+/// A tool call is written in a loop when the last [`REPEAT_WINDOW`] characters of its arguments are one
+/// piece of at most [`REPEAT_UNIT`] characters repeated (eight times at least): a model stuck, not a long
+/// command (review of 273b4b57: with no output cap such a call ran until the wall clock). The route then
+/// falls back to the chat, as for any route that gives no action.
+pub const REPEAT_WINDOW: usize = 2048;
+pub const REPEAT_UNIT: usize = 256;
+
+/// [`REPEAT_WINDOW`] / [`REPEAT_UNIT`]: the end of `arguments` is one short piece repeated.
+pub fn repeats(arguments: &str) -> bool {
+    let chars: Vec<char> = arguments.chars().collect();
+    if chars.len() < REPEAT_WINDOW {
+        return false;
+    }
+    let tail = &chars[chars.len() - REPEAT_WINDOW..];
+    (1..=REPEAT_UNIT).any(|p| (p..tail.len()).all(|i| tail[i] == tail[i - p]))
+}
 
 /// Text longer than this without a tool call is an answer: stop and let the chat path write it.
 pub const ANSWER_CHARS: usize = 160;
@@ -426,18 +446,12 @@ pub fn first_action_with(
     stream: &mut dyn ModelStream,
     think: bool,
 ) -> Result<Value, AgentError> {
-    let started = monotonic();
-    let left = match first_action_once(messages, model, project_mode, timeout, stream, &json!(think)) {
-        Err(AgentError::Unavailable(reason)) => {
-            let left = timeout - (monotonic() - started);
-            if reason != "truncated" || !think || left <= 0.0 {
-                return Err(AgentError::Unavailable(reason));
-            }
-            left
-        }
+    match first_action_once(messages, model, project_mode, timeout, stream, &json!(think)) {
+        Err(AgentError::Unavailable(reason)) if reason == "truncated" && think => {}
         other => return other,
-    };
-    let mut action = first_action_once(messages, model, project_mode, left, stream, &json!(false))?;
+    }
+    // The timeout is silence, not a budget for both calls: the retry has it whole.
+    let mut action = first_action_once(messages, model, project_mode, timeout, stream, &json!(false))?;
     if let Value::Object(map) = &mut action {
         map.insert("think_retried".into(), json!(true));
     }
@@ -673,8 +687,11 @@ pub fn first_action_once(
     think: &Value,
 ) -> Result<Value, AgentError> {
     let payload = payload(messages, model, project_mode, think)?;
-    let deadline = monotonic() + timeout;
     let mut text_so_far = String::new();
+    // The tool call being written (the engine's `earendel_call` pieces) and how much of it was checked.
+    let mut call_so_far = String::new();
+    let mut checked = 0usize;
+    // `timeout` is the silence between pieces: the stream's own read limit (no wall clock on the call).
     stream.start(&payload, timeout).map_err(stream_error)?;
     loop {
         let chunk = match stream.next_chunk().map_err(stream_error)? {
@@ -683,6 +700,16 @@ pub fn first_action_once(
         };
         if !pyobj::is_dict(&chunk) || truthy(get(&chunk, "error")) {
             return Err(AgentError::Unavailable("model_error".into()));
+        }
+        if let Some(piece) = get(&chunk, "earendel_call").as_str() {
+            call_so_far.push_str(piece);
+            if call_so_far.len() >= checked + 64 {
+                checked = call_so_far.len();
+                if repeats(&call_so_far) {
+                    return Err(AgentError::Unavailable("repetition".into()));
+                }
+            }
+            continue;
         }
         let message = or_dict(get(&chunk, "message"));
         let calls = dict_get(&message, "tool_calls")?;
@@ -718,9 +745,6 @@ pub fn first_action_once(
         }
         if text::len(text::strip(&text_so_far)) >= ANSWER_CHARS || truthy(get(&chunk, "done")) {
             break;
-        }
-        if monotonic() > deadline {
-            return Err(AgentError::Unavailable("timeout".into()));
         }
     }
     if text::strip(&text_so_far).is_empty() {
