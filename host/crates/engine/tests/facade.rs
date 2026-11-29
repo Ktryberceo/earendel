@@ -3352,31 +3352,42 @@ fn a_job_still_calling_the_model_keeps_counting_past_the_hold() {
     assert_eq!(again["jobs"], json!(2), "{again}");
 }
 
-/// Audit 2026-11-29 (#7): a job's open and close carry its id, so a job of any length keeps its
-/// hold (no timer drops a declared job, however long it goes without a model request), its close
-/// removes that job and no other, and opening the same id twice counts it once.
+/// Audit 2026-11-29 (#7): a job's open and close carry its id and its host (`owner`, the host's
+/// port). A job whose host keeps declaring it keeps its hold however long it goes without a model
+/// request; its close removes that job and no other; opening the same id twice counts it once; and
+/// once its host falls silent (it crashed and nothing restarted it) the job ends.
 #[test]
-fn a_job_declared_by_id_keeps_its_hold_however_long_and_closes_only_itself() {
+fn a_job_its_host_keeps_declaring_holds_however_long_and_ends_when_the_host_falls_silent() {
     let w = world_with(vec![], |c| {
         c.one_model = true;
         c.job_hold_max = Duration::from_millis(300);
+        c.job_declare_max = Duration::from_millis(500);
     });
     let post = |path: &str, body: Value| -> Value { serde_json::from_slice(&request(w.port, "POST", path, Some(body)).1).unwrap() };
-    assert_eq!(post("/earendel/job/open", json!({"id": "a"}))["jobs"], json!(1));
-    assert_eq!(post("/earendel/job/open", json!({"id": "a"}))["jobs"], json!(1), "the same id counts once");
-    assert_eq!(post("/earendel/job/open", json!({"id": "b"}))["jobs"], json!(2));
-    std::thread::sleep(Duration::from_millis(600));
-    // Twice the hold without a request: both still open (an anonymous one would have gone).
-    assert_eq!(post("/earendel/job/open", json!({"id": "c"}))["jobs"], json!(3), "declared jobs are never timed out");
-    let closed = post("/earendel/job/close", json!({"id": "a"}));
+    assert_eq!(post("/earendel/job/open", json!({"id": "a", "owner": "47321"}))["jobs"], json!(1));
+    assert_eq!(post("/earendel/job/open", json!({"id": "a", "owner": "47321"}))["jobs"], json!(1), "the same id counts once");
+    assert_eq!(post("/earendel/job/open", json!({"id": "b", "owner": "47321"}))["jobs"], json!(2));
+    for _ in 0..6 {
+        std::thread::sleep(Duration::from_millis(150));
+        post("/earendel/jobs/declare", json!({"owner": "47321", "ids": ["a", "b"]}));
+    }
+    // 0.9 s, three times the hold of a job without a host, with no model request: still open.
+    assert_eq!(post("/earendel/job/open", json!({"id": "c", "owner": "47321"}))["jobs"], json!(3), "a declared job is never timed out");
+    let closed = post("/earendel/job/close", json!({"id": "a", "owner": "47321"}));
     assert_eq!(closed["jobs"], json!(2), "{closed}");
-    let unknown = post("/earendel/job/close", json!({"id": "a"}));
-    assert_eq!(unknown["jobs"], json!(2), "a second close of the same job closes nothing else: {unknown}");
+    let again = post("/earendel/job/close", json!({"id": "a", "owner": "47321"}));
+    assert_eq!(again["jobs"], json!(2), "a second close of the same job closes nothing else: {again}");
+    // The host falls silent: its jobs end after job_declare_max.
+    std::thread::sleep(Duration::from_millis(800));
+    let (_, body) = request(w.port, "POST", "/earendel/job/close", Some(json!({"id": "nothing"})));
+    let silent: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(silent["jobs"], json!(0), "a silent host's jobs hold nothing: {silent}");
 }
 
 /// Audit 2026-11-29 (#7): the host declares the jobs it has open when it starts (and again while it
-/// runs), so the jobs of a host that crashed stop holding the engine at once: the declared list
-/// replaces the engine's, and with none left Light may load again.
+/// runs), so the jobs a crashed host left open stop holding the engine as soon as it starts again
+/// (on the same port, so as the same owner): the declared list replaces that owner's jobs, and with
+/// none left Light may load again. Another host (a test host on its own port) never ends them.
 #[test]
 fn the_host_s_declaration_replaces_the_jobs_a_crashed_host_left_open() {
     let w = world_with(vec![], |c| {
@@ -3391,20 +3402,25 @@ fn the_host_s_declaration_replaces_the_jobs_a_crashed_host_left_open() {
         c.pressure_hold = Duration::from_secs(3600);
     });
     let post = |path: &str, body: Value| -> Value { serde_json::from_slice(&request(w.port, "POST", path, Some(body)).1).unwrap() };
-    post("/earendel/job/open", json!({"id": "old-1"}));
-    let opened = post("/earendel/job/open", json!({"id": "old-2"}));
+    post("/earendel/job/open", json!({"id": "old-1", "owner": "47321"}));
+    let opened = post("/earendel/job/open", json!({"id": "old-2", "owner": "47321"}));
     assert_eq!((opened["jobs"].clone(), opened["light_held"].clone()), (json!(2), json!(true)), "{opened}");
-    // A new host with one job of its own.
-    let declared = post("/earendel/jobs/declare", json!({"ids": ["new-1"]}));
+    // Another host on its own port declares none: the app host's jobs stay.
+    let other = post("/earendel/jobs/declare", json!({"owner": "52011", "ids": []}));
+    assert_eq!(other["jobs"], json!(2), "another host never ends them: {other}");
+    // The app host again, restarted, with one job of its own.
+    let declared = post("/earendel/jobs/declare", json!({"owner": "47321", "ids": ["new-1"]}));
     assert_eq!(declared["jobs"], json!(1), "{declared}");
     assert_eq!(declared["light_held"], json!(true), "its own job still holds: {declared}");
-    let closed = post("/earendel/job/close", json!({"id": "old-1"}));
+    let closed = post("/earendel/job/close", json!({"id": "old-1", "owner": "47321"}));
     assert_eq!(closed["jobs"], json!(1), "an old job is gone already: {closed}");
-    // A new host with no job: nothing holds the engine any more.
-    let empty = post("/earendel/jobs/declare", json!({"ids": []}));
+    // Restarted with no job: nothing holds the engine any more.
+    let empty = post("/earendel/jobs/declare", json!({"owner": "47321", "ids": []}));
     assert_eq!((empty["jobs"].clone(), empty["light_held"].clone()), (json!(0), json!(false)), "{empty}");
-    let (status, body) = request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"ids": "new-1"})));
+    let (status, body) = request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"owner": "47321", "ids": "new-1"})));
     assert_eq!(status, 400, "a declaration is a list of ids: {}", String::from_utf8_lossy(&body));
+    let (status, body) = request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"ids": []})));
+    assert_eq!(status, 400, "a declaration names its host: {}", String::from_utf8_lossy(&body));
 }
 
 /// Review 2026-11-29: the wait before trying again (and the wait for the background downloader)

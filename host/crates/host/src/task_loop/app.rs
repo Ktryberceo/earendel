@@ -211,7 +211,7 @@ pub fn main_with(args: &[String], extras: Option<Extras>) -> i32 {
     // The first question finds the classifier's prompt already in Light's slot.
     crate::chat_agent::prime_router_in_background();
     // The engine learns this host's open jobs (none yet): a crashed host's jobs hold it no longer.
-    super::runtime_env::declare_engine_jobs_in_background();
+    super::runtime_env::declare_engine_jobs_in_background(port);
     let local = tokio::task::LocalSet::new();
     match local.block_on(&runtime, super::handle::serve(host, (LISTEN.0, port))) {
         Ok(()) => 0,

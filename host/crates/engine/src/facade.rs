@@ -120,10 +120,13 @@ pub struct FacadeConfig {
     pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
     /// GB free on the models' disk; `None` reads it with `statvfs` (the tests set it).
     pub disk_free_gb: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
-    /// A developer job opened without an id that made no model request for this long counts as
-    /// gone (a host that never closed it). A job opened with its id is never timed out: the host
-    /// declares its open jobs when it starts and while it runs (`POST /earendel/jobs/declare`).
+    /// A developer job opened without its host (`owner`) that made no model request for this long
+    /// counts as gone (a host that never closed it).
     pub job_hold_max: Duration,
+    /// A job opened with its host (`owner`) counts as gone once that host has not declared its jobs
+    /// for this long (`POST /earendel/jobs/declare`, sent every minute): it crashed and nothing
+    /// restarted it. However long a job runs, a host alive keeps its hold.
+    pub job_declare_max: Duration,
     /// Pressure in this long after a model's load is the load's own and does not count.
     pub pressure_settle: Duration,
     /// Pressure below "warn" this long lifts the one-slot cap held pressure set: Heavy may load with
@@ -202,6 +205,7 @@ impl FacadeConfig {
             pressure: None,
             disk_free_gb: None,
             job_hold_max: JOB_HOLD_MAX,
+            job_declare_max: JOB_DECLARE_MAX,
             pressure_hold: Duration::from_secs(30),
             command_timeout: Duration::from_secs(30),
             pressure_settle: Duration::from_secs(60),
@@ -1099,46 +1103,53 @@ fn wait_for_step_down(inner: &Inner, id: &str) {
     }
 }
 
-/// One developer job open in the engine. With an id (`{"id": …}` on open and close, the host's own
-/// jobs) it stays open until its close or until the host's declaration (`POST /earendel/jobs/declare`,
-/// sent when the host starts and while it runs) no longer lists it: a job of any length keeps its
-/// hold, and a crashed host's jobs end with the next host's declaration (audit 2026-11-29, #7).
-/// Without an id (an older caller) it ends `job_hold_max` after its last model request.
+/// One developer job open in the engine (audit 2026-11-29, #7). The host's jobs come with their id
+/// and their host (`{"id": …, "owner": …}` on open and close; the owner is the host's port, the same
+/// after a restart). Such a job stays open until its close, until its host's declaration
+/// (`POST /earendel/jobs/declare`, sent when the host starts and every minute) no longer lists it, or
+/// until that host has been silent for `job_declare_max`: a job of any length keeps its hold, a
+/// crashed host's jobs end when it starts again (or when nothing restarts it), and another host
+/// never ends them. A job without an owner (an older caller) ends `job_hold_max` after its last
+/// model request.
 #[derive(Debug, Clone)]
 struct JobOpen {
     id: Option<String>,
+    owner: Option<String>,
+    /// The opening, then its owner's last declaration listing it; without an owner, the last model
+    /// request ([`touch_jobs`]).
     seen: Instant,
 }
 
-/// The job id an open or close names: a short printable string, or none.
-fn job_id(body: &Value) -> Option<String> {
-    body["id"].as_str().map(str::trim).filter(|id| !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)).map(str::to_string)
+/// A short printable name (a job's `id`, its host's `owner`), or none.
+fn short_name(v: &Value) -> Option<String> {
+    v.as_str().map(str::trim).filter(|id| !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)).map(str::to_string)
 }
 
-/// A developer job opened without an id no longer holds Light out after this long without a request.
+/// A developer job without an owner no longer holds Light out after this long without a request.
 const JOB_HOLD_MAX: Duration = Duration::from_secs(3 * 3600);
+/// A host that declared nothing for this long (five of its declarations) no longer holds jobs open.
+const JOB_DECLARE_MAX: Duration = Duration::from_secs(5 * 60);
 
 fn is_light(inner: &Inner, id: &str) -> bool {
     catalog_now(inner).entries.iter().any(|e| e.router_id() == id && e.role == Role::Light)
 }
 
-/// Developer jobs open now: one opened without an id and with no model request for longer than
-/// `job_hold_max` is dropped, wherever jobs are counted (audit 2026-11-29: they were dropped only
+/// Developer jobs open now, wherever jobs are counted (audit 2026-11-29: they were dropped only
 /// while Light was held out, so a job never closed kept the engine busy for good in one-model mode).
-/// That hold runs from the last request ([`touch_jobs`]), never from the opening. A job with an id
-/// is never dropped by time ([`JobOpen`]).
+/// A job whose host has been silent for `job_declare_max` is dropped; one without a host, after
+/// `job_hold_max` without a model request ([`JobOpen`]).
 fn open_jobs(inner: &Inner) -> usize {
     let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-    jobs.retain(|j| j.id.is_some() || j.seen.elapsed() < inner.cfg.job_hold_max);
+    jobs.retain(|j| j.seen.elapsed() < if j.owner.is_some() { inner.cfg.job_declare_max } else { inner.cfg.job_hold_max });
     jobs.len()
 }
 
-/// A model request starts or ends: the open jobs' holds run again from now. Requests carry no job
-/// id, so any request refreshes every job opened without one; such a job the host never closed
-/// still goes `job_hold_max` after the last request.
+/// A model request starts or ends: the holds of the jobs without a host run again from now.
+/// Requests carry no job id, so any request refreshes every such job; one the host never closed
+/// still goes `job_hold_max` after the last request. A job with a host lives by its declarations.
 fn touch_jobs(inner: &Inner) {
     let now = Instant::now();
-    inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().for_each(|j| j.seen = now);
+    inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().filter(|j| j.owner.is_none()).for_each(|j| j.seen = now);
 }
 
 /// Whether Light is still kept out for open jobs; holds older than `job_hold_max` are dropped.
@@ -1182,15 +1193,15 @@ fn reload_with_room(inner: &Inner, why: &str) {
 /// Heavy that would get more slots without Light beside it is unloaded to load again with them
 /// (final22: Light's 11 GB stayed loaded, unused, while four helpers waited for Heavy's one slot).
 /// A chat message during the job loads Light on request, as always.
-fn job_open(inner: &Inner, id: Option<String>) {
+fn job_open(inner: &Inner, id: Option<String>, owner: Option<String>) {
     let open = {
         let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(j) = id.as_ref().and_then(|id| jobs.iter_mut().find(|j| j.id.as_ref() == Some(id))) {
+        if let Some(j) = id.as_ref().and_then(|id| jobs.iter_mut().find(|j| j.id.as_ref() == Some(id) && j.owner == owner)) {
             j.seen = Instant::now();
             eprintln!("[earendel-engine] job {} opened again ({} open): counted once", id.as_deref().unwrap_or(""), jobs.len());
             return;
         }
-        jobs.push(JobOpen { id, seen: Instant::now() });
+        jobs.push(JobOpen { id, owner, seen: Instant::now() });
         jobs.len()
     };
     if inner.light_held.load(Ordering::SeqCst) {
@@ -1240,13 +1251,13 @@ fn job_open(inner: &Inner, id: Option<String>) {
     }
 }
 
-/// A developer job closes: the one with that id, or without an id the last one opened without one
-/// (an id not open closes nothing else). With the last one, Light may load again.
-fn job_close(inner: &Inner, id: Option<String>) {
+/// A developer job closes: the one with that id and host, or without an id the last one opened
+/// without one (an id not open closes nothing else). With the last one, Light may load again.
+fn job_close(inner: &Inner, id: Option<String>, owner: Option<String>) {
     let open = {
         let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
         let at = match &id {
-            Some(id) => jobs.iter().position(|j| j.id.as_ref() == Some(id)),
+            Some(id) => jobs.iter().position(|j| j.id.as_ref() == Some(id) && j.owner == owner),
             None => jobs.iter().rposition(|j| j.id.is_none()),
         };
         match at {
@@ -1267,23 +1278,27 @@ fn job_close(inner: &Inner, id: Option<String>) {
     release_after_jobs(inner);
 }
 
-/// The host's jobs (`POST /earendel/jobs/declare`, `{"ids": [...]}`), sent when it starts and while
-/// it runs: they replace the jobs the engine counts. A job not listed (a crashed host's, or one
-/// opened without an id) ends now; a listed one not open yet opens.
-fn jobs_declare(inner: &Inner, ids: Vec<String>) {
+/// A host's jobs (`POST /earendel/jobs/declare`, `{"owner": …, "ids": [...]}`), sent when it starts
+/// and every minute: they replace that host's jobs. One of its jobs not listed (it crashed and
+/// started again) ends now, a listed one stays open from now, and one not open yet (the engine
+/// restarted) opens. Other hosts' jobs are left as they are.
+fn jobs_declare(inner: &Inner, owner: String, ids: Vec<String>) {
+    let owner = Some(owner);
     let (dropped, added) = {
         let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
         let before = jobs.len();
-        jobs.retain(|j| j.id.as_ref().is_some_and(|id| ids.contains(id)));
+        jobs.retain(|j| j.owner != owner || j.id.as_ref().is_some_and(|id| ids.contains(id)));
         let dropped = before - jobs.len();
-        let added: Vec<String> = ids.iter().filter(|id| !jobs.iter().any(|j| j.id.as_ref() == Some(*id))).cloned().collect();
+        let now = Instant::now();
+        jobs.iter_mut().filter(|j| j.owner == owner).for_each(|j| j.seen = now);
+        let added: Vec<String> = ids.iter().filter(|id| !jobs.iter().any(|j| j.owner == owner && j.id.as_ref() == Some(*id))).cloned().collect();
         (dropped, added)
     };
     if dropped > 0 {
-        eprintln!("[earendel-engine] the host declared {} job(s): {dropped} no longer open (a host that ended without closing them)", ids.len());
+        eprintln!("[earendel-engine] the host on {} declared {} job(s): {dropped} no longer open (a host that ended without closing them)", owner.as_deref().unwrap_or(""), ids.len());
     }
     for id in added {
-        job_open(inner, Some(id));
+        job_open(inner, Some(id), owner.clone());
     }
     if open_jobs(inner) == 0 && dropped > 0 {
         release_after_jobs(inner);
@@ -3875,18 +3890,21 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner)}))
         }
         ("POST", "/earendel/job/open") => {
-            job_open(inner, job_id(&body));
+            job_open(inner, short_name(&body["id"]), short_name(&body["owner"]));
             job_reply(inner)
         }
         ("POST", "/earendel/job/close") => {
-            job_close(inner, job_id(&body));
+            job_close(inner, short_name(&body["id"]), short_name(&body["owner"]));
             job_reply(inner)
         }
         ("POST", "/earendel/jobs/declare") => {
-            let Some(ids) = body["ids"].as_array().map(|a| a.iter().filter_map(|id| job_id(&json!({"id": id}))).collect::<Vec<_>>()) else {
+            let Some(owner) = short_name(&body["owner"]) else {
+                return Response::error(400, "owner required: the declaring host's port");
+            };
+            let Some(ids) = body["ids"].as_array().map(|a| a.iter().filter_map(short_name).collect::<Vec<_>>()) else {
                 return Response::error(400, "ids required: the list of the host's open job ids");
             };
-            jobs_declare(inner, ids);
+            jobs_declare(inner, owner, ids);
             job_reply(inner)
         }
         ("GET", "/earendel/cloud") => match &inner.cfg.cloud {

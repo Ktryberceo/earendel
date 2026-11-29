@@ -1723,15 +1723,20 @@ fn engine_post(base: &str, path: &str, body: &Value, timeout_s: f64) -> Option<V
     crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
 }
 
-/// `POST /earendel/job/{what}` on the model port ("open", "close") for the job `id`: the engine's
-/// reply, or None. Never from the tests: the app's engine may be running on this Mac, and a test
-/// job must not unload its Light (the engine's own tests cover it).
+/// `POST /earendel/job/{what}` on the model port ("open", "close") for the job `id` of this host
+/// ([`ENGINE_OWNER`]): the engine's reply, or None. Never from the tests: the app's engine may be
+/// running on this Mac, and a test job must not unload its Light (the engine's own tests cover it).
 fn engine_job(what: &str, id: &str) -> Option<Vec<u8>> {
     if cfg!(test) {
         return None;
     }
-    engine_post(&engine_base(), &format!("/earendel/job/{what}"), &json!({"id": id}), 30.0)
+    engine_post(&engine_base(), &format!("/earendel/job/{what}"), &json!({"id": id, "owner": ENGINE_OWNER.get()}), 30.0)
 }
+
+/// This host in the engine's job list: its listen port, the same after a restart, so a restarted
+/// host's declaration replaces the jobs its predecessor left open and never another host's (a test
+/// host on its own port). Set when the host starts ([`declare_engine_jobs_in_background`]).
+static ENGINE_OWNER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Developer jobs this host has open in the engine, by id (`<pid>-<n>`). Each open and close names
 /// its job, and the whole list is declared when the host starts and every [`DECLARE_EVERY`]
@@ -1751,20 +1756,24 @@ fn engine_jobs_open() -> usize {
     engine_jobs().len()
 }
 
-/// `POST /earendel/jobs/declare` with this host's open job ids: the engine's reply, or None.
-fn declare_engine_jobs(base: &str) -> Option<Vec<u8>> {
+/// `POST /earendel/jobs/declare` with this host's open job ids, as `owner`: the engine's reply, or
+/// None.
+fn declare_engine_jobs(base: &str, owner: &str) -> Option<Vec<u8>> {
     let jobs = engine_jobs();
-    engine_post(base, "/earendel/jobs/declare", &json!({"ids": *jobs}), 5.0)
+    engine_post(base, "/earendel/jobs/declare", &json!({"owner": owner, "ids": *jobs}), 5.0)
 }
 
-/// From the host's start: its jobs declared now (none, after a crash: the old host's jobs end) and
-/// every [`DECLARE_EVERY`]. Never from the tests (the app's engine may be running on this Mac).
-pub fn declare_engine_jobs_in_background() {
+/// From the host's start, as the host on `port`: its jobs declared now (none, after a crash: the
+/// jobs it left open end) and every [`DECLARE_EVERY`] (a job of any length keeps its hold; an engine
+/// that restarted learns the running jobs again). Never from the tests (the app's engine may be
+/// running on this Mac).
+pub fn declare_engine_jobs_in_background(port: u16) {
     if cfg!(test) {
         return;
     }
-    let _ = std::thread::Builder::new().name("engine jobs".into()).spawn(|| loop {
-        declare_engine_jobs(&engine_base());
+    let owner = ENGINE_OWNER.get_or_init(|| port.to_string()).clone();
+    let _ = std::thread::Builder::new().name("engine jobs".into()).spawn(move || loop {
+        declare_engine_jobs(&engine_base(), &owner);
         std::thread::sleep(DECLARE_EVERY);
     });
 }
@@ -1945,13 +1954,14 @@ mod engine_job_tests {
         let (b, _) = EngineJob::open();
         assert_ne!(a.id, b.id, "every job has its own id");
         assert!(a.id.starts_with(&format!("{}-", std::process::id())), "{}", a.id);
-        assert!(declare_engine_jobs(&base).is_some(), "the engine's reply comes back");
+        assert!(declare_engine_jobs(&base, "47321").is_some(), "the engine's reply comes back");
         let a_id = a.id.clone();
         drop(a);
-        declare_engine_jobs(&base);
+        declare_engine_jobs(&base, "47321");
         let seen = server.join().unwrap();
         assert_eq!(seen[0].0, "POST /earendel/jobs/declare HTTP/1.1");
         let first: serde_json::Value = serde_json::from_str(&seen[0].1).unwrap();
+        assert_eq!(first["owner"], "47321", "the host names itself by its port: {first}");
         let ids = |v: &serde_json::Value| v["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect::<Vec<_>>();
         assert!(ids(&first).contains(&a_id) && ids(&first).contains(&b.id), "{first}");
         let second: serde_json::Value = serde_json::from_str(&seen[1].1).unwrap();
