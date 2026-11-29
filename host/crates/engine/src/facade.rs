@@ -118,6 +118,8 @@ pub struct FacadeConfig {
     /// macOS's memory pressure (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4
     /// critical); `None` never looks.
     pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
+    /// GB free on the models' disk; `None` reads it with `statvfs` (the tests set it).
+    pub disk_free_gb: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
     /// Pressure in this long after a model's load is the load's own and does not count.
     pub pressure_settle: Duration,
     /// Pressure below "warn" this long lifts the one-slot cap held pressure set: Heavy may load with
@@ -194,6 +196,7 @@ impl FacadeConfig {
             embedding_idle: Duration::from_secs(600),
             voice: None,
             pressure: None,
+            disk_free_gb: None,
             pressure_hold: Duration::from_secs(30),
             command_timeout: Duration::from_secs(30),
             pressure_settle: Duration::from_secs(60),
@@ -1363,7 +1366,7 @@ fn request_download(inner: &Arc<Inner>, e: &Entry) {
         let (inner, e) = (inner.clone(), e.clone());
         move || {
             loop {
-                match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause) {
+                match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause, REQUESTED_DOWNLOAD_DISK_FLOOR_GB) {
                     Ok(()) => break,
                     Err(err) if err == crate::pull::PAUSED || inner.cfg.downloads.paused() => break,
                     Err(err) => eprintln!("[earendel-engine] download of {} failed: {err}; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs()),
@@ -2613,9 +2616,22 @@ fn models_changed(inner: &Inner) {
 /// three Q8_0 levels).
 pub const DOWNLOAD_DISK_FLOOR_GB: f64 = 20.0;
 
+/// GB a download the setup or the person asks for (`/api/pull`, «Scarica») leaves free: the
+/// setup's own margin beside the model (prepare_models: size + 5 GB), so the first start does not
+/// pass the setup's check and then stop at the engine's (audit 2026-11-29).
+pub const REQUESTED_DOWNLOAD_DISK_FLOOR_GB: f64 = 5.0;
+
+/// GB free on the disk that holds the models.
+fn models_disk_free_gb(inner: &Inner) -> Option<f64> {
+    match &inner.cfg.disk_free_gb {
+        Some(read) => read(),
+        None => disk_free_gb(&inner.cfg.store.own),
+    }
+}
+
 /// A Hugging Face level ([`Entry::hf`]): its GGUF and its MTP head, each resumed, hashed and marked
 /// as the offers' downloads are, with `/api/pull`'s events (`digest`, `total`, `completed`).
-fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
+fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool, floor_gb: f64) -> Result<(), String> {
     let models = &inner.cfg.store.own;
     let files: Vec<&crate::catalog::HfFile> = e.hf.iter().chain(e.draft.iter()).collect();
     let missing: Vec<&&crate::catalog::HfFile> = files.iter().filter(|f| f.present(models).is_none()).collect();
@@ -2627,7 +2643,7 @@ fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &Ato
         return Err(format!("{} is not on this Mac and downloads are off", e.name));
     }
     let need = missing.iter().map(|f| f.size).sum::<u64>() as f64 / 1e9;
-    if let Some(why) = crate::downloads::disk_short(&level_and_model(e), need, disk_free_gb(models), DOWNLOAD_DISK_FLOOR_GB) {
+    if let Some(why) = crate::downloads::disk_short(&level_and_model(e), need, models_disk_free_gb(inner), floor_gb) {
         return Err(why);
     }
     for f in files {
@@ -2710,7 +2726,9 @@ fn fetch_piece(inner: &Inner, p: &crate::pieces::Piece, stop: &AtomicBool) -> Re
     result
 }
 
-fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
+/// `floor_gb`: [`REQUESTED_DOWNLOAD_DISK_FLOOR_GB`] for a download asked for, else
+/// [`DOWNLOAD_DISK_FLOOR_GB`] (the background's).
+fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool, floor_gb: f64) -> Result<(), String> {
     let lock = inner.cfg.downloads.lock_for(&e.name);
     let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
     if inner.cfg.store.resolve(e).is_err() {
@@ -2723,7 +2741,7 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
                 d.on_event(&e.name, &ev);
             }
             progress(ev);
-        }, stop);
+        }, stop, floor_gb);
         match &result {
             Ok(()) => {
                 inner.cfg.downloads.set_state(&e.name, State::Downloaded);
@@ -2734,7 +2752,7 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
         }
         return result;
     }
-    let result = crate::pull::pull_until(
+    let result = crate::pull::pull_with_floor(
         e,
         &inner.cfg.store,
         &inner.cfg.registry,
@@ -2746,6 +2764,8 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
             progress(ev);
         },
         stop,
+        models_disk_free_gb(inner),
+        floor_gb,
     );
     match &result {
         Ok(()) => {
@@ -2765,7 +2785,7 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
     };
     let inner = inner.clone();
     if body["stream"] == false {
-        return match pull_tracked(&inner, &entry, &mut |_| {}, &AtomicBool::new(false)) {
+        return match pull_tracked(&inner, &entry, &mut |_| {}, &AtomicBool::new(false), REQUESTED_DOWNLOAD_DISK_FLOOR_GB) {
             Ok(()) => Response::json(200, &json!({"status": "success"})),
             Err(e) => Response::error(500, &e),
         };
@@ -2854,6 +2874,7 @@ fn pull_sending(inner: &Inner, entry: &Entry, out: &mut crate::http::Chunks, las
             }
         },
         &AtomicBool::new(false),
+        REQUESTED_DOWNLOAD_DISK_FLOOR_GB,
     );
     match send_err {
         Some(e) => Err(e),
@@ -2927,7 +2948,7 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             continue;
         }
         let Some(e) = entries.iter().find(|e| e.name == name) else { return };
-        match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
+        match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause, DOWNLOAD_DISK_FLOOR_GB) {
             Ok(()) if inner.cfg.store.resolve(e).is_err() => {
                 // Reported done but not on disk: wait as for a failure, never a loop without pause.
                 eprintln!("[earendel-engine] background download of {} ended but the model is not on disk; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs());

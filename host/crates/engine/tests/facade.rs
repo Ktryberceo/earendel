@@ -3053,6 +3053,10 @@ fn fake_hugging_face(bytes: Vec<u8>, mode: &'static str) -> (String, Arc<Mutex<V
 /// A level from Hugging Face not on disk, behind `hf` (the offers' base); the first wait after a
 /// network failure is 50 ms.
 fn world_hf_level(hf: String, bytes: &[u8]) -> (Facade, std::path::PathBuf) {
+    world_hf_level_with(hf, bytes, |_| {})
+}
+
+fn world_hf_level_with(hf: String, bytes: &[u8], tweak: impl FnOnce(&mut FacadeConfig)) -> (Facade, std::path::PathBuf) {
     let dir = scratch("facade-hf-pull");
     let mut light = Entry::new("qwen3.5:9b", Role::Light, "qwen3.5", "9b-q8_0", &"ab".repeat(32));
     light.hf = Some(earendel_engine::catalog::HfFile::new("org/level-GGUF", &"1".repeat(40), "level-Q8_0.gguf", bytes.len() as u64, &common::digest(bytes)));
@@ -3062,6 +3066,7 @@ fn world_hf_level(hf: String, bytes: &[u8]) -> (Facade, std::path::PathBuf) {
     cfg.registry = "http://127.0.0.1:1".into();
     cfg.offers_base = hf;
     cfg.pull_retry = Duration::from_millis(50);
+    tweak(&mut cfg);
     (Facade::start(cfg).unwrap(), dir)
 }
 
@@ -3116,4 +3121,24 @@ fn the_setup_s_download_still_fails_at_once_when_retrying_cannot_help() {
     let last = lines(&body).last().cloned().unwrap();
     assert!(last["error"].as_str().is_some_and(|e| e.contains("HTTP Error 404")), "{last}");
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+}
+
+/// Audit 2026-11-29: the setup checks the first model's size plus 5 GB free, then the engine
+/// refused the same download below its size plus 20 GB (the floor meant for the levels downloaded
+/// by themselves), so a Mac with 10-25 GB free passed the setup's check and stopped at the first
+/// start. A download the setup or the person asks for keeps 5 GB free, as the setup says.
+#[test]
+fn a_download_asked_for_keeps_the_setup_s_floor_not_the_background_s() {
+    let bytes: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+    let (hf, _) = fake_hugging_face(bytes.clone(), "whole");
+    let (f, _) = world_hf_level_with(hf.clone(), &bytes, |c| c.disk_free_gb = Some(Arc::new(|| Some(10.0))));
+    let (_, body) = request(f.port(), "POST", "/api/pull", Some(json!({"model": "qwen3.5:9b"})));
+    let events = lines(&body);
+    assert!(events.iter().all(|e| e.get("error").is_none()), "{events:?}");
+    assert_eq!(events.last().unwrap()["status"], "success", "{events:?}");
+
+    let (f, _) = world_hf_level_with(hf, &bytes, |c| c.disk_free_gb = Some(Arc::new(|| Some(3.0))));
+    let (_, body) = request(f.port(), "POST", "/api/pull", Some(json!({"model": "qwen3.5:9b"})));
+    let last = lines(&body).last().cloned().unwrap();
+    assert!(last["error"].as_str().is_some_and(|e| e.starts_with("Spazio insufficiente") && e.contains("servono circa 6 GB")), "{last}");
 }
