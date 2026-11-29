@@ -25,7 +25,7 @@ enum FirstRunCheck {
         model(#"{"stage": "models", "phase": "downloading", "message": "Scarico Arc Light…", "detail": "", "percent": 1, "model": "qwen3.5:9b", "label": "Arc Light", "done_bytes": \#(done), "total_bytes": \#(total)}"#)
     }
     static let engine = setup(#"{"stage": "ollama", "phase": "active", "message": "Preparo il motore dei modelli."}"#)
-    static let models = setup(#"{"stage": "models", "phase": "active", "message": "Preparo Arc Heavy e Arc Light."}"#)
+    static let models = setup(#"{"stage": "models", "phase": "active", "message": "Preparo i modelli di Arc."}"#)
 
     static func main() {
         _ = NSApplication.shared
@@ -95,7 +95,7 @@ enum FirstRunCheck {
         v.receive(setup(#"{"stage": "check", "phase": "active", "message": "Controllo questo Mac."}"#))
         v.receive(engine)
         v.receive(models)
-        expect(v.headline.stringValue == say("Preparo Arc Heavy e Arc Light.", "Preparing Arc Heavy and Arc Light."), "models heading: \(v.headline.stringValue)")
+        expect(v.headline.stringValue == say("Preparo i modelli di Arc.", "Preparing Arc’s models."), "models heading: \(v.headline.stringValue)")
         // The engine's first answer to a pull names no size yet: nothing is being verified.
         v.receive(model(#"{"stage": "models", "phase": "downloading", "message": "Scarico Arc Light…", "detail": "Chiedo al registro l’elenco dei file…", "percent": null}"#))
         expect(v.amount.stringValue == say("Chiedo al registro l’elenco dei file…", "Asking the registry for the list of files…"), "before the sizes: \(v.amount.stringValue)")
@@ -250,7 +250,7 @@ enum FirstRunCheck {
         expect(e.error == say("Non ho completato il passo «La tua chat». Puoi riprovare: quello che è già scaricato resta.",
                               "I did not complete the step “Your chat”. You can try again: what is already downloaded stays."), "default error: \(e.error ?? "-")")
         // Every line mac-setup.sh and prepare-models can show has its English.
-        let lines = ["Controllo questo Mac.", "Preparo il motore dei modelli.", "Preparo Arc Heavy e Arc Light.", "Avvio la chat.",
+        let lines = ["Controllo questo Mac.", "Preparo il motore dei modelli.", "Preparo i modelli di Arc.", "Avvio la chat.",
                      "Configuro la chat e verifico i collegamenti.", "Preparo la ricerca web.", "Earendel è pronto.", "Ricerca web pronta.",
                      "Arc Light pronto.", "Carico Arc Light in memoria…", "Download completato: Arc Light.", "Preparazione dei modelli interrotta.",
                      "Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log. Premi Riprova.",

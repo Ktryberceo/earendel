@@ -206,6 +206,7 @@ private func setupLine(_ line: String) -> String? {
     case "Preparo il motore dei modelli.": return L("Preparo il motore dei modelli.")
     case "Motore dei modelli disponibile.": return L("Motore dei modelli disponibile.")
     case "Preparo Arc Heavy e Arc Light.": return L("Preparo Arc Heavy e Arc Light.")
+    case "Preparo i modelli di Arc.": return L("Preparo i modelli di Arc.")
     case "Preparo Light e Medium.": return L("Preparo Light e Medium.")
     case "Avvio la chat.": return L("Avvio la chat.")
     case "Configuro la chat e verifico i collegamenti.": return L("Configuro la chat e verifico i collegamenti.")

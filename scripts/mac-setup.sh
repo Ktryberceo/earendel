@@ -442,8 +442,8 @@ install_heavy() {
 
 prepare_models() {
   if [ "$(model_engine)" = embedded ]; then
-    # The embedded engine: the Rust preparation downloads nothing and warms Heavy, then Light.
-    phase models "Preparo Arc Heavy e Arc Light."
+    # The engine selects the working level for this Mac and reports its name during preparation.
+    phase models "Preparo i modelli di Arc."
   else
     phase models "Preparo Light e Medium."
     # Retire the old timer before warming: older releases could reload a model while the user
