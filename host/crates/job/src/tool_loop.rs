@@ -65,10 +65,7 @@ pub const SHORT_REWRITE_REFUSALS: usize = 1;
 /// with a redo verb («rifai», «ricomincia», «riparti», «ricrea»). Generic words, Italian and English;
 /// a reason the model writes itself never counts.
 pub fn person_asked_rewrite(request: &str) -> bool {
-    let latest = match request.rfind(earendel_core::developer_intent::FOLLOW_LABEL) {
-        Some(at) => &request[at + earendel_core::developer_intent::FOLLOW_LABEL.len()..],
-        None => request,
-    };
+    let latest = earendel_core::developer_intent::after_follow(request);
     let text = latest.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
     has(&["riscriv", "rewrite", "re-write", "start over", "start again", "from scratch"])

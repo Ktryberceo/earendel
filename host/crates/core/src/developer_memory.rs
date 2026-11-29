@@ -11,6 +11,7 @@
 //!
 //! `read_preferences` and `write_preferences` do file I/O and stay in Python for now.
 
+#[cfg(test)]
 use crate::developer_intent::FOLLOW_LABEL;
 use crate::py::{get, truthy};
 use crate::skill_candidates::unicode;
@@ -259,8 +260,8 @@ pub fn follow_up(request: &Value) -> Result<Option<String>, String> {
         Value::Number(n) => n.to_string(),
         _ => return Err("str() of a list or dict is not ported".into()),
     };
-    let Some(at) = raw.rfind(FOLLOW_LABEL) else { return Ok(None) };
-    let reply = text::strip(&raw[at + FOLLOW_LABEL.len()..]);
+    let Some((at, len)) = crate::developer_intent::last_follow(&raw) else { return Ok(None) };
+    let reply = text::strip(&raw[at + len..]);
     Ok(if reply.is_empty() { None } else { Some(reply.to_string()) })
 }
 

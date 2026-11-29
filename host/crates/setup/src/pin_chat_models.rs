@@ -224,7 +224,7 @@ pub fn budget_source(scripts: &Path, chat_num_ctx: i128) -> PyResult<String> {
         "from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export\n",
         "",
     );
-    let reasoning = drop_lines(&reasoning, &["from developer_intent import ", "from rea_intent import "]);
+    let reasoning = drop_lines(&reasoning, &["from developer_intent import ", "from rea_intent import ", "from file_contract import "]);
     let budget = replace_once(&budget, "from reasoning import _text_of, apply_request, choose\n", "");
     let budget = replace_once(&budget, "from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE\n", "");
     let budget = drop_lines(&budget, &["from file_contract import ", "from frontend_prototype import ", "from developer_intent import "]);
@@ -461,7 +461,7 @@ impl Pins {
         match token {
             Some(t) if status == 200 => Ok(Ok(text_of(t))),
             _ => {
-                self.say("Non sono riuscito a entrare nella chat per sistemare il menu.");
+                self.say(tr("Non sono riuscito a entrare nella chat per sistemare il menu."));
                 Ok(Err(status))
             }
         }
@@ -631,7 +631,7 @@ impl Pins {
 
     pub fn ensure_file_tool(&self, token: &str) -> PyResult<bool> {
         if !self.scripts.join("write_file_tool.py").is_file() {
-            self.say("Manca lo strumento che scrive i file.");
+            self.say(tr("Manca lo strumento che scrive i file."));
             return Ok(false);
         }
         let body = dict(vec![
@@ -645,7 +645,7 @@ impl Pins {
         let (status, payload) =
             self.upsert(&format!("/api/v1/tools/id/{id}"), &format!("/api/v1/tools/id/{id}/update"), "/api/v1/tools/create", &body, token)?;
         if status != 200 || payload.dict().is_none() {
-            self.say("Non sono riuscito a installare lo strumento che scrive i file.");
+            self.say(tr("Non sono riuscito a installare lo strumento che scrive i file."));
             return Ok(false);
         }
         Ok(true)
@@ -675,7 +675,7 @@ impl Pins {
     pub fn ensure_vision_filter(&self, token: &str) -> PyResult<bool> {
         let path = self.scripts.join("see_image_filter.py");
         if !path.is_file() {
-            self.say("Manca il filtro che legge le foto.");
+            self.say(tr("Manca il filtro che legge le foto."));
             return Ok(false);
         }
         let body = dict(vec![
@@ -684,12 +684,12 @@ impl Pins {
             ("content", Val::Str(see_image_source(&read_text(&path)?, earendel_address::local_port(&self.ollama_url)))),
             ("meta", dict(vec![("description", s(tr("Legge le foto allegate e le passa al modello della chat.")))])),
         ]);
-        self.ensure_function(SEE_IMAGE_ID, &body, token, "Non sono riuscito a installare il filtro che legge le foto.")
+        self.ensure_function(SEE_IMAGE_ID, &body, token, tr("Non sono riuscito a installare il filtro che legge le foto."))
     }
 
     pub fn ensure_budget_filter(&self, token: &str) -> PyResult<bool> {
         if !self.scripts.join("context_budget.py").is_file() {
-            self.say("Manca il filtro che tiene il prompt nella finestra.");
+            self.say(tr("Manca il filtro che tiene il prompt nella finestra."));
             return Ok(false);
         }
         let body = dict(vec![
@@ -698,7 +698,7 @@ impl Pins {
             ("content", Val::Str(budget_source(&self.scripts, self.profile.chat_num_ctx)?)),
             ("meta", dict(vec![("description", s(tr("Accorcia solo la richiesta inviata al modello. La chat salvata resta intera.")))])),
         ]);
-        self.ensure_function(BUDGET_ID, &body, token, "Non sono riuscito a installare il filtro del contesto.")
+        self.ensure_function(BUDGET_ID, &body, token, tr("Non sono riuscito a installare il filtro del contesto."))
     }
 
     /// The engine's address as the chat keeps it: Open WebUI saves its Ollama connection and the
@@ -725,7 +725,7 @@ impl Pins {
         let previous = saved_embedding.as_deref().and_then(earendel_address::local_port).filter(|p| *p != port);
         let (status, cfg) = self.get("/ollama/config", token)?;
         let Some(cfg) = cfg.dict().filter(|_| status == 200) else {
-            self.say("Non sono riuscito a leggere il collegamento della chat al motore. Riapri Earendel per riprovare.");
+            self.say(tr("Non sono riuscito a leggere il collegamento della chat al motore. Riapri Earendel per riprovare."));
             return Ok(false);
         };
         if let Some(Val::List(urls)) = cfg.get("OLLAMA_BASE_URLS") {
@@ -753,13 +753,13 @@ impl Pins {
                 ]);
                 let (status, _) = self.post("/ollama/config/update", &body, token)?;
                 if status != 200 {
-                    self.say("Non sono riuscito a collegare la chat al motore sulla sua porta. Riapri Earendel per riprovare.");
+                    self.say(tr("Non sono riuscito a collegare la chat al motore sulla sua porta. Riapri Earendel per riprovare."));
                     return Ok(false);
                 }
             }
         }
         let Some(emb) = emb else {
-            self.say("Non sono riuscito a leggere la configurazione dei documenti, quindi la ricerca nei documenti può ancora chiedere la porta vecchia del motore. Riapri Earendel per riprovare.");
+            self.say(tr("Non sono riuscito a leggere la configurazione dei documenti, quindi la ricerca nei documenti può ancora chiedere la porta vecchia del motore. Riapri Earendel per riprovare."));
             return Ok(false);
         };
         let url = saved_embedding.as_deref().filter(|u| earendel_address::local_port(u) != Some(port)).and_then(|u| earendel_address::with_port(u, port));
@@ -774,7 +774,7 @@ impl Pins {
             }
             let (status, _) = self.post("/api/v1/retrieval/embedding/update", &body, token)?;
             if status != 200 {
-                self.say("Non sono riuscito a collegare la ricerca nei documenti al motore. Riapri Earendel per riprovare.");
+                self.say(tr("Non sono riuscito a collegare la ricerca nei documenti al motore. Riapri Earendel per riprovare."));
                 return Ok(false);
             }
         }
@@ -789,7 +789,7 @@ impl Pins {
     pub fn ensure_retrieval_config(&self, token: &str) -> PyResult<bool> {
         let (status, cfg) = self.get("/api/v1/retrieval/config", token)?;
         let Some(cfg) = cfg.dict().filter(|_| status == 200) else {
-            self.say("Non sono riuscito a leggere la configurazione dei documenti.");
+            self.say(tr("Non sono riuscito a leggere la configurazione dei documenti."));
             return Ok(false);
         };
         let on = |key: &str| cfg.get(key).is_some_and(Val::truthy);
@@ -801,7 +801,7 @@ impl Pins {
         body.set("BYPASS_EMBEDDING_AND_RETRIEVAL", Val::Bool(false));
         let (status, payload) = self.request("POST", &format!("{}/api/v1/retrieval/config/update", self.chat_url), Some(&body), Some(token), 30.0)?;
         if status != 200 || payload.dict().is_none() {
-            self.say("Non sono riuscito ad accendere la ricerca nei documenti.");
+            self.say(tr("Non sono riuscito ad accendere la ricerca nei documenti."));
             return Ok(false);
         }
         Ok(true)
@@ -814,7 +814,7 @@ impl Pins {
     pub fn ensure_memories_off(&self, token: &str) -> PyResult<bool> {
         let (status, cfg) = self.get("/api/v1/auths/admin/config", token)?;
         let Some(cfg) = cfg.dict().filter(|_| status == 200) else {
-            self.say("Non sono riuscito a leggere la configurazione della chat.");
+            self.say(tr("Non sono riuscito a leggere la configurazione della chat."));
             return Ok(false);
         };
         if !cfg.get("ENABLE_MEMORIES").is_some_and(Val::truthy) {
@@ -824,7 +824,7 @@ impl Pins {
         body.set("ENABLE_MEMORIES", Val::Bool(false));
         let (status, payload) = self.request("POST", &format!("{}/api/v1/auths/admin/config", self.chat_url), Some(&body), Some(token), 30.0)?;
         if status != 200 || payload.dict().is_none() {
-            self.say("Non sono riuscito a spegnere la memoria propria della chat.");
+            self.say(tr("Non sono riuscito a spegnere la memoria propria della chat."));
             return Ok(false);
         }
         Ok(true)
@@ -840,11 +840,11 @@ impl Pins {
         let path = if known { "/api/v1/models/model/update" } else { "/api/v1/models/create" };
         let (status, payload) = self.post(path, &body, token)?;
         let Some(d) = payload.dict().filter(|_| status == 200) else {
-            self.say(&format!("Menu: non ho potuto aggiornare {}.", text_of(model_id)));
+            self.say(&trf!("Menu: non ho potuto aggiornare {}.", text_of(model_id)));
             return Ok(());
         };
         if !matches!(d.get("is_active"), Some(Val::Bool(b)) if *b == active) {
-            self.say(&format!("Menu: {} non è nello stato atteso.", text_of(model_id)));
+            self.say(&trf!("Menu: {} non è nello stato atteso.", text_of(model_id)));
         }
         Ok(())
     }
@@ -852,7 +852,7 @@ impl Pins {
     pub fn ensure_titles(&self, token: &str) -> PyResult<()> {
         let (status, current) = self.get("/api/v1/tasks/config", token)?;
         let Some(current) = current.dict().filter(|_| status == 200) else {
-            self.say("Non sono riuscito a leggere i titoli.");
+            self.say(tr("Non sono riuscito a leggere i titoli."));
             return Ok(());
         };
         let mut current = current.clone();
@@ -866,7 +866,7 @@ impl Pins {
         current.set("ENABLE_RETRIEVAL_QUERY_GENERATION", Val::Bool(false));
         let (status, _) = self.post("/api/v1/tasks/config/update", &current, token)?;
         if status != 200 {
-            self.say("Non sono riuscito a scrivere i titoli.");
+            self.say(tr("Non sono riuscito a scrivere i titoli."));
         }
         Ok(())
     }
@@ -880,7 +880,7 @@ impl Pins {
         ]);
         let (status, payload) = self.post("/api/v1/configs/suggestions", &body, token)?;
         if status != 200 || payload.dict().is_none() {
-            self.say("Non sono riuscito a scrivere i suggerimenti.");
+            self.say(tr("Non sono riuscito a scrivere i suggerimenti."));
         }
         Ok(())
     }
@@ -897,7 +897,7 @@ impl Pins {
 
     /// Open WebUI's own memory off, for the instance and every user.
     pub fn disable_chat_memory(&self) -> PyResult<()> {
-        self.run_sql(&disable_chat_memory_sqlite(), "Non sono riuscito a spegnere la memoria propria della chat.")
+        self.run_sql(&disable_chat_memory_sqlite(), tr("Non sono riuscito a spegnere la memoria propria della chat."))
     }
 
     /// What the chat kept in Open WebUI's `memory` table becomes proposals on the Memoria page of
@@ -913,24 +913,24 @@ impl Pins {
                 earendel_host::personal_memory::import_open_webui(memory_dir, &rows, now);
             }
             Ok(_) => {}
-            Err(error) => self.say(&format!("Non sono riuscito a leggere i ricordi della chat: {error}")),
+            Err(error) => self.say(&trf!("Non sono riuscito a leggere i ricordi della chat: {}", error)),
         }
         Ok(())
     }
 
     /// The window otherwise asks the model to search a file it already extracted.
     pub fn prefer_full_file_context(&self) -> PyResult<()> {
-        self.run_sql(&full_file_context_sqlite(), "Non sono riuscito a impostare il contesto pieno dei file.")
+        self.run_sql(&full_file_context_sqlite(), tr("Non sono riuscito a impostare il contesto pieno dei file."))
     }
 
     /// Open WebUI's release notes stay closed: Earendel's own changes are in its menus.
     pub fn hide_release_notes(&self) -> PyResult<()> {
-        self.run_sql(&hide_release_notes_sqlite(), "Non sono riuscito a chiudere le note di rilascio di Open WebUI.")
+        self.run_sql(&hide_release_notes_sqlite(), tr("Non sono riuscito a chiudere le note di rilascio di Open WebUI."))
     }
 
     /// A profile can still name a model that left the menu.
     pub fn retire_saved_model(&self) -> PyResult<()> {
-        self.run_sql(RETIRE_SAVED_MODEL_SQLITE, "Non sono riuscito a togliere il modello ritirato dal profilo.")
+        self.run_sql(RETIRE_SAVED_MODEL_SQLITE, tr("Non sono riuscito a togliere il modello ritirato dal profilo."))
     }
 
     /// 0 done; [`EXIT_DONE_WITH_SESSION`] done with the session made on this Mac;
@@ -945,12 +945,12 @@ impl Pins {
         let token = match self.sign_in_status()? {
             Ok(token) => token,
             Err(400 | 401 | 403) if self.chat_has_no_account()? => {
-                self.say("La chat non ha ancora un account: riprovo al prossimo avvio.");
+                self.say(tr("La chat non ha ancora un account: riprovo al prossimo avvio."));
                 return Ok(1);
             }
             Err(400 | 401 | 403) => match self.session_made_here()? {
                 Some(token) => {
-                    self.say("La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac.");
+                    self.say(tr("La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac."));
                     with_session = true;
                     token
                 }
@@ -962,7 +962,7 @@ impl Pins {
         let names = self.ollama_names()?;
         let available: Vec<&str> = CHAT_MODELS.iter().copied().filter(|m| names.iter().any(|n| py_eq(n, &s(m)))).collect();
         if available.is_empty() {
-            self.say("Nessun modello della chat è installato. Riapri Earendel per completare il download.");
+            self.say(tr("Nessun modello della chat è installato. Riapri Earendel per completare il download."));
             return Ok(1);
         }
         self.post("/api/v1/evaluations/config", &dict(vec![("ENABLE_EVALUATION_ARENA_MODELS", Val::Bool(false))]), &token)?;
@@ -1040,7 +1040,7 @@ impl Pins {
         match applied {
             Ok(()) => {}
             Err(e) if e.kind() == "SystemExit" => {
-                self.say("Non sono riuscito a fissare la finestra di contesto.");
+                self.say(tr("Non sono riuscito a fissare la finestra di contesto."));
                 failed = true;
             }
             Err(e) => return Err(e),
@@ -1058,7 +1058,7 @@ impl Pins {
                     }
                 }
                 let joined = ids.iter().enumerate().map(|(i, v)| join_item(i, v)).collect::<PyResult<Vec<_>>>()?;
-                self.say(&format!("Nel menu: {}", if ids.is_empty() { "(vuoto)".to_string() } else { joined.join(", ") }));
+                self.say(&trf!("Nel menu: {}", if ids.is_empty() { tr("(vuoto)").to_string() } else { joined.join(", ") }));
             }
             None => failed = true,
         }

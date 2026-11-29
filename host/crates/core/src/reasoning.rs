@@ -82,6 +82,11 @@ pub const FAILED: &str = "La richiesta non è riuscita.";
 pub const MARKER: &str = "Calcolo verificato da Earendel:";
 pub const UNVERIFIED_MARK: &str = "Calcolo non verificato da Earendel.";
 pub const REA_SYSTEM: &str = "La richiesta REA è gestita dal job host: analisi statica, nessuna esecuzione o modifica del target.";
+/// What the model is told in the English app (2026-11-29); a system message with either marker is
+/// already marked.
+pub const MARKER_EN: &str = "Calculation verified by Earendel:";
+pub const UNVERIFIED_MARK_EN: &str = "Calculation not verified by Earendel.";
+pub const REA_SYSTEM_EN: &str = "The REA request is handled by the host job: static analysis, no run or change of the target.";
 
 fn tool_request() -> &'static Re {
     pyre!(concat!(
@@ -424,7 +429,7 @@ pub fn ensure_system(body: &mut Value, text: &str) -> Result<(), String> {
         }
         if get(message, "role").as_str() == Some("system") {
             if let Some(content) = get(message, "content").as_str().map(str::to_string) {
-                if content.contains(MARKER) || content.contains(UNVERIFIED_MARK) {
+                if [MARKER, UNVERIFIED_MARK, MARKER_EN, UNVERIFIED_MARK_EN].iter().any(|m| content.contains(m)) {
                     return Ok(());
                 }
                 message["content"] = Value::String(format!("{}\n{}", rstrip(&content), text));
@@ -492,7 +497,7 @@ pub fn apply_request(body: &mut Value, routes: &Routes) -> Result<Decision, Stri
             map.shift_remove(key);
         }
         let text = if get(developer, "skill_id").as_str() == Some("rea.static.feature") {
-            REA_SYSTEM.to_string()
+            earendel_i18n::pick(REA_SYSTEM, REA_SYSTEM_EN).to_string()
         } else {
             developer_instruction(developer)
         };
@@ -517,9 +522,11 @@ pub fn apply_request(body: &mut Value, routes: &Routes) -> Result<Decision, Stri
         body["tool_ids"] = json!([]);
     }
     if !decision.verified.is_empty() {
-        ensure_system(body, &format!("{MARKER} {}. Scrivi soltanto quel valore, senza ricalcolarlo.", decision.verified))?;
+        let marker = earendel_i18n::pick(MARKER, MARKER_EN);
+        let only = earendel_i18n::pick("Scrivi soltanto quel valore, senza ricalcolarlo.", "Write only that value, without calculating it again.");
+        ensure_system(body, &format!("{marker} {}. {only}", decision.verified))?;
     } else if decision.kind == CALCULATION {
-        ensure_system(body, &format!("{UNVERIFIED_MARK} {UNVERIFIED}"))?;
+        ensure_system(body, &format!("{} {}", earendel_i18n::pick(UNVERIFIED_MARK, UNVERIFIED_MARK_EN), tr(UNVERIFIED)))?;
     }
     Ok(decision)
 }

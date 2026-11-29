@@ -1076,7 +1076,7 @@ fn responses_request_with(body: &Value, slug: &str, tools: bool) -> Result<Value
                 let mut t = text;
                 for c in m["tool_calls"].as_array().into_iter().flatten() {
                     let f = &c["function"];
-                    t.push_str(&format!("{}[strumento {} con {}]", if t.is_empty() { "" } else { "\n" }, f["name"].as_str().unwrap_or("?"), f["arguments"].as_str().map(str::to_string).unwrap_or_else(|| f["arguments"].to_string())));
+                    t.push_str(&format!("{}[{} {} {} {}]", if t.is_empty() { "" } else { "\n" }, earendel_i18n::pick("strumento", "tool"), f["name"].as_str().unwrap_or("?"), earendel_i18n::pick("con", "with"), f["arguments"].as_str().map(str::to_string).unwrap_or_else(|| f["arguments"].to_string())));
                 }
                 if !t.is_empty() {
                     input.push(json!({"role": "assistant", "content": t}));

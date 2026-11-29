@@ -1,8 +1,27 @@
 """Conservative file-action intent and verifiable tool receipts; no model verdicts."""
 import json
+import os
 import re
-from frontend_prototype import frontend_prototype, FRONTEND_ID, FRONTEND_VERSION, FRONTEND_INPUT_ERROR, FRONTEND_UNAVAILABLE, FRONTEND_INSTRUCTION, verify_prototype
+from frontend_prototype import frontend_prototype, FRONTEND_ID, FRONTEND_VERSION, FRONTEND_INPUT_ERROR, FRONTEND_UNAVAILABLE, FRONTEND_INSTRUCTION, FRONTEND_INSTRUCTION_EN, verify_prototype
 from developer_intent import developer_request, route_of
+
+def earendel_english():
+    """Earendel in English: EARENDEL_LANGUAGE, else the app's `language` file beside arc-settings.json;
+    Italian without either (as the host's earendel_i18n). reasoning and write_file_tool, inlined after this
+    module in the chat's bundles, use it too."""
+    forced = os.environ.get('EARENDEL_LANGUAGE', '').strip()
+    if forced in ('en', 'it'):
+        return forced == 'en'
+    settings = os.environ.get('EARENDEL_ARC_SETTINGS')
+    if not settings:
+        return False
+    try:
+        with open(os.path.join(os.path.dirname(settings), 'language'), encoding='utf-8') as handle:
+            return handle.read(16).strip() == 'en'
+    except OSError:
+        return False
+
+
 
 SKILL_ID = 'document.text.export'
 SKILL_VERSION = '1.0.0'
@@ -106,6 +125,20 @@ SKILL_FILE_INSTRUCTION = (
     'Il salvataggio sul Mac avviene solo quando la persona usa Scarica.'
 )
 
+# The same in the English app (the host's file_contract.rs FILE_INSTRUCTION_EN, SKILL_FILE_INSTRUCTION_EN).
+FILE_INSTRUCTION_EN = (
+    'This request needs a real attachment. Call write_file now with the complete requested content '
+    'and a name with the {suffix} extension. Use the conversation\'s context. '
+    'Do not replace the tool with instructions or claims of success. '
+    'Saving on the Mac happens only when the person uses Download.'
+)
+SKILL_FILE_INSTRUCTION_EN = (
+    'This TXT request uses the text and the name already acquired and validated by the server. '
+    'Call write_file with no arguments now; do not copy or rewrite the text in the arguments. '
+    'Wait for the tool\'s result before declaring an attachment. '
+    'Saving on the Mac happens only when the person uses Download.'
+)
+
 
 def skill_input_error(contract):
     return FRONTEND_INPUT_ERROR if contract.get('skill_id') == FRONTEND_ID else SKILL_INPUT_ERROR
@@ -123,7 +156,9 @@ def skill_payload_matches(payload, contract):
 
 def file_instruction(contract):
     if contract.get('skill_id') == FRONTEND_ID:
-        return FRONTEND_INSTRUCTION
+        return FRONTEND_INSTRUCTION_EN if earendel_english() else FRONTEND_INSTRUCTION
+    if earendel_english():
+        return SKILL_FILE_INSTRUCTION_EN if contract.get('skill_id') else FILE_INSTRUCTION_EN.format(**contract)
     return SKILL_FILE_INSTRUCTION if contract.get('skill_id') else FILE_INSTRUCTION.format(**contract)
 _FORMAT = re.compile(r'\b(pdf|csv|txt|md|json|html|docx|xlsx|py|js|ts|css|xml|yaml|yml|sh|swift|rs)\b', re.I)
 _CONTENT_START = re.compile(

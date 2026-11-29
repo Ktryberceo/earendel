@@ -48,7 +48,7 @@ pub fn budget_source(scripts: &Path, chat_num_ctx: i128) -> Res<String> {
     let budget = budget.replacen("ARC_SYSTEM_EN = \"\"", &format!("ARC_SYSTEM_EN = {}", serde_json::to_string(crate::chat_context::ARC_SYSTEM_EN).unwrap_or_default()), 1);
     let reasoning = reasoning.replacen("from calculator import answer_matches, extract\n", "", 1);
     let reasoning = reasoning.replacen("from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export\n", "", 1);
-    let reasoning = drop_lines(&reasoning, &["from developer_intent import ", "from rea_intent import "]);
+    let reasoning = drop_lines(&reasoning, &["from developer_intent import ", "from rea_intent import ", "from file_contract import "]);
     let budget = budget.replacen("from reasoning import _text_of, apply_request, choose\n", "", 1);
     let budget = budget.replacen("from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE\n", "", 1);
     let budget = drop_lines(&budget, &["from file_contract import ", "from frontend_prototype import ", "from developer_intent import "]);

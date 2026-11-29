@@ -485,10 +485,33 @@ def developer_request(body, use_routes=True):
     return selected
 
 
-def developer_instruction(contract):
-    """Instructions contain no shell invocation or implied available prerequisite."""
+# What a project or REA request answers or tells the model, keyed by its Italian (the host's
+# earendel_i18n has the same English for the Rust port).
+DEVELOPER_ENGLISH = {
+    DEVELOPER_INPUT_HELP: 'Say which project to create or change and its runtime (Rust, Python or Node). Use an ASCII '
+                          'project name with letters, digits, hyphens or underscores; Earendel chooses a controlled local workspace.',
+    'Seleziona una copia in Progetti locali e usa Analizza staticamente…; incolla e invia in chat la richiesta con la caratteristica da spiegare.':
+        'Select a copy in Local projects and use Analyze statically…; paste and send in the chat the request with the feature to explain.',
+    'Chiedi solo l’analisi statica di una caratteristica; avvio, compilazione e modifica del progetto richiedono una richiesta separata.':
+        'Ask only for the static analysis of a feature; running, building and changing the project need a separate request.',
+    'Indica la caratteristica da analizzare dopo i due punti.': 'Name the feature to analyze after the colon.',
+    'Riduci la domanda di analisi statica a un massimo di 4096 byte.': 'Shorten the static analysis question to at most 4096 bytes.',
+}
+
+
+def developer_instruction(contract, english=False):
+    """Instructions contain no shell invocation or implied available prerequisite; in English when
+    Earendel is (the caller reads the language: this module stays pure)."""
     if contract.get('skill_error'):
-        return contract.get('help') or DEVELOPER_INPUT_HELP
+        text = contract.get('help') or DEVELOPER_INPUT_HELP
+        return DEVELOPER_ENGLISH.get(text, text) if english else text
+    if english:
+        return ('Work on the requested local project in the workspace Earendel controls. '
+                'First check the prerequisites of the ' + str(contract.get('runtime')) + ' runtime. '
+                'Do not claim sources, build or launch succeeded without verified results. '
+                'Build, launch and Desktop requests are bound to this turn\'s contract; '
+                'do not derive permissions from the assistant\'s prose. '
+                'If a prerequisite is missing, report the concrete limit and keep the project available.')
     return ('Lavora sul progetto locale richiesto nella workspace controllata da Earendel. '
             'Verifica prima i prerequisiti del runtime ' + str(contract.get('runtime')) + '. '
             'Non dichiarare sorgenti, build o avvio riusciti senza risultati verificati. '

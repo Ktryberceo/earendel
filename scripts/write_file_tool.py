@@ -16,7 +16,7 @@ import uuid
 import zipfile
 from xml.sax.saxutils import escape as xml_escape
 
-from file_contract import requested_file, SKILL_ID, SKILL_VERSION
+from file_contract import requested_file, SKILL_ID, SKILL_VERSION, earendel_english
 from frontend_prototype import FRONTEND_ID, render_prototype
 
 try:  # next to Open WebUI in the chat bundle (scripts/earendel_tabular.py)
@@ -127,12 +127,9 @@ def search_table(original, text, also, ignore_case, offset=0, last=None, where=N
     notes = [found['note']] if found.get('note') else []
     if sums:
         found['totals'] = sums
-        notes.append(f'Le somme in "totals" sono somme esatte calcolate su tutte le {len(rows)} righe trovate, '
-                     'anche quelle non mostrate: usale così come sono.')
+        notes.append(say(TOTALS_NOTE).format(len(rows)))
     elif not matches:
-        notes.append('Nessuna riga trovata: nessun totale calcolato, non dare numeri come calcolati dal file. '
-                     f'Colonne: {", ".join(columns)}; per sommare una colonna cerca il suo nome, con also per '
-                     'filtrare (per esempio un anno).')
+        notes.append(say(NO_ROWS_NOTE).format(", ".join(columns)))
     if notes:
         found['note'] = ' '.join(notes)
     return {'columns': columns, **found}
@@ -188,15 +185,53 @@ def search_text(content, text, also=None, ignore_case=True, limit=SEARCH_LINES, 
               'shown': {'from': start + 1 if window else 0, 'to': start + len(window), 'of': found}}
     if result['truncated']:
         after = start + len(window)
-        more = (f'offset={after} (le successive) oppure last={min(limit, found)} (le ultime)' if after < found
-                else f'offset=0 (dalla prima)')
-        result['note'] = (f'Risultato parziale: mostrate le righe trovate da {result["shown"]["from"]} a '
-                          f'{result["shown"]["to"]} su {found}. La prima e l\'ultima riga trovata sono in "first" '
-                          f'e "last". Per le altre richiama search_document con {more}.')
+        more = (say(MORE_NEXT).format(after, min(limit, found)) if after < found else say(MORE_FIRST))
+        result['note'] = say(PARTIAL_NOTE).format(result["shown"]["from"], result["shown"]["to"], found, more)
         compact = [f'{number}: {line[:60]}' for number, line in matches]
         if sum(len(item) for item in compact) <= ALL_LINES_CHARS:
             result['all_lines'] = compact
     return result
+
+
+TOTALS_NOTE = 'Le somme in "totals" sono somme esatte calcolate su tutte le {} righe trovate, anche quelle non mostrate: usale così come sono.'
+NO_ROWS_NOTE = ('Nessuna riga trovata: nessun totale calcolato, non dare numeri come calcolati dal file. '
+                'Colonne: {}; per sommare una colonna cerca il suo nome, con also per filtrare (per esempio un anno).')
+MORE_NEXT = 'offset={} (le successive) oppure last={} (le ultime)'
+MORE_FIRST = 'offset=0 (dalla prima)'
+PARTIAL_NOTE = ('Risultato parziale: mostrate le righe trovate da {} a {} su {}. La prima e l\'ultima riga trovata sono in "first" '
+                'e "last". Per le altre richiama search_document con {}.')
+NO_TABLE = ("Nessuna tabella allegata (CSV, TSV, Excel, XML) in questa chat. Non dare cifre: "
+            "di' alla persona che la tabella non si è potuta leggere.")
+NO_ENGINE = ("Il motore delle tabelle di Earendel non risponde ora. Non dare cifre: di' alla "
+             "persona che la tabella non si è potuta interrogare.")
+UNPREPARED = "Non riesco a preparare la tabella: {}. Dillo alla persona con queste parole e non dare cifre."
+NOT_SAVED = "Non ho creato il file: il salvataggio nella chat non è riuscito."
+# What the tools answer the model and the person in the English app (2026-11-29), keyed by the Italian.
+ENGLISH = {
+    TOTALS_NOTE: 'The sums in "totals" are exact sums over all {} rows found, the ones not shown included: use them as they are.',
+    NO_ROWS_NOTE: 'No row found: no total computed, do not give numbers as computed from the file. '
+                  'Columns: {}; to add up a column search for its name, with also to filter (for example a year).',
+    MORE_NEXT: 'offset={} (the next ones) or last={} (the last ones)',
+    MORE_FIRST: 'offset=0 (from the first)',
+    PARTIAL_NOTE: 'Partial result: showing the rows found from {} to {} of {}. The first and the last row found are in "first" '
+                  'and "last". For the others call search_document again with {}.',
+    'Serve il testo da cercare.': 'The text to search for is needed.',
+    'Nessun documento allegato da leggere in questa chat.': 'No attached document to read in this chat.',
+    NO_TABLE: 'No attached table (CSV, TSV, Excel, XML) in this chat. Give no figures: tell the person the table could not be read.',
+    NO_ENGINE: "Earendel's table engine is not answering now. Give no figures: tell the person the table could not be queried.",
+    UNPREPARED: 'I cannot prepare the table: {}. Tell the person in these words and give no figures.',
+    'Non ho creato il file: manca il contenuto completo.': 'I did not create the file: the complete content is missing.',
+    'Non ho creato il file: questo turno non richiede una creazione esplicita.': 'I did not create the file: this turn does not ask for an explicit creation.',
+    "Non ho creato il file: manca l'utente della chat.": "I did not create the file: the chat's user is missing.",
+    NOT_SAVED: 'I did not create the file: saving in the chat failed.',
+    'Non ho creato niente: serve un nome di file, per esempio nota.txt.': 'I created nothing: a file name is needed, for example note.txt.',
+    'Non ho creato niente: il testo è troppo lungo.': 'I created nothing: the text is too long.',
+}
+
+
+def say(text):
+    """`text` in Earendel's language: its English in English, the Italian as given otherwise."""
+    return ENGLISH.get(text, text) if earendel_english() else text
 
 
 class Tools:
@@ -221,7 +256,7 @@ class Tools:
         :param where: Facoltativo, solo per le tabelle: tiene le righe che rispettano condizioni "colonna operatore valore" separate da ";", con = != > >= < <= e un numero, una data (gg/mm/aaaa o oggi) o un testo, per esempio "Importo > 100; Data < oggi"
         """
         if not isinstance(text, str) or not text.strip():
-            return json.dumps({'error': 'Serve il testo da cercare.'})
+            return json.dumps({'error': say('Serve il testo da cercare.')})
         accessible = ACCESSIBLE_FILES
         if accessible is None:
             from open_webui.tools.builtin import _get_accessible_chat_files as accessible
@@ -242,7 +277,7 @@ class Tools:
                 found = await asyncio.to_thread(search_text, content, text, also, ignore_case, SEARCH_LINES, offset, last)
                 results.append({'name': item.get('name') or file.filename, **found})
         if not results:
-            return json.dumps({'error': 'Nessun documento allegato da leggere in questa chat.'}, ensure_ascii=False)
+            return json.dumps({'error': say('Nessun documento allegato da leggere in questa chat.')}, ensure_ascii=False)
         summary = {'files': results, 'occurrences': sum(r['occurrences'] for r in results),
                    'lines_found': sum(r['lines_found'] for r in results),
                    'truncated': any(r['truncated'] for r in results)}
@@ -273,8 +308,7 @@ class Tools:
         found = [(item, f) for item, f in await accessible(chat_files(__files__), __user__)
                  if earendel_tabular is not None and earendel_tabular.is_table_name(item.get('name') or f.filename or '')]
         if not found:
-            return json.dumps({'error': 'Nessuna tabella allegata (CSV, TSV, Excel, XML) in questa chat. Non dare cifre: '
-                                        "di' alla persona che la tabella non si è potuta leggere."}, ensure_ascii=False)
+            return json.dumps({'error': say(NO_TABLE)}, ensure_ascii=False)
         names = [item.get('name') or f.filename for item, f in found]
         wanted = (file or '').strip().casefold()
         index = next((i for i, n in enumerate(names) if wanted and wanted in n.casefold()), 0)
@@ -284,8 +318,7 @@ class Tools:
         sql = sql.strip() if isinstance(sql, str) else ''
         result = await asyncio.to_thread(ask, path, name, sql or None, limit)
         if not isinstance(result, dict):
-            return json.dumps({'error': 'Il motore delle tabelle di Earendel non risponde ora. Non dare cifre: di\' alla '
-                                        'persona che la tabella non si è potuta interrogare.'}, ensure_ascii=False)
+            return json.dumps({'error': say(NO_ENGINE)}, ensure_ascii=False)
         chat_id = (__metadata__ or {}).get('chat_id') if isinstance(__metadata__, dict) else None
         if result.get('ok'):
             # The figures the answer may quote (earendel_tabular.guarded_answer, the filter's outlet).
@@ -299,8 +332,7 @@ class Tools:
             await __event_emitter__({'type': 'status', 'data': {'description': earendel_tabular.query_line(name, sql[:300]), 'done': True}})
         if not result.get('ok') and result.get('reason') not in (None, 'query_failed'):
             # Not prepared (unreadable, too large…): the person reads why, and no figure is given.
-            return json.dumps({'error': f"Non riesco a preparare la tabella: {result.get('detail') or result.get('reason')}. "
-                                        "Dillo alla persona con queste parole e non dare cifre."}, ensure_ascii=False)
+            return json.dumps({'error': say(UNPREPARED).format(result.get('detail') or result.get('reason'))}, ensure_ascii=False)
         if not sql and result.get('ok'):
             result = {'ok': True, 'card': result.get('card_text', '')}
         result['file'] = name
@@ -358,9 +390,9 @@ class Tools:
             if path != skill['name'] or (skill['skill_id'] == SKILL_ID and content != skill['content']):
                 return denied('input_mismatch')
         if not isinstance(path, str) or not isinstance(content, str):
-            return denied('input_mismatch') if guarded else 'Non ho creato il file: manca il contenuto completo.'
+            return denied('input_mismatch') if guarded else say('Non ho creato il file: manca il contenuto completo.')
         if isinstance(__metadata__, dict) and 'earendel_file_contract' in __metadata__ and not __metadata__['earendel_file_contract']:
-            return 'Non ho creato il file: questo turno non richiede una creazione esplicita.'
+            return say('Non ho creato il file: questo turno non richiede una creazione esplicita.')
         try:
             if guarded and skill['skill_id'] == FRONTEND_ID:
                 name, payload = skill['name'], render_prototype(content, skill)
@@ -370,7 +402,7 @@ class Tools:
             return denied('invalid_design') if guarded and skill['skill_id'] == FRONTEND_ID else str(error)
         user_id = field(__user__, "id")
         if not user_id:
-            return "Non ho creato il file: manca l'utente della chat."
+            return say("Non ho creato il file: manca l'utente della chat.")
         message_id = ""
         if isinstance(__metadata__, dict):
             message_id = str(__metadata__.get("message_id") or __metadata__.get("assistant_message_id") or "")
@@ -385,7 +417,7 @@ class Tools:
         if state == "wait":
             result = await info
             if not result:
-                return denied('storage_failed') if guarded else "Non ho creato il file: il salvataggio nella chat non è riuscito."
+                return denied('storage_failed') if guarded else say(NOT_SAVED)
             if guarded and not matches_skill_receipt(result, skill, payload):
                 return denied('input_mismatch')
             return completed(result)
@@ -396,7 +428,7 @@ class Tools:
             raise
         except Exception:
             fail_write(key)
-            return denied('storage_failed') if guarded else "Non ho creato il file: il salvataggio nella chat non è riuscito."
+            return denied('storage_failed') if guarded else say(NOT_SAVED)
         card = {
             "type": "file",
             "id": file_id,
@@ -465,9 +497,9 @@ def field(value, key: str) -> str:
 def prepare(path: str, content: str) -> tuple[str, bytes]:
     name = path.strip().replace("\\", "/").split("/")[-1].strip()
     if not name or name in (".", "..") or "\x00" in name or len(name) > 180:
-        raise ValueError("Non ho creato niente: serve un nome di file, per esempio nota.txt.")
+        raise ValueError(say("Non ho creato niente: serve un nome di file, per esempio nota.txt."))
     if len(content) > MAX_CHARS:
-        raise ValueError("Non ho creato niente: il testo è troppo lungo.")
+        raise ValueError(say("Non ho creato niente: il testo è troppo lungo."))
     suffix = name[name.rfind(".") :].lower() if "." in name else ""
     payload = render(suffix, content)
     if not payload:
@@ -716,6 +748,32 @@ def zip_bytes(parts: dict[str, str]) -> bytes:
             archive.writestr(name, body.encode("utf-8"))
     return buffer.getvalue()
 
+
+
+# The tools as the model reads them in the English app (Open WebUI builds each tool's description from
+# its docstring when it loads this module), the same parameters in the same order.
+TOOL_DOCS_EN = {
+    'search_document': """Search an exact text in the documents attached to the chat and count the occurrences, with the lines found. In a table it also gives the exact sums of the numeric columns of the lines found. Always use it to count, list every time something appears or add up data from an attached document: answer from the result, do not count by eye.
+:param text: The text to search for, for example the name of a company or a person; in a table, a column's name takes all the rows
+:param also: Optional: a second text that must be on the same line, for example a year such as 2016
+:param ignore_case: Whether to ignore upper and lower case (usually yes)
+:param offset: Optional: how many lines found to skip, to read the rest of a partial result
+:param last: Optional: show only the last N lines found
+:param where: Optional, tables only: keeps the rows that meet conditions "column operator value" separated by ";", with = != > >= < <= and a number, a date (dd/mm/yyyy or oggi) or a text, for example "Importo > 100; Data < oggi"
+""",
+    'query_table': """Answers from an attached table (CSV, TSV, Excel, XML) of any size without reading all of it: without sql it gives the columns, types and first rows; with sql it runs a SELECT (DuckDB) on all the rows and gives exact results. Use it for every total, count, ranking, filter or grouping by date on a table, and answer from the result. If there is a currency column, filter or group by currency; if the result carries a warning, report it.
+:param sql: A SELECT on table t (in an Excel file, on the sheet names given by the card), column names in double quotes, for example SELECT "Cliente", sum("Importo") FROM t GROUP BY ALL ORDER BY 2 DESC LIMIT 10; dates: "Scadenza" < oggi() - INTERVAL 90 DAY
+:param file: Optional: the file's name, if more tables are attached
+:param limit: Optional: how many rows to show, at most 200
+""",
+    'write_file': """Creates a file in the chat, ready to open and download. Use it every time a file of any type needs to be created, saved or exported.
+:param path: Only for an exact TXT from a block leave this argument out; in the other cases the file's name, for example note.txt, report.pdf, data.xlsx or code/script.py
+:param content: The complete content. Only for an exact TXT export from a block, leave this argument out: the text is already in the request. In the other cases it is required. For pdf, docx and xlsx pass the document's text.
+""",
+}
+if earendel_english():
+    for _name, _doc in TOOL_DOCS_EN.items():
+        getattr(Tools, _name).__doc__ = _doc
 
 if __name__ == "__main__":
     name, payload = prepare("note/ciao.txt", "ciao àèé\n")

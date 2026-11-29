@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 
 from reasoning import _text_of, apply_request, choose
 from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_input_error, skill_unavailable
-from frontend_prototype import FRONTEND_ID, FRONTEND_INSTRUCTION
+from frontend_prototype import FRONTEND_ID, FRONTEND_INSTRUCTION, FRONTEND_INSTRUCTION_EN
 from developer_intent import developer_request
 
 try:  # next to Open WebUI in the chat bundle (scripts/earendel_tabular.py)
@@ -626,7 +626,19 @@ ENGLISH = {
     "Prototipo frontend non disponibile: verifica modello locale e strumenti Earendel aggiornati.":
         "Frontend prototype not available: check the local model and that Earendel's tools are up to date.",
     "motivo sconosciuto": "unknown reason",
+    # What the model is told (2026-11-29: Italian notes and reminders reached the model in the English app).
+    OPEN_REMINDER: " [For an open question: one query for every figure you will cite, grouped as the sentence "
+                   "presents it (a total per client: GROUP BY client; a single invoice: say so), and the row's currency.]",
+    TABLE_REMINDER: "\n\n[Earendel: the rows of the attached table are not here. For every figure call query_table "
+                    "with a SELECT and answer only from its result; if there is a currency column, filter or group by currency.]",
+    UNPREPARED_NOTE: UNPREPARED_NOTE.replace("<motivo>", "<reason>"),
+    NO_TOOLS_NOTE: "[In this chat you have no tools that change or run files. Do not write steps, plans, diffs or "
+                   "command results, and do not say you changed, created or ran something. If the person asks to "
+                   "change the program, tell them I do it in the project.]",
+    "Crea il file TXT esatto già acquisito da questo turno. Chiama write_file senza argomenti; nome e contenuto sono già validati.":
+        "Create the exact TXT file already acquired in this turn. Call write_file with no arguments; name and content are already validated.",
 }
+EXACT_TXT_TURN = "Crea il file TXT esatto già acquisito da questo turno. Chiama write_file senza argomenti; nome e contenuto sono già validati."
 
 
 def say(text):
@@ -1067,7 +1079,7 @@ class Filter:
             raise ValueError(say(skill_unavailable(contract)))
         if contract['skill_id'] == FRONTEND_ID:
             body['tools'] = [{'type': 'function', 'function': {
-                **tools[0]['function'], 'description': FRONTEND_INSTRUCTION,
+                **tools[0]['function'], 'description': FRONTEND_INSTRUCTION_EN if app_language() == 'en' else FRONTEND_INSTRUCTION,
                 'parameters': {'type': 'object', 'properties': {'content': {
                     'type': 'string', 'description': 'Complete design JSON matching the required schema; no Markdown fences.'}},
                     'required': ['content'], 'additionalProperties': False},
@@ -1129,7 +1141,7 @@ class Filter:
         if isinstance(__metadata__, dict):
             __metadata__['earendel_file_contract'] = contract
         if drop_job_views(body):
-            add_system_note(body, NO_TOOLS_NOTE)
+            add_system_note(body, say(NO_TOOLS_NOTE))
         question = next((_text_of(m.get("content")) for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"), "")
         tables = []
         found = await choose_file_context(body, question=question, tables=tables, user=__user__)
@@ -1143,9 +1155,9 @@ class Filter:
             add_system_note(body, figures)
         if found.get("cards"):
             add_system_note(body, QUERY_NOTE)
-            remind_last_user(body, TABLE_REMINDER + (OPEN_REMINDER if OPEN_QUESTION.search(question or "") else ""))
+            remind_last_user(body, say(TABLE_REMINDER) + (say(OPEN_REMINDER) if OPEN_QUESTION.search(question or "") else ""))
         if found.get("unprepared"):
-            add_system_note(body, UNPREPARED_NOTE.format(line=say(UNPREPARED_LINE)))
+            add_system_note(body, say(UNPREPARED_NOTE).format(line=say(UNPREPARED_LINE)))
         if earendel_tabular is not None:
             # The outlet keeps this turn's answer to figures from queries, the card or the exact figures.
             chat_id = (__metadata__ or {}).get("chat_id") if isinstance(__metadata__, dict) else None
@@ -1189,8 +1201,7 @@ class Filter:
             if contract['skill_id'] == FRONTEND_ID:
                 return body
             body['messages'] = [m for m in body['messages'] if m.get('role') == 'system'] + [
-                {'role': 'user', 'content': 'Crea il file TXT esatto già acquisito da questo turno. '
-                 'Chiama write_file senza argomenti; nome e contenuto sono già validati.'}]
+                {'role': 'user', 'content': say(EXACT_TXT_TURN)}]
         return body
 
     async def outlet(self, body, __event_emitter__=None, __user__=None):
