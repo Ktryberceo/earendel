@@ -22,6 +22,8 @@ from developer_review import with_reconsideration
 from developer_workspace import Workspace
 
 EVIDENCE = ROOT / 'output/ear-102/review-tools-dev-2026-10-10/first-retry'
+RECORDED_RUNS = (ROOT / 'output/ear-102').is_dir()
+RECORDED_RUNS_ABSENT = 'the recorded EAR-102 runs of 2026-10-10 (output/ear-102) are not in the public repository: they hold the development Mac\'s paths, and these tests check their exact bytes; they run where that folder exists'
 
 
 # These tests exercise the plan context's overflow, compaction and fallbacks with fixtures sized
@@ -43,6 +45,7 @@ def tearDownModule():
         budget_patch.stop()
 
 
+@unittest.skipUnless(RECORDED_RUNS, RECORDED_RUNS_ABSENT)
 class LargeActualContextTests(unittest.TestCase):
     def setUp(self):
         self.campaign = json.loads((EVIDENCE / 'campaign.json').read_text())

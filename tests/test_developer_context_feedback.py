@@ -19,6 +19,8 @@ from developer_review import with_reconsideration, RECONSIDERATION_BYTES
 from developer_context import decode_context, context_size
 
 EVIDENCE = ROOT / 'output/ear-102/sqlite-context-repair-2026-10-10'
+RECORDED_RUNS = (ROOT / 'output/ear-102').is_dir()
+RECORDED_RUNS_ABSENT = 'the recorded EAR-102 runs of 2026-10-10 (output/ear-102) are not in the public repository: they hold the development Mac\'s paths, and these tests check their exact bytes; they run where that folder exists'
 REQUEST = 'Modifica il backend Node del progetto chiamato progetto-26ffee7cb180 e migra la copia SQLite selezionata da v1 a v2. Conserva i sorgenti esistenti e le assertion dei test. Produci migration.sql e test significativi: aggiungi canonical_email TEXT NOT NULL senza DEFAULT, backfill lower(trim(email)) e indice UNIQUE su canonical_email; conserva id, name, email e tutte le righe. Transazione e user_version sono controllati dall’host: non gestirli nel SQL. Dichiara compatibile il vecchio reader e incompatibile il vecchio INSERT a tre colonne. Non installare dipendenze.'
 BINDING = {'data_id': 'data-77edc01f54174f538754c5a26aa2bde7', 'generation': 1, 'original_sha256': '1c1a775f1de85dbf839d056eb7c7556895b7e4db00e2b6d791dbb5eff72441f6', 'current': {'schema_sha256': '8678a07a25067352ea736eb536f3b29441d37a9924cef586025ffa5a6b75a705', 'sha256': '1c1a775f1de85dbf839d056eb7c7556895b7e4db00e2b6d791dbb5eff72441f6', 'size': 8192, 'tables': [{'columns': [{'name': 'id', 'not_null': False, 'primary_key': 1, 'type': 'INTEGER'}, {'name': 'name', 'not_null': True, 'primary_key': 0, 'type': 'TEXT'}, {'name': 'email', 'not_null': True, 'primary_key': 0, 'type': 'TEXT'}], 'name': 'contacts', 'row_count': 3}], 'user_version': 1}}
 
@@ -65,6 +67,7 @@ def tearDownModule():
         budget_patch.stop()
 
 
+@unittest.skipUnless(RECORDED_RUNS, RECORDED_RUNS_ABSENT)
 class ContextFeedbackTests(unittest.TestCase):
     def setUp(self):
         self.history = json.loads((EVIDENCE / 'terminal-history-1.json').read_text())['history']
