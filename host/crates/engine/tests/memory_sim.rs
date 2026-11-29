@@ -24,7 +24,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use earendel_engine::catalog::{Role, AVAILABLE_MARGIN_GB};
+use earendel_engine::catalog::{Role, AVAILABLE_MARGIN_GB, LOAD_HEADROOM_GB};
 
 /// The Q4_K_M levels the recorded timelines were taken with (2026-10-31 measures): the simulator tests
 /// the policy on them, not the catalog's Q8_0 models of 2026-11-25.
@@ -138,7 +138,7 @@ struct Sim {
 }
 
 fn model(id: &str, role: Role, resident: bool, projector: bool) -> Model {
-    Model { id: id.into(), role, gb: memory_gb(role, 1), cpu_gb: 0.0, loaded: false, busy: false, resident, kept: false, projector, last_used: None }
+    Model { id: id.into(), name: String::new(), role, gb: memory_gb(role, 1), ctx: 262_144, windows: vec![], cpu_gb: 0.0, loaded: false, busy: false, resident, kept: false, projector, last_used: None }
 }
 
 impl Sim {
@@ -208,7 +208,11 @@ impl Sim {
         let loaded = self.loaded_gb();
         let budget = self.budget;
         let now = self.now();
-        let reading = self.settle.reading(now, Reading { strict_gb: Some(strict), macos_gb: Some(strict + self.mem.compress), swap_growth_gb: self.growth() }, loaded);
+        // macOS's figure is the strict one plus what the compressor can still absorb, from the strict one
+        // before it is floored at 0: apps past the RAM have already taken that much of the compressor
+        // (invariant 1 counts RAM + compressor the same way).
+        let macos = (RAM - self.mem.outside - loaded + self.mem.compress).max(0.0);
+        let reading = self.settle.reading(now, Reading { strict_gb: Some(strict), macos_gb: Some(macos), swap_growth_gb: self.growth() }, loaded);
         for m in self.models.iter_mut() {
             m.busy = self.busy_until.get(&m.id).is_some_and(|until| *until > self.t);
             if m.role == Role::Heavy && !m.loaded {
@@ -260,7 +264,7 @@ impl Sim {
         if let Some(g) = self.growth() {
             // On the CPU by its own size (final28b: judged as 0 GB).
             let size = if gb <= 1e-9 { self.models.iter().find(|m| m.id == id).unwrap().cpu_gb } else { gb };
-            if size <= 1e-9 || size + AVAILABLE_MARGIN_GB > self.strict() + 1e-6 {
+            if size <= 1e-9 || size + LOAD_HEADROOM_GB > self.strict() + 1e-6 {
                 self.fail(format!("invariant 1: {id} ({gb:.1} GB) loaded while swap grew {g:.1} GB with {:.1} GB free by the strict figure", self.strict()));
             }
         }
@@ -288,7 +292,7 @@ impl Sim {
     /// Invariant 4: the note's numbers are the decision's, and they say why.
     fn check_note(&self, n: &Note, text: &str) {
         let gb = |v: f64| format!("{v:.1}").replace('.', ",");
-        if !text.contains(&gb(n.need_gb)) && !text.contains(&gb(n.need_gb + AVAILABLE_MARGIN_GB)) {
+        if !text.contains(&gb(n.need_gb)) && !text.contains(&gb(n.need_gb + LOAD_HEADROOM_GB)) {
             self.fail(format!("invariant 4: note without the GB needed ({:.1}): {text}", n.need_gb));
         }
         if n.swap_growth_gb.is_some() {
@@ -309,7 +313,7 @@ impl Sim {
             let idle: f64 = v.models.iter().filter(|m| m.loaded && !m.busy && m.role != Role::Light).map(|m| m.gb).sum();
             let room = v.reading.strict_gb.unwrap().max(v.reading.macos_gb.unwrap());
             let need = memory_gb(Role::Medium, 1);
-            need + AVAILABLE_MARGIN_GB <= room + idle && self.loaded_gb() - idle + need <= self.budget
+            need + LOAD_HEADROOM_GB <= room + idle && self.loaded_gb() - idle + need <= self.budget
         });
         // Invariant 7's oracle: outside memory settled, Heavy fits by what the Mac holds now once the
         // idle models leave (the strict figure alone while swap grows).
@@ -317,7 +321,7 @@ impl Sim {
             let idle: f64 = self.models.iter().filter(|m| m.loaded && !m.busy && m.role != Role::Heavy).map(|m| m.gb).sum();
             let need = v.model(&id).unwrap().gb;
             let reclaim = if v.reading.swap_growth_gb.is_some() { 0.0 } else { self.mem.compress };
-            need + AVAILABLE_MARGIN_GB <= self.strict() + reclaim + idle && self.loaded_gb() - idle + need <= self.budget
+            need + LOAD_HEADROOM_GB <= self.strict() + reclaim + idle && self.loaded_gb() - idle + need <= self.budget
         });
         self.yielded = self.policy.light_yields();
         let decision = self.policy.admit(&v, &id, explicit, preload, self.now());
@@ -634,7 +638,10 @@ fn compile_load_with_macos_half_free_and_swap_steady_lets_heavy_load() {
 /// left)», and swap grew 15.6 -> 21.5 GB once the new copies took their memory back.
 #[test]
 fn a_restart_s_moment_of_free_memory_loads_nothing() {
-    let mut s = Sim::new("restart", APPS_TIGHT, (14.8, 22.0));
+    // Apps a little larger than APPS_TIGHT, so Light and Heavy do not fit together with the load figure
+    // (37.72 GB by macOS's figure, 38.44 needed): the final27s state, Heavy alone and Light yielding.
+    // With APPS_TIGHT they fitted once the 5 GB planning margin was no longer asked at load time.
+    let mut s = Sim::new("restart", Mem { outside: 37.0, compress: 6.0 }, (14.8, 22.0));
     s.run(&[Start, Wait(6)]);
     assert!(s.loaded(Role::Heavy) && !s.loaded(Role::Light), "Heavy first, Light yields");
     s.run(&[Restart(7.0), Wait(1), Restart(7.0), Wait(3), Chat(Role::Heavy)]);

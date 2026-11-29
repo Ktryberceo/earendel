@@ -69,8 +69,18 @@ pub fn slots_for_memory(role: Role, memory_bytes: u64) -> u32 {
     (1..=3).rev().find(|n| memory_gb(Role::Heavy, *n) <= room).unwrap_or(1)
 }
 
-/// GB left free beside the models when Heavy's slots are chosen from the memory macOS has now.
+/// The planning margin: GB left free beside a model when deciding which models a Mac of a given size
+/// works on ([`Catalog::for_budget`], plan.rs), and beside the extras of a load (Heavy's second slot,
+/// the documents model on the GPU). Not what a load asks of the memory free now: that is
+/// [`LOAD_HEADROOM_GB`].
 pub const AVAILABLE_MARGIN_GB: f64 = 5.0;
+
+/// GB a load asks macOS to have free beyond the model's own measured cost (policy.rs `fit`): what a load
+/// really takes on top of llama-server's measure, the gap between the Mac's wired memory and that cost
+/// measured on six loads at 256K, 0.3-1.5 GB ([`crate::plan::NEED_MARGIN_GB`]), plus 0.5 GB of safety.
+/// Live use 2026-11-29: with the 5 GB planning margin at load time Inkling 2 Mini (38.82 GB) needed
+/// 43.82 GB free, macOS had 43.78, and Arc Heavy waited ten minutes while Arc Light answered.
+pub const LOAD_HEADROOM_GB: f64 = crate::plan::NEED_MARGIN_GB + 0.5;
 
 /// Heavy's slots for the load about to happen, at most `cap` ([`slots_for_memory`]): as many as fit
 /// in the memory macOS has available now ([`crate::memory`], beside the models already loaded),

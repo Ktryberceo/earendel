@@ -6,7 +6,7 @@
 //! rather than swapped); no code is taken from it.
 
 use earendel_i18n::trf;
-use crate::catalog::{entry_memory_gb, Entry, Role, AVAILABLE_MARGIN_GB};
+use crate::catalog::{entry_memory_gb, Entry, Role, AVAILABLE_MARGIN_GB, LOAD_HEADROOM_GB};
 
 /// The reserve is at least this many GB: the least macOS, Docker and the apps hold (this Mac idle,
 /// Docker on: 6.4-7.0 GB wired; output/classifica-modelli/RAPPORTO.md, «Regola della RAM»).
@@ -68,8 +68,8 @@ pub const MAC_MEMORY_GIB: [u32; 13] = [8, 16, 18, 24, 32, 36, 48, 64, 96, 128, 1
 #[derive(Debug, Clone, PartialEq)]
 pub enum MacCheck {
     Fits,
-    /// Light fits this Mac, but macOS has less free now than Light and the engine's margin
-    /// ([`AVAILABLE_MARGIN_GB`]): it loads once apps are closed.
+    /// Light fits this Mac, but macOS has less free now than Light and what a load needs beside it
+    /// ([`LOAD_HEADROOM_GB`]): it loads once apps are closed.
     Tight { need_gb: f64, available_gb: f64 },
     /// Light can never fit: the smallest Mac sold ([`MAC_MEMORY_GIB`]) whose budget, with the same
     /// reserve, holds it.
@@ -86,7 +86,7 @@ pub fn mac_check(fit: &MacFit, reserve_gb: Option<f64>, available_gb: Option<f64
         let smallest_mac_gib = smallest.unwrap_or_else(|| (fit.min_memory_gb * 1e9 / 1_073_741_824.0).ceil() as u32);
         return MacCheck::Small { smallest_mac_gib };
     }
-    let need_gb = fit.need_gb + AVAILABLE_MARGIN_GB;
+    let need_gb = fit.need_gb + LOAD_HEADROOM_GB;
     match available_gb {
         Some(available_gb) if available_gb < need_gb => MacCheck::Tight { need_gb, available_gb },
         _ => MacCheck::Fits,

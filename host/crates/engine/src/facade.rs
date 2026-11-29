@@ -116,6 +116,10 @@ pub struct FacadeConfig {
     /// Called before a load whose slots change (router id, slots): the preset is rewritten and the
     /// router reloads it.
     pub on_slots: Option<Arc<dyn Fn(&str, u32) + Send + Sync>>,
+    /// Called before a load whose window changes (router id, the smaller window and the ubatch measured
+    /// there, or `None` back to the catalog's): the preset is rewritten and the router reloads it
+    /// ([`crate::policy::Policy::window`]).
+    pub on_window: Option<Arc<dyn Fn(&str, Option<(u32, Option<u32>)>) + Send + Sync>>,
     /// Called before the documents model loads when it goes on the GPU (false) or back on the CPU
     /// (true): the preset is rewritten and the router reloads it.
     pub on_placement: Option<Arc<dyn Fn(&str, bool) + Send + Sync>>,
@@ -206,6 +210,7 @@ impl FacadeConfig {
             reclaimable_memory: None,
             swap: None,
             on_slots: None,
+            on_window: None,
             on_placement: None,
             // Two minutes: it is loaded for a document and stays out of the chat models' way.
             // Ten minutes: two minutes reloaded it cold for a follow-up question (final22).
@@ -266,6 +271,11 @@ struct Inner {
     rewarm_after: Mutex<HashMap<String, Instant>>,
     /// Slots each model (router id) has now: the catalog's, or fewer chosen at its last load.
     slots_now: Mutex<HashMap<String, u32>>,
+    /// The smaller window (and its GB at one slot) each model's preset says now, chosen at its last load
+    /// ([`apply_window`]); none: the catalog's.
+    window_now: Mutex<HashMap<String, (u32, f64)>>,
+    /// The note of a load at a smaller window not yet given with an answer of that model.
+    window_untold: Mutex<HashMap<String, String>>,
     /// Whether a CPU model (the documents model) runs on the CPU now (true) or was put on the GPU.
     on_cpu_now: Mutex<HashMap<String, bool>>,
     /// One decision about memory at a time: requests arriving together each unloaded the same
@@ -366,6 +376,8 @@ impl Facade {
             keep: Mutex::new(HashMap::new()),
             rewarm_after: Mutex::new(HashMap::new()),
             slots_now: Mutex::new(HashMap::new()),
+            window_now: Mutex::new(HashMap::new()),
+            window_untold: Mutex::new(HashMap::new()),
             on_cpu_now: Mutex::new(HashMap::new()),
             room: Mutex::new(()),
             unloaded_at: Mutex::new(HashMap::new()),
@@ -704,8 +716,75 @@ fn catalog_now(inner: &Inner) -> Arc<Catalog> {
     inner.catalog.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// GB `id` takes as its preset says now: at the smaller window of its last load ([`apply_window`]) when
+/// it has one. For a model loaded or loading; a load still to come is judged at its planned window
+/// ([`planned_memory_of`]).
 fn memory_of(inner: &Inner, id: &str) -> Option<f64> {
-    catalog_now(inner).entries.iter().find(|e| e.router_id() == id).map(|e| if runs_on_cpu(inner, e) { 0.0 } else { crate::catalog::entry_memory_gb(e, slots_of(inner, e)) })
+    let window = inner.window_now.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|w| w.1);
+    catalog_now(inner).entries.iter().find(|e| e.router_id() == id).map(|e| match window {
+        _ if runs_on_cpu(inner, e) => 0.0,
+        // One slot at a smaller window: the per-slot cost is measured at the planned one only.
+        Some(gb) => gb,
+        None => crate::catalog::entry_memory_gb(e, slots_of(inner, e)),
+    })
+}
+
+/// GB `e` takes at its planned window, whatever window its last load had.
+fn planned_memory_of(inner: &Inner, e: &Entry) -> f64 {
+    if runs_on_cpu(inner, e) { 0.0 } else { crate::catalog::entry_memory_gb(e, slots_of(inner, e)) }
+}
+
+/// The window `e` is served at now: the smaller one of its last load, else the catalog's.
+fn ctx_now(inner: &Inner, e: &Entry) -> u32 {
+    inner.window_now.lock().unwrap_or_else(|e| e.into_inner()).get(&e.router_id()).map_or(e.ctx, |w| w.0)
+}
+
+/// The smaller measured windows `e` may load at (policy `Model::windows`): its catalog costs below its
+/// planned window, never for a person's own file («Usa per»), whose costs are not the catalog's.
+fn windows_of(e: &Entry) -> Vec<(u32, f64)> {
+    if e.file.is_some() {
+        return Vec::new();
+    }
+    e.costs.iter().filter(|(ctx, _, _)| *ctx < e.ctx && *ctx >= crate::catalog::JOB_MIN_CTX).map(|(ctx, gb, _)| (*ctx, *gb)).collect()
+}
+
+/// Before `id` loads, after the policy decided it ([`crate::policy::Policy::window`]): its preset takes
+/// the window of that decision, the smaller one or back to the planned one, and a smaller one leaves its
+/// note for the next answer. Never called for a loaded model: a window never changes under a job.
+fn apply_window(inner: &Inner, id: &str) {
+    let chosen = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).window(id).cloned();
+    let cat = catalog_now(inner);
+    let Some(e) = cat.entries.iter().find(|e| e.router_id() == id) else { return };
+    let before = inner.window_now.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied();
+    let after = chosen.as_ref().map(|w| (w.ctx, w.gb));
+    match &chosen {
+        Some(w) => {
+            eprintln!("[earendel-engine] {id}: loads at a window of {} instead of {} ({:.1} GB free, {:.1} needed at {})", w.ctx, w.planned_ctx, w.free_gb, w.planned_need_gb, w.planned_ctx);
+            inner.window_untold.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), w.note());
+        }
+        None => {
+            inner.window_untold.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        }
+    }
+    if before.map(|w| w.0) == after.map(|w| w.0) {
+        return;
+    }
+    {
+        let mut now = inner.window_now.lock().unwrap_or_else(|e| e.into_inner());
+        match after {
+            Some(w) => now.insert(id.to_string(), w),
+            None => now.remove(id),
+        };
+    }
+    let window = after.map(|(ctx, _)| (ctx, e.costs.iter().find(|(c, _, _)| *c == ctx).map_or(e.ubatch, |(_, _, u)| *u)));
+    if let Some(set) = &inner.cfg.on_window {
+        set(id, window);
+    }
+}
+
+/// The note of a load at a smaller window, once, for the first answer `id` gives after it.
+fn take_window_note(inner: &Inner, id: &str) -> Option<String> {
+    inner.window_untold.lock().unwrap_or_else(|e| e.into_inner()).remove(id)
 }
 
 /// The slots `e` has now.
@@ -780,7 +859,7 @@ fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)], settled:
             .filter(|m| m != id && !loaded(m))
             .filter(|m| keep.get(m).is_some_and(|k| k.forever) || catalog_now(inner).entries.iter().any(|e| e.router_id() == *m && e.role == Role::Light))
             .filter(|m| !(held && is_light(inner, m)))
-            .filter_map(|m| memory_of(inner, &m))
+            .filter_map(|m| catalog_now(inner).entries.iter().find(|e| e.router_id() == m).map(|e| planned_memory_of(inner, e)))
             .sum()
     };
     let cap = if inner.pressure_capped.load(Ordering::SeqCst) { 1 } else { e.slots.max(1) };
@@ -903,7 +982,9 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
         .entries
         .iter()
         .map(|e| match e.role {
-            Role::Heavy if !loaded(&e.router_id()) => planned_slots(inner, e, models, Some(reading)).map_or_else(|| memory_of(inner, &e.router_id()).unwrap_or(0.0), |(n, ..)| crate::catalog::entry_memory_gb(e, n)),
+            Role::Heavy if !loaded(&e.router_id()) => planned_slots(inner, e, models, Some(reading)).map_or_else(|| planned_memory_of(inner, e), |(n, ..)| crate::catalog::entry_memory_gb(e, n)),
+            // A model not loaded is judged at its planned window: the policy chooses a smaller one.
+            _ if !loaded(&e.router_id()) => planned_memory_of(inner, e),
             _ => memory_of(inner, &e.router_id()).unwrap_or(0.0),
         })
         .collect();
@@ -917,6 +998,9 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
             let id = e.router_id();
             let k = keep.get(&id);
             Some(crate::policy::Model {
+                name: if e.file.is_some() { level_model_name(e) } else { e.title() },
+                ctx: e.ctx,
+                windows: windows_of(e),
                 loaded: loaded(&id),
                 busy: k.is_some_and(|k| k.inflight > 0),
                 resident: plan.as_ref().is_some_and(|p| p.is_resident(&id)),
@@ -1525,8 +1609,11 @@ fn rewarm(inner: &Inner) {
         eprintln!("[earendel-engine] {id} not loaded again: {why}");
         return;
     }
+    if v.model(&id).is_some_and(|m| !m.loaded) {
+        apply_window(inner, &id);
+    }
     choose_slots(inner, &id);
-    let need = v.model(&id).map_or(0.0, |m| m.gb);
+    let need = memory_of(inner, &id).unwrap_or_else(|| v.model(&id).map_or(0.0, |m| m.gb));
     let used: f64 = v.models.iter().filter(|m| m.loaded).map(|m| m.gb).sum();
     eprintln!("[earendel-engine] {id} loaded again ({need:.1} GB, {used:.1} GB loaded)");
     if let Err(err) = load(inner, &id) {
@@ -1965,8 +2052,10 @@ fn ps(inner: &Inner) -> Response {
         let cat = catalog_now(inner);
         let Some(e) = cat.entries.iter().find(|e| e.router_id() == id) else { continue };
         let Ok(r) = inner.cfg.store.resolve(e) else { continue };
-        // What it takes: llama-server's own measure with the slots it has now (memory_gb).
-        let size = (crate::catalog::entry_memory_gb(e, slots_of(inner, e)) * 1e9) as u64;
+        // What it takes: llama-server's own measure with the slots it has now (memory_gb), at the smaller
+        // window of its last load when it has one.
+        let window = inner.window_now.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|w| w.1);
+        let size = (window.unwrap_or_else(|| crate::catalog::entry_memory_gb(e, slots_of(inner, e))) * 1e9) as u64;
         let expires = match keep.get(&id) {
             Some(k) if k.forever => "2318-01-01T00:00:00.000000000Z".to_string(),
             Some(Keep { deadline: Some(d), .. }) => {
@@ -1981,7 +2070,7 @@ fn ps(inner: &Inner) -> Response {
         m["size"] = json!(size);
         m["size_vram"] = json!(size);
         m["expires_at"] = json!(expires);
-        m["context_length"] = json!(e.ctx);
+        m["context_length"] = json!(ctx_now(inner, e));
         // The host's classifier reasons first only on a model measured to gain from it (a person's
         // own file in the level is not).
         m["router_thinks"] = json!(e.router_thinks && e.file.is_none());
@@ -2005,7 +2094,7 @@ fn show(inner: &Inner, body: &Value) -> Response {
     let arch = metadata(inner, &r).and_then(|m| m.get("general.architecture").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
     let mut info = Map::new();
     info.insert("general.architecture".into(), json!(arch));
-    info.insert(format!("{arch}.context_length"), json!(r.entry.ctx));
+    info.insert(format!("{arch}.context_length"), json!(ctx_now(inner, &r.entry)));
     Response::json(
         200,
         &json!({
@@ -2436,7 +2525,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     let mut body = body;
     let mut extra = extra;
     if mode == Mode::Chat {
-        let ctx = body["model"].as_str().and_then(|n| catalog_now(inner).find(n).map(|e| e.ctx)).unwrap_or(crate::catalog::NATIVE_CTX);
+        let ctx = body["model"].as_str().and_then(|n| catalog_now(inner).find(n).map(|e| ctx_now(inner, e))).unwrap_or(crate::catalog::NATIVE_CTX);
         let pages = limit_pages(&mut body, ctx);
         if pages.changed {
             eprintln!("[earendel-engine] web pages in this turn held to {} of {} characters", earendel_host::chat_server::CHAT_PAGES_PER_ANSWER, earendel_host::chat_server::chat_page_chars(ctx));
@@ -2507,6 +2596,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         policy_log(inner);
         match decision {
             crate::policy::Decision::Use { id: by, unload: leave, note: why } => {
+                // Its window, smaller or back to the planned one, before it loads; never under a loaded model.
+                if v.model(&by).is_some_and(|m| !m.loaded) {
+                    apply_window(inner, &by);
+                }
                 let switched = if inner.cfg.one_model { level_switch(inner, &v, &by, &leave) } else { Ok(false) };
                 match switched {
                     // Loaded already: nothing left for the request to load.
@@ -2600,6 +2693,15 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
         return Response::json(200, &f);
     }
+    // The first answer at a smaller window says which and why; never in a JSON answer, a call of the
+    // host's own or a prewarm, which the person does not read.
+    if body["format"].is_null() && !internal_call(&body) && !crate::prewarm::is_prewarm(&body) {
+        if let Some(told) = take_window_note(inner, &id) {
+            note = Some(format!("{}{told}", note.unwrap_or_default()));
+        }
+    }
+    // The window it is served at now bounds its output.
+    r.entry.ctx = ctx_now(inner, &r.entry);
     // What this model's template reads to think more or less (earendel_core::thinking), from its file.
     let family = earendel_core::thinking::family_of(metadata(inner, &r).as_ref());
     let request = match mode {
@@ -4010,7 +4112,7 @@ fn downloads_status(inner: &Inner) -> Response {
             row["title"] = json!(if e.file.is_some() { level_model_name(e) } else { e.title() });
             // Impostazioni › Modelli di Arc: the model itself, not only its download.
             row["quant"] = json!(entry_quantization(e));
-            row["ctx"] = json!(e.ctx);
+            row["ctx"] = json!(ctx_now(inner, e));
             row["slots"] = json!(slots_of(inner, e));
             row["path"] = json!(on_disk.as_ref().map(|r| r.model.display().to_string()));
             row["size_bytes"] = json!(on_disk.as_ref().map(|r| r.size));

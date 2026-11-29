@@ -1563,7 +1563,7 @@ fn a_heavy_file_loads_at_the_start_with_the_slots_its_own_size_allows() {
     assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "43.5 GB at two slots is past 41.23");
 }
 
-/// The same start with the Mac really short of memory (30 GB free for 38.8 + 5): the preload answers at
+/// The same start with the Mac really short of memory (30 GB free for 38.8 + 2.0): the preload answers at
 /// once («deferred», it loads by itself), and the setup's short question is refused at once with the
 /// reason and what happens next, which the window shows; nothing waits silently.
 #[test]
@@ -1588,7 +1588,10 @@ fn a_heavy_file_short_of_memory_answers_at_once_with_the_reason() {
     let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "prompt": "Capitale della Francia?", "stream": false, "keep_alive": -1})));
     let text = String::from_utf8_lossy(&body).to_string();
     assert_eq!(status, 503, "{text}");
-    assert!(text.contains("43,8") && text.contains("si carica da solo"), "one slot's 38.8 + 5 GB, and what happens next: {text}");
+    // One slot's 38.82 and the load figure (2.0). Until 2026-11-29 the 5 GB planning margin was asked at
+    // load time too («43,8»): that was the bug that kept Arc Heavy waiting.
+    assert!(text.contains("40,8") && text.contains("si carica da solo"), "one slot's 38.8 + 2.0 GB, and what happens next: {text}");
+    assert!(text.contains("Qwen3.6 35B-A3B coding") && text.contains("Chiudi un'app"), "the model's name and what the person can do: {text}");
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
 
@@ -1943,12 +1946,12 @@ fn while_swap_grows_the_documents_model_on_the_cpu_is_judged_by_its_size() {
         grower.join().unwrap();
         (status, String::from_utf8_lossy(&body).to_string(), started.elapsed())
     };
-    // 3.77 + 5 = 8.77 GB fit in 30 by the strict figure: no wait.
+    // 3.77 GB and the load figure fit in 30 by the strict figure: no wait.
     let (status, body, took) = growing(30.0);
     assert_eq!(status, 200, "{body}");
     assert!(took < Duration::from_millis(400), "loaded without waiting, took {took:?}");
-    // In 6 GB it does not, and swap keeps growing past the wait: refused with its own size.
-    let (status, body, _) = growing(6.0);
+    // In 5 GB it does not (3.77 + 2.0), and swap keeps growing past the wait: refused with its own size.
+    let (status, body, _) = growing(5.0);
     assert_eq!(status, 503, "{body}");
     assert!(body.contains("servono 3,8 GB") && !body.contains("0,0 GB"), "{body}");
 }
@@ -2836,11 +2839,11 @@ fn a_chat_that_names_medium_unloads_the_idle_heavy_explicitly_and_medium_answers
     assert_eq!(routed, vec![json!("qwen3.8-27b")]);
 }
 
-/// When Medium cannot fit even once the idle Heavy left (here a 30 GB budget: Light 11.1 + Medium
-/// 26.6), the answer comes from a resident and says so plainly; nothing is unloaded.
+/// When Medium cannot fit even once the idle Heavy left (here 28 GB free beside Light: Medium 26.6 and
+/// the load figure need 28.6), the answer comes from a resident and says so plainly; nothing is unloaded.
 #[test]
 fn medium_that_cannot_fit_even_alone_is_answered_by_a_resident_that_says_so() {
-    let w = world_plan(30.0);
+    let w = world_plan(28.0);
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -2875,7 +2878,9 @@ fn medium_chosen_while_heavy_alone_is_resident_replaces_it_when_macos_has_room()
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     assert_eq!(slots_reply(w.port)["light_yields"], json!(true), "the final27p state");
-    *available.lock().unwrap() = 6.0;
+    // The strict figure plus the idle Heavy (3.0 + 25.35) falls short of Medium's 26.56 and the load
+    // figure (in final27p, 6 GB fell short of 26.6 and the 5 GB margin then kept at load time).
+    *available.lock().unwrap() = 3.0;
     *macos.lock().unwrap() = 44.6;
     let medium = json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "Qual è la capitale del Canada?"}]});
     // Swap growing now: the explicit entry waits, and the note says why with the numbers used.
@@ -2897,8 +2902,9 @@ fn medium_chosen_while_heavy_alone_is_resident_replaces_it_when_macos_has_room()
 }
 
 /// The note gives the numbers that decided: with Light alone loaded the budget leaves 30.1 GB, but
-/// macOS has 17 free, 12.0 once the margin is kept, so «ne restano 12,0», never more than it needs.
-/// (With 10 GB Light itself no longer loads: 11.09 + the margin would go to swap.)
+/// macOS has 17 free, 15.0 once the load figure is kept, so «ne restano 15,0», never more than it needs.
+/// (With 10 GB Light itself no longer loads: 11.09 + the load figure would go to swap.) Until 2026-11-29
+/// the 5 GB planning margin was kept at load time too («ne restano 12,0»): that was the bug.
 #[test]
 fn the_note_for_medium_gives_the_numbers_that_refused_it() {
     let w = world_plan(17.0);
@@ -2907,7 +2913,7 @@ fn the_note_for_medium_gives_the_numbers_that_refused_it() {
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let v: Value = serde_json::from_slice(&body).unwrap();
     let text = v["message"]["content"].as_str().unwrap();
-    assert!(text.starts_with("_Arc Medium non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,6 GB, ne restano 12,0 dei 41,2 per i modelli): rispondo con Arc Light._"), "{text}");
+    assert!(text.starts_with("_Arc Medium non entra adesso in memoria accanto ai modelli che restano caricati (servono 26,6 GB, ne restano 15,0 dei 41,2 per i modelli): rispondo con Arc Light._"), "{text}");
 }
 
 #[test]
@@ -3036,13 +3042,13 @@ fn heavy_waits_while_light_and_heavy_do_not_fit_in_the_memory_macos_has_and_load
 #[test]
 fn a_waiting_heavy_does_not_load_while_swap_is_growing_and_loads_once_it_holds() {
     // The no-swap guarantee with reclaimable memory counted: while swap grows only the strict figure
-    // counts. Light is loaded, macOS's figure has room for Heavy (25.35 + 5 <= 45) and the strict one
-    // does not (28), and swap grew by 2 GB in the window: Heavy waits. Once swap holds still for the
+    // counts. Light is loaded, macOS's figure has room for Heavy (25.35 + 2.0 <= 45) and the strict one
+    // does not (26), and swap grew by 2 GB in the window: Heavy waits. Once swap holds still for the
     // window, Heavy loads by itself on macOS's figure. (final27v: a growth the strict figure holds
     // stops nothing, `swap_grown_earlier_does_not_hold_heavy_and_it_loads_with_one_slot`.)
     let swap = Arc::new(Mutex::new(10.0));
     let read = swap.clone();
-    let w = world_plan_with(Arc::new(Mutex::new(28.0)), move |c| {
+    let w = world_plan_with(Arc::new(Mutex::new(26.0)), move |c| {
         c.swap = Some(Arc::new(move || Some((*read.lock().unwrap(), 20.0))));
         c.swap_window = Duration::from_millis(800);
         c.macos_available = Some(Arc::new(|| Some(45.0)));
@@ -3164,7 +3170,8 @@ fn a_preload_of_medium_that_does_not_fit_is_refused_and_nothing_loads() {
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
     let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.8:27b", "keep_alive": "5m"})));
     assert_eq!(status, 503, "{}", String::from_utf8_lossy(&body));
-    assert!(String::from_utf8_lossy(&body).contains("servono 26,6 GB, ne restano 15,0"), "{}", String::from_utf8_lossy(&body));
+    // 20 GB free less the load figure (2.0; the 5 GB planning margin before 2026-11-29 left 15,0).
+    assert!(String::from_utf8_lossy(&body).contains("servono 26,6 GB, ne restano 18,0"), "{}", String::from_utf8_lossy(&body));
     assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/models/load" && b["model"] == "qwen3.8-27b"));
 }
 
@@ -3351,9 +3358,9 @@ fn an_answer_from_a_stand_in_names_the_model_that_answered() {
     let macos = Arc::new(Mutex::new(50.0));
     let w = world_one(strict.clone(), macos.clone());
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
-    // Beside the loaded Heavy macOS has 10.3 GB: 10.3 + 32.6 = 42.9 once it leaves, short of 38 + 5.
+    // Beside the loaded Heavy macOS has 7.0 GB: 7.0 + 32.6 = 39.6 once it leaves, short of 38 + 2.0.
     *strict.lock().unwrap() = 2.0;
-    *macos.lock().unwrap() = 10.3;
+    *macos.lock().unwrap() = 7.0;
     let ask = |extra: Value| {
         let mut b = json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
         b.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
@@ -3381,8 +3388,9 @@ fn with_one_model_a_stand_in_level_does_not_keep_its_slots() {
     let unloads = || w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
     request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     assert_eq!(slots_reply(w.port)["models"]["qwen3.6:35b-coding"], json!(3), "{}", slots_reply(w.port));
+    // 7.0 + 32.6 once Heavy leaves: short of Medium's 38 + the load figure.
     *strict.lock().unwrap() = 2.0;
-    *macos.lock().unwrap() = 10.3;
+    *macos.lock().unwrap() = 7.0;
     let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.8:27b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
     assert_eq!(status, 200);
     std::thread::sleep(Duration::from_millis(600));
@@ -3945,4 +3953,86 @@ fn job_declarations_and_prewarm_cancel_need_the_hosts_token() {
     assert_eq!(host_request(w.port, "POST", "/earendel/job/open", Some(json!({"id": "1-1", "owner": "47321"}))).0, 200);
     assert_eq!(serde_json::from_slice::<Value>(&host_request(w.port, "POST", "/earendel/job/close", Some(json!({"id": "1-1", "owner": "47321"}))).1).unwrap()["jobs"], json!(0));
     assert_eq!(host_request(w.port, "POST", "/earendel/prewarm/cancel", Some(json!({}))).0, 200);
+}
+
+/// A world in «one» on a 64 GB Mac whose Heavy is Inkling 2 Mini's measure (38.82 GB at 256K, 33.2 at
+/// 128K, ubatch 128), with `free` GB read; the windows the engine set before a load are recorded.
+fn world_inkling(free: f64) -> (World, Arc<Mutex<Vec<(String, Option<(u32, Option<u32>)>)>>>) {
+    let set: Arc<Mutex<Vec<(String, Option<(u32, Option<u32>)>)>>> = Arc::new(Mutex::new(vec![]));
+    let record = set.clone();
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.ctx = 262_144;
+                e.memory_gb = Some((38.82, 4.7));
+                e.ubatch = Some(128);
+                e.costs = vec![(262_144, 38.82, Some(128)), (131_072, 33.2, Some(128))];
+            }
+        }
+        c.one_model = true;
+        c.memory_budget_gb = Some(45.0);
+        c.available_memory = Some(Arc::new(move || Some(free)));
+        c.on_window = Some(Arc::new(move |id: &str, w: Option<(u32, Option<u32>)>| record.lock().unwrap().push((id.to_string(), w))));
+    });
+    (w, set)
+}
+
+/// Live use 2026-11-29: 43.78 GB free, Inkling 2 Mini at 256K refused for 43.82 (its cost and the 5 GB
+/// planning margin). Just under its cost and the load figure (40.82) it now loads at 128K at once (the
+/// host's preload at the start), the preset takes 128K and its ubatch, and the first answer says which
+/// window and why; the next does not.
+#[test]
+fn heavy_short_of_memory_for_its_window_loads_at_the_smaller_one_and_says_so() {
+    let (w, set) = world_inkling(40.0);
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((status, v["done_reason"].as_str()), (200, Some("load")), "loaded, not deferred: {v}");
+    let ask = || {
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        v["message"]["content"].as_str().unwrap().to_string()
+    };
+    assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), Some((131_072, Some(128))))]);
+    // /api/ps tells the host the window it is served at, and the size at that window.
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    let heavy = ps["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3.6:35b-coding").cloned().unwrap_or_else(|| panic!("{ps}"));
+    assert_eq!(heavy["context_length"], json!(131_072), "{heavy}");
+    assert!((heavy["size"].as_f64().unwrap() / 1e9 - 33.2).abs() < 0.01, "{heavy}");
+    let first = ask();
+    assert!(first.starts_with("_Arc Heavy lavora con Qwen3.6 35B-A3B coding a una finestra di 128K invece di 256K, perché macOS ha 40,0 GB liberi e per 256K ne servono 40,8._"), "{first}");
+    assert!(!first.contains("rispondo con"), "Heavy answers itself, no stand-in: {first}");
+    let routed: Vec<Value> = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b["model"].clone()).collect();
+    assert_eq!(routed, vec![json!("qwen3.6-35b-coding")]);
+    let second = ask();
+    assert!(!second.contains("finestra"), "told once: {second}");
+}
+
+/// Just above its cost and the load figure: the planned window, no note, the preset left as it is.
+#[test]
+fn heavy_with_room_for_its_window_loads_it() {
+    let (w, set) = world_inkling(40.9);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "ciao"}]})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert!(!v["message"]["content"].as_str().unwrap().starts_with('_'), "{v}");
+    assert!(set.lock().unwrap().is_empty(), "{:?}", set.lock().unwrap());
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    assert_eq!(ps["models"][0]["context_length"], json!(262_144), "{ps}");
+}
+
+/// Short even for 128K (33.2 + 2.0): it waits, and the answer names the model, what it waits for and
+/// what the person can do; nothing loads into swap.
+#[test]
+fn heavy_short_of_memory_for_every_window_says_what_it_waits_for_and_what_to_do() {
+    let (w, set) = world_inkling(34.0);
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "prompt": "Capitale della Francia?", "stream": false, "keep_alive": -1})));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("Arc Heavy aspetta che il Mac liberi memoria per Qwen3.6 35B-A3B coding"), "the model: {text}");
+    assert!(text.contains("finestra più piccola (128K)") && text.contains("35,2 GB liberi") && text.contains("ne ha 34,0"), "what it waits for: {text}");
+    assert!(text.contains("Chiudi un'app o scegli un modello più leggero"), "what the person can do: {text}");
+    assert!(set.lock().unwrap().is_empty());
+    assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/models/load" && b["model"] == "qwen3.6-35b-coding"));
 }
