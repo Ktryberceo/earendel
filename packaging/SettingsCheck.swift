@@ -65,7 +65,7 @@ enum SettingsCheck {
             ]]),
             "/earendel/machine": (200, ["memory_gb": 68.72, "budget_gb": 41.23, "available_gb": 30.0, "used_gb": 11.09,
                                         "loaded": [["name": "qwen3.5:9b", "label": "Arc Light", "gb": 11.09]], "roles": []]),
-            "/earendel/status": (200, ["downloads": ["downloads_on": true, "models": [
+            "/earendel/status": (200, ["downloads": ["downloads_on": true, "working": "qwen3.6:35b-coding", "models": [
                 ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144,
                  "slots": 1, "path": "/Users/x/Library/Application Support/Earendel/engine/models/qwen3.5-9b.gguf", "size_bytes": 5_680_000_000],
                 ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "downloaded", "usable": true],
@@ -145,7 +145,13 @@ enum SettingsCheck {
         let cardTexts = { (role: String) in card(role).map { all($0).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title } } ?? [] }
         expect(cardTexts("light") == ["Arc Light", "veloce, smista le richieste", "qwen3.5:9b", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
         expect(cardTexts("medium").contains("scaricato") && cardTexts("heavy").contains("da scaricare") && cardTexts("heavy").contains("Scarica e configura")
-               && cardTexts("heavy").contains("il più grande, lavori difficili") && cardTexts("medium").contains("livello di lavoro su 64 GB"), "states and the stopped download: \(cardTexts("medium")) \(cardTexts("heavy"))")
+               && cardTexts("medium").contains("lavori e chat lunghe"), "states and the stopped download: \(cardTexts("medium")) \(cardTexts("heavy"))")
+        // Live test 2026-11-29: Medium said «working level on 64 GB» while the engine worked on Heavy. The
+        // label follows the engine's `working` model (`/earendel/downloads`).
+        expect(cardTexts("heavy").contains("livello di lavoro su questo Mac") && !cardTexts("medium").contains { $0.contains("livello di lavoro") }
+               && settings.localRows.filter(\.working).map(\.role) == ["heavy"], "the working level: \(cardTexts("medium")) \(cardTexts("heavy"))")
+        let heavyNote = all(settings.pages[.models]!.flatMap(all).first { $0.identifier?.rawValue == "offers-heavy" } ?? NSView()).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+        expect(heavyNote.contains("Arc lavora su questo livello su questo Mac.") && !heavyNote.contains("Mac con più memoria"), "Heavy's block says it is the working level: \(heavyNote)")
         expect(!cardTexts("light").contains { $0.contains("/") || $0.contains("Q4_K_M") }, "the card speaks of the model, not its file")
         expect(card("light")?.toolTip?.contains("qwen3.5:9b · Q4_K_M") == true && card("light")?.toolTip?.contains("qwen3.5-9b.gguf") == true,
                "the tag and the file on hover: \(card("light")?.toolTip ?? "none")")

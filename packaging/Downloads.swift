@@ -89,6 +89,8 @@ struct DownloadsStatus: Equatable {
     var active: String?
     var paused: Bool
     var on: Bool
+    /// The model the engine works on (`working`, a level's caller name): the level Arc works at on this Mac.
+    var working: String?
 
     /// nil when the host has no `downloads` (Ollama, engine not answering): the chip hides.
     init?(status: [String: Any]?) {
@@ -97,6 +99,7 @@ struct DownloadsStatus: Equatable {
         active = (value["active"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         paused = value["paused"] as? Bool ?? false
         on = value["downloads_on"] as? Bool ?? true
+        working = (value["working"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// The models still on their way (not usable yet).
