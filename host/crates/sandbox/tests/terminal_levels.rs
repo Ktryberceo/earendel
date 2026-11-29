@@ -285,3 +285,40 @@ fn what_commands_wrote_is_in_the_download_and_does_not_block_the_writer() {
     let names = |needle: &str| zip.windows(needle.len()).any(|w| w == needle.as_bytes());
     assert!(names("chart.png") && names("main.py") && names("table12.csv") && names("src/app.py"), "the download holds the command's files");
 }
+
+/// Audit 2026-11-29: the protected profile had no POSIX semaphores or shared memory, so Python's
+/// multiprocessing failed at the first Lock, Pool or SharedMemory with PermissionError although the
+/// code is right. A Pool (macOS's spawn start method), a ProcessPoolExecutor and a SharedMemory
+/// segment now work in the protected terminal.
+#[test]
+fn protected_commands_can_use_python_multiprocessing() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    let program = [
+        "import multiprocessing as mp",
+        "from concurrent.futures import ProcessPoolExecutor",
+        "from multiprocessing import shared_memory",
+        "def square(n):",
+        "    return n * n",
+        "if __name__ == '__main__':",
+        "    mp.Lock()",
+        "    with mp.Pool(2) as pool:",
+        "        print(sum(pool.map(square, range(10))))",
+        "    with ProcessPoolExecutor(2) as ex:",
+        "        print(sum(ex.map(square, range(4))))",
+        "    m = shared_memory.SharedMemory(create=True, size=16)",
+        "    m.buf[0] = 7",
+        "    print(m.buf[0])",
+        "    m.close()",
+        "    m.unlink()",
+        "",
+    ]
+    .join("\n");
+    workspace.write_file("par.py", &program).unwrap();
+    let report = sh(&mut workspace, "python3 par.py");
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.stdout, "285\n14\n7\n", "{report:?}");
+    // Only those names: a segment by any other name (another app's) stays closed.
+    workspace.write_file("other.py", "import _posixshmem, os\ntry:\n    _posixshmem.shm_open('/earendel-other', os.O_CREAT | os.O_RDWR, 0o600)\n    print('open')\nexcept PermissionError:\n    print('closed')\n").unwrap();
+    let report = sh(&mut workspace, "python3 other.py");
+    assert_eq!(report.stdout, "closed\n", "{report:?}");
+}

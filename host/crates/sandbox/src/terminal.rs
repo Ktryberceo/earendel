@@ -127,9 +127,20 @@ pub fn protected_policy<S: AsRef<str>>(
     named.sort_unstable();
     named.dedup();
     lines.push(format!("(allow process-exec {} {})", subpaths(&exec), literals(&named)));
+    lines.extend(PROTECTED_IPC.iter().map(|line| (*line).to_owned()));
     lines.push(format!("(deny process-exec {})", literals(CLOSED_PROGRAMS)));
     Ok(lines.join("\n"))
 }
+
+/// POSIX semaphores and shared memory, by the names Python's multiprocessing (`/mp-` semaphores,
+/// `/psm_` segments) and joblib's loky (`/loky-`) give them: without them a Lock, Pool, Queue or
+/// SharedMemory fails with PermissionError (audit 2026-11-29). Restricted by name because these
+/// names are global to the person's account: an unrestricted rule would let a command open
+/// another app's segment. A C or Rust program that picks other names still needs the open terminal.
+const PROTECTED_IPC: &[&str] = &[
+    "(allow ipc-posix-sem (ipc-posix-name-prefix \"/mp-\") (ipc-posix-name-prefix \"/loky-\"))",
+    "(allow ipc-posix-shm (ipc-posix-name-prefix \"/psm_\") (ipc-posix-name-prefix \"/loky-\"))",
+];
 
 /// The PATH of a command in `Protected` and `Open`: the project's Python and node programs first,
 /// then `shims` (the host's own python3, node, cargo…), then `rest`.
@@ -269,6 +280,9 @@ mod tests {
         // Nothing of the home folder is read, but the offline libraries when they are on this Mac.
         let additions = crate::policy::read_additions();
         assert!(!text.lines().filter(|l| !additions.iter().any(|a| a == l)).any(|l| l.contains("/Users/")), "{text}");
+        // POSIX semaphores and shared memory: only by the names Python and loky use.
+        let ipc: Vec<&str> = text.lines().filter(|l| l.contains("ipc-posix")).collect();
+        assert_eq!(ipc, PROTECTED_IPC, "{text}");
     }
 
     #[test]
