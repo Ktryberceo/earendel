@@ -268,7 +268,6 @@ private func setupLine(_ line: String) -> String? {
     case "Lascia questa finestra aperta.": return L("Lascia questa finestra aperta.")
     case "Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato.": return L("Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato.")
     case "Uso un modello alla volta per contenere la memoria.": return L("Uso un modello alla volta per contenere la memoria.")
-    case "La porta della chat è usata da un altro processo.": return L("La porta della chat è usata da un altro processo.")
     case "La chat è pronta.": return L("La chat è pronta.")
     case "Ho aperto la chat nel browser. Puoi chiudere questa finestra.": return L("Ho aperto la chat nel browser. Puoi chiudere questa finestra.")
     case "La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto.": return L("La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto.")
@@ -309,6 +308,9 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e \($0[0]).") }),
     ("La porta 11434, che serve al motore di Earendel, è usata da %@ (pid %@). Chiudi quel programma e %@.",  // i18n: keep, matched, not shown
      { L("La porta 11434, che serve al motore di Earendel, è usata da \($0[0]) (pid \($0[1])). Chiudi quel programma e \($0[2]).") }),
+    // mac-setup.sh ensure_task_loop: Earendel's own port (47321) held by another program; port, program, pid, how to try again.
+    ("La porta %@, che serve a Earendel, è usata da un altro processo: %@ (pid %@). Chiudi quel programma e %@.",  // i18n: keep, matched, not shown
+     { L("La porta \($0[0]), che serve a Earendel, è usata da un altro processo: \($0[1]) (pid \($0[2])). Chiudi quel programma e \($0[3]).") }),
     // mac-setup.sh check_memory: a Mac whose memory can never hold Arc Light (GB needed, GB it has).
     ("Earendel ha bisogno di un Mac con almeno %@ GB di memoria; questo ne ha %@ GB. I modelli di Arc non possono caricarsi qui.",  // i18n: keep, matched, not shown
      { L("Earendel ha bisogno di un Mac con almeno \($0[0]) GB di memoria; questo ne ha \($0[1]) GB. I modelli di Arc non possono caricarsi qui.") }),

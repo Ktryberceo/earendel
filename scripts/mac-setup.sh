@@ -218,13 +218,20 @@ ensure_task_loop() {
       fi ;;
   esac
   # Only replace the known Earendel listener; never kill an unrelated port user.
-  local pid command
+  local pid command holder retry
   for pid in $(lsof -nP -t -iTCP:"$TASK_PORT" -sTCP:LISTEN 2>/dev/null || true); do
-    command="$(ps -p "$pid" -o args=)"
+    command="$(ps -p "$pid" -o args= 2>/dev/null || true)"
     case "$command" in
       *task_loop.py*) kill -TERM "$pid" ;;
       */earendel-host|*/earendel-host\ *) kill -TERM "$pid" ;;
-      *) note "La porta della chat è usata da un altro processo."; return 1 ;;
+      *)
+        # A failure the window shows: which program, its pid and how to try again.
+        holder="$(ps -p "$pid" -o comm= 2>/dev/null || true)"
+        holder="${holder##*/}"
+        [ -n "$holder" ] || holder="?"
+        retry="$(again)"
+        failure "La porta ${TASK_PORT}, che serve a Earendel, è usata da un altro processo: ${holder} (pid ${pid}). Chiudi quel programma e ${retry}."
+        return 1 ;;
     esac
   done
   local support="$SUPPORT"

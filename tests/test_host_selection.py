@@ -132,7 +132,7 @@ class HostSelection(unittest.TestCase):
         harness = ['set -euo pipefail', f'SCRIPT_DIR={self.scripts}', f'ROOT={self.tmp}/root',
                    f'PYTHON_VERSION={platform.python_version()}', line('PYTHON_BIN'),
                    line('TASK_PORT'), line('CHAT_URL'), line('CHAT_BUNDLE'), line('SUPPORT'), line('HOST_BIN'), line('SETUP_BIN')]
-        for name in ('note', 'failure', 'module_is_up', 'task_host', 'chat_mode', 'ensure_task_loop'):
+        for name in ('note', 'failure', 'again', 'module_is_up', 'task_host', 'chat_mode', 'ensure_task_loop'):
             harness.append(function(name))
         # Any helper chat_mode may call (an earlier version probed Docker here).
         for name in re.findall(r'^([a-z_]+)\(\) \{', SETUP, re.M):
@@ -262,6 +262,14 @@ class HostSelection(unittest.TestCase):
             self.assertIn('usata da un altro processo', result.stderr)
             self.assertEqual(self.listener(), os.getpid())
         self.assertEqual(self.starts(), [])
+        # A failure the window shows, naming the program, its pid and how to try again (2026-11-29:
+        # it was a plain note, so the window showed only the generic "close and double-click").
+        [failed] = [row for row in result.stderr.splitlines() if row.startswith('EARENDEL_FAILURE\t')]
+        holder = subprocess.run(['ps', '-p', str(os.getpid()), '-o', 'comm='], capture_output=True,
+                                text=True).stdout.strip().rsplit('/', 1)[-1]
+        self.assertEqual(failed, f'EARENDEL_FAILURE\tLa porta {self.port}, che serve a Earendel, è usata da un '
+                                 f'altro processo: {holder} (pid {os.getpid()}). Chiudi quel programma e '
+                                 'avvia di nuovo Earendel.')
 
 
 class NothingIsInstalled(unittest.TestCase):
