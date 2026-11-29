@@ -56,7 +56,7 @@ class BundleModules(unittest.TestCase):
             'patch_open_webui.py', 'bundle_bytecode.py', 'bench_shingles.py',
             'i18n_strings.py', 'provider_logo_layout.py', 'pin_unity_mcp_server.py', 'prepare_toolchains.py',
             'build-brand.py', 'build-brand-final.py', 'check-model-library.py', 'engine-residency-probe.py',
-            'list-mcp-tools.py', 'measure-connector-tokens.py', 'measure-local.py'}
+            'list-mcp-tools.py', 'measure-connector-tokens.py', 'measure-local.py', 'engine_address.py'}
         self.assertEqual(sorted(p.name for p in (ROOT / 'scripts').glob('*.py')), sorted(kept))
 
     def test_every_host_support_file_is_required_in_the_bundle(self):

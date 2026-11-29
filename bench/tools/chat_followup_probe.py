@@ -6,7 +6,7 @@
 The chat path of the build without Docker: the document's full text in the system message
 (RAG_SYSTEM_CONTEXT, Open WebUI's default RAG template), each earlier answer sent back with its
 thinking, think on (the context filter's choice for questions on a document), through the engine's
-Ollama API (127.0.0.1:11434). For every turn it records the tokens llama-server actually processed
+Ollama API (at the engine's address, scripts/engine_address.py). For every turn it records the tokens llama-server actually processed
 (`prompt_eval_count` = timings.prompt_n, cached tokens excluded), the seconds to the first streamed
 token (thinking or text) and to the first word of the answer, and whether the slot of the chat model
 still holds the first turn's thinking (router `/slots`). Goals: from the second turn on, only the new
@@ -19,7 +19,11 @@ from pathlib import Path
 import time
 import urllib.request
 
-ENGINE = 'http://127.0.0.1:11434'
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+import engine_address  # noqa: E402
+
+ENGINE = engine_address.url()
 ROUTER = 'http://127.0.0.1:47323'
 # scripts/pin-chat-models.py FILE_SYSTEM (the system prompt of Arc's models with files), first lines.
 SYSTEM = "Sei Arc su questo Mac. Rispondi nella lingua del messaggio."

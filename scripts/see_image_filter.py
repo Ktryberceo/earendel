@@ -7,10 +7,13 @@ description: Legge le foto allegate e le passa al modello della chat.
 
 import asyncio
 import json
+import os
 import urllib.error
 import urllib.request
 
-OLLAMA_URL = "http://host.docker.internal:11434"
+# The engine's address as the chat itself was given it (OLLAMA_BASE_URL: host chat_server.rs in the
+# app, docker-compose.yml in Docker), so the filter follows the engine when it moves to another port.
+OLLAMA_URL = (os.environ.get("OLLAMA_BASE_URL") or "").rstrip("/")
 VISION_MODEL = "qwen3-vl:8b"
 MARKER = "Foto allegata, letta sul Mac:"
 FAILURES = {
@@ -37,12 +40,15 @@ description: Legge le foto allegate e le passa al modello della chat.
 import asyncio
 import base64
 import json
+import os
 import struct
 import time
 import urllib.error
 import urllib.request
 
-OLLAMA_URL = "http://host.docker.internal:11434"
+# The engine's address as the chat itself was given it (OLLAMA_BASE_URL: host chat_server.rs in the
+# app, docker-compose.yml in Docker), so the filter follows the engine when it moves to another port.
+OLLAMA_URL = (os.environ.get("OLLAMA_BASE_URL") or "").rstrip("/")
 VISION_MODEL = "qwen3-vl:8b"
 # Chat models that accept an image themselves; the others get the dedicated
 # vision model's description. Since 2026-11-29 none of Arc's levels loads an

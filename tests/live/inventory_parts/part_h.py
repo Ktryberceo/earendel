@@ -1079,7 +1079,7 @@ def h077(ctx):
 
 def loaded_models() -> list[str]:
     try:
-        data = json.loads(urllib.request.urlopen("http://127.0.0.1:11434/api/ps", timeout=5).read())
+        data = json.loads(urllib.request.urlopen(cg.engine_address.url() + "/api/ps", timeout=5).read())
         return [m.get("name") or m.get("model") or "" for m in data.get("models", [])]
     except Exception:
         return []
