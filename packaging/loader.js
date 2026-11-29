@@ -1003,6 +1003,10 @@
     "tasks completed": "attività completate",
     "{{COUNT}} Available Skills": "{{COUNT}} competenze disponibili"
   };
+  // Sentences Open WebUI 0.11.4 uses only as an aria-label (FileEntryRow, ModelItem, Selector,
+  // Placeholder). As visible text they would match anything that starts alike (a file called
+  // «Select all rows.sql»), so they are translated as a title, aria-label or placeholder only.
+  var LABELS = ["Select {{name}}", "Select {{modelName}} model", "Selected model: {{modelName}}", "Get information on {{name}} in the UI"];
   var exact = {};
   var patterns = [];
   Object.keys(IT).forEach(function (key) {
@@ -1012,7 +1016,7 @@
       if (index % 2) { names.push(part); return "(.+?)"; }
       return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     }).join("");
-    patterns.push({ re: new RegExp("^" + source + "$"), names: names, out: IT[key], fixed: key.replace(/\{\{\w+\}\}/g, "").length });
+    patterns.push({ re: new RegExp("^" + source + "$"), names: names, out: IT[key], fixed: key.replace(/\{\{\w+\}\}/g, "").length , label: LABELS.indexOf(key) >= 0 });
   });
   // The most specific pattern first: "Select {{modelName}} model" before "Select {{name}}".
   patterns.sort(function (a, b) { return b.fixed - a.fixed; });
@@ -1021,13 +1025,15 @@
     try { return /^it/i.test(localStorage.getItem("locale") || document.documentElement.lang || ""); } catch (e) { return false; }
   }
 
-  function say(value) {
+  // `visible` is true for text shown on the page: the label-only sentences are not read into it.
+  function say(value, visible) {
     if (typeof value !== "string") return null;
     var trimmed = value.trim();
     if (!trimmed) return null;
     var done = exact[trimmed];
     if (done === undefined) {
       for (var i = 0; i < patterns.length && done === undefined; i++) {
+        if (visible === true && patterns[i].label) continue;
         var match = patterns[i].re.exec(trimmed);
         if (!match) continue;
         done = patterns[i].out;
@@ -1038,20 +1044,37 @@
   }
 
   var ATTRIBUTES = ["title", "aria-label", "placeholder"];
-  function translate(node) {
-    if (!node) return;
+  // Only Open WebUI's own words are translated, never what the person or Arc wrote: with the chat in
+  // Italian «Delete the build folder» typed in the composer became «Elimina the build folder» under
+  // the caret, and that was sent; the same line in an answer was shown translated (audit 2026-11-29).
+  // Nothing inside these is touched, text or attribute (Open WebUI 0.11.4): the composer and any
+  // field being typed in, a message's text (.markdown-prose in UserMessage and ContentRenderer, the
+  // plain div when Markdown is off), code and command output, Earendel's diff cards, a session's
+  // title in the sidebar. The holder's own title, aria-label and placeholder are chrome and stay
+  // translated, as do a message's buttons, which sit outside its text.
+  var CONTENT = '#chat-input, [contenteditable]:not([contenteditable="false"]), textarea, input, .markdown-prose, ' +
+    '[id^="message-"] div.whitespace-pre-wrap, pre, code, .earendel-diff, #sidebar-chat-item';
+  function written(node) {
+    var parent = node.parentElement || node.parentNode;
+    return !!(parent && typeof parent.closest === "function" && parent.closest(CONTENT));
+  }
+  // `known` is true only from the walk below, which has already looked above the node; an observer
+  // hands over the node alone (and forEach an index), so the ancestors are checked here.
+  function translate(node, known) {
+    if (!node || (node.nodeType !== 1 && node.nodeType !== 3)) return;
+    if (known !== true && written(node)) return;
     if (node.nodeType === 3) {
-      var text = say(node.nodeValue);
+      var text = say(node.nodeValue, true);
       if (text !== null) node.nodeValue = text;
       return;
     }
-    if (node.nodeType !== 1) return;
     ATTRIBUTES.forEach(function (name) {
       var value = node.getAttribute(name);
       var next = value === null ? null : say(value);
       if (next !== null) node.setAttribute(name, next);
     });
-    for (var child = node.firstChild; child; child = child.nextSibling) translate(child);
+    if (typeof node.matches === "function" && node.matches(CONTENT)) return;
+    for (var child = node.firstChild; child; child = child.nextSibling) translate(child, true);
   }
 
   function start() {
