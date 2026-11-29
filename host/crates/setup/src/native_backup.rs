@@ -2,7 +2,8 @@
 //!
 //! No Docker and no GnuPG. A copy of the person's data in Application Support/Earendel: Open
 //! WebUI's SQLite file and Chroma store (`open-webui`, without its re-creatable `cache` and
-//! `static`), the projects (`Projects`), the learned skills and the small settings files. Every
+//! `static`), the projects (`Projects`), Arc's memory and lessons, the learned skills and the
+//! settings files ([`ENTRIES`]; what stays out and why is [`NOT_COPIED`]). Every
 //! SQLite file is copied with `VACUUM INTO`, a consistent snapshot even while the chat writes;
 //! links and special files are skipped and listed. The copy is packed with macOS's `/usr/bin/tar`
 //! and encrypted with AES-256-GCM (ring) into `backups/earendel-<time>.earendel-backup`, 0600.
@@ -37,9 +38,61 @@ pub const CHUNK: usize = 1 << 20;
 const TAG: usize = 16;
 const INFO: &[u8] = b"earendel native backup v1";
 
-/// What is copied, relative to the support folder (missing entries are skipped).
-const ENTRIES: [&str; 8] =
-    ["open-webui", "Projects", "learned-skills", ".env", "developer-settings.json", "model-engine.json", "web-search.json", "chat-mode"];
+/// What is copied, relative to the support folder (missing entries are skipped): the chat, the
+/// projects, what Arc remembers and learned (`memory`, `learned`, `learned-skills`), and every
+/// choice the person made (connectors, cloud, Arc, warm-up, language and the rest).
+const ENTRIES: [&str; 16] = [
+    "open-webui",
+    "Projects",
+    "memory",
+    "learned",
+    "learned-skills",
+    ".env",
+    "developer-settings.json",
+    "arc-settings.json",
+    "model-engine.json",
+    "web-search.json",
+    "chat-mode",
+    "connectors.json",
+    "cloud.json",
+    "cloud-chats",
+    "prewarm-settings.json",
+    "language",
+];
+/// What the host keeps in the support folder and the backup leaves out on purpose, with why. A
+/// test fails when the code writes a name that is in neither list.
+#[cfg_attr(not(test), allow(dead_code))]
+const NOT_COPIED: [(&str, &str); 26] = [
+    ("backup.key", "the archive's own key: it never travels inside the archive"),
+    ("backup.lock", "the running backup's lock"),
+    ("backups", "the archives themselves"),
+    ("models", "model weights: downloaded again"),
+    ("pieces", "model download parts: downloaded again"),
+    ("offline-packages", "downloaded packages: downloaded again"),
+    ("engine", "the engine's running state"),
+    ("media", "the media engine's running state and models"),
+    ("web-cache.sqlite3", "a cache of web pages"),
+    ("session-index.sqlite3", "the search index: rebuilt from the chat"),
+    ("web-search-key", "a local key made again at start"),
+    ("connectors-key", "a local key made again at start"),
+    ("session-search-key", "a local key made again at start"),
+    ("engine-admin-key", "a local key made again at start"),
+    ("native-project-access", "this Mac's key to the project sessions: made again"),
+    ("connectors-chat.json", "written from connectors.json at every start"),
+    ("connectors", "a connector's own working files: made again when it starts"),
+    ("connectors-egress.jsonl", "a log of what connectors sent out of this Mac"),
+    ("cloud-egress.jsonl", "a log of what cloud models received from this Mac"),
+    ("cloud-usage.json", "today's cloud spending: it starts again each day"),
+    ("chatgpt.json", "the ChatGPT sign-in of this Mac: sign in again"),
+    ("external-clients.json", "apps approved on this Mac: approve them again"),
+    ("external-clients", "apps' pairing tokens on this Mac: pair them again"),
+    ("engine.log", "a log"),
+    ("task-loop.log", "a log"),
+    ("primo-accesso.txt", "the first sign-in note: the account is in .env"),
+];
+/// A plaintext staging folder older than this was left by a killed run: removed at the next backup.
+/// A younger one may belong to a `verify` or `extract` running now (they do not take the lock).
+const STALE_WORK: std::time::Duration = std::time::Duration::from_secs(86_400);
 /// Inside `open-webui`: re-creatable folders (embedding and speech models, the copied frontend).
 const CHAT_SKIP: [&str; 2] = ["cache", "static"];
 
@@ -199,11 +252,30 @@ struct Staged {
     skipped: Vec<String>,
 }
 
+/// A file a running job removed between the folder listing and the copy: listed as skipped.
+fn gone(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound
+}
+
 fn stage(source: &Path, target: &Path, relative: &str, staged: &mut Staged) -> Result<(), String> {
-    let meta = std::fs::symlink_metadata(source).map_err(|e| io_err(source, e))?;
+    let meta = match std::fs::symlink_metadata(source) {
+        Ok(meta) => meta,
+        Err(e) if gone(&e) => {
+            staged.skipped.push(relative.to_string());
+            return Ok(());
+        }
+        Err(e) => return Err(io_err(source, e)),
+    };
     if meta.is_dir() {
         std::fs::create_dir_all(target).map_err(|e| io_err(target, e))?;
-        let mut entries: Vec<_> = std::fs::read_dir(source).map_err(|e| io_err(source, e))?.flatten().collect();
+        let mut entries: Vec<_> = match std::fs::read_dir(source) {
+            Ok(listing) => listing.flatten().collect(),
+            Err(e) if gone(&e) => {
+                staged.skipped.push(relative.to_string());
+                return Ok(());
+            }
+            Err(e) => return Err(io_err(source, e)),
+        };
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -224,8 +296,13 @@ fn stage(source: &Path, target: &Path, relative: &str, staged: &mut Staged) -> R
     }
     if is_sqlite(source) {
         snapshot(source, target)?;
-    } else {
-        std::fs::copy(source, target).map_err(|e| io_err(source, e))?;
+    } else if let Err(e) = std::fs::copy(source, target) {
+        if gone(&e) && !source.exists() {
+            let _ = std::fs::remove_file(target);
+            staged.skipped.push(relative.to_string());
+            return Ok(());
+        }
+        return Err(io_err(source, e));
     }
     let bytes = std::fs::metadata(target).map_err(|e| io_err(target, e))?.len();
     staged.files.push(json!({"path": relative, "bytes": bytes, "sha256": sha256_file(target)?}));
@@ -290,6 +367,19 @@ fn private_dir(path: &Path) -> Result<(), String> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(|e| io_err(path, e))
 }
 
+/// Removes the `.work-*` staging folders in `backups` older than [`STALE_WORK`]: plaintext a killed
+/// backup, verify or extract left behind (their `Drop` never ran).
+fn sweep_stale_work(backups: &Path) {
+    let Ok(listing) = std::fs::read_dir(backups) else { return };
+    for entry in listing.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let old = entry.metadata().ok().filter(|m| m.is_dir()).and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|age| age > STALE_WORK);
+        if name.starts_with(".work-") && old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// The archives in `backups`, oldest first.
 pub fn archives(backups: &Path) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(backups)
@@ -311,6 +401,7 @@ pub fn backup(support: &Path, stamp: &str) -> Result<PathBuf, String> {
     let ikm = key(support)?;
     let backups = support.join("backups");
     private_dir(&backups)?;
+    sweep_stale_work(&backups);
     let work = Work::new(&backups)?;
     let tree = work.0.join("earendel");
     private_dir(&tree)?;
