@@ -2,7 +2,8 @@
 //!
 //! `earendel-engine serve` runs llama.cpp's `llama-server` in router mode (one process that
 //! loads, evicts and routes to one child per model) and serves Ollama's HTTP API on
-//! 127.0.0.1:11434 in front of it, so the Rust host, the chat, Open WebUI and the setup keep the
+//! 127.0.0.1 in front of it (11434, or the next free port when another program holds it:
+//! earendel-address), so the Rust host, the chat, Open WebUI and the setup keep the
 //! interface they use with Ollama. The engine is the default: Ollama runs only when
 //! `model-engine.json` says `{"engine": "ollama"}` (see [`settings`]).
 //!
@@ -53,8 +54,8 @@ pub const LLAMA_CPP_RELEASE: &str = "b12649";
 pub const LLAMA_CPP_COMMIT: &str = "1f8baae28d096624bd47d33d2d179ec479d47720";
 pub const LLAMA_CPP_ARCHIVE_SHA256: &str = "04db8281b11189b91b159c7890688b7dc3bc62a95fe81ec5c8078067be5bb4ad";
 
-/// Ollama's port: every caller already uses it.
-pub const OLLAMA_PORT: u16 = 11434;
+/// The engine's default port, Ollama's; the port in use is earendel-address's (`port()`).
+pub const OLLAMA_PORT: u16 = earendel_address::DEFAULT_PORT;
 /// The router's own loopback port (callers never use it directly).
 pub const ROUTER_PORT: u16 = 47323;
 /// The registry the pinned manifests come from (Ollama's public OCI registry, anonymous reads).

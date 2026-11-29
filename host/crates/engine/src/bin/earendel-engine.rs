@@ -1,6 +1,7 @@
 //! `earendel-engine`: Earendel's embedded model engine (see the crate docs).
 //!
-//! - `serve`: the Ollama-compatible API on 127.0.0.1:11434 and the supervised llama-server.
+//! - `serve`: the Ollama-compatible API on 127.0.0.1 (from 11434 upward, recorded: earendel-address)
+//!   and the supervised llama-server.
 //! - `selected`: prints `ollama` or `embedded` (what `mac-setup.sh` starts).
 //! - `models`: the pinned models and where each was found, as JSON.
 //! - `preset`: the router preset this Mac would get.
@@ -203,9 +204,23 @@ fn write_preset(path: &std::path::Path, models: &[Resolved]) -> std::io::Result<
     std::fs::rename(&tmp, path)
 }
 
+/// The port where another `earendel-engine` already serves for this support folder, if any: the
+/// recorded one, answering `/api/version` as the engine does (Ollama gives no "engine").
+fn engine_already_serving() -> Option<u16> {
+    let port = earendel_address::recorded_in(&settings::support_dir())?;
+    let body = earendel_engine::http::call(port, "GET", "/api/version", None, Some(Duration::from_secs(2))).and_then(|r| r.read_all()).ok()?;
+    serde_json::from_slice::<Value>(&body).ok()?.get("engine").is_some().then_some(port)
+}
+
 fn serve() -> i32 {
     // Impostazioni › Generale › Lingua: the engine's notes (cloud, memory, fallback) in the app's language.
     earendel_i18n::install();
+    // One engine per Mac: with the default port taken a second one would bind the next port and load
+    // the same models again beside the first.
+    if let Some(port) = engine_already_serving() {
+        log(&format!("earendel-engine already serves on 127.0.0.1:{port}; this one stops. Callers use that one (Application Support/Earendel/{}).", earendel_address::FILE));
+        return 2;
+    }
     let s = Settings::read(&settings_file());
     let c = catalog(&s);
     let store = Store::default_paths();
@@ -233,13 +248,16 @@ fn serve() -> i32 {
     let margin = s.memory_margin_mib.unwrap_or(2048);
     let keep_default = s.keep_alive_default();
 
-    // The API first: if the port is taken (Ollama is open), stop before starting llama-server.
+    // The API first: the first free port from EARENDEL_ENGINE_PORT (default 11434) upward, so a Mac
+    // where Ollama holds 11434 serves on the next one; only with every port taken does it stop,
+    // before starting llama-server.
     let mut cfg = FacadeConfig::new(c.clone(), store.clone(), router_port);
     // A chat's cache saved when needed (another chat takes its slot, an unload, ten idle minutes):
     // 6 GiB at most, prompts of 4096 tokens or more.
     let slot_dir = dir.join("slots");
     cfg.slots = Some(Arc::new(SlotCache::new(slot_dir.clone(), 6 << 30, 4096)));
-    cfg.listen_port = env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT);
+    let first_port = env_port(earendel_address::PORT_ENV, earendel_address::DEFAULT_PORT);
+    cfg.listen_port = first_port;
     cfg.keep_alive_default = keep_default;
     // One budget for every model loaded at the same time (Light and Heavy kept side by side).
     cfg.memory_budget_gb = Some(memory_bytes()).filter(|b| *b > 0).map(|_| models_budget(&s));
@@ -389,10 +407,16 @@ fn serve() -> i32 {
     let facade = match Facade::start(cfg) {
         Ok(f) => f,
         Err(e) => {
-            log(&format!("cannot serve 127.0.0.1:{}: {e} (is Ollama open?)", env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT)));
+            log(&format!("cannot serve Ollama's API on 127.0.0.1 from port {first_port}: {e}. Quit a program that holds these ports (lsof -nP -iTCP -sTCP:LISTEN lists them) and start Earendel again."));
             return 2;
         }
     };
+    // Where every caller finds the engine (earendel-address): recorded before anything else starts.
+    let record_dir = settings::support_dir();
+    if let Err(e) = earendel_address::record_in(&record_dir, facade.port()) {
+        log(&format!("cannot record the engine's port {} in {}: {e}. Callers could not find the engine; free space or permissions there, then start Earendel again.", facade.port(), record_dir.join(earendel_address::FILE).display()));
+        return 2;
+    }
     // llama-server runs under `earendel-engine guard`, in the router's process group: an engine killed
     // outright (SIGKILL, an abort) can stop nothing, so the guard stops the group once it is gone.
     let guard = std::env::current_exe().unwrap_or_default();
@@ -400,6 +424,8 @@ fn serve() -> i32 {
     spec.args = vec!["guard".into(), std::process::id().to_string(), "--".into(), program.display().to_string()];
     spec.args.extend(router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin, slot_save_path: Some(slot_dir) }));
     spec.env = vec![("LLAMA_CACHE".into(), dir.join("cache").display().to_string())];
+    // The processes the engine starts are told its port.
+    spec.env.push((earendel_address::PORT_ENV.into(), facade.port().to_string()));
     spec.env.extend(earendel_engine::slots::debug_env(&|k| std::env::var(k).ok()));
     // TERM, then KILL after this: llama-server ends within a second when idle (log 2026-11-28); one
     // that does not must not keep tens of GB after Quit (release notes: everything stops in about 10 s).
