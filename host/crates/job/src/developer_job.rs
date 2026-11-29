@@ -947,6 +947,9 @@ impl Job {
                 if !back {
                     return Err(error);
                 }
+                // An engine that was not answering at the job's start, or came back, may serve the
+                // model at another window: Arc's view and the helpers follow it.
+                self.learn_served_context(h).await;
             }
             Err(error) => return Err(error),
         }

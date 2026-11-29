@@ -3632,6 +3632,43 @@ fn the_view_and_the_helpers_follow_the_window_the_engine_serves() {
     assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144);
 }
 
+/// An engine that does not answer `/api/show` at the job's start and serves the model at 64K once
+/// it is back.
+#[derive(Default)]
+struct ServedLater(std::sync::atomic::AtomicUsize);
+
+impl Transport for ServedLater {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { (self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0).then_some(65536) })
+    }
+}
+
+/// The window is read again when the engine comes back after a failed turn: a job whose engine did
+/// not answer at its start would otherwise keep the 256K sizes on a model served at 64K.
+#[test]
+fn the_served_window_is_read_again_when_the_engine_comes_back() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![json!({"raise": "local_model_failed"}), turn(vec![])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    let later = ServedLater::default();
+    h.transport = &later;
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    assert!(job.history().iter().any(|r| r["phase"] == "engine_retry" && r["engine_back"] == json!(true)), "{:?}", job.history());
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 65536);
+    let options = chat.options.lock().unwrap().clone();
+    assert_eq!(options[1]["num_ctx"], json!(65536), "the turn after the engine came back asks for the served window");
+}
+
 /// Revisione 2026-11-29: a helper's not_allowed refusal listed view_image to a job without vision,
 /// a tool it was never offered. It lists the tools the helper has.
 #[test]
