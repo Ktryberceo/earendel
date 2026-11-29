@@ -474,8 +474,15 @@ impl Workspace {
         let unlisted = old_row.is_none()
             && self.tolerant
             && self.root.path().join(relative_path).symlink_metadata().is_ok_and(|info| info.is_file());
-        let previous = if old_row.is_some() || unlisted {
+        let previous = if old_row.is_some() {
             Some(self.root.read(relative_path, false)?)
+        } else if unlisted {
+            match self.root.read(relative_path, false) {
+                Err(crate::fsops::FsError::Workspace(WorkspaceError::FileTooLarge)) => {
+                    return Err(WorkspaceError::PreviousVersionTooLarge.into());
+                }
+                read => Some(read?),
+            }
         } else {
             None
         };

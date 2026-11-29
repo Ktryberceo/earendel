@@ -336,6 +336,30 @@ fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     assert_eq!(after["stdout"], json!("again\n"), "{after}");
 }
 
+/// Review 2026-11-29: in the protected terminal a write onto an existing file too large to keep as
+/// a previous version (a 240 KB table a command made) is refused, as it must be, but answered a
+/// bare file_too_large, which the model reads as its own content being too large. The refusal has
+/// its own reason and says what happened and what to do.
+#[test]
+fn a_write_onto_a_file_too_large_to_keep_says_why() {
+    let root = std::env::temp_dir().join(format!("earendel-too-large-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("main.py"), "print('main')\n").unwrap();
+    let table = "1,2,3\n".repeat(40_000);
+    std::fs::write(root.0.join("big.csv"), &table).unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open_at(&root.0, &config, None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let plan = json!({"files": [{"path": "big.csv", "content": "a,b\n"}], "edits": [], "checks": [], "finish": false, "summary": ""});
+    let apply = crate::developer_jobs::Apply { support: &Value::Null, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: true };
+    let config = JobsConfig { scripts_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts"), ..JobsConfig::default() };
+    let refused = crate::developer_jobs::apply_plan_changes(&ws, &plan, &apply, &config).unwrap_err();
+    assert_eq!(refused.message(), "previous_version_too_large", "{refused:?}");
+    let detail = refused.attr("plan_error").and_then(Value::as_str).unwrap_or_default().to_string();
+    assert!(detail.contains("big.csv") && detail.contains("another path"), "{detail}");
+    assert_eq!(std::fs::read_to_string(root.0.join("big.csv")).unwrap(), table, "left as it was");
+}
+
 /// collaudo-app, build 23 (progetto-3753cb058ab5): the football job delivered index.html and a tkinter
 /// main.py, and the follow-up changed main.py while the person opens index.html. The delivery records
 /// the file the person opens in ARC.md; in a later job a new program source in another language

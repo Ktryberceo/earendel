@@ -589,7 +589,7 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
     }
     let mut written: Vec<Value> = Vec::new();
     for (path, content) in &effective {
-        match workspace.write_file(path, content) {
+        match workspace.write_file(path, content).map_err(|error| previous_too_large_detail(error, path)) {
             Ok(()) => written.push(path.clone()),
             Err(error) if error.is("OSError") || error.is("ValueError") => {
                 let mut failed = false;
@@ -609,6 +609,19 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
         }
     }
     Ok(())
+}
+
+/// The sandbox refuses a write onto an existing file that is not listed as a source and too large
+/// to keep as its previous version; the model reads what happened and what to do.
+fn previous_too_large_detail(error: JobError, path: &Value) -> JobError {
+    if error.message() != "previous_version_too_large" {
+        return error;
+    }
+    let detail = format!(
+        "{} already exists and is too large to keep as a previous version, so it was left as it was. Write to another path, or remove it with a command first.",
+        py::str_of(path)
+    );
+    error.with("plan_error", s(&detail))
 }
 
 /// Read compiler headers/spans/notes; source excerpts and warnings are noise.

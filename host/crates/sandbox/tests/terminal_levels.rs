@@ -367,6 +367,7 @@ fn a_write_onto_a_file_listed_apart_is_rolled_back_to_it() {
     assert_eq!(std::fs::read(top.join("project/chart.png")).unwrap(), picture, "the person's file is back");
     let table = "1,2,3\n".repeat(40_000);
     std::fs::write(top.join("project/big.csv"), &table).unwrap();
-    assert!(workspace.write_file("big.csv", "a,b\n").is_err());
+    // Its own reason (review 2026-11-29): file_too_large read as the new content being too large.
+    assert_eq!(workspace.write_file("big.csv", "a,b\n").unwrap_err().to_string(), "previous_version_too_large");
     assert_eq!(std::fs::read_to_string(top.join("project/big.csv")).unwrap(), table, "left as it was");
 }
