@@ -783,7 +783,7 @@ impl NativeEnv {
         // How much Arc thinks while it works: the chat's choice for this job, else the model's
         // (Impostazioni › Modelli), else the measured rules (earendel_core::thinking).
         let chosen = earendel_job::jobs_py::get(&job.contract(), "thinking").as_str().map(str::to_string);
-        job.st().tl.cfg.think_level = arc.job_level(chosen.as_deref(), &model_name);
+        job.st().tl.cfg.think_level = arc.job_level(chosen.as_deref(), &model_name, engine_job_default(&model_name).as_deref());
         // Builder parts at once: as many as the engine's slots for this model (1 with Ollama), and
         // never more than the person allows (Modelli › Sotto-agenti in parallelo).
         let (parallel, memory_limited) = engine_slots(&model_name);
@@ -1692,6 +1692,20 @@ fn engine_slots(model: &str) -> (usize, bool) {
     let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/slots"), 1.0);
     let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok();
     (slots_in(reply.as_deref(), model), memory_limited_in(reply.as_deref(), model))
+}
+
+/// The model's job default in the engine's table (`GET /earendel/reasoning`, earendel_core::thinking
+/// `job_default`); None when the engine does not say (Ollama, an older engine, no answer within a
+/// second) and never from the tests (the app's engine may be running on this Mac).
+fn engine_job_default(model: &str) -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/reasoning"), 1.0);
+    let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()?;
+    let table: Value = serde_json::from_slice(&reply).ok()?;
+    table["models"][model]["job_default"].as_str().map(str::to_string)
 }
 
 /// `POST /earendel/job/{what}` on the model port ("open", "close"): the engine's reply, or None

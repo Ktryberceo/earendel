@@ -82,9 +82,23 @@ const click = (node) => node.listeners.click({preventDefault() {}, stopPropagati
 const tick = () => timers.forEach((f) => f());
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const chat = 'http://127.0.0.1:47321/api/chat/completions';
+// A chat that picked Massimo before this page loaded keeps it while the table loads.
+location.pathname = '/c/kept';
+storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'massimo', picked: true});
 (async () => {
+  tick();
+  assert.deepEqual(JSON.parse(storage['earendel-thinking:kept']), {on: true, level: 'massimo', picked: true}, 'not overwritten on the first tick');
   await flush(); await flush();
   tick();
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'massimo', 'still Massimo once the table arrived');
+  location.pathname = '/';
+  delete storage['earendel-thinking-next'];
+  // Nothing chosen: the model's line of the table (the coordinator's chat_default).
+  TABLE.models['qwen3.6:35b-coding'].chat_default = 'alto';
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'alto', 'the table default when nothing was chosen');
+  delete TABLE.models['qwen3.6:35b-coding'].chat_default;
   const menu = body.children.find((c) => c.id === 'earendel-thinking-menu');
   const rows = () => menu.children.filter((c) => c.attributes.role === 'menuitemradio');
   const names = () => rows().map((row) => row.children[0].childNodes ? row.children[0].textContent : row.children[0].textContent);

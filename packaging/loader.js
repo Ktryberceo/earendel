@@ -309,7 +309,6 @@
   var BUDGET = ["minimo", "basso", "medio", "alto", "massimo"];
   var table = null;  // {model id: {levels: [...]}} from the engine
   var LEVELS = FALLBACK;
-  var DEFAULT = { on: true, level: "auto" };
   var PREFIX = "earendel-thinking:";
   var NEXT = "earendel-thinking-next";
 
@@ -329,7 +328,8 @@
     }));
   }
   function known(id) {
-    if (FALLBACK.some(function (l) { return l.id === id; })) return true;
+    // The chat filter's token levels are always known; a model's named effort once the table says so.
+    if (id === "auto" || BUDGET.indexOf(id) >= 0) return true;
     return !!table && Object.keys(table).some(function (m) { return levelsOf(m).some(function (l) { return l.id === id; }); });
   }
   // The nearest level `to` has for a level of `from` (a chat that changes model): the same id when it
@@ -363,9 +363,19 @@
   function write(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); } catch (error) { /* stays for this page */ }
   }
+  // Nothing chosen: the selected model's line of the engine's table (chat_default; Automatico today).
+  function fallback() {
+    var row = table && table[selectedModel()];
+    var level = row && typeof row.chat_default === "string" ? row.chat_default : "auto";
+    if (level === "spento") return { on: false, level: "auto" };
+    return { on: true, level: known(level) ? level : "auto" };
+  }
   function current() {
     var id = chatId();
-    return (id && read(PREFIX + id)) || read(NEXT) || DEFAULT;
+    return (id && read(PREFIX + id)) || read(NEXT) || fallback();
+  }
+  function stored(key) {
+    try { return localStorage.getItem(key); } catch (error) { return null; }
   }
   function choose(value) {
     value = { on: value.on, level: value.level, picked: true };
@@ -613,7 +623,8 @@
     style();
     if (!root) build();
     var id = chatId();
-    if (id && !read(PREFIX + id)) write(PREFIX + id, current());
+    // A chat's stored choice is never replaced while the table that may know it is still loading.
+    if (id && !read(PREFIX + id) && (table || stored(PREFIX + id) === null)) write(PREFIX + id, current());
     if (root.parentElement !== group || root.previousElementSibling !== model) group.insertBefore(root, model.nextSibling);
     loadTable();
     follow(false);
@@ -662,11 +673,13 @@
       var saved = null;
       try { saved = JSON.parse(localStorage.getItem(SAID + id) || "null"); } catch (e) { saved = null; }
       if (saved && saved.level) return label(box, saved);
-      if (!asked[id] || Date.now() - asked[id] > 15000) wanted.push(id);
+      // An answer the engine never recorded (older, or from the cloud): asked three times, then left.
+      var seen = asked[id] || { at: 0, times: 0 };
+      if (seen.times < 3 && Date.now() - seen.at > 15000) wanted.push(id);
     });
     if (!wanted.length) return;
     wanted = wanted.slice(0, 50);
-    wanted.forEach(function (id) { asked[id] = Date.now(); });
+    wanted.forEach(function (id) { var seen = asked[id] || { at: 0, times: 0 }; asked[id] = { at: Date.now(), times: seen.times + 1 }; });
     var token = "";
     try { token = localStorage.getItem("token") || ""; } catch (e) { /* none */ }
     try {

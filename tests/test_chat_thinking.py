@@ -151,6 +151,9 @@ class ChatThinkingAboveTheOldCeiling(unittest.TestCase):
         b = body([{'role': 'user', 'content': 'Ciao'}])
         out = asyncio.run(budget.Filter().inlet(b, __metadata__={'message_id': 'm-1'}, __message_id__='m-1'))
         self.assertEqual(out['options'].get('earendel_turn'), 'm-1')
+        title = body([{'role': 'user', 'content': 'Ciao'}])
+        out = asyncio.run(budget.Filter().inlet(title, __metadata__={'message_id': 'm-1', 'task': 'title_generation'}, __message_id__='m-1'))
+        self.assertNotIn('earendel_turn', out['options'], "a task's call never replaces the answer's record")
 
 
 if __name__ == '__main__':

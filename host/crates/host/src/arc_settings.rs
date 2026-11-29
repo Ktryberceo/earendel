@@ -73,10 +73,15 @@ pub struct ArcSettings {
 
 impl ArcSettings {
     /// The level a job thinks at: the one the person chose for it in the chat (`chosen`, not
-    /// Automatico), else this model's in Impostazioni › Modelli, else none (the measured rules).
-    pub fn job_level(&self, chosen: Option<&str>, model: &str) -> Option<String> {
-        let usable = |l: &&str| !l.is_empty() && *l != earendel_core::thinking::AUTO;
-        chosen.filter(usable).or_else(|| self.job_thinking.get(model).map(String::as_str).filter(usable)).map(str::to_string)
+    /// Automatico), else this model's in Impostazioni › Modelli, else the model's line of the
+    /// engine's table (`table_default`, earendel_core::thinking `job_default`), else none (the
+    /// measured rules).
+    pub fn job_level(&self, chosen: Option<&str>, model: &str, table_default: Option<&str>) -> Option<String> {
+        let usable = |l: &&str| level_shape(l) && *l != earendel_core::thinking::AUTO;
+        chosen.filter(usable)
+            .or_else(|| self.job_thinking.get(model).map(String::as_str).filter(usable))
+            .or_else(|| table_default.filter(usable))
+            .map(str::to_string)
     }
 }
 
@@ -171,11 +176,15 @@ mod tests {
     #[test]
     fn a_jobs_level_is_the_chats_choice_then_the_models_then_none() {
         let s = ArcSettings::from_value(&json!({"job_thinking": {"qwen3.6:35b-coding": "massimo", "qwen3.5:9b": "auto", "x": "../etc", "y": 3}}));
-        assert_eq!(s.job_level(None, "qwen3.6:35b-coding").as_deref(), Some("massimo"));
-        assert_eq!(s.job_level(Some("spento"), "qwen3.6:35b-coding").as_deref(), Some("spento"));
-        assert_eq!(s.job_level(Some("auto"), "qwen3.6:35b-coding").as_deref(), Some("massimo"), "Automatico in the chat: the model's");
-        assert_eq!(s.job_level(None, "qwen3.5:9b"), None, "Automatico: the measured rules");
-        assert_eq!(s.job_level(None, "qwen3.8:27b"), None);
+        assert_eq!(s.job_level(None, "qwen3.6:35b-coding", None).as_deref(), Some("massimo"));
+        assert_eq!(s.job_level(Some("spento"), "qwen3.6:35b-coding", None).as_deref(), Some("spento"));
+        assert_eq!(s.job_level(Some("auto"), "qwen3.6:35b-coding", None).as_deref(), Some("massimo"), "Automatico in the chat: the model's");
+        assert_eq!(s.job_level(None, "qwen3.5:9b", None), None, "Automatico: the measured rules");
+        assert_eq!(s.job_level(None, "qwen3.8:27b", None), None);
+        // The table's line, which the coordinator sets from the measurements, when the person chose nothing.
+        assert_eq!(s.job_level(None, "qwen3.8:27b", Some("alto")).as_deref(), Some("alto"));
+        assert_eq!(s.job_level(None, "qwen3.8:27b", Some("auto")), None);
+        assert_eq!(s.job_level(None, "qwen3.6:35b-coding", Some("alto")).as_deref(), Some("massimo"), "the person's setting wins");
         assert!(!s.job_thinking.contains_key("x") && !s.job_thinking.contains_key("y"));
         assert!(ArcSettings::default().job_thinking.is_empty());
     }

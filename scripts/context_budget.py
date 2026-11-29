@@ -1065,8 +1065,11 @@ class Filter:
         cap_chat_thinking(body)
         # The engine keeps the level this turn ran at under its message id: the page shows it beside
         # the answer's model (GET /earendel/reasoning/applied). Only the engine reads it.
+        # Open WebUI's own tasks (a title, tags, follow-ups) carry the same message id: only the answer
+        # is recorded.
+        task = (__metadata__ or {}).get("task") if isinstance(__metadata__, dict) else None
         turn = __message_id__ or ((__metadata__ or {}).get("message_id") if isinstance(__metadata__, dict) else None)
-        if isinstance(turn, str) and 0 < len(turn) <= 80 and isinstance(body.get("options"), dict):
+        if not task and isinstance(turn, str) and 0 < len(turn) <= 80 and isinstance(body.get("options"), dict):
             body["options"]["earendel_turn"] = turn
         messages = body['messages']
         # Do not prefill the response: provider deltas would append to it (55 -> 5555).

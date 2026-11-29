@@ -5000,9 +5000,15 @@ impl Job {
             if let Some(journal) = self.journal() {
                 journal.model_call(turn, "actor", &metrics);
             }
+            // An «act now» or direct-page turn runs without thinking by the job's own rule: it never
+            // replaces the level the job's other turns thought at.
             if let Some(r) = get(&metrics, "earendel_reasoning").as_object() {
                 let r = Value::Object(r.clone());
-                self.tl(|t| t.reasoning = Some(r));
+                self.tl(|t| {
+                    if r["level"] != json!(earendel_core::thinking::OFF) || t.reasoning.is_none() {
+                        t.reasoning = Some(r);
+                    }
+                });
             }
             let (eval_count, eval_duration) = (get(&metrics, "eval_count").clone(), get(&metrics, "eval_duration").clone());
             if py::truthy(&eval_count) && py::truthy(&eval_duration) {

@@ -1044,10 +1044,7 @@ fn chat_turn_bridge(p: &Value, state: &Value) -> Result<Value, String> {
         max_plan_bytes: limit(state, "MAX_PLAN_BYTES", MAX_PLAN_BYTES),
     };
     let mut sink = PySink { live: handle(p, "_live"), observer: handle(p, "_observer") };
-    // A cap on thinking tokens (the person's level, developer_tools::chosen_thinking), only on a turn
-    // that thinks: a turn without thinking keeps its request as before.
-    let budget = p["thinking_budget_tokens"].as_u64().and_then(|n| u32::try_from(n).ok()).filter(|_| t.think != json!(false) && !t.think.is_null());
-    let outcome = crate::bridge::block_on(chat_turn_with_budget(&t, &mut sink, cancelled(handle(p, "_cancelled")), budget));
+    let outcome = crate::bridge::block_on(chat_turn(&t, &mut sink, cancelled(handle(p, "_cancelled"))));
     Ok(reply(outcome.map(|(r, m)| json!([r, Value::Object(m)]))))
 }
 

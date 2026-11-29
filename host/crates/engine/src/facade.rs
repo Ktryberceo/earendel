@@ -1986,7 +1986,13 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         Ok(v) => v,
         Err(e) => return Response::error(400, &e),
     };
-    let reasoning = applied.record(&r.entry.title());
+    // The model that ran: a level given a person's own file («Usa per») names that file's model.
+    let ran = match &r.entry.file {
+        Some(_) => metadata(inner, &r).and_then(|m| m.get("general.name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string))
+            .unwrap_or_else(|| r.model.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| r.entry.title())),
+        None => r.entry.title(),
+    };
+    let reasoning = applied.record(&ran);
     if let Some(turn) = body["options"]["earendel_turn"].as_str().filter(|t| !t.is_empty() && t.len() <= 80) {
         remember_applied(inner, turn, &reasoning);
     }

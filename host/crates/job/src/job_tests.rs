@@ -4454,3 +4454,28 @@ fn a_chosen_level_sets_the_jobs_thinking_and_no_choice_keeps_the_measured_rules(
     assert_eq!(chosen_thinking("effort:high", M), Some((json!("high"), Some(12_288), 12_288 * 4 + 4096)));
     assert!(crate::developer_tools::ToolsConfig::default().think_level.is_none(), "no choice by default");
 }
+
+/// The person's level reaches the model call of the job's turn: its token cap and a byte guard that
+/// never cuts before it; without a choice the turn is sent as before (2026-11-29). A forced-off
+/// turn's record never replaces the level the other turns ran at.
+#[test]
+fn a_jobs_turn_sends_the_chosen_level_and_none_without_a_choice() {
+    for (level, cap) in [(Some("minimo"), Some(json!(128))), (Some("massimo"), Some(json!(12_288))), (None, None)] {
+        let ws = MemWs::with(&[("main.sh", "echo ok\n")]);
+        let cancel = Flag::default();
+        let actor = Script::new(vec![turn(vec![]), turn(vec![])]);
+        let h = host(&ws, &cancel, Some(&actor), None, None);
+        let job = tool_job(contract("shell"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(2);
+        job.st().tl.cfg.think_level = level.map(str::to_string);
+        let _ = block(job.run_tool_loop(&h));
+        let sent = actor.options.lock().unwrap()[0].clone();
+        assert_eq!(sent.get("thinking_budget_tokens").cloned(), cap, "{level:?}: {sent:?}");
+        let bytes = sent["think_budget"].as_i64().unwrap();
+        assert!(bytes >= crate::developer_tools::ACTOR_THINK_BUDGET_BYTES, "{level:?}: {bytes}");
+        if level == Some("massimo") {
+            assert!(bytes >= 12_288 * 4, "the guard never cuts before the level: {bytes}");
+        }
+    }
+}
