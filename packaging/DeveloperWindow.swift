@@ -791,7 +791,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                        "api_stop_pending": L("Arresto dell’API ancora da confermare. Riprova Stop."),
                        "project_not_found": L("La copia del progetto non è disponibile. Aggiorna l’elenco."),
                        "preview_prerequisite": L("Anteprima non avviata: verifica nel progetto i comandi frontend/API e le dipendenze locali."),
-                       "unsafe_project": L("Una cartella del progetto è stata sostituita da un collegamento durante la copia. Riprova quando il progetto non cambia."),
+                       "unsafe_project": L("Il percorso della cartella passa per un collegamento (symlink), o una sua cartella è diventata un collegamento durante la copia: Earendel non li segue. Scegli la cartella vera e riprova."),
                        "file_too_large": L("Un file è cresciuto oltre 8 MB durante la copia. Riprova quando il progetto non cambia."),
                        "no_sources": L("In questa cartella non ci sono file sorgente di testo da importare."),
                        "source_changed": L("Il progetto è cambiato durante la copia. Riprova quando non lo stai modificando."),

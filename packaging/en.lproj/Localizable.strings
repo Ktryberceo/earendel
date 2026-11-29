@@ -289,7 +289,7 @@
 "Arresto dell’API ancora da confermare. Riprova Stop." = "API stop still to be confirmed. Try Stop again.";
 "La copia del progetto non è disponibile. Aggiorna l’elenco." = "The project copy is not available. Refresh the list.";
 "Anteprima non avviata: verifica nel progetto i comandi frontend/API e le dipendenze locali." = "Preview not started: check the frontend/API commands and the local dependencies in the project.";
-"Una cartella del progetto è stata sostituita da un collegamento durante la copia. Riprova quando il progetto non cambia." = "A folder of the project was replaced by a link during the copy. Try again when the project is not changing.";
+"Il percorso della cartella passa per un collegamento (symlink), o una sua cartella è diventata un collegamento durante la copia: Earendel non li segue. Scegli la cartella vera e riprova." = "The folder's path goes through a link (symlink), or one of its folders became a link during the copy: Earendel does not follow links. Choose the real folder and try again.";
 "Un file è cresciuto oltre 8 MB durante la copia. Riprova quando il progetto non cambia." = "A file grew past 8 MB during the copy. Try again when the project is not changing.";
 "In questa cartella non ci sono file sorgente di testo da importare." = "This folder has no text source files to import.";
 "Il progetto è cambiato durante la copia. Riprova quando non lo stai modificando." = "The project changed during the copy. Try again when you are not changing it.";
