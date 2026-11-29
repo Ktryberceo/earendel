@@ -534,6 +534,7 @@ final class TerminalDockView: NSView {
                 self?.render()
             }
             session.resize(columns: view.screen.columns, rows: view.screen.rows)
+            if let line = ShellSession.activation(directory: directory, shell: ShellSession.loginShell()) { session.write(line) }
         } else {
             view.feed(Data(L("Non riesco ad aprire un terminale qui.\r\n").utf8))
         }

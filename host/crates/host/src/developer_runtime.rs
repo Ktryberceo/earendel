@@ -1221,7 +1221,7 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         None => (String::new(), Vec::new()),
     };
     let mut lines = vec![format!("cd {dir}")];
-    lines.extend(command.as_ref().map(|_| shown));
+    lines.extend(command.as_ref().map(|_| shown.clone()));
     text.push_str(&trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")));
     if let Some(folder) = folder {
         text.push_str("\n\n");
@@ -1240,8 +1240,10 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         text.push_str("\n\n");
         text.push_str(note);
     }
-    if let (Some(command), Some(output)) = (command, output) {
-        text.push_str(&trf!("\n\nDurante le prove `{}` ha stampato `{}`.", command, output));
+    // The command as the person runs it (live test 2026-11-29, J4: «`python3 main.py` printed …» beside
+    // `build/venv/bin/python3 main.py`; outside the job's environment the first finds no numpy).
+    if let (Some(_), Some(output)) = (command, output) {
+        text.push_str(&trf!("\n\nDurante le prove `{}` ha stampato `{}`.", shown, output));
     }
     Ok(trf!("{}\n\nSe vuoi una copia, usa Scarica.", text))
 }

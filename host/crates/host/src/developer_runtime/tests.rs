@@ -1400,6 +1400,9 @@ fn test_the_shown_command_uses_the_project_venv_and_node_modules() {
     let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py", "output": "42"}), Some(&project), &Value::Null).unwrap();
     assert!(text.contains("build/venv/bin/python3 main.py") && text.contains("build/venv"), "{text}");
     assert_eq!(run_block(&text).trim(), "42", "{text}");
+    // Live test 2026-11-29 (J4): the line of what the run printed named `python3 main.py`, the command that
+    // fails outside the project's environment; it names the one that runs.
+    assert!(text.contains("`build/venv/bin/python3 main.py`") && !text.contains("`python3 main.py`"), "{text}");
     if std::path::Path::new("/opt/homebrew/bin/node").exists() {
         let text = super::delivery_text(&json!({"runtime": "node"}), &json!("x"), &Value::Null, None, &json!({"command": "node main.js", "output": "7"}), Some(&project), &Value::Null).unwrap();
         assert!(text.contains("NODE_PATH=build/node_modules"), "{text}");

@@ -291,6 +291,17 @@ enum ProjectPanelCheck {
             return ShellSession(shell: "/bin/sh", directory: directory, columns: columns, rows: rows)
         }
         expect(dock.openShell(), "a shell opens")
+        // Live test 2026-11-29 (J4): `python3 main.py` failed in the project's terminal (no numpy): the job had
+        // put its libraries in build/venv. A shell in a project with that environment starts inside it.
+        let venv = folder.appendingPathComponent("build/venv/bin")
+        expect(ShellSession.activation(directory: folder, shell: "/bin/zsh") == nil, "no environment, nothing typed")
+        try? FileManager.default.createDirectory(at: venv, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: venv.appendingPathComponent("activate").path, contents: Data())
+        FileManager.default.createFile(atPath: venv.appendingPathComponent("activate.fish").path, contents: Data())
+        expect(ShellSession.activation(directory: folder, shell: "/bin/zsh") == ". build/venv/bin/activate\r"
+               && ShellSession.activation(directory: folder, shell: "/opt/homebrew/bin/fish") == "source build/venv/bin/activate.fish\r",
+               "the project's Python first: \(ShellSession.activation(directory: folder, shell: "/bin/zsh") ?? "none")")
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent("build"))
         let name = (ShellSession.loginShell() as NSString).lastPathComponent
         tabs = dock.tabsBar.tabViews
         expect(tabs.map(\.title.stringValue) == ["Comandi di Arc", "\(name) 1"] && tabs[1].active && page.isHidden && started == [folder] && dock.stop.isEnabled,
