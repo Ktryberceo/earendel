@@ -775,22 +775,41 @@
     });
   }
 
+  // An Open WebUI anchor that stopped matching (a new release renamed a class): said once in the
+  // console with the control's name, and the control is shown in a fallback place (audit 2026-11-29).
+  var warned = {};
+  function missing(control, selector) {
+    if (warned[control]) return;
+    warned[control] = true;
+    if (typeof console !== "undefined" && console.warn) console.warn("earendel: " + control + ": Open WebUI's " + selector + " not found; shown in a fallback place");
+  }
+
   // Beside Open WebUI 0.11.4's model selector (MessageInput.svelte: the composer's "self-end" group
-  // starts with it); the composer re-renders, so the control is put back when it goes missing.
+  // starts with it); the composer re-renders, so the control is put back when it goes missing. When
+  // the group is gone for MISSES checks in a row (not a re-render), the control goes at the end of
+  // the composer, so the level that is sent stays in sight, and returns beside the model when the
+  // group does. The table and the repair of a lacking level never depend on where it is drawn.
+  var MISSES = 3;
+  var misses = 0;
   function ensure() {
+    loadTable();
+    follow(false);
     var container = document.getElementById("message-input-container");
     if (!container) return;
     var group = container.querySelector("div.self-end");
     var model = group && group.firstElementChild;
-    if (!model) return;
     style();
     if (!root) build();
     var id = chatId();
     // A chat's stored choice is never replaced while the table that may know it is still loading.
     if (id && !read(PREFIX + id) && (table || stored(PREFIX + id) === null)) write(PREFIX + id, current());
-    if (root.parentElement !== group || root.previousElementSibling !== model) group.insertBefore(root, model.nextSibling);
-    loadTable();
-    follow(false);
+    if (model) {
+      misses = 0;
+      if (root.parentElement !== group || root.previousElementSibling !== model) group.insertBefore(root, model.nextSibling);
+    } else if (++misses >= MISSES) {
+      missing("Ragionamento", "div.self-end (the model selector's group in #message-input-container)");
+      if (root.parentElement !== container) container.appendChild(root);
+    }
     paint();
   }
   setInterval(ensure, 1000);
@@ -1428,10 +1447,27 @@
     });
   }
 
+  // An Open WebUI anchor that stopped matching (a new release renamed a class): said once in the
+  // console with the control's name, and the control is shown in a fallback place (audit 2026-11-29).
+  var warned = {};
+  function missing(control, selector) {
+    if (warned[control]) return;
+    warned[control] = true;
+    if (typeof console !== "undefined" && console.warn) console.warn("earendel: " + control + ": Open WebUI's " + selector + " not found; shown in a fallback place");
+  }
+
+  // The open menu: Open WebUI 0.11.4's Selector box ("z-40") around its search field; else the
+  // nearest list or dialog around the field, else the field's grandparent.
   function current() {
     var input = document.getElementById("model-search-input");
     if (!input) return null;
     var box = input.closest ? input.closest("div.z-40") : null;
+    if (!box) {
+      ['[role="dialog"]', '[role="menu"]', '[role="listbox"]'].some(function (role) { box = input.closest ? input.closest(role) : null; return !!box; });
+      var up = input.parentElement || input.parentNode;
+      box = box || (up && (up.parentElement || up.parentNode)) || null;
+      if (box) missing("Model menu rail", "div.z-40 (the model selector's box)");
+    }
     return box ? { box: box, input: input } : null;
   }
 
@@ -2538,10 +2574,30 @@
     box.insertBefore(rule, first);
     mark(box, id);
   }
+  // An Open WebUI anchor that stopped matching (a new release renamed a class): said once in the
+  // console with the control's name, and the control is shown in a fallback place (audit 2026-11-29).
+  var warned = {};
+  function missing(control, selector) {
+    if (warned[control]) return;
+    warned[control] = true;
+    if (typeof console !== "undefined" && console.warn) console.warn("earendel: " + control + ": Open WebUI's " + selector + " not found; shown in a fallback place");
+  }
+  // The menu that the «…» button opened when Open WebUI's 12.5rem DropdownMenu is not found: the
+  // last menu on the page.
+  function anyMenu() {
+    var all = document.querySelectorAll('.app-dropdown-menu, [role="menu"]');
+    return all.length ? all[all.length - 1] : null;
+  }
   function wait(tries) {
     setTimeout(function () {
       var box = menu();
-      if (box) fill(box); else if (tries > 0) wait(tries - 1);
+      if (box) return fill(box);
+      if (tries > 0) return wait(tries - 1);
+      // No menu at all: the click closed it. A menu that is not the one expected: Open WebUI changed.
+      var other = anyMenu();
+      if (!other) return;
+      missing("Transcript view", ".app-dropdown-menu.max-w-[12.5rem] (the chat's «…» menu)");
+      fill(other);
     }, 50);
   }
   document.addEventListener("click", function (event) {
