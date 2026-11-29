@@ -381,7 +381,7 @@ pub fn wall_sign_in(output: &str, root: &str) -> Option<&'static str> {
              "network is unreachable", "failed to connect to", "urlopen error"]) || output.contains("ENOTFOUND") || output.contains("EAI_AGAIN") {
         return Some("network");
     }
-    if listen_note(output).is_some() {
+    if listen_note(output).is_some() || terminal_limit_note(output).is_some() {
         return None;
     }
     // An absolute path that starts a word: «build/x» or «data/out.txt» is inside the project. The
@@ -453,6 +453,12 @@ pub fn terminal_limit_note(output: &str) -> Option<&'static str> {
     // process of the Mac, which the terminal does not give (audit 2026-11-29).
     if lower.contains("operation not permitted: ps") || lower.contains("sysmon request failed") || lower.contains("cannot get process list") {
         return Some("ps, pgrep and pkill do not work in this terminal: they need every process of the Mac. A command reaches its own processes: keep a pid with $! (or jobs and kill %1) and stop it with kill <pid>; lsof -p <pid> shows what it holds. Whatever a command leaves running is stopped when it ends.");
+    }
+    // Shared memory opens only by the names Python and joblib give it (sandbox terminal.rs
+    // PROTECTED_IPC): a segment of another app could otherwise be read by its name.
+    let refused = lower.contains("operation not permitted") || lower.contains("permissionerror") || lower.contains("eperm");
+    if refused && (lower.contains("shm_open") || lower.contains("shared_memory") || lower.contains("sharedmemory")) {
+        return Some("Shared memory here opens only under the names Python's multiprocessing.shared_memory (psm_…) and joblib (loky-…) give it: a segment by another name is refused, because one belonging to another app on this Mac could be read by its name. Semaphores work by any name. Use multiprocessing.shared_memory.SharedMemory without a name (or a name starting with psm_), pass the data through a pipe, a queue or a file in the project, or ask the person for the open terminal.");
     }
     None
 }

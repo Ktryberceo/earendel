@@ -5092,10 +5092,10 @@ fn a_refused_write_says_why_and_what_to_do() {
     assert!(py::str_of(&outside["detail"]).contains("relative"), "{outside}");
 }
 
-/// Audit 2026-11-29: ps (setuid) and pgrep/pkill (the whole Mac's process list) cannot work in the
+/// Audit 2026-11-29: ps (setuid), pgrep/pkill (the whole Mac's process list) and shared memory by another name cannot work in the
 /// protected terminal; the model reads that and how to reach its own processes instead.
 #[test]
-fn ps_and_pgrep_failures_say_how_to_reach_the_commands_own_processes() {
+fn terminal_limits_say_what_to_do_instead() {
     use crate::tool_loop::{terminal_limit_note, wall_sign_in};
     for output in ["zsh:1: operation not permitted: ps", "sysmon request failed with error: sysmond service not found\npgrep: Cannot get process list", "pkill: Cannot get process list"] {
         let note = terminal_limit_note(output).unwrap_or_default();
@@ -5103,6 +5103,15 @@ fn ps_and_pgrep_failures_say_how_to_reach_the_commands_own_processes() {
         assert_eq!(wall_sign_in(output, "/Users/p/app/"), None, "{output}");
     }
     assert_eq!(terminal_limit_note("AssertionError: 3 != 4"), None);
+    // A shared-memory segment by a name the terminal does not open: not the folder wall, and why.
+    for output in [
+        "  File \"/opt/homebrew/lib/python3.12/multiprocessing/shared_memory.py\", line 104, in __init__\nPermissionError: [Errno 1] Operation not permitted: '/myseg'",
+        "shm_open: Operation not permitted",
+    ] {
+        let note = terminal_limit_note(output).unwrap_or_default();
+        assert!(note.contains("psm_") && note.contains("another app"), "{output}: {note}");
+        assert_eq!(wall_sign_in(output, "/Users/p/app/"), None, "{output}");
+    }
 }
 
 /// Audit 2026-11-29: every «operation not permitted» was explained as «outside the project folder»,

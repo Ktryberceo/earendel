@@ -158,13 +158,16 @@ const PROTECTED_DEVICES: &[&str] = &[
 /// both stay unavailable, and the job's note says so.
 const PROTECTED_PROCESSES: &[&str] = &["(allow signal (target same-sandbox))", "(allow process-info* (target same-sandbox))"];
 
-/// POSIX semaphores and shared memory, by the names Python's multiprocessing (`/mp-` semaphores,
-/// `/psm_` segments) and joblib's loky (`/loky-`) give them: without them a Lock, Pool, Queue or
-/// SharedMemory fails with PermissionError (audit 2026-11-29). Restricted by name because these
-/// names are global to the person's account: an unrestricted rule would let a command open
-/// another app's segment. A C or Rust program that picks other names still needs the open terminal.
+/// POSIX semaphores by any name, and shared memory by the names Python's multiprocessing (`/psm_`
+/// segments) and joblib's loky (`/loky-`) give it: without them a Lock, Pool, Queue or SharedMemory
+/// failed with PermissionError (audit 2026-11-29). A semaphore carries no data and another app's
+/// could only be waited on by its exact name, so any program's own semaphores work. Shared memory
+/// stays by name: a segment is data, and with an unrestricted rule a command could read another
+/// app's segment (a database's) by its name, which the real-sandbox test shows. A program that
+/// names its own segment otherwise is told why it was refused and what to use instead (the job's
+/// `terminal_limit_note`).
 const PROTECTED_IPC: &[&str] = &[
-    "(allow ipc-posix-sem (ipc-posix-name-prefix \"/mp-\") (ipc-posix-name-prefix \"/loky-\"))",
+    "(allow ipc-posix-sem)",
     "(allow ipc-posix-shm (ipc-posix-name-prefix \"/psm_\") (ipc-posix-name-prefix \"/loky-\"))",
 ];
 

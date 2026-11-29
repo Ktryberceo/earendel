@@ -447,3 +447,52 @@ fn protected_commands_commit_with_git_across_commands() {
     let report = sh(&mut workspace, "git log --format=%s && git config user.name >/dev/null && echo named");
     assert_eq!(report.stdout, "first\nnamed\n", "{report:?}");
 }
+
+/// Audit 2026-11-29: POSIX semaphores worked in the protected terminal only under the names Python
+/// and joblib give them, so a C, Rust or Node program with its own named semaphore failed. A
+/// semaphore by any name works (it carries no data; another app's could only be waited on by its
+/// exact name). Shared memory stays open only by those library names: a segment is data, and
+/// another app's (a database's) would be readable by name. The test shows that risk is real: under
+/// an unrestricted rule a sandboxed process reads a segment another process made.
+#[test]
+fn semaphores_by_any_name_work_and_shared_memory_stays_by_name() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    // A named semaphore as a C program makes one (sem_open with its own name), through CPython's.
+    let program = [
+        "import _multiprocessing, os",
+        "try:",
+        "    s = _multiprocessing.SemLock(1, 1, 1, '/earendel-job-%d' % os.getpid(), True)",
+        "    print('sem', s.acquire(), s.release())",
+        "except PermissionError:",
+        "    print('refused')",
+        "",
+    ]
+    .join("\n");
+    workspace.write_file("sem.py", &program).unwrap();
+    let report = sh(&mut workspace, "python3 sem.py");
+    assert_eq!(report.stdout, "sem True None\n", "{report:?}");
+
+    // The risk an unrestricted shared-memory rule would open: a segment made outside is read inside.
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).unwrap().to_string();
+    let name = format!("/earendel-outside-{}", std::process::id());
+    let mut owner = std::process::Command::new(&python)
+        .args(["-c", &format!("from multiprocessing import shared_memory as s, resource_tracker as r; import sys, time\nm = s.SharedMemory(name='{}', create=True, size=16)\nr.unregister(m._name, 'shared_memory')\nm.buf[:6] = b'secret'\nprint('ready', flush=True)\nsys.stdin.read()\nm.close(); m.unlink()", name.trim_start_matches('/'))])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(owner.stdout.as_mut().unwrap()), &mut line).unwrap();
+    assert_eq!(line, "ready\n");
+    let reader = format!("from multiprocessing import shared_memory as s, resource_tracker as r\ntry:\n    m = s.SharedMemory(name='{}')\n    r.unregister(m._name, 'shared_memory')\n    print(bytes(m.buf[:6]).decode())\nexcept PermissionError:\n    print('closed')\n", name.trim_start_matches('/'));
+    workspace.write_file("reader.py", &reader).unwrap();
+    let closed = sh(&mut workspace, "python3 reader.py");
+    let profile = format!("(version 1)\n(allow default)\n(deny ipc-posix-shm)\n(allow ipc-posix-shm (ipc-posix-name-prefix \"/psm_\"))");
+    let restricted = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, &python, "-c", &reader]).output().unwrap();
+    let open = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", "(version 1)\n(allow default)\n(allow ipc-posix-shm)", &python, "-c", &reader]).output().unwrap();
+    drop(owner.stdin.take());
+    let _ = owner.wait();
+    assert_eq!(closed.stdout, "closed\n", "the protected terminal does not read it: {closed:?}");
+    assert_eq!(String::from_utf8_lossy(&restricted.stdout), "closed\n");
+    assert_eq!(String::from_utf8_lossy(&open.stdout), "secret\n", "an unrestricted rule would read another process's segment");
+}
