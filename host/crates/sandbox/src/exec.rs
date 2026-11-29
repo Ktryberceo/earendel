@@ -617,6 +617,8 @@ impl Sandbox {
         // session or directory they moved to; swept on every way out, before the caller releases
         // test ports or leases.
         let marker = policy::policy_marker(&request.policy);
+        // Held until this run ends, so a Quit or the next start after a crash ends it too.
+        let _live = marker.as_deref().map(|m| crate::live::enter(m, pid.as_raw_nonzero().get(), &self.host.root));
         let sweep_run = || {
             if let Some(marker) = marker.as_deref() {
                 sweep::sweep_marker(marker);

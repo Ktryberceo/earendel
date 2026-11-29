@@ -735,6 +735,8 @@ impl ExternalAgentJob {
             })
             .map_err(|e| fs::os_error(&e, None))?
         };
+        // Held until the pass ends, so a Quit, or the next start after a crash, ends it too.
+        let _live = earendel_sandbox::live::enter(&marker, pid, &String::from_utf8_lossy(&cfg.workdir));
         let deadline = started + Duration::from_secs_f64(timeout.max(0.0));
         let (mut code, cancelled) = wait(pid, deadline, &|| h.cancelled());
         let mut timed_out = false;

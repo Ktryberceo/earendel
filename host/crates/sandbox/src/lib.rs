@@ -31,6 +31,7 @@ pub mod files;
 pub mod fsops;
 pub mod host;
 pub mod leases;
+pub mod live;
 pub mod observe;
 pub mod offline;
 pub mod offline_html;

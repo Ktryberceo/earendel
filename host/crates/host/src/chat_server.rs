@@ -815,6 +815,21 @@ extern "C" fn remember(signal: libc::c_int) {
 /// SIGTERM, SIGINT and SIGHUP stop the child, then end the host the way the signal would have.
 /// The host releases its port at once: the child finishes on its own (uvicorn's graceful stop).
 pub fn stop_with_host(supervisor: Arc<Supervisor>) {
+    on_host_signals(Some(supervisor));
+}
+
+static SIGNALS_INSTALLED: std::sync::Once = std::sync::Once::new();
+
+/// SIGTERM, SIGINT and SIGHUP (Quit through the app watch among them) end the job's sandboxed runs
+/// (their process groups, whatever carries their markers, their host files: audit 2026-11-29, a Quit
+/// during a job left its processes running), stop the chat's child when this host runs it, then end
+/// the host the way the signal would have. Installed once, with or without the chat.
+pub fn on_host_signals(supervisor: Option<Arc<Supervisor>>) {
+    let mut first = false;
+    SIGNALS_INSTALLED.call_once(|| first = true);
+    if !first {
+        return;
+    }
     for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         unsafe {
             libc::signal(signal, remember as extern "C" fn(libc::c_int) as libc::sighandler_t);
@@ -825,7 +840,10 @@ pub fn stop_with_host(supervisor: Arc<Supervisor>) {
         .spawn(move || loop {
             let signal = SIGNALLED.load(Ordering::SeqCst);
             if signal != 0 {
-                supervisor.signal_stop();
+                earendel_sandbox::live::end_all();
+                if let Some(supervisor) = &supervisor {
+                    supervisor.signal_stop();
+                }
                 unsafe {
                     libc::signal(signal, libc::SIG_DFL);
                     libc::raise(signal);
