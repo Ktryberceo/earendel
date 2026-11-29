@@ -175,7 +175,7 @@ pub fn self_check() -> PyResult<()> {
 mod tests {
     use super::*;
 
-    /// `backup-extract.py self-check`: good, link, parent, absolute and truncated archives (and
+    /// The extraction's self-check (once `backup-extract.py self-check`): good, link, parent, absolute and truncated archives (and
     /// gpg's refusals when gpg is installed).
     #[test]
     fn self_check_passes() {
