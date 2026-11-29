@@ -66,10 +66,10 @@ enum SettingsCheck {
             "/earendel/machine": (200, ["memory_gb": 68.72, "budget_gb": 41.23, "available_gb": 30.0, "used_gb": 11.09,
                                         "loaded": [["name": "qwen3.5:9b", "label": "Arc Light", "gb": 11.09]], "roles": []]),
             "/earendel/status": (200, ["downloads": ["downloads_on": true, "models": [
-                ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144,
+                ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "model": "qwen3.5:9b", "title": "Qwen3.5 9B", "quant": "Q4_K_M", "ctx": 262_144,
                  "slots": 1, "path": "/Users/x/Library/Application Support/Earendel/engine/models/qwen3.5-9b.gguf", "size_bytes": 5_680_000_000],
                 ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "downloaded", "usable": true],
-                ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "paused", "usable": false, "quant": "Q4_K_M", "ctx": 262_144, "slots": 2],
+                ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "paused", "usable": false, "model": "qwen3.6:35b-coding", "title": "Inkling 2 Mini", "quant": "Q4_K_M", "ctx": 262_144, "slots": 2],
             ]]]),
         ]
         var asked: [String] = []
@@ -135,20 +135,20 @@ enum SettingsCheck {
         expect(choiceIds == ["choice-Inkling 2 Mini", "choice-Gemma 4 E4B", "choice-Qwen3.6 35B-A3B"], "fitting first, then a larger Mac's: \(choiceIds)")
         expect(settings.localRows.map(\.title) == ["Arc Light", "Arc Medium", "Arc Heavy"], "rows: \(settings.localRows.map(\.title))")
         expect(settings.localRows[0].status == "in memoria, pronto" && settings.localRows[2].status.hasPrefix("in pausa"), "states: \(settings.localRows.map(\.status))")
-        expect(settings.localRows[0].facts.hasPrefix("qwen3.5:9b · Q4_K_M · 5") && settings.localRows[0].facts.hasSuffix("contesto 256K · 1 richiesta alla volta")
+        expect(settings.localRows[0].facts.hasPrefix("Qwen3.5 9B · Q4_K_M · 5") && settings.localRows[0].facts.hasSuffix("contesto 256K · 1 richiesta alla volta")
                && settings.localRows[0].path?.hasSuffix("qwen3.5-9b.gguf") == true, "facts: \(settings.localRows[0].facts)")
-        expect(settings.localRows[2].facts == "qwen3.6:35b-coding · Q4_K_M · contesto 256K · 2 richieste insieme" && settings.localRows[2].canDownload, "Heavy stopped: download here")
+        expect(settings.localRows[2].facts == "Inkling 2 Mini · Q4_K_M · contesto 256K · 2 richieste insieme" && settings.localRows[2].canDownload, "Heavy stopped: download here")
         // «Arc oggi usa» (approved mockup, 2026-11-04): a card per level with the model's name, size
         // and context, its state and «Cambia». final26 point 7 holds: no path, tag or quantization in
         // sight; they are a hover away.
         let card = { (role: String) in all(settings.pages[.models]![0]).first { $0.identifier?.rawValue == "model-" + role } }
         let cardTexts = { (role: String) in card(role).map { all($0).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title } } ?? [] }
-        expect(cardTexts("light") == ["Arc Light", "veloce, smista le richieste", "qwen3.5:9b", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
+        expect(cardTexts("light") == ["Arc Light", "veloce, smista le richieste", "Qwen3.5 9B", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
         expect(cardTexts("medium").contains("scaricato") && cardTexts("heavy").contains("da scaricare") && cardTexts("heavy").contains("Scarica e configura")
                && cardTexts("heavy").contains("il più grande, lavori difficili") && cardTexts("medium").contains("livello di lavoro su 64 GB"), "states and the stopped download: \(cardTexts("medium")) \(cardTexts("heavy"))")
         expect(!cardTexts("light").contains { $0.contains("/") || $0.contains("Q4_K_M") }, "the card speaks of the model, not its file")
-        expect(card("light")?.toolTip?.contains("qwen3.5:9b · Q4_K_M") == true && card("light")?.toolTip?.contains("qwen3.5-9b.gguf") == true,
-               "the tag and the file on hover: \(card("light")?.toolTip ?? "none")")
+        expect(card("light")?.toolTip?.contains("Qwen3.5 9B · Q4_K_M") == true && card("light")?.toolTip?.contains("qwen3.5:9b") == false && card("light")?.toolTip?.contains("qwen3.5-9b.gguf") == true,
+               "the model, its quantization and the file on hover, never the caller name: \(card("light")?.toolTip ?? "none")")
         // The engine's name for the model when it gives one (`title`).
         var titled = fixtures["/earendel/status"]!.1!
         var titledModels = (titled["downloads"] as! [String: Any])["models"] as! [[String: Any]]

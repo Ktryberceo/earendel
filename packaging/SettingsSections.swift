@@ -148,7 +148,7 @@ struct LocalModelRow: Equatable {
     /// Light or Medium not on the Mac yet and not downloading (paused, stopped, failed): the row
     /// offers «Scarica e configura», which resumes the engine's download.
     var canDownload = false
-    /// "qwen3.6:35b-coding · Q4_K_M · 21,4 GB · contesto 262K · 2 richieste insieme", from the engine.
+    /// "Inkling 2 Mini · Q8_0 · 27,8 GB · contesto 256K · 1 richiesta alla volta", from the engine.
     var facts = ""
     /// Where its file is on this Mac.
     var path: String?
@@ -205,9 +205,10 @@ func shownFacts(_ facts: String) -> String {
     }.joined(separator: " · ")
 }
 
-/// The model in one line: its name, quantization, size on disk, context and slots.
+/// The model in one line: its name, quantization, size on disk, context and slots. The name is the
+/// engine's title of the model the level serves now, never the level's caller name (`model`, `name`).
 func modelFacts(_ model: ModelDownload) -> String {
-    var parts = [model.model ?? model.name]
+    var parts = [model.title ?? model.model ?? model.name]
     if let quant = model.quant { parts.append(quant) }
     if let size = model.size, size > 0 { parts.append(L10n.size(size)) }
     if let context = model.context, context > 0 { parts.append(L("contesto \(context >= 1024 ? "\(context / 1024)K" : "\(context)")")) }
