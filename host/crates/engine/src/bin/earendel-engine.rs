@@ -680,12 +680,25 @@ fn main() {
                 }
             }
         }
+        // The job's missing Node.js, on the person's yes (host developer_runtime/missing_tools.rs):
+        // «progress N» lines while it downloads, exit 0 once it is in the toolchain pack.
+        Some("fetch-tool") => {
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let name = args.get(2).map(String::as_str).unwrap_or("");
+            match earendel_engine::mirror::fetch_tool(&settings::support_dir(), name, &mut |p| println!("progress {p}"), &stop) {
+                Ok(()) => 0,
+                Err(why) => {
+                    eprintln!("{why}");
+                    1
+                }
+            }
+        }
         Some("version") => {
             println!("llama.cpp {} (commit {}), archive sha256 {}", earendel_engine::LLAMA_CPP_RELEASE, earendel_engine::LLAMA_CPP_COMMIT, earendel_engine::LLAMA_CPP_ARCHIVE_SHA256);
             0
         }
         _ => {
-            eprintln!("usage: earendel-engine serve|selected|models|preset|verify|fits|version");
+            eprintln!("usage: earendel-engine serve|selected|models|preset|verify|fits|fetch-tool node|version");
             2
         }
     };

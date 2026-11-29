@@ -28,6 +28,7 @@ mod bridge_impl;
 pub mod jobs;
 pub mod learn;
 pub mod live;
+pub mod missing_tools;
 pub mod py;
 pub mod queue;
 
@@ -1294,6 +1295,10 @@ pub fn broken_job_text(reason: &str, notice: &str) -> String {
 /// without Node or Rust the engine fetches the pinned official build (`node-toolchain`,
 /// `rust-toolchain`, engine/src/mirror.rs).
 pub fn broken_job_text_with(reason: &str, notice: &str, status: &Value) -> String {
+    // The person said no to downloading a missing tool, or its install failed (missing_tools.rs).
+    if let Some(text) = missing_tools::stop_text(reason) {
+        return if notice.is_empty() { text } else { format!("{text}\n\n{notice}") };
+    }
     // A tool the Mac lacks, named with the way to get it (first install, 2026-11-26: a new user's Mac
     // has no Node, no Rust and no Apple command line tools; the reason carries them after «: »).
     if let Some(tools) = reason.strip_prefix("project_prerequisite_missing: ") {
