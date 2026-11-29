@@ -46,6 +46,8 @@ struct Fake {
     states: RefCell<Vec<(String, String)>>,
     metadata: Option<Val>,
     metadata_calls: RefCell<usize>,
+    /// The engine's numbers for a level larger than this Mac's budget (`GET /earendel/machine`).
+    never: Option<(f64, f64)>,
     lock: Arc<Mutex<bool>>,
     sys: SetupSystem,
     over: Overrides,
@@ -173,6 +175,10 @@ impl Prepare for Fake {
 
     fn light_yields(&self) -> PyResult<bool> {
         Ok(self.yields)
+    }
+
+    fn never_fits(&self, _model: &str) -> Option<(f64, f64)> {
+        self.never
     }
 
     fn ollama_chosen(&self) -> bool {
@@ -880,6 +886,46 @@ fn test_light_that_does_not_fit_says_what_to_do_once() {
         error.message,
         "Arc Light non entra in memoria con quello che il Mac ha aperto adesso (servono 9,4 GB compreso il margine, macOS ne ha liberi 5,1). Chiudi le app che usano più memoria e premi Riprova."
     );
+}
+
+/// The same refusal in the English app: the engine writes its reasons in the app's language, and
+/// the setup said «Premi Riprova» after the whole engine sentence, «I am not loading it…» included.
+#[test]
+fn test_light_that_does_not_fit_now_in_english_says_what_to_do_once() {
+    let refusal = "Arc Light does not fit in memory with what the Mac has open now (it needs 9.4 GB including the margin, macOS has 5.1 free). I am not loading it so the Mac does not swap: it loads by itself as soon as there is room.";
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf")]))].into();
+    let body = serde_json::json!({"error": refusal}).to_string().into_bytes();
+    *fake.warm_errors.borrow_mut() = vec![Some(PyExc::http_error("http://127.0.0.1:11434/api/generate", 503, "Service Unavailable", body))].into();
+    fake.loaded = Some(vec![]);
+    let error = fake.prepare().unwrap_err();
+    assert_eq!(
+        error.message,
+        "Arc Light does not fit in memory with what the Mac has open now (it needs 9.4 GB including the margin, macOS has 5.1 free). Chiudi le app che usano più memoria e premi Riprova."
+    );
+}
+
+/// A Light larger than everything this Mac gives the models (a custom file, or the person's own
+/// reserve): closing apps and Riprova never help, and the window said they would. The engine's own
+/// numbers (`GET /earendel/machine`: the level's GB against the budget) decide it, not its sentence.
+#[test]
+fn test_light_larger_than_this_macs_budget_names_the_way_out() {
+    let refusal = "Arc Light non entra adesso in memoria accanto ai modelli che restano caricati (servono 14,2 GB, ne restano 9,2 dei 9,2 per i modelli). Non lo carico per non mandare il Mac in swap: si carica da solo appena c'è spazio.";
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.never = Some((14.2, 9.18));
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf")]))].into();
+    *fake.warm_errors.borrow_mut() = vec![Some(PyExc::new("RuntimeError", refusal))].into();
+    fake.loaded = Some(vec![]);
+    let error = fake.prepare().unwrap_err();
+    assert_eq!(
+        error.message,
+        "Arc Light ha bisogno di 14,2 GB, più dei 9,2 che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per Arc Light un modello più piccolo, poi premi Riprova."
+    );
+    assert!(!error.message.contains("Chiudi le app"));
 }
 
 /// 2026-11-26 00:43 (~/Library/Logs/Earendel/Setup/20261126-004353-9b52e7f4): Heavy (Qwen3.6 35B-A3B

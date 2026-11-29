@@ -192,3 +192,36 @@ fn the_mac_check_refuses_a_mac_where_light_can_never_load() {
     let others: Vec<_> = c.entries.iter().filter(|e| e.role != Role::Light).cloned().collect();
     assert!(mac_fits(gib(8), None, &others).is_none());
 }
+
+/// What `earendel-engine fits` tells setup before any download (mac-setup.sh check_memory): too
+/// small names the smallest Mac sold that holds Light; one that fits but has too little free now
+/// is warned; the rest goes on.
+#[test]
+fn the_mac_check_names_a_mac_that_is_sold_and_warns_a_tight_one() {
+    use earendel_engine::plan::{mac_check, mac_fits, MacCheck, MAC_MEMORY_GIB};
+    let c = Catalog::pinned();
+    let light = earendel_engine::catalog::entry_memory_gb(c.entries.iter().find(|e| e.role == Role::Light).unwrap(), 1);
+    let eight = mac_fits(gib(8), None, &c.entries).unwrap();
+    let MacCheck::Small { smallest_mac_gib } = mac_check(&eight, None, Some(40.0)) else { panic!("8 GiB is too small") };
+    assert!(MAC_MEMORY_GIB.contains(&smallest_mac_gib), "{smallest_mac_gib} GB is a size Macs are sold with");
+    assert!(budget_gb(gib(u64::from(smallest_mac_gib)), None) >= light, "Light fits the named Mac");
+    let below = MAC_MEMORY_GIB.iter().copied().filter(|s| *s < smallest_mac_gib).max().unwrap();
+    assert!(budget_gb(gib(u64::from(below)), None) < light, "and not the size below it ({below} GB)");
+    // The person's own reserve is counted for the named Mac too.
+    let reserved = mac_fits(gib(16), Some(14.0), &c.entries).unwrap();
+    let MacCheck::Small { smallest_mac_gib } = mac_check(&reserved, Some(14.0), None) else { panic!("{reserved:?}") };
+    assert!(budget_gb(gib(u64::from(smallest_mac_gib)), Some(14.0)) >= light);
+    // Fits this Mac, but macOS has less free now than Light and the engine's margin: warned, not stopped.
+    let sixteen = mac_fits(gib(16), None, &c.entries).unwrap();
+    assert!(sixteen.fits);
+    match mac_check(&sixteen, None, Some(light + 1.0)) {
+        MacCheck::Tight { need_gb, available_gb } => {
+            assert!(near(need_gb, light + earendel_engine::catalog::AVAILABLE_MARGIN_GB));
+            assert!(near(available_gb, light + 1.0));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(mac_check(&sixteen, None, Some(light + 10.0)), MacCheck::Fits);
+    // macOS's free memory unknown: nothing to warn about.
+    assert_eq!(mac_check(&sixteen, None, None), MacCheck::Fits);
+}

@@ -218,6 +218,7 @@ private func setupLine(_ line: String) -> String? {
     case "La chat non accetta la password del primo accesso.": return L("La chat non accetta la password del primo accesso.")
     case "Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.": return L("Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.")
     case "La chat funziona. Riprovo al prossimo avvio.": return L("La chat funziona. Riprovo al prossimo avvio.")
+    case "Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.": return L("Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.")
     case "Earendel è pronto.": return L("Earendel è pronto.")
     case "Earendel, in questa versione, si installa su un Mac.": return L("Earendel, in questa versione, si installa su un Mac.")
     case "Questa versione di Earendel richiede un Mac con chip Apple Silicon.": return L("Questa versione di Earendel richiede un Mac con chip Apple Silicon.")
@@ -316,6 +317,9 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
     // mac-setup.sh check_memory: a Mac whose memory can never hold Arc Light (GB needed, GB it has).
     ("Earendel ha bisogno di un Mac con almeno %@ GB di memoria; questo ne ha %@ GB. I modelli di Arc non possono caricarsi qui.",  // i18n: keep, matched, not shown
      { L("Earendel ha bisogno di un Mac con almeno \($0[0]) GB di memoria; questo ne ha \($0[1]) GB. I modelli di Arc non possono caricarsi qui.") }),
+    // mac-setup.sh check_memory: Light fits this Mac but not the memory free now (GB needed, GB free).
+    ("Arc Light ha bisogno di %@ GB liberi per caricarsi; macOS ne ha liberi %@ adesso.",  // i18n: keep, matched, not shown
+     { L("Arc Light ha bisogno di \($0[0]) GB liberi per caricarsi; macOS ne ha liberi \($0[1]) adesso.") }),
     ("Scarico %@…", { L("Scarico \($0[0])…") }),  // i18n: keep, matched, not shown
     ("Carico %@ in memoria…", { L("Carico \($0[0]) in memoria…") }),  // i18n: keep, matched, not shown
     ("Download completato: %@.", { L("Download completato: \($0[0]).") }),  // i18n: keep, matched, not shown
@@ -369,6 +373,12 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
     ("%@ si scarica in background: intanto rispondo con %@, poi %@ prende il suo posto da solo.",  // i18n: keep, matched, not shown
      { L("\($0[0]) si scarica in background: intanto rispondo con \($0[1]), poi \($0[2]) prende il suo posto da solo.") }),
     ("%@ pronto.", { L("\($0[0]) pronto.") }),  // i18n: keep, matched, not shown
+    // prepare-models too_big: a level larger than all the memory this Mac gives the models.
+    ("%@ ha bisogno di %@ GB, più dei %@ che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per %@ un modello più piccolo, poi premi Riprova.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) ha bisogno di \($0[1]) GB, più dei \($0[2]) che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per \($0[3]) un modello più piccolo, poi premi Riprova.") }),
+    // prepare-models not_loaded with the engine's reason already in English (last: the lines above win).
+    ("%@. Chiudi le app che usano più memoria e premi Riprova.",  // i18n: keep, matched, not shown
+     { L("\($0[0]). Chiudi le app che usano più memoria e premi Riprova.") }),
 ]
 
 /// The values of `template` (its `%@`) in `line`, or nil when the line is not that template.

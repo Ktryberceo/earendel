@@ -685,7 +685,7 @@ class MemoryCheck(unittest.TestCase):
                     f'  fits) printf "%s\\n" "{fits_output}"; exit {fits_code} ;;\n'
                     '  *) exit 9 ;;\nesac\n')
                 (scripts / 'earendel-engine').chmod(0o755)
-            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('failure'),
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('failure'), function('note'),
                                  function('model_engine'), function('check_memory'), 'check_memory', 'echo went-on'])
             return subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
                                   capture_output=True, text=True, timeout=30)
@@ -708,6 +708,13 @@ class MemoryCheck(unittest.TestCase):
             self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), (output, result.stderr))
         self.assertEqual(self.run_check('small 8 14', engine='ollama').stdout.strip(), 'went-on')
         self.assertEqual(self.run_check('small 8 14', binary=False).stdout.strip(), 'went-on')
+
+    def test_a_mac_that_fits_with_too_little_free_now_is_warned_and_goes_on(self):
+        result = self.run_check('tight 11.0 6.4', fits_code=0)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+        self.assertIn('EARENDEL_SETUP {"stage":"check","phase":"warning",', result.stderr)
+        self.assertIn('Arc Light ha bisogno di 11.0 GB liberi per caricarsi; macOS ne ha liberi 6.4 adesso.', result.stderr)
+        self.assertIn('Chiudi le app che non ti servono', result.stderr)
 
     def test_it_runs_before_the_engine_or_any_download(self):
         call = SETUP.index('\ncheck_memory\n')

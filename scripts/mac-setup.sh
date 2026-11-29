@@ -137,6 +137,13 @@ check_memory() {
     failure "Earendel ha bisogno di un Mac con almeno ${need} GB di memoria; questo ne ha ${have} GB. I modelli di Arc non possono caricarsi qui."
     exit 1
   fi
+  # Light fits this Mac but not the memory free now (the engine's own reading and margin): said
+  # before the download, which goes on; the engine loads Light once the apps leave it room.
+  if [[ "$answer" =~ ^tight\ ([0-9.]+)\ ([0-9.]+)$ ]]; then
+    need="${BASH_REMATCH[1]}"
+    have="${BASH_REMATCH[2]}"
+    note "EARENDEL_SETUP {\"stage\":\"check\",\"phase\":\"warning\",\"message\":\"Arc Light ha bisogno di ${need} GB liberi per caricarsi; macOS ne ha liberi ${have} adesso.\",\"detail\":\"Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.\"}"
+  fi
 }
 check_memory
 

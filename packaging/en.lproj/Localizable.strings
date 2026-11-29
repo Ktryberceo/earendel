@@ -1545,6 +1545,8 @@
 "Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e %@." = "Ollama is open and uses port 11434, which Earendel’s engine needs. Quit Ollama from its menu bar icon and %@.";
 "La porta 11434, che serve al motore di Earendel, è usata da %@ (pid %@). Chiudi quel programma e %@." = "Port 11434, which Earendel’s engine needs, is used by %@ (pid %@). Quit that program and %@.";
 "Earendel ha bisogno di un Mac con almeno %@ GB di memoria; questo ne ha %@ GB. I modelli di Arc non possono caricarsi qui." = "Earendel needs a Mac with at least %@ GB of memory; this one has %@ GB. Arc’s models cannot load here.";
+"Arc Light ha bisogno di %@ GB liberi per caricarsi; macOS ne ha liberi %@ adesso." = "Arc Light needs %@ GB free to load; macOS has %@ GB free now.";
+"Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti." = "Close the apps you do not need before the model loads: the download goes on meanwhile.";
 "La porta %@, che serve a Earendel, è usata da un altro processo: %@ (pid %@). Chiudi quel programma e %@." = "Port %@, which Earendel needs, is used by another process: %@ (pid %@). Quit that program and %@.";
 "Qualcosa è andato storto: %@, riprende da dove era arrivato." = "Something went wrong: %@, it picks up where it stopped.";
 "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e %@." = "Docker did not start. Open it from Applications, wait until it is ready, and %@.";
@@ -1905,6 +1907,8 @@
 "Carico il livello più grande che entra adesso nella memoria libera…" = "Loading the largest level that fits in the free memory now…";
 "%@ non entra adesso nella memoria libera del Mac: rispondo con %@, il livello più grande che entra. %@ prende il suo posto da solo appena c'è spazio." = "%@ does not fit in the Mac's free memory now: %@ answers, the largest level that fits. %@ takes its place by itself as soon as there is room.";
 "Nessun livello di Arc entra adesso nella memoria libera del Mac: %@. Chiudi le app che usano più memoria e premi Riprova." = "No level of Arc fits in the Mac's free memory now: %@. Quit the apps that use the most memory and click Try again.";
+"%@ ha bisogno di %@ GB, più dei %@ che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per %@ un modello più piccolo, poi premi Riprova." = "%@ needs %@ GB, more than the %@ this Mac gives Arc’s models: quitting apps is not enough. In Settings › Models choose a smaller model for %@, then click Try again.";
+"%@. Chiudi le app che usano più memoria e premi Riprova." = "%@. Quit the apps using the most memory and click Try again.";
 "%@ pronto." = "%@ ready.";
 "troppo grande per la memoria di questo Mac: non lo scarico" = "too large for this Mac's memory: not downloaded";
 "si scarica quando lo scegli" = "downloaded when you choose it";

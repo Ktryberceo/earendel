@@ -127,11 +127,24 @@ pub fn current(model: &str, models: &Models) -> bool {
 /// mandare il Mac in swap: …»): its own sentence, then what frees the memory.
 pub fn not_loaded(name: &str, reason: &str) -> String {
     let reason = reason.trim().trim_end_matches('.');
-    if reason.contains("non entra") {
-        let fit = reason.split(". Non lo carico").next().unwrap_or(reason).trim_end_matches('.');
+    // The engine writes its reasons in the app's language (engine/policy.rs, i18n en.rs).
+    if reason.contains("non entra") || reason.contains("does not fit") {
+        let fit = reason.split(". Non lo carico").next().unwrap_or(reason);
+        let fit = fit.split(". I am not loading it").next().unwrap_or(fit).trim_end_matches('.');
         return format!("{fit}. Chiudi le app che usano più memoria e premi Riprova.");
     }
     format!("{name} non si è caricato: {reason}. Premi Riprova.")
+}
+
+/// A level larger than all the memory this Mac gives the models (`need_gb` against `budget_gb`, the
+/// engine's own numbers): no app to close and no Riprova helps, a smaller model does.
+pub fn too_big(name: &str, need_gb: f64, budget_gb: f64) -> String {
+    let gb = |v: f64| format!("{v:.1}").replace('.', ",");
+    format!(
+        "{name} ha bisogno di {} GB, più dei {} che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per {name} un modello più piccolo, poi premi Riprova.",
+        gb(need_gb),
+        gb(budget_gb)
+    )
 }
 
 /// The model a level uses, as a person reads it (2026-11-26, founder: a level is always named with
@@ -435,6 +448,36 @@ pub trait Prepare {
         }
     }
 
+    /// GB `model`'s level needs and the GB this Mac gives all models, when the first is larger
+    /// (`GET /earendel/machine`: its `roles` and `budget_gb`); `None` when it fits or nobody says.
+    fn never_fits(&self, model: &str) -> Option<(f64, f64)> {
+        let role = match model {
+            LIGHT => "light",
+            MEDIUM => "medium",
+            HEAVY => "heavy",
+            _ => return None,
+        };
+        let data = http::urlopen(&Request::get(format!("{}/earendel/machine", self.config().ollama_url), 10.0))
+            .and_then(|mut r| r.read_all())
+            .and_then(|b| pyjson::loads_bytes(&b))
+            .ok()?;
+        let number = |v: Option<&Val>| v.and_then(py::as_f64);
+        let budget = number(data.get("budget_gb"))?;
+        let Some(Val::List(rows)) = data.get("roles") else { return None };
+        let need = rows.iter().find(|r| r.get("role").is_some_and(|v| py_eq(v, &Val::Str(role.into())))).and_then(|r| number(r.get("gb")))?;
+        (need > budget + 1e-9).then_some((need, budget))
+    }
+
+    /// Why Light did not load, and the one thing to do: [`too_big`] when the engine's numbers say it
+    /// can never fit this Mac, else [`not_loaded`].
+    fn light_not_loaded(&self, reason: &str) -> PyExc {
+        let light = label(LIGHT).unwrap_or(LIGHT);
+        runtime(match self.never_fits(LIGHT) {
+            Some((need, budget)) => too_big(light, need, budget),
+            None => not_loaded(light, reason),
+        })
+    }
+
     /// Ollama is the engine only when `EARENDEL_MODEL_ENGINE` says `ollama` (mac-setup.sh passes
     /// `earendel-engine selected`, whose rule is `settings::choose`); anything else is the embedded
     /// engine, whatever answers on the model port.
@@ -481,7 +524,7 @@ pub trait Prepare {
             let memory = ["memory", "memoria"].iter().any(|w| reason.contains(w));
             let light = label(LIGHT).unwrap_or(LIGHT);
             if !memory || reason.trim_start().starts_with(light) {
-                return Err(runtime(not_loaded(light, reason)));
+                return Err(self.light_not_loaded(reason));
             }
             // The engine loads the largest level that fits in place of the planned one: startup
             // waits for it, never ends without a chat while some level fits.
@@ -563,7 +606,7 @@ pub trait Prepare {
         if let Some(reason) = &light_error {
             let memory = ["memory", "memoria"].iter().any(|w| reason.contains(w));
             if !memory || reason.trim_start().starts_with(short(LIGHT)) {
-                return Err(runtime(not_loaded(short(LIGHT), reason)));
+                return Err(self.light_not_loaded(reason));
             }
             let level = self.wait_for_level(level_error.as_deref().unwrap_or(reason))?;
             if level != working {
