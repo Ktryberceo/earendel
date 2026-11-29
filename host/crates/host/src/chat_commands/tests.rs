@@ -29,6 +29,23 @@ fn chat_commands_attachments_get_plain_unique_names_in_order() {
     assert_eq!(safe_name(&json!("a\"b\r\nX-Evil: 1.txt"), &[]), "a_b_X-Evil_1.txt");
 }
 
+/// Audit 2026-11-29: an image was known by its URL's first 64 characters, which for a PNG cover the
+/// signature and the size header: two screenshots of the same size were one attachment, and the
+/// second never reached the job or the command. The same image sent in both lists is still one.
+#[test]
+fn chat_commands_two_images_of_the_same_size_are_two_attachments() {
+    let head = format!("data:image/png;base64,{}", "iVBORw0KGgoAAAANSUhEUgAAB4AAAAQ4CAIAAABnsVYUAAAA".repeat(2));
+    let (first, second) = (format!("{head}AAAAfirst"), format!("{head}BBBBsecond"));
+    assert_eq!(first[..64], second[..64]);
+    let body = json!({"files": [{"type": "image", "url": first}, {"type": "image", "url": second}],
+                      "user_message": {"files": [{"type": "image", "url": first}]}});
+    let found = attachments(&body).unwrap();
+    let data: Vec<&str> = found.iter().map(|f| f["data"].as_str().unwrap()).collect();
+    assert_eq!(data, vec![first.as_str(), second.as_str()]);
+    let names: Vec<&str> = found.iter().map(|f| f["sandbox_name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["immagine1.png", "immagine2.png"]);
+}
+
 #[test]
 fn chat_commands_reply_is_written_from_facts() {
     let ok = describe("ffprobe -v error in/a.mp4", &json!({"ok": true, "exit_code": 0, "stdout": "7.400000\n"}), &[], 0.4).unwrap();

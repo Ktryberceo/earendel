@@ -136,7 +136,9 @@ pub fn attachments(body: &Value) -> Result<Vec<Value>, Raise> {
                 let ext = mimetypes::guess_extension(kind).unwrap_or_else(|| ".bin".into());
                 json!(format!("immagine{}{}", found.len() + 1, ext))
             };
-            (text::head(url, 64).to_string(), json!({"data": url}), name)
+            // Known by the whole URL: its first characters are a PNG's signature and size header,
+            // the same for two screenshots of one screen (audit 2026-11-29: the second was dropped).
+            (format!("data:{}", text::sha256_hex(url.as_bytes())), json!({"data": url}), name)
         } else if let Some(identity) = identity.as_str().filter(|s| !s.is_empty()) {
             let mut name = get(item, "name").clone();
             if !truthy(&name) {
