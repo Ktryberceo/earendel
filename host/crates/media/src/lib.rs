@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 pub use earendel_i18n::pick;
@@ -90,7 +90,7 @@ pub fn helper() -> Option<PathBuf> {
 /// The helper's JSON answer, or its short reason (`unreadable`, `no_audio`, `timed_out`, ...).
 fn run(args: &[&std::ffi::OsStr], seconds: u64) -> Result<Value, String> {
     let program = helper().ok_or_else(|| "no_helper".to_string())?;
-    let mut child = Command::new(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| "no_helper".to_string())?;
+    let mut child = earendel_child::command(program).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| "no_helper".to_string())?;
     let mut stdout = child.stdout.take().expect("piped");
     let reader = std::thread::spawn(move || {
         let mut out = Vec::new();

@@ -25,7 +25,6 @@ pub mod unity;
 use super::install::{sha256_hex, Pin};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 /// An app a desktop connector reaches, as macOS knows it.
@@ -132,7 +131,7 @@ fn plist_value(plist: &Path, key: &str) -> Option<String> {
     if !plist.is_file() {
         return None;
     }
-    let out = Command::new("/usr/bin/plutil").args(["-extract", key, "raw", "-o", "-"]).arg(plist).output().ok()?;
+    let out = earendel_child::command("/usr/bin/plutil").args(["-extract", key, "raw", "-o", "-"]).arg(plist).output().ok()?;
     let text = String::from_utf8(out.stdout).ok()?.trim().to_string();
     (out.status.success() && !text.is_empty()).then_some(text)
 }
@@ -352,7 +351,7 @@ pub fn requirement(team: &str) -> String {
 /// installed Blender changes files inside its bundle (a strict check fails on the real 5.2.1); the
 /// program itself and its signer are still checked.
 pub fn run_blender(program: &Path, args: &[String]) -> Result<(bool, String), String> {
-    let checked = Command::new("/usr/bin/codesign")
+    let checked = earendel_child::command("/usr/bin/codesign")
         .arg("--verify")
         .arg("--ignore-resources")
         .arg(format!("-R={}", requirement(BLENDER_TEAM)))
@@ -366,7 +365,7 @@ pub fn run_blender(program: &Path, args: &[String]) -> Result<(bool, String), St
 }
 
 fn run(program: &Path, args: &[String]) -> Result<(bool, String), String> {
-    let mut child = Command::new(program)
+    let mut child = earendel_child::command(program)
         .args(args)
         .env_clear()
         .env("HOME", earendel_sandbox::workspace::home())
@@ -467,7 +466,7 @@ fn unzip(bytes: &[u8], work: &Path, name: &str, out: &Path, members: &[&str], ex
     std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     // The system's unzip skips `..` and absolute names; -o for a clean folder, -q quiet.
-    let mut command = Command::new("/usr/bin/unzip");
+    let mut command = earendel_child::command("/usr/bin/unzip");
     command.arg("-q").arg("-o").arg(&file).args(members);
     if !excluded.is_empty() {
         command.arg("-x").args(excluded);
@@ -691,7 +690,7 @@ pub(crate) mod tests {
         }
         let out = dir.join(name);
         let names: Vec<&str> = files.iter().map(|(p, _)| *p).collect();
-        assert!(Command::new("/usr/bin/zip").arg("-q").arg(&out).args(&names).current_dir(&src).status().unwrap().success());
+        assert!(earendel_child::command("/usr/bin/zip").arg("-q").arg(&out).args(&names).current_dir(&src).status().unwrap().success());
         std::fs::read(out).unwrap()
     }
 

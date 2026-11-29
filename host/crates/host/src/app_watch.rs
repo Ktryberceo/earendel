@@ -26,7 +26,7 @@ impl AppWatch {
 
 /// A process named exactly `name` runs (`pgrep -x`); a failed check counts as running.
 pub fn app_running(name: &str) -> bool {
-    match std::process::Command::new("/usr/bin/pgrep").args(["-x", name]).stdout(std::process::Stdio::null()).status() {
+    match earendel_child::command("/usr/bin/pgrep").args(["-x", name]).stdout(std::process::Stdio::null()).status() {
         Ok(s) => s.code() != Some(1),
         Err(_) => true,
     }

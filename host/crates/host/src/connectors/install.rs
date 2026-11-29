@@ -9,7 +9,6 @@
 
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pin {
@@ -80,7 +79,7 @@ fn unpack(pin: &Pin, bin: &Path, work: &Path, archive: &[u8], digest: &str) -> R
     let out = work.join("out");
     std::fs::create_dir(&out).map_err(|e| e.to_string())?;
     // The system's bsdtar takes out only the two named members, refuses absolute paths and `..`.
-    let ran = Command::new("/usr/bin/tar")
+    let ran = earendel_child::command("/usr/bin/tar")
         .arg("-xzf")
         .arg(&file)
         .arg("-C")
@@ -148,6 +147,7 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     struct Scratch(PathBuf);
     impl Drop for Scratch {

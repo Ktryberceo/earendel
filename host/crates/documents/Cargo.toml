@@ -10,6 +10,8 @@ publish.workspace = true
 # dependencies are MIT or Apache-2.0, pinned here and in Cargo.lock (checksums); license texts in
 # scripts/licenses/, the full list in docs/third-party/documents.md.
 [dependencies]
+# Programs the host process starts inherit no stray descriptor (earendel-child).
+earendel-child = { path = "../child" }
 serde_json.workspace = true
 # The helper process: its CPU limit (setrlimit).
 libc.workspace = true

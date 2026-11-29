@@ -21,7 +21,6 @@
 use super::{sha256_hex, Found, Plan, MAX_DOWNLOAD};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
 /// The package's source at the tag (GitHub's archive of it; its SHA-256 checked on 2026-11-01).
@@ -250,7 +249,7 @@ pub fn lay_out(layout: &Layout, downloads: &[(String, Vec<u8>)], home: &Path) ->
         let (source, wheels) = downloads.split_first().ok_or("niente da installare")?;
         let archive = work.join("source.tar.gz");
         std::fs::write(&archive, &source.1).map_err(|e| e.to_string())?;
-        let ran = Command::new("/usr/bin/tar").arg("-xzf").arg(&archive).arg("-C").arg(&work).arg("--no-same-owner").arg(SOURCE_PACKAGE).output().map_err(|e| e.to_string())?;
+        let ran = earendel_child::command("/usr/bin/tar").arg("-xzf").arg(&archive).arg("-C").arg(&work).arg("--no-same-owner").arg(SOURCE_PACKAGE).output().map_err(|e| e.to_string())?;
         if !ran.status.success() {
             return Err(format!("archivio del pacchetto non leggibile: {}", String::from_utf8_lossy(&ran.stderr).trim()));
         }
@@ -570,7 +569,7 @@ pub(crate) mod tests {
             std::fs::write(file, text).unwrap();
         }
         let out = dir.join("source.tar.gz");
-        assert!(Command::new("/usr/bin/tar").arg("-czf").arg(&out).arg("-C").arg(&src).arg("unity-mcp-10.3.0").status().unwrap().success());
+        assert!(earendel_child::command("/usr/bin/tar").arg("-czf").arg(&out).arg("-C").arg(&src).arg("unity-mcp-10.3.0").status().unwrap().success());
         std::fs::read(out).unwrap()
     }
 
@@ -583,7 +582,7 @@ pub(crate) mod tests {
         }
         let out = dir.join(name);
         let names: Vec<&str> = files.iter().map(|(p, _)| *p).collect();
-        assert!(Command::new("/usr/bin/zip").arg("-q").arg(&out).args(&names).current_dir(&src).status().unwrap().success());
+        assert!(earendel_child::command("/usr/bin/zip").arg("-q").arg(&out).args(&names).current_dir(&src).status().unwrap().success());
         std::fs::read(out).unwrap()
     }
 

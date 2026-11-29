@@ -703,6 +703,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "earendel-child"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "earendel-core"
 version = "0.1.0"
 dependencies = [
@@ -747,6 +754,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "calamine",
+ "earendel-child",
  "earendel-media",
  "encoding_rs",
  "flate2",
@@ -781,6 +789,7 @@ name = "earendel-host"
 version = "0.1.0"
 dependencies = [
  "earendel-address",
+ "earendel-child",
  "earendel-core",
  "earendel-data",
  "earendel-documents",
@@ -835,6 +844,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "earendel-address",
+ "earendel-child",
  "earendel-i18n",
  "libc",
  "serde_json",
@@ -846,6 +856,7 @@ name = "earendel-sandbox"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "earendel-child",
  "earendel-i18n",
  "libc",
  "lol_html",
