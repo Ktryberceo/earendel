@@ -1396,10 +1396,15 @@
 // It sits where Open WebUI 0.11 draws the host's line (final7: it was left of Arc's logo): in the
 // answer's text column, under the name, as the first child of ".chat-assistant > div", in the same
 // type as StatusItem.svelte, so the handover does not move it.
+// It goes only on evidence, never on a clock (audit 2026-11-29: it went 2.5 s after the chat's id
+// appeared although the host had posted nothing, and it counted on over an error the host wrote into
+// a 200 answer): the request failed; the host's line is drawn; the answer's content
+// (ResponseMessage.svelte #response-content-container) has text, which is also where Error.svelte
+// shows an error the host recorded; or the answer is finished with nothing in it (no text and no
+// streaming cursor, the "animate-pulse" span shown while the message is not done).
 (function () {
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var ROUTING = t("Arc legge la richiesta e sceglie cosa fare.");  // handle.rs, phase "instradamento"
-  var HANDOVER_MS = 2500;
   var pending = {};
 
   function clock(ms) {
@@ -1423,7 +1428,7 @@
   var original = window.fetch;
   window.fetch = function (input, init) {
     var id = newSession(input, init);
-    if (id) pending[id] = { sent: Date.now(), line: null, chatAt: 0 };
+    if (id) pending[id] = { sent: Date.now(), line: null };
     var answer = original.apply(this, arguments);
     // A request that fails stops the line: it must not count on as if Arc were still reading.
     if (id && answer && typeof answer.then === "function") {
@@ -1439,15 +1444,21 @@
     delete pending[id];
   }
 
+  // The answer has spoken for itself: text (an answer or Open WebUI's error box), or finished empty.
+  function answered(box) {
+    var content = box && typeof box.querySelector === "function" ? box.querySelector("#response-content-container") : null;
+    if (!content) return false;
+    if (String(content.textContent || "").trim()) return true;
+    return !content.querySelector(".animate-pulse");
+  }
+
   function tick() {
     Object.keys(pending).forEach(function (id) {
       var item = pending[id];
       var now = Date.now();
-      if (!item.chatAt && /\/c\/[^/]+/.test(location.pathname)) item.chatAt = now;
       var box = document.getElementById("message-" + id);
-      if ((item.chatAt && now - item.chatAt >= HANDOVER_MS) || now - item.sent > 600000) {
-        if (item.line) item.line.remove();
-        delete pending[id];
+      if (answered(box)) {
+        drop(id);
         return;
       }
       var chat = box && box.getElementsByClassName("chat-assistant")[0];
@@ -1631,7 +1642,7 @@
     if (advanced()) {
       var parts = [];
       if (data.detail) parts.push(data.detail);
-      if (data.checks) parts.push("Verifiche: " + data.checks.passed + " riuscite, " + data.checks.failed + " fallite");
+      if (data.checks) parts.push(t("Verifiche: {{passed}} riuscite, {{failed}} fallite", {passed: data.checks.passed, failed: data.checks.failed}));
       if (parts.length) root.appendChild(element("div", "section detail", parts.join(" · ")));
     }
     return root;

@@ -41,6 +41,7 @@
 "Mostra il lavoro in corso" = "Show the running job";
 "Riduci" = "Collapse";
 "ADESSO" = "NOW";
+"Verifiche: {{passed}} riuscite, {{failed}} fallite" = "Checks: {{passed}} passed, {{failed}} failed";
 "OBIETTIVO" = "GOAL";
 "REQUISITI" = "REQUIREMENTS";
 "SERVIZI COLLEGATI" = "CONNECTED SERVICES";
