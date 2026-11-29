@@ -42,23 +42,28 @@ pub enum Ended {
 }
 
 /// Closes an upstream request as soon as its caller goes away or its time limit passes, so
-/// llama-server stops generating and frees the slot. Stops watching when dropped.
+/// llama-server stops generating and frees the slot. Stops watching when dropped. The limit counts
+/// silence (founder, 2026-11-29: a slow model is never cut, only a dead one is): each piece of the
+/// answer that arrives ([`Watch::touch`]) starts it again; a whole answer, which arrives at once,
+/// has it from the moment it was asked.
 pub struct Watch {
     stop: Arc<AtomicBool>,
     ended: Arc<std::sync::Mutex<Ended>>,
+    last: Arc<std::sync::Mutex<std::time::Instant>>,
 }
 
 impl Watch {
     pub fn start(peer: Option<Arc<TcpStream>>, upstream: TcpStream, limit: Option<Duration>) -> Watch {
         let stop = Arc::new(AtomicBool::new(false));
         let ended = Arc::new(std::sync::Mutex::new(Ended::Running));
-        let (s, e) = (stop.clone(), ended.clone());
-        let started = std::time::Instant::now();
+        let last = Arc::new(std::sync::Mutex::new(std::time::Instant::now()));
+        let (s, e, l) = (stop.clone(), ended.clone(), last.clone());
         std::thread::spawn(move || {
             while !s.load(Ordering::SeqCst) {
+                let quiet = l.lock().unwrap_or_else(|p| p.into_inner()).elapsed();
                 let why = if peer.as_deref().is_some_and(gone) {
                     Ended::CallerGone
-                } else if limit.is_some_and(|l| started.elapsed() >= l) {
+                } else if limit.is_some_and(|limit| quiet >= limit) {
                     Ended::TimeLimit
                 } else {
                     std::thread::sleep(Duration::from_millis(100));
@@ -69,7 +74,12 @@ impl Watch {
                 break;
             }
         });
-        Watch { stop, ended }
+        Watch { stop, ended, last }
+    }
+
+    /// A piece of the answer arrived: the silence limit starts again.
+    pub fn touch(&self) {
+        *self.last.lock().unwrap_or_else(|p| p.into_inner()) = std::time::Instant::now();
     }
 
     pub fn ended(&self) -> Ended {

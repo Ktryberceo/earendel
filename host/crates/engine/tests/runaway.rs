@@ -112,6 +112,18 @@ fn serve(mut stream: TcpStream, log: &Shared) {
         }
         return;
     }
+    if text == "stall" {
+        // A stuck server: one token, then nothing until the caller closes the request.
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
+        let c = format!("data: {}\n\n", json!({"choices": [{"index": 0, "delta": {"content": "x"}}]}));
+        let _ = write!(stream, "{:x}\r\n{c}\r\n", c.len());
+        let _ = stream.flush();
+        while !closed(&stream) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        log.lock().unwrap().closed = Some(Instant::now());
+        return;
+    }
     if text == "die" {
         // The model's server dies while it streams: three tokens, then the connection closes.
         let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n");
@@ -238,20 +250,44 @@ fn a_caller_that_disconnects_cancels_the_upstream_request_streaming_or_not() {
     }
 }
 
+/// Founder, 2026-11-29: a slow model is never cut, only a dead one is. The answer limit counted from
+/// the start (a full-length answer at 8 tokens/s) and cut an answer still being written («Risposta
+/// interrotta: troppo lunga.»): that old expectation was the defect. It now counts silence: a server
+/// still sending is never cut; one that sends nothing for the limit is stopped, the slot freed, and
+/// the answer says the model's server stopped sending and what to do.
 #[test]
-fn an_answer_past_its_time_limit_ends_with_the_note_and_frees_the_upstream() {
+fn only_a_model_server_that_sends_nothing_is_stopped_at_the_limit() {
     let (f, shared) = facade(|c| c.answer_time_limit = Duration::from_secs(1));
+    // Still writing (a token every 20 ms) after twice the limit: not cut.
+    let mut writing = send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "messages": [{"role": "user", "content": "go"}]}));
+    std::thread::sleep(Duration::from_millis(2_200));
+    assert!(shared.lock().unwrap().closed.is_none(), "a model still writing is not cut");
+    writing.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut buf = [0u8; 4096];
+    let mut seen = Vec::new();
+    while let Ok(n) = writing.read(&mut buf) {
+        if n == 0 || seen.len() > 64 * 1024 {
+            break;
+        }
+        seen.extend_from_slice(&buf[..n]);
+    }
+    assert!(!String::from_utf8_lossy(&seen).contains("Risposta interrotta"), "no cut note while it writes");
+    drop(writing);
+    assert!(wait_closed(&shared, Instant::now(), Duration::from_secs(3)).is_some());
+    // Stuck after one token: stopped about the limit after its last token, with the note.
+    shared.lock().unwrap().closed = None;
     let started = Instant::now();
-    let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "messages": [{"role": "user", "content": "go"}]})));
+    let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": true, "messages": [{"role": "user", "content": "stall"}]})));
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
-    assert!(text.contains("Risposta interrotta: troppo lunga."), "{text}");
+    assert!(text.contains("il server del modello non mandava più niente") && !text.contains("troppo lunga"), "{text}");
     assert!(text.contains("\"done\":true"), "the stream still closes properly: {text}");
     assert!(wait_closed(&shared, started, Duration::from_secs(3)).is_some());
+    // A whole answer that never comes: nothing arrives, so it is stopped at the limit the same way.
     shared.lock().unwrap().closed = None;
     let started = Instant::now();
     let text = body_of(send(f.port(), &json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "go"}]})));
     assert!(started.elapsed() < Duration::from_secs(5));
-    assert!(text.contains("Risposta interrotta: troppo lunga."), "{text}");
+    assert!(text.contains("il server del modello non mandava più niente"), "{text}");
     assert!(wait_closed(&shared, started, Duration::from_secs(3)).is_some());
 }
 

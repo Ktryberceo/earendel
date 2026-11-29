@@ -65,7 +65,8 @@ pub struct FacadeConfig {
     /// First wait before a streamed `/api/pull` (the setup's) tries again after the network failed
     /// mid-download; the next ones are 3, 6 and 12 times longer ([`pull_retry_wait`]).
     pub pull_retry: Duration,
-    /// An answer the facade bounds (the caller set no `num_predict`) stops after this long.
+    /// An answer the facade bounds (the caller set no `num_predict`) stops when the model's server
+    /// sends nothing for this long ([`http::Watch`]): a stuck server, never a slow model.
     pub answer_time_limit: Duration,
     /// The cloud gate (`cloud/<provider>/<model>` names); `None` answers every such name locally.
     pub cloud: Option<Arc<crate::cloud::Cloud>>,
@@ -1524,7 +1525,9 @@ fn reasoning_table(inner: &Inner) -> Value {
 /// answer limit was before 2026-11-29 (a wait, not the length of an answer).
 pub const WAIT_LIMIT: Duration = Duration::from_secs(900);
 
-/// A full-length answer's time (see FacadeConfig::answer_time_limit).
+/// How long the model's server may send nothing on a bounded answer (see
+/// FacadeConfig::answer_time_limit): a full-length answer's time at 8 tokens/s, the old wall-clock
+/// limit, now counted from the last piece that arrived, so a model still writing is never cut.
 pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(crate::catalog::NATIVE_CTX as u64 / 8 + 120);
 
 fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
@@ -2286,7 +2289,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             http::Ended::CallerGone => return Response::error(499, "the caller went away"),
             http::Ended::TimeLimit if !streaming => {
                 drop(guard);
-                let mut answer = text_frame(&name, mode, tr(CUT_TEXT).trim_start(), true);
+                let mut answer = text_frame(&name, mode, tr(STALL_TEXT).trim_start(), true);
                 answer["done_reason"] = json!("length");
                 return Response::json(200, &answer);
             }
@@ -2323,7 +2326,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             http::Ended::CallerGone => return Response::error(499, "the caller went away"),
             http::Ended::TimeLimit => {
                 drop(guard);
-                let mut answer = text_frame(&name, mode, tr(CUT_TEXT).trim_start(), true);
+                let mut answer = text_frame(&name, mode, tr(STALL_TEXT).trim_start(), true);
                 answer["done_reason"] = json!("length");
                 return Response::json(200, &answer);
             }
@@ -2373,12 +2376,17 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             let mut usage = slots::Usage::default();
             let _reading = ReadingEnd(&inner, &id);
+            let mut stalled = false;
             loop {
                 let read = up.line();
+                if let (Ok(Some(_)), Some(w)) = (&read, &watch) {
+                    w.touch();
+                }
                 match ended(&watch) {
                     http::Ended::CallerGone => return Err(std::io::Error::other("the caller went away")),
                     http::Ended::TimeLimit => {
                         s.mark_cut();
+                        stalled = true;
                         break;
                     }
                     http::Ended::Running => {}
@@ -2416,7 +2424,9 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 }
             }
             drop(watch);
-            if s.cut() && say_cut {
+            if stalled {
+                out.send(format!("{}\n", text_frame(&name, mode, tr(STALL_TEXT), false)).as_bytes())?;
+            } else if s.cut() && say_cut {
                 out.send(format!("{}\n", text_frame(&name, mode, tr(CUT_TEXT), false)).as_bytes())?;
             }
             out.send(format!("{}\n", s.finish()).as_bytes())?;
@@ -2577,6 +2587,8 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
 
 /// Appended to an answer the facade's bound or time limit cut.
 const CUT_TEXT: &str = "\n\n_Risposta interrotta: troppo lunga._";
+/// The model's server sent nothing for [`ANSWER_TIME_LIMIT`]: stuck, not slow.
+const STALL_TEXT: &str = "\n\n_Risposta interrotta: il server del modello non mandava più niente. Invia di nuovo il messaggio; se succede ancora, riavvia Earendel._";
 
 /// One Ollama frame carrying `text` from Earendel itself.
 fn text_frame(name: &str, mode: Mode, text: &str, done: bool) -> Value {
@@ -3486,13 +3498,15 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
     let mut resp = Response::stream(
         &ctype,
         Box::new(move |out| {
-            let _watch = watch;
             let _guard = guard;
             let mut buf = vec![0u8; 16 * 1024];
             loop {
                 let n = up.read(&mut buf)?;
                 if n == 0 {
                     return Ok(());
+                }
+                if let Some(w) = &watch {
+                    w.touch();
                 }
                 out.send(&buf[..n])?;
             }

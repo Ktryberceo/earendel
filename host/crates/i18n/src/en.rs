@@ -22,6 +22,9 @@ pub static EN: &[(&str, &str)] = &[
     ("La richiesta non è riuscita.", "The request failed."),
     ("Il progetto non è stato completato e verificato. Non dichiaro una build o un avvio riuscito.",
      "The project was not completed and verified. I do not claim a successful build or launch."),
+    // engine/src/facade.rs (an answer whose model server went silent)
+    ("\n\n_Risposta interrotta: il server del modello non mandava più niente. Invia di nuovo il messaggio; se succede ancora, riavvia Earendel._",
+     "\n\n_Answer stopped: the model's server was no longer sending anything. Send the message again; if it happens again, restart Earendel._"),
     // engine/src/facade.rs (limit_pages)
     ("Di 1 pagina web ho letto solo l'inizio: il resto non entrava in questa risposta.",
      "Of 1 web page I read only the beginning: the rest did not fit in this answer."),
