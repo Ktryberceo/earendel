@@ -18,6 +18,8 @@ from developer_jobs import DeveloperJob, generate_plan, validate_plan, apply_pla
 from developer_intent import developer_request
 from developer_workspace import Workspace
 from developer_context import decode_context, context_size
+RECORDED_RUNS = (Path(__file__).resolve().parents[1] / 'output/ear-102').is_dir()
+RECORDED_RUNS_ABSENT = 'the recorded EAR-102 runs of 2026-10-10 (output/ear-102) are not in the public repository: they hold the development Mac\'s paths, and these tests check their exact bytes; they run where that folder exists'
 
 
 async def approving_reviewer(model, messages, timeout):
@@ -65,6 +67,7 @@ class SourceVerificationTests(unittest.IsolatedAsyncioTestCase):
         for path, text in source.items():
             workspace.write_file(path, text)
 
+    @unittest.skipUnless(RECORDED_RUNS, RECORDED_RUNS_ABSENT)
     def test_actual_full_source_context_and_grammar_use_checks_only(self):
         request, source = self.sources()
         selected = developer_request({'user_message': request})
@@ -115,6 +118,7 @@ class SourceVerificationTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(workspace.read_file('app.mjs'), original)
                     self.assertEqual([row['path'] for row in workspace.list_files()], ['app.mjs'])
 
+    @unittest.skipUnless(RECORDED_RUNS, RECORDED_RUNS_ABSENT)
     def test_missing_existing_sources_or_sql_fails_before_generation_or_writes(self):
         request, _ = self.sources()
         selected = developer_request({'user_message': request})
@@ -138,6 +142,7 @@ class SourceVerificationTests(unittest.IsolatedAsyncioTestCase):
                     reviewer.assert_not_awaited()
                     store.promote.assert_not_called()
 
+    @unittest.skipUnless(RECORDED_RUNS, RECORDED_RUNS_ABSENT)
     @unittest.skipUnless(platform.system() == 'Darwin' and Path('/usr/bin/sandbox-exec').exists(), 'real macOS sandbox required')
     async def test_actual_existing_sources_real_checks_stage_review_and_promotion_without_source_writes(self):
         request, source = self.sources()
