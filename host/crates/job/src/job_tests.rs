@@ -4754,3 +4754,43 @@ fn replies_without_tool_calls_deliver_the_files_with_the_facts() {
     let result = block(job.run_tool_loop(&h)).unwrap();
     assert_eq!((result["ok"].clone(), result["reason"].clone()), (json!(false), json!("no_tool_calls")));
 }
+
+/// Audit 2026-11-29: every Python or Node command-line job was told «do not write unit tests» and its
+/// `_test` check was dropped at finish, also when the request asked for tests. A request that asks for
+/// tests keeps the test check and the «with tests» opening; a plain script keeps the measured default
+/// (tests the project already had are run at finish by the existing-tests check).
+#[test]
+fn a_request_for_tests_keeps_the_test_check_and_drops_the_ban() {
+    use crate::tool_loop::asks_for_tests;
+    for asked in [
+        "Write a Python CLI that converts CSV to JSON, with pytest tests",
+        "A node script that sums a column, with unit tests",
+        "Fammi uno script Python che conta le parole, con i test",
+        "Add tests for the parser",
+        "Use jest to test the module",
+    ] {
+        assert!(asks_for_tests(asked), "{asked}");
+    }
+    for plain in ["A script that tests whether a URL is up", "Convert this file using the test data in data.csv", "Scrivi un testo di prova", "Make a CLI that counts words"] {
+        assert!(!asks_for_tests(plain), "{plain}");
+    }
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let profiles = |request: &str, start: &[&str]| {
+        let mut c = contract("python");
+        c["request"] = json!(request);
+        let job = tool_job(c);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.st().tl.start_files = start.iter().map(|p| p.to_string()).collect();
+        let checks: Vec<String> = job.mandatory_checks(&h).unwrap().iter().map(|c| py::str_of(&c["profile"])).collect();
+        let opening = job.opening(&h).unwrap().to_string();
+        (checks, opening)
+    };
+    let (checks, opening) = profiles("Write a Python CLI that converts CSV to JSON, with pytest tests", &["main.py"]);
+    assert!(checks.contains(&"python_test".to_string()), "{checks:?}");
+    assert!(!opening.contains("do not write unit tests") && opening.contains("with tests"), "{opening}");
+    let (checks, opening) = profiles("Make a CLI that counts words", &["main.py"]);
+    assert!(!checks.contains(&"python_test".to_string()), "the plain script keeps the default: {checks:?}");
+    assert!(opening.contains("do not write unit tests"), "{opening}");
+}

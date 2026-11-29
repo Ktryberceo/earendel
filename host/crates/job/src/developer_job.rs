@@ -1091,7 +1091,7 @@ impl Job {
         if !self.st().migration_binding.is_null() {
             checks.push(json!({"profile": "sqlite_migrate", "path": "migration.sql"}));
         }
-        if self.kind.tool_loop && self.script_only() {
+        if self.kind.tool_loop && self.script_only() && !self.tests_wanted() {
             checks.retain(|c| !py::str_of(&c["profile"]).ends_with("_test"));
         }
         Ok(checks)

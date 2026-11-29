@@ -626,6 +626,16 @@ pub fn is_existing_test(path: &str) -> bool {
     !hidden && name.ends_with(".py") && (name.starts_with("test_") || name.ends_with("_test.py"))
 }
 
+/// Whether a request asks for tests as part of the delivery (audit 2026-11-29): a named test framework,
+/// tests as a thing to write («with unit tests», «add tests for», «con i test», «test unitari»). The
+/// word «test» as part of the domain («a script that tests whether…», «test data», «testo») is not.
+pub fn asks_for_tests(request: &str) -> bool {
+    let named = pycompat::pyre!(r"(?i)\b(pytest|unittest|jest|vitest|mocha|node:test|node --test)\b");
+    let english = pycompat::pyre!(r"(?i)\b(with|and|plus|add|write|include|including)\s+(some\s+|unit\s+|automated\s+|integration\s+)?tests\b|\bunit[- ]tests?\b|\btest (suite|cases)\b");
+    let italian = pycompat::pyre!(r"(?i)\bcon\s+(i\s+|dei\s+|gli\s+)?test\b(?!\s+data)|\btest\s+(unitari|automatici|di unità)\b|\b(scrivi|scrivere|aggiungi|aggiungere)\s+(anche\s+)?(i\s+|dei\s+)?test\b");
+    named.is_search(request) || english.is_search(request) || italian.is_search(request)
+}
+
 /// The time the existing tests get at finish: three times what they took at the start, plus 10 s,
 /// between 20 s and 5 minutes.
 pub fn existing_tests_limit(seconds: f64) -> f64 {
@@ -1630,7 +1640,7 @@ impl Job {
             };
             let verification = if check["profile"] == "check_web" { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
             parts.push(format!("<delivery>{destination} Keep the filename the user requested. Paths start at the project root. build/in/ holds read-only attachments. {verification} Call finish when the file is ready.</delivery>"));
-        } else if self.script_only() {
+        } else if self.script_only() && !self.tests_wanted() {
             parts.push("<verification>This is a command-line program: do not write unit tests. Verify it by running it with run_command the way the person will, on every example the request gives and on realistic input (the person's files when attached), and compare what it prints with what the request asks. The host runs it on real input again at finish.</verification>".to_string());
             parts.push("Start now: inspect what you need, implement the request, run it on real input, and call finish when it is complete.".to_string());
         } else {
@@ -4342,6 +4352,13 @@ impl Job {
             && role.as_str() == Some("development")
             && !py::truthy(get(c, "needs_launch"))
             && st.migration_binding.is_null()
+    }
+
+    /// A command-line job whose request asks for tests: its test check stays at finish and it is not
+    /// told to skip tests (audit 2026-11-29). Tests the project already had are run again at finish by
+    /// their own check ([`is_existing_test`], existing_tests_problem), not by this.
+    pub fn tests_wanted(&self) -> bool {
+        asks_for_tests(get(&self.st().contract, "request").as_str().unwrap_or_default())
     }
 
     /// A Stop (final2, 2026-11-25: a stopped job was neither built nor checked). The host's own checks
