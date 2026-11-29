@@ -96,8 +96,12 @@ fn without_d10(produced: &str, private: &str, migration: bool, build: bool) -> R
     let mut lines: Vec<&str> = produced.split('\n').collect();
     let mut expected = expected;
     // Rust-only reads, written out here so a new one cannot pass unseen (librerie-offline,
-    // 2026-11-25): pip's mime.types, and the offline libraries when this Mac has them.
-    let mut additions = vec!["(allow file-read* (literal \"/private/etc/apache2/mime.types\"))".to_owned()];
+    // 2026-11-25): pip's mime.types, Homebrew OpenSSL's CA files (cert.pem and certs/, never its
+    // private/ or its configuration; check of 7d24670d), and the offline libraries when this Mac has them.
+    let mut additions = vec![
+        "(allow file-read* (literal \"/private/etc/apache2/mime.types\"))".to_owned(),
+        "(allow file-read* (subpath \"/opt/homebrew/etc/ca-certificates\") (regex #\"^/opt/homebrew/etc/openssl[^/]*/(cert\\.pem|certs(/.*)?)$\"))".to_owned(),
+    ];
     if let Some(packages) = earendel_sandbox::toolchains::offline_packages() {
         additions.push(format!("(allow file-read* (subpath {}))", policy::quote(&packages.to_string_lossy())));
     }

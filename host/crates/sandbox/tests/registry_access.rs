@@ -266,6 +266,71 @@ fn a_real_npm_install_reaches_the_npm_registry() {
     assert!(report.ok && report.stdout.trim_end().ends_with("007"), "{report:?}");
 }
 
+/// Check of 7d24670d (scripts/check.sh): with Homebrew's Node first on PATH and HOME a fresh folder,
+/// npm failed with UNABLE_TO_GET_ISSUER_CERT_LOCALLY. HOME was not the cause (a run's HOME is always a
+/// private folder of the job): Homebrew's Node links Homebrew's OpenSSL, which checks certificates
+/// against its own CA file (`/opt/homebrew/etc/openssl@N/cert.pem`, a link into
+/// `/opt/homebrew/etc/ca-certificates`), and the job's sandbox could not read it. The CA files are
+/// readable now; OpenSSL's private folder beside them stays closed. No network needed.
+#[test]
+fn the_ca_files_homebrew_openssl_verifies_with_are_readable_in_the_sandbox() {
+    let mut files: Vec<PathBuf> = std::fs::read_dir("/opt/homebrew/etc").into_iter().flatten().flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("openssl"))
+        .map(|e| e.path().join("cert.pem"))
+        .filter(|p| p.exists())
+        .collect();
+    files.extend([PathBuf::from("/opt/homebrew/etc/ca-certificates/cert.pem")].into_iter().filter(|p| p.exists()));
+    if files.is_empty() {
+        eprintln!("no Homebrew OpenSSL here: skipped");
+        return;
+    }
+    let (_top, mut workspace) = project("ca-files", Terminal::Protected, Reach::Offline);
+    for file in &files {
+        let report = sh(&mut workspace, &format!("grep -c 'BEGIN CERTIFICATE' '{}'", file.display()));
+        assert!(report.ok && report.stdout.trim().parse::<u32>().is_ok_and(|n| n > 50), "{}: {report:?}", file.display());
+    }
+    for private in std::fs::read_dir("/opt/homebrew/etc").into_iter().flatten().flatten().map(|e| e.path().join("private")).filter(|p| p.is_dir()) {
+        let report = sh(&mut workspace, &format!("ls '{}'", private.display()));
+        assert!(!report.ok, "{} stays closed: {report:?}", private.display());
+    }
+}
+
+/// The installs from the registries as on a person's clean Mac: the test binary runs again with HOME a
+/// fresh folder (only ~/.cargo and ~/.rustup linked into it, as scripts/check.sh does) and the Mac's own
+/// tools first on PATH (Homebrew's Node, when there is one), for npm, pip and cargo. None of them may
+/// be skipped there, and none passes by turning certificate checks off.
+#[test]
+fn the_real_installs_work_with_a_fresh_home() {
+    if std::env::var_os("EARENDEL_REGISTRY_FRESH_HOME").is_some() || !online() {
+        return;
+    }
+    let real = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let home = scratch("fresh-home");
+    for tool in [".cargo", ".rustup"] {
+        if real.join(tool).is_dir() {
+            std::os::unix::fs::symlink(real.join(tool), home.join(tool)).unwrap();
+        }
+    }
+    let brew = Path::new("/opt/homebrew/bin/node").exists().then_some("/opt/homebrew/bin:").unwrap_or("");
+    let path = format!("{brew}{}/.cargo/bin:{}", real.display(), std::env::var("PATH").unwrap_or_default());
+    for name in ["a_real_npm_install_reaches_the_npm_registry", "a_real_pip_install_reaches_pypi", "a_real_crate_from_crates_io_builds_in_the_terminal_and_in_the_checks"] {
+        let ran = Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .env("HOME", &home)
+            .env("PATH", &path)
+            .env("CARGO_HOME", real.join(".cargo"))
+            .env("RUSTUP_HOME", real.join(".rustup"))
+            .env("EARENDEL_REGISTRY_FRESH_HOME", "1")
+            .env_remove("NODE_EXTRA_CA_CERTS")
+            .env_remove("SSL_CERT_FILE")
+            .output()
+            .unwrap();
+        let out = format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(ran.status.success() && out.contains("1 passed") && !out.contains("skipped"), "{name} with a fresh HOME:\n{out}");
+    }
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 /// cargo from crates.io: a crate that is not in the offline mirror, built in the terminal and by the
 /// cargo_build and cargo_test checks the job runs at finish.
 #[test]
