@@ -1,6 +1,6 @@
 # Earendel — user guide (history)
 
-The current guide for people using Earendel is [docs/guide/](guide/en.md) ([italiano](guide/it.md)).
+The current guide for people using Earendel is [docs/guide/](guide/en.md).
 This page is kept as history: it describes earlier builds (Docker, Ollama, candidate features).
 
 Practical use of the app. Labels in bold are the ones the app showed in Italian at the time; some carry the English in brackets. Release history: [docs/releases/](releases/) and [CHANGELOG.md](../CHANGELOG.md).
@@ -49,7 +49,7 @@ Build the file you send:
 ./scripts/build-mac-app.sh
 ```
 
-That writes `dist/Earendel-<VERSION>.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `INSTRUCTIONS.txt` (English, then Italian) says what the app needs, how to install it and where its data lives. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
+That writes `dist/Earendel-<VERSION>.zip`. The app uses Developer ID signing; the build refuses to create a distributable package without that identity. Building alone does not notarize it: run `bash scripts/notarize-mac-app.sh dist` before distribution. On the other Mac, open the final ZIP, move Earendel to Applications, and double-click it. `INSTRUCTIONS.txt` says what the app needs, how to install it and where its data lives. This build requires Apple Silicon and macOS 14 or later; Docker must also support that macOS version.
 
 The double-click installs Docker and Ollama if they are missing, downloads Arc Light, Arc Medium, `qwen3-embedding:4b` and `qwen3-vl:8b`, starts the chat, and opens it in the Earendel window. macOS asks for the computer password once, because Docker needs an administrator. A new install asks for a name, then shows the email and password. That copy keeps its data in `~/Library/Application Support/Earendel`. Ollama stays on the Mac, outside Docker.
 
