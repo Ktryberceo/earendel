@@ -321,6 +321,14 @@ pub fn goes_outside(command: &str, root: &str) -> Option<&'static str> {
 /// write refused), "network" (no host reached) or "install" (a library that is not in the offline
 /// mirror). None when the failure is the program's own.
 pub fn wall_sign(output: &str) -> Option<&'static str> {
+    wall_sign_in(output, "")
+}
+
+/// [`wall_sign`] for the project at `root` (with its final /). «Operation not permitted» is the folder
+/// wall only when the message names an absolute path outside the project (not a device file): the
+/// sandbox answers EPERM for a refused port, a semaphore, a signal or a device too (audit 2026-11-29),
+/// and those are not solved by leaving the project. A refused port is [`listen_note`]'s alone.
+pub fn wall_sign_in(output: &str, root: &str) -> Option<&'static str> {
     let lower = output.to_lowercase();
     let any = |signs: &[&str]| signs.iter().any(|s| lower.contains(s));
     if any(&["no matching distribution found", "could not find a version that satisfies", "enotcached", "no matching package named", "failed to select a version for the requirement"]) {
@@ -331,7 +339,16 @@ pub fn wall_sign(output: &str) -> Option<&'static str> {
              "network is unreachable", "failed to connect to", "urlopen error"]) || output.contains("ENOTFOUND") || output.contains("EAI_AGAIN") {
         return Some("network");
     }
-    any(&["operation not permitted"]).then_some("folder")
+    if listen_note(output).is_some() {
+        return None;
+    }
+    let path = pycompat::pyre!(r"/[^\s'\x22:,)]+");
+    let outside = output
+        .lines()
+        .filter(|line| line.to_lowercase().contains("operation not permitted"))
+        .flat_map(|line| path.finditer(line).into_iter().map(|m| m.as_str().to_string()).collect::<Vec<_>>())
+        .any(|p| !p.starts_with("/dev/") && (root.is_empty() || root == "/" || !(p.starts_with(root) || p == root.trim_end_matches('/'))));
+    outside.then_some("folder")
 }
 
 /// The library a failed install names as missing (npm's registry request, pip's and cargo's own words).
@@ -3697,7 +3714,7 @@ impl Job {
                 None => {
                     let first = self.run_argv(h, &argv, timeout.clone(), stdin_bytes.clone()).await?;
                     let output = format!("{}\n{}", py::str_or_empty(get(&first, "stdout")), py::str_or_empty(get(&first, "stderr")));
-                    let sign = if py::truthy(get(&first, "ok")) || py::truthy(get(&first, "cancelled")) || h.cancel.is_set() { None } else { wall_sign(&output) };
+                    let sign = if py::truthy(get(&first, "ok")) || py::truthy(get(&first, "cancelled")) || h.cancel.is_set() { None } else { wall_sign_in(&output, &root) };
                     match sign {
                         Some(kind) if self.approve_outside(h, &argv, command, turn, &outside_why(kind, true)).await? => {
                             opened = true;
@@ -3760,7 +3777,7 @@ impl Job {
         let wall = if level == "strict" || opened || py::truthy(get(&result, "ok")) {
             None
         } else {
-            wall_sign(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr"))))
+            wall_sign_in(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr"))), &self.root_prefix(h)?)
         };
         if let Some(note) = self.stray_note(h)? {
             py::set(&mut feedback, "host_note", s(&note));
@@ -3770,6 +3787,7 @@ impl Job {
         } else if level == "strict"
             && get(&result, "reason").as_str() != Some("command_not_allowed")
             && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
+            && listen_note(&py::str_or_empty(get(&result, "stderr"))).is_none()
         {
             // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary
             // file, which write_file cannot hold: the job had base64-encoded a picture for 29 minutes.

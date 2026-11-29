@@ -4686,3 +4686,26 @@ fn a_refused_write_says_why_and_what_to_do() {
     assert_eq!(outside["reason"], json!("unsafe_path"), "{outside}");
     assert!(py::str_of(&outside["detail"]).contains("relative"), "{outside}");
 }
+
+/// Audit 2026-11-29: every «operation not permitted» was explained as «outside the project folder»,
+/// in «Ask» too (a card saying the command writes outside the project, then a rerun without the
+/// sandbox). Only a message that names a path outside the project is the folder wall; a refused port
+/// is the listen note's alone; a semaphore, a signal or a device file gets no folder note.
+#[test]
+fn only_a_path_outside_the_project_is_the_folder_wall() {
+    use crate::tool_loop::wall_sign_in;
+    let root = "/Users/p/Projects/app/";
+    assert_eq!(wall_sign_in("touch: /tmp/x: Operation not permitted", root), Some("folder"));
+    assert_eq!(wall_sign_in("zsh:1: operation not permitted: /Users/p/notes.txt", root), Some("folder"));
+    assert_eq!(wall_sign_in("PermissionError: [Errno 1] Operation not permitted: '/Users/p/.config/x'", root), Some("folder"));
+    for not_folder in [
+        "Error: listen EPERM: operation not permitted 127.0.0.1:5000",
+        "PermissionError: [Errno 1] Operation not permitted",
+        "OSError: [Errno 1] Operation not permitted: '/dev/stderr'",
+        "kill: 4242: Operation not permitted",
+        "touch: /Users/p/Projects/app/build/x: Operation not permitted",
+    ] {
+        assert_eq!(wall_sign_in(not_folder, root), None, "{not_folder}");
+    }
+    assert_eq!(wall_sign_in("curl: (6) Could not resolve host: example.com", root), Some("network"));
+}
