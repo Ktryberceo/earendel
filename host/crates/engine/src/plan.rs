@@ -190,6 +190,23 @@ pub fn download_order(budget_gb: f64, entries: &[Entry], one_model: bool) -> Vec
     out
 }
 
+/// `v` GB with `decimals`, the decimal comma in Italian.
+pub(crate) fn shown_gb(v: f64, decimals: usize) -> String {
+    let s = format!("{v:.decimals$}");
+    if earendel_i18n::english() { s } else { s.replace('.', ",") }
+}
+
+/// The GB a load needs and the GB free, as a note prints them: one decimal, more when one decimal would
+/// show a refusal as two equal numbers (live test 2026-11-29: «needs 43.8 GB …, macOS has 43.8 free» for
+/// 43.82 and 43.78).
+pub(crate) fn need_and_free(need_gb: f64, free_gb: f64) -> (String, String) {
+    let mut decimals = 1;
+    while decimals < 3 && need_gb > free_gb && shown_gb(need_gb, decimals) == shown_gb(free_gb, decimals) {
+        decimals += 1;
+    }
+    (shown_gb(need_gb, decimals), shown_gb(free_gb, decimals))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     pub budget_gb: f64,
@@ -259,9 +276,9 @@ impl Plan {
     }
 
     pub(crate) fn why(&self, asked: Role, need_gb: f64, free_gb: f64) -> String {
-        let gb = |v: f64| if earendel_i18n::english() { format!("{v:.1}") } else { format!("{v:.1}").replace('.', ",") };
         let name = if asked.chat() { asked.label().to_string() } else { trf!("Il modello {}", asked.label()) };
-        trf!("{} non entra adesso in memoria accanto ai modelli che restano caricati (servono {} GB, ne restano {} dei {} per i modelli)", name, gb(need_gb), gb(free_gb), gb(self.budget_gb))
+        let (need, free) = need_and_free(need_gb, free_gb);
+        trf!("{} non entra adesso in memoria accanto ai modelli che restano caricati (servono {} GB, ne restano {} dei {} per i modelli)", name, need, free, shown_gb(self.budget_gb, 1))
     }
 
     /// The note that opens an answer given by `answering` in place of `asked`.
@@ -271,10 +288,10 @@ impl Plan {
 
     /// Why `asked`, a resident, waits: the same words in the chat's note and in engine.log.
     pub fn wait_why(&self, asked: Role, w: &Wait) -> String {
-        let gb = |v: f64| if earendel_i18n::english() { format!("{v:.1}") } else { format!("{v:.1}").replace('.', ",") };
-        let numbers = trf!("servono {} GB compreso il margine, macOS ne ha liberi {}", gb(w.need_gb), gb(w.available_gb));
+        let (need, free) = need_and_free(w.need_gb, w.available_gb);
+        let numbers = trf!("servono {} GB compreso il margine, macOS ne ha liberi {}", need, free);
         match w.swap_growth_gb {
-            Some(g) => trf!("{} aspetta che il Mac liberi memoria: lo swap è cresciuto di {} GB di recente ({})", asked.label(), gb(g), numbers),
+            Some(g) => trf!("{} aspetta che il Mac liberi memoria: lo swap è cresciuto di {} GB di recente ({})", asked.label(), shown_gb(g, 1), numbers),
             None => trf!("{} aspetta che il Mac liberi memoria ({})", asked.label(), numbers),
         }
     }

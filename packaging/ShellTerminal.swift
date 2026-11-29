@@ -47,6 +47,18 @@ final class ShellSession {
         return values.map { "\($0.key)=\($0.value)" }.sorted()
     }
 
+    /// What the shell is given to type first in a project whose programs use the project's own Python
+    /// (`build/venv`, where Arc's jobs install libraries): its activation, so `python3 main.py` runs
+    /// there as it ran in the job (live test 2026-11-29, J4: «No module named 'numpy'»). The login
+    /// shell's profile rewrites PATH, so the environment is entered after it, as typed input. Nil
+    /// without that environment.
+    static func activation(directory: URL, shell: String) -> String? {
+        let fish = (shell as NSString).lastPathComponent == "fish"
+        let script = fish ? "build/venv/bin/activate.fish" : "build/venv/bin/activate"
+        guard FileManager.default.fileExists(atPath: directory.appendingPathComponent(script).path) else { return nil }
+        return (fish ? "source " : ". ") + script + "\r"
+    }
+
     /// Starts `shell` as a login shell (`-zsh`, as Terminal does) in `directory`. Nil when the
     /// pseudo-terminal or the process cannot be made.
     init?(shell: String = ShellSession.loginShell(), directory: URL, columns: Int, rows: Int, extra: [String: String] = [:]) {

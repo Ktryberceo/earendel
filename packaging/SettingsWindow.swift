@@ -1051,15 +1051,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
         // is a block of its own: a heading larger than its models' names, what the level is for (the
         // founder's slots, AGENTS.md §9), the model it uses now, then its models with that one first.
         let notes = ["light": L("Il livello veloce: risponde in chat e smista le richieste."),
-                     "medium": L("Il livello di lavoro su un Mac da 64 GB: lavori e chat lunghe."),
-                     "heavy": L("Il livello più grande: per i Mac con più memoria e i lavori più difficili.")]
+                     "medium": L("Il livello di mezzo: lavori e chat lunghe."),
+                     "heavy": L("Il livello più grande: i lavori più difficili.")]
         let symbols = ["light": "hare", "medium": "gauge.with.dots.needle.50percent", "heavy": "cpu"]
         for role in ["light", "medium", "heavy"] {
             let usesIt = { (offer: ModelOffer) in offer.usedBy == role }
             let members = offers.filter { $0.tier == role && usesIt($0) } + offers.filter { $0.tier == role && !usesIt($0) }
             guard !members.isEmpty else { continue }
             let current = offers.first(where: usesIt)?.name ?? localRows.first { $0.role == role }?.model ?? ""
-            let note = [notes[role] ?? "", current.isEmpty ? "" : L("In uso: \(current)")].filter { !$0.isEmpty }.joined(separator: "\n")
+            // The level the engine works on says so (live test 2026-11-29), never by a fixed Mac size.
+            let working = localRows.first { $0.role == role }?.working == true ? L("Arc lavora su questo livello su questo Mac.") : ""
+            let note = [notes[role] ?? "", working, current.isEmpty ? "" : L("In uso: \(current)")].filter { !$0.isEmpty }.joined(separator: "\n")
             let group = SettingsGroup(L("Arc \(levelName(role))"), footnote: note,
                                       style: .list(symbol: symbols[role], tag: tierSizeRange(members), accessory: nil), members.map(offerRow))
             group.header.font = .systemFont(ofSize: 19, weight: .bold)

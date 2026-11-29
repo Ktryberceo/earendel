@@ -159,6 +159,8 @@ struct LocalModelRow: Equatable {
     /// The engine's download state (loaded, downloaded, downloading, …); nil when it did not answer.
     var state: String?
     var percent: Int?
+    /// The level the engine works on (`downloads.working`).
+    var working = false
 
     /// «6,6 GB · 256K»: what is on disk and how much it reads at once.
     var cardFacts: String {
@@ -180,18 +182,22 @@ struct LocalModelRow: Equatable {
 
 func localModelRows(_ downloads: DownloadsStatus?) -> [LocalModelRow] {
     // The founder's slots (AGENTS.md §9), as the levels' blocks below say them (defect 9).
+    // The working level is the one the engine works on (live test 2026-11-29: Medium said «livello di
+    // lavoro su 64 GB» while the engine worked on Heavy).
     let rows = [("light", "Arc Light", L("veloce, smista le richieste")),
-                ("medium", "Arc Medium", L("livello di lavoro su 64 GB")),
+                ("medium", "Arc Medium", L("lavori e chat lunghe")),
                 ("heavy", "Arc Heavy", L("il più grande, lavori difficili"))]
-    return rows.map { role, title, purpose in
+    return rows.map { role, title, usual in
         let listed = downloads?.models.first { $0.role == role }
+        let working = listed.map { $0.name == downloads?.working } ?? false
+        let purpose = working ? L("livello di lavoro su questo Mac") : usual
         // The download line without its leading label: "in memoria, pronto".
         let state = listed.map { String($0.line.dropFirst($0.label.count + 3)) } ?? L("Stato non disponibile")
         let stopped = listed.map { !$0.usable && ["paused", "missing", "failed", "on_request"].contains($0.state) } ?? false
         return LocalModelRow(role: role, title: listed?.label ?? title, purpose: purpose, status: state, canDownload: stopped,
                              facts: listed.map(modelFacts) ?? "", path: listed?.path,
                              model: listed.map { $0.title ?? $0.model ?? $0.name } ?? "", size: listed?.size, context: listed?.context,
-                             state: listed?.state, percent: listed?.percent)
+                             state: listed?.state, percent: listed?.percent, working: working)
     }
 }
 

@@ -177,6 +177,25 @@ fn the_choices_for_a_mac_list_every_model_most_capable_first() {
     assert_eq!(row(&at48, "Inkling 2 Mini")["fits"], false);
 }
 
+/// Live test 2026-11-29: Qwen3.6 35B-A3B, on disk and Heavy here for weeks, was «Needs a larger Mac» on 64 GB.
+/// The rule: a model that fits at a measured window of 64K or more is offered at the largest such window,
+/// shown; «needs a larger Mac» only when no window of 64K or more fits. Qwen3.6 has only its 256K measure
+/// (42.11 + 5 > 45.0), so with today's data it stays unfit; given a measured 64K cost that fits, it is offered.
+#[test]
+fn a_model_is_offered_at_the_largest_measured_window_of_64k_or_more_that_fits() {
+    let mut c = Catalog::pinned();
+    let row = |rows: &[serde_json::Value], title: &str| rows.iter().find(|r| r["title"] == title).cloned().unwrap();
+    let q36 = c.alternatives.iter_mut().find(|e| e.title() == "Qwen3.6 35B-A3B").unwrap();
+    q36.costs = vec![(262_144, 42.11, Some(128)), (131_072, 40.3, Some(128)), (65_536, 39.4, Some(128)), (32_768, 38.9, Some(128))];
+    let at64 = c.choices(Some(budget_gb(gib(64), None)));
+    let r = row(&at64, "Qwen3.6 35B-A3B");
+    assert_eq!((r["fits"].clone(), r["window"].clone(), r["gb"].clone()), (serde_json::json!(true), serde_json::json!(65_536), serde_json::json!(39.4)));
+    // Only a window under 64K fits: a larger Mac.
+    let q36 = c.alternatives.iter_mut().find(|e| e.title() == "Qwen3.6 35B-A3B").unwrap();
+    q36.costs = vec![(262_144, 42.11, Some(128)), (65_536, 40.5, Some(128)), (32_768, 38.9, Some(128))];
+    assert_eq!(row(&c.choices(Some(budget_gb(gib(64), None))), "Qwen3.6 35B-A3B")["fits"], false);
+}
+
 /// What `/api/tags` reports for the shipped levels (audit 2026-11-29: it said Q4_K_M for all):
 /// each level's quantization read from its pinned file, Q8_0 for all three.
 #[test]
