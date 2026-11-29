@@ -913,6 +913,7 @@ class DockerChatsStep(unittest.TestCase):
         self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'warning')])
         self.assertIn('la chat non ha preso le conversazioni (busy)', events[0]['detail'])
         self.assertIn('Riprovo al prossimo avvio', events[0]['detail'])
+        self.assertIn('la vecchia chat resta ferma e non si perde niente', events[0]['detail'])
 
     def test_nothing_to_do_is_quiet_and_docker_is_never_asked_without_its_data(self):
         result, _, _ = self.run_step('docker-chats: nothing')
@@ -920,13 +921,13 @@ class DockerChatsStep(unittest.TestCase):
         result, seen, _ = self.run_step('docker-chats: imported 1', postgres=False)
         self.assertIsNone(seen)
 
-    def test_before_the_chat_starts_only_the_retire_step_runs_quietly(self):
-        # An earlier start imported but could not turn off the old chat container: it is turned off
-        # before the chat waits for its port (docker_chats.rs Mode::Retire), with nothing said.
+    def test_before_the_chat_starts_the_old_chat_is_moved_off_its_port_quietly(self):
+        # The old chat container holding the chat's port is stopped (or, its conversations all here,
+        # turned off) before the chat waits for its port (docker_chats.rs Mode::BeforeChat), quietly.
         for answer, code in (('docker-chats: nothing', 0), ('non riesco a spegnere la vecchia chat', 1)):
             result, seen, root = self.run_step(answer, code=code, step='retire_docker_chat')
             self.assertEqual((result.returncode, result.stdout.strip(), result.stderr), (0, 'went-on', ''))
-            self.assertEqual(seen, f'{root} docker-chats retire')
+            self.assertEqual(seen, f'{root} docker-chats before-chat')
         _, seen, _ = self.run_step('docker-chats: nothing', postgres=False, step='retire_docker_chat')
         self.assertIsNone(seen)
         start = SETUP.split('\nphase docker "Servizi locali nel pacchetto: nessun Docker."\n', 1)[1]

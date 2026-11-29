@@ -231,7 +231,8 @@ private func setupLine(_ line: String) -> String? {
     case "Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.":
         return L("Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.")
     case "Gli allegati e i documenti caricati là restano in Application Support/Earendel/data.": return L("Gli allegati e i documenti caricati là restano in Application Support/Earendel/data.")
-    case "il database della versione precedente non si è avviato": return L("il database della versione precedente non si è avviato")
+    case "il database della versione precedente (il contenitore earendel-postgres) non è acceso: avvialo da Docker Desktop e riapri Earendel": return L("il database della versione precedente (il contenitore earendel-postgres) non è acceso: avvialo da Docker Desktop e riapri Earendel")
+    case "il database della versione precedente (il contenitore earendel-postgres) non è più in Docker": return L("il database della versione precedente (il contenitore earendel-postgres) non è più in Docker")
     case "Earendel è pronto.": return L("Earendel è pronto.")
     case "Earendel, in questa versione, si installa su un Mac.": return L("Earendel, in questa versione, si installa su un Mac.")
     case "Questa versione di Earendel richiede un Mac con chip Apple Silicon.": return L("Questa versione di Earendel richiede un Mac con chip Apple Silicon.")
@@ -383,8 +384,8 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
     // mac-setup.sh import_docker_chats.
     ("Ho portato nella chat %@ conversazioni della versione precedente.",  // i18n: keep, matched, not shown
      { L("Ho portato nella chat \($0[0]) conversazioni della versione precedente.") }),
-    ("Non sono riuscito a portarle nella chat: %@. Riprovo al prossimo avvio.",  // i18n: keep, matched, not shown
-     { L("Non sono riuscito a portarle nella chat: \($0[0]). Riprovo al prossimo avvio.") }),
+    ("Non sono riuscito a portarle nella chat: %@. Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente.",  // i18n: keep, matched, not shown
+     { L("Non sono riuscito a portarle nella chat: \($0[0]). Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente.") }),
     ("la chat non ha preso le conversazioni (%@)", { L("la chat non ha preso le conversazioni (\($0[0]))") }),  // i18n: keep, matched, not shown
     // prepare-models watch: a load or an answer still pending, how long and what the engine says.
     ("Da %@: il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.",  // i18n: keep, matched, not shown

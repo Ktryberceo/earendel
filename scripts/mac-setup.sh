@@ -631,7 +631,7 @@ import_docker_chats() {
   answer="$(printf '%s\n' "$answer" | tail -n 1)"
   if [ "$code" -ne 0 ]; then
     reason="$(printf '%s' "$answer" | tr -d '"\\')"
-    note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione precedente non sono ancora qui.\",\"detail\":\"Non sono riuscito a portarle nella chat: ${reason}. Riprovo al prossimo avvio.\"}"
+    note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione precedente non sono ancora qui.\",\"detail\":\"Non sono riuscito a portarle nella chat: ${reason}. Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente.\"}"
     return 0
   fi
   case "$answer" in
@@ -650,14 +650,15 @@ import_docker_chats() {
   esac
 }
 
-# Before the chat starts: an install whose conversations all came over with an earlier start, but
-# whose old chat container could not be turned off then, has it turned off now, so it does not hold
-# the chat's port (earendel-setup docker-chats retire acts only in that case). Quiet; a refusal shows
-# up as the port-taken message of wait_for_chat, which names the container.
+# Before the chat starts (earendel-setup docker-chats before-chat): the old chat container of an
+# install from before 0.3.1, which Docker Desktop restarts by itself, is stopped when it holds the
+# chat's port while its conversations are still to come (stop only: its restart policy is turned off
+# only after the import succeeded), or turned off when they all came over with an earlier start.
+# Quiet; a refusal shows up as the port-taken message of wait_for_chat, which names the container.
 retire_docker_chat() {
   [ -f "${ROOT}/data/postgres/PG_VERSION" ] || return 0
   [ -x "${SCRIPT_DIR}/earendel-setup" ] || return 0
-  EARENDEL_ROOT="$ROOT" CHAT_URL="$CHAT_URL" "${SCRIPT_DIR}/earendel-setup" docker-chats retire >/dev/null 2>&1 || true
+  EARENDEL_ROOT="$ROOT" CHAT_URL="$CHAT_URL" "${SCRIPT_DIR}/earendel-setup" docker-chats before-chat >/dev/null 2>&1 || true
 }
 
 install_support_scripts() {

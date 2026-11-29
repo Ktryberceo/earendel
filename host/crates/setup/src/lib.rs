@@ -64,7 +64,7 @@ const USAGE: &str = "subcommands (each replaces the script named after it, same 
   backup native | verify ARCHIVE | extract ARCHIVE DEST
                                        the window's backup without Docker or gpg
   session-token                        the chat's session for .env's account, made on this Mac
-  docker-chats [retire]                the one-time upgrade of a chat that ran in Docker: its
+  docker-chats [before-chat]           the one-time upgrade of a chat that ran in Docker: its
                                        conversations into the chat, then the old chat container off
   mac-setup stack-ready|revision-matches REV|spawn-resident HOST LOG|retire-monitors
   mac-setup spawn-detached LOG PIDFILE|- PROGRAM [ARGS]

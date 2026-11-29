@@ -2056,12 +2056,13 @@
 "Installalo da docker.com e aprilo: al prossimo avvio di Earendel le porto nella chat." = "Install it from docker.com and open it: at Earendel’s next start I bring them into the chat.";
 "Non sono riuscito a portare le conversazioni della versione con Docker." = "I could not bring the conversations of the Docker version over.";
 "Riprovo al prossimo avvio di Earendel." = "I try again at Earendel’s next start.";
-"Non sono riuscito a portarle nella chat: %@. Riprovo al prossimo avvio." = "I could not bring them into the chat: %@. I try again at the next start.";
+"Non sono riuscito a portarle nella chat: %@. Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente." = "I could not bring them into the chat: %@. I try again at the next start; meanwhile the old chat stays stopped and nothing is lost.";
 "la chat non ha preso le conversazioni (%@)" = "the chat did not take the conversations (%@)";
 " Riavvio la chat." = " I am starting the chat again.";
 "\n\nArc sta ancora lavorando: il ripristino ferma il lavoro in corso." = "\n\nArc is still working: the restore stops the work in progress.";
 "Le conversazioni della versione precedente non sono ancora qui." = "The conversations of the earlier version are not here yet.";
 "Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui." = "They are in Application Support/Earendel/data/postgres. As soon as the chat opens I tell you how to bring them here.";
 "Gli allegati e i documenti caricati là restano in Application Support/Earendel/data." = "The attachments and documents uploaded there stay in Application Support/Earendel/data.";
-"il database della versione precedente non si è avviato" = "the database of the earlier version did not start";
+"il database della versione precedente (il contenitore earendel-postgres) non è acceso: avvialo da Docker Desktop e riapri Earendel" = "the database of the earlier version (the earendel-postgres container) is not running: start it in Docker Desktop and open Earendel again";
+"il database della versione precedente (il contenitore earendel-postgres) non è più in Docker" = "the database of the earlier version (the earendel-postgres container) is no longer in Docker";
 "Ho portato nella chat %@ conversazioni della versione precedente." = "I brought %@ conversations of the earlier version into the chat.";

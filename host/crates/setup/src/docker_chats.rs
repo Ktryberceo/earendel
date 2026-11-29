@@ -19,7 +19,11 @@
 //!   other, is turned off: `docker update --restart=no earendel-open-webui`, then
 //!   `docker stop earendel-open-webui` (founder decision 2026-11-29). Postgres, Qdrant and SearXNG
 //!   containers and every volume are never named. A refused step is tried again at the next start
-//!   ([`Mode::Retire`], before the chat waits for its port), the import is never repeated.
+//!   ([`Mode::BeforeChat`], before the chat waits for its port), the import is never repeated.
+//! - First start after the upgrade with Docker open: the old chat container usually holds the
+//!   chat's port. Before the chat starts ([`Mode::BeforeChat`]) it is stopped, stop only; the import
+//!   then reads Postgres, and only after it succeeded the restart policy is turned off. A failed
+//!   import leaves it stopped for this session with its policy untouched; the next start tries again.
 //!
 //! What does not come over is said: the files attached there and the documents' vectors (Qdrant)
 //! stay in the Docker install's folder.
@@ -34,6 +38,8 @@ use std::time::{Duration, Instant};
 pub const MARKER: &str = "docker-chats-imported.json";
 /// The only container this upgrade changes: the old chat.
 pub const OLD_CHAT: &str = "earendel-open-webui";
+/// The chat's port, which the old chat container published too.
+const CHAT_PORT: u16 = 47322;
 /// The old chat's database: only read, while it runs.
 const DATABASE: &str = "earendel-postgres";
 /// Conversations per import request.
@@ -61,10 +67,10 @@ pub enum Outcome {
 pub enum Mode {
     /// Bring the conversations over (the chat must be up), then turn off the old chat.
     Import,
-    /// Before the chat starts: only turn off the old chat of an install whose conversations all
-    /// came over already; anything else is left for [`Mode::Import`]. Never says anything to the
-    /// person (Docker off: the old container holds no port).
-    Retire,
+    /// Before the chat starts (`docker-chats before-chat`): conversations still to come, the old
+    /// chat is stopped if it holds the chat's port (stop only); all came over already, it is
+    /// turned off. Says nothing to the person (Docker off: the old container holds no port).
+    BeforeChat,
 }
 
 /// The Docker command line, by its path (tests give a fake one that records its arguments).
@@ -136,15 +142,30 @@ fn export(docker: &DockerCli) -> Result<Vec<Value>, String> {
         .map(|v| v.as_array().cloned().unwrap_or_default())
 }
 
-/// The old chat container: automatic restart off, then stopped. Absent: nothing to do. A refused
-/// step stops here (never a stop after a refused restart change).
+fn refused(e: String) -> String {
+    format!("non riesco a spegnere la vecchia chat in Docker ({OLD_CHAT}): {e}")
+}
+
+/// The old chat container: automatic restart off, then stopped if it runs. Absent: nothing to do.
+/// A refused step stops here (never a stop after a refused restart change).
 fn retire(docker: &DockerCli) -> Result<(), String> {
-    if docker.run(&["inspect", "-f", "{{.State.Running}}", OLD_CHAT], None).is_err() {
-        return Ok(());
-    }
-    let refused = |e: String| format!("non riesco a spegnere la vecchia chat in Docker ({OLD_CHAT}): {e}");
+    let Ok(state) = docker.run(&["inspect", "-f", "{{.State.Running}}", OLD_CHAT], None) else { return Ok(()) };
     docker.run(&["update", "--restart=no", OLD_CHAT], None).map_err(refused)?;
-    docker.run(&["stop", OLD_CHAT], None).map_err(refused)?;
+    if state.trim() == "true" {
+        docker.run(&["stop", OLD_CHAT], None).map_err(refused)?;
+    }
+    Ok(())
+}
+
+/// Before the chat starts, while the conversations have not all come over: the old chat container,
+/// when it holds the chat's port (Docker Desktop restarts it by itself), is stopped so the chat can
+/// start; stop only, its restart policy and volumes untouched (founder decision 2026-11-29). The
+/// import reads Postgres, not that container. Not on the port (or not running): left alone.
+fn free_chat_port(docker: &DockerCli) -> Result<(), String> {
+    let published = docker.run(&["port", OLD_CHAT, "8080/tcp"], None).unwrap_or_default();
+    if published.lines().any(|l| l.trim().ends_with(&format!(":{CHAT_PORT}"))) {
+        docker.run(&["stop", OLD_CHAT], None).map_err(refused)?;
+    }
     Ok(())
 }
 
@@ -209,8 +230,9 @@ fn import_form(row: &Value) -> Value {
 }
 
 /// Brings the conversations of the chat in Docker in `support` into the chat at `chat_url`
-/// ([`Mode::Import`]), then turns off the old chat container; [`Mode::Retire`] only does the last
-/// step, and only once every conversation came over.
+/// ([`Mode::Import`]), then turns off the old chat container. [`Mode::BeforeChat`], before the chat
+/// starts: stops the old chat when it holds the chat's port while conversations are still to come,
+/// or turns it off when they all came over already.
 pub fn run(support: &Path, chat_url: &str, docker: Option<&DockerCli>, mode: Mode) -> Result<Outcome, String> {
     if !support.join("data/postgres/PG_VERSION").is_file() {
         return Ok(Outcome::Nothing);
@@ -219,7 +241,11 @@ pub fn run(support: &Path, chat_url: &str, docker: Option<&DockerCli>, mode: Mod
     if m.complete && m.retired {
         return Ok(Outcome::Nothing);
     }
-    if mode == Mode::Retire && !m.complete {
+    if mode == Mode::BeforeChat && !m.complete {
+        // Docker off: the old chat holds no port. A refusal is the answer (the chat cannot start).
+        if let Some(docker) = docker.filter(|d| d.running()) {
+            free_chat_port(docker)?;
+        }
         return Ok(Outcome::Nothing);
     }
     // Conversations all here: with Docker off the old container holds no port; nothing to say.
@@ -235,7 +261,7 @@ pub fn run(support: &Path, chat_url: &str, docker: Option<&DockerCli>, mode: Mod
             }
             // Before the chat starts the refusal is the answer; after it opened the conversations
             // are all here, so it is only noted and tried again at the next start.
-            Err(reason) if mode == Mode::Retire => return Err(reason),
+            Err(reason) if mode == Mode::BeforeChat => return Err(reason),
             Err(reason) => eprintln!("{reason}"),
         }
         return Ok(Outcome::Nothing);
@@ -281,14 +307,14 @@ fn support_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/Earendel"))
 }
 
-/// `earendel-setup docker-chats [retire]`: one line `docker-chats: nothing | imported N |
+/// `earendel-setup docker-chats [before-chat]`: one line `docker-chats: nothing | imported N |
 /// docker-missing | docker-stopped` (exit 0), or the reason on stderr (exit 1). `CHAT_URL` is the chat.
 pub fn cli(args: &[String]) -> i32 {
     let mode = match args.first().map(String::as_str) {
         None => Mode::Import,
-        Some("retire") => Mode::Retire,
+        Some("before-chat") => Mode::BeforeChat,
         Some(other) => {
-            eprintln!("usage: earendel-setup docker-chats [retire] (not {other})");
+            eprintln!("usage: earendel-setup docker-chats [before-chat] (not {other})");
             return 2;
         }
     };
@@ -332,15 +358,17 @@ mod tests {
     /// A fake `docker` that appends every call's arguments to `calls` (the chat's import adds
     /// `IMPORT` lines to the same file, so the order is one list): `info` answers when `running`
     /// exists; `inspect` of earendel-postgres prints `pg-state` (absent: no such container);
-    /// `inspect` of earendel-open-webui answers when `owui` exists; `update` fails when
-    /// `update-fails` exists; psql prints `chats.json`; anything else fails.
+    /// `inspect` of earendel-open-webui prints `owui` (its running state; absent: no such
+    /// container) and `stop` makes it `false`; `port` answers 127.0.0.1:47322 while it runs and
+    /// `published` exists; `update` fails when `update-fails` exists; psql prints `chats.json`;
+    /// anything else fails.
     fn fake_docker(temp: &Path, rows: &Value) -> DockerCli {
         std::fs::write(temp.join("chats.json"), rows.to_string()).unwrap();
         std::fs::write(temp.join("pg-state"), "true\n").unwrap();
-        std::fs::write(temp.join("owui"), "").unwrap();
+        std::fs::write(temp.join("owui"), "true\n").unwrap();
         let t = temp.display();
         let script = format!(
-            "#!/bin/sh\necho \"$*\" >> {t}/calls\ncase \"$1\" in\n  info) [ -f {t}/running ] ;;\n  inspect) case \"$4\" in\n    earendel-postgres) cat {t}/pg-state 2>/dev/null || {{ echo 'No such object' >&2; exit 1; }} ;;\n    earendel-open-webui) [ -f {t}/owui ] && echo true || {{ echo 'No such object' >&2; exit 1; }} ;;\n    *) exit 9 ;;\n  esac ;;\n  exec) if [ \"$2\" = -i ]; then cat > {t}/query; cat {t}/chats.json; fi ;;\n  update) [ ! -f {t}/update-fails ] || {{ echo 'update refused' >&2; exit 1; }} ;;\n  stop) ;;\n  *) exit 9 ;;\nesac\n"
+            "#!/bin/sh\necho \"$*\" >> {t}/calls\ncase \"$1\" in\n  info) [ -f {t}/running ] ;;\n  inspect) case \"$4\" in\n    earendel-postgres) cat {t}/pg-state 2>/dev/null || {{ echo 'No such object' >&2; exit 1; }} ;;\n    earendel-open-webui) cat {t}/owui 2>/dev/null || {{ echo 'No such object' >&2; exit 1; }} ;;\n    *) exit 9 ;;\n  esac ;;\n  port) [ \"$2\" = earendel-open-webui ] && [ -f {t}/published ] && grep -q true {t}/owui && echo 127.0.0.1:47322 || exit 1 ;;\n  exec) if [ \"$2\" = -i ]; then cat > {t}/query; cat {t}/chats.json; fi ;;\n  update) [ ! -f {t}/update-fails ] || {{ echo 'update refused' >&2; exit 1; }} ;;\n  stop) [ \"$2\" = earendel-open-webui ] && echo false > {t}/owui ;;\n  *) exit 9 ;;\nesac\n"
         );
         let path = temp.join("docker");
         std::fs::write(&path, script).unwrap();
@@ -381,6 +409,7 @@ mod tests {
                 Some("IMPORT") | Some("info") => {}
                 Some("inspect") => assert!(matches!(words.last().copied(), Some("earendel-postgres") | Some("earendel-open-webui")), "{call}"),
                 Some("exec") => assert!(words.contains(&"earendel-postgres") && (words.contains(&"psql") || words.contains(&"pg_isready")), "{call}"),
+                Some("port") => assert_eq!(words, ["port", "earendel-open-webui", "8080/tcp"], "{call}"),
                 Some("update") => assert_eq!(words, ["update", "--restart=no", "earendel-open-webui"], "{call}"),
                 Some("stop") => assert_eq!(words, ["stop", "earendel-open-webui"], "{call}"),
                 _ => panic!("a Docker call that must never run: {call}"),
@@ -450,7 +479,7 @@ mod tests {
         // The next start: nothing, and Docker is not even asked.
         std::fs::remove_file(temp.path().join("calls")).unwrap();
         assert_eq!(run(&support, &chat.url, Some(&docker), Mode::Import), Ok(Outcome::Nothing));
-        assert_eq!(run(&support, &chat.url, Some(&docker), Mode::Retire), Ok(Outcome::Nothing));
+        assert_eq!(run(&support, &chat.url, Some(&docker), Mode::BeforeChat), Ok(Outcome::Nothing));
         assert!(calls(temp.path()).is_empty());
     }
 
@@ -474,10 +503,12 @@ mod tests {
         let log = calls(temp.path());
         only_the_chat_container_is_changed(&log);
         assert!(log.iter().all(|l| !l.starts_with("update") && !l.starts_with("stop")), "nothing is turned off after a failed import: {log:?}");
-        // The start before the chat waits (Retire) never acts while the import is not complete.
+        // Before the chat starts, while the import is not complete, only an old chat holding our
+        // port would be stopped; this one does not hold it, so nothing changes.
         std::fs::remove_file(temp.path().join("calls")).unwrap();
-        assert_eq!(run(&support, &refusing.url, Some(&docker), Mode::Retire), Ok(Outcome::Nothing));
-        assert!(calls(temp.path()).is_empty());
+        assert_eq!(run(&support, &refusing.url, Some(&docker), Mode::BeforeChat), Ok(Outcome::Nothing));
+        assert_eq!(calls(temp.path()), ["info", "port earendel-open-webui 8080/tcp"]);
+        std::fs::remove_file(temp.path().join("calls")).unwrap();
         let chat = chat_server(temp.path());
         assert_eq!(run(&support, &chat.url, Some(&docker), Mode::Import), Ok(Outcome::Imported(5)));
         let sent: Vec<Value> = chat.requests().iter().filter(|r| r.path == "/api/v1/chats/import").map(|r| r.json()).collect();
@@ -524,7 +555,7 @@ mod tests {
         // The next start, before the chat waits for its port: only the old chat is turned off.
         std::fs::remove_file(temp.path().join("update-fails")).unwrap();
         std::fs::remove_file(temp.path().join("calls")).unwrap();
-        assert_eq!(run(&support, &chat.url, Some(&docker), Mode::Retire), Ok(Outcome::Nothing));
+        assert_eq!(run(&support, &chat.url, Some(&docker), Mode::BeforeChat), Ok(Outcome::Nothing));
         let log = calls(temp.path());
         only_the_chat_container_is_changed(&log);
         assert!(log.iter().all(|l| l != "IMPORT" && !l.starts_with("exec")), "{log:?}");
@@ -555,13 +586,13 @@ mod tests {
         let temp = TempDir::new("docker-chats-earlier");
         let support = install(temp.path());
         std::fs::write(support.join(MARKER), r#"{"imported": ["d-0"], "complete": true}"#).unwrap();
-        assert_eq!(run(&support, "http://127.0.0.1:9", None, Mode::Retire), Ok(Outcome::Nothing));
+        assert_eq!(run(&support, "http://127.0.0.1:9", None, Mode::BeforeChat), Ok(Outcome::Nothing));
         let docker = fake_docker(temp.path(), &rows(1));
         assert_eq!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::Import), Ok(Outcome::Nothing));
         assert!(!marker(&support).retired);
         std::fs::write(temp.path().join("running"), "").unwrap();
         std::fs::remove_file(temp.path().join("calls")).unwrap();
-        assert_eq!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::Retire), Ok(Outcome::Nothing));
+        assert_eq!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::BeforeChat), Ok(Outcome::Nothing));
         let log = calls(temp.path());
         only_the_chat_container_is_changed(&log);
         assert_eq!(log, ["info", "inspect -f {{.State.Running}} earendel-open-webui", "update --restart=no earendel-open-webui", "stop earendel-open-webui"]);
@@ -584,6 +615,68 @@ mod tests {
         only_the_chat_container_is_changed(&log);
         assert!(log.iter().all(|l| !l.starts_with("stop") && l != "IMPORT" && !l.starts_with("exec")), "{log:?}");
         assert!(!marker(&support).retired);
-        assert!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::Retire).unwrap_err().contains(OLD_CHAT));
+        assert!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::BeforeChat).unwrap_err().contains(OLD_CHAT));
+    }
+
+    /// The first start after the upgrade with Docker Desktop open: the old chat holds the chat's
+    /// port. Before our chat starts it is stopped (stop only); our chat starts, the conversations
+    /// come over, and only then its automatic restart is turned off. Nothing else is named.
+    #[test]
+    fn the_old_chat_on_our_port_is_stopped_before_ours_and_turned_off_after_the_import() {
+        let temp = TempDir::new("docker-chats-port");
+        let support = install(temp.path());
+        let docker = fake_docker(temp.path(), &rows(3));
+        std::fs::write(temp.path().join("running"), "").unwrap();
+        std::fs::write(temp.path().join("published"), "").unwrap();
+        assert_eq!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::BeforeChat), Ok(Outcome::Nothing));
+        assert_eq!(calls(temp.path()), ["info", "port earendel-open-webui 8080/tcp", "stop earendel-open-webui"]);
+        assert_eq!(marker(&support), Marker::default(), "its restart policy and the import are left for later");
+        // (here mac-setup starts our chat on the freed port)
+        let chat = chat_server(temp.path());
+        assert_eq!(run(&support, &chat.url, Some(&docker), Mode::Import), Ok(Outcome::Imported(3)));
+        let log = calls(temp.path());
+        only_the_chat_container_is_changed(&log);
+        let stop = log.iter().position(|l| l == "stop earendel-open-webui").unwrap();
+        let first_import = log.iter().position(|l| l == "IMPORT").unwrap();
+        let update = log.iter().position(|l| l == "update --restart=no earendel-open-webui").unwrap();
+        assert!(stop < first_import && first_import < update, "{log:?}");
+        assert_eq!(log.iter().filter(|l| l.starts_with("stop")).count(), 1, "a stopped container is not stopped again: {log:?}");
+        assert_eq!(log.last().map(String::as_str), Some("update --restart=no earendel-open-webui"));
+        assert!(marker(&support).retired);
+    }
+
+    /// The import fails after the old chat was stopped for our port: it stays stopped for this
+    /// session, its restart policy is never changed, nothing is remembered as done, and the next
+    /// start does the same again.
+    #[test]
+    fn a_failed_import_after_the_stop_leaves_the_restart_policy_alone() {
+        let temp = TempDir::new("docker-chats-port-fail");
+        let support = install(temp.path());
+        let docker = fake_docker(temp.path(), &rows(3));
+        std::fs::write(temp.path().join("running"), "").unwrap();
+        std::fs::write(temp.path().join("published"), "").unwrap();
+        assert_eq!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::BeforeChat), Ok(Outcome::Nothing));
+        let refusing = FakeServer::start(|seen, stream| match seen.path.as_str() {
+            "/api/v1/auths/signin" => respond(stream, 200, b"{\"token\": \"t\"}"),
+            _ => respond(stream, 500, b"{\"detail\": \"busy\"}"),
+        });
+        assert!(run(&support, &refusing.url, Some(&docker), Mode::Import).is_err());
+        let log = calls(temp.path());
+        only_the_chat_container_is_changed(&log);
+        assert!(log.iter().all(|l| !l.starts_with("update")), "{log:?}");
+        assert_eq!(std::fs::read_to_string(temp.path().join("owui")).unwrap().trim(), "false", "stays stopped");
+        assert!(!marker(&support).complete && !marker(&support).retired);
+    }
+
+    /// An old chat that runs without holding our port (2026-10-29: Up with no published port), or
+    /// a stopped one, is left alone before the chat starts.
+    #[test]
+    fn an_old_chat_not_on_our_port_is_left_alone_before_the_chat() {
+        let temp = TempDir::new("docker-chats-port-free");
+        let support = install(temp.path());
+        let docker = fake_docker(temp.path(), &rows(1));
+        std::fs::write(temp.path().join("running"), "").unwrap();
+        assert_eq!(run(&support, "http://127.0.0.1:9", Some(&docker), Mode::BeforeChat), Ok(Outcome::Nothing));
+        assert_eq!(calls(temp.path()), ["info", "port earendel-open-webui 8080/tcp"]);
     }
 }
