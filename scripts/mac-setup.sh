@@ -698,10 +698,15 @@ pin_chat_models() {
     database="${SUPPORT}/open-webui/webui.db"
   fi
   local code=0
+  # EARENDEL_CHAT_ENV: where the native chat's key is, so pin-chat-models can make the session of
+  # .env's account on this Mac when the chat refuses the first-run password (session.rs).
   CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" EARENDEL_CHAT_DB="$database" \
-    "${SCRIPT_DIR}/earendel-setup" pin-chat-models || code=$?
+    EARENDEL_CHAT_ENV="${ROOT}/.env" "${SCRIPT_DIR}/earendel-setup" pin-chat-models || code=$?
   case "$code" in
     0) ;;
+    # EXIT_DONE_WITH_SESSION: done, with the session made on this Mac because the chat refused the
+    # first-run password (changed in the chat). That password is never written as the way in.
+    4) SIGN_IN_REFUSED=1 ;;
     # EXIT_SIGN_IN_REFUSED: the chat refuses the first-run password (changed in the chat, or a .env
     # that no longer matches webui.db). Retrying never helps, so the chat opens with the previous
     # start's menu and its own sign-in page, instead of this step stopping every launch.

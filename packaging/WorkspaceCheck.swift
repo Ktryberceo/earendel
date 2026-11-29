@@ -26,6 +26,14 @@ enum WorkspaceCheck {
         // sign-in limit (429) and was left without a token; it takes the chat's own.
         expect(panelToken(chat: "chat-token") == "chat-token", "the chat's token, no new sign-in")
         expect(panelToken(chat: "") == nil, "no chat token yet: sign in")
+        // A sign-in refused at launch (the password changed in the chat): once the person signs in on
+        // the chat's page, its token reaches the native calls; never "" over a token, never a value
+        // that is not a session.
+        expect(recoveredToken(page: "eyJ.a.b", chat: "") == "eyJ.a.b", "the page's session, when the app has none")
+        expect(recoveredToken(page: "eyJ.a.b", chat: "eyJ.c.d") == nil, "the app's own session stays")
+        expect(recoveredToken(page: nil, chat: "") == nil && recoveredToken(page: "", chat: "") == nil, "nothing on the page yet")
+        expect(recoveredToken(page: NSNull(), chat: "") == nil && recoveredToken(page: 3, chat: "") == nil, "not a string")
+        expect(recoveredToken(page: "  ", chat: "") == nil, "blank")
         expect(SessionRow(["title": "x"]) == nil, "a row needs a chat id")
         expect(rows[5].title == "Sessione senza titolo", "an empty title reads as untitled")
         let sections = sessionSections(rows, now: now, calendar: calendar)

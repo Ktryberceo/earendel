@@ -511,3 +511,12 @@ func restoreOutcome(status: Int32, output: String) -> RestoreOutcome {
         return .failed(reason.isEmpty ? L("Il ripristino non è riuscito.") : reason)
     }
 }
+
+/// The chat page's session (`localStorage.token`, what Open WebUI keeps after its own sign-in) for
+/// the native calls, when the app has none: a sign-in refused at launch (the password changed in the
+/// chat, the chat in Docker) leaves the sidebar, Settings and the panels without a token until the
+/// person signs in on the page. Nil when the app has a token or the page holds none.
+func recoveredToken(page: Any?, chat: String) -> String? {
+    guard chat.isEmpty, let token = (page as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else { return nil }
+    return token
+}

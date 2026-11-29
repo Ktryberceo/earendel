@@ -2014,3 +2014,4 @@
 "La porta %@ è usata da un altro programma (%@, pid %@): chiudilo e riprova il ripristino." = "Port %@ is used by another program (%@, pid %@): quit it and try the restore again.";
 "La copia è danneggiata: %@ non corrisponde al suo elenco dei file." = "The copy is damaged: %@ does not match its list of files.";
 "Una copia è già in corso." = "A copy is already running.";
+"La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac." = "The chat does not accept the first sign-in password: I configure it with this Mac’s session.";

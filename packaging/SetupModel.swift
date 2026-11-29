@@ -216,6 +216,7 @@ private func setupLine(_ line: String) -> String? {
     case "La chat funziona senza ricerca in rete.": return L("La chat funziona senza ricerca in rete.")
     case "Ricerca web non disponibile adesso.": return L("Ricerca web non disponibile adesso.")
     case "La chat non accetta la password del primo accesso.": return L("La chat non accetta la password del primo accesso.")
+    case "La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac.": return L("La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac.")
     case "Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.": return L("Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.")
     case "La chat funziona. Riprovo al prossimo avvio.": return L("La chat funziona. Riprovo al prossimo avvio.")
     case "Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.": return L("Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.")

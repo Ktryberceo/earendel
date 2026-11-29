@@ -470,6 +470,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         guard !token.isEmpty || heavyToken.isEmpty else { return }
         heavyToken = token
         client.token = token
+        // Arc's terminal tab took the token once, when the workspace was built (startWorkspace).
+        panelArc.client.token = token
         arcActivity.start(token: token)
         clientApprovals.start(token: token)
         startRoutines(token: token)
@@ -823,6 +825,31 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
         setToken(token)
+        if client.token.isEmpty { startTokenRecovery() }
+    }
+
+    private var tokenRecovery: Timer?
+
+    /// No session at launch (the sign-in refused and none could be made on this Mac: the chat in
+    /// Docker with a changed password): the chat shows its own sign-in page, and once the person signs
+    /// in there its session reaches the sidebar, Settings and the panels (recoveredToken), checked
+    /// with the chat first. Every 3 s until the app has a token.
+    private func startTokenRecovery() {
+        guard tokenRecovery == nil else { return }
+        tokenRecovery = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] timer in
+            guard let self, self.client.token.isEmpty else {
+                timer.invalidate()
+                self?.tokenRecovery = nil
+                return
+            }
+            self.webView?.evaluateJavaScript("localStorage.getItem('token')") { value, _ in
+                guard let token = recoveredToken(page: value, chat: self.client.token) else { return }
+                Task {
+                    guard await sessionWorks(token) else { return }
+                    await MainActor.run { self.setToken(token) }
+                }
+            }
+        }
     }
 
     private func showFile(_ url: URL) {
@@ -2773,7 +2800,43 @@ private func jsString(_ value: String) -> String {
         .replacingOccurrences(of: "\n", with: "")
 }
 
+/// The chat's session for the app: the sign-in with .env's first-run password, else (the chat
+/// refused it: the password was changed in the chat) the session of .env's account made from this
+/// Mac's own files (`earendel-setup session-token`, host/crates/setup/src/session.rs), once the chat
+/// accepts it. Nil for the chat in Docker with a changed password: startTokenRecovery then takes the
+/// session the person makes on the chat's page.
 private func localSession() async -> LocalSession? {
+    if let signed = await signedInSession() { return signed }
+    guard localAccount() != nil, let made = runSetupTool(["session-token"]), made.0 == 0 else { return nil }
+    let token = made.1.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !token.isEmpty, !token.contains("\n"), await sessionWorks(token) else { return nil }
+    await keepSessionCookie(token)
+    return LocalSession(token: token, locale: preferredLocale())
+}
+
+/// The chat answers `GET /api/v1/auths/` with this session.
+private func sessionWorks(_ token: String) async -> Bool {
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/api/v1/auths/")!)
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    request.timeoutInterval = 10
+    guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+    return (response as? HTTPURLResponse)?.statusCode == 200
+}
+
+/// The session as the chat's own cookie, so the page opens signed in.
+private func keepSessionCookie(_ token: String) async {
+    if let cookie = HTTPCookie(properties: [
+        .domain: "127.0.0.1",
+        .path: "/",
+        .name: "token",
+        .value: token,
+        .expires: Date().addingTimeInterval(60 * 60 * 24 * 28),
+    ]) {
+        await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
+    }
+}
+
+private func signedInSession() async -> LocalSession? {
     guard let account = localAccount() else { return nil }
     var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/api/v1/auths/signin")!)
     request.httpMethod = "POST"
@@ -2789,15 +2852,7 @@ private func localSession() async -> LocalSession? {
               let token = json["token"] as? String,
               !token.isEmpty
         else { return nil }
-        if let cookie = HTTPCookie(properties: [
-            .domain: "127.0.0.1",
-            .path: "/",
-            .name: "token",
-            .value: token,
-            .expires: Date().addingTimeInterval(60 * 60 * 24 * 28),
-        ]) {
-            await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
-        }
+        await keepSessionCookie(token)
         return LocalSession(token: token, locale: preferredLocale())
     } catch {
         return nil

@@ -778,6 +778,46 @@ class ChatMenuStep(unittest.TestCase):
             self.assertFalse((temp / 'calls').exists(), 'no dialog with the refused password')
             self.assertNotIn('refused', result.stdout + result.stderr)
 
+    def test_done_with_the_session_made_here_goes_on_and_never_writes_the_refused_password(self):
+        # pin-chat-models exit 4: the native chat refused .env's password and was configured with
+        # the session made from this Mac's files. Nothing is a failure; the refused password is
+        # never written as the way in; pin-chat-models is told where .env is.
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            (scripts / 'earendel-setup').write_text(f'#!/bin/sh\necho "$EARENDEL_CHAT_ENV" > {temp}/env-seen\nexit 4\n')
+            (scripts / 'earendel-setup').chmod(0o755)
+            (temp / '.env').write_text('WEBUI_ADMIN_EMAIL=a@b.c\nWEBUI_ADMIN_PASSWORD=refused\n')
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'ROOT={temp}', f'SUPPORT={temp}',
+                                 'CHAT_URL=http://127.0.0.1:9', 'CHAT_MODE=native', 'email=""', 'admin=""', 'EARENDEL_WINDOW=1',
+                                 function('note'), function('phase'), function('failure'), function('load_login'),
+                                 function('pin_chat_models'), function('show_login'), 'pin_chat_models', 'show_login',
+                                 'echo went-on'])
+            result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+            self.assertNotIn('EARENDEL_FAILURE', result.stderr)
+            self.assertFalse((temp / 'primo-accesso.txt').exists(), 'the refused password is not written as the way in')
+            self.assertEqual((temp / 'env-seen').read_text().strip(), str(temp / '.env'))
+
+    def test_the_app_never_runs_on_an_empty_token_after_a_refused_sign_in(self):
+        # The window's own sign-in uses the same password: refused, it takes the session made on this
+        # Mac (earendel-setup session-token) once the chat accepts it; with none (the chat in Docker)
+        # it takes the one the person makes on the chat's page, and every native call gets it.
+        swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+        local = re.search(r'private func localSession\(\) async -> LocalSession\? \{.*?\n\}\n', swift, re.S).group(0)
+        self.assertLess(local.index('signedInSession()'), local.index('runSetupTool(["session-token"])'))
+        self.assertIn('await sessionWorks(token)', local)
+        show = re.search(r'    private func showChat\(session: LocalSession\?\) \{.*?\n    \}\n', swift, re.S).group(0)
+        self.assertTrue(show.rstrip().endswith('if client.token.isEmpty { startTokenRecovery() }\n    }'.rstrip()), show[-200:])
+        recovery = re.search(r'    private func startTokenRecovery\(\) \{.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn("localStorage.getItem('token')", recovery)
+        self.assertIn('recoveredToken(page: value, chat: self.client.token)', recovery)
+        self.assertIn('self.setToken(token)', recovery)
+        token = re.search(r'    private func setToken\(_ token: String\) \{.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('panelArc.client.token = token', token, "Arc's tab took the token once")
+
     def test_any_other_failure_still_stops(self):
         for code in (1, 2):
             result = self.run_step(code)
