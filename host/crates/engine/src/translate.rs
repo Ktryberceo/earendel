@@ -505,6 +505,11 @@ impl Stream {
         self.finish.as_deref() == Some("length")
     }
 
+    /// llama-server said why the answer ended (a `finish_reason`), or the facade cut it.
+    pub fn finished(&self) -> bool {
+        self.finish.is_some()
+    }
+
     /// The facade ended the answer itself (its time limit): it reads as cut.
     pub fn mark_cut(&mut self) {
         self.finish = Some("length".into());

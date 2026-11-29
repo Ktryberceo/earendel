@@ -168,6 +168,25 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "4", "reasoning_content": "add"}, "finish_reason": "stop"}],
                    "usage": {"prompt_tokens": 5, "completion_tokens": 1}, "timings": {"prompt_n": 5, "prompt_ms": 10.0, "predicted_n": 1, "predicted_ms": 5.0}}),
         ),
+        // "fine anticipata" / "chiamata tagliata": the model's server goes away mid-answer. The stream
+        // closes cleanly (the 0-chunk) with no finish_reason and no [DONE], after two deltas, or
+        // after a tool call whose arguments were cut.
+        ("POST", "/v1/chat/completions") if ["fine anticipata", "chiamata tagliata"].iter().any(|k| body["messages"].to_string().contains(k)) => {
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+            let events = if body["messages"].to_string().contains("chiamata tagliata") {
+                vec![
+                    json!({"choices": [{"index": 0, "delta": {"content": "Scrivo"}}]}),
+                    json!({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "c0", "type": "function", "function": {"name": "write_file", "arguments": "{\"path\": \"main.rs\", \"content\": \"fn ma"}}]}}]}),
+                ]
+            } else {
+                vec![json!({"choices": [{"index": 0, "delta": {"content": "Mezza "}}]}), json!({"choices": [{"index": 0, "delta": {"content": "frase"}}]})]
+            };
+            for e in events {
+                let chunk = format!("data: {e}\n\n");
+                write!(stream, "{:x}\r\n{chunk}\r\n", chunk.len()).unwrap();
+            }
+            write!(stream, "0\r\n\r\n").unwrap();
+        }
         ("POST", "/v1/chat/completions") => {
             write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
             let events = [
@@ -320,6 +339,26 @@ fn streamed_chat_reaches_the_router_and_returns_ollama_frames() {
     assert_eq!(sent["max_tokens"].as_f64(), Some(100.0));
     assert_eq!(sent["top_k"].as_f64(), Some(20.0), "model params are the defaults");
     assert_eq!(sent["temperature"].as_f64(), Some(0.6));
+}
+
+/// Audit 2026-11-29: a stream that ends with no finish_reason and no [DONE] (the model's server died
+/// or was unloaded mid-answer) was closed with `done: true, done_reason: "stop"`, so the chat showed
+/// half a sentence as a finished answer and a job took a cut turn, or a write_file with cut
+/// arguments, as the model's own. It ends with an error frame, and no half tool call is sent.
+#[test]
+fn a_stream_that_ends_early_is_an_error_not_a_finished_answer() {
+    let w = world(vec![]);
+    for (ask, partial) in [("fine anticipata", "Mezza frase"), ("chiamata tagliata", "Scrivo")] {
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": ask}], "tools": [{"type": "function", "function": {"name": "write_file"}}]})));
+        assert_eq!(status, 200);
+        let frames = lines(&body);
+        let text: String = frames.iter().filter_map(|f| f["message"]["content"].as_str()).collect();
+        assert_eq!(text, partial, "what arrived is still shown");
+        assert!(frames.iter().all(|f| f["done"] != true), "{ask}: no closing frame: {frames:?}");
+        assert!(frames.iter().all(|f| f["message"].get("tool_calls").is_none()), "{ask}: no half tool call: {frames:?}");
+        let last = frames.last().unwrap();
+        assert!(last["error"].as_str().is_some_and(|e| e.contains("ended the answer early")), "{ask}: {last}");
+    }
 }
 
 /// The prewarm (`prewarm`): Open WebUI's request with the mark for the question reads the prompt

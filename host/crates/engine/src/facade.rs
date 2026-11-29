@@ -2212,6 +2212,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Ok(v) => v,
             Err(e) => return Response::error(500, &format!("llama-server answered something that is not JSON: {e}")),
         };
+        // A 200 with no answer in it (no `choices[0]`) is not an empty answer.
+        if v["choices"].as_array().and_then(|c| c.first()).is_none() {
+            return Response::error(500, "llama-server answered with no answer in it (no choices)");
+        }
         let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
         s.push(&v);
         save_slot(&inner.cfg, &id, &chat, slots::Usage::of(&v));
@@ -2254,6 +2258,12 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 }
                 let line = match read {
                     Ok(Some(l)) => l,
+                    // Ended with no finish_reason and no [DONE]: the model's server went away
+                    // mid-answer (audit 2026-11-29). Not a finished answer: no closing frame, no
+                    // half tool call, the slot is not saved as read.
+                    Ok(None) if !s.finished() => {
+                        return out.send(format!("{}\n", json!({"error": "llama-server ended the answer early: its model stopped before finishing"})).as_bytes());
+                    }
                     Ok(None) => break,
                     Err(e) => {
                         return out.send(format!("{}\n", json!({"error": format!("llama-server stream ended: {e}")})).as_bytes());
@@ -2382,14 +2392,19 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
         Err(e) => return done(&format!("llama-server: {e}")),
     };
     let mut usage = slots::Usage::default();
+    // A read that ends with no [DONE] and no finish_reason (the model's server went away) is not a
+    // slot read to the end: it is not saved as one.
+    let mut complete = false;
     loop {
         match up.line() {
             Ok(Some(line)) => {
                 let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
                 if data == "[DONE]" {
+                    complete = true;
                     break;
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                complete |= v["choices"][0]["finish_reason"].is_string();
                 match crate::prewarm::progress_of(&v) {
                     Some(p) => inner.reading.set(id, p, true),
                     None => usage = usage.merge(slots::Usage::of(&v)),
@@ -2400,7 +2415,7 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
         }
     }
     drop(watch);
-    if inner.warming.cancelled(ticket) || usage.prompt <= 0 {
+    if inner.warming.cancelled(ticket) || usage.prompt <= 0 || !complete {
         // The slot keeps what it read, as a cut request does (`SlotCache::abandon`).
         return done(&format!("stopped after {:.1} s", started.elapsed().as_secs_f64()));
     }
