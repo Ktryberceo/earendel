@@ -221,6 +221,8 @@ ensure_task_loop() {
   local pid command holder retry replaced=""
   for pid in $(lsof -nP -t -iTCP:"$TASK_PORT" -sTCP:LISTEN 2>/dev/null || true); do
     command="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+    # Gone between lsof and ps (an old host finishing its own exit): nothing holds the port.
+    [ -n "$command" ] || continue
     case "$command" in
       *task_loop.py*|*/earendel-host|*/earendel-host\ *)
         kill -TERM "$pid" 2>/dev/null || true
