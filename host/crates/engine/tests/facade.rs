@@ -130,7 +130,9 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             let mut l = loaded.lock().unwrap();
             let slow = l.iter().any(|m| *m == format!("slow-load:{id}"));
             l.retain(|m| *m != format!("slow-load:{id}") && *m != format!("never-load:{id}"));
-            l.push(if slow { format!("slowing:{id}:20") } else { format!("queued:{id}") });
+            // With "slow-list" each look takes 1.5 s already: three looks are enough.
+            let looks = if l.iter().any(|m| m == "slow-list") { 3 } else { 20 };
+            l.push(if slow { format!("slowing:{id}:{looks}") } else { format!("queued:{id}") });
             drop(l);
             json_reply(&mut stream, "200 OK", json!({"success": true}))
         }
@@ -1132,6 +1134,28 @@ fn world_with_memory(available: f64) -> (World, Arc<Mutex<Vec<(String, u32)>>>) 
         c.on_slots = Some(Arc::new(move |id: &str, n: u32| record.lock().unwrap().push((id.to_string(), n))));
     });
     (w, set)
+}
+
+/// Review 2026-11-29: `GET /earendel/slots` asked the router (a look that can wait 10 s while it maps
+/// a model), and the host's engine_slots gives up after 1 s and runs jobs and helpers on one slot.
+/// It answers from the engine's memory at once, and still names the model it is loading.
+#[test]
+fn the_slots_answer_comes_at_once_while_the_router_is_busy_loading() {
+    let w = world_with(vec!["slow-list", "slow-load:qwen3.5-9b"], |c| c.load_timeout = Duration::from_secs(60));
+    let port = w.port;
+    let load = std::thread::spawn(move || request(port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1}))).0);
+    let mut seen_loading = false;
+    while !load.is_finished() {
+        let asked = std::time::Instant::now();
+        let v = slots_reply(port);
+        assert!(asked.elapsed() < Duration::from_millis(500), "answered in {:?}", asked.elapsed());
+        assert_eq!(v["models"]["qwen3.5:9b"], json!(1), "{v}");
+        seen_loading |= v["loading"] == json!(["qwen3.5:9b"]);
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(load.join().unwrap(), 200);
+    assert!(seen_loading, "the model being loaded is named while it loads");
+    assert_eq!(slots_reply(port)["loading"], json!([]), "nothing loading once it is loaded");
 }
 
 fn slots_reply(port: u16) -> Value {
