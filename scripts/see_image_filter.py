@@ -46,8 +46,8 @@ OLLAMA_URL = "http://host.docker.internal:11434"
 VISION_MODEL = "qwen3-vl:8b"
 # Chat models that accept an image themselves; the others get the dedicated
 # vision model's description. Since 2026-11-29 none of Arc's levels loads an
-# image projector (Light Gemma 4 E4B, Medium Gemma 4 26B-A4B, Heavy Inkling 2
-# Mini are pinned without theirs, engine catalog.rs), so every level gets the
+# image projector (Light Gemma 4 E4B, Medium Qwen3.8 27B, Heavy Inkling 2 Mini
+# and the alternatives are pinned without theirs, engine catalog.rs), so every level gets the
 # description. Heavy, Qwen3.6 35B-A3B until then, saw images itself.
 VISION_CHAT = set()
 MARKER = "Foto allegata, letta sul Mac:"

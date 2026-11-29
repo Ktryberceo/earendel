@@ -24,11 +24,11 @@ INSTALL
 
 FIRST START
 The first start shows a setup screen and downloads the models. Arc Light (Gemma 4 E4B, 8.1 GB) comes
-first and the chat opens on it; the working level of a 64 GB Mac, Heavy (Inkling 2 Mini, 27.8 GB),
-keeps downloading in the background with its progress shown. Inkling 2 Mini is the most capable and
-slow: a single one-shot task took 7 to 15 minutes on an M2 Max, and a job can take longer. Medium
-(Gemma 4 26B-A4B, 27.3 GB, about three times faster) is downloaded only when you choose it. On a Mac with less than 64 GB, Arc works on Gemma 4
-E4B. You can quit during setup: the next start reuses what was finished and resumes the downloads.
+first and the chat opens on it; then the model Arc works on, the most capable that fits this Mac:
+Inkling 2 Mini (27.8 GB) on 64 GB and more, Gemma 4 12B (13.1 GB) on 32 and 48 GB, Gemma 4 E4B alone on
+16 and 24 GB. Inkling 2 Mini is the most capable and slow: a single one-shot task took 7 to 15 minutes
+on an M2 Max, and a job can take longer; Arc does not cut it short, and you can stop it. Settings ›
+Models lists every model this Mac can run; the others are downloaded when you choose them. You can quit during setup: the next start reuses what was finished and resumes the downloads.
 
 If a step fails, the screen says what happened and offers to try again. A diagnostic file,
 Earendel-diagnostica-<id>.zip, is saved in Downloads (or in

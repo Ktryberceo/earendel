@@ -64,19 +64,25 @@ You need a Mac with Apple Silicon and macOS 14 or later.
 4. Write to Arc. Attach a file with + or by dragging it on the chat. Ask for a program, a page or
    an analysis, and Arc makes a project for it.
 
-| Memory | Arc works on | Beside it |
-|---|---|---|
-| 16 to 48 GB | Gemma 4 E4B (Light), Q8 | nothing |
-| 64 GB | Inkling 2 Mini (Heavy), Q8 | nothing: one model at a time |
-| 96 GB and more | Inkling 2 Mini (Heavy), Q8 | Gemma 4 E4B (Light) |
+Arc works on the most capable model that fits the Mac's memory, with at least a 64K window:
 
-Medium is Gemma 4 26B-A4B (Q8): about three times faster than Inkling 2 Mini, downloaded when you
-choose it. Qwen3.6 35B-A3B (Q8) can also be chosen for Heavy. Inkling 2 Mini solved the most
-one-shot coding tasks in our tests (3 of 3, and 7 of 8 in an earlier round) but writes about 24
-tokens a second on an M2 Max: a single one-shot task took 7 to 15 minutes, and a full job in the app
-can take longer. As the only model it also routes each request, in 3 to 12 seconds. These defaults
-were measured model by model on one 64 GB Mac; the app has not yet run with them, and the other rows
-follow the engine's memory rule.
+| Memory | Arc works on (Q8) | Beside it |
+|---|---|---|
+| 16 and 24 GB | Gemma 4 E4B (Light) | nothing |
+| 32 GB | Gemma 4 12B | nothing |
+| 48 GB | Gemma 4 12B | Gemma 4 E4B |
+| 64 GB | Inkling 2 Mini (Heavy) | nothing: one model at a time |
+| 96 GB and more | Inkling 2 Mini (Heavy) | Gemma 4 E4B |
+
+The three levels are Light Gemma 4 E4B, Medium Qwen3.8 27B and Heavy Inkling 2 Mini; Settings › Models
+lists every model the Mac can run, most capable first, and you can pick another. Qwen3.6 35B-A3B and
+Gemma 4 26B-A4B are the fast choices. Capability decides, not speed: Inkling 2 Mini solved the most
+one-shot coding tasks in our tests (3 of 3, and 7 of 8 in an earlier round) but writes about 24 tokens a
+second on an M2 Max, so a single task took 7 to 15 minutes and a full job can take longer; as the only
+model it also routes each request, in 3 to 12 seconds. Qwen3.8 27B writes 10 to 12 tokens a second and
+was not yet measured delivering a full job. Arc puts no time limit on a slow model's work: you can stop
+it. These defaults were measured model by model on one 64 GB Mac; the app has not yet run with them, and
+the other rows follow the engine's memory rule.
 
 Nothing else to install for the chat, Python projects and web pages: the model engine, a Python
 and web search are inside the app. Projects in Node, Rust or a compiled language need that
