@@ -552,7 +552,7 @@ impl LiveState {
         let mut segment: Vec<Value> = Vec::new();
         let mut next_id = 1;
         let mut dropped = self.dropped;
-        let mut flush = |segment: &mut Vec<Value>, dropped: &mut usize, parts: &mut Vec<String>, next_id: &mut usize| {
+        let flush = |segment: &mut Vec<Value>, dropped: &mut usize, parts: &mut Vec<String>, next_id: &mut usize| {
             if segment.is_empty() && *dropped == 0 {
                 return;
             }

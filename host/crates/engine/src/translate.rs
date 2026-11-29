@@ -350,6 +350,125 @@ struct Call {
     arguments: String,
 }
 
+/// An OpenAI-style stream (`/v1/chat/completions` or `/v1/completions`) gathered into the whole answer
+/// its caller asked for: the facade streams every answer from llama-server, so a server still working is
+/// never taken for a stuck one (founder, 2026-11-29).
+#[derive(Default)]
+pub struct OpenAiGather {
+    head: Map<String, Value>,
+    chat: bool,
+    choices: Vec<GatheredChoice>,
+    usage: Option<Value>,
+    timings: Option<Value>,
+}
+
+#[derive(Default)]
+struct GatheredChoice {
+    role: Option<String>,
+    content: String,
+    reasoning: String,
+    text: String,
+    calls: Vec<(Option<String>, String, String)>,
+    finish: Option<Value>,
+}
+
+impl OpenAiGather {
+    /// One parsed `data:` object of the stream.
+    pub fn push(&mut self, v: &Value) {
+        for key in ["id", "created", "model", "system_fingerprint"] {
+            if let Some(x) = v.get(key).filter(|x| !x.is_null()) {
+                self.head.entry(key.to_string()).or_insert_with(|| x.clone());
+            }
+        }
+        if v["usage"].is_object() {
+            self.usage = Some(v["usage"].clone());
+        }
+        if v["timings"].is_object() {
+            self.timings = Some(v["timings"].clone());
+        }
+        for (n, c) in v["choices"].as_array().into_iter().flatten().enumerate() {
+            let i = c["index"].as_u64().map_or(n, |i| i as usize);
+            while self.choices.len() <= i {
+                self.choices.push(GatheredChoice::default());
+            }
+            let choice = &mut self.choices[i];
+            let delta = &c["delta"];
+            if delta.is_object() {
+                self.chat = true;
+                if let Some(r) = delta["role"].as_str() {
+                    choice.role = Some(r.into());
+                }
+                choice.content.push_str(delta["content"].as_str().unwrap_or(""));
+                choice.reasoning.push_str(delta["reasoning_content"].as_str().unwrap_or(""));
+                for (m, call) in delta["tool_calls"].as_array().into_iter().flatten().enumerate() {
+                    let k = call["index"].as_u64().map_or(m, |k| k as usize);
+                    while choice.calls.len() <= k {
+                        choice.calls.push((None, String::new(), String::new()));
+                    }
+                    let slot = &mut choice.calls[k];
+                    if let Some(id) = call["id"].as_str() {
+                        slot.0 = Some(id.into());
+                    }
+                    slot.1.push_str(call["function"]["name"].as_str().unwrap_or(""));
+                    slot.2.push_str(call["function"]["arguments"].as_str().unwrap_or(""));
+                }
+            }
+            choice.text.push_str(c["text"].as_str().unwrap_or(""));
+            if !c["finish_reason"].is_null() {
+                choice.finish = Some(c["finish_reason"].clone());
+            }
+        }
+    }
+
+    /// Whether any choice arrived (a stream with none is not an empty answer).
+    pub fn answered(&self) -> bool {
+        !self.choices.is_empty()
+    }
+
+    /// Every choice ended with a `finish_reason` (a stream that closed without one was cut short).
+    pub fn finished(&self) -> bool {
+        self.choices.iter().all(|c| c.finish.is_some())
+    }
+
+    /// The whole answer, as the server would have sent it without `stream`.
+    pub fn response(&self) -> Value {
+        let mut out = self.head.clone();
+        out.insert("object".into(), json!(if self.chat { "chat.completion" } else { "text_completion" }));
+        let choices: Vec<Value> = self
+            .choices
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let finish = c.finish.clone().unwrap_or(Value::Null);
+                if !self.chat {
+                    return json!({"index": i, "text": c.text, "finish_reason": finish});
+                }
+                let mut message = json!({"role": c.role.clone().unwrap_or_else(|| "assistant".into()), "content": c.content});
+                if !c.reasoning.is_empty() {
+                    message["reasoning_content"] = json!(c.reasoning);
+                }
+                if !c.calls.is_empty() {
+                    message["tool_calls"] = Value::Array(
+                        c.calls
+                            .iter()
+                            .map(|(id, name, args)| json!({"id": id, "type": "function", "function": {"name": name, "arguments": args}}))
+                            .collect(),
+                    );
+                }
+                json!({"index": i, "message": message, "finish_reason": finish})
+            })
+            .collect();
+        out.insert("choices".into(), Value::Array(choices));
+        if let Some(u) = &self.usage {
+            out.insert("usage".into(), u.clone());
+        }
+        if let Some(t) = &self.timings {
+            out.insert("timings".into(), t.clone());
+        }
+        Value::Object(out)
+    }
+}
+
 /// llama-server's stream (or one whole answer) turned into Ollama's frames.
 pub struct Stream {
     model: String,
@@ -368,6 +487,8 @@ pub struct Stream {
     calls_sent: bool,
     /// The level the request ran at (`earendel_reasoning` in the done frame).
     reasoning: Option<Value>,
+    /// Each piece of a tool call as it arrives (`earendel_call`), for the host's internal calls.
+    call_progress: bool,
 }
 
 impl Stream {
@@ -387,7 +508,17 @@ impl Stream {
             predicted_ms: None,
             calls_sent: false,
             reasoning: None,
+            call_progress: false,
         }
+    }
+
+    /// Send each piece of a tool call as it arrives, in a frame with no text (`earendel_call`: its name
+    /// and argument pieces): Ollama shows a call only once it is whole, and the classifier must tell a
+    /// long call being written from one written in a loop (review of 2026-11-29). Only for the host's
+    /// internal calls (`options.earendel_internal`): the person's chat never gets them.
+    pub fn with_call_progress(mut self, on: bool) -> Stream {
+        self.call_progress = on;
+        self
     }
 
     /// The level the request runs at, for the done frame (thinking::Applied::record).
@@ -471,6 +602,7 @@ impl Stream {
             out.push(self.frame(content, thinking, None, false));
         }
         if let Some(calls) = delta["tool_calls"].as_array() {
+            let mut piece = String::new();
             for (n, c) in calls.iter().enumerate() {
                 let i = c["index"].as_u64().map(|i| i as usize).unwrap_or(n);
                 while self.calls.len() <= i {
@@ -482,12 +614,20 @@ impl Stream {
                 }
                 if let Some(name) = c["function"]["name"].as_str() {
                     slot.name.push_str(name);
+                    piece.push_str(name);
                 }
-                match &c["function"]["arguments"] {
-                    Value::String(a) => slot.arguments.push_str(a),
-                    Value::Null => {}
-                    other => slot.arguments.push_str(&other.to_string()),
-                }
+                let args = match &c["function"]["arguments"] {
+                    Value::String(a) => a.clone(),
+                    Value::Null => String::new(),
+                    other => other.to_string(),
+                };
+                slot.arguments.push_str(&args);
+                piece.push_str(&args);
+            }
+            if self.call_progress && !piece.is_empty() && self.mode == Mode::Chat {
+                let mut f = self.frame("", "", None, false);
+                f["earendel_call"] = json!(piece);
+                out.push(f);
             }
         }
         if let Some(reason) = choice["finish_reason"].as_str() {
@@ -513,6 +653,15 @@ impl Stream {
     /// The facade ended the answer itself (its time limit): it reads as cut.
     pub fn mark_cut(&mut self) {
         self.finish = Some("length".into());
+    }
+
+    /// The model's server went silent mid-answer and was stopped: the answer reads as cut, and a tool
+    /// call not sent yet (its arguments may stop halfway) is dropped, never handed on as if whole.
+    pub fn stall(&mut self) {
+        self.mark_cut();
+        if !self.calls_sent {
+            self.calls.clear();
+        }
     }
 
     fn done_reason(&self) -> &str {

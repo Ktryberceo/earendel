@@ -160,6 +160,27 @@ class FileTests(unittest.IsolatedAsyncioTestCase):
                       'Crea un file totali.csv con i totali per anno'):
             self.assertIsNotNone(contract.requested_file({'files': [item], 'messages': [{'role': 'user', 'content': asked}]}), asked)
 
+    async def test_a_document_that_reads_like_a_project_does_not_erase_the_answer(self):
+        """Audit 2026-11-29: the stream hook ran the keyword rules again on the request as Open WebUI
+        rewrote it (the attached document's text wrapped around the question) and dropped every text
+        delta when they said «project»; the request hook refused it outright. The inlet decides once,
+        on the body the host sent, and both hooks keep that verdict."""
+        question = 'Riassumi il documento allegato in tre righe.'
+        item = {'type': 'file', 'id': 'doc1', 'name': 'appunti.txt', 'file': {'id': 'doc1', 'filename': 'appunti.txt'}}
+        sent = {'model': 'qwen3.6:35b-coding', 'files': [item], 'messages': [{'role': 'user', 'content': question}]}
+        metadata = {'chat_id': 'chat', 'message_id': 'reply'}
+        with patch('context_budget.file_record', AsyncMock(return_value=None)):
+            await Filter().inlet(sent, __metadata__=metadata)
+        self.assertIs(metadata.get('earendel_developer'), False)
+        document = "Scrivimi uno script Python che rinomina le foto per data e crea un'app con interfaccia."
+        processed = {'model': 'qwen3.6:35b-coding', 'messages': [
+            {'role': 'system', 'content': 'Arc.'},
+            {'role': 'user', 'content': f'### Task:\nRispondi.\n<context>{document}</context>\n<user_query>{question}</user_query>'}]}
+        answer = {'choices': [{'delta': {'content': 'Il documento descrive uno script.'}}]}
+        kept = await Filter().stream(json.loads(json.dumps(answer)), __body__=processed, __metadata__=metadata)
+        self.assertEqual(kept, answer)
+        self.assertIs(await Filter().request(processed, __metadata__=metadata), processed)
+
     async def test_concurrent_and_changed_retry_produce_one_artifact(self):
         stores, events = [], []
         async def store(name, data, user):

@@ -108,10 +108,11 @@ pub fn step_ceiling() -> i64 {
 }
 
 /// `RECALL_BUDGET = int(os.environ.get("EARENDEL_RECALL_BUDGET", "900"))`
-/// How long a chat turn is waited for at most: the streaming ceiling (a full-length turn at the
-/// slowest measured speed, reasoning::CEILING_S) plus 15 minutes of reading (900 s before 2026-11-29).
+/// How long a chat turn that has no deadline of its own is waited for. A turn with a deadline is
+/// never cut by this budget (founder, 2026-11-29: a slow model is never cut, only a dead engine is):
+/// its deadline moves while it streams or the engine works on it (reasoning::extend, engine_holds).
 pub fn recall_budget() -> i64 {
-    env_int("EARENDEL_RECALL_BUDGET", earendel_core::reasoning::CEILING_S as i64 + 900)
+    env_int("EARENDEL_RECALL_BUDGET", 900)
 }
 
 // ---------------------------------------------------------------------------------------------

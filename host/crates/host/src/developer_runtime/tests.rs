@@ -1748,3 +1748,15 @@ fn the_command_shown_is_a_real_run_with_its_arguments_never_a_help() {
     assert!(super::chained_example(&[command("mkdir -p build/t && python3 main.py --help", "usage")], &exists).is_none());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Audit 2026-11-29: six attached files reached the job as four, and the other two were named
+/// nowhere. The person is told which files were not copied and how to send them.
+#[test]
+fn files_past_the_count_are_named_for_the_person() {
+    let names: Vec<String> = ["a.csv", "b.csv", "c.csv", "d.csv", "e.csv", "foto.png"].iter().map(|n| n.to_string()).collect();
+    let line = super::not_copied_line(&names, 4).unwrap();
+    assert_eq!(line, "Non copio nel progetto 2 file: e.csv, foto.png. Un progetto riceve al massimo 4 file per richiesta: mettili in un solo archivio .zip (fino a 1 MB) e allegalo.");
+    assert!(super::not_copied_line(&names[..5], 4).unwrap().starts_with("Non copio nel progetto 1 file: e.csv."));
+    assert_eq!(super::not_copied_line(&names[..4], 4), None);
+    assert_eq!(super::not_copied_line(&[], 4), None);
+}

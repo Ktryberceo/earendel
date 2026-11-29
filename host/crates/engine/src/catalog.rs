@@ -183,6 +183,12 @@ pub struct Entry {
     /// llama-server's own measure at one slot: (window, GB, ubatch when not the preset's 512), largest
     /// window first. Only measured windows are offered: the plan never guesses a cost.
     pub costs: Vec<(u32, f64, Option<u32>)>,
+    /// As the chat's classifier, this model was measured to route better when it reasons first: the
+    /// host then confirms a quick choice with a thinking call (`/api/ps` says so). Off unless measured
+    /// (output/ragionamento-2026-11-29/RAPPORTO.md, routing on 68 cases: Qwen3.5 4B 49 → 58 with 384
+    /// tokens of thinking, but Gemma 4 E4B, Light since 2026-11-29, 65 → 62 and Gemma 4 E2B 64 → 65
+    /// at ten times the time). A person's own file is not measured.
+    pub router_thinks: bool,
 }
 
 /// One pinned file of a Hugging Face repository at a commit.
@@ -245,6 +251,7 @@ impl Entry {
             defaults: Vec::new(),
             rank: 0,
             costs: Vec::new(),
+            router_thinks: false,
         }
     }
 

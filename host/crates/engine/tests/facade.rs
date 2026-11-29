@@ -71,6 +71,30 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
         let b = v.to_string();
         write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{b}", b.len()).unwrap();
     };
+    // The facade streams every answer from llama-server (a whole one is gathered there): the replies
+    // below that are one message reach it as llama-server streams them, one piece with the whole
+    // message, its finish and counts; as one JSON body only to a caller that did not stream.
+    let whole_reply = |stream: &mut TcpStream, v: Value| {
+        if body["stream"] != true {
+            return json_reply(stream, "200 OK", v);
+        }
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n").unwrap();
+        let mut piece = json!({});
+        if let Some(c) = v["choices"].as_array().and_then(|c| c.first()) {
+            piece["choices"] = json!([{"index": 0, "delta": c["message"].clone(), "finish_reason": c["finish_reason"].clone()}]);
+        } else {
+            piece["choices"] = json!([]);
+        }
+        for key in ["usage", "timings"] {
+            if !v[key].is_null() {
+                piece[key] = v[key].clone();
+            }
+        }
+        for e in [format!("data: {piece}\n\n"), "data: [DONE]\n\n".to_string()] {
+            write!(stream, "{:x}\r\n{e}\r\n", e.len()).unwrap();
+        }
+        write!(stream, "0\r\n\r\n").unwrap();
+    };
     match (method.as_str(), path.split('?').next().unwrap()) {
         ("GET", "/models") => {
             // After "die-load:" and "stale-load:" below: a child that exited while loading is listed
@@ -157,18 +181,17 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
         ("POST", "/v1/chat/completions") if body["model"] == "missing-upstream" => {
             json_reply(&mut stream, "400 Bad Request", json!({"error": {"code": 400, "message": "model not found", "type": "invalid_request_error"}}))
         }
-        ("POST", "/v1/chat/completions") if body["stream"] == false && body["messages"].to_string().contains("risposta lenta") => {
+        ("POST", "/v1/chat/completions") if body["messages"].to_string().contains("risposta lenta") => {
             // A developer job's long turn.
             std::thread::sleep(std::time::Duration::from_millis(1500));
-            json_reply(&mut stream, "200 OK", json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}))
+            whole_reply(&mut stream, json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}))
         }
         // "senza scelte": a 200 with no answer in it.
-        ("POST", "/v1/chat/completions") if body["stream"] == false && body["messages"].to_string().contains("senza scelte") => {
-            json_reply(&mut stream, "200 OK", json!({"usage": {"prompt_tokens": 5}}))
+        ("POST", "/v1/chat/completions") if body["messages"].to_string().contains("senza scelte") => {
+            whole_reply(&mut stream, json!({"usage": {"prompt_tokens": 5}}))
         }
-        ("POST", "/v1/chat/completions") if body["stream"] == false => json_reply(
+        ("POST", "/v1/chat/completions") if body["stream"] == false || body["messages"].to_string().contains("2+2") => whole_reply(
             &mut stream,
-            "200 OK",
             json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "4", "reasoning_content": "add"}, "finish_reason": "stop"}],
                    "usage": {"prompt_tokens": 5, "completion_tokens": 1}, "timings": {"prompt_n": 5, "prompt_ms": 10.0, "predicted_n": 1, "predicted_ms": 5.0}}),
         ),
@@ -464,6 +487,32 @@ fn a_prewarm_does_not_wait_for_the_documents_model_indexing() {
     assert_eq!(indexing.join().unwrap().0, 200);
 }
 
+/// Review of 2026-11-29: Ollama shows a tool call only once it is whole, so the classifier could not tell
+/// a long command being written from a model writing one in a loop. For the host's internal calls
+/// (`options.earendel_internal`) the engine sends each piece of the call as it arrives (`earendel_call`,
+/// in a frame with no text); the person's chat (Open WebUI) never gets them.
+#[test]
+fn an_internal_call_sees_its_tool_call_being_written() {
+    let w = world(vec!["qwen3.6-35b-coding"]);
+    let ask = |internal: bool| {
+        let mut b = json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "hi"}]});
+        if internal {
+            b["options"] = json!({"earendel_internal": true});
+        }
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(b));
+        assert_eq!(status, 200);
+        lines(&body)
+    };
+    let frames = ask(true);
+    let pieces: String = frames.iter().filter_map(|f| f["earendel_call"].as_str()).collect();
+    assert_eq!(pieces, "finish{\"ok\": true}", "{frames:?}");
+    let piece = frames.iter().find(|f| f.get("earendel_call").is_some()).unwrap();
+    assert_eq!((&piece["message"]["content"], &piece["done"]), (&json!(""), &json!(false)));
+    let call = frames.iter().find(|f| f["message"]["tool_calls"].is_array()).unwrap();
+    assert_eq!(call["message"]["tool_calls"][0]["function"]["name"], "finish", "the whole call still comes once whole");
+    assert!(ask(false).iter().all(|f| f.get("earendel_call").is_none()), "not for the person's chat");
+}
+
 #[test]
 fn whole_chat_answer_and_alias_and_source_names() {
     let w = world(vec![]);
@@ -527,6 +576,8 @@ fn ps_lists_loaded_models_and_show_declares_capabilities() {
     assert_eq!(models[0]["name"], "qwen3.6:35b-coding");
     assert_eq!(models[0]["context_length"].as_i64(), Some(262144));
     assert!(models[0]["size_vram"].as_i64().is_some());
+    // Audit 2026-11-29: the classifier reasons first only on a model measured to gain from it.
+    assert_eq!(models[0]["router_thinks"], json!(false));
     let (_, body) = request(w.port, "POST", "/api/show", Some(json!({"model": "qwen3.6:35b-coding"})));
     let show: Value = serde_json::from_slice(&body).unwrap();
     let caps: Vec<&str> = show["capabilities"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();
@@ -1388,55 +1439,94 @@ fn on_the_chat_page_every_tool_round_counts_toward_the_answer() {
 }
 
 /// Live test final26 (docs/measurements/2026-11-final26-web-timing.md): one fetched page added about
-/// 2.5k tokens and 10 s of prompt, and nothing limited the pages of one answer. The engine keeps two
-/// pages of 4000 characters per turn; a third page is replaced by a note, and after two pages
-/// fetch_url is no longer offered (search_web still is). Earlier turns do not count.
+/// 2.5k tokens and 10 s of prompt, and nothing limited the pages of one answer. Audit 2026-11-29: the
+/// fix kept two pages of 4,000 characters for every model and cut the rest with nothing said (that
+/// old expectation was the defect). Now the pages of one answer take a quarter of the served context
+/// (Light at 32K: about 5,000 characters each; a level at 256K: Open WebUI's 40,000), at most five;
+/// a sixth is replaced by a note and fetch_url is no longer offered; earlier turns do not count; and
+/// the answer opens by saying which pages of the latest round were cut or not read.
 #[test]
-fn a_chat_answer_reads_at_most_two_pages_of_four_thousand_characters() {
-    let w = world(vec!["qwen3.5-9b"]);
+fn a_chat_answer_reads_its_pages_by_the_served_context_and_says_what_it_cut() {
+    use earendel_host::chat_server::{chat_page_chars, CHAT_PAGE_CHARS};
+    let w = world_with(vec!["qwen3.5-9b", "qwen3.6-35b-coding"], |c| {
+        for e in c.catalog.entries.iter_mut().filter(|e| e.name == "qwen3.5:9b") {
+            e.ctx = earendel_engine::catalog::LIGHT_CTX;
+        }
+    });
+    // The shipped Light is served at LIGHT_CTX (32K).
+    let pinned = earendel_engine::catalog::Catalog::pinned();
+    assert_eq!(pinned.entries.iter().find(|e| e.name == "qwen3.5:9b").map(|e| e.ctx), Some(earendel_engine::catalog::LIGHT_CTX));
+    let light = chat_page_chars(earendel_engine::catalog::LIGHT_CTX);
+    assert!((4_000..6_000).contains(&light) && chat_page_chars(262_144) == CHAT_PAGE_CHARS, "{light}");
     let tools = json!([
         {"type": "function", "function": {"name": "search_web", "parameters": {"type": "object", "properties": {}}}},
         {"type": "function", "function": {"name": "fetch_url", "parameters": {"type": "object", "properties": {}}}}
     ]);
-    let page = |c: char| c.to_string().repeat(10_000);
+    let page = |c: char, n: usize| c.to_string().repeat(n);
     let fetch = |id: &str| json!({"id": id, "function": {"name": "fetch_url", "arguments": {"url": "https://example.org"}}});
     let earlier = vec![
         json!({"role": "user", "content": "domanda di prima"}),
         json!({"role": "assistant", "content": "", "tool_calls": [fetch("old1"), fetch("old2")]}),
-        json!({"role": "tool", "tool_call_id": "old1", "content": page('o')}),
-        json!({"role": "tool", "tool_call_id": "old2", "content": page('o')}),
+        json!({"role": "tool", "tool_call_id": "old1", "content": page('o', 10_000)}),
+        json!({"role": "tool", "tool_call_id": "old2", "content": page('o', 10_000)}),
         json!({"role": "assistant", "content": "risposta di prima"}),
         json!({"role": "user", "content": "e adesso?"}),
     ];
     let sent = |w: &World| w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
     let names = |b: &Value| b["tools"].as_array().map(|t| t.iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()).unwrap_or_default();
     let tool_texts = |b: &Value| b["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let ask = |model: &str, messages: &Vec<Value>| {
+        let (_, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": model, "stream": false, "messages": messages, "tools": tools})));
+        serde_json::from_slice::<Value>(&body).unwrap()["message"]["content"].as_str().unwrap_or("").to_string()
+    };
 
-    // One page in this turn: cut to 4000 characters, fetch_url still offered.
+    // Light, one page: cut to Light's page size, fetch_url still offered, and the answer says so.
     let mut one = earlier.clone();
     one.push(json!({"role": "assistant", "content": "", "tool_calls": [fetch("a")]}));
-    one.push(json!({"role": "tool", "tool_call_id": "a", "content": page('a')}));
-    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": one, "tools": tools})));
+    one.push(json!({"role": "tool", "tool_call_id": "a", "content": page('a', 10_000)}));
+    let answer = ask("qwen3.5:9b", &one);
     let b = sent(&w);
     assert_eq!(names(&b), ["search_web", "fetch_url"], "{b}");
     let texts = tool_texts(&b);
     assert_eq!(texts[0].chars().count(), 10_000, "an earlier turn's page is left as it was");
-    assert!(texts[2].starts_with(&"a".repeat(4000)) && !texts[2].contains(&"a".repeat(4001)), "{}", texts[2].len());
+    assert!(texts[2].starts_with(&page('a', light)) && !texts[2].contains(&page('a', light + 1)), "{}", texts[2].len());
+    assert!(answer.starts_with("_Di 1 pagina web ho letto solo l'inizio") && answer.contains("chiedi della parte"), "{answer}");
 
-    // Three pages in one round: two kept (cut), the third replaced, fetch_url no longer offered.
-    let mut three = earlier.clone();
-    three.push(json!({"role": "assistant", "content": "", "tool_calls": [fetch("a"), fetch("b"), fetch("c")]}));
-    for (id, c) in [("a", 'a'), ("b", 'b'), ("c", 'c')] {
-        three.push(json!({"role": "tool", "tool_call_id": id, "content": page(c)}));
+    // Six pages in one round: five kept (cut), the sixth replaced, fetch_url no longer offered.
+    let mut six = earlier.clone();
+    let ids = ["a", "b", "c", "d", "e", "f"];
+    six.push(json!({"role": "assistant", "content": "", "tool_calls": ids.iter().map(|i| fetch(i)).collect::<Vec<_>>()}));
+    for id in ids {
+        six.push(json!({"role": "tool", "tool_call_id": id, "content": page(id.chars().next().unwrap(), 10_000)}));
     }
-    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": three, "tools": tools})));
+    let answer = ask("qwen3.5:9b", &six);
     let b = sent(&w);
     assert_eq!(names(&b), ["search_web"], "{b}");
     let texts = tool_texts(&b);
-    assert!(texts[2].starts_with(&"a".repeat(4000)) && texts[2].chars().count() < 4100);
-    assert!(texts[3].starts_with(&"b".repeat(4000)) && texts[3].chars().count() < 4100);
-    assert!(!texts[4].contains("ccc") && texts[4].chars().count() < 300, "the third page does not reach the model: {}", texts[4].len());
-    assert!(texts[4].contains("2 pages"), "{}", texts[4]);
+    for t in &texts[2..7] {
+        assert!(t.chars().count() < light + 40, "{}", t.len());
+    }
+    assert!(!texts[7].contains("fff") && texts[7].contains("5 pages"), "{}", texts[7]);
+    assert!(answer.contains("Di 5 pagine web") && answer.contains("1 pagina web non è stata letta: una risposta ne legge al massimo 5."), "{answer}");
+
+    // Heavy at 256K: a 30,000-character page is read whole, with no note; a page Open WebUI already
+    // cut at its own size is kept as it is and named.
+    let mut whole = earlier.clone();
+    whole.push(json!({"role": "assistant", "content": "", "tool_calls": [fetch("a"), fetch("b")]}));
+    whole.push(json!({"role": "tool", "tool_call_id": "a", "content": page('a', 30_000)}));
+    whole.push(json!({"role": "tool", "tool_call_id": "b", "content": format!("{}\n\n[Content truncated...]", page('b', CHAT_PAGE_CHARS))}));
+    let answer = ask("qwen3.6:35b-coding", &whole);
+    let texts = tool_texts(&sent(&w));
+    assert_eq!(texts[2].chars().count(), 30_000);
+    assert!(texts[3].ends_with("[Content truncated...]") && texts[3].starts_with(&page('b', CHAT_PAGE_CHARS)));
+    assert!(answer.starts_with("_Di 1 pagina web ho letto solo l'inizio"), "{answer}");
+
+    // A later round of the same answer: the earlier round's cut page was noted then, not again.
+    let mut later = one.clone();
+    later.push(json!({"role": "assistant", "content": "", "tool_calls": [fetch("z")]}));
+    later.push(json!({"role": "tool", "tool_call_id": "z", "content": "breve"}));
+    let answer = ask("qwen3.5:9b", &later);
+    assert!(!answer.contains("pagina web"), "{answer}");
 }
 
 /// Live test final20: a developer job is one long turn of tool calls; the cap took its tools away
@@ -1749,7 +1839,6 @@ fn a_job_s_timed_keep_does_not_end_heavy_s_keep_forever() {
 fn a_slow_embedding_is_not_cut_at_the_command_time_limit() {
     let w = world_with(vec![], |c| {
         c.command_timeout = Duration::from_millis(300);
-        c.answer_time_limit = Duration::from_secs(5);
     });
     let (status, body) = request(w.port, "POST", "/api/embed", Some(json!({"model": "qwen3-embedding:4b", "input": ["documento lungo, parte 1"]})));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
@@ -2551,7 +2640,8 @@ fn when_light_and_heavy_do_not_both_fit_heavy_stays_and_light_s_requests_go_to_i
     let (status, body) = request(w.port, "POST", "/api/chat", Some(classifier));
     assert_eq!(status, 200);
     let v: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["message"]["content"], "4", "no note in a classifier's answer: {v}");
+    // The model's own words and nothing else (the router's streamed reply, gathered whole by the engine).
+    assert_eq!(v["message"]["content"], "Hello", "no note in a classifier's answer: {v}");
     assert_eq!(v["model"], "qwen3.5:9b", "Ollama answers with the name asked for");
     let routed: Vec<Value> = w.seen.lock().unwrap().iter().filter(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b["model"].clone()).collect();
     assert_eq!(routed, vec![json!("qwen3.6-35b-coding")]);

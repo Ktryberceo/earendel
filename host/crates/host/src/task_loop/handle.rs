@@ -29,7 +29,7 @@ pub fn phase_label(phase: &str) -> &'static str {
         "strumento" => crate::language::pick("Eseguo l'azione.", "Running the action."),
         "pensiero" => crate::language::pick("Sto ragionando.", "Thinking."),
         "risposta" => "",
-        "scaduta" => crate::language::pick(EXPIRED, "This request expired. I am not using a partial answer."),
+        "scaduta" => crate::language::pick(EXPIRED, "This request stopped: nothing was arriving any more and the model engine was not working on it. I am not using a partial answer. Send the message again; if it stops again, restart Earendel."),
         "annullata" => crate::language::pick(CANCELLED, "Request cancelled."),
         "fallita" => crate::language::pick(FAILED, "The request failed."),
         "instradamento" => crate::language::pick("Arc legge la richiesta e sceglie cosa fare.", "Arc reads the request and chooses what to do."),
@@ -341,25 +341,36 @@ pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Tar
     targets
 }
 
-/// Waiting for the engine is not silence (audit 2026-11-29): each active answer still waiting for its
-/// first text that the engine holds, queued behind other work or reading its prompt, gets its limit
-/// again ([`reasoning::engine_holds`]). The same attribution as the status line ([`reading_for`],
-/// [`with_queue`]), so another chat's reading keeps no unrelated answer alive; `{}` moves nothing.
+/// A turn the engine still holds is not silent (founder, 2026-11-29: a slow model is never cut, only a
+/// dead engine is): each active answer the engine reports in progress under its message id (`working`:
+/// waiting for a slot or a load, reading or generating) gets its limit again ([`reasoning::engine_holds`]),
+/// before and after its first text; one still waiting for its first text also when the engine queues it
+/// or reads its prompt, with the attribution of the status line ([`reading_for`], [`with_queue`]), so
+/// another chat's reading keeps no unrelated answer alive. `{}` (a dead engine) moves nothing.
 pub fn keep_engine_waits(host: &Host, now: f64, reading: &Value) {
     if !truthy(reading) {
         return;
     }
+    let working: Vec<&str> = get(reading, "working").as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     let waiting = host.active_values().iter().filter(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars")).count();
-    for (_, turn) in host.active_items() {
+    for (id, turn) in host.active_items() {
         let progress = host.services.runtime.progress(&turn, now);
         let mut data = lock(&turn.data);
+        if truthy(get(&data, "settled")) {
+            continue;
+        }
         let mut live = progress_of(&data, now, progress);
-        if !matches!(get(&live, "phase").as_str(), Some("inoltro" | "attesa")) || !get(&live, "developer_progress").is_null() {
+        if !get(&live, "developer_progress").is_null() {
+            continue;
+        }
+        let held = working.contains(&id.as_str());
+        let waits = matches!(get(&live, "phase").as_str(), Some("inoltro" | "attesa"));
+        if !held && !waits {
             continue;
         }
         with_queue(&mut live, reading);
-        let mine = reading_for(reading, get(&data, "auth"), waiting, super::prewarm::started_by);
-        earendel_core::reasoning::engine_holds(&mut data, &mine, get(&live, "queued") == &json!(true), now);
+        let mine = if waits { reading_for(reading, get(&data, "auth"), waiting, super::prewarm::started_by) } else { json!({}) };
+        earendel_core::reasoning::engine_holds(&mut data, &mine, get(&live, "queued") == &json!(true), held, now);
     }
 }
 
@@ -374,9 +385,9 @@ async fn post_status(host: &Host, chat_id: &str, message_id: &str, auth: &Value,
 /// `status_tick(now)`: once a second, post a line only when it changed and hide it once it is
 /// no longer wanted. A status event sits above the answer's text, so a late one never replaces it.
 pub async fn status_tick(host: &Host, shown: &mut Vec<(String, (String, Value, String))>, now: f64) {
-    // Asked only while some answer waits for its first text.
-    let waiting = host.active_values().iter().any(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars"));
-    let reading = if waiting { engine_reading().await } else { json!({}) };
+    // Asked while some chat answer is open: its status line, and whether the engine still works on it.
+    let open = host.active_values().iter().any(|t| !t.truthy("settled") && t.get("kind").as_str() != Some("developer"));
+    let reading = if open { engine_reading().await } else { json!({}) };
     keep_engine_waits(host, now, &reading);
     let targets = status_targets_reading(host, now, &reading);
     let wanted = |id: &str| targets.iter().find(|(k, _)| k == id).and_then(|(_, t)| t.clone());

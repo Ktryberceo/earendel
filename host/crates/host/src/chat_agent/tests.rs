@@ -14,15 +14,92 @@ struct Script {
     sent: Vec<Value>,
     chunks: std::vec::IntoIter<Value>,
     read: usize,
+    /// The engine's model routes better when it reasons first (`router_thinks`).
+    thinks: bool,
+}
+
+/// The engine's progress frames of a tool call being written (`earendel_call`, for the classifier's
+/// internal calls), one piece each, then the call itself once whole.
+fn call_written(pieces: &[String], name: &str, arguments: Value) -> Vec<Value> {
+    let mut out: Vec<Value> = pieces.iter().map(|p| json!({"message": {"role": "assistant", "content": ""}, "done": false, "earendel_call": p})).collect();
+    out.extend(call(name, arguments));
+    out
+}
+
+/// Review of 273b4b57: with no output cap, a degenerate tool call (Ollama shows nothing until a call is
+/// whole) ran until the 300 s wall clock before the turn fell back to the chat; the 320-token cap of
+/// before stopped it in seconds but also cut real commands. The engine now shows the classifier the
+/// call while it is written, and a call that turns into one short piece repeated over and over stops at
+/// once; a long call that does not repeat is written whole.
+#[test]
+fn a_tool_call_that_repeats_itself_stops_the_route_and_a_long_one_does_not() {
+    let looping: Vec<String> = std::iter::once("{\"command\": \"python3 in/a.py ".to_string())
+        .chain(std::iter::repeat_n("1, 2, 1, 2, ".to_string(), 5_000))
+        .collect();
+    let mut stream = Script::new(vec![call_written(&looping, "run_command", json!({"command": "never"}))]);
+    let started = monotonic();
+    let result = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream);
+    assert_eq!(result, Err(AgentError::Unavailable("repetition".into())));
+    assert!(stream.read < 400, "stopped after {} pieces of {}", stream.read, looping.len() + 2);
+    assert!(monotonic() - started < 2.0);
+    // A long call whose data do not repeat (numbers 1..3000) is read to its end and runs whole.
+    let data: Vec<String> = (1..3000).map(|n| format!("{n}\\n")).collect();
+    let text: String = (1..3000).map(|n| format!("{n}\n")).collect();
+    let mut stream = Script::new(vec![call_written(&data, "run_command", json!({"command": "python3 in/s.py", "inputs": [{"name": "n.txt", "text": text}]}))]);
+    let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
+    assert_eq!(action["route"], json!("command"));
+    assert_eq!(action["inputs"][0]["text"].as_str().unwrap().lines().count(), 2999);
+    // Data that repeat inside a typed input (a column of zeros) are a file, not a loop: the call is read
+    // whole, up to the largest input a command takes; past it the repetition is a loop.
+    let zeros: Vec<String> = std::iter::once("{\"command\": \"python3 in/s.py\", \"inputs\": [{\"name\": \"z.txt\", \"text\": \"".to_string())
+        .chain(std::iter::repeat_n("0\\n".to_string(), 3_000))
+        .chain(std::iter::once("\"}]}".to_string()))
+        .collect();
+    let mut stream = Script::new(vec![call_written(&zeros, "run_command", json!({"command": "python3 in/s.py", "inputs": [{"name": "z.txt", "text": "0\n".repeat(3_000)}]}))]);
+    let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
+    assert_eq!(action["route"], json!("command"), "{action}");
+    assert!(!loops("{\"inputs\": [{\"name\": \"z.txt\", \"text\": \"".to_string() + &"0\\n".repeat(30_000)), "60,000 characters of data");
+    assert!(loops("{\"inputs\": [{\"name\": \"z.txt\", \"text\": \"".to_string() + &"0\\n".repeat(33_000)), "66,000: longer than any input a command takes");
+    assert!(loops(format!("{{\"command\": \"x{}", "ab".repeat(2_000))), "outside an input's text, at once");
+    assert!(!repeats(&"ab".repeat(500)), "too short to tell");
+    assert!(repeats(&format!("{{\"command\": \"x{}", "ab".repeat(2_000))));
+}
+
+/// A model that keeps sending is never cut by the route's limit: it counts silence between pieces, not
+/// the call's whole time (founder, 2026-11-29). A stream whose pieces come every 40 ms for 0.6 s passes
+/// a limit of 0.2 s.
+#[test]
+fn the_route_counts_silence_not_the_whole_call() {
+    struct Slow(std::vec::IntoIter<Value>);
+    impl ModelStream for Slow {
+        fn start(&mut self, _payload: &Value, _timeout: f64) -> Result<(), StreamError> {
+            Ok(())
+        }
+        fn next_chunk(&mut self) -> Result<Option<Value>, StreamError> {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            Ok(self.0.next())
+        }
+    }
+    let pieces: Vec<String> = (0..15).map(|n| format!("{n} ")).collect();
+    let mut stream = Slow(call_written(&pieces, "reply", json!({"kind": "answer"})).into_iter());
+    let action = first_action_with(&json!([]), &json!("qwen3.5:9b"), false, 0.2, &mut stream, false).unwrap();
+    assert_eq!(action["route"], json!("chat"));
+    assert_eq!(action["reply"], json!("answer"));
 }
 
 impl Script {
     fn new(replies: Vec<Vec<Value>>) -> Script {
-        Script { replies, sent: Vec::new(), chunks: Vec::new().into_iter(), read: 0 }
+        Script { replies, sent: Vec::new(), chunks: Vec::new().into_iter(), read: 0, thinks: false }
+    }
+    fn thinking(replies: Vec<Vec<Value>>) -> Script {
+        Script { thinks: true, ..Script::new(replies) }
     }
 }
 
 impl ModelStream for Script {
+    fn router_thinks(&mut self) -> bool {
+        self.thinks
+    }
     fn start(&mut self, payload: &Value, _timeout: f64) -> Result<(), StreamError> {
         self.sent.push(payload.clone());
         let reply = if self.replies.is_empty() { Vec::new() } else { self.replies.remove(0) };
@@ -63,12 +140,12 @@ fn chat_agent_prompt_and_tools_are_pinned() {
     assert_eq!(dumps(&create_file_tool()), "3d2c681337dc7399e8e8a4b6af300f4ad5f986f10ac17dccd4d136a14b541dc8");
     assert_eq!(dumps(&run_command_tool()), "d049136faa43868211f23d69bfd930fa9691bd9eccf7886ce4970475746d51af");
     assert_eq!(dumps(&reply_tool()), "960e92a247784c01f104a3b3c4aa1e812d2591be0de36fd730d15d271ade1574");
-    assert_eq!(OUTPUT_TOKENS, 600);
     let body = payload(&json!([{"role": "user", "content": "ciao è"}]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
     // With ROUTER_THINKING = 384, ROUTER_CLOSE and `earendel_internal` (2026-11-25: the engine never
     // takes the classifier's call for the person's choice of a level in «one»).
-    assert_eq!(dumps(&body), "e455177c08df1fa66cae0354645710f83c7be3530d119ac4b5ff5772a75465eb");
-    assert_eq!(body["options"]["num_predict"], json!(600));
+    // Audit 2026-11-29: without the 600-token output cap, which was the defect.
+    assert_eq!(dumps(&body), "5e3d945795e16395b138f992959f96eb6f2bd31dd9e7da518c5e82309b2af6ed");
+    assert!(body["options"].get("num_predict").is_none(), "no output cap (audit 2026-11-29)");
     assert_eq!(body["options"]["earendel_internal"], json!(true));
 }
 
@@ -91,7 +168,7 @@ fn chat_agent_text_is_an_answer_and_reading_stops_early() {
 #[test]
 fn chat_agent_reasoning_that_fills_the_cap_is_retried_once_without_it() {
     let cut = vec![json!({"message": {"thinking": "x"}}), json!({"message": {"content": ""}, "done": true, "done_reason": "length"})];
-    let mut stream = Script::new(vec![cut.clone(), call("start_project", json!({"task": "t", "runtime": "node"}))]);
+    let mut stream = Script::thinking(vec![cut.clone(), call("start_project", json!({"task": "t", "runtime": "node"}))]);
     let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
     assert_eq!((action["route"].clone(), action["runtime"].clone()), (json!("develop"), json!("node")));
     assert_eq!(stream.sent.iter().map(|p| p["think"].clone()).collect::<Vec<_>>(), vec![json!(true), json!(false)]);
@@ -172,7 +249,6 @@ fn chat_agent_models_and_project_header() {
     assert_eq!(chat_model(&json!({"model": "unknown"})), DEFAULT_MODEL);
     assert_eq!(agent_model(&json!({"model": "qwen3.6:35b-coding"})), "qwen3.5:9b");
     assert_eq!(agent_model(&json!({"model": "qwen3.8:27b"})), "qwen3.5:9b", "Medium hands the first action to Light too");
-    assert!(think_for(&json!("qwen3.5:9b")) && !think_for(&json!("qwen3.8:27b")));
     assert!(project_mode_requested(&json!({"x-earendel-project": " 1 "})).unwrap());
     assert!(!project_mode_requested(&json!({"x-earendel-project": "yes"})).unwrap());
     assert!(!project_mode_requested(&Value::Null).unwrap());
@@ -292,6 +368,35 @@ fn chat_agent_command_inputs_are_small_plain_files() {
     assert_eq!(action["inputs"], json!([{"name": "voti.txt", "text": "5\n6\n10\n7\n"}]));
     let plain = action_from_call(&json!({"function": {"name": "run_command", "arguments": {"command": "ls"}}})).unwrap().unwrap();
     assert!(plain.get("inputs").is_none());
+    assert!(plain.get("inputs_dropped").is_none(), "nothing dropped, nothing to say");
+}
+
+/// Audit 2026-11-29 (review of 273b4b57): an input past the fourth, with a name that is not plain, longer
+/// than 65,536 characters or not a name and a text was skipped without a word, and the command ran without
+/// it. Each one is kept in the action with why, and the reply names it with what to do.
+#[test]
+fn every_input_the_command_does_not_get_is_named_with_why() {
+    let five: Vec<Value> = ["a", "b", "c", "d", "e"].iter().map(|n| json!({"name": format!("{n}.txt"), "text": "1"})).collect();
+    let mut items = vec![json!({"name": "../x", "text": "no"}), json!({"name": "big.txt", "text": "x".repeat(70000)}), json!("no")];
+    items.extend(five);
+    let call = json!({"function": {"name": "run_command", "arguments": {"command": "python3 main.py", "inputs": items}}});
+    let action = action_from_call(&call).unwrap().unwrap();
+    assert_eq!(action["inputs"].as_array().unwrap().len(), 4);
+    assert_eq!(action["inputs_dropped"], json!([
+        {"name": "../x", "why": "name"},
+        {"name": "big.txt", "why": "size"},
+        {"name": "3", "why": "shape"},
+        {"name": "e.txt", "why": "limit"},
+    ]));
+    let line = dropped_inputs_line(&action["inputs_dropped"], &[]).unwrap();
+    for part in ["../x", "big.txt", "e.txt", "4", "65.536", "allega"] {
+        assert!(line.contains(part), "{part} in {line}");
+    }
+    // An input named like an attachment: the attachment is used, and the reply says so.
+    let attached = dropped_inputs_line(&json!([]), &["dati.csv".to_string()]).unwrap();
+    assert!(attached.contains("dati.csv") && attached.contains("allegato"), "{attached}");
+    assert_eq!(dropped_inputs_line(&json!([]), &[]), None);
+    assert_eq!(dropped_inputs_line(&Value::Null, &[]), None);
 }
 
 /// Rows 33 and 42 (rc1, and live on 2026-10-30): a ';' CSV with decimal commas.
@@ -345,7 +450,8 @@ fn a_chat_without_attachments_routes_in_one_quick_call() {
             let mut body = body.clone();
             body["model"] = json!(model);
             let mut routes = routes.clone();
-            let mut stream = Script::new(vec![call("reply", json!({"kind": "answer"}))]);
+            // A classifier measured to gain from reasoning (router_thinks): only then is there a confirmation.
+            let mut stream = Script::thinking(vec![call("reply", json!({"kind": "answer"}))]);
             route_request(&mut body, false, None, None, &mut routes, None, &mut stream).unwrap().unwrap();
             let attached = body.get("files").is_some();
             // A correction in a chat with a project reopens it by rule (2026-11-25): no classifier.
@@ -390,7 +496,7 @@ fn inputs_that_copy_an_attachment_do_not_keep_a_reading_command() {
 #[test]
 fn a_retry_without_thinking_is_marked_on_the_action() {
     let cut = vec![json!({"message": {"thinking": "x"}}), json!({"message": {"content": ""}, "done": true, "done_reason": "length"})];
-    let mut stream = Script::new(vec![cut, call("reply", json!({"kind": "answer"}))]);
+    let mut stream = Script::thinking(vec![cut, call("reply", json!({"kind": "answer"}))]);
     let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
     assert_eq!(action["think_retried"], json!(true));
     let mut stream = Script::new(vec![call("reply", json!({"kind": "answer"}))]);
@@ -406,7 +512,7 @@ fn router_thinking_has_a_budget_that_leaves_room_for_the_call() {
     let thinking = payload(&json!([]), &json!("qwen3.5:9b"), false, &json!(true)).unwrap();
     assert_eq!(thinking["options"]["thinking_budget_tokens"], json!(ROUTER_THINKING));
     assert_eq!(thinking["options"]["reasoning_budget_message"], json!(ROUTER_CLOSE));
-    assert!(ROUTER_THINKING > 0 && ROUTER_THINKING + 200 <= OUTPUT_TOKENS, "{ROUTER_THINKING}");
+    assert!(ROUTER_THINKING > 0, "{ROUTER_THINKING}");
     let plain = payload(&json!([]), &json!("qwen3.5:9b"), false, &json!(false)).unwrap();
     assert!(plain["options"].get("thinking_budget_tokens").is_none());
     assert!(plain["options"].get("reasoning_budget_message").is_none());
@@ -741,6 +847,47 @@ fn a_correction_in_a_chat_with_a_project_reopens_that_project() {
     assert_ne!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["rescued"], json!("project_followup"));
 }
 
+/// Audit 2026-11-29: one question in a project chat made the host forget the project: the nearest
+/// remembered route was the question's chat route, so the next correction lost the follow-up rule and
+/// the project note. The project is the latest project route on the branch, past any chat turn, up to
+/// a message that ends it.
+#[test]
+fn a_question_in_between_does_not_make_the_chat_forget_its_project() {
+    let chat_only = json!({"route": "chat", "reply": "answer", "runtime": null, "graphical": false, "desktop": false, "file_format": "", "task": ""});
+    let mut routes = Routes::new();
+    let mut decide = |_: Value, _: bool| Ok(chat_only.clone());
+    let mut idle = Script::new(vec![]);
+    let first = "Scrivimi uno script Python che riassume un file di log per livello";
+    let ask = "che cosa stampa se il file non esiste?";
+    let fix = "non funziona: con un file vuoto si blocca, fai che dica che il file è vuoto";
+    let turn = |texts: &[&str]| {
+        let mut messages = Vec::new();
+        for (i, t) in texts.iter().enumerate() {
+            if i > 0 {
+                messages.push(json!({"role": "assistant", "content": "Fatto."}));
+            }
+            messages.push(json!({"role": "user", "content": t}));
+        }
+        json!({"user_message": texts.last().unwrap(), "model": "qwen3.6:35b-coding", "messages": messages})
+    };
+    let mut body = turn(&[first]);
+    assert_eq!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["route"], "develop");
+    let mut body = turn(&[first, ask]);
+    assert_eq!(route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap()["route"], "chat");
+    let mut body = turn(&[first, ask, fix]);
+    let route = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap();
+    assert_eq!((route["route"].clone(), route["rescued"].clone()), (json!("develop"), json!("project_followup")), "{route}");
+    let note = project_note(&turn(&[first, ask, "e con un file di 2 GB?"]), "e con un file di 2 GB?", None, &routes).unwrap();
+    assert!(note.contains("già scritto, verificato e consegnato"), "{note}");
+    // A message that ends the project closes it: the next correction is not a follow-up.
+    let stop = "lascia perdere il programma";
+    let mut body = turn(&[first, ask, stop]);
+    let _ = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap();
+    let mut body = turn(&[first, ask, stop, fix]);
+    let after = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap();
+    assert_ne!(after["rescued"], json!("project_followup"), "{after}");
+}
+
 /// Audit 2026-11-29: in a chat with a project, thanks («Ho provato, funziona, grazie»), a question
 /// («perché non funziona con Python 3.9?») or an unrelated request («traduci questa frase…») reopened
 /// the project job by rule. They are the classifier's; a correction or a change still reopens it.
@@ -810,5 +957,76 @@ fn the_route_waits_for_a_slow_model() {
     if std::env::var("EARENDEL_AGENT_TIMEOUT_S").is_ok() {
         return;
     }
-    assert!(agent_timeout_s() >= (ROUTER_OUTPUT_TOKENS + 768) as f64 / 8.0 + 120.0, "{}", agent_timeout_s());
+    // A tool call of 320 tokens (the old cap, twice the longest recorded) plus 768 of reasoning at 8 tok/s.
+    assert!(agent_timeout_s() >= (320 + 768) as f64 / 8.0 + 120.0, "{}", agent_timeout_s());
+    // Review of 273b4b57: it is the silence between pieces, longer than the engine's own for a stuck
+    // server before its first piece (a model load, 900 s, and one reading step, 64 s: engine facade.rs
+    // SILENCE_BETWEEN), so the engine's answer saying what happened arrives first.
+    assert!(agent_timeout_s() > 900.0 + 64.0, "{}", agent_timeout_s());
+}
+
+/// Audit 2026-11-29: a table between 24,000 characters and 64 KB went whole in the person's message
+/// (the exact text) while the chat filter sent its card and said its rows were not there. One rule
+/// decides: the exact text only up to the filter's own whole-file size (context_budget
+/// SMALL_FILE_CHARS); past it the filter's card or sample is all the prompt has.
+#[test]
+fn the_exact_text_of_an_attachment_stops_where_the_filter_stops_sending_it_whole() {
+    let filter = include_str!("../../../../../scripts/context_budget.py");
+    assert!(filter.contains("\nSMALL_FILE_CHARS = 24_000\n") && TEXT_MAX_CHARS == 24_000, "the filter's threshold and this one are one rule");
+    let row = "2026-03-01;Fornitore Alfa;1.234,50\n";
+    let small = row.repeat(TEXT_MAX_CHARS / row.chars().count());
+    assert_eq!(exact_text(small.as_bytes()), Some(small.as_str()));
+    let table = row.repeat(30_000 / row.len());
+    assert!(table.len() < 64 * 1024 && table.chars().count() > TEXT_MAX_CHARS);
+    assert_eq!(exact_text(table.as_bytes()), None);
+    assert_eq!(exact_text("\u{feff}a;b\n".as_bytes()), Some("a;b\n"));
+    assert_eq!(exact_text(&[0xff, 0xfe, 0x00]), None);
+}
+
+/// Audit 2026-11-29: the router's second, thinking call ran for any Light, though it was measured to
+/// help only Qwen3.5 (Gemma 4 E4B, Light since 2026-11-29, routes 65/68 without it and 62/68 with it).
+/// It runs only when the engine says its classifier model was measured to gain (`router_thinks`).
+#[test]
+fn the_thinking_confirmation_runs_only_for_a_model_measured_to_gain_from_it() {
+    let quick = || call("start_project", json!({"task": "t", "runtime": "node"}));
+    let confirm = || call("reply", json!({"kind": "answer"}));
+    let routed = |stream: &mut Script| {
+        let ask = "Fammi vedere come si scrive un ciclo for in Rust";
+        let mut body = json!({"user_message": ask, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": ask}]});
+        route_request(&mut body, false, None, None, &mut Routes::new(), None, stream).unwrap().unwrap()
+    };
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let mut plain = Script::new(vec![quick(), confirm()]);
+    let route = routed(&mut plain);
+    assert_eq!(plain.sent.iter().map(|p| p["think"].clone()).collect::<Vec<_>>(), vec![json!(false)], "{route}");
+    let mut measured = Script::thinking(vec![quick(), confirm()]);
+    routed(&mut measured);
+    assert_eq!(measured.sent.iter().map(|p| p["think"].clone()).collect::<Vec<_>>(), vec![json!(false), json!(true)]);
+    let ps = |thinks: bool| json!({"models": [{"name": "qwen3.5:9b", "router_thinks": thinks}, {"name": "qwen3.6:35b-coding", "router_thinks": true}]}).to_string();
+    assert!(router_thinks_in_ps(ps(true).as_bytes()) && !router_thinks_in_ps(ps(false).as_bytes()));
+    assert!(!router_thinks_in_ps(br#"{"models": [{"name": "qwen3.6:35b-coding", "router_thinks": true}]}"#), "the classifier is not loaded");
+    assert!(!router_thinks_in_ps(br#"{"models": [{"name": "qwen3.5:9b"}]}"#) && !router_thinks_in_ps(b"no"));
+}
+
+/// Audit 2026-11-29: the router's output cap (320 tokens, 600 with 384 of thinking) could not hold the
+/// run_command call its own schema invites (a command and up to four typed input files): Ollama emits a
+/// call only once it is whole, so a long one ended at the cap with no text and the turn fell to the chat
+/// as «truncated», silently. Founder rule: no output cap cuts a slow model. The classifier's call has
+/// no output cap of Earendel's (the engine bounds it at the model's maximum); prose still stops at
+/// ANSWER_CHARS, and the thinking call keeps its thinking budget.
+#[test]
+fn the_classifier_call_has_no_output_cap_that_cuts_a_long_command() {
+    for think in [false, true] {
+        let body = payload(&json!([{"role": "user", "content": "converti"}]), &json!("qwen3.5:9b"), false, &json!(think)).unwrap();
+        assert!(body["options"].get("num_predict").is_none(), "think {think}: {body}");
+        assert_eq!(body["options"]["earendel_internal"], json!(true));
+    }
+    let long = "x".repeat(6000);
+    let mut stream = Script::new(vec![call("run_command", json!({"command": format!("python3 in/run.py {long}"),
+        "inputs": [{"name": "run.py", "text": long.clone()}]}))]);
+    let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
+    assert_eq!(action["route"], json!("command"));
+    assert!(action["command"].as_str().unwrap().len() > 6000);
 }

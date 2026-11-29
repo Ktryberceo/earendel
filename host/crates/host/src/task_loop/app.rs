@@ -204,8 +204,19 @@ pub fn main_with(args: &[String], extras: Option<Extras>) -> i32 {
     };
     *lock(&host.runtime) = Some(runtime.handle().clone());
     let port = std::env::var("EARENDEL_TEST_TASK_LOOP_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(LISTEN.1);
+    // The job's sandboxed runs are recorded so a crash or a Force Quit leaves nothing behind: the
+    // runs a host that is gone left are swept now, in the background (audit 2026-11-29).
+    earendel_sandbox::live::set_ledger(crate::connectors::support_dir().join("Runs"));
+    std::thread::spawn(|| {
+        let swept = earendel_sandbox::live::sweep_orphans_now();
+        if swept.orphans > 0 {
+            eprintln!("[earendel-host] runs left by an earlier host: {} swept, host files removed in {} projects", swept.orphans, swept.roots.len());
+        }
+    });
     // The chat without Docker (EARENDEL_OPENWEBUI_DIR): this host runs Open WebUI and stops it.
     let _chat = crate::chat_server::start_from_env();
+    // A signal ends the job's runs with the host, with or without the chat.
+    crate::chat_server::on_host_signals(None);
     // Started by the app (EARENDEL_HOST_FOLLOW): Quit stops the host and, through it, the chat.
     crate::app_watch::follow_from_env();
     // The first question finds the classifier's prompt already in Light's slot.

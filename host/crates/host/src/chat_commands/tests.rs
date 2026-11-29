@@ -29,6 +29,23 @@ fn chat_commands_attachments_get_plain_unique_names_in_order() {
     assert_eq!(safe_name(&json!("a\"b\r\nX-Evil: 1.txt"), &[]), "a_b_X-Evil_1.txt");
 }
 
+/// Audit 2026-11-29: an image was known by its URL's first 64 characters, which for a PNG cover the
+/// signature and the size header: two screenshots of the same size were one attachment, and the
+/// second never reached the job or the command. The same image sent in both lists is still one.
+#[test]
+fn chat_commands_two_images_of_the_same_size_are_two_attachments() {
+    let head = format!("data:image/png;base64,{}", "iVBORw0KGgoAAAANSUhEUgAAB4AAAAQ4CAIAAABnsVYUAAAA".repeat(2));
+    let (first, second) = (format!("{head}AAAAfirst"), format!("{head}BBBBsecond"));
+    assert_eq!(first[..64], second[..64]);
+    let body = json!({"files": [{"type": "image", "url": first}, {"type": "image", "url": second}],
+                      "user_message": {"files": [{"type": "image", "url": first}]}});
+    let found = attachments(&body).unwrap();
+    let data: Vec<&str> = found.iter().map(|f| f["data"].as_str().unwrap()).collect();
+    assert_eq!(data, vec![first.as_str(), second.as_str()]);
+    let names: Vec<&str> = found.iter().map(|f| f["sandbox_name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["immagine1.png", "immagine2.png"]);
+}
+
 #[test]
 fn chat_commands_reply_is_written_from_facts() {
     let ok = describe("ffprobe -v error in/a.mp4", &json!({"ok": true, "exit_code": 0, "stdout": "7.400000\n"}), &[], 0.4).unwrap();
@@ -513,6 +530,27 @@ fn csv_turn(base: &Path) -> (FakeTurn, Value) {
     let _ = base;
     let body = json!({"user_message": {"content": "fammi i conti di questi scontrini", "files": [{"type": "file", "id": "upload-in", "name": "scontrini-ottobre.csv"}]}});
     (turn, body)
+}
+
+/// Audit 2026-11-29 (review of 273b4b57): inputs the command did not get were not mentioned. The reply,
+/// which the person reads and the model sees in the history, names them and why.
+#[test]
+fn the_reply_names_the_inputs_the_command_did_not_get() {
+    let base = scratch("dropped-inputs");
+    let lp = FakeLoop::default();
+    let turn = FakeTurn::default();
+    turn.update(fields(vec![("chat_id", json!("chat-drop")), ("message_id", json!("reply-1")), ("auth", json!({"authorization": "Bearer t"}))])).unwrap();
+    let body = json!({"user_message": {"files": [{"type": "file", "id": "upload-in", "name": "dati.csv"}]},
+        crate::chat_agent::ROUTE_KEY: {"route": "command", "inputs": [{"name": "dati.csv", "text": "x"}, {"name": "ok.txt", "text": "1"}],
+                                       "inputs_dropped": [{"name": "e.txt", "why": "limit"}]}});
+    let open = |root: &str| open_rooted(root);
+    run_turn(&lp, &turn, &body, "python3 count.py", base.to_str().unwrap(), &open, Limits::default(), &|| false).unwrap();
+    let (text, _) = lp.declared.borrow().last().cloned().unwrap();
+    assert!(text.contains("e.txt") && text.contains("dati.csv"), "{text}");
+    let sandbox = base.join(&text::sha256_hex(b"chat-drop")[..24]).join("build/in");
+    assert_eq!(std::fs::read(sandbox.join("dati.csv")).unwrap(), b"a,b\n1,2\n", "the attachment, not the typed text");
+    assert_eq!(std::fs::read(sandbox.join("ok.txt")).unwrap(), b"1");
+    std::fs::remove_dir_all(&base).unwrap();
 }
 
 #[test]

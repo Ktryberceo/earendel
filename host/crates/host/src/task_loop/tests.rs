@@ -61,7 +61,7 @@ use super::testing::{host_slow, host_with, ok, quiet_services, run, scratch, Cal
 use super::turns::{begin_turn, cancel_turns, single_forward, stop_window};
 use super::view::Headers;
 use super::{monotonic, Res};
-use earendel_core::reasoning::{self, CANCELLED, EXPIRED};
+use earendel_core::reasoning::{CANCELLED, EXPIRED};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
@@ -313,10 +313,17 @@ fn test_stop_wins_over_final_response_and_publication_errors_fail() {
 
 // test_reasoning ----------------------------------------------------------------------------
 
+/// Founder, 2026-11-29: a slow model is never cut, only a dead engine is. The recall budget cut every
+/// turn once it had run that long (the 9 h ceiling plus 15 minutes), however its deadline had moved:
+/// that expectation pinned the defect. Now only the turn's own deadline ends it; the budget stands in
+/// for a turn that has none.
 #[test]
-fn test_a_growing_answer_gets_its_limit_again_up_to_the_ceiling() {
-    // The task-loop half: the ceiling fits inside the recall budget.
-    assert!(reasoning::CEILING_S < super::recall_budget() as f64);
+fn test_a_turn_whose_deadline_moves_is_never_cut_by_the_recall_budget() {
+    use super::recall::turn_due;
+    let budget = super::recall_budget() as f64;
+    assert!(!turn_due(Some(10.0 * budget + 60.0), 0.0, 10.0 * budget, budget), "deadline ahead: not due however long it ran");
+    assert!(turn_due(Some(100.0), 0.0, 100.0, budget), "deadline passed: due");
+    assert!(!turn_due(None, 0.0, budget - 1.0, budget) && turn_due(None, 0.0, budget, budget), "no deadline: the budget");
 }
 
 #[test]
@@ -376,10 +383,9 @@ fn test_a_stalled_answer_is_shown_as_it_was_and_declared_incomplete() {
     let (host, calls, _dir) = fixture(streamed(vec![("Ecco lo script:\n\n```python\nimport csv\n", false)]));
     fast(&host);
     let now = monotonic();
-    // Python shortens LIMIT_S to 0.3 s; here the turn sits 0.3 s before its ceiling, so the
-    // growing answer cannot extend it further (same deadline, no patched constant).
-    let turn = chat_turn("analysis", 0.3, now - reasoning::CEILING_S + 0.3);
-    turn.set("deadline", pycompat::json::float(now + 0.3));
+    // Python shortens LIMIT_S to 0.3 s; here the turn's own limit is 0.3 s: the answer stops growing
+    // and nothing else holds it, so it expires 0.3 s after its last growth.
+    let turn = chat_turn("analysis", 0.3, now);
     run(&host, async {
         recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
     });
@@ -389,6 +395,67 @@ fn test_a_stalled_answer_is_shown_as_it_was_and_declared_incomplete() {
     assert!(saved.contains("Risposta incompleta"));
     assert!(paths(&calls).iter().any(|p| p.ends_with("/stop")));
     assert!(!turn.str("notice").contains("Ecco lo script"));
+}
+
+/// Open WebUI with one tool call of the reply still running for the first `running` fetches, then its
+/// output and `answer`; `/api/tasks/chat/chat` lists the reply's task while `alive` says so.
+fn slow_tool(running: usize, answer: &'static str, alive: bool) -> impl Fn(&Call) -> Res<Exchanged> + Send + Sync + 'static {
+    let fetch = Mutex::new(0usize);
+    move |call: &Call| {
+        if call.method == "GET" && call.path == "/api/tasks/chat/chat" {
+            return ok(200, if alive { br#"{"task_ids": ["task-1"]}"# } else { br#"{"task_ids": []}"# });
+        }
+        if call.method == "GET" && call.path.starts_with("/api/v1/chats/") {
+            let mut n = lock(&fetch);
+            *n += 1;
+            let call_item = json!({"type": "function_call", "call_id": "c1", "name": "fetch_url", "status": "in_progress"});
+            let message = if *n <= running {
+                json!({"role": "assistant", "content": "", "done": false, "output": [call_item]})
+            } else {
+                json!({"role": "assistant", "content": answer, "done": true, "output": [
+                    {"type": "function_call", "call_id": "c1", "name": "fetch_url", "status": "completed"},
+                    {"type": "function_call_output", "call_id": "c1", "status": "completed", "output": "page"},
+                    {"type": "message", "content": [{"type": "output_text", "text": answer}]}]})
+            };
+            return ok(200, &super::view::dumps(&json!({"chat": {"history": {"messages": {"asst": message}}}})));
+        }
+        if call.path.ends_with("/event") {
+            return ok(200, b"true");
+        }
+        ok(200, br#"{"status": true}"#)
+    }
+}
+
+/// Review of 3799c06a: while an Open WebUI tool ran (a slow fetch_url, a search) the engine held no
+/// request, so the turn expired at its silence limit and a slow tool cut the answer. A tool call that has
+/// not returned, while Open WebUI still runs the reply's task, is work in progress: the turn waits.
+#[test]
+fn test_a_slow_tool_that_open_webui_still_runs_does_not_cut_the_answer() {
+    let (host, calls, _dir) = fixture(slow_tool(40, "La pagina dice 42.", true));
+    fast(&host);
+    let turn = chat_turn("analysis", 0.3, monotonic());
+    let started = monotonic();
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert!(monotonic() - started > 0.6, "the tool ran past the limit: {}", monotonic() - started);
+    assert_eq!(turn.get("outcome"), json!("risposta"), "{}", turn.str("notice"));
+    assert!(paths(&calls).iter().any(|p| p == "/api/tasks/chat/chat"), "Open WebUI was asked whether it still runs the reply");
+}
+
+/// The same tool call when Open WebUI no longer runs the reply (its task is gone): nothing holds the
+/// turn, it expires at its limit and says the tool was no longer running, with what to do.
+#[test]
+fn test_a_tool_open_webui_no_longer_runs_expires_and_says_so() {
+    let (host, calls, _dir) = fixture(slow_tool(usize::MAX, "", false));
+    fast(&host);
+    let turn = chat_turn("analysis", 0.3, monotonic());
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert_eq!(turn.get("outcome"), json!("scaduta"));
+    let saved = saved_text(&calls).unwrap();
+    assert!(saved.contains("1 strumento") && saved.contains("non era più in corso") && saved.contains("Invia di nuovo"), "{saved}");
 }
 
 #[test]
@@ -1284,6 +1351,17 @@ fn test_an_answer_the_engine_still_holds_keeps_its_deadline_moving() {
     keep_engine_waits(&host, 320.0, &json!({}));
     keep_engine_waits(&host, 320.0, &json!({"queued_ms": [4_000]}));
     assert_eq!(turn.get("deadline").as_f64(), Some(325.0));
+    // Founder, 2026-11-29: after its first text too, an answer the engine reports in progress under its
+    // message id (generating a long tool call, which shows nothing) is never cut; another answer's id,
+    // or the engine's reading or queue without the id, moves nothing once text has come.
+    turn.set("shown_chars", json!(40));
+    keep_engine_waits(&host, 320.0, &json!({"working": ["m2"], "total": 9, "processed": 1, "queued_ms": [219_500]}));
+    assert_eq!(turn.get("deadline").as_f64(), Some(325.0));
+    keep_engine_waits(&host, 40_000.0, &json!({"working": ["m1"]}));
+    assert_eq!(turn.get("deadline").as_f64(), Some(40_045.0), "no ceiling");
+    turn.set("settled", json!(true));
+    keep_engine_waits(&host, 41_000.0, &json!({"working": ["m1"]}));
+    assert_eq!(turn.get("deadline").as_f64(), Some(40_045.0), "a settled answer is left alone");
 }
 
 #[test]

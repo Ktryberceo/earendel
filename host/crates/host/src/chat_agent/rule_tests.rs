@@ -107,7 +107,7 @@ fn a_request_the_rules_cannot_settle_still_reaches_the_classifier() {
 /// The classifier is Light whatever the chat model, without thinking, with a tight output cap: the
 /// longest tool call recorded on bench/routing (199 Light rows) is 345 characters of arguments.
 #[test]
-fn the_classifier_is_light_without_thinking_inside_a_tight_cap() {
+fn the_classifier_is_light_without_thinking_and_without_an_output_cap() {
     for model in CHAT_MODELS {
         let mut body = json!({"model": model, "messages": [{"role": "user", "content": "un gioco snake in rust, ci pensi tu?"}]});
         let mut stream = Recorder { sent: Vec::new() };
@@ -122,13 +122,11 @@ fn the_classifier_is_light_without_thinking_inside_a_tight_cap() {
         let sent = &stream.sent[0];
         assert_eq!(sent["model"], json!(ROUTER_MODEL), "{model}");
         assert_eq!(sent["think"], json!(false), "{model}");
-        assert_eq!(sent["options"]["num_predict"], json!(ROUTER_OUTPUT_TOKENS), "{model}");
+        assert!(sent["options"].get("num_predict").is_none(), "{model}: no output cap that cuts a long call");
         assert!(sent["options"].get("thinking_budget_tokens").is_none());
     }
     assert_eq!(agent_model(&json!({"model": "qwen3.8:27b"})), ROUTER_MODEL);
     assert_eq!(ROUTER_MODEL, "qwen3.5:9b");
-    // 345 characters of arguments are about 120 tokens; the cap leaves room for twice that.
-    assert!((256..=384).contains(&ROUTER_OUTPUT_TOKENS), "{ROUTER_OUTPUT_TOKENS}");
 }
 
 /// One bench/routing case as the router sees it: the earlier turns, attachments as files, and a
@@ -285,13 +283,18 @@ fn live_routing_sets() {
     std::fs::write(&out, lines.join("\n") + "\n").unwrap();
 }
 
-/// One scripted answer per classifier call, recording whether each call thought.
+/// One scripted answer per classifier call, recording whether each call thought. Its model is one
+/// measured to route better when it reasons first (`router_thinks`), so the thinking confirmation
+/// these tests pin can run.
 struct Answers {
     replies: Vec<Value>,
     thinks: Vec<bool>,
 }
 
 impl ModelStream for Answers {
+    fn router_thinks(&mut self) -> bool {
+        true
+    }
     fn start(&mut self, payload: &Value, _timeout: f64) -> Result<(), StreamError> {
         self.thinks.push(payload["think"] == json!(true));
         Ok(())
@@ -896,26 +899,53 @@ fn a_ranking_follow_up_on_an_attached_table_is_chat_by_rule() {
     }
 }
 
-/// Work on attached tables that the rules leave to the classifier never becomes run_command: the
-/// chat's query_table answers over every row. Other attachments keep the command path.
+/// A command that only reads attached tables becomes the chat: its query_table answers over every row
+/// (live final28h). Audit 2026-11-29: every command on attached tables was forced to the chat, also
+/// one that makes a file (a chart, a converted or filtered copy), which the chat cannot write; the old
+/// expectation («Converti il totale per anno in un grafico» → chat) was that defect. A command that
+/// writes to out/, or a message that asks for a file or a chart, keeps the command; this turn's
+/// attachments decide, and a table attached only earlier (which a command cannot read) is the chat.
 #[test]
-fn a_command_on_attached_tables_becomes_the_chat() {
-    let command = |text: &str, name: &str| {
-        let mut body = if name.ends_with(".mp4") { with_files(text, &[name]) } else { live_attached(text, name) };
-        let mut decide = |_: Value, _: bool| {
+fn a_command_that_only_reads_attached_tables_becomes_the_chat() {
+    let command = |text: &str, body: &mut Value, run: &str| {
+        let run = run.to_string();
+        let mut decide = move |_: Value, _: bool| {
             let mut action = empty_action("command");
-            action.insert("command".into(), json!("python3 -c 'print(1)'"));
+            action.insert("command".into(), json!(run));
             Ok(Value::Object(action))
         };
+        let _ = text;
         let mut idle = Recorder { sent: Vec::new() };
-        route_request(&mut body, false, None, Some(&mut decide), &mut Routes::new(), None, &mut idle).unwrap().unwrap()
+        route_request(body, false, None, Some(&mut decide), &mut Routes::new(), None, &mut idle).unwrap().unwrap()
     };
+    let reads = "python3 -c 'import csv; print(sum(1 for _ in open(\"in/x\")))'";
     for name in ["spese.csv", "registro.xlsx"] {
-        let route = command("Converti il totale per anno in un grafico", name);
+        let text = "Puoi trovare i dieci fornitori con più righe e il loro importo?";
+        let route = command(text, &mut live_attached(text, name), reads);
         assert_eq!((route["route"].clone(), route["rescued"].clone()), (json!("chat"), json!("table_command")), "{name}");
         assert!(route.get("command").is_none());
+        for (text, run) in [
+            ("Converti il totale per anno in un grafico", "python3 -c 'print(1)'"),
+            ("Make a chart of the total per year", "python3 -c 'print(1)'"),
+            ("Esporta le righe di marzo in un foglio a parte", "python3 -c 'print(1)'"),
+            ("Puoi filtrare le righe di marzo?", "python3 -c 'open(\"out/marzo.csv\", \"w\")'"),
+        ] {
+            let route = command(text, &mut live_attached(text, name), run);
+            assert_eq!(route["route"], json!("command"), "{name}: {text}");
+        }
     }
-    assert_eq!(command("Taglia i primi dieci secondi", "clip.mp4")["route"], json!("command"));
+    let text = "Taglia i primi dieci secondi";
+    assert_eq!(command(text, &mut with_files(text, &["clip.mp4"]), "ffmpeg -i in/clip.mp4 out/clip.mp4")["route"], json!("command"));
+    // A table attached to an earlier message only: a command cannot read it, the chat can.
+    let earlier = live_attached("Dal file allegato: quanto c'è da incassare in totale?", "fatture.csv");
+    let item = earlier["files"][0].clone();
+    let follow = "Puoi trovare i dieci clienti con più righe?";
+    let mut body = json!({"model": "qwen3.6:35b-coding", "chat_id": "c1", "id": "m3",
+                          "user_message": {"id": "u3", "role": "user", "content": follow, "files": []},
+                          "messages": [{"role": "user", "content": "Dal file allegato: quanto c'è da incassare in totale?", "files": [item]},
+                                       {"role": "assistant", "content": "In totale 1.234,50 €."},
+                                       {"role": "user", "content": follow}]});
+    assert_eq!(command(follow, &mut body, reads)["rescued"], json!("table_command"));
 }
 
 /// The live measure of the first word in a chat (output/memoria-modelli): each turn of one scripted
@@ -1001,6 +1031,9 @@ impl ModelStream for OneModel {
         self.inner.next_chunk()
     }
     fn one_model(&mut self) -> bool {
+        true
+    }
+    fn router_thinks(&mut self) -> bool {
         true
     }
 }

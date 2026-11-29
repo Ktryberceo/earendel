@@ -31,6 +31,7 @@ use earendel_core::developer_context::pyobj;
 use earendel_core::developer_intent::{self as di, Routes};
 use earendel_core::file_contract;
 use earendel_core::py::get;
+use earendel_i18n::{tr, trf};
 pub use http::OllamaHttp;
 use pycompat::text;
 use serde_json::{json, Map, Value};
@@ -53,30 +54,111 @@ pub fn agent_timeout_s() -> f64 {
     std::env::var("EARENDEL_AGENT_TIMEOUT_S").ok().and_then(|v| text::strip(&v).parse::<f64>().ok()).unwrap_or(AGENT_TIMEOUT_S)
 }
 
-/// The route's whole call, a model load included (founder, 2026-11-29: no cap cuts a slow model): 90 s
-/// until then. A model that always reasons a little (Inkling 2 Mini) may write the router's 320 tokens
-/// plus the engine's 768 for its reasoning (thinking.rs `off_floor`) at the slowest 8 tokens/s (136 s),
-/// after loading (a 28 GB file) and reading the classifier's prompt.
-pub const AGENT_TIMEOUT_S: f64 = 300.0;
+/// How long the route's call may receive nothing (founder, 2026-11-29: no cap cuts a slow model, only a
+/// stuck or dead one is stopped). It counts silence, never the call's whole time: each piece resets it,
+/// and the engine sends the classifier the pieces of a tool call while it is written (`earendel_call`).
+/// Before the first piece the model may load and read the prompt; the engine itself stops a server that
+/// sends nothing for a load and one reading step (900 + 64 s, engine facade.rs SILENCE_BETWEEN) and says
+/// so, so the host waits a little longer and reads that answer. Review of 273b4b57: it was a 300 s wall
+/// clock, itself a cap on a slow model.
+pub const AGENT_TIMEOUT_S: f64 = 1_000.0;
+
+/// A tool call is written in a loop when the last [`REPEAT_WINDOW`] characters of its arguments are one
+/// piece of at most [`REPEAT_UNIT`] characters repeated (eight times at least): a model stuck, not a long
+/// command (review of 273b4b57: with no output cap such a call ran until the wall clock). The route then
+/// falls back to the chat, as for any route that gives no action.
+pub const REPEAT_WINDOW: usize = 2048;
+pub const REPEAT_UNIT: usize = 256;
+
+/// The tool call being written (`call`, its arguments so far) is a loop: its end repeats ([`repeats`]),
+/// and the repeated run is not data inside a typed input's `text` that a command could take whole
+/// ([`COMMAND_INPUT_CHARS`]): a column of zeros is a file, not a loop (it was taken for one).
+pub fn loops(call: impl AsRef<str>) -> bool {
+    let call = call.as_ref();
+    if !repeats(call) {
+        return false;
+    }
+    let chars: Vec<char> = call.chars().collect();
+    let n = chars.len();
+    let tail = &chars[n - REPEAT_WINDOW..];
+    let Some(period) = (1..=REPEAT_UNIT).find(|&p| (p..tail.len()).all(|i| tail[i] == tail[i - p])) else { return false };
+    // Where the repeated run starts.
+    let mut start = n - REPEAT_WINDOW;
+    while start > 0 && start + period - 1 < n && chars[start - 1] == chars[start - 1 + period] {
+        start -= 1;
+    }
+    // The run as the text it decodes to (an escape such as \n is one character of the input).
+    let mut run = 0usize;
+    let mut escaped = false;
+    for &c in &chars[start..] {
+        if !escaped && c == '\\' {
+            escaped = true;
+            continue;
+        }
+        escaped = false;
+        run += 1;
+    }
+    !(inside_text_value(&chars[..start]) && run <= COMMAND_INPUT_CHARS)
+}
+
+/// The partial JSON `before` ends inside a string that is the value of a `"text"` key.
+fn inside_text_value(before: &[char]) -> bool {
+    let (mut in_string, mut escaped) = (false, false);
+    let mut current = String::new();
+    let mut last_string = String::new();
+    let mut value_of_text = false;
+    let mut after_colon_key = String::new();
+    for &c in before {
+        if in_string {
+            if escaped {
+                escaped = false;
+                current.push(c);
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+                last_string = std::mem::take(&mut current);
+            } else {
+                current.push(c);
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                value_of_text = after_colon_key == "text";
+                after_colon_key.clear();
+            }
+            ':' => after_colon_key = last_string.clone(),
+            c if c.is_whitespace() => {}
+            _ => after_colon_key.clear(),
+        }
+    }
+    in_string && value_of_text
+}
+
+/// [`REPEAT_WINDOW`] / [`REPEAT_UNIT`]: the end of `arguments` is one short piece repeated.
+pub fn repeats(arguments: &str) -> bool {
+    // Only the end is read: the check runs as the call grows, and a long call stays cheap to check.
+    let mut tail: Vec<char> = arguments.chars().rev().take(REPEAT_WINDOW).collect();
+    if tail.len() < REPEAT_WINDOW {
+        return false;
+    }
+    tail.reverse();
+    (1..=REPEAT_UNIT).any(|p| (p..tail.len()).all(|i| tail[i] == tail[i - p]))
+}
 
 /// Text longer than this without a tool call is an answer: stop and let the chat path write it.
 pub const ANSWER_CHARS: usize = 160;
-pub const OUTPUT_TOKENS: u64 = 600;
 /// The classifier for every chat model: Light, without thinking (founder decision 2026-11-02: the
 /// classifier must stay under about 2 s). Live final26: Light thinking first put a short question's
 /// route at 11.6 s on warm Heavy.
 pub const ROUTER_MODEL: &str = "qwen3.5:9b";
-/// The output cap of a classifier call without thinking: the longest tool call recorded on
-/// bench/routing (199 Light rows) is 345 characters of arguments, about 120 tokens.
-pub const ROUTER_OUTPUT_TOKENS: u64 = 320;
 /// Reasoning tokens before the first action (the engine closes the reasoning with ROUTER_CLOSE).
-/// Light reasoned to the output cap and was retried without it: 12-15 s to route a CSV (live
-/// final7). Provisional until bench/routing is measured with it (evaluate.py --router-budget).
+/// Light reasoned to its output cap and was retried without it: 12-15 s to route a CSV (live
+/// final7). Measured on 68 routing cases (output/ragionamento-2026-11-29/RAPPORTO.md).
 pub const ROUTER_THINKING: u64 = 384;
 pub const ROUTER_CLOSE: &str = "Now I call one tool.";
-/// Light is fast enough to reason first and gains most from it (tuning 28→32 of 33);
-/// Heavy's reasoning outruns the output cap and Medium is too slow for it.
-pub const THINK_MODELS: [&str; 1] = ["qwen3.5:9b"];
 pub const HISTORY_MESSAGES: usize = 6;
 pub const HISTORY_CHARS: usize = 1500;
 /// The current message as the classifier reads it: its first and last characters. A text pasted
@@ -98,8 +180,18 @@ pub const PREVIEW_KEY: &str = "earendel_previews";
 /// task loop before routing. Open WebUI's CSV reading splits `4,2` at the comma (owui-native live
 /// test 2026-10-30: 9 km instead of 9.4), so the chat answer gets the file as it is.
 pub const TEXT_KEY: &str = "earendel_texts";
-/// Text attachments up to this size are read whole for the chat answer.
-pub const TEXT_MAX_BYTES: usize = 64 * 1024;
+/// Text attachments up to this many characters are read whole for the chat answer: the chat filter's
+/// own whole-file size (context_budget `SMALL_FILE_CHARS`). Past it the filter sends a table's card or
+/// first rows and says the other rows are not there (audit 2026-11-29: 64 KB went whole here, so the
+/// message held the rows the prompt said were missing).
+pub const TEXT_MAX_CHARS: usize = 24_000;
+
+/// The exact text of an attachment for the chat answer ([`TEXT_KEY`]), without a byte-order mark;
+/// `None` when it is not UTF-8 or longer than [`TEXT_MAX_CHARS`].
+pub fn exact_text(payload: &[u8]) -> Option<&str> {
+    let text = std::str::from_utf8(payload).ok()?.trim_start_matches('\u{feff}');
+    (text.chars().count() <= TEXT_MAX_CHARS).then_some(text)
+}
 /// A command that only reads attachments this small is answered in the chat on their exact text.
 pub const READ_IN_CHAT_BYTES: usize = 4 * 1024;
 pub const PROJECT_HEADER: &str = "x-earendel-project";
@@ -230,6 +322,12 @@ pub trait ModelStream {
     fn one_model(&mut self) -> bool {
         false
     }
+    /// The model the engine serves as the classifier was measured to route better when it reasons
+    /// first (the engine catalog's `router_thinks`, [`router_thinks_in_ps`]): only then is a quick
+    /// choice confirmed by a thinking call. Unknown, or a model not measured: no thinking call.
+    fn router_thinks(&mut self) -> bool {
+        false
+    }
 }
 
 /// `hashlib.sha256((text or '').encode('utf-8')).hexdigest()`.
@@ -269,17 +367,70 @@ fn or_dict(value: &Value) -> Value {
 /// run_command's inputs: at most four small text files with plain names (owui-native live test,
 /// 2026-10-30: "se gli passo 5, 6, 10 e 7 cosa stampa?" had no way to give the delivered program data).
 pub fn command_inputs(value: &Value) -> Vec<Value> {
+    command_inputs_checked(value).0
+}
+
+/// At most this many typed inputs per command, each at most [`COMMAND_INPUT_CHARS`] characters.
+pub const COMMAND_INPUTS: usize = 4;
+pub const COMMAND_INPUT_CHARS: usize = 65536;
+
+/// [`command_inputs`] and the ones not kept, each `{"name", "why"}`: `limit` (past the fourth), `name`
+/// (not a plain file name), `size` (longer than [`COMMAND_INPUT_CHARS`]), `shape` (not a name and a text;
+/// named by its position from 1). Audit 2026-11-29: they were skipped without a word.
+pub fn command_inputs_checked(value: &Value) -> (Vec<Value>, Vec<Value>) {
     let mut found = Vec::new();
-    for item in value.as_array().map(Vec::as_slice).unwrap_or(&[]) {
-        if found.len() == 4 {
-            break;
-        }
-        let (Some(name), Some(text)) = (get(item, "name").as_str(), get(item, "text").as_str()) else { continue };
-        if item.is_object() && pycompat::pyre!(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}").is_fullmatch(name) && text.chars().count() <= 65536 {
+    let mut dropped = Vec::new();
+    for (i, item) in value.as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
+        let (Some(name), Some(text)) = (get(item, "name").as_str(), get(item, "text").as_str()) else {
+            let label = get(item, "name").as_str().filter(|n| !n.is_empty()).map_or_else(|| (i + 1).to_string(), |n| text::head(n, 80).to_string());
+            dropped.push(json!({"name": label, "why": "shape"}));
+            continue;
+        };
+        let why = if !pycompat::pyre!(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}").is_fullmatch(name) {
+            "name"
+        } else if text.chars().count() > COMMAND_INPUT_CHARS {
+            "size"
+        } else if found.len() == COMMAND_INPUTS {
+            "limit"
+        } else {
             found.push(json!({"name": name, "text": text}));
-        }
+            continue;
+        };
+        dropped.push(json!({"name": text::head(name, 80), "why": why}));
     }
-    found
+    (found, dropped)
+}
+
+/// What the person and the model read when typed inputs were not written in in/ (`dropped` from
+/// [`command_inputs_checked`]) or an attachment of the same name was used instead (`shadowed`).
+/// `None` when every input was written.
+pub fn dropped_inputs_line(dropped: &Value, shadowed: &[String]) -> Option<String> {
+    let mut parts: Vec<String> = dropped
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| {
+            let name = get(d, "name").as_str().unwrap_or("?");
+            let why = match get(d, "why").as_str() {
+                Some("limit") => tr("oltre il quarto"),
+                Some("name") => tr("nome non semplice"),
+                Some("size") => tr("oltre 65.536 caratteri"),
+                _ => tr("senza un nome e un testo"),
+            };
+            format!("{name} ({why})")
+        })
+        .collect();
+    let lost = parts.len();
+    parts.extend(shadowed.iter().map(|name| format!("{name} ({})", tr("c'è un allegato con questo nome: uso l'allegato"))));
+    if parts.is_empty() {
+        return None;
+    }
+    let mut line = trf!("Il comando non ha ricevuto in in/ questi dati scritti nel messaggio: {}.", parts.join(", "));
+    if lost > 0 {
+        line.push(' ');
+        line.push_str(tr("Un comando riceve al massimo 4 file scritti nel messaggio, ciascuno con un nome semplice (lettere, cifre, . _ -) e al massimo 65.536 caratteri: allega i dati come file, o invia di nuovo il messaggio con meno dati."));
+    }
+    Some(line)
 }
 
 pub fn action_from_call(call: &Value) -> Result<Option<Value>, Raise> {
@@ -310,10 +461,14 @@ pub fn action_from_call(call: &Value) -> Result<Option<Value>, Raise> {
                 return Ok(None);
             }
             let mut out = empty_action("command");
-            out.insert("command".into(), json!(text::head(command, 2000)));
-            let inputs = command_inputs(arg("inputs"));
+            // Whole: a command cut at 2,000 characters ran something the model did not write.
+            out.insert("command".into(), json!(command));
+            let (inputs, dropped) = command_inputs_checked(arg("inputs"));
             if !inputs.is_empty() {
                 out.insert("inputs".into(), Value::Array(inputs));
+            }
+            if !dropped.is_empty() {
+                out.insert("inputs_dropped".into(), Value::Array(dropped));
             }
             out
         }
@@ -334,12 +489,8 @@ pub fn action_from_call(call: &Value) -> Result<Option<Value>, Raise> {
     Ok(Some(Value::Object(action)))
 }
 
-/// Thinking before the first action, where the model is fast enough to afford it.
-pub fn think_for(model: &Value) -> bool {
-    model.as_str().is_some_and(|m| THINK_MODELS.contains(&m))
-}
-
-/// The model's first action for this conversation. Errors with `AgentUnavailable`.
+/// The model's first action for this conversation, thinking first only where the engine's model was
+/// measured to gain from it ([`ModelStream::router_thinks`]). Errors with `AgentUnavailable`.
 ///
 /// Reasoning that fills the whole output cap gets one retry without it: Light then chose in
 /// 3-4 s where it had reasoned for 15-30 s and given nothing (0.2.14 native round, 2026-10-24).
@@ -350,10 +501,11 @@ pub fn first_action(
     timeout: f64,
     stream: &mut dyn ModelStream,
 ) -> Result<Value, AgentError> {
-    first_action_with(messages, model, project_mode, timeout, stream, think_for(model))
+    let think = stream.router_thinks();
+    first_action_with(messages, model, project_mode, timeout, stream, think)
 }
 
-/// [`first_action`] with thinking chosen by the caller ([`router_thinks`]).
+/// [`first_action`] with thinking chosen by the caller.
 pub fn first_action_with(
     messages: &Value,
     model: &Value,
@@ -362,18 +514,12 @@ pub fn first_action_with(
     stream: &mut dyn ModelStream,
     think: bool,
 ) -> Result<Value, AgentError> {
-    let started = monotonic();
-    let left = match first_action_once(messages, model, project_mode, timeout, stream, &json!(think)) {
-        Err(AgentError::Unavailable(reason)) => {
-            let left = timeout - (monotonic() - started);
-            if reason != "truncated" || !think || left <= 0.0 {
-                return Err(AgentError::Unavailable(reason));
-            }
-            left
-        }
+    match first_action_once(messages, model, project_mode, timeout, stream, &json!(think)) {
+        Err(AgentError::Unavailable(reason)) if reason == "truncated" && think => {}
         other => return other,
-    };
-    let mut action = first_action_once(messages, model, project_mode, left, stream, &json!(false))?;
+    }
+    // The timeout is silence, not a budget for both calls: the retry has it whole.
+    let mut action = first_action_once(messages, model, project_mode, timeout, stream, &json!(false))?;
     if let Value::Object(map) = &mut action {
         map.insert("think_retried".into(), json!(true));
     }
@@ -438,13 +584,14 @@ pub fn payload(messages: &Value, model: &Value, project_mode: bool, think: &Valu
     };
     let mut all = vec![json!({"role": "system", "content": system})];
     all.extend(messages.iter().cloned());
-    // Ollama emits a tool call only once it is complete: the cap must leave room
-    // for the arguments (200 tokens cut long calls off, bench/routing 2026-10-18).
-    let cap = if think == &json!(true) { OUTPUT_TOKENS } else { ROUTER_OUTPUT_TOKENS };
+    // No output cap of Earendel's (audit 2026-11-29; founder: no output cap cuts a slow model): Ollama
+    // emits a tool call only once it is whole, and a run_command with its typed inputs outgrew the
+    // 320 / 600 tokens it had, ended with no text and fell to the chat as «truncated». The engine bounds
+    // the call at the model's maximum; prose stops at ANSWER_CHARS, thinking at ROUTER_THINKING.
     // `earendel_internal`: the embedded engine never takes the classifier's call for the person's
     // choice of a level (memory_mode «one»); llama-server never sees it (translate.rs keeps the
     // sampling keys only).
-    let mut options = json!({"temperature": 0, "num_predict": cap, "earendel_internal": true});
+    let mut options = json!({"temperature": 0, "earendel_internal": true});
     if think == &json!(true) {
         options["thinking_budget_tokens"] = json!(ROUTER_THINKING);
         options["reasoning_budget_message"] = json!(ROUTER_CLOSE);
@@ -547,6 +694,16 @@ pub fn one_model_in_ps(reply: &[u8]) -> bool {
     serde_json::from_slice::<Value>(reply).ok().is_some_and(|v| v["memory_mode"] == json!("one"))
 }
 
+/// An `/api/ps` reply whose entry for the classifier ([`agent_model`]) says its model was measured to
+/// route better when it reasons first (`router_thinks`, the engine catalog's). Missing: false.
+pub fn router_thinks_in_ps(reply: &[u8]) -> bool {
+    let router = json!(agent_model(&Value::Null));
+    serde_json::from_slice::<Value>(reply)
+        .ok()
+        .and_then(|v| v["models"].as_array().and_then(|m| m.iter().find(|e| e["name"] == router || e["model"] == router).map(|e| e["router_thinks"] == json!(true))))
+        .unwrap_or(false)
+}
+
 /// An `/api/ps` reply where [`ROUTER_MODEL`] is not loaded and a chat model is: Light yielded its room
 /// (Heavy first) and the engine gives its requests to that model, which has one slot for its chat.
 pub fn router_stands_in(reply: &[u8]) -> bool {
@@ -598,8 +755,11 @@ pub fn first_action_once(
     think: &Value,
 ) -> Result<Value, AgentError> {
     let payload = payload(messages, model, project_mode, think)?;
-    let deadline = monotonic() + timeout;
     let mut text_so_far = String::new();
+    // The tool call being written (the engine's `earendel_call` pieces) and how much of it was checked.
+    let mut call_so_far = String::new();
+    let mut checked = 0usize;
+    // `timeout` is the silence between pieces: the stream's own read limit (no wall clock on the call).
     stream.start(&payload, timeout).map_err(stream_error)?;
     loop {
         let chunk = match stream.next_chunk().map_err(stream_error)? {
@@ -608,6 +768,16 @@ pub fn first_action_once(
         };
         if !pyobj::is_dict(&chunk) || truthy(get(&chunk, "error")) {
             return Err(AgentError::Unavailable("model_error".into()));
+        }
+        if let Some(piece) = get(&chunk, "earendel_call").as_str() {
+            call_so_far.push_str(piece);
+            if call_so_far.len() >= checked + 64 {
+                checked = call_so_far.len();
+                if loops(&call_so_far) {
+                    return Err(AgentError::Unavailable("repetition".into()));
+                }
+            }
+            continue;
         }
         let message = or_dict(get(&chunk, "message"));
         let calls = dict_get(&message, "tool_calls")?;
@@ -643,9 +813,6 @@ pub fn first_action_once(
         }
         if text::len(text::strip(&text_so_far)) >= ANSWER_CHARS || truthy(get(&chunk, "done")) {
             break;
-        }
-        if monotonic() > deadline {
-            return Err(AgentError::Unavailable("timeout".into()));
         }
     }
     if text::strip(&text_so_far).is_empty() {
@@ -955,10 +1122,22 @@ const PRAISE_WORDS: [&str; 18] = [
     "thanks", "thank", "perfect", "works", "worked", "great", "awesome", "excellent", "nice",
 ];
 
-/// The route of the latest earlier request this host remembers.
+/// The project route of the latest earlier request this host remembers as a project, past chat
+/// turns and requests it does not remember, up to a message that ends the project (the walk of
+/// `di::continued_project`). Audit 2026-11-29: the nearest route of any kind was taken, so one question
+/// in a project chat made the next correction lose the follow-up rule and the project note.
 fn nearest_route(priors: &[String], routes: &Routes) -> Option<Value> {
     let empty = json!({});
-    priors.iter().rev().find_map(|prior| di::route_of(&empty, Some(prior), routes)).map(|r| r.value)
+    for prior in priors.iter().rev() {
+        if di::ends_project(prior) {
+            return None;
+        }
+        match di::route_of(&empty, Some(prior), routes) {
+            Some(r) if get(&r.value, "route") == &json!("develop") => return Some(r.value),
+            _ => continue,
+        }
+    }
+    None
 }
 
 /// A command that only reads small text attachments (it writes nothing to out/) is answered in the
@@ -980,7 +1159,8 @@ pub fn read_small_text_in_chat(action: &mut Map<String, Value>, body: &Value) {
         return;
     }
     let command = action.get("command").and_then(Value::as_str).unwrap_or("").to_string();
-    if whole_text_in_chat(body) && !command.contains("out/") {
+    // A chart or a file to keep is made by the command even when its text names no out/ yet.
+    if whole_text_in_chat(body) && !command.contains("out/") && !asks_for_a_made_file(&di::current(body)) {
         action.insert("route".into(), json!("chat"));
         action.remove("command");
         action.remove("inputs");
@@ -988,14 +1168,22 @@ pub fn read_small_text_in_chat(action: &mut Map<String, Value>, body: &Value) {
     }
 }
 
-/// A command over attached tables only is the chat: its query_table answers over every row by the
-/// host's DuckDB (docs/design/big-tables.md). Live final28h: «i cinque clienti con più importo da
-/// incassare» went to run_command, which listed the five largest invoices as client totals.
-fn tables_in_chat(action: &mut Map<String, Value>, body: &Value, history: Option<&Value>) -> Result<(), Raise> {
+/// A command that only reads attached tables is the chat: its query_table answers over every row by
+/// the host's DuckDB (docs/design/big-tables.md). Live final28h: «i cinque clienti con più importo da
+/// incassare» went to run_command, which listed the five largest invoices as client totals. Audit
+/// 2026-11-29: a command that makes a file (it writes to out/, or the message asks for a file to keep
+/// or a chart) stays a command, since the chat writes no file. This turn's attachments decide; with
+/// none, the tables of earlier messages do (a command cannot read those, the chat can).
+fn tables_in_chat(action: &mut Map<String, Value>, body: &Value, current: &str, history: Option<&Value>) -> Result<(), Raise> {
     if action.get("route") != Some(&json!("command")) {
         return Ok(());
     }
-    let names = attached_names(body, history)?;
+    let mut names: Vec<String> = crate::chat_commands::attachments(body)?.iter().map(attachment_name).collect();
+    if names.is_empty() {
+        names = attached_names(body, history)?;
+    } else if action.get("command").and_then(Value::as_str).is_some_and(|c| c.contains("out/")) || asks_for_a_made_file(current) {
+        return Ok(());
+    }
     if !names.is_empty() && names.iter().all(|n| TABLE_SUFFIXES.iter().any(|s| n.ends_with(s))) {
         action.insert("route".into(), json!("chat"));
         action.insert("reply".into(), json!("answer"));
@@ -1004,6 +1192,18 @@ fn tables_in_chat(action: &mut Map<String, Value>, body: &Value, history: Option
         action.insert("rescued".into(), json!("table_command"));
     }
     Ok(())
+}
+
+/// Words that ask for a chart or a converted copy: a file the chat cannot write.
+const MADE_FILE_WORDS: [&str; 14] = ["grafico", "grafici", "istogramma", "chart", "charts", "plot", "graph", "converti", "convertila",
+                                     "convertilo", "convert", "png", "svg", "copia"];
+
+/// The message asks for a file to keep (KEEP_ASKS, «salvalo», «esportala») or a chart or a converted
+/// copy ([`MADE_FILE_WORDS`]).
+fn asks_for_a_made_file(text: &str) -> bool {
+    let words = plain_words(text);
+    has_phrase(&words, &KEEP_ASKS) || has_phrase(&words, &MADE_FILE_WORDS)
+        || words.iter().any(|w| w != "salve" && KEEP_STEMS.iter().any(|s| w.starts_with(s)))
 }
 
 /// Every attachment is text the chat answer reads whole (at most READ_IN_CHAT_BYTES in all).
@@ -1343,8 +1543,11 @@ pub fn route_request(
         Some(decide) => decide(messages.clone(), project_mode),
         None => {
             let quick = first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, false);
-            // A cloud turn never waits for the thinking confirmation (10-14 s on Light).
-            if cloud || quick_only() || quick_choice_stands(&quick, body, &current, history, routes)? || stream.one_model() {
+            // A cloud turn never waits for the thinking confirmation (10-14 s on Light), and a model not
+            // measured to route better when it reasons never gets one (audit 2026-11-29: it ran for any
+            // Light; Gemma 4 E4B routes 65/68 without thinking and 62/68 with 384 tokens of it,
+            // output/ragionamento-2026-11-29/RAPPORTO.md).
+            if cloud || quick_only() || quick_choice_stands(&quick, body, &current, history, routes)? || stream.one_model() || !stream.router_thinks() {
                 quick
             } else {
                 first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, true)
@@ -1372,7 +1575,7 @@ pub fn route_request(
     rescue_project_command(&mut route, body, &current, routes);
     rescue_answer_format(&mut route, &current);
     rescue_page_to_project(&mut route, &current);
-    tables_in_chat(&mut route, body, history)?;
+    tables_in_chat(&mut route, body, &current, history)?;
     read_small_text_in_chat(&mut route, body);
     route.insert("source".into(), json!(source));
     route.insert("model".into(), json!(model));
