@@ -1300,6 +1300,35 @@ fn test_the_route_and_who_chose_it_stay_out_of_the_line() {
     assert_eq!(cleaned.len(), 1, "the diagnostics keep the rules as a route source");
 }
 
+/// Live 2026-11-29: during an npm install of 14 minutes the person saw nothing change: the model was not
+/// writing and the line said «Last data from the model … ago». The tool call in flight leads the line,
+/// with what it works on and for how long, in the app's language; a call waiting for the person's yes
+/// says so; once the call ends the line is the phase's again.
+#[test]
+fn test_the_line_says_which_tool_runs_and_for_how_long() {
+    use super::handle::status_line;
+    let job = |tool: Value| json!({"elapsed_ms": 300000, "label": "Thinking.", "tool": tool,
+        "developer_progress": {"phase": "generation", "round": 3, "round_limit": 80, "phase_elapsed_ms": 130000, "last_fragment_age_ms": 125000}});
+    let install = json!({"name": "install_package", "subject": "express", "elapsed_ms": 125000, "waiting": false});
+    crate::language::FORCED.with(|f| f.set(Some(true)));
+    let line = status_line(&job(install.clone()));
+    assert!(line.starts_with("Installing express… 2 min · Time elapsed 5:00"), "{line}");
+    assert!(!line.contains("Last data from the model"), "{line}");
+    let write = json!({"name": "write_file", "subject": "", "elapsed_ms": 12000, "waiting": false});
+    assert!(status_line(&job(write)).starts_with("Writing the file… 12 s"));
+    let asked = json!({"name": "run_command", "subject": "npm install", "elapsed_ms": 4000, "waiting": true});
+    assert!(status_line(&job(asked)).starts_with("Waiting for your approval of npm install… 4 s"));
+    let ended = status_line(&job(Value::Null));
+    assert!(ended.starts_with("Project: generating the changes") && ended.contains("Last data from the model 125 s ago"), "{ended}");
+    crate::language::FORCED.with(|f| f.set(Some(false)));
+    assert!(status_line(&job(install.clone())).starts_with("Installo express… 2 min · Tempo trascorso 5:00"));
+    crate::language::FORCED.with(|f| f.set(None));
+    let mut done = job(install);
+    done["outcome"] = json!("risposta");
+    done["phase"] = json!("risposta");
+    assert!(!status_line(&done).contains("express"), "a finished turn shows no tool");
+}
+
 #[test]
 fn test_a_waiting_answer_shows_its_line_once_per_change_and_loses_it_when_text_arrives() {
     use super::handle::status_tick;

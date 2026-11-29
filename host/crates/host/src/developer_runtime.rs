@@ -1981,7 +1981,12 @@ impl<'e> Rt<'e> {
             // progress_of reads only whether a file contract exists, never its content.
             values.insert(key.into(), if key == "file_contract" { json!(py::truthy(&value)) } else { value });
         }
-        let live = crate::task_loop::handle::progress_of(&Value::Object(values), now, Some(progress));
+        let mut live = crate::task_loop::handle::progress_of(&Value::Object(values), now, Some(progress));
+        // The tool call running now: the line says what runs and for how long.
+        let tool = self.attr_or_none(&job, "tool_in_flight")?;
+        if tool.is_object() {
+            live["tool"] = tool;
+        }
         Ok(crate::task_loop::handle::status_line(&live))
     }
 
