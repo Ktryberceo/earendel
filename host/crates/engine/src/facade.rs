@@ -42,7 +42,8 @@ pub struct FacadeConfig {
     pub reaper_interval: Duration,
     /// Where `/api/pull` downloads from; empty turns downloads off.
     pub registry: String,
-    /// How long a preload waits for the router to report the model loaded.
+    /// How long a load waits while the router lists nothing loading (it accepted the load and
+    /// never started it). A model the router is loading is waited for however long it takes.
     pub load_timeout: Duration,
     /// The supervisor's state, for `GET /earendel/engine`.
     pub status: Option<StatusFn>,
@@ -1693,8 +1694,12 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
     }
     let mut watch = LoadWatch { failed_before, loading_seen: false };
     let mut missed: Option<Instant> = None;
-    let t = Instant::now();
-    while t.elapsed() < inner.cfg.load_timeout {
+    // No clock ends a load the router is working on (founder: a slow model is never cut, only a
+    // dead process). The load ends when it is loaded, when its server stops ([`LoadWatch`]), when
+    // the router stays silent ([`LOAD_POLLS_MISSED`]), or when nothing at all has been loading for
+    // `load_timeout`: a load the router accepted and never started.
+    let mut busy = Instant::now();
+    loop {
         // One look that does not answer (the router busy while the model maps) is not a failed load;
         // a router that stays silent for [`LOAD_POLLS_MISSED`] is.
         let asked = Instant::now();
@@ -1707,16 +1712,26 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
             }
         };
         missed = None;
-        match watch.step(id, load_status(&listed, id)) {
+        let status = load_status(&listed, id);
+        // This model, or one it waits behind in the router's queue, is loading: the router works.
+        if models_in(&listed).iter().any(|(_, s)| s == "loading") {
+            busy = Instant::now();
+        }
+        match watch.step(id, status) {
             Some(Ok(())) => {
                 loading(inner);
                 return Ok(());
             }
             Some(Err(why)) => return Err(why),
+            None if busy.elapsed() >= inner.cfg.load_timeout => {
+                return Err(format!(
+                    "llama-server never started loading {id}: nothing was loading for {}s after it was asked. Restart Earendel and try again; llama-server.log has the reason.",
+                    inner.cfg.load_timeout.as_secs()
+                ))
+            }
             None => std::thread::sleep(Duration::from_millis(250)),
         }
     }
-    Err(format!("{id} not loaded after {:?}", inner.cfg.load_timeout))
 }
 
 /// How long the looks at `/models` may go unanswered while a model loads, from the first one that

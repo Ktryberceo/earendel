@@ -73,6 +73,10 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
     };
     match (method.as_str(), path.split('?').next().unwrap()) {
         ("GET", "/models") => {
+            // "slow-list": every look at the router takes 1.5 s (the router busy mapping a model).
+            if loaded.lock().unwrap().iter().any(|x| x == "slow-list") {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+            }
             // After "die-load:" and "stale-load:" below: a child that exited while loading is listed
             // as llama-server's router lists it, `unloaded` with `failed` and `exit_code`.
             let mut l = loaded.lock().unwrap();
@@ -80,7 +84,16 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
                 .iter()
                 .map(|m| {
                     let failed = json!({"id": m, "status": {"value": "unloaded", "failed": true, "exit_code": 1}});
-                    if let Some(i) = l.iter().position(|x| *x == format!("dying:{m}")) {
+                    let slowing = format!("slowing:{m}:");
+                    if let Some(i) = l.iter().position(|x| x.starts_with(&slowing)) {
+                        // Loading for as many more looks as the marker says, then loaded.
+                        let left: u32 = l[i][slowing.len()..].parse().unwrap();
+                        l[i] = if left <= 1 { m.to_string() } else { format!("{slowing}{}", left - 1) };
+                        json!({"id": m, "status": {"value": "loading"}})
+                    } else if l.iter().any(|x| *x == format!("queued:{m}")) {
+                        // Accepted, never started: listed `unloaded` with nothing loading.
+                        json!({"id": m, "status": {"value": "unloaded"}})
+                    } else if let Some(i) = l.iter().position(|x| *x == format!("dying:{m}")) {
                         l[i] = format!("failed:{m}");
                         json!({"id": m, "status": {"value": "loading"}})
                     } else if let Some(i) = l.iter().position(|x| *x == format!("stale:{m}")) {
@@ -107,6 +120,17 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             let dies = l.iter().any(|m| *m == format!("die-load:{id}"));
             l.retain(|m| *m != format!("die-load:{id}") && *m != format!("stale-load:{id}") && *m != format!("failed:{id}"));
             l.push(if dies { format!("dying:{id}") } else { format!("stale:{id}") });
+            drop(l);
+            json_reply(&mut stream, "200 OK", json!({"success": true}))
+        }
+        // "slow-load:<id>": the load is accepted and the router lists it `loading` for 20 looks
+        // (seconds of the engine's looks), then loaded. "never-load:<id>": accepted, never started.
+        ("POST", "/models/load") if loaded.lock().unwrap().iter().any(|m| ["slow-load", "never-load"].iter().any(|k| *m == format!("{k}:{}", body["model"].as_str().unwrap_or("")))) => {
+            let id = body["model"].as_str().unwrap_or("").to_string();
+            let mut l = loaded.lock().unwrap();
+            let slow = l.iter().any(|m| *m == format!("slow-load:{id}"));
+            l.retain(|m| *m != format!("slow-load:{id}") && *m != format!("never-load:{id}"));
+            l.push(if slow { format!("slowing:{id}:20") } else { format!("queued:{id}") });
             drop(l);
             json_reply(&mut stream, "200 OK", json!({"success": true}))
         }
@@ -2454,6 +2478,31 @@ fn a_failure_listed_from_an_earlier_load_does_not_fail_the_next_one() {
     let w = world_with(vec!["failed:qwen3.6-35b-coding", "stale-load:qwen3.6-35b-coding"], |c| c.load_timeout = Duration::from_secs(15));
     let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+}
+
+/// Review 2026-11-29: the load ended with "not loaded after 900s" while the router still listed the
+/// model `loading` and its server was alive, and for Light that ended the first start. A model the
+/// router is loading is waited for however long it takes (founder: a slow model is never cut, only
+/// a dead process); here it loads well past `load_timeout`.
+#[test]
+fn a_model_still_loading_past_the_load_timeout_is_waited_for() {
+    let w = world_with(vec!["slow-load:qwen3.5-9b"], |c| c.load_timeout = Duration::from_millis(300));
+    let started = std::time::Instant::now();
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    assert!(started.elapsed() > Duration::from_millis(1000), "it was really loading past the limit: {:?}", started.elapsed());
+}
+
+/// What `load_timeout` still ends: a load the router accepted and never started, with nothing
+/// loading at all for that long (no slow model, no live server working on it). The error says what
+/// happened and what to do.
+#[test]
+fn a_load_the_router_never_starts_ends_when_nothing_has_been_loading_for_the_load_timeout() {
+    let w = world_with(vec!["never-load:qwen3.5-9b"], |c| c.load_timeout = Duration::from_millis(600));
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 500, "{text}");
+    assert!(text.contains("qwen3.5-9b") && text.contains("never started") && text.contains("try again"), "{text}");
 }
 
 #[test]
