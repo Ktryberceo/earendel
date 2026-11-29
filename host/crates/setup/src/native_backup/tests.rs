@@ -159,3 +159,129 @@ fn extraction_never_writes_into_a_folder_with_files() {
     assert!(extract(&archive, &support, &busy).is_err());
     assert_eq!(std::fs::read_to_string(busy.join("mine.txt")).unwrap(), "keep");
 }
+
+#[test]
+fn the_backup_keeps_what_arc_remembers_and_the_person_chose() {
+    let temp = Temp::new();
+    let (support, _writer) = support(&temp.0);
+    let kept = [
+        ("memory/chat-1.json", "{\"facts\": [\"likes Rust\"]}"),
+        ("learned/lesson-1.json", "{\"lesson\": \"run the tests\"}"),
+        ("connectors.json", "{\"on\": [\"files\"]}"),
+        ("cloud.json", "{\"enabled\": false}"),
+        ("cloud-chats/chat-1.json", "{\"model\": \"local\"}"),
+        ("arc-settings.json", "{\"terminal\": \"protected\"}"),
+        ("prewarm-settings.json", "{}"),
+        ("language", "en\n"),
+    ];
+    // Made again on this Mac, bound to it, or the backup's own files: never in the archive.
+    let left_out = [
+        ("web-search-key", "k"),
+        ("connectors-key", "k"),
+        ("engine-admin-key", "k"),
+        ("chatgpt.json", "{}"),
+        ("external-clients.json", "{}"),
+        ("connectors-chat.json", "{}"),
+        ("cloud-usage.json", "{}"),
+        ("models/big.gguf", "weights"),
+    ];
+    for (path, body) in kept.iter().chain(left_out.iter()) {
+        let file = support.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, body).unwrap();
+    }
+    let archive = backup(&support, "20261129-120000").unwrap();
+    let dest = temp.0.join("restored");
+    extract(&archive, &support, &dest).unwrap();
+    let root = dest.join("earendel");
+    for (path, body) in kept {
+        assert_eq!(std::fs::read_to_string(root.join(path)).unwrap_or_default(), body, "{path} is in the backup");
+    }
+    for (path, _) in left_out.iter().chain([("backup.key", "")].iter()) {
+        assert!(std::fs::symlink_metadata(root.join(path)).is_err(), "{path} is not in the backup");
+    }
+}
+
+/// The names the host's code writes directly in the support folder: `support….join("name")` and
+/// the `FILE`/`DIR` constants of the modules that keep a store there (not `.earendel/…`, which is
+/// inside a project). Test modules are left out.
+fn support_names_in_the_code() -> std::collections::BTreeSet<String> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" && name != "target" {
+                    walk(&path, out);
+                }
+            } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), &mut files);
+    let mut names = std::collections::BTreeSet::new();
+    let literal = |rest: &str| rest.split('"').next().map(|s| s.split('/').next().unwrap_or("").to_string());
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let code = match text.find("#[cfg(test)]\nmod tests {") {
+            Some(at) => &text[..at],
+            None => &text[..],
+        };
+        for (at, _) in code.match_indices(".join(\"") {
+            let before = code[..at].trim_end();
+            if before.ends_with("support") || before.ends_with("support_dir()") || before.ends_with("support()") {
+                names.extend(literal(&code[at + ".join(\"".len()..]));
+            }
+        }
+        for line in code.lines() {
+            for prefix in ["pub const FILE: &str = \"", "pub const DIR: &str = \"", "pub const FILE_NAME: &str = \"", "pub const CHOICES_DIR: &str = \"", "pub const ADMIN_FILE: &str = \""] {
+                if let Some(rest) = line.trim_start().strip_prefix(prefix) {
+                    names.extend(literal(rest).filter(|n| !n.starts_with('.')));
+                }
+            }
+        }
+    }
+    names
+}
+
+#[test]
+fn every_store_in_the_support_folder_is_copied_or_left_out_on_purpose() {
+    let names = support_names_in_the_code();
+    // The scan finds what it must: a store kept by a constant and one joined in place.
+    for known in ["memory", "learned", "arc-settings.json", "open-webui", "prewarm-settings.json", "backup.key"] {
+        assert!(names.contains(known), "the scan finds {known}: {names:?}");
+    }
+    let undecided: Vec<&String> = names.iter().filter(|n| !ENTRIES.contains(&n.as_str()) && !NOT_COPIED.iter().any(|(m, _)| m == n)).collect();
+    assert!(undecided.is_empty(), "add these to ENTRIES or to NOT_COPIED with the reason: {undecided:?}");
+    for (name, _) in NOT_COPIED {
+        assert!(!ENTRIES.contains(&name), "{name} is both copied and left out");
+    }
+}
+
+#[test]
+fn a_file_that_goes_away_during_the_copy_is_skipped_not_fatal() {
+    let temp = Temp::new();
+    let target = temp.0.join("stage");
+    std::fs::create_dir_all(&target).unwrap();
+    let mut staged = Staged { files: Vec::new(), skipped: Vec::new() };
+    stage(&temp.0.join("gone.txt"), &target.join("gone.txt"), "Projects/p1/gone.txt", &mut staged).unwrap();
+    assert_eq!(staged.skipped, ["Projects/p1/gone.txt"]);
+    assert!(staged.files.is_empty());
+}
+
+#[test]
+fn a_staging_folder_left_by_a_killed_backup_is_removed_later() {
+    let temp = Temp::new();
+    let (support, _writer) = support(&temp.0);
+    let backups = support.join("backups");
+    std::fs::create_dir_all(backups.join(".work-old/earendel")).unwrap();
+    std::fs::write(backups.join(".work-old/earendel/.env"), "plaintext").unwrap();
+    std::fs::create_dir_all(backups.join(".work-recent")).unwrap();
+    let day_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 86_400);
+    std::fs::File::open(backups.join(".work-old")).unwrap().set_modified(day_ago).unwrap();
+    backup(&support, "20261129-120001").unwrap();
+    assert!(!backups.join(".work-old").exists(), "an old staging folder holds plaintext: removed");
+    assert!(backups.join(".work-recent").exists(), "a recent one may belong to a running verify: kept");
+}

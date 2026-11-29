@@ -39,6 +39,11 @@ if sys.argv[1:] == ['revision']:
     raise SystemExit(0)
 port = int(os.environ['EARENDEL_TEST_TASK_LOOP_PORT'])
 assert port not in {live}
+if (here / 'die-on-start').exists():  # a host that cannot start
+    raise SystemExit(3)
+if (here / 'slow-exit').exists():  # a host that keeps answering for 2 s after TERM, as one closing its chat
+    import signal, threading
+    signal.signal(signal.SIGTERM, lambda *_: threading.Timer(2.0, os._exit, (0,)).start())
 revision = (here / 'fake-revision').read_text().strip()
 keys = ('EARENDEL_CHAT_UPSTREAM', 'EARENDEL_SCRIPTS_DIR', 'EARENDEL_PYTHON', 'EARENDEL_PYTHON_VERSION',
         'EARENDEL_HOST_FOLLOW', 'EARENDEL_OPENWEBUI_DIR', 'EARENDEL_OPENWEBUI_DATA', 'EARENDEL_OPENWEBUI_ENV_FILE')
@@ -132,7 +137,7 @@ class HostSelection(unittest.TestCase):
         harness = ['set -euo pipefail', f'SCRIPT_DIR={self.scripts}', f'ROOT={self.tmp}/root',
                    f'PYTHON_VERSION={platform.python_version()}', line('PYTHON_BIN'),
                    line('TASK_PORT'), line('CHAT_URL'), line('CHAT_BUNDLE'), line('SUPPORT'), line('HOST_BIN'), line('SETUP_BIN')]
-        for name in ('note', 'failure', 'module_is_up', 'task_host', 'chat_mode', 'ensure_task_loop'):
+        for name in ('note', 'failure', 'again', 'module_is_up', 'task_host', 'chat_mode', 'ensure_task_loop'):
             harness.append(function(name))
         # Any helper chat_mode may call (an earlier version probed Docker here).
         for name in re.findall(r'^([a-z_]+)\(\) \{', SETUP, re.M):
@@ -231,6 +236,30 @@ class HostSelection(unittest.TestCase):
         self.assertEqual(rust['kind'], 'rust')
         self.wait_listener(rust['pid'])
 
+    def test_a_replaced_host_still_answering_is_waited_for(self):
+        # 2026-11-29: setup took the old host's answer during its shutdown for the new host's.
+        env = {**os.environ, 'EARENDEL_TEST_TASK_LOOP_PORT': str(self.port), 'HOME': str(self.home)}
+        (self.scripts / 'slow-exit').write_text('')
+        old = subprocess.Popen([str(self.scripts / 'earendel-host')], env=env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        self.addCleanup(old.kill)
+        self.wait_listener(old.pid)
+        self.sources_changed()
+        self.run_setup()
+        self.assertIsNotNone(old.poll(), 'the old host is gone before setup goes on')
+        new = self.starts()[-1]
+        self.assertNotEqual(new['pid'], old.pid)
+        self.assertEqual(self.listener(), new['pid'])
+
+    def test_a_host_that_cannot_start_is_a_failure_naming_its_log(self):
+        (self.scripts / 'die-on-start').write_text('')
+        started = time.monotonic()
+        result = self.run_setup(code=1)
+        self.assertLess(time.monotonic() - started, 20, 'a host that exited is not waited for')
+        [failed] = [row for row in result.stderr.splitlines() if row.startswith('EARENDEL_FAILURE\t')]
+        self.assertEqual(failed, 'EARENDEL_FAILURE\tIl servizio locale di Earendel non è partito. Il registro è in '
+                                 'Application Support/Earendel/task-loop.log. Per riprovare, avvia di nuovo Earendel.')
+
     def test_the_python_switch_is_gone(self):
         self.run_setup('python')
         self.assertEqual([r['kind'] for r in self.starts()], ['rust'], 'EARENDEL_HOST=python selects nothing')
@@ -262,6 +291,32 @@ class HostSelection(unittest.TestCase):
             self.assertIn('usata da un altro processo', result.stderr)
             self.assertEqual(self.listener(), os.getpid())
         self.assertEqual(self.starts(), [])
+        # A failure the window shows, naming the program, its pid and how to try again (2026-11-29:
+        # it was a plain note, so the window showed only the generic "close and double-click").
+        [failed] = [row for row in result.stderr.splitlines() if row.startswith('EARENDEL_FAILURE\t')]
+        holder = subprocess.run(['ps', '-p', str(os.getpid()), '-o', 'comm='], capture_output=True,
+                                text=True).stdout.strip().rsplit('/', 1)[-1]
+        self.assertEqual(failed, f'EARENDEL_FAILURE\tLa porta {self.port}, che serve a Earendel, è usata da un '
+                                 f'altro processo: {holder} (pid {os.getpid()}). Chiudi quel programma e '
+                                 'avvia di nuovo Earendel.')
+
+
+class TryAgainWording(unittest.TestCase):
+    """The window has a Retry button and closing it quits the app: no line says to close it and
+    double-click Earendel again. Every way to try again goes through `again` (2026-11-29)."""
+
+    def test_no_line_says_double_click_again(self):
+        said = [row for row in SETUP.splitlines() if 'doppio clic' in row and not row.lstrip().startswith('#')]
+        self.assertEqual(said, [])
+
+    def test_a_step_that_breaks_says_how_to_try_again(self):
+        trap = re.search(r"^trap '.*' ERR$", SETUP, re.M).group(0)
+        script = '\n'.join(['set -eE', function('note'), function('again'), trap, 'false'])
+        for window, said in (('1', 'premi Riprova'), ('', 'avvia di nuovo Earendel')):
+            result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'EARENDEL_WINDOW': window},
+                                    capture_output=True, text=True, timeout=30)
+            self.assertIn(said, result.stderr)
+            self.assertNotIn('Chiudi questa finestra', result.stderr)
 
 
 class NothingIsInstalled(unittest.TestCase):
@@ -612,3 +667,118 @@ class DockerChatDetection(unittest.TestCase):
         self.assertNotIn('docker_chat_running', SETUP)
         self.assertNotIn('docker ', function('chat_mode'))
 
+
+
+class MemoryCheck(unittest.TestCase):
+    """mac-setup.sh check_memory, before any download: a Mac whose memory can never hold Arc Light
+    (8 GB) is told so at once, with the engine's own numbers; anything unclear lets setup go on."""
+
+    def run_check(self, fits_output, fits_code=1, engine='embedded', binary=True):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            if binary:
+                (scripts / 'earendel-engine').write_text(
+                    '#!/bin/sh\ncase "$1" in\n'
+                    f'  selected) echo {engine} ;;\n'
+                    f'  fits) printf "%s\\n" "{fits_output}"; exit {fits_code} ;;\n'
+                    '  *) exit 9 ;;\nesac\n')
+                (scripts / 'earendel-engine').chmod(0o755)
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', function('failure'),
+                                 function('model_engine'), function('check_memory'), 'check_memory', 'echo went-on'])
+            return subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
+                                  capture_output=True, text=True, timeout=30)
+
+    def test_a_mac_too_small_stops_before_any_download(self):
+        result = self.run_check('small 8 14')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn('went-on', result.stdout)
+        self.assertIn('EARENDEL_FAILURE\tEarendel ha bisogno di un Mac con almeno 14 GB di memoria; questo ne ha 8 GB.',
+                      result.stderr)
+        self.assertNotIn('Riprova', result.stderr, 'retrying cannot help on this Mac')
+
+    def test_a_mac_that_fits_goes_on(self):
+        result = self.run_check('ok', fits_code=0)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+
+    def test_anything_unclear_goes_on(self):
+        for output, code in (('', 2), ('usage: earendel-engine serve', 2), ('small x y', 1)):
+            result = self.run_check(output, fits_code=code)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), (output, result.stderr))
+        self.assertEqual(self.run_check('small 8 14', engine='ollama').stdout.strip(), 'went-on')
+        self.assertEqual(self.run_check('small 8 14', binary=False).stdout.strip(), 'went-on')
+
+    def test_it_runs_before_the_engine_or_any_download(self):
+        call = SETUP.index('\ncheck_memory\n')
+        self.assertLess(SETUP.index('\ndefault_model_engine\n'), call)
+        for later in ('\nensure_ollama\n', 'prepare_models\n', 'ensure_engine'):
+            self.assertLess(call, SETUP.index(later), later)
+
+
+class ChatMenuStep(unittest.TestCase):
+    """mac-setup.sh pin_chat_models: a chat that refuses the first-run password (changed in the
+    chat's settings, or a .env that no longer matches webui.db) is a warning and the chat opens; any
+    other failure still stops the start, as before."""
+
+    def run_step(self, code):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            (scripts / 'earendel-setup').write_text(f'#!/bin/sh\n[ "$1" = pin-chat-models ] || exit 9\nexit {code}\n')
+            (scripts / 'earendel-setup').chmod(0o755)
+            (temp / '.env').write_text('WEBUI_ADMIN_EMAIL=a@b.c\nWEBUI_ADMIN_PASSWORD=old\n')
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'ROOT={temp}', f'SUPPORT={temp}',
+                                 'CHAT_URL=http://127.0.0.1:9', 'CHAT_MODE=native', 'email=""', 'admin=""',
+                                 function('note'), function('phase'), function('failure'), function('load_login'),
+                                 function('pin_chat_models'), 'pin_chat_models', 'echo went-on'])
+            return subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
+                                  capture_output=True, text=True, timeout=30)
+
+    def test_a_refused_password_warns_and_the_chat_opens(self):
+        result = self.run_step(3)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+        self.assertNotIn('EARENDEL_FAILURE', result.stderr)
+        events = [json.loads(l.split(' ', 1)[1]) for l in result.stderr.splitlines() if l.startswith('EARENDEL_SETUP ')]
+        self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'warning')])
+        self.assertIn('password', events[0]['message'])
+
+    def test_a_refused_password_is_never_written_as_the_way_in(self):
+        # .env deleted while webui.db stays: write_env makes new credentials the chat refuses. The
+        # note may hold the password that works, and no dialog may show the refused one.
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            bin_dir = temp / 'bin'
+            bin_dir.mkdir()
+            (bin_dir / 'osascript').write_text(f'#!/bin/sh\necho called >> {temp}/calls\n')
+            (bin_dir / 'osascript').chmod(0o755)
+            (scripts / 'earendel-setup').write_text('#!/bin/sh\nexit 3\n')
+            (scripts / 'earendel-setup').chmod(0o755)
+            (temp / '.env').write_text('WEBUI_ADMIN_EMAIL=a@b.c\nWEBUI_ADMIN_PASSWORD=refused\n')
+            (temp / 'primo-accesso.txt').write_text('Email: a@b.c\nPassword: works\n')
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'ROOT={temp}', f'SUPPORT={temp}',
+                                 'CHAT_URL=http://127.0.0.1:9', 'CHAT_MODE=native', 'email=""', 'admin=""',
+                                 function('note'), function('phase'), function('failure'), function('load_login'),
+                                 function('pin_chat_models'), function('show_login'), 'pin_chat_models', 'show_login',
+                                 'echo went-on'])
+            result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': f'{bin_dir}:/usr/bin:/bin', 'HOME': str(temp)},
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+            self.assertEqual((temp / 'primo-accesso.txt').read_text(), 'Email: a@b.c\nPassword: works\n')
+            self.assertFalse((temp / 'calls').exists(), 'no dialog with the refused password')
+            self.assertNotIn('refused', result.stdout + result.stderr)
+
+    def test_any_other_failure_still_stops(self):
+        for code in (1, 2):
+            result = self.run_step(code)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('went-on', result.stdout)
+            self.assertIn('EARENDEL_FAILURE\tLa configurazione della chat non è completa.', result.stderr)
+
+    def test_done_goes_on_quietly(self):
+        result = self.run_step(0)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+        self.assertNotIn('EARENDEL_SETUP', result.stderr)

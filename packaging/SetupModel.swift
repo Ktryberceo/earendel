@@ -215,6 +215,8 @@ private func setupLine(_ line: String) -> String? {
     case "Ricerca web disattivata.": return L("Ricerca web disattivata.")
     case "La chat funziona senza ricerca in rete.": return L("La chat funziona senza ricerca in rete.")
     case "Ricerca web non disponibile adesso.": return L("Ricerca web non disponibile adesso.")
+    case "La chat non accetta la password del primo accesso.": return L("La chat non accetta la password del primo accesso.")
+    case "Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.": return L("Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.")
     case "La chat funziona. Riprovo al prossimo avvio.": return L("La chat funziona. Riprovo al prossimo avvio.")
     case "Earendel è pronto.": return L("Earendel è pronto.")
     case "Earendel, in questa versione, si installa su un Mac.": return L("Earendel, in questa versione, si installa su un Mac.")
@@ -225,7 +227,6 @@ private func setupLine(_ line: String) -> String? {
     case "Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel.": return L("Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel.")
     case "Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.": return L("Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.")
     case "Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.": return L("Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.")
-    case "Il giro del compito non risponde.": return L("Il giro del compito non risponde.")
     // How a failure says to try again (mac-setup.sh `again`): a value of the templates below.
     case "premi Riprova": return L("premi Riprova")
     case "avvia di nuovo Earendel": return L("avvia di nuovo Earendel")
@@ -233,8 +234,6 @@ private func setupLine(_ line: String) -> String? {
         return L("Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log.")
     case "Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato.":
         return L("Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato.")
-    case "Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel.": return L("Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel.")
-    case "La chat non si è aperta. Fai di nuovo doppio clic su Earendel.": return L("La chat non si è aperta. Fai di nuovo doppio clic su Earendel.")
     case "Manca la configurazione della ricerca web.": return L("Manca la configurazione della ricerca web.")
     case "La configurazione della chat non è completa. Riapri Earendel per riprovare.": return L("La configurazione della chat non è completa. Riapri Earendel per riprovare.")
     // earendel-setup prepare-models.
@@ -264,16 +263,13 @@ private func setupLine(_ line: String) -> String? {
     case "Ciao.": return L("Ciao.")
     case "Preparo Earendel su questo Mac. La prima volta può volerci un po'.": return L("Preparo Earendel su questo Mac. La prima volta può volerci un po'.")
     case "Lascia questa finestra aperta.": return L("Lascia questa finestra aperta.")
-    case "Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato.": return L("Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato.")
     case "Uso un modello alla volta per contenere la memoria.": return L("Uso un modello alla volta per contenere la memoria.")
-    case "La porta della chat è usata da un altro processo.": return L("La porta della chat è usata da un altro processo.")
     case "La chat è pronta.": return L("La chat è pronta.")
     case "Ho aperto la chat nel browser. Puoi chiudere questa finestra.": return L("Ho aperto la chat nel browser. Puoi chiudere questa finestra.")
     case "La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto.": return L("La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto.")
     case "Avvio Docker.": return L("Avvio Docker.")
     case "Se si è aperta una finestra di Docker, segui le sue richieste. Io aspetto.": return L("Se si è aperta una finestra di Docker, segui le sue richieste. Io aspetto.")
     case "Aspetto che Docker sia pronto.": return L("Aspetto che Docker sia pronto.")
-    case "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel.": return L("Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel.")
     case "Avvio il motore integrato.": return L("Avvio il motore integrato.")
     case "Ho messo un limite alla memoria, così il Mac resta usabile.": return L("Ho messo un limite alla memoria, così il Mac resta usabile.")
     case "Avvio Ollama.": return L("Avvio Ollama.")
@@ -286,7 +282,6 @@ private func setupLine(_ line: String) -> String? {
     case "La disponibilità si aggiorna automaticamente. Heavy non viene caricato in memoria.": return L("La disponibilità si aggiorna automaticamente. Heavy non viene caricato in memoria.")
     case "Earendel è già acceso. Apro la chat.": return L("Earendel è già acceso. Apro la chat.")
     case "Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi.": return L("Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi.")
-    case "Mi fermo qui. Puoi rifare doppio clic quando vuoi.": return L("Mi fermo qui. Puoi rifare doppio clic quando vuoi.")
     case "Dimensione verificata dal catalogo Ollama.": return L("Dimensione verificata dal catalogo Ollama.")
     case "Medium non è pronto in questo avvio. Verrà caricato quando lo scegli.": return L("Medium non è pronto in questo avvio. Verrà caricato quando lo scegli.")
     case "La memoria disponibile consente di tenere pronto Light. Medium verrà caricato quando lo scegli.": return L("La memoria disponibile consente di tenere pronto Light. Medium verrà caricato quando lo scegli.")
@@ -307,6 +302,20 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e \($0[0]).") }),
     ("La porta 11434, che serve al motore di Earendel, è usata da %@ (pid %@). Chiudi quel programma e %@.",  // i18n: keep, matched, not shown
      { L("La porta 11434, che serve al motore di Earendel, è usata da \($0[0]) (pid \($0[1])). Chiudi quel programma e \($0[2]).") }),
+    // mac-setup.sh ensure_task_loop: Earendel's own port (47321) held by another program; port, program, pid, how to try again.
+    ("La porta %@, che serve a Earendel, è usata da un altro processo: %@ (pid %@). Chiudi quel programma e %@.",  // i18n: keep, matched, not shown
+     { L("La porta \($0[0]), che serve a Earendel, è usata da un altro processo: \($0[1]) (pid \($0[2])). Chiudi quel programma e \($0[3]).") }),
+    // mac-setup.sh: lines that end with how to try again (`again`: press Retry in the window, start Earendel again from a terminal).
+    ("Qualcosa è andato storto: %@, riprende da dove era arrivato.", { L("Qualcosa è andato storto: \($0[0]), riprende da dove era arrivato.") }),  // i18n: keep, matched, not shown
+    ("Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e %@.", { L("Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e \($0[0]).") }),  // i18n: keep, matched, not shown
+    ("Ollama non risponde. Aprilo dalle app e %@.", { L("Ollama non risponde. Aprilo dalle app e \($0[0]).") }),  // i18n: keep, matched, not shown
+    ("La chat non si è aperta: %@.", { L("La chat non si è aperta: \($0[0]).") }),  // i18n: keep, matched, not shown
+    ("Mi fermo qui. Quando vuoi, %@.", { L("Mi fermo qui. Quando vuoi, \($0[0]).") }),  // i18n: keep, matched, not shown
+    // mac-setup.sh ensure_task_loop: the host did not start; the value is how to try again.
+    ("Il servizio locale di Earendel non è partito. Il registro è in Application Support/Earendel/task-loop.log. Per riprovare, %@.", { L("Il servizio locale di Earendel non è partito. Il registro è in Application Support/Earendel/task-loop.log. Per riprovare, \($0[0]).") }),  // i18n: keep, matched, not shown
+    // mac-setup.sh check_memory: a Mac whose memory can never hold Arc Light (GB needed, GB it has).
+    ("Earendel ha bisogno di un Mac con almeno %@ GB di memoria; questo ne ha %@ GB. I modelli di Arc non possono caricarsi qui.",  // i18n: keep, matched, not shown
+     { L("Earendel ha bisogno di un Mac con almeno \($0[0]) GB di memoria; questo ne ha \($0[1]) GB. I modelli di Arc non possono caricarsi qui.") }),
     ("Scarico %@…", { L("Scarico \($0[0])…") }),  // i18n: keep, matched, not shown
     ("Carico %@ in memoria…", { L("Carico \($0[0]) in memoria…") }),  // i18n: keep, matched, not shown
     ("Download completato: %@.", { L("Download completato: \($0[0]).") }),  // i18n: keep, matched, not shown

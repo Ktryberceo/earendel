@@ -26,6 +26,8 @@ fi
 TASK_PORT="${EARENDEL_TEST_TASK_LOOP_PORT:-47321}"
 CHAT_URL="http://127.0.0.1:${TASK_PORT}"
 CREATED_ENV=0
+# Set when the chat refused .env's first-run password (pin_chat_models): show_login then writes nothing.
+SIGN_IN_REFUSED=0
 email=""
 admin=""
 
@@ -54,7 +56,7 @@ again() {
 
 phase check "Controllo questo Mac."
 
-trap 'note "Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato."' ERR
+trap 'retry="$(again)"; note "Qualcosa è andato storto: ${retry}, riprende da dove era arrivato."' ERR
 
 if [ "$(uname -s)" != "Darwin" ]; then
   failure "Earendel, in questa versione, si installa su un Mac."
@@ -120,6 +122,23 @@ default_model_engine() {
   fi
 }
 default_model_engine
+
+# Before any download: a Mac whose memory can never hold Arc Light (8 GB) is told so now, instead
+# of downloading about 5 GB that then cannot load. The engine answers with its own budget rule and
+# the person's reserve (`earendel-engine fits`, plan::mac_fits); anything but a clear «small» (no
+# engine, Ollama chosen, an older engine) lets the setup go on.
+check_memory() {
+  local answer have need
+  [ "$(model_engine)" = embedded ] || return 0
+  answer="$("${SCRIPT_DIR}/earendel-engine" fits 2>/dev/null || true)"
+  if [[ "$answer" =~ ^small\ ([0-9]+)\ ([0-9]+)$ ]]; then
+    have="${BASH_REMATCH[1]}"
+    need="${BASH_REMATCH[2]}"
+    failure "Earendel ha bisogno di un Mac con almeno ${need} GB di memoria; questo ne ha ${have} GB. I modelli di Arc non possono caricarsi qui."
+    exit 1
+  fi
+}
+check_memory
 
 # The embedded engine answers Ollama's /api/version with an "engine" field; Ollama does not.
 engine_is_up() {
@@ -199,14 +218,34 @@ ensure_task_loop() {
       fi ;;
   esac
   # Only replace the known Earendel listener; never kill an unrelated port user.
-  local pid command
+  local pid command holder retry replaced=""
   for pid in $(lsof -nP -t -iTCP:"$TASK_PORT" -sTCP:LISTEN 2>/dev/null || true); do
-    command="$(ps -p "$pid" -o args=)"
+    command="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+    # Gone between lsof and ps (an old host finishing its own exit): nothing holds the port.
+    [ -n "$command" ] || continue
     case "$command" in
-      *task_loop.py*) kill -TERM "$pid" ;;
-      */earendel-host|*/earendel-host\ *) kill -TERM "$pid" ;;
-      *) note "La porta della chat è usata da un altro processo."; return 1 ;;
+      *task_loop.py*|*/earendel-host|*/earendel-host\ *)
+        kill -TERM "$pid" 2>/dev/null || true
+        replaced="${replaced} ${pid}" ;;
+      *)
+        # A failure the window shows: which program, its pid and how to try again.
+        holder="$(ps -p "$pid" -o comm= 2>/dev/null || true)"
+        holder="${holder##*/}"
+        [ -n "$holder" ] || holder="?"
+        retry="$(again)"
+        failure "La porta ${TASK_PORT}, che serve a Earendel, è usata da un altro processo: ${holder} (pid ${pid}). Chiudi quel programma e ${retry}."
+        return 1 ;;
     esac
+  done
+  # A host being replaced answers while it closes its chat: wait until it is gone (then stop only
+  # these Earendel pids), so the answer waited for below is the new host's.
+  local i=0
+  for pid in $replaced; do
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 80 ]; do
+      i=$((i + 1))
+      sleep 0.25
+    done
+    kill -KILL "$pid" 2>/dev/null || true
   done
   local support="$SUPPORT"
   mkdir -p "$support"
@@ -222,13 +261,19 @@ ensure_task_loop() {
   EARENDEL_CHAT_UPSTREAM="http://127.0.0.1:47322" EARENDEL_SCRIPTS_DIR="$SCRIPT_DIR" \
     EARENDEL_PYTHON="$PYTHON_BIN" EARENDEL_PYTHON_VERSION="$PYTHON_VERSION" EARENDEL_HOST_FOLLOW=Earendel \
     "$SETUP_BIN" mac-setup spawn-detached "${support}/task-loop.log" "${support}/task-loop.pid" "$HOST_BIN"
-  local i=0
-  while [ "$i" -lt 40 ]; do
+  # The new host: up to 60 s (it prepares its sessions before listening); one that exited is not
+  # waited for.
+  local started
+  started="$(cat "${support}/task-loop.pid" 2>/dev/null || true)"
+  i=0
+  while [ "$i" -lt 240 ]; do
     if module_is_up; then return 0; fi
+    if [ -n "$started" ] && ! kill -0 "$started" 2>/dev/null; then break; fi
     i=$((i + 1))
     sleep 0.25
   done
-  failure "Il giro del compito non risponde."
+  retry="$(again)"
+  failure "Il servizio locale di Earendel non è partito. Il registro è in Application Support/Earendel/task-loop.log. Per riprovare, ${retry}."
   return 1
 }
 
@@ -302,7 +347,9 @@ ensure_docker() {
     fi
     sleep 2
   done
-  failure "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel."
+  local retry
+  retry="$(again)"
+  failure "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e ${retry}."
   exit 1
 }
 
@@ -397,7 +444,9 @@ ensure_ollama() {
     i=$((i + 1))
     sleep 2
   done
-  failure "Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel."
+  local retry
+  retry="$(again)"
+  failure "Ollama non risponde. Aprilo dalle app e ${retry}."
   exit 1
 }
 
@@ -453,7 +502,9 @@ wait_for_chat() {
     fi
     sleep 2
   done
-  failure "La chat non si è aperta. Fai di nuovo doppio clic su Earendel."
+  local retry
+  retry="$(again)"
+  failure "La chat non si è aperta: ${retry}."
   exit 1
 }
 
@@ -598,6 +649,11 @@ load_login() {
 }
 
 show_login() {
+  # The chat refused these credentials (.env made again while webui.db stayed): writing them as the
+  # way in would be wrong and could overwrite the note that holds the password that works.
+  if [ "${SIGN_IN_REFUSED:-0}" -eq 1 ]; then
+    return 0
+  fi
   umask 077
   cat >"${ROOT}/primo-accesso.txt" <<EOF
 Email: ${email}
@@ -634,11 +690,23 @@ pin_chat_models() {
   if [ "$CHAT_MODE" = native ]; then
     database="${SUPPORT}/open-webui/webui.db"
   fi
-  if ! CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" EARENDEL_CHAT_DB="$database" \
-    "${SCRIPT_DIR}/earendel-setup" pin-chat-models; then
-    failure "La configurazione della chat non è completa. Riapri Earendel per riprovare."
-    return 1
-  fi
+  local code=0
+  CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" EARENDEL_CHAT_DB="$database" \
+    "${SCRIPT_DIR}/earendel-setup" pin-chat-models || code=$?
+  case "$code" in
+    0) ;;
+    # EXIT_SIGN_IN_REFUSED: the chat refuses the first-run password (changed in the chat, or a .env
+    # that no longer matches webui.db). Retrying never helps, so the chat opens with the previous
+    # start's menu and its own sign-in page, instead of this step stopping every launch.
+    3)
+      SIGN_IN_REFUSED=1
+      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"La chat non accetta la password del primo accesso.\",\"detail\":\"Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.\"}"
+      ;;
+    *)
+      failure "La configurazione della chat non è completa. Riapri Earendel per riprovare."
+      return 1
+      ;;
+  esac
 }
 
 install_support_scripts() {
@@ -730,7 +798,8 @@ if [ "$CHAT_MODE" = native ]; then
   if [ ! -f "${ROOT}/.env" ]; then
     name="$(ask_name)"
     if [ "$name" = "__cancel__" ]; then
-      note "Mi fermo qui. Puoi rifare doppio clic quando vuoi."
+      retry="$(again)"
+      note "Mi fermo qui. Quando vuoi, ${retry}."
       exit 0
     fi
   fi
@@ -764,7 +833,8 @@ fi
 if [ ! -f "${ROOT}/.env" ]; then
   name="$(ask_name)"
   if [ "$name" = "__cancel__" ]; then
-    note "Mi fermo qui. Puoi rifare doppio clic quando vuoi."
+    retry="$(again)"
+    note "Mi fermo qui. Quando vuoi, ${retry}."
     exit 0
   fi
 else

@@ -33,6 +33,33 @@ pub fn budget_gb(memory_bytes: u64, reserve_gb: Option<f64>) -> f64 {
     (ram - reserve).max(0.0)
 }
 
+/// The Mac check before any download: whether Arc Light, the first model every start loads, fits
+/// this Mac's budget at all. Not whether it fits now: that depends on the apps open.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MacFit {
+    pub fits: bool,
+    /// GB Light needs ([`entry_memory_gb`], one slot).
+    pub need_gb: f64,
+    /// GB all models may take on this Mac ([`budget_gb`]).
+    pub budget_gb: f64,
+    /// The least memory (GB, 10^9) a Mac needs for Light to fit, with the same reserve rule.
+    pub min_memory_gb: f64,
+}
+
+/// [`MacFit`] for a Mac with `memory_bytes` and model-engine.json's `memory_reserve_gb`; `None`
+/// when `entries` has no Light.
+pub fn mac_fits(memory_bytes: u64, reserve_gb: Option<f64>, entries: &[Entry]) -> Option<MacFit> {
+    let light = entries.iter().find(|e| e.role == Role::Light && !e.embedding)?;
+    let need_gb = entry_memory_gb(light, 1);
+    let budget = budget_gb(memory_bytes, reserve_gb);
+    let min_memory_gb = match reserve_gb.filter(|r| r.is_finite() && *r >= 0.0) {
+        Some(reserve) => need_gb + reserve,
+        // The least `ram` with ram - max(ram * share, floor) >= need.
+        None => (need_gb + RESERVE_FLOOR_GB).max(need_gb / (1.0 - RESERVE_SHARE)),
+    };
+    Some(MacFit { fits: need_gb <= budget + 1e-9, need_gb, budget_gb: budget, min_memory_gb })
+}
+
 /// Why a resident waits to load: GB it needs (with Light still to load and the margin), GB macOS has
 /// free beside the loaded models, and how much swap grew in the recent window when that stops it.
 #[derive(Debug, Clone, PartialEq)]

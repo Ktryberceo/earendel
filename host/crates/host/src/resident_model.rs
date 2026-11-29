@@ -20,6 +20,14 @@ pub const CHAT_MODELS: [&str; 3] = ["qwen3.5:9b", "qwen3.8:27b", "qwen3.6:35b-co
 /// host and the engine).
 pub const HOLD_SECONDS: f64 = 5.0;
 
+/// How long the embedded engine itself waits for a model to load before it answers with an error
+/// (earendel-engine `FacadeConfig::load_timeout`, facade.rs; Ollama's own default is shorter).
+pub const ENGINE_LOAD_TIMEOUT_S: f64 = 900.0;
+
+/// How long `warm` and `touch` wait for the engine's answer: past the engine's own limit, so a slow
+/// load ends with the engine's reason, never with setup's clock (a dead engine fails at once).
+pub const LOAD_WAIT_S: f64 = ENGINE_LOAD_TIMEOUT_S + 60.0;
+
 /// `TOUCH_PROMPT`: the readiness question `touch` asks.
 pub const TOUCH_PROMPT: &str = "What is the capital of France? Answer with one word.";
 
@@ -351,7 +359,7 @@ impl Resident<'_> {
         if let Some(r) = self.over.call("warm", vec![json!(model)]) {
             return r.map(|_| ());
         }
-        self.post(&json!({"model": model, "keep_alive": -1, "options": {"num_ctx": self.cfg.num_ctx_for(model)}}), 180.0)?;
+        self.post(&json!({"model": model, "keep_alive": -1, "options": {"num_ctx": self.cfg.num_ctx_for(model)}}), LOAD_WAIT_S)?;
         Ok(())
     }
 
@@ -370,7 +378,7 @@ impl Resident<'_> {
             "keep_alive": -1,
             "options": {"num_ctx": self.cfg.num_ctx_for(model), "temperature": 0, "num_predict": 16, "earendel_internal": true},
         });
-        let reply = io::value_to_val(&self.post(&body, 180.0)?);
+        let reply = io::value_to_val(&self.post(&body, LOAD_WAIT_S)?);
         if let Some(error) = io::val_get(&reply, "error")? {
             if error.truthy() {
                 return Err(PyExc::new("RuntimeError", py_str_val(error)));
@@ -760,6 +768,27 @@ mod tests {
         r.warm("qwen3.5:9b").unwrap();
         let sent: Vec<Value> = sys.0.borrow().iter().map(|b| b["options"]["num_ctx"].clone()).collect();
         assert_eq!(sent, vec![json!(262144), json!(262144), json!(262144)]);
+    }
+
+    /// A slow load is never cut by setup's own clock (founder decision): the engine gives a load
+    /// 900 s (engine facade.rs `load_timeout`) and answers with its reason when it gives up, so
+    /// warm and touch wait longer than that. At 180 s a slow Light ended the first start.
+    #[test]
+    fn warm_and_touch_outwait_the_engines_own_load_limit() {
+        struct Waits(std::cell::RefCell<Vec<f64>>);
+        impl System for Waits {
+            fn urlopen(&self, request: &HttpRequest) -> PyResult<Vec<u8>> {
+                self.0.borrow_mut().push(request.timeout.unwrap_or(0.0));
+                Ok(br#"{"response": "Paris"}"#.to_vec())
+            }
+        }
+        let (over, sys) = (Overrides::none(), Waits(Default::default()));
+        let r = Resident { cfg: cfg(), sys: &sys, over: &over };
+        r.warm("qwen3.5:9b").unwrap();
+        r.touch("qwen3.5:9b").unwrap();
+        let waits = sys.0.borrow().clone();
+        assert_eq!(waits.len(), 2);
+        assert!(waits.iter().all(|w| *w > ENGINE_LOAD_TIMEOUT_S), "{waits:?}");
     }
 
     #[test]

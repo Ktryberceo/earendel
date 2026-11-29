@@ -28,6 +28,10 @@ pub const RETIRED_MODELS: [&str; 1] = ["qwen3.5:4b"];
 pub const DEFAULT_MODEL: &str = CHAT_MODELS[0];
 pub const TASK_MODEL: &str = CHAT_MODELS[0];
 pub const FILE_TOOL_ID: &str = "write_file";
+/// `pin-chat-models` exits with this when the chat refuses the first-run password in `.env` (the
+/// person changed it in the chat, or `.env` no longer matches webui.db): nothing could be changed,
+/// the chat keeps the previous start's menu, and mac-setup.sh opens it with a warning.
+pub const EXIT_SIGN_IN_REFUSED: i32 = 3;
 /// The host's session search (earendel_host::session_search), a tool server of the chat.
 pub const SESSIONS_TOOL_ID: &str = "server:mcp:earendel-sessioni";
 pub const SEE_IMAGE_ID: &str = "see_image";
@@ -419,14 +423,26 @@ impl Pins<'_> {
     }
 
     pub fn sign_in(&self) -> PyResult<Option<String>> {
+        Ok(self.sign_in_status()?.ok())
+    }
+
+    /// Open WebUI's `/api/config` says `onboarding` while it has no account (0.11.4 main.py): the
+    /// admin from .env was never made, so a refused sign-in is no changed password.
+    fn chat_has_no_account(&self) -> PyResult<bool> {
+        let (status, payload) = self.request("GET", &format!("{}/api/config", self.chat_url), None, None, 20.0)?;
+        Ok(status == 200 && payload.dict().and_then(|d| d.get("onboarding")).is_some_and(|v| v.truthy()))
+    }
+
+    /// The token, or the status the chat answered when it gave none.
+    fn sign_in_status(&self) -> PyResult<Result<String, u16>> {
         let body = dict(vec![("email", s(&self.email)), ("password", s(&self.password))]);
         let (status, payload) = self.request("POST", &format!("{}/api/v1/auths/signin", self.chat_url), Some(&body), None, 20.0)?;
         let token = payload.dict().and_then(|d| d.get("token")).filter(|t| t.truthy());
         match token {
-            Some(t) if status == 200 => Ok(Some(text_of(t))),
+            Some(t) if status == 200 => Ok(Ok(text_of(t))),
             _ => {
                 self.say("Non sono riuscito a entrare nella chat per sistemare il menu.");
-                Ok(None)
+                Ok(Err(status))
             }
         }
     }
@@ -822,11 +838,21 @@ impl Pins<'_> {
         self.run_sql(RETIRE_SAVED_MODEL_SQL, RETIRE_SAVED_MODEL_SQLITE, "Non sono riuscito a togliere il modello ritirato dal profilo.")
     }
 
+    /// 0 done; [`EXIT_SIGN_IN_REFUSED`] when the chat refuses the first-run password; 1 anything
+    /// else that is not done (no chat model installed, a filter not saved, the chat not answering).
     pub fn main(&self) -> PyResult<i32> {
         if self.email.is_empty() || self.password.is_empty() {
             return Ok(0);
         }
-        let Some(token) = self.sign_in()? else { return Ok(1) };
+        let token = match self.sign_in_status()? {
+            Ok(token) => token,
+            Err(400 | 401 | 403) if self.chat_has_no_account()? => {
+                self.say("La chat non ha ancora un account: riprovo al prossimo avvio.");
+                return Ok(1);
+            }
+            Err(400 | 401 | 403) => return Ok(EXIT_SIGN_IN_REFUSED),
+            Err(_) => return Ok(1),
+        };
         let mut failed = false;
         let names = self.ollama_names()?;
         let available: Vec<&str> = CHAT_MODELS.iter().copied().filter(|m| names.iter().any(|n| py_eq(n, &s(m)))).collect();
@@ -1106,6 +1132,69 @@ mod tests {
             .map(|b| b["id"].as_str().unwrap_or("").to_string())
             .collect();
         assert_eq!(active, vec!["qwen3.5:9b"]);
+    }
+
+    /// A password changed in the chat's settings (or a .env that no longer matches webui.db): the
+    /// chat refuses the first-run password. That is its own exit code, so mac-setup.sh warns and
+    /// opens the chat instead of stopping every launch; a chat that fails otherwise stays 1.
+    #[test]
+    fn a_refused_sign_in_has_its_own_exit_code() {
+        use crate::testing::{respond, FakeServer};
+        for (status, expected) in [(400u16, EXIT_SIGN_IN_REFUSED), (401, EXIT_SIGN_IN_REFUSED), (403, EXIT_SIGN_IN_REFUSED), (500, 1)] {
+            let server = FakeServer::start(move |seen, stream| match seen.path.as_str() {
+                "/api/v1/auths/signin" => respond(stream, status, b"{\"detail\": \"The email or password provided is incorrect.\"}"),
+                _ => respond(stream, 200, b"{}"),
+            });
+            let docker = OkDocker;
+            let pins = Pins {
+                chat_url: server.url.clone(),
+                ollama_url: server.url.clone(),
+                email: "test".into(),
+                password: "old".into(),
+                scripts: repo_scripts(),
+                profile: Profile::new(32768).unwrap(),
+                docker: &docker,
+                messages: RefCell::new(vec![]),
+                echo: false,
+                chat_db: None,
+            };
+            assert_eq!(pins.main().unwrap(), expected, "sign-in answered {status}");
+            let paths: Vec<String> = server.requests().iter().map(|r| r.path.clone()).collect();
+            assert!(paths.iter().all(|p| p == "/api/v1/auths/signin" || p == "/api/config"), "nothing else is tried: {paths:?}");
+        }
+    }
+
+    /// A first start whose admin was never made (Open WebUI creates it from .env only while it has
+    /// no account): the chat refuses the sign-in AND reports onboarding. That is no changed password:
+    /// no note could hold a way in, and the chat's own page would offer to create the admin, so the
+    /// start stops (1) and the next one tries again, as before the refused-password warning.
+    #[test]
+    fn a_refused_sign_in_on_a_chat_without_accounts_stops_the_start() {
+        use crate::testing::{respond, FakeServer};
+        for (config, expected) in [
+            (&b"{\"name\": \"Open WebUI\", \"onboarding\": true}"[..], 1),
+            (&b"{\"name\": \"Open WebUI\"}"[..], EXIT_SIGN_IN_REFUSED),
+        ] {
+            let server = FakeServer::start(move |seen, stream| match seen.path.as_str() {
+                "/api/v1/auths/signin" => respond(stream, 400, b"{\"detail\": \"The email or password provided is incorrect.\"}"),
+                "/api/config" => respond(stream, 200, config),
+                _ => respond(stream, 200, b"{}"),
+            });
+            let docker = OkDocker;
+            let pins = Pins {
+                chat_url: server.url.clone(),
+                ollama_url: server.url.clone(),
+                email: "test".into(),
+                password: "new".into(),
+                scripts: repo_scripts(),
+                profile: Profile::new(32768).unwrap(),
+                docker: &docker,
+                messages: RefCell::new(vec![]),
+                echo: false,
+                chat_db: None,
+            };
+            assert_eq!(pins.main().unwrap(), expected, "config {}", String::from_utf8_lossy(config));
+        }
     }
 
     /// final27f: a usable cloud model, listed by the engine's `/api/tags` as facade.rs `tags` writes

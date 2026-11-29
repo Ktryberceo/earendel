@@ -167,3 +167,28 @@ fn the_note_s_engine_log_line_is_english_in_either_language() {
     assert_eq!(log, "The model Documenti does not fit in memory right now: swap grew by 1.3 GB recently (it needs 3.8 GB, 0.0 are left)");
     assert!(earendel_i18n::FORCED.with(|c| c.get()).is_none(), "the language is given back");
 }
+
+/// The Mac check before any download (mac-setup.sh, `earendel-engine fits`): Arc Light, the first
+/// model every start loads, must fit the budget at all; on 8 GB it never does (budget 0.59 GB).
+#[test]
+fn the_mac_check_refuses_a_mac_where_light_can_never_load() {
+    use earendel_engine::plan::mac_fits;
+    let c = Catalog::pinned();
+    let light = earendel_engine::catalog::entry_memory_gb(c.entries.iter().find(|e| e.role == Role::Light).unwrap(), 1);
+    let eight = mac_fits(gib(8), None, &c.entries).unwrap();
+    assert!(!eight.fits, "8 GiB: {eight:?}");
+    assert!(near(eight.need_gb, light));
+    assert!(eight.min_memory_gb > 8.59 && eight.min_memory_gb <= 17.18, "the minimum is above 8 GB and at most 16 GiB: {eight:?}");
+    assert!(budget_gb(((eight.min_memory_gb + 0.01) * 1e9) as u64, None) >= light, "a Mac with the stated minimum fits Light");
+    assert!(budget_gb(((eight.min_memory_gb - 0.1) * 1e9) as u64, None) < light, "and the minimum is the least that does");
+    for ram in [16, 24, 32, 64, 128] {
+        assert!(mac_fits(gib(ram), None, &c.entries).unwrap().fits, "{ram} GiB fits");
+    }
+    // The person's own reserve counts: 16 GiB with 12 GB kept for the apps leaves 5.18 GB.
+    let reserved = mac_fits(gib(16), Some(12.0), &c.entries).unwrap();
+    assert_eq!(reserved.fits, 5.18 >= light);
+    assert!(near(reserved.min_memory_gb, light + 12.0));
+    // No Light in the list: nothing to say.
+    let others: Vec<_> = c.entries.iter().filter(|e| e.role != Role::Light).cloned().collect();
+    assert!(mac_fits(gib(8), None, &others).is_none());
+}
