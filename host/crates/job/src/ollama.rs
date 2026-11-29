@@ -383,6 +383,11 @@ async fn bounded<F: Future<Output = Result<(), Stop>>>(timeout: Option<f64>, can
 
 // ---- chat_turn ---------------------------------------------------------------------------------
 
+/// Top-level mark (`true`) on every request of a job's tool loop. Earendel's engine caps a chat
+/// turn's tool rounds so the model answers before Open WebUI's own stop, and keeps the tools of a
+/// request with this mark: a job is one long turn of tool calls. Other servers ignore it.
+pub const JOB_MARK: &str = "earendel_job";
+
 /// `developer_tools.chat_turn` arguments, with the module constants it reads.
 #[derive(Debug, Clone)]
 pub struct ChatTurn {
@@ -429,6 +434,7 @@ impl ChatTurn {
         body.insert("model".into(), Value::String(self.model.clone()));
         body.insert("messages".into(), self.messages.clone());
         body.insert("tools".into(), self.tools.clone());
+        body.insert(JOB_MARK.into(), json!(true));
         body.insert("stream".into(), json!(true));
         body.insert("think".into(), self.think.clone());
         if let Some(tokens) = budget {
@@ -1244,7 +1250,7 @@ mod tests {
             // Python counts json.dumps(tool_calls or []) for every frame: "[]" is 2 bytes.
             assert_eq!(metrics["outputbytes"], json!(3 + 2 + "[{\"function\": {\"name\": \"list_files\", \"arguments\": {}}}]".len() + 2));
             let (request, _) = server.await.unwrap();
-            let body = "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"caffè\"}], \"tools\": [], \"stream\": true, \"think\": false, \"options\": {\"num_ctx\": 262144, \"num_predict\": 8192, \"temperature\": 0}, \"keep_alive\": \"30m\"}";
+            let body = "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"caffè\"}], \"tools\": [], \"earendel_job\": true, \"stream\": true, \"think\": false, \"options\": {\"num_ctx\": 262144, \"num_predict\": 8192, \"temperature\": 0}, \"keep_alive\": \"30m\"}";
             let head = format!("POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             assert_eq!(String::from_utf8(request).unwrap(), head + body);
         });

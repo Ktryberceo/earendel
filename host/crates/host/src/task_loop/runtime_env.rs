@@ -702,13 +702,13 @@ impl NativeEnv {
         // the slots Light's memory held; its slots are read again after (final22).
         let _engine_job = job.job.kind.tool_loop.then(|| {
             let model = earendel_job::jobs_py::str_of(&job.job.st().model);
-            let reply = engine_job("open");
+            let (engine_job, reply) = EngineJob::open();
             if reply.is_some() {
                 let mut st = job.job.st();
                 st.tl.parallel = slots_in(reply.as_deref(), &model).min(crate::arc_settings::ArcSettings::current().max_helpers.max(1));
                 st.tl.memory_limited = memory_limited_in(reply.as_deref(), &model);
             }
-            EngineJob::open()
+            engine_job
         });
         // A cloud job's hold in today's budget is released when the job ends, however it ended.
         let _hold = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten().map(|root| CloudHold(PathBuf::from(root)));
@@ -1712,43 +1712,102 @@ fn engine_job_default(model: &str) -> Option<String> {
     table["models"][model]["job_default"].as_str().map(str::to_string)
 }
 
-/// `POST /earendel/job/{what}` on the model port ("open", "close"): the engine's reply, or None
-/// when it does not serve it (Ollama, an older engine). Never from the tests: the app's engine may be
-/// running on this Mac, and a test job must not unload its Light (the engine's own tests cover it).
-fn engine_job(what: &str) -> Option<Vec<u8>> {
-    if cfg!(test) {
-        return None;
-    }
-    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-    let mut request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/job/{what}"), 30.0);
+/// The model port's address (the engine's, or Ollama's).
+fn engine_base() -> String {
+    crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into())
+}
+
+/// `POST {base}{path}` with a JSON body: the engine's reply, or None when it does not serve it
+/// (Ollama, an older engine, no answer).
+fn engine_post(base: &str, path: &str, body: &Value, timeout_s: f64) -> Option<Vec<u8>> {
+    let mut request = crate::resident_model::io::HttpRequest::get(format!("{base}{path}"), timeout_s);
     request.method = Some("POST".into());
-    request.data = Some(b"{}".to_vec());
+    request.data = Some(serde_json::to_vec(body).unwrap_or_default());
     request.headers.push(("Content-Type".into(), "application/json".into()));
     crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
 }
 
-/// Developer jobs this host has open in the engine.
-static ENGINE_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// `POST /earendel/job/{what}` on the model port ("open", "close") for the job `id` of this host
+/// ([`ENGINE_OWNER`]): the engine's reply, or None. Never from the tests: the app's engine may be
+/// running on this Mac, and a test job must not unload its Light (the engine's own tests cover it).
+fn engine_job(what: &str, id: &str) -> Option<Vec<u8>> {
+    if cfg!(test) {
+        return None;
+    }
+    engine_post(&engine_base(), &format!("/earendel/job/{what}"), &json!({"id": id, "owner": ENGINE_OWNER.get()}), 30.0)
+}
+
+/// This host in the engine's job list: its listen port, the same after a restart, so a restarted
+/// host's declaration replaces the jobs its predecessor left open and never another host's (a test
+/// host on its own port). Set when the host starts ([`declare_engine_jobs_in_background`]).
+static ENGINE_OWNER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Developer jobs this host has open in the engine, by id (`<pid>-<n>`). Each open and close names
+/// its job, and the whole list is declared when the host starts and every [`DECLARE_EVERY`]
+/// ([`declare_engine_jobs_in_background`]): the engine keeps a job of any length open and ends the
+/// jobs of a host that crashed (audit 2026-11-29, #7). The lock is held across each call, so a
+/// declaration never misses a job that is opening.
+static ENGINE_JOBS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static ENGINE_JOB_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How often the host declares its jobs again: an engine that restarted learns them within this.
+const DECLARE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn engine_jobs() -> std::sync::MutexGuard<'static, Vec<String>> {
+    ENGINE_JOBS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn engine_jobs_open() -> usize {
-    ENGINE_JOBS.load(std::sync::atomic::Ordering::SeqCst)
+    engine_jobs().len()
+}
+
+/// `POST /earendel/jobs/declare` with this host's open job ids, as `owner`: the engine's reply, or
+/// None.
+fn declare_engine_jobs(base: &str, owner: &str) -> Option<Vec<u8>> {
+    let jobs = engine_jobs();
+    engine_post(base, "/earendel/jobs/declare", &json!({"owner": owner, "ids": *jobs}), 5.0)
+}
+
+/// From the host's start, as the host on `port`: its jobs declared now (none, after a crash: the
+/// jobs it left open end) and every [`DECLARE_EVERY`] (a job of any length keeps its hold; an engine
+/// that restarted learns the running jobs again). Never from the tests (the app's engine may be
+/// running on this Mac).
+pub fn declare_engine_jobs_in_background(port: u16) {
+    if cfg!(test) {
+        return;
+    }
+    let owner = ENGINE_OWNER.get_or_init(|| port.to_string()).clone();
+    let _ = std::thread::Builder::new().name("engine jobs".into()).spawn(move || loop {
+        declare_engine_jobs(&engine_base(), &owner);
+        std::thread::sleep(DECLARE_EVERY);
+    });
 }
 
 /// Closes the engine's job however the run ends; after the last one, Light's slot gets the
 /// classifier's prompt again once the engine has loaded Light back.
-struct EngineJob;
+struct EngineJob {
+    id: String,
+}
 
 impl EngineJob {
-    fn open() -> EngineJob {
-        ENGINE_JOBS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        EngineJob
+    /// The job registered and opened in the engine, with the engine's reply (its slots).
+    fn open() -> (EngineJob, Option<Vec<u8>>) {
+        let id = format!("{}-{}", std::process::id(), ENGINE_JOB_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
+        let mut jobs = engine_jobs();
+        jobs.push(id.clone());
+        let reply = engine_job("open", &id);
+        drop(jobs);
+        (EngineJob { id }, reply)
     }
 }
 
 impl Drop for EngineJob {
     fn drop(&mut self) {
-        let left = ENGINE_JOBS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst).saturating_sub(1);
-        if engine_job("close").is_some() && left == 0 {
+        let mut jobs = engine_jobs();
+        jobs.retain(|j| *j != self.id);
+        let left = jobs.len();
+        let closed = engine_job("close", &self.id).is_some();
+        drop(jobs);
+        if closed && left == 0 {
             crate::chat_agent::reprime_after_job_in_background(engine_jobs_open);
         }
     }
@@ -1855,6 +1914,66 @@ mod delegate_tests {
         configure_job(&plan, &file);
         assert!(!plan.a().delegate, "the plan engine has no tool loop to delegate from");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod engine_job_tests {
+    use super::{declare_engine_jobs, EngineJob};
+    use std::io::{Read, Write};
+
+    /// Audit 2026-11-29 (#7): each job this host opens in the engine has its own id, and the host
+    /// declares the ids it has open (when it starts and while it runs), so the engine can end the
+    /// jobs of a host that crashed and keep a long job's hold. The declaration is
+    /// `POST /earendel/jobs/declare` with `{"ids": [...]}`.
+    #[test]
+    fn the_host_declares_the_ids_of_the_jobs_it_has_open() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut seen = vec![];
+            for _ in 0..2 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut buf = vec![0u8; 65536];
+                let mut got = vec![];
+                loop {
+                    let n = s.read(&mut buf).unwrap();
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).to_string();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let len = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+                        if body.len() >= len {
+                            seen.push((head.lines().next().unwrap().to_string(), body.to_string()));
+                            break;
+                        }
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                let reply = b"{\"jobs\": 1}";
+                write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reply.len()).unwrap();
+                s.write_all(reply).unwrap();
+            }
+            seen
+        });
+        let base = format!("http://127.0.0.1:{port}");
+        let (a, _) = EngineJob::open();
+        let (b, _) = EngineJob::open();
+        assert_ne!(a.id, b.id, "every job has its own id");
+        assert!(a.id.starts_with(&format!("{}-", std::process::id())), "{}", a.id);
+        assert!(declare_engine_jobs(&base, "47321").is_some(), "the engine's reply comes back");
+        let a_id = a.id.clone();
+        drop(a);
+        declare_engine_jobs(&base, "47321");
+        let seen = server.join().unwrap();
+        assert_eq!(seen[0].0, "POST /earendel/jobs/declare HTTP/1.1");
+        let first: serde_json::Value = serde_json::from_str(&seen[0].1).unwrap();
+        assert_eq!(first["owner"], "47321", "the host names itself by its port: {first}");
+        let ids = |v: &serde_json::Value| v["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert!(ids(&first).contains(&a_id) && ids(&first).contains(&b.id), "{first}");
+        let second: serde_json::Value = serde_json::from_str(&seen[1].1).unwrap();
+        assert!(!ids(&second).contains(&a_id) && ids(&second).contains(&b.id), "a closed job is no longer declared: {second}");
     }
 }
 

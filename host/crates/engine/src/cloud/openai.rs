@@ -9,7 +9,7 @@
 use serde_json::{json, Map, Value};
 
 /// Fields of the translated request that are sent to OpenAI.
-const KEPT: [&str; 6] = ["model", "messages", "tools", "stream", "stream_options", "response_format"];
+const KEPT: [&str; 7] = ["model", "messages", "tools", "tool_choice", "stream", "stream_options", "response_format"];
 
 pub fn request(body: &Value, model: &str) -> Result<Value, String> {
     let empty = Map::new();

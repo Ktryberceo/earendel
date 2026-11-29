@@ -33,6 +33,27 @@ fn progress_is_per_model_with_speed_and_time_left() {
     assert_eq!(p.speed_bps, 0.0);
 }
 
+/// Audit 2026-11-29 (#8): a model downloaded again because its file failed its checksum says why
+/// on its row (`note`) while it downloads, through its progress and a failed attempt, and the note
+/// ends once it is downloaded.
+#[test]
+fn a_repair_says_why_on_the_row_until_the_model_is_downloaded() {
+    let d = Downloads::new();
+    d.set_note("qwen3-embedding:4b", Some("the file did not match its checksum: downloading it again"));
+    d.set_state("qwen3-embedding:4b", State::Downloading);
+    d.on_event_at("qwen3-embedding:4b", &json!({"digest": "sha256:a", "total": 1000u64, "completed": 10u64}), Instant::now());
+    let v = d.get("qwen3-embedding:4b").unwrap().to_json("qwen3-embedding:4b", "Arc Documenti", "embedding");
+    assert_eq!((v["state"].as_str(), v["note"].as_str()), (Some("downloading"), Some("the file did not match its checksum: downloading it again")), "{v}");
+    d.fail("qwen3-embedding:4b", "registry not reachable");
+    let v = d.get("qwen3-embedding:4b").unwrap().to_json("qwen3-embedding:4b", "Arc Documenti", "embedding");
+    assert!(v["note"].is_string() && v["error"] == "registry not reachable", "{v}");
+    d.set_state("qwen3-embedding:4b", State::Downloaded);
+    let v = d.get("qwen3-embedding:4b").unwrap().to_json("qwen3-embedding:4b", "Arc Documenti", "embedding");
+    assert!(v["note"].is_null(), "{v}");
+    let plain = d.get("qwen3-embedding:4b").unwrap();
+    assert!(plain.note.is_none());
+}
+
 #[test]
 fn one_download_per_model_at_a_time() {
     let d = Downloads::new();

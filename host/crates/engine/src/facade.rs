@@ -126,8 +126,13 @@ pub struct FacadeConfig {
     pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
     /// GB free on the models' disk; `None` reads it with `statvfs` (the tests set it).
     pub disk_free_gb: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
-    /// A developer job open longer than this counts as gone (a host that never closed it).
+    /// A developer job opened without its host (`owner`) that made no model request for this long
+    /// counts as gone (a host that never closed it).
     pub job_hold_max: Duration,
+    /// A job opened with its host (`owner`) counts as gone once that host has not declared its jobs
+    /// for this long (`POST /earendel/jobs/declare`, sent every minute): it crashed and nothing
+    /// restarted it. However long a job runs, a host alive keeps its hold.
+    pub job_declare_max: Duration,
     /// Pressure in this long after a model's load is the load's own and does not count.
     pub pressure_settle: Duration,
     /// Pressure below "warn" this long lifts the one-slot cap held pressure set: Heavy may load with
@@ -204,6 +209,7 @@ impl FacadeConfig {
             pressure: None,
             disk_free_gb: None,
             job_hold_max: JOB_HOLD_MAX,
+            job_declare_max: JOB_DECLARE_MAX,
             pressure_hold: Duration::from_secs(30),
             command_timeout: Duration::from_secs(30),
             pressure_settle: Duration::from_secs(60),
@@ -277,10 +283,12 @@ struct Inner {
     calm_since: Mutex<Option<Instant>>,
     /// When a model last started or finished loading.
     last_load: Mutex<Option<Instant>>,
-    /// Developer jobs open now (`POST /earendel/job/open`), when each opened.
-    jobs: Mutex<Vec<Instant>>,
+    /// Developer jobs open now (`POST /earendel/job/open`).
+    jobs: Mutex<Vec<JobOpen>>,
     /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
     light_held: AtomicBool,
+    /// When Light, busy or refused when a job opened, is sent away again ([`held_light_leaves`]).
+    light_leave_retry: Mutex<Option<Instant>>,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
     /// The level each recent chat turn ran at, by the turn id the chat filter puts in the options
     /// (`earendel_turn`): the page shows it beside the answer's model.
@@ -298,6 +306,8 @@ struct Inner {
     warming: crate::prewarm::Warming,
     /// Levels downloading because the person chose them ([`request_download`]): one thread each.
     chosen: Mutex<std::collections::HashSet<String>>,
+    /// Models downloaded again because their file failed its checksum ([`repair`]), until back.
+    repairs: Mutex<std::collections::HashSet<String>>,
     /// The long prompt being read now, for the status line under the message (`/earendel/reading`).
     reading: crate::prewarm::Reading,
     /// The chat answers in progress, by message id (`/earendel/reading`'s `working`).
@@ -309,6 +319,7 @@ pub struct Facade {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     downloads: Arc<Downloads>,
+    inner: Arc<Inner>,
 }
 
 impl Facade {
@@ -350,6 +361,7 @@ impl Facade {
             last_load: Mutex::new(None),
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
+            light_leave_retry: Mutex::new(None),
             meta: Mutex::new(HashMap::new()),
             applied: Mutex::new(std::collections::VecDeque::new()),
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
@@ -358,6 +370,7 @@ impl Facade {
             settle: Mutex::new(crate::policy::Settle::new(room_window, engine_settle)),
             warming: Default::default(),
             chosen: Default::default(),
+            repairs: Default::default(),
             reading: Default::default(),
             working: Default::default(),
         });
@@ -378,6 +391,7 @@ impl Facade {
                 }
                 relieve_pressure(&reaper_inner);
                 stand_in_leaves(&reaper_inner);
+                held_light_leaves(&reaper_inner);
                 apply_pending(&reaper_inner);
                 rewarm(&reaper_inner);
                 if let Some(v) = &reaper_inner.cfg.voice {
@@ -398,11 +412,19 @@ impl Facade {
             std::thread::Builder::new().name("background downloads".into()).spawn(move || background(&bg_inner, &s))?;
         }
         let downloads = inner.cfg.downloads.clone();
-        Ok(Facade { port, stop, threads: vec![server, reaper], downloads })
+        Ok(Facade { port, stop, threads: vec![server, reaper], downloads, inner })
     }
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// `(name, why)`: a catalog model whose file failed its checksum and was removed is downloaded
+    /// again now, in this run, its `/earendel/downloads` row saying `why` while it downloads
+    /// ([`repair`]). For the start's check, which runs on its own thread.
+    pub fn repairer(&self) -> Arc<dyn Fn(&str, &str) + Send + Sync> {
+        let inner = self.inner.clone();
+        Arc::new(move |name: &str, why: &str| repair(&inner, name, why))
     }
 
     pub fn stop(mut self) {
@@ -544,7 +566,9 @@ fn models_in(v: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-fn unload(inner: &Inner, id: &str) {
+/// `id` leaves memory with its chats' slots saved first, so a later question restores them
+/// ([`router_unload`]).
+fn unload(inner: &Inner, id: &str) -> Result<(), String> {
     if let Some(c) = &inner.cfg.slots {
         // Its chats are saved now, so a later question restores them.
         for line in c.save_all(inner.cfg.router_port, id) {
@@ -552,7 +576,41 @@ fn unload(inner: &Inner, id: &str) {
         }
         c.forget(id);
     }
-    let _ = router_post(inner, "/models/unload", &json!({"model": id}));
+    router_unload(inner, id)
+}
+
+/// Asks the router to unload `id`. Ok once it left memory: the router said so (2xx), or it refused
+/// a model it no longer lists in memory (nothing was left to unload). Only then is `id` counted out
+/// at once ([`loaded_now`]); a refusal is written to engine.log, `id` still counts as loaded, and
+/// the Err says what the router answered (audit 2026-11-29 #12: every answer was taken as success
+/// and the model counted gone for 30 s, so another could load beside it).
+fn router_unload(inner: &Inner, id: &str) -> Result<(), String> {
+    let why = match router_post(inner, "/models/unload", &json!({"model": id})) {
+        Ok((status, _)) if (200..300).contains(&status) => None,
+        Ok((status, body)) => Some(format!("llama-server answered HTTP {status}: {}", String::from_utf8_lossy(&body).chars().take(200).collect::<String>().trim())),
+        Err(e) => Some(e),
+    };
+    let gone = why.is_none() || router_models(inner).is_ok_and(|m| !m.iter().any(|(m, s)| m == id && in_memory(s)));
+    if gone {
+        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), Instant::now());
+        return Ok(());
+    }
+    let why = why.unwrap_or_default();
+    eprintln!("[earendel-engine] {id} not unloaded: {why}; it still counts as loaded");
+    Err(why)
+}
+
+/// A refused unload of a model whose keep had ended ([`reap`], [`leave`]) is tried again this long
+/// after (ten reaper ticks), not at every tick.
+fn unload_retry(inner: &Inner) -> Duration {
+    inner.cfg.reaper_interval * 10
+}
+
+/// `id`'s unload was refused after its keep was removed: it gets a deadline again, so the reaper
+/// tries once more ([`unload_retry`]); a request that came meanwhile keeps its own entry.
+fn retry_unload_later(inner: &Inner, id: &str) {
+    let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+    keep.entry(id.to_string()).or_insert_with(|| Keep { deadline: Instant::now().checked_add(unload_retry(inner)), ..Keep::default() });
 }
 
 fn reap(inner: &Inner) {
@@ -566,7 +624,9 @@ fn reap(inner: &Inner) {
         due
     };
     for id in due {
-        unload(inner, &id);
+        if unload(inner, &id).is_err() {
+            retry_unload_later(inner, &id);
+        }
     }
 }
 
@@ -845,14 +905,15 @@ pub fn internal_call(body: &Value) -> bool {
 
 /// One model in memory: `by`, a chat level not loaded, takes the place of the chat levels in `leave`.
 /// They unload, then `by` loads at once, and engine.log says how long each part took (the person
-/// waits for both). False when this is not a switch of levels: the request loads `by` as usual.
-fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[String]) -> bool {
+/// waits for both). False when this is not a switch of levels: the request loads `by` as usual. Err
+/// when a level did not leave ([`send_away`]): `by` is not loaded beside it.
+fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[String]) -> Result<bool, String> {
     let chat = |id: &str| v.model(id).is_some_and(|m| m.role.chat());
     if !chat(by) || v.model(by).is_some_and(|m| m.loaded) || !leave.iter().any(|m| chat(m)) {
-        return false;
+        return Ok(false);
     }
     let started = Instant::now();
-    send_away(inner, v, by, leave);
+    send_away(inner, v, by, leave)?;
     let unloaded = started.elapsed().as_secs_f64();
     choose_slots(inner, by);
     let loading_from = Instant::now();
@@ -862,11 +923,11 @@ fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[Strin
     match outcome {
         Ok(()) => {
             eprintln!("[earendel-engine] level switch {from} -> {by}: unloaded in {unloaded:.1} s, loaded in {loaded:.1} s, {:.1} s in all", started.elapsed().as_secs_f64());
-            true
+            Ok(true)
         }
         Err(err) => {
             eprintln!("[earendel-engine] level switch {from} -> {by}: unloaded in {unloaded:.1} s, load failed after {loaded:.1} s ({err}); the request loads it");
-            false
+            Ok(false)
         }
     }
 }
@@ -884,15 +945,24 @@ fn policy_log(inner: &Inner) {
 }
 
 /// Unloads the idle models a decision sends away so `id` loads; a resident leaves only for the
-/// person's choice or, Light, for Heavy.
-fn send_away(inner: &Inner, v: &crate::policy::View, id: &str, unload_ids: &[String]) {
+/// person's choice or, Light, for Heavy. Err when one did not leave (the router refused its unload,
+/// audit 2026-11-29 #12): `id` must not load beside it, and the sentence says what happened and what
+/// to do; the model still counts as loaded for the next decision.
+fn send_away(inner: &Inner, v: &crate::policy::View, id: &str, unload_ids: &[String]) -> Result<(), String> {
     for m in unload_ids {
         let how = if v.model(m).is_some_and(|x| x.resident) { "unloaded explicitly" } else { "unloaded" };
         let gb = v.model(m).map_or(0.0, |x| x.gb);
         eprintln!("[earendel-engine] {m} {how} to make room for {id} ({gb:.1} GB; {} GB read)", v.reading.strict_gb.map_or("?".into(), |a| format!("{a:.1}")));
-        unload(inner, m);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(m.clone(), Instant::now());
+        if let Err(why) = unload(inner, m) {
+            return Err(trf!("{} non si carica: {} non ha lasciato la memoria ({}). Riprova tra poco; se succede ancora, riavvia Earendel.", label_of(inner, id), label_of(inner, m), why));
+        }
     }
+    Ok(())
+}
+
+/// What the person calls the catalog model with router id `id` (its level), else the id.
+fn label_of(inner: &Inner, id: &str) -> String {
+    catalog_now(inner).entries.iter().find(|e| e.router_id() == id).map(|e| e.role.label().to_string()).unwrap_or_else(|| id.to_string())
 }
 
 /// A request is about to load `id` (the router loads it with the request): engine.log says so with
@@ -915,20 +985,22 @@ fn keep_forever(inner: &Inner, id: &str) {
 
 /// Before `id` is used by a caller that did not ask [`crate::policy::Policy::admit`]: the idle models
 /// the policy sends away so it fits ([`crate::policy::Policy::room_for`]), none when it cannot fit.
-fn make_room(inner: &Inner, id: &str, explicit: bool) {
+/// Err when one of them did not leave ([`send_away`], audit 2026-11-29 #12): `id` must not load
+/// beside it, so the caller refuses its request (or skips its load) with the sentence.
+fn make_room(inner: &Inner, id: &str, explicit: bool) -> Result<(), String> {
     if inner.cfg.memory_budget_gb.is_none() && inner.cfg.available_memory.is_none() {
-        return;
+        return Ok(());
     }
-    let Ok(models) = router_models(inner) else { return };
+    let Ok(models) = router_models(inner) else { return Ok(()) };
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
-        return;
+        return Ok(());
     }
     if inner.light_held.load(Ordering::SeqCst) && is_light(inner, id) {
         eprintln!("[earendel-engine] {id} loaded on request during a job (a chat message)");
     }
     let v = view(inner, &models);
     let leave = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).room_for(&v, id, explicit);
-    send_away(inner, &v, id, &leave);
+    send_away(inner, &v, id, &leave)
 }
 
 /// macOS's memory pressure held at "warn" or worse for [`FacadeConfig::pressure_hold`]: an idle
@@ -975,9 +1047,11 @@ fn relieve_pressure(inner: &Inner) {
         }
         if idle {
             eprintln!("[earendel-engine] memory pressure held {:.0} s: {id} unloaded, back with one slot", started.elapsed().as_secs_f64());
-            inner.pressure_capped.store(true, Ordering::SeqCst);
-            unload(inner, &id);
-            *since = None;
+            // Refused: the pressure still holds, and the next tick tries again.
+            if unload(inner, &id).is_ok() {
+                inner.pressure_capped.store(true, Ordering::SeqCst);
+                *since = None;
+            }
         } else {
             let mut step = inner.step_down.lock().unwrap_or_else(|e| e.into_inner());
             if step.is_none() {
@@ -1004,9 +1078,43 @@ fn stand_in_leaves(inner: &Inner) {
         return;
     }
     eprintln!("[earendel-engine] {id} unloaded: it stood in for another level and is not the level in use; it comes back with one slot");
-    inner.pressure_capped.store(true, Ordering::SeqCst);
-    unload(inner, &id);
-    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+    match unload(inner, &id) {
+        Ok(()) => inner.pressure_capped.store(true, Ordering::SeqCst),
+        // Still loaded: it leaves at a later tick.
+        Err(_) => *inner.stand_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(id),
+    }
+}
+
+/// Light a job could not send away when it opened ([`job_open`]): busy then, it leaves once its
+/// requests end; refused by the router (audit 2026-11-29 #12), it is tried again every
+/// [`unload_retry`] until it leaves. A job that ended, or a Light no longer loaded, ends it.
+fn held_light_leaves(inner: &Inner) {
+    // Its lock is never held while waiting for the room lock ([`job_open`] takes it with the room held).
+    let set = |at: Option<Instant>| *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) = at;
+    let Some(at) = *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+    if !inner.light_held.load(Ordering::SeqCst) {
+        return set(None);
+    }
+    if Instant::now() < at {
+        return;
+    }
+    let Some(light_id) = catalog_now(inner).entries.iter().find(|e| e.role == Role::Light).map(Entry::router_id) else { return set(None) };
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(models) = router_models(inner) else { return };
+    if !loaded_now(inner, &models, &light_id) {
+        return set(None);
+    }
+    // A chat message answered by Light now: tried at the next tick after it.
+    if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&light_id).is_some_and(|k| k.inflight > 0) {
+        return;
+    }
+    match unload(inner, &light_id) {
+        Ok(()) => {
+            eprintln!("[earendel-engine] {light_id} unloaded for the job on a later try");
+            set(None);
+        }
+        Err(_) => set(Instant::now().checked_add(unload_retry(inner))),
+    }
 }
 
 /// Heavy waiting to step down ([`relieve_pressure`]) and idle now: unloaded, back with one slot.
@@ -1021,8 +1129,10 @@ fn step_down_when_idle(inner: &Inner) -> bool {
     *step = None;
     drop(step);
     eprintln!("[earendel-engine] {id} unloaded {:.0} s after held pressure called for it, once its requests ended: back with one slot", since.elapsed().as_secs_f64());
-    unload(inner, &id);
-    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+    // A refusal is in engine.log and the requests waiting for the step-down go on with the slots it
+    // has; it is not dropped: while the pressure holds, [`relieve_pressure`]'s next tick finds this
+    // Heavy idle with its slots and sends it away again (its hold already passed), until it leaves.
+    let _ = unload(inner, &id);
     true
 }
 
@@ -1038,29 +1148,53 @@ fn wait_for_step_down(inner: &Inner, id: &str) {
     }
 }
 
-/// A developer job open longer than this no longer holds Light out (a host that never closed it).
+/// One developer job open in the engine (audit 2026-11-29, #7). The host's jobs come with their id
+/// and their host (`{"id": …, "owner": …}` on open and close; the owner is the host's port, the same
+/// after a restart). Such a job stays open until its close, until its host's declaration
+/// (`POST /earendel/jobs/declare`, sent when the host starts and every minute) no longer lists it, or
+/// until that host has been silent for `job_declare_max`: a job of any length keeps its hold, a
+/// crashed host's jobs end when it starts again (or when nothing restarts it), and another host
+/// never ends them. A job without an owner (an older caller) ends `job_hold_max` after its last
+/// model request.
+#[derive(Debug, Clone)]
+struct JobOpen {
+    id: Option<String>,
+    owner: Option<String>,
+    /// The opening, then its owner's last declaration listing it; without an owner, the last model
+    /// request ([`touch_jobs`]).
+    seen: Instant,
+}
+
+/// A short printable name (a job's `id`, its host's `owner`), or none.
+fn short_name(v: &Value) -> Option<String> {
+    v.as_str().map(str::trim).filter(|id| !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)).map(str::to_string)
+}
+
+/// A developer job without an owner no longer holds Light out after this long without a request.
 const JOB_HOLD_MAX: Duration = Duration::from_secs(3 * 3600);
+/// A host that declared nothing for this long (five of its declarations) no longer holds jobs open.
+const JOB_DECLARE_MAX: Duration = Duration::from_secs(5 * 60);
 
 fn is_light(inner: &Inner, id: &str) -> bool {
     catalog_now(inner).entries.iter().any(|e| e.router_id() == id && e.role == Role::Light)
 }
 
-/// Developer jobs open now: one with no model request for longer than `job_hold_max` is dropped,
-/// wherever jobs are counted (audit 2026-11-29: they were dropped only while Light was held out, so
-/// a job never closed kept the engine busy for good in one-model mode). The hold runs from the last
-/// request ([`touch_jobs`]), never from the opening: a job slower than the hold is not cut.
+/// Developer jobs open now, wherever jobs are counted (audit 2026-11-29: they were dropped only
+/// while Light was held out, so a job never closed kept the engine busy for good in one-model mode).
+/// A job whose host has been silent for `job_declare_max` is dropped; one without a host, after
+/// `job_hold_max` without a model request ([`JobOpen`]).
 fn open_jobs(inner: &Inner) -> usize {
     let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-    jobs.retain(|opened| opened.elapsed() < inner.cfg.job_hold_max);
+    jobs.retain(|j| j.seen.elapsed() < if j.owner.is_some() { inner.cfg.job_declare_max } else { inner.cfg.job_hold_max });
     jobs.len()
 }
 
-/// A model request starts or ends: the open jobs' holds run again from now. Requests carry no job
-/// id, so any request refreshes every open job; a job the host never closed still goes
-/// `job_hold_max` after the last request.
+/// A model request starts or ends: the holds of the jobs without a host run again from now.
+/// Requests carry no job id, so any request refreshes every such job; one the host never closed
+/// still goes `job_hold_max` after the last request. A job with a host lives by its declarations.
 fn touch_jobs(inner: &Inner) {
     let now = Instant::now();
-    inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().for_each(|t| *t = now);
+    inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().filter(|j| j.owner.is_none()).for_each(|j| j.seen = now);
 }
 
 /// Whether Light is still kept out for open jobs; holds older than `job_hold_max` are dropped.
@@ -1095,8 +1229,7 @@ fn reload_with_room(inner: &Inner, why: &str) {
         return;
     }
     eprintln!("[earendel-engine] {id} unloaded to load again with {planned} slots ({why}; {now} now)");
-    unload(inner, &id);
-    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+    let _ = unload(inner, &id);
 }
 
 /// A developer job opens (the host, before its first model call). Light only serves the chat, so
@@ -1105,10 +1238,15 @@ fn reload_with_room(inner: &Inner, why: &str) {
 /// Heavy that would get more slots without Light beside it is unloaded to load again with them
 /// (final22: Light's 11 GB stayed loaded, unused, while four helpers waited for Heavy's one slot).
 /// A chat message during the job loads Light on request, as always.
-fn job_open(inner: &Inner) {
+fn job_open(inner: &Inner, id: Option<String>, owner: Option<String>) {
     let open = {
         let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        jobs.push(Instant::now());
+        if let Some(j) = id.as_ref().and_then(|id| jobs.iter_mut().find(|j| j.id.as_ref() == Some(id) && j.owner == owner)) {
+            j.seen = Instant::now();
+            eprintln!("[earendel-engine] job {} opened again ({} open): counted once", id.as_deref().unwrap_or(""), jobs.len());
+            return;
+        }
+        jobs.push(JobOpen { id, owner, seen: Instant::now() });
         jobs.len()
     };
     if inner.light_held.load(Ordering::SeqCst) {
@@ -1144,11 +1282,18 @@ fn job_open(inner: &Inner) {
     let light_id = light.router_id();
     if loaded(&light_id) && idle(&light_id) {
         eprintln!("[earendel-engine] job opened ({open} open): {light_id} unloaded for the job (pressure {level}, {} has {slots} slots)", heavy.router_id());
-        unload(inner, &light_id);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(light_id.clone(), Instant::now());
+        if unload(inner, &light_id).is_err() {
+            // Still loaded beside Heavy: tried again a little later while the job holds it out.
+            eprintln!("[earendel-engine] {light_id} is tried again in {:.0} s while the job runs", unload_retry(inner).as_secs_f64());
+            *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now().checked_add(unload_retry(inner));
+        }
     } else {
         eprintln!("[earendel-engine] job opened ({open} open): {light_id} kept out for the job, {} (pressure {level}, {} has {slots} slots)",
             if loaded(&light_id) { "unloaded once idle" } else { "not loaded" }, heavy.router_id());
+        if loaded(&light_id) {
+            // [`held_light_leaves`] waits for its running requests to end, then sends it away.
+            *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
     }
     // A loaded Heavy runs the job as it is: it is never unloaded only for more slots or room (final
     // build, «two»: every job paid «unloaded to load again with the room Light left», 25.4 GB read
@@ -1159,16 +1304,65 @@ fn job_open(inner: &Inner) {
     }
 }
 
-/// A developer job closes. With the last one, Light may load again: [`rewarm`] brings it back when
-/// it fits, and an idle Heavy loaded with Light's room is unloaded so both load again side by side.
-fn job_close(inner: &Inner) {
+/// A developer job closes: the one with that id and host, or without an id the last one opened
+/// without one (an id not open closes nothing else). With the last one, Light may load again.
+fn job_close(inner: &Inner, id: Option<String>, owner: Option<String>) {
     let open = {
         let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        jobs.pop();
+        let at = match &id {
+            Some(id) => jobs.iter().position(|j| j.id.as_ref() == Some(id) && j.owner == owner),
+            None => jobs.iter().rposition(|j| j.id.is_none()),
+        };
+        match at {
+            Some(i) => {
+                jobs.remove(i);
+            }
+            None => {
+                eprintln!("[earendel-engine] job close for {}: not open ({} open)", id.as_deref().unwrap_or("a job without id"), jobs.len());
+                return;
+            }
+        }
         jobs.len()
     };
-    if open > 0 || !inner.light_held.swap(false, Ordering::SeqCst) {
+    if open > 0 {
         eprintln!("[earendel-engine] job closed ({open} open)");
+        return;
+    }
+    release_after_jobs(inner);
+}
+
+/// A host's jobs (`POST /earendel/jobs/declare`, `{"owner": …, "ids": [...]}`), sent when it starts
+/// and every minute: they replace that host's jobs. One of its jobs not listed (it crashed and
+/// started again) ends now, a listed one stays open from now, and one not open yet (the engine
+/// restarted) opens. Other hosts' jobs are left as they are.
+fn jobs_declare(inner: &Inner, owner: String, ids: Vec<String>) {
+    let owner = Some(owner);
+    let (dropped, added) = {
+        let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let before = jobs.len();
+        jobs.retain(|j| j.owner != owner || j.id.as_ref().is_some_and(|id| ids.contains(id)));
+        let dropped = before - jobs.len();
+        let now = Instant::now();
+        jobs.iter_mut().filter(|j| j.owner == owner).for_each(|j| j.seen = now);
+        let added: Vec<String> = ids.iter().filter(|id| !jobs.iter().any(|j| j.owner == owner && j.id.as_ref() == Some(*id))).cloned().collect();
+        (dropped, added)
+    };
+    if dropped > 0 {
+        eprintln!("[earendel-engine] the host on {} declared {} job(s): {dropped} no longer open (a host that ended without closing them)", owner.as_deref().unwrap_or(""), ids.len());
+    }
+    for id in added {
+        job_open(inner, Some(id), owner.clone());
+    }
+    if open_jobs(inner) == 0 && dropped > 0 {
+        release_after_jobs(inner);
+    }
+}
+
+/// No job is open any more: Light may load again. [`rewarm`] brings it back when it fits, and an
+/// idle Heavy loaded with Light's room is unloaded so both load again side by side.
+fn release_after_jobs(inner: &Inner) {
+    if !inner.light_held.swap(false, Ordering::SeqCst) {
+        eprintln!("[earendel-engine] job closed (0 open)");
         return;
     }
     let cat = catalog_now(inner);
@@ -1188,8 +1382,7 @@ fn job_close(inner: &Inner) {
     };
     if !loaded(&light_id) && loaded(&heavy_id) && heavy_idle && room_for_light {
         eprintln!("[earendel-engine] job closed: {heavy_id} unloaded so {light_id} fits again; both load again");
-        unload(inner, &heavy_id);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(heavy_id, Instant::now());
+        let _ = unload(inner, &heavy_id);
     } else {
         eprintln!("[earendel-engine] job closed: {light_id} may load again");
     }
@@ -1243,7 +1436,10 @@ fn rewarm(inner: &Inner) {
     if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).values().any(|k| k.inflight > 0) {
         return;
     }
-    send_away(inner, &v, &id, &leave);
+    if let Err(why) = send_away(inner, &v, &id, &leave) {
+        eprintln!("[earendel-engine] {id} not loaded again: {why}");
+        return;
+    }
     choose_slots(inner, &id);
     let need = v.model(&id).map_or(0.0, |m| m.gb);
     let used: f64 = v.models.iter().filter(|m| m.loaded).map(|m| m.gb).sum();
@@ -1262,32 +1458,49 @@ struct InFlight<'a> {
 }
 
 impl<'a> InFlight<'a> {
-    fn new(inner: &'a Inner, id: &str, requested: &Value) -> InFlight<'a> {
+    fn new(inner: &'a Inner, id: &str, requested: &Value) -> Result<InFlight<'a>, String> {
         InFlight::enter(inner, id, requested, false)
     }
 
     /// A preload: the person asked for this model, so it may send Heavy away ([`make_room`]).
-    fn preload(inner: &'a Inner, id: &str, requested: &Value) -> InFlight<'a> {
+    fn preload(inner: &'a Inner, id: &str, requested: &Value) -> Result<InFlight<'a>, String> {
         InFlight::enter(inner, id, requested, true)
     }
 
-    fn enter(inner: &'a Inner, id: &str, requested: &Value, explicit: bool) -> InFlight<'a> {
+    /// Err when a model sent away to make room for `id` did not leave ([`make_room`]): nothing is
+    /// marked, and the caller must not use `id` (the router would load it beside that model).
+    fn enter(inner: &'a Inner, id: &str, requested: &Value, explicit: bool) -> Result<InFlight<'a>, String> {
         wait_for_step_down(inner, id);
         touch_jobs(inner);
-        {
+        let (fresh, used_before) = {
             let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+            let fresh = !keep.contains_key(id);
             let k = keep.entry(id.into()).or_default();
             k.inflight += 1;
-            k.last_used = Some(Instant::now());
-        }
+            (fresh, k.last_used.replace(Instant::now()))
+        };
         {
             let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
             choose_slots(inner, id);
-            make_room(inner, id, explicit);
+            if let Err(why) = make_room(inner, id, explicit) {
+                eprintln!("[earendel-engine] {id} not used: {why}");
+                // The mark undone as it was: no deadline set, no keep left for a model never used.
+                let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(k) = keep.get_mut(id) {
+                    k.inflight = k.inflight.saturating_sub(1);
+                    if k.inflight == 0 {
+                        k.last_used = used_before;
+                    }
+                    if fresh && k.inflight == 0 && !k.forever && k.deadline.is_none() {
+                        keep.remove(id);
+                    }
+                }
+                return Err(why);
+            }
             // The router loads it with this request if it is not loaded.
             inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         }
-        InFlight { inner, id: id.into(), keep: keep_alive(requested) }
+        Ok(InFlight { inner, id: id.into(), keep: keep_alive(requested) })
     }
 }
 
@@ -1364,8 +1577,8 @@ fn leave(inner: &Inner, id: &str, requested_keep: Option<Option<Duration>>) {
             }
             now
         };
-        if unload_now {
-            unload(inner, id);
+        if unload_now && unload(inner, id).is_err() {
+            retry_unload_later(inner, id);
         }
     }
 }
@@ -1407,18 +1620,38 @@ fn on_request(inner: &Inner, e: &Entry) -> bool {
         && inner.cfg.store.resolve(e).is_err()
 }
 
+/// A model whose file failed its checksum and was removed (the start's check, audit 2026-11-29 #8)
+/// is downloaded again now, as a level the person chose is ([`request_download`]): its row says
+/// `why` until it is downloaded, a failure is tried again, a pause ends it and the bar's resume
+/// starts it again. With downloads off its row fails with `why` and what to do instead.
+fn repair(inner: &Arc<Inner>, name: &str, why: &str) {
+    let Some(e) = catalog_now(inner).entries.iter().find(|e| e.name == name).cloned() else { return };
+    if inner.cfg.registry.is_empty() {
+        inner.cfg.downloads.fail(&e.name, &trf!("{}. I download sono spenti su questo Mac: con \"allow_pull\": true in model-engine.json e un riavvio di Earendel si scarica di nuovo.", why));
+        return;
+    }
+    inner.cfg.downloads.set_note(&e.name, Some(why));
+    inner.repairs.lock().unwrap_or_else(|p| p.into_inner()).insert(e.name.clone());
+    request_download_because(inner, &e, "its file failed its checksum");
+}
+
 /// The person chose `e` (the chat's model selector, Impostazioni › Modelli): its download starts now,
 /// with its progress in `/earendel/downloads` and in the stand-in's note. One thread per model; a
 /// failure is tried again after `retry_after`, as the background's models are; a pause ends it, and
 /// the bar's resume starts it again ([`resume_chosen`]).
 fn request_download(inner: &Arc<Inner>, e: &Entry) {
+    request_download_because(inner, e, "the person chose it");
+}
+
+/// [`request_download`], its log line saying `why`.
+fn request_download_because(inner: &Arc<Inner>, e: &Entry, why: &str) {
     if !inner.chosen.lock().unwrap_or_else(|p| p.into_inner()).insert(e.name.clone()) {
         return;
     }
     if !inner.cfg.downloads.paused() {
         inner.cfg.downloads.set_state(&e.name, State::Downloading);
     }
-    eprintln!("[earendel-engine] {} downloads because the person chose it", e.name);
+    eprintln!("[earendel-engine] {} downloads because {why}", e.name);
     let (inner, e) = (inner.clone(), e.clone());
     let spawned = std::thread::Builder::new().name("download on request".into()).spawn({
         let (inner, e) = (inner.clone(), e.clone());
@@ -1426,7 +1659,10 @@ fn request_download(inner: &Arc<Inner>, e: &Entry) {
             loop {
                 // No setup check stands before this one (a level chosen in the chat): the background's floor.
                 match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause, DOWNLOAD_DISK_FLOOR_GB) {
-                    Ok(()) => break,
+                    Ok(()) => {
+                        inner.repairs.lock().unwrap_or_else(|p| p.into_inner()).remove(&e.name);
+                        break;
+                    }
                     Err(err) if err == crate::pull::PAUSED || inner.cfg.downloads.paused() => break,
                     Err(err) => eprintln!("[earendel-engine] download of {} failed: {err}; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs()),
                 }
@@ -1446,9 +1682,11 @@ fn request_download(inner: &Arc<Inner>, e: &Entry) {
     }
 }
 
-/// The bar's resume: a level the person chose and whose download stopped (paused, failed) goes on.
+/// The bar's resume: a level the person chose, or a model being repaired ([`repair`]), whose download
+/// stopped (paused, failed) goes on.
 fn resume_chosen(inner: &Arc<Inner>) {
-    for e in catalog_now(inner).entries.iter().filter(|e| on_request(inner, e)) {
+    let repairs = inner.repairs.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for e in catalog_now(inner).entries.iter().filter(|e| on_request(inner, e) || repairs.contains(&e.name)) {
         if inner.cfg.downloads.get(&e.name).is_some_and(|p| matches!(p.state, State::Paused | State::Failed | State::Downloading)) {
             request_download(inner, e);
         }
@@ -1832,7 +2070,8 @@ fn revive_once(inner: &Inner, id: &str) -> bool {
         recent.push(Instant::now());
     }
     eprintln!("[earendel-engine] {id}: its llama-server is gone (connection refused) while the router lists it as loaded; reloading it");
-    unload(inner, id);
+    // A refused unload is in engine.log; the load below says whether the model is back.
+    let _ = unload(inner, id);
     load(inner, id).is_ok()
 }
 
@@ -1881,7 +2120,14 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
         return complete_local(inner, body, mode, peer, None);
     }
     let started = match &inner.cfg.cloud {
-        Some(cloud) => cloud.start(&name, &body, mode),
+        Some(cloud) => {
+            // The cloud's copy: a fallback to the local model below starts from the request as sent.
+            let mut sent = body.clone();
+            if mode == Mode::Chat && answer_now(&mut sent, true) {
+                eprintln!("[earendel-engine] {MAX_TOOL_ROUNDS} tool rounds in this turn: {name} answers without another call");
+            }
+            cloud.start(&name, &sent, mode)
+        }
         None => Err(tr("i modelli cloud non sono disponibili in questo motore").to_string()),
     };
     match started {
@@ -1902,37 +2148,36 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
 /// an error and no answer: live test final15, six web searches in a row).
 pub const MAX_TOOL_ROUNDS: usize = 4;
 
-/// The chat's web tools (Open WebUI's): the rounds [`answer_now`] counts.
-const CHAT_WEB_TOOLS: [&str; 2] = ["search_web", "fetch_url"];
+/// A request of a developer job's tool loop (the job crate's [`earendel_job::ollama::JOB_MARK`]):
+/// one long turn of tool calls, whose tools are never taken away. The mark stays in the engine:
+/// the requests built for llama-server and the cloud providers carry only the fields they name.
+fn job_request(body: &Value) -> bool {
+    body[earendel_job::ollama::JOB_MARK] == json!(true)
+}
 
 /// A chat turn that already made [`MAX_TOOL_ROUNDS`] rounds of tool calls since the person's last
-/// message goes to the model without tools, with a note to answer from what it found.
+/// message is asked to answer from what it found, so it never reaches Open WebUI's stop at six
+/// («Tool-call limit reached», no text: live test final15, collaudo-finale g4 and h1, LEARNINGS
+/// final27y). Every round counts, whatever its tools. A job's request ([`job_request`], live test
+/// final20: seventeen job requests went out without tools) keeps its tools.
 ///
-/// Only the chat page's turns are held: a developer job is one long turn of other tools (live test
-/// final20: seventeen job requests went out without tools). A request is the chat page's when Open
-/// WebUI's web tools ([`CHAT_WEB_TOOLS`]) are offered or called in it; the host's own callers never
-/// use those names (the job's search is `web_search`). There every round counts, whatever its tools
-/// (collaudo-finale g4 and h1, LEARNINGS final27y: rounds of document or file tools reached Open
-/// WebUI's stop at six and the turn ended with «Tool-call limit reached» and no text). Elsewhere only
-/// rounds whose calls are all web tools count, as before. A chat with web search switched off offers
-/// no such tool and is not recognised: Open WebUI's own stop is still its limit.
-fn answer_now(body: &mut Value) -> bool {
+/// The local engine gets the request without tools. A cloud provider (`keep_tools`) gets them still
+/// defined with `tool_choice` "none": Anthropic refuses `tool_use` blocks without their tools, and
+/// every provider's translation turns "none" into its own form (audit 2026-11-29: cloud requests
+/// skipped this stop, and a chat with web search off was not recognised as a chat).
+fn answer_now(body: &mut Value, keep_tools: bool) -> bool {
+    if job_request(body) {
+        return false;
+    }
     let Some(messages) = body["messages"].as_array() else { return false };
     let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
-    let web = |n: Option<&str>| n.is_some_and(|n| CHAT_WEB_TOOLS.contains(&n));
-    let calls = |m: &Value| -> Vec<Value> { if m["role"] == "assistant" { m["tool_calls"].as_array().cloned().unwrap_or_default() } else { Vec::new() } };
-    let offered = body["tools"].as_array().is_some_and(|t| t.iter().any(|t| web(t["function"]["name"].as_str())));
-    let called = messages[start..].iter().any(|m| calls(m).iter().any(|c| web(c["function"]["name"].as_str())));
-    let chat_page = offered || called;
-    let counted = |m: &Value| {
-        let c = calls(m);
-        !c.is_empty() && (chat_page || c.iter().all(|c| web(c["function"]["name"].as_str())))
-    };
-    let rounds = messages[start..].iter().filter(|m| counted(m)).count();
+    let rounds = messages[start..].iter().filter(|m| m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|c| !c.is_empty())).count();
     if rounds < MAX_TOOL_ROUNDS || body.get("tools").is_none_or(|t| t.as_array().is_none_or(Vec::is_empty)) {
         return false;
     }
-    if let Some(o) = body.as_object_mut() {
+    if keep_tools {
+        body["tool_choice"] = json!("none");
+    } else if let Some(o) = body.as_object_mut() {
         o.remove("tools");
     }
     if let Some(messages) = body["messages"].as_array_mut() {
@@ -2066,7 +2311,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             extra = Some(format!("{}{note}", extra.unwrap_or_default()));
         }
     }
-    if mode == Mode::Chat && answer_now(&mut body) {
+    if mode == Mode::Chat && answer_now(&mut body, false) {
         eprintln!("[earendel-engine] {} tool rounds in this turn: answering without tools", MAX_TOOL_ROUNDS);
     }
     let mut name = body["model"].as_str().unwrap_or("").to_string();
@@ -2128,11 +2373,17 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         policy_log(inner);
         match decision {
             crate::policy::Decision::Use { id: by, unload: leave, note: why } => {
-                if inner.cfg.one_model && level_switch(inner, &v, &by, &leave) {
+                let switched = if inner.cfg.one_model { level_switch(inner, &v, &by, &leave) } else { Ok(false) };
+                match switched {
                     // Loaded already: nothing left for the request to load.
-                } else {
-                    send_away(inner, &v, &by, &leave);
-                    says_it_loads(&v, &by);
+                    Ok(true) => {}
+                    Ok(false) => {
+                        if let Err(why) = send_away(inner, &v, &by, &leave) {
+                            return Response::error(503, &why);
+                        }
+                        says_it_loads(&v, &by);
+                    }
+                    Err(why) => return Response::error(503, &why),
                 }
                 if let Some(n) = &why {
                     if n.resident {
@@ -2186,14 +2437,21 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             // Unloading a model still downloading never unloads its stand-in.
             if !stand_in_for_pending {
                 inner.keep.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-                unload(inner, &id);
+                if let Err(why) = unload(inner, &id) {
+                    // Still loaded, its keep gone: the reaper tries again a little later.
+                    retry_unload_later(inner, &id);
+                    return Response::error(502, &trf!("{} non è stato tolto dalla memoria: {}. Riprova tra poco; se succede ancora, riavvia Earendel.", name, why));
+                }
             }
             "unload"
         } else if deferred {
             // A resident that does not fit now is loaded by [`rewarm`] once it does.
             "deferred"
         } else {
-            let guard = InFlight::preload(inner, &id, &body["keep_alive"]);
+            let guard = match InFlight::preload(inner, &id, &body["keep_alive"]) {
+                Ok(g) => g,
+                Err(why) => return Response::error(503, &why),
+            };
             if let Err(e) = load(inner, &id) {
                 drop(guard);
                 return Response::error(500, &e);
@@ -2264,7 +2522,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     // Bounded by the facade (no bound of the caller's): a cut answer says so.
     let bounded_here = translate::default_cap(&body, &r.params);
     let say_cut = bounded_here && body["format"].is_null();
-    let guard = InFlight::enter(inner, &id, &body["keep_alive"], explicit && id == r.entry.router_id());
+    let guard = match InFlight::enter(inner, &id, &body["keep_alive"], explicit && id == r.entry.router_id()) {
+        Ok(g) => g,
+        Err(why) => return Response::error(503, &why),
+    };
     // The chat this request continues; its saved slot is restored if the model holds another one.
     // Every slot busy (a job's turn writing): it waits here for one, while the caller stays, so the
     // chat in that slot is saved before this one replaces it (collaudo 2026-11-25, `slots`).
@@ -2700,7 +2961,10 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
     }
     let waited = asked.elapsed().as_secs_f64();
     eprintln!("[earendel-engine] prewarm {id}: starts reading after {waited:.1} s waiting for the engine");
-    let guard = InFlight::new(inner, id, &body["keep_alive"]);
+    let guard = match InFlight::new(inner, id, &body["keep_alive"]) {
+        Ok(g) => g,
+        Err(why) => return done(&format!("not read ahead: {why}")),
+    };
     let chat = inner.cfg.slots.as_ref().and_then(|c| {
         c.acquire_start(inner.cfg.router_port, id, &request).map(|lease| {
             if let Some(what) = &lease.note {
@@ -2866,7 +3130,9 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
             policy_log(inner);
             match decision {
                 crate::policy::Decision::Use { id: by, unload: leave, .. } if by == id => {
-                    send_away(inner, &v, &id, &leave);
+                    if let Err(why) = send_away(inner, &v, &id, &leave) {
+                        return Response::error(503, &why);
+                    }
                     says_it_loads(&v, &id);
                     if waited {
                         eprintln!("[earendel-engine] {id} loads after waiting {:.0} s for swap to settle", sent.elapsed().as_secs_f64());
@@ -2902,7 +3168,10 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         Ok(v) => v,
         Err(e) => return Response::error(400, &e),
     };
-    let _guard = InFlight::new(inner, &id, &body["keep_alive"]);
+    let _guard = match InFlight::new(inner, &id, &body["keep_alive"]) {
+        Ok(g) => g,
+        Err(why) => return Response::error(503, &why),
+    };
     // A whole document's pieces on the CPU take longer than a command (final22: the 30 s of a
     // command cut the embedding twice, "os error 35", and the attached file was never indexed).
     let within = WAIT_LIMIT;
@@ -3285,11 +3554,16 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
                     eprintln!("[earendel-engine] {} downloaded; it loads once it fits in the memory available", e.name);
                 } else if inner.cfg.warm_after_download.contains(&e.name) {
                     let id = e.router_id();
-                    let guard = InFlight::new(inner, &id, &json!(-1));
-                    if let Err(err) = load(inner, &id) {
-                        eprintln!("[earendel-engine] {} downloaded, not loaded: {err}", e.name);
+                    match InFlight::new(inner, &id, &json!(-1)) {
+                        Ok(guard) => {
+                            if let Err(err) = load(inner, &id) {
+                                eprintln!("[earendel-engine] {} downloaded, not loaded: {err}", e.name);
+                            }
+                            drop(guard);
+                        }
+                        // Its next request loads it, once the model that stayed has left.
+                        Err(why) => eprintln!("[earendel-engine] {} downloaded, not loaded now: {why}", e.name),
                     }
-                    drop(guard);
                 }
             }
             Err(err) if err == crate::pull::PAUSED => {}
@@ -3370,6 +3644,11 @@ fn swap_level(inner: &Inner, e: &Entry) -> bool {
     if level_busy(inner, &id) {
         return false;
     }
+    // Its slots are not saved: another model's cache must not be restored into the new one. A
+    // refusal leaves the change waiting, tried again with the next pending changes.
+    if router_unload(inner, &id).is_err() {
+        return false;
+    }
     if let Some(c) = &inner.cfg.slots {
         c.forget(&id);
         c.set_load(&id, &slots::load_of(e));
@@ -3380,8 +3659,6 @@ fn swap_level(inner: &Inner, e: &Entry) -> bool {
             }
         }
     }
-    let _ = router_post(inner, "/models/unload", &json!({"model": id}));
-    inner.unloaded_at.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), Instant::now());
     inner.rewarm_after.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
     let catalog = {
         let mut now = inner.catalog.write().unwrap_or_else(|p| p.into_inner());
@@ -3608,21 +3885,26 @@ fn level_model_name(e: &Entry) -> String {
 /// (Verifica Earendel's «Libera memoria», when it found too little free). Kept models come back on
 /// their next request, not before [`UNLOAD_IDLE_HOLD`].
 fn unload_idle(inner: &Inner) -> Value {
-    let Ok(models) = router_models(inner) else { return json!({"unloaded": [], "freed_gb": 0.0}) };
+    let Ok(models) = router_models(inner) else { return json!({"unloaded": [], "not_unloaded": [], "freed_gb": 0.0}) };
     let idle: Vec<String> = {
         let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
         models.iter().filter(|(_, s)| s == "loaded").map(|(m, _)| m.clone()).filter(|m| keep.get(m).is_none_or(|k| k.inflight == 0)).collect()
     };
     let mut freed = 0.0;
-    let mut names = vec![];
+    let (mut names, mut refused) = (vec![], vec![]);
     for id in &idle {
-        freed += memory_of(inner, id).unwrap_or(0.0);
+        let label = catalog_now(inner).entries.iter().find(|e| e.router_id() == *id).map(|e| e.role.label().to_string()).unwrap_or_else(|| id.clone());
+        // Only what left is counted freed and held back; a refusal is listed and in engine.log.
+        if unload(inner, id).is_err() {
+            refused.push(label);
+            continue;
+        }
         eprintln!("[earendel-engine] {id} unloaded on request: memory for the person's work");
-        unload(inner, id);
+        freed += memory_of(inner, id).unwrap_or(0.0);
         inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Instant::now() + UNLOAD_IDLE_HOLD);
-        names.push(catalog_now(inner).entries.iter().find(|e| e.router_id() == *id).map(|e| e.role.label().to_string()).unwrap_or_else(|| id.clone()));
+        names.push(label);
     }
-    json!({"unloaded": names, "freed_gb": (freed * 10.0_f64).round() / 10.0})
+    json!({"unloaded": names, "not_unloaded": refused, "freed_gb": (freed * 10.0_f64).round() / 10.0})
 }
 
 /// After «Libera memoria», kept models wait this long (or a request) before they load again.
@@ -3669,7 +3951,10 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
             }
         }
     }
-    let guard = id.as_ref().map(|i| InFlight::new(inner, i, &Value::Null));
+    let guard = match id.as_ref().map(|i| InFlight::new(inner, i, &Value::Null)).transpose() {
+        Ok(g) => g,
+        Err(why) => return Response::error(503, &why),
+    };
     let sent = match router_send(inner, &req.method, &req.target, (!body.is_empty()).then_some(&body[..])) {
         Ok(s) => s,
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
@@ -4046,11 +4331,21 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner)}))
         }
         ("POST", "/earendel/job/open") => {
-            job_open(inner);
+            job_open(inner, short_name(&body["id"]), short_name(&body["owner"]));
             job_reply(inner)
         }
         ("POST", "/earendel/job/close") => {
-            job_close(inner);
+            job_close(inner, short_name(&body["id"]), short_name(&body["owner"]));
+            job_reply(inner)
+        }
+        ("POST", "/earendel/jobs/declare") => {
+            let Some(owner) = short_name(&body["owner"]) else {
+                return Response::error(400, "owner required: the declaring host's port");
+            };
+            let Some(ids) = body["ids"].as_array().map(|a| a.iter().filter_map(short_name).collect::<Vec<_>>()) else {
+                return Response::error(400, "ids required: the list of the host's open job ids");
+            };
+            jobs_declare(inner, owner, ids);
             job_reply(inner)
         }
         ("GET", "/earendel/cloud") => match &inner.cfg.cloud {

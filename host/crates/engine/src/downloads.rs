@@ -43,6 +43,9 @@ pub struct Progress {
     pub speed_bps: f64,
     pub eta_s: Option<f64>,
     pub error: Option<String>,
+    /// Why it downloads (again): a model whose file failed its checksum says so while it is
+    /// repaired; cleared once it is downloaded.
+    pub note: Option<String>,
     /// When it finished downloading in this run (seconds since the epoch).
     pub ready_at: Option<f64>,
     layers: BTreeMap<String, (u64, u64)>,
@@ -51,7 +54,7 @@ pub struct Progress {
 
 impl Progress {
     fn new(state: State) -> Progress {
-        Progress { state, done: 0, total: 0, speed_bps: 0.0, eta_s: None, error: None, ready_at: None, layers: BTreeMap::new(), samples: VecDeque::new() }
+        Progress { state, done: 0, total: 0, speed_bps: 0.0, eta_s: None, error: None, note: None, ready_at: None, layers: BTreeMap::new(), samples: VecDeque::new() }
     }
 
     pub fn percent(&self) -> Option<f64> {
@@ -71,6 +74,7 @@ impl Progress {
             "speed_bps": self.speed_bps.round(),
             "eta_s": self.eta_s.map(f64::round),
             "error": self.error,
+            "note": self.note,
             "ready_at": self.ready_at,
         })
     }
@@ -106,6 +110,7 @@ impl Downloads {
                 p.error = None;
             }
             if state == State::Downloaded {
+                p.note = None;
                 p.ready_at = Some(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs_f64());
             }
             if state != State::Downloading {
@@ -114,6 +119,11 @@ impl Downloads {
                 p.samples.clear();
             }
         });
+    }
+
+    /// Why `name` downloads (again), shown on its row until it is downloaded; `None` clears it.
+    pub fn set_note(&self, name: &str, note: Option<&str>) {
+        self.with(name, |p| p.note = note.map(str::to_string));
     }
 
     pub fn fail(&self, name: &str, error: &str) {

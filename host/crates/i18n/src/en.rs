@@ -2,6 +2,16 @@
 //! (`tr("…")`, `trf!("…", …)`, or a `const` handed to `tr`). Grouped by the file that writes it.
 //! Values keep the same `{}` / `{N}` / `{name}` placeholders as their key.
 pub static EN: &[(&str, &str)] = &[
+    // engine/facade.rs: an unload the router refused
+    ("{} non si carica: {} non ha lasciato la memoria ({}). Riprova tra poco; se succede ancora, riavvia Earendel.",
+     "{} cannot load: {} did not leave memory ({}). Try again shortly; if it happens again, restart Earendel."),
+    ("{} non è stato tolto dalla memoria: {}. Riprova tra poco; se succede ancora, riavvia Earendel.",
+     "{} was not unloaded from memory: {}. Try again shortly; if it happens again, restart Earendel."),
+    // engine/bin/earendel-engine.rs, engine/facade.rs: a model file that failed its checksum
+    ("il file di {} sul disco non corrispondeva al checksum sha256 fissato: l'ho rimosso e lo scarico di nuovo",
+     "the file of {} on disk did not match its pinned sha256 checksum: it was removed and is being downloaded again"),
+    ("{}. I download sono spenti su questo Mac: con \"allow_pull\": true in model-engine.json e un riavvio di Earendel si scarica di nuovo.",
+     "{}. Downloads are off on this Mac: with \"allow_pull\": true in model-engine.json and a restart of Earendel it downloads again."),
     // core/reasoning.rs
     ("Questa richiesta si è fermata: non arrivava più niente e il motore dei modelli non stava lavorando su di essa. Non uso una risposta parziale. Invia di nuovo il messaggio; se si ferma ancora, riavvia Earendel.",
      "This request stopped: nothing was arriving any more and the model engine was not working on it. I am not using a partial answer. Send the message again; if it stops again, restart Earendel."),

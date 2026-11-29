@@ -28,6 +28,8 @@ earendel-core = { path = "../core" }
 earendel-setup = { path = "../setup" }
 # log_rotation: the previous runs' llama-server.log is kept (already linked through earendel-setup).
 earendel-host = { path = "../host" }
+# ollama::JOB_MARK: a developer job's requests keep their tools (already linked through earendel-host).
+earendel-job = { path = "../job" }
 serde_json.workspace = true
 # Oscura i segreti (cloud/redact.rs): the same pinned regex engine as pycompat.
 fancy-regex.workspace = true

@@ -181,6 +181,13 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             loaded.lock().unwrap().push(body["model"].as_str().unwrap().to_string());
             json_reply(&mut stream, "200 OK", json!({"success": true}))
         }
+        // "refuse-unload:<id>" among the loaded models: every unload of that model is refused;
+        // "refuse-unload-once:<id>": only the next one. The model stays loaded.
+        ("POST", "/models/unload") if loaded.lock().unwrap().iter().any(|m| ["refuse-unload", "refuse-unload-once"].iter().any(|k| *m == format!("{k}:{}", body["model"].as_str().unwrap_or("")))) => {
+            let once = format!("refuse-unload-once:{}", body["model"].as_str().unwrap_or(""));
+            loaded.lock().unwrap().retain(|m| *m != once);
+            json_reply(&mut stream, "500 Internal Server Error", json!({"error": {"code": 500, "message": "failed to stop the model's server"}}))
+        }
         ("POST", "/models/unload") => {
             loaded.lock().unwrap().retain(|m| m != body["model"].as_str().unwrap());
             json_reply(&mut stream, "200 OK", json!({"success": true}))
@@ -1482,6 +1489,73 @@ fn the_documents_model_is_unloaded_soon_after_its_last_use() {
     assert_eq!(unloads, 1);
 }
 
+/// Audit 2026-11-29 (#12): the router's answer to an unload was ignored and the model counted out of
+/// memory for 30 s, so the policy could load another model beside it. A refused unload is reported
+/// (engine.log, and to the caller that asked for it) and the model still counts as loaded.
+#[test]
+fn a_refused_unload_is_reported_and_the_model_still_counts_as_loaded() {
+    let w = world(vec!["qwen3.5-9b", "qwen3.6-35b-coding", "refuse-unload:qwen3.5-9b"]);
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": 0})));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 502, "{text}");
+    assert!(text.contains("qwen3.5:9b") && text.contains("HTTP 500"), "what happened: {text}");
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    assert!(ps["models"].as_array().unwrap().iter().any(|m| m["name"] == "qwen3.5:9b"), "{ps}");
+    // «Libera memoria» lists what left and what did not, and counts only what left.
+    let freed: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/models/unload-idle", None).1).unwrap();
+    assert_eq!(freed["unloaded"].as_array().unwrap().len(), 1, "{freed}");
+    assert_eq!(freed["not_unloaded"].as_array().unwrap().len(), 1, "{freed}");
+    let heavy_only: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/models/unload-idle", None).1).unwrap();
+    assert_eq!(heavy_only["freed_gb"], json!(0.0), "Light did not leave: nothing counted freed: {heavy_only}");
+}
+
+/// The keep-alive reaper removed a model's keep before its unload: one the router refused stayed in
+/// memory with no deadline, never tried again. It is tried again a little later.
+#[test]
+fn a_timed_out_model_whose_unload_was_refused_is_unloaded_on_a_later_try() {
+    let w = world(vec!["refuse-unload-once:qwen3.5-9b"]);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": 0.2})));
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.5-9b").count();
+    let t = std::time::Instant::now();
+    while unloads(&w) < 2 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(unloads(&w), 2, "refused once, then unloaded");
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    assert!(ps["models"].as_array().unwrap().is_empty(), "{ps}");
+}
+
+/// Audit 2026-11-29 (#12), the paths that make room without asking the policy first (no plan: only
+/// what macOS reads): an explicit preload and a `/v1` request whose room a refused unload did not
+/// free are answered 503 with what happened and what to do, and never load beside the model that
+/// stayed. Before, make_room ignored the refusal and the router loaded Heavy beside Light.
+#[test]
+fn a_preload_or_passthrough_whose_room_a_refused_unload_did_not_free_is_refused() {
+    let w = world_with(vec!["qwen3.5-9b", "refuse-unload:qwen3.5-9b"], |c| {
+        // Heavy's 25.35 GB and the margin do not fit in 20 GB beside Light: Light is sent away.
+        c.available_memory = Some(Arc::new(|| Some(20.0)));
+    });
+    let calls = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(calls("/models/unload", "qwen3.5-9b"), 1, "Light was asked to leave");
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("HTTP 500") && text.contains("Riprova"), "what happened and what to do: {text}");
+    assert_eq!(calls("/models/load", "qwen3.6-35b-coding"), 0, "Heavy never loads beside the Light that stayed");
+    let (status, body) = request(w.port, "POST", "/v1/chat/completions", Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "x"}]})));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("Riprova"), "{text}");
+    assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/v1/chat/completions" && b["model"] == "qwen3.6-35b-coding"), "nor answers through the router");
+    // A prewarm skips its reading (an empty answer, engine.log says why) and loads nothing.
+    let prewarm = json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": earendel_engine::prewarm::MARK}]});
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(prewarm));
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!((status, v["message"]["content"].as_str()), (200, Some("")), "{v}");
+    assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/v1/chat/completions" && b["model"] == "qwen3.6-35b-coding"), "the prewarm read nothing");
+    assert_eq!(calls("/models/load", "qwen3.6-35b-coding"), 0, "and loaded nothing");
+}
+
 /// Live test final15: six web searches in a row and Open WebUI's "Tool-call limit reached" instead
 /// of an answer. After four rounds of tool calls in one turn the model is asked without tools.
 #[test]
@@ -1509,8 +1583,8 @@ fn after_four_tool_rounds_in_a_turn_the_model_answers_without_tools() {
 
 /// Collaudo-finale g4 and h1, LEARNINGS final27y: a chat turn whose rounds were document or file
 /// tools (not web searches) reached Open WebUI's stop at six and answered «Tool-call limit reached»
-/// with no text. On the chat page (Open WebUI's web tools offered or called) every tool round
-/// counts, a mixed round too; a job (no chat web tool) keeps its tools (the test below).
+/// with no text. Every tool round of a request that is not a job's counts, a mixed round too; a
+/// job (the job crate's mark) keeps its tools (the test below).
 #[test]
 fn on_the_chat_page_every_tool_round_counts_toward_the_answer() {
     let w = world(vec!["qwen3.5-9b"]);
@@ -1632,7 +1706,8 @@ fn a_chat_answer_reads_its_pages_by_the_served_context_and_says_what_it_cut() {
 }
 
 /// Live test final20: a developer job is one long turn of tool calls; the cap took its tools away
-/// after four rounds, seventeen times. Only the chat's web searches count.
+/// after four rounds, seventeen times. A job's requests carry the job crate's mark
+/// (`earendel_job::ollama::JOB_MARK`) and keep their tools; the mark never reaches llama-server.
 #[test]
 fn a_developer_job_s_tool_rounds_never_take_its_tools_away() {
     let w = world(vec!["qwen3.5-9b"]);
@@ -1642,9 +1717,38 @@ fn a_developer_job_s_tool_rounds_never_take_its_tools_away() {
         m.push(json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "write_file", "arguments": {"path": "a.py"}}}]}));
         m.push(json!({"role": "tool", "content": "ok"}));
     }
-    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools})));
+    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools, earendel_job::ollama::JOB_MARK: true})));
     let sent = w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
     assert!(sent.get("tools").is_some(), "the job keeps its tools after twelve rounds");
+    assert!(sent.get(earendel_job::ollama::JOB_MARK).is_none(), "the mark stays in the engine: {sent}");
+}
+
+/// Audit 2026-11-29: a chat with web search switched off offers no web tool, so its rounds of
+/// document or connector tools were not recognised as the chat's and the turn still ended with
+/// Open WebUI's «Tool-call limit reached» and no answer. Every request that is not a job's counts
+/// every round.
+#[test]
+fn a_chat_with_web_search_off_answers_after_four_tool_rounds_too() {
+    let w = world(vec!["qwen3.5-9b"]);
+    let tools = json!([
+        {"type": "function", "function": {"name": "search_document", "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "list_files", "parameters": {"type": "object", "properties": {}}}}
+    ]);
+    let turn = |rounds: usize| {
+        let mut m = vec![json!({"role": "user", "content": "cosa dice il contratto?"})];
+        for _ in 0..rounds {
+            m.push(json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "search_document", "arguments": {}}}]}));
+            m.push(json!({"role": "tool", "content": "ancora in elaborazione"}));
+        }
+        json!({"model": "qwen3.5:9b", "stream": false, "messages": m, "tools": tools, "options": {"earendel_turn": "msg-7"}})
+    };
+    let sent = |w: &World| w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
+    request(w.port, "POST", "/api/chat", Some(turn(3)));
+    assert!(sent(&w).get("tools").is_some(), "three rounds: tools still offered");
+    request(w.port, "POST", "/api/chat", Some(turn(4)));
+    let b = sent(&w);
+    assert!(b.get("tools").is_none(), "four rounds with no web tool offered: {b}");
+    assert!(b["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().contains("answer now from the results above"), "{b}");
 }
 
 /// The documents model on the GPU (as before 2026-11-01), for tests about making room.
@@ -1831,6 +1935,105 @@ fn held_pressure_steps_a_busy_heavy_down_as_soon_as_its_running_request_ends() {
     assert!(answered >= first_ended, "the next request waited for the running one");
     assert_eq!(unloads(&w), 1, "Heavy unloaded once, between the two");
     assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "the next request found Heavy at one slot");
+}
+
+/// Audit 2026-11-29 (#12): a step-down the router refused was dropped, and Heavy kept its two slots
+/// under held pressure for good. The request waiting for it goes on with the slots Heavy has, and
+/// the step-down is tried again a little later until Heavy leaves.
+#[test]
+fn a_step_down_whose_unload_is_refused_is_tried_again_and_the_waiting_request_goes_on() {
+    let pressure = Arc::new(Mutex::new(1u32));
+    let read = pressure.clone();
+    let w = world_with(vec!["refuse-unload-once:qwen3.6-35b-coding"], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.pressure = Some(Arc::new(move || Some(*read.lock().unwrap())));
+        c.pressure_hold = Duration::from_millis(300);
+        c.pressure_settle = Duration::from_millis(100);
+    });
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    std::thread::sleep(Duration::from_millis(300));
+    let port = w.port;
+    let turn = std::thread::spawn(move || request(port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "risposta lenta"}]}))).0);
+    std::thread::sleep(Duration::from_millis(100));
+    *pressure.lock().unwrap() = 2;
+    std::thread::sleep(Duration::from_millis(800));
+    let started = std::time::Instant::now();
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
+    assert_eq!((turn.join().unwrap(), status), (200, 200));
+    assert!(started.elapsed() < Duration::from_secs(10), "the waiting request went on: {:?}", started.elapsed());
+    // The reaper may already have tried again by now.
+    assert!(unloads(&w) >= 1, "the step-down was asked, and refused");
+    let t = std::time::Instant::now();
+    while unloads(&w) < 2 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(unloads(&w), 2, "tried again a little later, and Heavy left");
+}
+
+/// Audit 2026-11-29 (#12): a job's unload of Light the router refused was ignored, and Light stayed
+/// loaded for the whole job beside the Heavy it was sent away for. It is tried again a little later.
+#[test]
+fn a_job_s_refused_unload_of_light_is_tried_again() {
+    let w = world_with(vec!["refuse-unload-once:qwen3.5-9b"], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.memory_budget_gb = Some(38.0);
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+    });
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.5-9b").count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(opened["light_held"], json!(true), "{opened}");
+    assert_eq!(unloads(&w), 1, "Light was asked to leave, and refused");
+    let t = std::time::Instant::now();
+    while unloads(&w) < 2 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(unloads(&w), 2, "tried again a little later");
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    assert!(!ps["models"].as_array().unwrap().iter().any(|m| m["name"] == "qwen3.5:9b"), "Light left: {ps}");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(unloads(&w), 2, "once it left, nothing more is tried");
+}
+
+/// A job that opens while Light answers a chat said «unloaded once idle», but nothing unloaded it:
+/// Light stayed loaded for the whole job. It now leaves once its request ends.
+#[test]
+fn a_job_opened_while_light_is_busy_unloads_it_once_idle() {
+    let w = world_with(vec![], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.memory_budget_gb = Some(38.0);
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+    });
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.5-9b").count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let port = w.port;
+    let chat = std::thread::spawn(move || request(port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "risposta lenta"}]}))).0);
+    std::thread::sleep(Duration::from_millis(300));
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(opened["light_held"], json!(true), "{opened}");
+    assert_eq!(unloads(&w), 0, "the running chat is not cut");
+    assert_eq!(chat.join().unwrap(), 200);
+    let t = std::time::Instant::now();
+    while unloads(&w) < 1 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(unloads(&w), 1, "Light left once its chat ended");
 }
 
 /// final22 gym: during a developer job Light (11 GB) stayed loaded, serving nothing, while Heavy had
@@ -2443,6 +2646,11 @@ fn world_plan_reading(available: Arc<Mutex<f64>>) -> World {
 }
 
 fn world_plan_with(available: Arc<Mutex<f64>>, tweak: impl FnOnce(&mut FacadeConfig)) -> World {
+    world_plan_loaded(available, vec![], tweak)
+}
+
+/// [`world_plan_with`] with the test router started with `loaded` (models and its markers).
+fn world_plan_loaded(available: Arc<Mutex<f64>>, loaded: Vec<&'static str>, tweak: impl FnOnce(&mut FacadeConfig)) -> World {
     let dir = scratch("facade-plan");
     let ollama = FakeOllama::new(&dir.join("ollama"));
     let heavy = ollama.model_v2("qwen3.6", "35b-coding", b"H", Some(b"HP"), json!({"draft_num_predict": 2}));
@@ -2455,7 +2663,7 @@ fn world_plan_with(available: Arc<Mutex<f64>>, tweak: impl FnOnce(&mut FacadeCon
     ]);
     catalog.entries[0].slots = 2;
     q4_figures(&mut catalog);
-    let (router, seen, _) = fake_router(vec![]);
+    let (router, seen, _) = fake_router(loaded);
     let mut cfg = FacadeConfig::new(catalog, Store::new(dir.join("own"), Some(dir.join("ollama"))), router);
     cfg.listen_port = 0;
     cfg.reaper_interval = Duration::from_millis(100);
@@ -2970,7 +3178,12 @@ fn swap_grown_earlier_does_not_hold_heavy_and_it_loads_with_one_slot() {
 /// [`world_plan_with`] in «one» with the trottola's sizes (2026-11-24): budget 45 GB, Heavy 25.4 GB
 /// at one slot and 3.6 a slot more, up to 3 (32.6 GB), Medium a 38.0 GB file.
 fn world_one(strict: Arc<Mutex<f64>>, macos: Arc<Mutex<f64>>) -> World {
-    world_plan_with(strict, move |c| {
+    world_one_loaded(strict, macos, vec![])
+}
+
+/// [`world_one`] with the test router started with `loaded`.
+fn world_one_loaded(strict: Arc<Mutex<f64>>, macos: Arc<Mutex<f64>>, loaded: Vec<&'static str>) -> World {
+    world_plan_loaded(strict, loaded, move |c| {
         c.one_model = true;
         c.memory_budget_gb = Some(45.0);
         c.macos_available = Some(Arc::new(move || Some(*macos.lock().unwrap())));
@@ -3084,6 +3297,24 @@ fn with_one_model_choosing_light_unloads_heavy_then_loads_light_and_the_classifi
     let unload_at = order.iter().position(|l| l == "/models/unload qwen3.6-35b-coding").unwrap();
     let load_at = order.iter().rposition(|l| l == "/models/load qwen3.5-9b").expect("Light loaded by the switch itself");
     assert!(unload_at < load_at, "unload, then load: {order:?}");
+}
+
+/// Audit 2026-11-29 (#12): when the model a decision sends away does not leave (the router refused
+/// its unload), the request that needed its room no longer loads beside it: it is refused with what
+/// happened and what to do.
+#[test]
+fn a_level_switch_whose_unload_is_refused_does_not_load_beside_the_model_that_stayed() {
+    let w = world_one_loaded(Arc::new(Mutex::new(50.0)), Arc::new(Mutex::new(50.0)), vec!["refuse-unload:qwen3.6-35b-coding"]);
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let calls = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
+    let person = json!({"model": "qwen3.5:9b", "stream": false, "messages": [{"role": "user", "content": "ciao"}]});
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(person));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(calls("/models/unload", "qwen3.6-35b-coding"), 1, "Heavy was asked to leave");
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("HTTP 500") && text.contains("Riprova"), "what happened and what to do: {text}");
+    assert_eq!(calls("/models/load", "qwen3.5-9b"), 0, "Light never loads beside the Heavy that stayed");
+    assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/v1/chat/completions" && b["model"] == "qwen3.5-9b"), "nor answers through the router");
 }
 
 /// In «one» an open job holds Light out: a chat on Light during the job goes to the loaded Heavy and
@@ -3240,6 +3471,9 @@ fn fake_hugging_face(bytes: Vec<u8>, mode: &'static str) -> (String, Arc<Mutex<V
                 }
             }
             let mut stream = stream;
+            if mode == "slow" {
+                std::thread::sleep(Duration::from_millis(800));
+            }
             if mode == "missing" || (mode == "cut-then-missing" && cuts > 0) {
                 let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 continue;
@@ -3336,6 +3570,50 @@ fn the_setup_s_download_still_fails_at_once_when_retrying_cannot_help() {
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
 
+/// Audit 2026-11-29 (#8): a model whose file failed its checksum and was removed read as failed
+/// and waited for Riprova or the next start. It is downloaded again by itself in the same run,
+/// its row saying why while it downloads, and the router's preset follows once it is back.
+#[test]
+fn a_model_whose_file_failed_its_checksum_is_downloaded_again_in_the_same_run() {
+    let bytes: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
+    let (hf, _) = fake_hugging_face(bytes.clone(), "slow");
+    let changed = Arc::new(Mutex::new(0usize));
+    let seen = changed.clone();
+    let (f, dir) = world_hf_level_with(hf, &bytes, move |c| c.on_models_changed = Some(Arc::new(move || *seen.lock().unwrap() += 1)));
+    let row = |f: &Facade| -> Value {
+        let v: Value = serde_json::from_slice(&request(f.port(), "GET", "/earendel/downloads", None).1).unwrap();
+        v["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3.5:9b").unwrap().clone()
+    };
+    let repair = f.repairer();
+    repair("qwen3.5:9b", "the file did not match its checksum: it is downloaded again");
+    let now = row(&f);
+    assert_eq!(now["state"], "downloading", "{now}");
+    assert_eq!(now["note"], "the file did not match its checksum: it is downloaded again", "the person sees why: {now}");
+    let t = std::time::Instant::now();
+    while row(&f)["state"] != "downloaded" && t.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let done = row(&f);
+    assert_eq!(done["state"], "downloaded", "{done}");
+    assert!(done["note"].is_null(), "{done}");
+    let file = earendel_engine::catalog::HfFile::new("org/level-GGUF", &"1".repeat(40), "level-Q8_0.gguf", bytes.len() as u64, &common::digest(&bytes)).path(&dir.join("own"));
+    assert_eq!(std::fs::read(file).unwrap(), bytes);
+    assert!(*changed.lock().unwrap() >= 1, "the preset is written again with the model back");
+}
+
+/// With downloads off (model-engine.json `allow_pull`), a removed model cannot come back by itself:
+/// its row says so, and what to do.
+#[test]
+fn with_downloads_off_a_removed_model_says_how_to_get_it_back() {
+    let (f, _) = world_hf_level_with("http://127.0.0.1:1".into(), &[1, 2, 3], |c| c.registry = String::new());
+    f.repairer()("qwen3.5:9b", "the file did not match its checksum");
+    let v: Value = serde_json::from_slice(&request(f.port(), "GET", "/earendel/downloads", None).1).unwrap();
+    let row = v["models"].as_array().unwrap().iter().find(|m| m["name"] == "qwen3.5:9b").unwrap().clone();
+    assert_eq!(row["state"], "failed", "{row}");
+    let error = row["error"].as_str().unwrap_or("");
+    assert!(error.contains("allow_pull") && error.contains("the file did not match its checksum"), "{row}");
+}
+
 /// Audit 2026-11-29: the setup checks the first model's size plus 5 GB free, then the engine
 /// refused the same download below its size plus 20 GB (the floor meant for the levels downloaded
 /// by themselves), so a Mac with 10-25 GB free passed the setup's check and stopped at the first
@@ -3394,6 +3672,77 @@ fn a_job_still_calling_the_model_keeps_counting_past_the_hold() {
     // 1.25 s after the opening, 0.25 s after its last request: still open, so the next job is the second.
     let again: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
     assert_eq!(again["jobs"], json!(2), "{again}");
+}
+
+/// Audit 2026-11-29 (#7): a job's open and close carry its id and its host (`owner`, the host's
+/// port). A job whose host keeps declaring it keeps its hold however long it goes without a model
+/// request; its close removes that job and no other; opening the same id twice counts it once; and
+/// once its host falls silent (it crashed and nothing restarted it) the job ends.
+#[test]
+fn a_job_its_host_keeps_declaring_holds_however_long_and_ends_when_the_host_falls_silent() {
+    let w = world_with(vec![], |c| {
+        c.one_model = true;
+        c.job_hold_max = Duration::from_millis(300);
+        c.job_declare_max = Duration::from_millis(500);
+    });
+    let post = |path: &str, body: Value| -> Value { serde_json::from_slice(&request(w.port, "POST", path, Some(body)).1).unwrap() };
+    assert_eq!(post("/earendel/job/open", json!({"id": "a", "owner": "47321"}))["jobs"], json!(1));
+    assert_eq!(post("/earendel/job/open", json!({"id": "a", "owner": "47321"}))["jobs"], json!(1), "the same id counts once");
+    assert_eq!(post("/earendel/job/open", json!({"id": "b", "owner": "47321"}))["jobs"], json!(2));
+    for _ in 0..6 {
+        std::thread::sleep(Duration::from_millis(150));
+        post("/earendel/jobs/declare", json!({"owner": "47321", "ids": ["a", "b"]}));
+    }
+    // 0.9 s, three times the hold of a job without a host, with no model request: still open.
+    assert_eq!(post("/earendel/job/open", json!({"id": "c", "owner": "47321"}))["jobs"], json!(3), "a declared job is never timed out");
+    let closed = post("/earendel/job/close", json!({"id": "a", "owner": "47321"}));
+    assert_eq!(closed["jobs"], json!(2), "{closed}");
+    let again = post("/earendel/job/close", json!({"id": "a", "owner": "47321"}));
+    assert_eq!(again["jobs"], json!(2), "a second close of the same job closes nothing else: {again}");
+    // The host falls silent: its jobs end after job_declare_max.
+    std::thread::sleep(Duration::from_millis(800));
+    let (_, body) = request(w.port, "POST", "/earendel/job/close", Some(json!({"id": "nothing"})));
+    let silent: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(silent["jobs"], json!(0), "a silent host's jobs hold nothing: {silent}");
+}
+
+/// Audit 2026-11-29 (#7): the host declares the jobs it has open when it starts (and again while it
+/// runs), so the jobs a crashed host left open stop holding the engine as soon as it starts again
+/// (on the same port, so as the same owner): the declared list replaces that owner's jobs, and with
+/// none left Light may load again. Another host (a test host on its own port) never ends them.
+#[test]
+fn the_host_s_declaration_replaces_the_jobs_a_crashed_host_left_open() {
+    let w = world_with(vec![], |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.memory_budget_gb = Some(38.0);
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.pressure = Some(Arc::new(|| Some(2)));
+        c.pressure_hold = Duration::from_secs(3600);
+    });
+    let post = |path: &str, body: Value| -> Value { serde_json::from_slice(&request(w.port, "POST", path, Some(body)).1).unwrap() };
+    post("/earendel/job/open", json!({"id": "old-1", "owner": "47321"}));
+    let opened = post("/earendel/job/open", json!({"id": "old-2", "owner": "47321"}));
+    assert_eq!((opened["jobs"].clone(), opened["light_held"].clone()), (json!(2), json!(true)), "{opened}");
+    // Another host on its own port declares none: the app host's jobs stay.
+    let other = post("/earendel/jobs/declare", json!({"owner": "52011", "ids": []}));
+    assert_eq!(other["jobs"], json!(2), "another host never ends them: {other}");
+    // The app host again, restarted, with one job of its own.
+    let declared = post("/earendel/jobs/declare", json!({"owner": "47321", "ids": ["new-1"]}));
+    assert_eq!(declared["jobs"], json!(1), "{declared}");
+    assert_eq!(declared["light_held"], json!(true), "its own job still holds: {declared}");
+    let closed = post("/earendel/job/close", json!({"id": "old-1", "owner": "47321"}));
+    assert_eq!(closed["jobs"], json!(1), "an old job is gone already: {closed}");
+    // Restarted with no job: nothing holds the engine any more.
+    let empty = post("/earendel/jobs/declare", json!({"owner": "47321", "ids": []}));
+    assert_eq!((empty["jobs"].clone(), empty["light_held"].clone()), (json!(0), json!(false)), "{empty}");
+    let (status, body) = request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"owner": "47321", "ids": "new-1"})));
+    assert_eq!(status, 400, "a declaration is a list of ids: {}", String::from_utf8_lossy(&body));
+    let (status, body) = request(w.port, "POST", "/earendel/jobs/declare", Some(json!({"ids": []})));
+    assert_eq!(status, 400, "a declaration names its host: {}", String::from_utf8_lossy(&body));
 }
 
 /// Review 2026-11-29: the wait before trying again (and the wait for the background downloader)

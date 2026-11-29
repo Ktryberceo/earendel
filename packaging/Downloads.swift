@@ -17,6 +17,8 @@ struct ModelDownload: Equatable {
     var speed: Double
     var eta: Double?
     var error: String?
+    /// Why it downloads again (`note`): a model whose file failed its checksum, in the app's language.
+    var note: String?
     /// The model itself (the engine's `/earendel/downloads`, final26): quantization, context, slots,
     /// file and size on disk; nil from an older engine or before the download.
     var quant: String?
@@ -42,6 +44,7 @@ struct ModelDownload: Equatable {
         speed = (value["speed_bps"] as? NSNumber)?.doubleValue ?? 0
         eta = (value["eta_s"] as? NSNumber)?.doubleValue
         error = (value["error"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        note = (value["note"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         quant = (value["quant"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         context = (value["ctx"] as? NSNumber)?.intValue
         slots = (value["slots"] as? NSNumber)?.intValue
@@ -65,6 +68,7 @@ struct ModelDownload: Equatable {
             if let percent { parts.append("\(percent)%") }
             if speed > 0 { parts.append(L10n.number(speed / 1_000_000, digits: 1) + " MB/s") }
             if let eta { parts.append(downloadRemaining(eta)) }
+            if let note { parts.append(note) }
         case "paused": parts.append(percent.map { L("in pausa al \($0)%") } ?? L("in pausa"))
         case "queued": parts.append(L("in coda"))
         case "failed": parts.append(L("riprovo tra un minuto") + (error.map { ": \($0)" } ?? ""))
