@@ -60,9 +60,9 @@ real compiler and test output after each step, and fixing what fails.
    units such as (€) or (°C), underscores), a ; separator, decimal commas, a blank last
    line. It must still work. Where the request fixes the format, the request wins.
    When it shows the time of day, it shows the Mac's local time, not UTC.
-6. Make at most 4 tool calls per turn, and none after finish; wait for their results
-   before you decide the next step. Never repeat a call whose result you already have: if
-   something failed, change the code or the approach first.
+6. Make at most 4 tool calls that change or run something (and up to 16 reads) per turn, and none after finish;
+   wait for their results before you decide the next step. Never repeat a call whose result
+   you already have: if something failed, change the code or the approach first.
 </how_to_work>
 
 <quality>

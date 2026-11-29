@@ -339,6 +339,7 @@ impl<'a> Subagent<'a> {
         let system = INSTRUCTION
             .replace("{rule}", rule(&self.kind))
             .replace("{calls}", &MAX_CALLS_PER_TURN.to_string())
+            .replace("{reads}", &crate::developer_tools::MAX_READS_PER_TURN.to_string())
             .replace("{turns}", &self.budget().0.to_string())
             .replace("{chars}", &RESULT_CHARS.to_string());
         let mut files = Vec::new();
@@ -507,24 +508,32 @@ impl<'a> Subagent<'a> {
                 py::set(&mut assistant, "thinking", reply["thinking"].clone());
             }
             messages.push(assistant);
-            for (index, item) in calls.iter().enumerate() {
+            let (mut reads, mut actions) = (0, 0);
+            for item in calls.iter() {
                 if self.agent.stop_asked() {
                     return Ok(stopped(job, h));
                 }
                 // (item.get('function') or {}).get('name', '')
                 let function = get(item, "function");
                 let tool_name = if py::truthy(function) && py::has(function, "name") { function["name"].clone() } else { s("") };
-                let result = self.execute(item, index).await?;
+                let read = tool_name.as_str().is_some_and(crate::developer_tools::is_read_tool);
+                let (count, cap) = if read { (&mut reads, crate::developer_tools::MAX_READS_PER_TURN) } else { (&mut actions, MAX_CALLS_PER_TURN) };
+                *count += 1;
+                let result = self.execute(item, *count <= cap).await?;
                 messages.push(dict(vec![("role", s("tool")), ("tool_name", tool_name), ("content", s(&crate::developer_tools::capped_tool_result(&py::dumps_utf8(&result)?)))]));
             }
         }
     }
 
-    async fn execute(&self, item: &Value, index: usize) -> JR<Value> {
+    /// `runs`: whether this call is among those a turn runs (reads beside the actions, as in Arc's turn).
+    async fn execute(&self, item: &Value, runs: bool) -> JR<Value> {
         let function = if py::is_dict(item) { get(item, "function").clone() } else { Value::Null };
         let name = if py::is_dict(&function) { get(&function, "name").clone() } else { s("") };
-        if index >= MAX_CALLS_PER_TURN {
-            return Ok(refusal("not_executed", vec![("detail", s(&format!("at most {MAX_CALLS_PER_TURN} calls per turn")))]));
+        if !runs {
+            return Ok(refusal("not_executed", vec![("detail", s(&format!(
+                "Not run: a turn runs at most {MAX_CALLS_PER_TURN} calls that change or run something and {} reads. Send it again next turn if you still need it.",
+                crate::developer_tools::MAX_READS_PER_TURN
+            )))]));
         }
         let name = match name.as_str() {
             Some(n) if self.allowed().contains(&n) => n.to_string(),

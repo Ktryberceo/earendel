@@ -4000,6 +4000,35 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 4)["ok"], json!(true), "a short file may be rewritten");
 }
 
+/// Audit 2026-11-29: a turn ran at most four tool calls, reads included, so a turn that read six files
+/// got two «not_executed» and cost another slow model turn. Reads (read_file, list_files, search_files,
+/// read_skill, command_status, …) do not count against the four actions; up to 16 reads run per turn.
+#[test]
+fn reads_do_not_count_against_the_actions_of_a_turn() {
+    let files: Vec<(String, String)> = (1..=7).map(|i| (format!("m{i}.py"), format!("X{i} = {i}\n"))).collect();
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, c)| (p.as_str(), c.as_str())).collect();
+    let ws = MemWs::with(&refs);
+    let cancel = Flag::default();
+    let mut calls: Vec<Value> = (1..=7).map(|i| call("read_file", json!({"path": format!("m{i}.py")}))).collect();
+    calls.extend((1..=5).map(|i| call("write_file", json!({"path": format!("n{i}.py"), "content": format!("Y = {i}\n")}))));
+    let chat = Script::new(vec![turn(calls), turn(vec![])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = chat.seen.lock().unwrap();
+    let results = tool_results(&seen[1]);
+    assert_eq!(results.len(), 12);
+    assert!(results[..7].iter().all(|r| r["ok"] == json!(true)), "all seven reads ran: {results:?}");
+    assert!(results[7..11].iter().all(|r| r["ok"] == json!(true)), "four actions ran: {results:?}");
+    assert_eq!(results[11]["reason"], json!("not_executed"), "the fifth action waits: {}", results[11]);
+    let detail = py::str_of(&results[11]["detail"]);
+    assert!(detail.contains("4") && detail.contains("16"), "{detail}");
+    let instruction = crate::developer_tools::TOOL_INSTRUCTION;
+    assert!(instruction.contains("at most 4 tool calls that change or run something") && instruction.contains("16 reads"), "the opening says the same");
+}
+
 /// A chat whose first turn names a write_file of `path` before its content, as the embedded engine's
 /// `earendel_call` frame does: the job's sink hook decides, and a refusal ends the turn there.
 struct NamesWrite<'a> {

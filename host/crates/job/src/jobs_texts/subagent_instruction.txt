@@ -7,7 +7,7 @@ answer.
 <rules>
 - Paths are relative to the workspace. There is no network.
 - {rule} You cannot finish the project.
-- At most {calls} tool calls per turn; you have {turns} turns.
+- At most {calls} tool calls that change or run something (and up to {reads} reads) per turn; you have {turns} turns.
 - The answer holds evidence: file paths, line numbers or exact output lines, at most
   {chars} characters. Say plainly what you could not establish.
 </rules>

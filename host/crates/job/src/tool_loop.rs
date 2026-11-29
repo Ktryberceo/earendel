@@ -984,8 +984,27 @@ fn not_executed(cfg: &ToolsConfig) -> Value {
     dict(vec![
         ("ok", json!(false)),
         ("reason", s("not_executed")),
-        ("detail", s(&format!("at most {} calls per turn, none after finish", cfg.max_calls_per_turn))),
+        ("detail", s(&format!(
+            "Not run: a turn runs at most {} calls that change or run something and {} reads, and none after finish. Send it again in your next turn if you still need it.",
+            cfg.max_calls_per_turn,
+            dt::MAX_READS_PER_TURN
+        ))),
     ])
+}
+
+/// Which calls of a turn run: reads up to [`dt::MAX_READS_PER_TURN`], the others up to
+/// `max_calls_per_turn` (audit 2026-11-29: reads counted against the four).
+fn calls_that_run(calls: &[Value], max_calls: usize) -> Vec<bool> {
+    let (mut reads, mut actions) = (0, 0);
+    calls
+        .iter()
+        .map(|call| {
+            let name = get(get(call, "function"), "name").as_str().unwrap_or("");
+            let (count, cap) = if dt::is_read_tool(name) { (&mut reads, dt::MAX_READS_PER_TURN) } else { (&mut actions, max_calls) };
+            *count += 1;
+            *count <= cap
+        })
+        .collect()
 }
 
 /// `str(text).replace(root, '')`.
@@ -2159,7 +2178,8 @@ impl Job {
     /// finish), run together up to `parallel` at a time; the turn then uses their results in order.
     async fn build_parts_together(&self, h: &Host<'_>, calls: &[Value], max_calls: usize, turn: i64) -> HashMap<usize, JR<(Value, Option<Value>)>> {
         let mut parts = Vec::new();
-        for (index, call) in calls.iter().enumerate().take(max_calls) {
+        let runs = calls_that_run(calls, max_calls);
+        for (index, call) in calls.iter().enumerate().filter(|(i, _)| runs[*i]) {
             let function = get(call, "function");
             let name = get(function, "name").as_str().unwrap_or("");
             if name == "finish" {
@@ -5770,10 +5790,11 @@ impl Job {
             let mut direct_write_failed = false;
             let state_before = self.source_state(h)?;
             let mut progressed = false;
+            let runs = calls_that_run(&calls, cfg.max_calls_per_turn);
             for (index, call) in calls.iter().enumerate() {
                 let function = get(call, "function").clone();
                 let name = get(&function, "name").as_str().unwrap_or("").to_string();
-                let result = if final_.is_some() || direct_write_failed || index >= cfg.max_calls_per_turn {
+                let result = if final_.is_some() || direct_write_failed || !runs[index] {
                     not_executed(&cfg)
                 } else {
                     if !py::is_dict(&function) {

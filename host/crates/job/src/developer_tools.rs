@@ -15,7 +15,17 @@ use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
 
 pub const MAX_TURNS: i64 = 80;
+/// Tool calls per turn that change or run something (writes, commands, checks, delegate…).
 pub const MAX_CALLS_PER_TURN: usize = 4;
+/// Reads per turn, beside those ([`is_read_tool`]): audit 2026-11-29, a turn that read six files got two
+/// «not_executed» and cost another model turn; each read is bounded by its own size limit.
+pub const MAX_READS_PER_TURN: usize = 16;
+
+/// A tool that only reads (it changes nothing and runs nothing): it does not count against
+/// [`MAX_CALLS_PER_TURN`].
+pub fn is_read_tool(name: &str) -> bool {
+    matches!(name, "read_file" | "list_files" | "search_files" | "read_skill" | "query_table" | "view_image" | "update_plan" | COMMAND_STATUS) || is_web_tool(name)
+}
 pub const TURN_OUTPUT_TOKENS: i64 = 8192;
 /// The actor reasons before acting, with the model card's own sampling (the Modelfile defaults):
 /// temperature 0 is what the Qwen cards warn against (repetition, endless loops), and a model run
@@ -1216,7 +1226,7 @@ mod environment_gap_tests {
     #[test]
     fn test_the_call_limit_the_host_enforces_is_the_one_it_states() {
         // test_developer_tools.ToolLoopTests: the prompt said "a few" calls, the host refused the fifth.
-        let stated = format!("at most {MAX_CALLS_PER_TURN} tool calls per turn, and none after finish");
+        let stated = format!("at most {MAX_CALLS_PER_TURN} tool calls that change or run something (and up to {MAX_READS_PER_TURN} reads) per turn, and none after finish");
         assert!(TOOL_INSTRUCTION.contains(&stated), "{stated}");
         assert_eq!(ToolsConfig::default().max_calls_per_turn, MAX_CALLS_PER_TURN);
     }
