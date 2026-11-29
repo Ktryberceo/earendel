@@ -41,24 +41,49 @@ pub enum Ended {
     TimeLimit,
 }
 
-/// Closes an upstream request as soon as its caller goes away or its time limit passes, so
-/// llama-server stops generating and frees the slot. Stops watching when dropped.
+/// How long a model's server may send nothing before its request is taken for stuck (founder,
+/// 2026-11-29: a slow model is never cut, only a stuck or dead server is). `first` holds until the
+/// first piece arrives (a model load, a wait behind other requests, the first reading step);
+/// `between` after it (one reading step, a token). While `queued` says the model has other requests
+/// in flight, the request waits behind them in llama-server and its first silence does not count.
+pub struct Silence {
+    pub first: Duration,
+    pub between: Duration,
+    pub queued: Option<Box<dyn Fn() -> bool + Send>>,
+}
+
+/// Closes an upstream request as soon as its caller goes away or its server sends nothing for its
+/// [`Silence`], so llama-server stops and frees the slot. Stops watching when dropped. Each piece of
+/// the answer that arrives ([`Watch::touch`]) starts the silence again: a server still sending is
+/// never stopped, however long the answer.
 pub struct Watch {
     stop: Arc<AtomicBool>,
     ended: Arc<std::sync::Mutex<Ended>>,
+    last: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
 }
 
 impl Watch {
-    pub fn start(peer: Option<Arc<TcpStream>>, upstream: TcpStream, limit: Option<Duration>) -> Watch {
+    pub fn start(peer: Option<Arc<TcpStream>>, upstream: TcpStream, silence: Option<Silence>) -> Watch {
         let stop = Arc::new(AtomicBool::new(false));
         let ended = Arc::new(std::sync::Mutex::new(Ended::Running));
-        let (s, e) = (stop.clone(), ended.clone());
-        let started = std::time::Instant::now();
+        let last: Arc<std::sync::Mutex<Option<std::time::Instant>>> = Arc::default();
+        let (s, e, l) = (stop.clone(), ended.clone(), last.clone());
         std::thread::spawn(move || {
+            let mut since = std::time::Instant::now();
             while !s.load(Ordering::SeqCst) {
+                let piece = *l.lock().unwrap_or_else(|p| p.into_inner());
+                let stuck = silence.as_ref().is_some_and(|silence| match piece {
+                    Some(at) => at.elapsed() >= silence.between,
+                    None => {
+                        if silence.queued.as_ref().is_some_and(|q| q()) {
+                            since = std::time::Instant::now();
+                        }
+                        since.elapsed() >= silence.first
+                    }
+                });
                 let why = if peer.as_deref().is_some_and(gone) {
                     Ended::CallerGone
-                } else if limit.is_some_and(|l| started.elapsed() >= l) {
+                } else if stuck {
                     Ended::TimeLimit
                 } else {
                     std::thread::sleep(Duration::from_millis(100));
@@ -69,7 +94,12 @@ impl Watch {
                 break;
             }
         });
-        Watch { stop, ended }
+        Watch { stop, ended, last }
+    }
+
+    /// A piece of the answer arrived: the silence starts again, now with its `between` limit.
+    pub fn touch(&self) {
+        *self.last.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
     }
 
     pub fn ended(&self) -> Ended {

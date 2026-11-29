@@ -19,7 +19,7 @@ SOURCES = ('WindowChrome.swift', 'Palette.swift', 'SidebarControls.swift', 'Work
            'CloudModels.swift', 'WorkspaceViews.swift', 'CapabilitiesPage.swift', 'SettingsControls.swift', 'AgentsPanel.swift', 'Avatars.swift',
            'WorkspaceLocal.swift', 'MemoryPage.swift', 'ConnectorsPage.swift', 'SettingsSections.swift', 'AppearanceSettings.swift',
            'SettingsKit.swift', 'SettingsList.swift', 'QuickEntry.swift', 'LayoutPresets.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'ArcActivity.swift', 'TerminalFont.swift', 'SettingsArcPages.swift', 'VoicePreview.swift', 'Onboarding.swift', 'OnboardingApps.swift',
-           'OnboardingView.swift', 'OnboardingAppearance.swift', 'L10n.swift', 'OnboardingCheck.swift')
+           'OnboardingView.swift', 'OnboardingAppearance.swift', 'EngineAddress.swift', 'L10n.swift', 'OnboardingCheck.swift')
 
 
 @unittest.skipUnless(shutil.which('swiftc'), 'swiftc not installed')

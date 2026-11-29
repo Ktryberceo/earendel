@@ -28,6 +28,7 @@
 //! real chats) are recorded or shown anything, and only jobs that delivered something to judge. One file per person,
 //! `learned/<key>.json` (0600) in the support folder, the key of their Projects folder.
 
+use crate::language::{tr, trf};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -489,7 +490,7 @@ fn apply_signal(store: &mut Value, chat_id: &str, signal: Signal, source: &str, 
             let id = new_id(store, "L");
             let lesson = json!({
                 "id": id, "type": "lesson", "kind": kind, "request": str_of(&job, "request"),
-                "text": cut(&format!("Per {}: la persona ha corretto la consegna: «{}».", class.label(), words), TEXT_CHARS),
+                "text": cut(&trf!("Per {}: la persona ha corretto la consegna: «{}».", class.label(), words), TEXT_CHARS),
                 "correction": words, "worked": null, "source_job": job_id, "fixed_by": null,
                 "evidence": job["facts"]["evidence"], "journal": job["journal"], "created": now,
                 "written_by": "host", "needs_writing": true, "confirms": 0, "contradictions": 0,
@@ -508,7 +509,7 @@ fn apply_signal(store: &mut Value, chat_id: &str, signal: Signal, source: &str, 
             let id = new_id(store, "R");
             let recipe = json!({
                 "id": id, "type": "recipe", "kind": kind, "request": str_of(&job, "request"),
-                "text": cut(&format!("Per {}: consegna confermata dalla persona{}.", class.label(), if ran.is_empty() { String::new() } else { format!(" ({ran})") }), TEXT_CHARS),
+                "text": cut(&trf!("Per {}: consegna confermata dalla persona{}.", class.label(), if ran.is_empty() { String::new() } else { format!(" ({ran})") }), TEXT_CHARS),
                 "steps": {"files": facts["files"], "passed": facts["passed"]}, "source_job": job_id,
                 "evidence": facts["evidence"], "journal": job["journal"], "created": now,
                 "written_by": "host", "needs_writing": true, "confirms": 0, "contradictions": 0,
@@ -576,10 +577,10 @@ pub fn apply_ratings(store: &mut Value, webui_db: &Path, now: i64) -> Vec<Change
         let at = if at > 100_000_000_000 { at / 1000 } else { at };
         let rating = data["rating"].as_i64().unwrap_or(0);
         let (signal, text) = match rating {
-            1 => (Signal::Confirm, "pollice in su".to_string()),
+            1 => (Signal::Confirm, tr("pollice in su").to_string()),
             -1 => {
                 let words = [str_of(&data, "comment"), str_of(&data, "reason")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" — ");
-                (Signal::Correction, if words.is_empty() { "pollice in giù".to_string() } else { words })
+                (Signal::Correction, if words.is_empty() { tr("pollice in giù").to_string() } else { words })
             }
             _ => continue,
         };
@@ -618,7 +619,7 @@ pub struct OllamaEmbed {
 
 impl OllamaEmbed {
     pub fn from_env() -> OllamaEmbed {
-        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
         OllamaEmbed { url, timeout_s: 4.0 }
     }
 }
@@ -783,6 +784,11 @@ pub const WRITER_INSTRUCTION: &str = "You turn one record of a coding job into a
 Write one or two sentences, at most 300 characters, in the language of the person's words. Start with the type of request \
 (for example «Per un gioco HTML con suoni:»). Say what went wrong and what worked, as a rule a developer can apply. \
 No file names of the project, no paths, no personal data, no quotes of the request. Reply with the rule only.";
+/// [`WRITER_INSTRUCTION`] in the English app: the same, with an English example.
+pub const WRITER_INSTRUCTION_EN: &str = "You turn one record of a coding job into a short, general rule for similar future requests. \
+Write one or two sentences, at most 300 characters, in the language of the person's words. Start with the type of request \
+(for example «For an HTML game with sounds:»). Say what went wrong and what worked, as a rule a developer can apply. \
+No file names of the project, no paths, no personal data, no quotes of the request. Reply with the rule only.";
 
 fn writer_prompt(item: &Value) -> String {
     let class = Kind::from_value(&item["kind"]);
@@ -860,7 +866,7 @@ impl Writer for LoadedModel {
         let model = ps["models"].as_array()?.iter().filter_map(|m| m["name"].as_str()).find(|n| !n.contains("embed"))?.to_string();
         let body = json!({
             "model": model, "stream": false, "think": false,
-            "messages": [{"role": "system", "content": WRITER_INSTRUCTION}, {"role": "user", "content": prompt}],
+            "messages": [{"role": "system", "content": crate::language::pick(WRITER_INSTRUCTION, WRITER_INSTRUCTION_EN)}, {"role": "user", "content": prompt}],
             "options": {"num_predict": WRITER_TOKENS, "temperature": 0.2},
         });
         let reply = post_json(format!("{}/api/chat", self.url), &body, WRITER_TIMEOUT_S)?;
@@ -887,7 +893,7 @@ pub fn spawn_writer(path: PathBuf, idle: Box<dyn Fn() -> bool + Send>, lease: Op
     }
     let idle = move || !YIELD.load(Ordering::SeqCst) && idle();
     std::thread::spawn(move || {
-        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
         let writer = LoadedModel { url };
         let embed = OllamaEmbed::from_env();
         let start = std::time::Instant::now();

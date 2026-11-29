@@ -1104,10 +1104,13 @@ pub fn currency_warning(card: &Value, sql: &str) -> Option<String> {
         return None;
     }
     let (column, values) = mixed_currencies(card).into_iter().find(|(name, _)| !lower.contains(&name.to_lowercase()))?;
-    Some(format!(
-        "somma di valute diverse: la colonna \"{column}\" ha {} e questa query non filtra né raggruppa per valuta. \
-         Dillo alla persona e rifai la query con WHERE \"{column}\" = '…' o GROUP BY \"{column}\".",
-        values.join(", ")
+    Some(earendel_i18n::trf!(
+        "somma di valute diverse: la colonna \"{}\" ha {} e questa query non filtra né raggruppa per valuta. \
+         Dillo alla persona e rifai la query con WHERE \"{}\" = '…' o GROUP BY \"{}\".",
+        column,
+        values.join(", "),
+        column,
+        column
     ))
 }
 

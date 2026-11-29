@@ -36,16 +36,12 @@ pub fn limit_s(kind: &str) -> u64 {
 }
 
 // A plain chat reply streams to the person, so its limit counts silence, not length: each
-// time the visible answer, its reasoning or its tool calls grow it gets its limit again, up to a
-// ceiling that a full-length turn fits at the slowest measured chat speed (Medium ≈ 8 tokens/s,
-// LEARNINGS 2026-10-16). Founder, 2026-11-29: a model writes up to its maximum (the largest served
-// context), so streaming reasoning is progress too; before, reasoning with nothing visible kept the
-// plain limit (2026-10-24: 7,458 tokens, no answer) and the ceiling fit 4,800 tokens. A turn now stops
-// only when the model goes silent for its limit, or at the person's Stop.
+// time the visible answer, its reasoning or its tool calls grow it gets its limit again. Founder,
+// 2026-11-29: a slow model is never cut, only a dead engine is. There is no ceiling (until then a
+// full-length turn at 8 tokens/s, ≈ 9 h): a turn stops only when nothing arrives for its limit while
+// the engine reports no work on it ([`engine_holds`]: not queued, not reading its prompt, not
+// generating), or at the person's Stop.
 pub const STREAMING: [&str; 2] = [EXTRACTION, ANALYSIS];
-pub const MAX_TURN_TOKENS: u64 = 262_144;
-pub const SLOWEST_TOKENS_PER_S: u64 = 8;
-pub const CEILING_S: f64 = MAX_TURN_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64;
 // Before its first word the model reads the whole prompt, attachments included. rc1 trial
 // (2026-10-29): a 212 KB register (≈ 76K tokens, 2.8 bytes per token) needed ≈ 160 s of reading at
 // ≈ 480 tokens/s and the 120 s analysis limit stopped it at 52K tokens. The reading time comes from
@@ -57,15 +53,26 @@ pub fn think(kind: &str) -> bool {
     kind == ANALYSIS
 }
 
-pub const EXPIRED: &str = "Questa richiesta è scaduta. Non uso una risposta parziale.";
-pub const INCOMPLETE: &str = "Risposta incompleta: il tempo è finito dopo {seconds} s, prima della fine. Il testo sopra non è completo.";
-pub const THOUGHT_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc stava ancora ragionando e non aveva scritto \
-una risposta. Non uso un ragionamento interrotto come risposta. Prova con una domanda più \
-circoscritta; se ti serve un programma, usa Progetto.";
-pub const TOOLS_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc aveva usato {tools} strumenti ma non aveva \
-ancora scritto una risposta. Non uso una risposta parziale.";
-pub const TOOL_EXPIRED: &str = "Questa richiesta è scaduta dopo {seconds} s: Arc aveva usato 1 strumento ma non aveva \
-ancora scritto una risposta. Non uso una risposta parziale.";
+// A turn stops only when nothing arrives for its limit while the engine reports no work on it
+// ([`engine_holds`]): the texts say so, and what to do next.
+pub const EXPIRED: &str = "Questa richiesta si è fermata: non arrivava più niente e il motore dei modelli non stava \
+lavorando su di essa. Non uso una risposta parziale. Invia di nuovo il messaggio; se si ferma ancora, riavvia Earendel.";
+pub const INCOMPLETE: &str = "Risposta incompleta: si è fermata dopo {seconds} s, quando per {silence} s non è arrivato \
+niente e il motore dei modelli non stava lavorando su di essa. Il testo sopra non è completo: invia di nuovo il \
+messaggio; se si ferma ancora, riavvia Earendel.";
+pub const THOUGHT_EXPIRED: &str = "Questa richiesta si è fermata dopo {seconds} s: Arc stava ragionando e non aveva scritto \
+una risposta, poi per {silence} s non è arrivato niente e il motore dei modelli non stava lavorando su di essa. Non uso \
+un ragionamento interrotto come risposta. Invia di nuovo il messaggio; se si ferma ancora, riavvia Earendel.";
+// After a tool call the turn waits while Open WebUI still runs the tool ([`tool_holds`]); it stops only
+// when the tool was no longer running there and the engine was not working on the answer.
+pub const TOOLS_EXPIRED: &str = "Questa richiesta si è fermata dopo {seconds} s: Arc aveva usato {tools} strumenti ma non \
+aveva ancora scritto una risposta, poi per {silence} s non è arrivato niente: nessuno strumento era più in corso nella chat \
+e il motore dei modelli non stava lavorando sulla risposta. Non uso una risposta parziale. Invia di nuovo il messaggio; se \
+si ferma ancora, riavvia Earendel.";
+pub const TOOL_EXPIRED: &str = "Questa richiesta si è fermata dopo {seconds} s: Arc aveva usato 1 strumento ma non aveva \
+ancora scritto una risposta, poi per {silence} s non è arrivato niente: lo strumento non era più in corso nella chat e il \
+motore dei modelli non stava lavorando sulla risposta. Non uso una risposta parziale. Invia di nuovo il messaggio; se si \
+ferma ancora, riavvia Earendel.";
 pub const ENDED_EMPTY: &str = "Arc ha terminato senza scrivere una risposta{after}. Non invento un risultato: \
 riprova la domanda.";
 pub const CANCELLED: &str = "Richiesta annullata.";
@@ -74,6 +81,11 @@ pub const FAILED: &str = "La richiesta non è riuscita.";
 pub const MARKER: &str = "Calcolo verificato da Earendel:";
 pub const UNVERIFIED_MARK: &str = "Calcolo non verificato da Earendel.";
 pub const REA_SYSTEM: &str = "La richiesta REA è gestita dal job host: analisi statica, nessuna esecuzione o modifica del target.";
+/// What the model is told in the English app (2026-11-29); a system message with either marker is
+/// already marked.
+pub const MARKER_EN: &str = "Calculation verified by Earendel:";
+pub const UNVERIFIED_MARK_EN: &str = "Calculation not verified by Earendel.";
+pub const REA_SYSTEM_EN: &str = "The REA request is handled by the host job: static analysis, no run or change of the target.";
 
 fn tool_request() -> &'static Re {
     pyre!(concat!(
@@ -217,8 +229,12 @@ pub fn choose(text: &str, has_files: bool, routed: bool, routes: &Routes) -> Dec
         }
         return Decision::with(TOOL, verified, expression);
     }
+    // A calculation is a value the calculator produced. A request to compute that it cannot work out
+    // (an area, a loan instalment, a price, a division by zero) is the model's to answer, with its
+    // tools and thinking: as a calculation it lost them and its answer was replaced by «Non ho un
+    // calcolo verificato» (audit 2026-11-29; LEARNINGS 2026-11-03, CHANGELOG H-008).
     if let Some(found) = found {
-        return if found.ok { Decision::calculation(&found) } else { Decision::with(CALCULATION, "", &found.expression) };
+        return if found.ok { Decision::calculation(&found) } else { Decision::new(ANALYSIS) };
     }
     if let Some(e) = embedded.as_ref() {
         if e.ok && calc_words().is_search(text) && !date().is_search(text) {
@@ -226,7 +242,7 @@ pub fn choose(text: &str, has_files: bool, routed: bool, routes: &Routes) -> Dec
         }
     }
     if calc_intent().is_search(text) && !names_code().is_search(text) {
-        return Decision::new(CALCULATION);
+        return Decision::new(ANALYSIS);
     }
     if analysis_request().is_search(text) {
         return Decision::new(ANALYSIS);
@@ -360,9 +376,32 @@ pub fn attachment_bytes(body: &Value) -> u64 {
     total
 }
 
-/// Seconds the model may spend reading the attachments before its first word.
+/// A prompt this short is read in a few seconds: its messages add no reading time.
+pub const READ_FREE_TOKENS: u64 = 4096;
+
+/// Bytes of the request's message text (strings and text parts): a text pasted into the message and
+/// the earlier turns are read again before the first word, like an attachment.
+pub fn message_bytes(body: &Value) -> u64 {
+    let mut total = 0u64;
+    for message in py::list(get(body, "messages")) {
+        match get(message, "content") {
+            Value::String(text) => total += text.len() as u64,
+            Value::Array(parts) => {
+                total += parts.iter().filter_map(|p| get(p, "text").as_str()).map(|t| t.len() as u64).sum::<u64>();
+            }
+            _ => {}
+        }
+    }
+    total
+}
+
+/// Seconds the model may spend reading the attachments and a long prompt before its first word
+/// (audit 2026-11-29: a long pasted text or conversation had none). Attached text the chat already
+/// inlined may count twice: that only lengthens the allowance before the first word.
 pub fn read_s(body: &Value) -> u64 {
-    (attachment_bytes(body) as f64 / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64
+    let free = READ_FREE_TOKENS as f64 * BYTES_PER_TOKEN;
+    let prompt = (message_bytes(body) as f64 - free).max(0.0);
+    ((attachment_bytes(body) as f64 + prompt) / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64
 }
 
 
@@ -389,7 +428,7 @@ pub fn ensure_system(body: &mut Value, text: &str) -> Result<(), String> {
         }
         if get(message, "role").as_str() == Some("system") {
             if let Some(content) = get(message, "content").as_str().map(str::to_string) {
-                if content.contains(MARKER) || content.contains(UNVERIFIED_MARK) {
+                if [MARKER, UNVERIFIED_MARK, MARKER_EN, UNVERIFIED_MARK_EN].iter().any(|m| content.contains(m)) {
                     return Ok(());
                 }
                 message["content"] = Value::String(format!("{}\n{}", rstrip(&content), text));
@@ -457,7 +496,7 @@ pub fn apply_request(body: &mut Value, routes: &Routes) -> Result<Decision, Stri
             map.shift_remove(key);
         }
         let text = if get(developer, "skill_id").as_str() == Some("rea.static.feature") {
-            REA_SYSTEM.to_string()
+            earendel_i18n::pick(REA_SYSTEM, REA_SYSTEM_EN).to_string()
         } else {
             developer_instruction(developer)
         };
@@ -482,9 +521,11 @@ pub fn apply_request(body: &mut Value, routes: &Routes) -> Result<Decision, Stri
         body["tool_ids"] = json!([]);
     }
     if !decision.verified.is_empty() {
-        ensure_system(body, &format!("{MARKER} {}. Scrivi soltanto quel valore, senza ricalcolarlo.", decision.verified))?;
+        let marker = earendel_i18n::pick(MARKER, MARKER_EN);
+        let only = earendel_i18n::pick("Scrivi soltanto quel valore, senza ricalcolarlo.", "Write only that value, without calculating it again.");
+        ensure_system(body, &format!("{marker} {}. {only}", decision.verified))?;
     } else if decision.kind == CALCULATION {
-        ensure_system(body, &format!("{UNVERIFIED_MARK} {UNVERIFIED}"))?;
+        ensure_system(body, &format!("{} {}", earendel_i18n::pick(UNVERIFIED_MARK, UNVERIFIED_MARK_EN), tr(UNVERIFIED)))?;
     }
     Ok(decision)
 }
@@ -518,11 +559,7 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
             return;
         }
         turn["streamed_extended"] = json!(streamed as i64);
-        let started = num(get(turn, "started_at")).unwrap_or(now);
-        let deadline = num(get(turn, "deadline")).unwrap_or(now);
-        let new_deadline = (started + CEILING_S).min(deadline.max(now + plain_limit(turn, &kind)));
-        turn["deadline"] = pycompat::json::float(new_deadline);
-        turn["limit_s"] = pycompat::json::float(new_deadline - started);
+        renew(turn, &kind, now);
         return;
     }
     // Progress is the visible answer growing or a new tool call: a turn still calling tools is
@@ -540,12 +577,44 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
     turn["shown_chars"] = json!(chars.max(shown as usize));
     turn["tools_extended"] = json!(tools.max(counted) as i64);
     turn["streamed_extended"] = json!(streamed.max(streamed_seen) as i64);
+    renew(turn, &kind, now);
+}
+
+/// The turn's whole silence limit again from `now`, never earlier than its deadline already is.
+fn renew(turn: &mut Value, kind: &str, now: f64) {
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let deadline = num(get(turn, "deadline")).unwrap_or(now);
-    let read = num(get(turn, "read_s")).unwrap_or(0.0);
-    let new_deadline = (started + CEILING_S + read).min(deadline.max(now + plain_limit(turn, &kind)));
+    let new_deadline = deadline.max(now + plain_limit(turn, kind));
     turn["deadline"] = pycompat::json::float(new_deadline);
     turn["limit_s"] = pycompat::json::float(new_deadline - started);
+}
+
+/// The engine still holds this turn, so it is not silent (founder, 2026-11-29: a slow model is never
+/// cut, only a dead engine is): the engine reports it in progress under the turn's own message id
+/// (`working`: waiting for a slot or a model load, reading its prompt or generating, until its request
+/// ends, ends with the engine's process or loses its caller); or, before the first streamed text, the
+/// engine queues it behind other work on a busy model (`queued`) or reads its prompt (`reading`,
+/// already attributed to this turn, processed < total). Each time the turn gets its whole limit again,
+/// with no ceiling. A turn the engine reports nothing for (a dead engine, or a request that is gone)
+/// moves nothing and expires once its limit passes with nothing new.
+pub fn engine_holds(turn: &mut Value, reading: &Value, queued: bool, working: bool, now: f64) {
+    let Some(kind) = kind_of(turn).map(str::to_string) else { return };
+    let started_streaming = num(get(turn, "shown_chars")).unwrap_or(0.0) > 0.0 || num(get(turn, "streamed_chars")).unwrap_or(0.0) > 0.0;
+    let reads = matches!((get(reading, "total").as_i64(), get(reading, "processed").as_i64()), (Some(total), Some(done)) if done < total);
+    // The queue and the reading name no turn: they are this turn's only before its first text.
+    if !working && (started_streaming || !(queued || reads)) {
+        return;
+    }
+    renew(turn, &kind, now);
+}
+
+/// A tool call of this turn has not returned and Open WebUI still runs the turn's reply (its task for the
+/// chat is listed): the silence is the tool's work (a slow fetch_url or search), not a dead engine, so the
+/// turn gets its whole limit again (review of 2026-11-29: a slow tool cut the answer at its silence limit
+/// while the engine held no request). Once Open WebUI runs it no more, nothing moves and the turn expires.
+pub fn tool_holds(turn: &mut Value, now: f64) {
+    let Some(kind) = kind_of(turn).map(str::to_string) else { return };
+    renew(turn, &kind, now);
 }
 
 fn outcome(outcome: &str, text: &str, accept: bool, wait: bool, replaced: bool) -> Value {
@@ -556,6 +625,7 @@ fn outcome(outcome: &str, text: &str, accept: bool, wait: bool, replaced: bool) 
 pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let seconds = (now - started).trunc() as i64;
+    let silence = kind_of(turn).map(|k| plain_limit(turn, k).trunc() as i64).unwrap_or(0).to_string();
     let streaming = kind_of(turn).map(|k| STREAMING.contains(&k)).unwrap_or(false);
     let shown_value = get(turn, "shown");
     let source = if truthy(shown_value) { py::py_str(shown_value) } else { prose.to_string() };
@@ -564,7 +634,7 @@ pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
         if shown.matches("```").count() % 2 == 1 {
             shown.push_str("\n```");
         }
-        let notice = tr(INCOMPLETE).replace("{seconds}", &seconds.to_string());
+        let notice = tr(INCOMPLETE).replace("{seconds}", &seconds.to_string()).replace("{silence}", &silence);
         let mut out = outcome("scaduta", &format!("{shown}\n\n---\n\n{notice}"), false, false, true);
         // Python's dict order: outcome, text, notice, accept, wait, replaced.
         let map = out.as_object_mut().unwrap();
@@ -581,11 +651,11 @@ pub fn expired(turn: &Value, prose: &str, now: f64) -> Value {
     let tools = num(get(turn, "tools_seen")).unwrap_or(0.0) as i64;
     if tools > 0 {
         let template = if tools == 1 { tr(TOOL_EXPIRED) } else { tr(TOOLS_EXPIRED) };
-        let text = template.replace("{seconds}", &seconds.to_string()).replace("{tools}", &tools.to_string());
+        let text = template.replace("{seconds}", &seconds.to_string()).replace("{tools}", &tools.to_string()).replace("{silence}", &silence);
         return outcome("scaduta", &text, false, false, true);
     }
     if streaming && truthy(get(turn, "thought_seen")) {
-        let text = tr(THOUGHT_EXPIRED).replace("{seconds}", &seconds.to_string());
+        let text = tr(THOUGHT_EXPIRED).replace("{seconds}", &seconds.to_string()).replace("{silence}", &silence);
         return outcome("scaduta", &text, false, false, true);
     }
     outcome("scaduta", tr(EXPIRED), false, false, true)
@@ -721,8 +791,38 @@ mod tests {
                      "In quale funzione si calcola il totale?", "Which function computes the average in the script?"] {
             assert_ne!(choose(text, false, true, &routes).kind, CALCULATION, "{text}");
         }
-        for text in ["Calcola la media di 4, 6 e 8", "calcola 17 * 23", "Calcola quanto spendo in un anno a 40 euro al mese"] {
-            assert_eq!(choose(text, false, true, &routes).kind, CALCULATION, "{text}");
+        assert_eq!(choose("calcola 17 * 23", false, true, &routes).kind, CALCULATION);
+    }
+
+    /// Audit 2026-11-29: «calcola / calculate / compute / quanto fa / quanto vale» with nothing the
+    /// calculator can work out was still a calculation: tools and web search went off, the limit was
+    /// 20 s and the model's answer was replaced by «Non ho un calcolo verificato». Only a value the
+    /// calculator produced is a calculation; any other such request is the model's to answer, thinking.
+    #[test]
+    fn a_request_to_compute_with_no_arithmetic_is_the_models_to_answer() {
+        let routes = Routes::default();
+        for text in ["Calcola l'area di un cerchio di raggio 5", "Quanto vale un Bitcoin oggi?",
+                     "Calculate the monthly payment on a 200,000 loan at 3% over 20 years",
+                     "Compute how many litres a tank of 3 by 2 by 1.5 metres holds", "Quanto fa 10 diviso 0?",
+                     "Calcola la media di 4, 6 e 8", "Calcola quanto spendo in un anno a 40 euro al mese"] {
+            let decision = choose(text, false, true, &routes);
+            assert_eq!((decision.kind, decision.think(), decision.verified.as_str()), (ANALYSIS, true, ""), "{text}");
+            let mut body = json!({"messages": [{"role": "user", "content": text}], "tool_ids": ["web_search"],
+                                  "features": {"web_search": true, "memory": true}});
+            apply_request(&mut body, &routes).unwrap();
+            assert_eq!(body["tool_ids"], json!(["web_search"]), "{text}");
+            assert_eq!(body["features"], json!({"web_search": true, "memory": true}), "{text}");
+            assert!(!body["messages"].to_string().contains(UNVERIFIED_MARK), "{text}: {body}");
+            let mut turn = json!({});
+            attach_decision(&mut turn, &json!({"messages": [{"role": "user", "content": text}]}), 0.0, &routes);
+            let answer = "The model's own answer, with its steps.";
+            let decided = resolution(&turn, answer, true, 5.0);
+            assert_eq!((decided["outcome"].clone(), decided["text"].clone(), decided["accept"].clone()), (json!("risposta"), json!(answer), json!(true)), "{text}");
+        }
+        // What the calculator works out stays verified.
+        for (text, value) in [("Quanto fa 6 × 7?", "42"), ("calcola 17 * 23", "391")] {
+            let decision = choose(text, false, true, &routes);
+            assert_eq!((decision.kind, decision.verified.as_str()), (CALCULATION, value), "{text}");
         }
     }
 
@@ -744,7 +844,8 @@ mod tests {
 
     /// Live final28m: a project-session turn was stopped at the 45 s extraction limit while it was
     /// still calling tools. A new tool call is progress, as a growing answer is: the limit starts
-    /// again, up to the same ceiling.
+    /// again. Founder, 2026-11-29: with no ceiling (the old «never past the ceiling» expectation was
+    /// the defect: a turn still making progress was cut ≈ 9 h after it started).
     #[test]
     fn a_new_tool_call_gives_the_turn_its_limit_again() {
         let mut turn = json!({"kind": EXTRACTION, "started_at": 0.0, "deadline": 45.0});
@@ -754,12 +855,12 @@ mod tests {
         extend(&mut turn, "", 80.0);
         assert_eq!(turn["deadline"].as_f64(), Some(85.0), "the same tool count is no new progress");
         turn["tools_seen"] = json!(2);
-        extend(&mut turn, "", CEILING_S - 10.0);
-        assert_eq!(turn["deadline"].as_f64(), Some(CEILING_S), "never past the ceiling: {turn}");
+        extend(&mut turn, "", 100_000.0);
+        assert_eq!(turn["deadline"].as_f64(), Some(100_045.0), "no ceiling: {turn}");
     }
 
     /// Founder, 2026-11-29: no cap on thinking, so reasoning that streams is progress (before, a
-    /// reasoning with nothing visible was cut at the plain limit); the ceiling fits a full-length turn.
+    /// reasoning with nothing visible was cut at the plain limit).
     #[test]
     fn streaming_reasoning_gives_the_turn_its_limit_again() {
         let mut turn = json!({"kind": ANALYSIS, "started_at": 0.0, "deadline": 120.0});
@@ -768,7 +869,6 @@ mod tests {
         assert_eq!(turn["deadline"].as_f64(), Some(230.0), "{turn}");
         extend(&mut turn, "", 200.0);
         assert_eq!(turn["deadline"].as_f64(), Some(230.0), "no new tokens, no new limit");
-        assert!(CEILING_S >= MAX_TURN_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64);
         // Every kind: a calculation that reasons is not silent either; a visible answer alone does
         // not extend it (as before).
         let mut calc = json!({"kind": CALCULATION, "started_at": 0.0, "deadline": 20.0});
@@ -804,6 +904,76 @@ mod tests {
         assert_eq!((plain["read_s"].clone(), plain["limit_s"].clone()), (json!(0), json!(limit_s(kind))));
     }
 
+    /// Audit 2026-11-29: a long text pasted into the message, or a long conversation read again, had
+    /// no reading time: only attachments counted, and the watcher expired the turn before its first word.
+    #[test]
+    fn a_long_pasted_text_gets_its_reading_time() {
+        let pasted = "riga di un registro lungo, ".repeat(20_000);
+        let body = json!({"messages": [{"role": "user", "content": "Riassumi questo testo"},
+                                       {"role": "assistant", "content": "Va bene."},
+                                       {"role": "user", "content": [{"type": "text", "text": pasted}]}]});
+        let free = READ_FREE_TOKENS as f64 * BYTES_PER_TOKEN;
+        let expected = ((pasted.len() as f64 + 29.0 - free) / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64;
+        assert_eq!(read_s(&body), expected);
+        assert!(expected > 2000, "{expected}");
+        // A short conversation is read in a few seconds: nothing added.
+        assert_eq!(read_s(&json!({"messages": [{"role": "user", "content": "ciao, come va?"}]})), 0);
+    }
+
+    /// Audit 2026-11-29: an answer queued behind a job's turn on the one model, or a prompt still being
+    /// read, was silence to the watcher and expired at 45 / 120 s («Questa richiesta è scaduta») though
+    /// nothing was wrong. While the engine holds the turn the deadline moves; an empty reading (a dead
+    /// engine, or nothing for this turn) moves nothing, so a really silent turn still expires.
+    /// Founder, 2026-11-29: a turn the engine reports in progress by its id (`working`) is never cut,
+    /// after its first text too and with no ceiling (the old «never past the ceiling» was the defect).
+    #[test]
+    fn a_turn_the_engine_still_holds_is_not_silent() {
+        let routes = Routes::new();
+        let fresh = || {
+            let mut turn = json!({});
+            attach_decision(&mut turn, &json!({"messages": [{"role": "user", "content": "Riassumi in una riga la trama di Amleto"}]}), 100.0, &routes);
+            turn
+        };
+        let first = fresh();
+        let limit = first["plain_limit_s"].as_f64().unwrap();
+        assert_eq!(first["deadline"].as_f64(), Some(100.0 + limit));
+        // Queued for 200 s: still alive at its limit, with its whole limit from now.
+        let mut queued = fresh();
+        let now = 100.0 + limit + 150.0;
+        engine_holds(&mut queued, &json!({}), true, false, now);
+        assert_eq!(queued["deadline"].as_f64(), Some(now + limit));
+        assert_eq!(queued["limit_s"].as_f64(), Some(now + limit - 100.0));
+        assert!(expired_at(&queued, 100.0 + limit + 1.0) == false);
+        // Reading the prompt (processed < total) is the same.
+        let mut reading = fresh();
+        engine_holds(&mut reading, &json!({"total": 90_000, "processed": 40_000}), false, false, 140.0);
+        assert_eq!(reading["deadline"].as_f64(), Some(140.0 + limit));
+        // A finished read, an empty reading or text already streaming: nothing moves.
+        for (reading, streamed) in [(json!({"total": 90_000, "processed": 90_000}), 0), (json!({}), 0), (json!({"total": 9, "processed": 1}), 12)] {
+            let mut turn = fresh();
+            turn["streamed_chars"] = json!(streamed);
+            engine_holds(&mut turn, &reading, false, false, 140.0);
+            assert_eq!(turn["deadline"].as_f64(), Some(100.0 + limit), "{reading}");
+        }
+        // Generating, after text came (a long tool call shows nothing until it is whole): alive, with
+        // no ceiling however long it has run.
+        let mut generating = fresh();
+        generating["streamed_chars"] = json!(500);
+        let late = 100.0 + 1_000_000.0;
+        engine_holds(&mut generating, &json!({}), false, true, late);
+        assert_eq!(generating["deadline"].as_f64(), Some(late + limit));
+        // A dead engine (nothing reported) leaves it to expire at its deadline.
+        engine_holds(&mut generating, &json!({}), false, false, late + limit - 1.0);
+        assert!(expired_at(&generating, late + limit));
+        let said = expired(&generating, "", late + limit);
+        let text = said["text"].as_str().unwrap();
+        assert!(text.contains("il motore dei modelli non stava lavorando") && text.contains("riavvia Earendel"), "{text}");
+    }
+
+    fn expired_at(turn: &Value, now: f64) -> bool {
+        now >= turn["deadline"].as_f64().unwrap()
+    }
+
     // S4 row 7 (2026-10-29): a calculation asked with words and "show me the steps" was refused
     // as unverified because the extra words were not wrapper words.
     #[test]
@@ -826,7 +996,9 @@ mod tests {
     fn words_around_a_number_that_is_not_arithmetic_stay_unverified() {
         let routes = Routes::default();
         for text in ["Calcola quanti giorni mancano al 2026-12-25", "Come si calcola l'IVA su 100 euro?", "Calcola 3 per 4 e poi 5 per 6"] {
-            assert_eq!(choose(text, false, false, &routes).verified, "", "{text}");
+            let decision = choose(text, false, false, &routes);
+            assert_eq!(decision.verified, "", "{text}");
+            assert_ne!(decision.kind, CALCULATION, "{text}: nothing verified, so not a calculation");
         }
     }
 }

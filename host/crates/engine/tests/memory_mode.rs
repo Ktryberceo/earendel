@@ -71,11 +71,12 @@ fn use_for_measures_a_level_without_light_in_one_model_mode() {
     let m = gib(64);
     assert!((role_files::room_gb_for(Role::Heavy, m, true) - budget_gb(m, None)).abs() < 1e-9);
     assert!((role_files::room_gb_for(Role::Heavy, m, false) - (budget_gb(m, None) - memory_gb(Role::Light, 1))).abs() < 1e-9);
-    assert!(role_files::fits_for(Role::Heavy, 38.82, m, true) && !role_files::fits_for(Role::Heavy, 38.82, m, false));
+    // Light (Gemma 4 E4B, 6.0 GB) beside it leaves 39.0 of the 45.0.
+    assert!(role_files::fits_for(Role::Heavy, 42.0, m, true) && !role_files::fits_for(Role::Heavy, 42.0, m, false));
 }
 
 fn model(id: &str, role: Role, gb: f64, loaded: bool, resident: bool) -> Model {
-    Model { id: id.into(), role, gb, cpu_gb: 0.0, loaded, busy: false, resident, kept: resident, projector: false, last_used: None }
+    Model { id: id.into(), name: String::new(), role, gb, ctx: 262_144, windows: vec![], cpu_gb: 0.0, loaded, busy: false, resident, kept: resident, projector: false, last_used: None }
 }
 
 fn view(light_loaded: bool, heavy_loaded: bool) -> View {
@@ -170,12 +171,13 @@ fn with_one_model_an_idle_resident_level_leaves_for_the_asked_one() {
         assert_eq!(d, Decision::Use { id: "medium".into(), unload: vec!["heavy".into()], note: None }, "explicit {explicit}");
         assert_eq!(p.room_for(&v, "medium", explicit), vec!["heavy".to_string()], "explicit {explicit}");
     }
-    // The trottola's numbers: macOS read 10.3 beside Heavy, so 10.3 + 32.6 = 42.9 GB once it leaves,
-    // short of 38.0 + the 5 GB margin. The asked level does not fit even alone: the resident was not
-    // what kept it out, the reading was. Heavy answers, and the note says so.
-    let short = View { reading: Reading { strict_gb: Some(2.0), macos_gb: Some(10.3), swap_growth_gb: None }, ..v.clone() };
+    // macOS reads 7.0 beside Heavy, so 7.0 + 32.6 = 39.6 GB once it leaves, short of 38.0 + the load
+    // figure (2.0). The asked level does not fit even alone: the resident was not what kept it out, the
+    // reading was. Heavy answers, and the note says so. (The trottola read 10.3, short of 38.0 + the 5 GB
+    // planning margin then asked at load time, «37.9 left»: that margin at load time was the bug.)
+    let short = View { reading: Reading { strict_gb: Some(2.0), macos_gb: Some(7.0), swap_growth_gb: None }, ..v.clone() };
     let d = p.admit(&short, "medium", true, false, Instant::now());
-    assert!(matches!(&d, Decision::Use { id, unload, note: Some(n) } if id == "heavy" && unload.is_empty() && (n.left_gb - 37.9).abs() < 1e-6), "{d:?}");
+    assert!(matches!(&d, Decision::Use { id, unload, note: Some(n) } if id == "heavy" && unload.is_empty() && (n.left_gb - 37.6).abs() < 1e-6), "{d:?}");
 }
 
 /// collaudo-app build 8 (2026-11-24): in «one» Light loaded for the classifier at the start
@@ -329,7 +331,10 @@ fn auto_follows_the_measured_ram_rule_from_16_to_128_gb() {
             _ => e.memory_gb,
         };
     }
-    for (gib_ram, budget, one) in [(16, 9.18, true), (32, 22.51, true), (64, 45.01, true), (128, 90.03, false)] {
+    // Since 2026-11-29 Light is weighed beside the level that works, not the largest (founder: if two fit,
+    // two run): with this lineup 64 GB works on Medium, and Light fits beside it (6.5 + 32.67 + 2 × 1.5 =
+    // 42.2 in 45.0), so two; it was one while Heavy, which cannot work there, kept Light out.
+    for (gib_ram, budget, one) in [(16, 9.18, true), (32, 22.51, true), (64, 45.01, false), (128, 90.03, false)] {
         let b = budget_gb(gib(gib_ram), None);
         assert!((b - budget).abs() < 0.01, "{gib_ram} GB: budget {b}");
         assert_eq!(MemoryMode::Auto.one_model(b, &c.entries), one, "{gib_ram} GB");
@@ -364,23 +369,27 @@ fn first_start(light: bool, medium: bool, free: f64) -> View {
     View { budget_gb: Some(45.0), models, reading: Reading { strict_gb: Some(free), macos_gb: Some(free), swap_growth_gb: None }, light_held: false }
 }
 
+/// Since 2026-11-29 a load asks for its cost plus the load figure (2.0 GB), not the 5 GB planning margin:
+/// with 44.7 GB free that Heavy (40.2 + 2.0) loads, so these tests take 41.0 GB free for the same state
+/// (Heavy waits, Medium fits); a Heavy with smaller measured windows loads at one of them
+/// (tests/load_window.rs).
 #[test]
 fn with_one_model_the_largest_level_that_fits_stands_in_while_the_planned_one_waits() {
     let now = Instant::now();
-    // Medium fits (32.67 + 5 in 44.7): it stands in, not Light.
+    // Medium fits (32.67 + 2.0 in 41.0), Heavy does not (40.2 + 2.0): Medium stands in, not Light.
     let mut p = Policy::with_mode(Duration::from_secs(600), true);
-    assert_eq!(p.tick(&first_start(true, true, 44.7), now), Some(Action::Load { id: "medium".into(), unload: vec![] }));
+    assert_eq!(p.tick(&first_start(true, true, 41.0), now), Some(Action::Load { id: "medium".into(), unload: vec![] }));
     assert_eq!(p.standing_in(), Some("medium"));
     assert!(p.take_log().iter().any(|l| l.contains("medium stands in for heavy")), "engine.log says which level and why");
     // Only Light on disk (the first start): Light stands in.
     let mut p = Policy::with_mode(Duration::from_secs(600), true);
-    assert_eq!(p.tick(&first_start(true, false, 44.7), now), Some(Action::Load { id: "light".into(), unload: vec![] }));
+    assert_eq!(p.tick(&first_start(true, false, 41.0), now), Some(Action::Load { id: "light".into(), unload: vec![] }));
     // Medium does not fit now (30 free), Light does.
     let mut p = Policy::with_mode(Duration::from_secs(600), true);
     assert_eq!(p.tick(&first_start(true, true, 30.0), now), Some(Action::Load { id: "light".into(), unload: vec![] }));
-    // Nothing fits (Light needs 11.5 with the margin): nothing loads, the refusal keeps its reason.
+    // Nothing fits (Light needs 8.5 with the load figure): nothing loads, the refusal keeps its reason.
     let mut p = Policy::with_mode(Duration::from_secs(600), true);
-    assert_eq!(p.tick(&first_start(true, true, 10.0), now), None);
+    assert_eq!(p.tick(&first_start(true, true, 8.0), now), None);
     assert_eq!(p.standing_in(), None);
     // Heavy fits: Heavy loads, nobody stands in.
     let mut p = Policy::with_mode(Duration::from_secs(600), true);
@@ -392,9 +401,9 @@ fn with_one_model_the_largest_level_that_fits_stands_in_while_the_planned_one_wa
 fn with_one_model_the_planned_level_takes_the_stand_in_s_place_once_memory_frees() {
     let now = Instant::now();
     let mut p = Policy::with_mode(Duration::from_secs(600), true);
-    assert!(matches!(p.tick(&first_start(true, true, 44.7), now), Some(Action::Load { ref id, .. }) if id == "medium"));
-    // Medium loaded, 12 GB left beside it: Heavy still does not fit once Medium leaves (44.67 < 45.2).
-    let mut v = first_start(true, true, 12.0);
+    assert!(matches!(p.tick(&first_start(true, true, 41.0), now), Some(Action::Load { ref id, .. }) if id == "medium"));
+    // Medium loaded, 9 GB left beside it: Heavy still does not fit once Medium leaves (41.67 < 42.2).
+    let mut v = first_start(true, true, 9.0);
     v.models[2].loaded = true;
     assert_eq!(p.tick(&v, now + Duration::from_secs(10)), None, "the stand-in stays while Heavy does not fit");
     // While it stands in, the classifier's and the person's requests go to it, with Heavy's reason.
@@ -416,7 +425,7 @@ fn with_one_model_the_planned_level_takes_the_stand_in_s_place_once_memory_frees
     assert_eq!(p.standing_in(), None);
     // A busy stand-in never leaves mid-answer.
     let mut p = Policy::with_mode(Duration::from_secs(600), true);
-    let _ = p.tick(&first_start(true, true, 44.7), now);
+    let _ = p.tick(&first_start(true, true, 41.0), now);
     let mut busy = freed.clone();
     busy.models[2].busy = true;
     assert_eq!(p.tick(&busy, now), None);
@@ -426,7 +435,7 @@ fn with_one_model_the_planned_level_takes_the_stand_in_s_place_once_memory_frees
 fn with_one_model_a_stand_in_the_person_chose_stays() {
     let now = Instant::now();
     let mut p = Policy::with_mode(Duration::from_secs(600), true);
-    let _ = p.tick(&first_start(true, true, 44.7), now);
+    let _ = p.tick(&first_start(true, true, 41.0), now);
     let mut v = first_start(true, true, 20.0);
     v.models[2].loaded = true;
     // The person's own chat on Medium: Medium is their level now, not a stand-in.
@@ -456,13 +465,14 @@ fn with_one_model_a_level_loaded_for_the_classifier_while_heavy_is_missing_stand
 /// person's pick. Measured that morning: Heavy needed 45.2 with the margin, macOS had 44.7 with ordinary
 /// apps open, and the planned Heavy never loaded. 48 GB (33.8): Medium needs 37.7, so Light, as on 32
 /// and 16 GB (9.2: Light is the only level, loaded when the reading allows). 96 and 128 GB: Heavy.
-/// Downloads follow: Light, the planned level, then the others that fit the budget alone, Heavy only
-/// where it is the working level (2026-11-28: a 64 GB Mac's first start downloaded Heavy's 42 GB for a
-/// level it does not work on; there it downloads when the person chooses it).
+/// Downloads follow: Light, the planned level, then the documents and images models; another level only
+/// where the plan keeps it loaded (2026-11-28: a 64 GB Mac's first start downloaded Heavy's 42 GB for a
+/// level it does not work on; there it downloads when the person chooses it). Since 2026-11-29 Heavy is
+/// Inkling 2 Mini (38.82 + 5 = 43.8 in 45.0): the 64 GB Mac works on it, and Medium is not downloaded there.
 #[test]
 fn with_one_model_the_planned_level_is_the_largest_that_fits_the_budget() {
     let c = Catalog::pinned();
-    for (ram, level) in [(16, Role::Light), (32, Role::Light), (48, Role::Light), (64, Role::Medium), (96, Role::Heavy), (128, Role::Heavy)] {
+    for (ram, level) in [(16, Role::Light), (32, Role::Light), (48, Role::Light), (64, Role::Heavy), (96, Role::Heavy), (128, Role::Heavy)] {
         let b = budget_gb(gib(ram), None);
         let one = MemoryMode::Auto.one_model(b, &c.entries);
         let plan = Plan::with_mode(b, &c.entries, one);
@@ -479,7 +489,8 @@ fn with_one_model_the_planned_level_is_the_largest_that_fits_the_budget() {
             assert!(crate_fits(&c, *r, b), "{ram} GB: {r:?} downloaded though it can never load: {roles:?}");
         }
         assert_eq!(roles.contains(&Role::Heavy), level == Role::Heavy, "{ram} GB: Heavy (42.1 GB) only where it is the working level: {roles:?}");
-        assert_eq!(roles.contains(&Role::Medium), ram >= 48, "{ram} GB: Medium (32.7 GB) only where it fits: {roles:?}");
+        let medium_resident = plan.resident.iter().any(|r| r.role == Role::Medium);
+        assert_eq!(roles.contains(&Role::Medium), medium_resident, "{ram} GB: Medium (32.7 GB) only where the plan keeps it: {roles:?}");
     }
 }
 
@@ -501,4 +512,70 @@ fn with_one_model_an_explicit_preload_of_a_level_is_the_person_s_pick() {
     let mut after = first_start(true, true, 60.0);
     after.models[2].loaded = true;
     assert_eq!(p.tick(&after, now + Duration::from_secs(60)), None);
+}
+
+/// The 64 GB default (2026-11-26): 45.0 GB for the models, Medium (32.67) planned and kept, Light
+/// on disk, the images model (26.73) outside the plan. `medium`/`vision`: which is loaded.
+fn photo_view(medium: bool, vision: bool) -> View {
+    View {
+        budget_gb: Some(45.0),
+        models: vec![
+            model("light", Role::Light, 6.5, false, false),
+            model("medium", Role::Medium, 32.67, medium, true),
+            model("vision", Role::Vision, 26.73, vision, false),
+        ],
+        reading: Reading { strict_gb: Some(60.0), macos_gb: Some(60.0), swap_growth_gb: None },
+        light_held: false,
+    }
+}
+
+/// Audit 2026-11-29: on the 64 GB default every attached photo was refused. The images model does
+/// not fit beside the kept level (32.67 + 26.73 > 45.0), the level has no projector to read the
+/// photo itself, and a resident never left for it: «Riprova tra qualche minuto» could never help.
+/// With one model in memory the idle level leaves for the photo, as levels leave for each other.
+#[test]
+fn with_one_model_the_idle_level_leaves_for_a_photo() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    let d = p.admit(&photo_view(true, false), "vision", false, false, now);
+    assert!(matches!(&d, Decision::Use { id, unload, note: None } if id == "vision" && unload == &vec!["medium".to_string()]), "{d:?}");
+    assert_eq!(p.room_for(&photo_view(true, false), "vision", false), vec!["medium".to_string()], "the facade's own check agrees");
+    // With room for both (a larger Mac) nothing leaves.
+    let mut roomy = photo_view(true, false);
+    roomy.budget_gb = Some(70.0);
+    let d = p.admit(&roomy, "vision", false, false, now);
+    assert!(matches!(&d, Decision::Use { id, unload, .. } if id == "vision" && unload.is_empty()), "{d:?}");
+}
+
+/// A level at work stays: one answering now, and one a developer job has open between its turns
+/// (it looks idle then). The photo is refused with the numbers; nothing is unloaded.
+#[test]
+fn with_one_model_a_level_at_work_does_not_leave_for_a_photo() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    let mut busy = photo_view(true, false);
+    busy.models[1].busy = true;
+    assert!(matches!(p.admit(&busy, "vision", false, false, now), Decision::Refuse(_)));
+    let mut job = photo_view(true, false);
+    job.light_held = true;
+    assert!(matches!(p.admit(&job, "vision", false, false, now), Decision::Refuse(_)));
+    assert!(p.room_for(&job, "vision", false).is_empty());
+    // Two models in memory: as before, a resident does not leave for the images model.
+    let mut two = Policy::with_mode(Duration::from_secs(600), false);
+    assert!(matches!(two.admit(&photo_view(true, false), "vision", false, false, now), Decision::Refuse(_)));
+}
+
+/// After the photo: while the images model is still loaded no other level loads beside it in the
+/// planned level's place (Light fits there, and would be one more load to undo); the next chat on
+/// the level sends the idle images model away; and once that is gone the level comes back by itself.
+#[test]
+fn with_one_model_the_level_comes_back_after_a_photo() {
+    let now = Instant::now();
+    let mut p = Policy::with_mode(Duration::from_secs(600), true);
+    assert_eq!(p.tick(&photo_view(false, true), now), None, "nothing loads beside the images model");
+    assert_eq!(p.standing_in(), None);
+    let d = p.admit_level(&photo_view(false, true), "medium", true, false, false, now);
+    assert!(matches!(&d, Decision::Use { id, unload, note: None } if id == "medium" && unload == &vec!["vision".to_string()]), "{d:?}");
+    let later = now + Duration::from_secs(130);
+    assert_eq!(p.tick(&photo_view(false, false), later), Some(Action::Load { id: "medium".into(), unload: vec![] }));
 }

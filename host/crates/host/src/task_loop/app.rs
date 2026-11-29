@@ -9,7 +9,7 @@
 //! Two variables exist for differential runs only, never set by the app:
 //! `EARENDEL_TEST_TASK_LOOP_PORT` (listen elsewhere than 47321) and
 //! `EARENDEL_TEST_DIAGNOSTICS_OLLAMA` (where `diagnostics.sample` reads Ollama, instead of the
-//! fixed `127.0.0.1:11434`).
+//! engine's address, earendel-address).
 
 use super::adapters::{NativeCommands, NativeSessions};
 use super::pins::NativePins;
@@ -22,19 +22,20 @@ use earendel_data::pyjson::Val;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// `diagnostics` I/O with the test redirection of Ollama's fixed address.
+/// `diagnostics` I/O with the test redirection of the engine's address.
 pub struct HostSeams;
 
 impl rd::Seams for HostSeams {
     fn urlopen(&self, request: &HttpRequest) -> PyResult<Vec<u8>> {
-        if let Some(rest) = request.url.strip_prefix("http://127.0.0.1:11434") {
+        let engine = earendel_address::url();
+        if let Some(rest) = request.url.strip_prefix(engine.as_str()) {
             if let Ok(base) = std::env::var("EARENDEL_TEST_DIAGNOSTICS_OLLAMA") {
                 let mut moved = request.clone();
                 moved.url = format!("{}{rest}", base.trim_end_matches('/'));
                 return io::native_urlopen(&moved);
             }
-            if io::refuse_live_ollama(11434) {
-                return Err(io::PyExc::new("URLError", "test isolation: 127.0.0.1:11434 is the live Ollama"));
+            if io::refuse_live_ollama(earendel_address::port()) {
+                return Err(io::PyExc::new("URLError", format!("test isolation: {engine} is the live engine")));
             }
         }
         io::native_urlopen(request)
@@ -204,12 +205,25 @@ pub fn main_with(args: &[String], extras: Option<Extras>) -> i32 {
     };
     *lock(&host.runtime) = Some(runtime.handle().clone());
     let port = std::env::var("EARENDEL_TEST_TASK_LOOP_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(LISTEN.1);
+    // The job's sandboxed runs are recorded so a crash or a Force Quit leaves nothing behind: the
+    // runs a host that is gone left are swept now, in the background (audit 2026-11-29).
+    earendel_sandbox::live::set_ledger(crate::connectors::support_dir().join("Runs"));
+    std::thread::spawn(|| {
+        let swept = earendel_sandbox::live::sweep_orphans_now();
+        if swept.orphans > 0 {
+            eprintln!("[earendel-host] runs left by an earlier host: {} swept, host files removed in {} projects", swept.orphans, swept.roots.len());
+        }
+    });
     // The chat without Docker (EARENDEL_OPENWEBUI_DIR): this host runs Open WebUI and stops it.
     let _chat = crate::chat_server::start_from_env();
+    // A signal ends the job's runs with the host, with or without the chat.
+    crate::chat_server::on_host_signals(None);
     // Started by the app (EARENDEL_HOST_FOLLOW): Quit stops the host and, through it, the chat.
     crate::app_watch::follow_from_env();
     // The first question finds the classifier's prompt already in Light's slot.
     crate::chat_agent::prime_router_in_background();
+    // The engine learns this host's open jobs (none yet): a crashed host's jobs hold it no longer.
+    super::runtime_env::declare_engine_jobs_in_background(port);
     let local = tokio::task::LocalSet::new();
     match local.block_on(&runtime, super::handle::serve(host, (LISTEN.0, port))) {
         Ok(()) => 0,

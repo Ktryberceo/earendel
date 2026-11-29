@@ -29,6 +29,9 @@ fn project(level: Terminal) -> (Temp, PathBuf, Workspace) {
     let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).expect("python3").to_string();
     let mut workspace = Workspace::new(&top.join("project"), &HostConfig { python, support_dir: None }).expect("workspace");
     workspace.set_terminal(level);
+    // These tests prove the levels with the offline mirror, as before the registry proxy (2026-11-29):
+    // they never depend on this Mac being online. tests/registry_access.rs covers the registries.
+    workspace.set_registries(earendel_sandbox::registry_proxy::Reach::Offline);
     (Temp(top.clone()), top, workspace)
 }
 
@@ -69,11 +72,13 @@ fn what_tools_leave_behind_never_breaks_the_listing() {
     std::fs::write(root.join(".git/HEAD"), "ref").unwrap();
     std::fs::write(root.join(".gitignore"), "target\n").unwrap();
     std::fs::write(root.join("id_rsa"), "key").unwrap();
-    std::fs::write(root.join("big.csv"), "1,2,3\n".repeat(40_000)).unwrap();
+    // Past the size of one source (audit 2026-11-29: 128 KiB then, TOLERANT_MAX_FILE_BYTES now).
+    std::fs::write(root.join("big.csv"), "1,2,3\n".repeat(earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES / 6 + 1)).unwrap();
     std::os::unix::fs::symlink(top.join("outside/secret.txt"), root.join("link.txt")).unwrap();
     std::os::unix::fs::symlink(top.join("outside"), root.join("linked")).unwrap();
     let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
-    assert_eq!(sources, ["app.js"], "generated, hidden, secret and linked entries are not sources");
+    // .gitignore is the project's own file (audit 2026-11-29: every dotfile was refused).
+    assert_eq!(sources, [".gitignore", "app.js"], "generated, hidden, secret and linked entries are not sources");
     let others: Vec<String> = workspace.other_files().unwrap().into_iter().map(|r| r.path).collect();
     assert_eq!(others, ["big.csv"], "a file past the size of a source is followed apart");
     assert_eq!(workspace.remove_stray_outputs().unwrap(), Vec::<String>::new(), "a nested build/ is skipped, not deleted");
@@ -85,7 +90,7 @@ fn what_tools_leave_behind_never_breaks_the_listing() {
     // job's commands wrote in keeps failing closed on the same content.
     let later = Workspace::new(&root, &HostConfig { python: "/usr/bin/python3".into(), support_dir: None }).expect("opened again");
     assert_eq!(later.terminal(), Terminal::Strict);
-    assert_eq!(later.sources().unwrap().len(), 2);
+    assert_eq!(later.sources().unwrap().len(), 3, ".gitignore, app.js and b.js");
     let untouched = top.join("untouched");
     std::fs::create_dir_all(untouched.join("node_modules")).unwrap();
     std::fs::write(untouched.join("photo.png"), [0u8, 255]).unwrap();
@@ -284,4 +289,349 @@ fn what_commands_wrote_is_in_the_download_and_does_not_block_the_writer() {
     let zip = workspace.export_zip().unwrap();
     let names = |needle: &str| zip.windows(needle.len()).any(|w| w == needle.as_bytes());
     assert!(names("chart.png") && names("main.py") && names("table12.csv") && names("src/app.py"), "the download holds the command's files");
+}
+
+/// Audit 2026-11-29: the protected profile had no POSIX semaphores or shared memory, so Python's
+/// multiprocessing failed at the first Lock, Pool or SharedMemory with PermissionError although the
+/// code is right. A Pool (macOS's spawn start method), a ProcessPoolExecutor and a SharedMemory
+/// segment now work in the protected terminal.
+#[test]
+fn protected_commands_can_use_python_multiprocessing() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    let program = [
+        "import multiprocessing as mp",
+        "from concurrent.futures import ProcessPoolExecutor",
+        "from multiprocessing import shared_memory",
+        "def square(n):",
+        "    return n * n",
+        "if __name__ == '__main__':",
+        "    mp.Lock()",
+        "    with mp.Pool(2) as pool:",
+        "        print(sum(pool.map(square, range(10))))",
+        "    with ProcessPoolExecutor(2) as ex:",
+        "        print(sum(ex.map(square, range(4))))",
+        "    m = shared_memory.SharedMemory(create=True, size=16)",
+        "    m.buf[0] = 7",
+        "    print(m.buf[0])",
+        "    m.close()",
+        "    m.unlink()",
+        "",
+    ]
+    .join("\n");
+    workspace.write_file("par.py", &program).unwrap();
+    let report = sh(&mut workspace, "python3 par.py");
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.stdout, "285\n14\n7\n", "{report:?}");
+    // Only those names: a segment by any other name (another app's) stays closed.
+    workspace.write_file("other.py", "import _posixshmem, os\ntry:\n    _posixshmem.shm_open('/earendel-other', os.O_CREAT | os.O_RDWR, 0o600)\n    print('open')\nexcept PermissionError:\n    print('closed')\n").unwrap();
+    let report = sh(&mut workspace, "python3 other.py");
+    assert_eq!(report.stdout, "closed\n", "{report:?}");
+}
+
+/// Audit 2026-11-29: in the protected terminal the listing stopped at 128 files / 1 MiB, then at
+/// 1024 files / 8 MiB, so files late in the alphabet did not exist for the job, and a source above
+/// 128 KiB (a lock file, a generated module) could be neither read nor edited. The project may hold
+/// as many sources as it needs: every text file up to TOLERANT_MAX_FILE_BYTES is listed, read and
+/// written; what is bounded is what one message carries (the job pages its listings). The same
+/// project opened afterwards at the strict level (the preview, the undo) lists the same files.
+#[test]
+fn protected_listing_holds_every_source_and_large_ones_are_read_and_written() {
+    use earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES;
+    assert!(TOLERANT_MAX_FILE_BYTES >= 8 << 20);
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    let report = sh(&mut workspace, "mkdir -p data && for i in $(seq 1 3000); do echo row $i > data/f$i.txt; done && head -c 9437184 /dev/zero | tr '\\0' a > data/big.txt");
+    assert!(report.ok, "{report:?}");
+    let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
+    assert_eq!(sources.len(), 3001, "every text file up to the size of one source is listed");
+    assert!(sources.contains(&"main.py".to_string()) && !sources.contains(&"data/big.txt".to_string()));
+    let others: Vec<String> = workspace.other_files().unwrap().into_iter().map(|r| r.path).collect();
+    assert_eq!(others, ["data/big.txt"], "past the size of one source a file is followed apart");
+    // A source above the old 128 KiB per file: listed, read, written, rolled back.
+    let lock = format!("{{\"lockfileVersion\": 3, \"pad\": \"{}\"}}\n", "x".repeat(300 * 1024));
+    std::fs::write(top.join("project/package-lock.json"), &lock).unwrap();
+    assert!(workspace.sources().unwrap().iter().any(|r| r.path == "package-lock.json"));
+    assert_eq!(workspace.read_file("package-lock.json").unwrap(), lock);
+    let edited = lock.replace("\"lockfileVersion\": 3", "\"lockfileVersion\": 4");
+    workspace.write_file("package-lock.json", &edited).unwrap();
+    workspace.write_file("zz_new.py", "x = 1\n").unwrap();
+    workspace.write_file("main.py", "print(2)\n").unwrap();
+    workspace.rollback_file("main.py").unwrap();
+    assert_eq!(workspace.read_file("main.py").unwrap(), "print(1)\n");
+    workspace.rollback_file("package-lock.json").unwrap();
+    assert_eq!(workspace.read_file("package-lock.json").unwrap(), lock);
+    workspace.delete_file("data/f1.txt").unwrap();
+    workspace.rollback_file("data/f1.txt").unwrap();
+    assert_eq!(workspace.sources().unwrap().len(), 3003);
+    // Opened again at the strict level: the mark, not the level, decides how it is listed.
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).unwrap().to_string();
+    let strict = Workspace::new(&top.join("project"), &HostConfig { python, support_dir: None }).unwrap();
+    assert_eq!(strict.sources().unwrap().len(), 3003);
+}
+
+/// A guarded write onto a file that exists but is not a source (listed apart: not text, or past
+/// the size of a source) keeps its previous version, so the rollback puts it back instead of
+/// deleting it; a file too large to keep is refused and left as it is.
+#[test]
+fn a_write_onto_a_file_listed_apart_is_rolled_back_to_it() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    let picture = b"\x89PNG\x00\xff picture".to_vec();
+    std::fs::write(top.join("project/chart.png"), &picture).unwrap();
+    assert!(!workspace.sources().unwrap().iter().any(|r| r.path == "chart.png"));
+    workspace.write_file("chart.png", "a,b\n").unwrap();
+    assert_eq!(workspace.read_file("chart.png").unwrap(), "a,b\n");
+    workspace.rollback_file("chart.png").unwrap();
+    assert_eq!(std::fs::read(top.join("project/chart.png")).unwrap(), picture, "the person's file is back");
+    // A 240 KB table is a source now (audit 2026-11-29): written and rolled back like one.
+    let table = "1,2,3\n".repeat(40_000);
+    std::fs::write(top.join("project/table.csv"), &table).unwrap();
+    workspace.write_file("table.csv", "a,b\n").unwrap();
+    workspace.rollback_file("table.csv").unwrap();
+    assert_eq!(std::fs::read_to_string(top.join("project/table.csv")).unwrap(), table);
+    // Past the size a previous version is kept at, the write is refused and the file left alone.
+    let recording = vec![0u8; (earendel_sandbox::terminal::MAX_OTHER_HASH_BYTES as usize) + 1];
+    std::fs::write(top.join("project/big.csv"), &recording).unwrap();
+    // Its own reason (review 2026-11-29): file_too_large read as the new content being too large.
+    assert_eq!(workspace.write_file("big.csv", "a,b\n").unwrap_err().to_string(), "previous_version_too_large");
+    assert!(std::fs::read(top.join("project/big.csv")).unwrap() == recording, "left as it was");
+}
+
+/// Audit 2026-11-29: /dev/stdout, /dev/stderr, /dev/stdin, /dev/fd/N and /dev/zero were closed in
+/// the protected terminal, so `tee /dev/stderr`, `cat /dev/stdin`, process substitution and
+/// `head -c N /dev/zero` failed with "Operation not permitted". They reach only what the process
+/// already has; /dev/tty, with no terminal behind a job, fails as on any Mac without one.
+#[test]
+fn protected_commands_reach_their_own_standard_streams_and_dev_zero() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    let report = workspace
+        .run_shell(
+            Some("echo out > /dev/stdout; echo err > /dev/stderr; cat /dev/stdin; echo viafd > /dev/fd/1; head -c 3 /dev/zero | od -An -tx1 | tr -d ' \\n'; echo; cat <(echo substituted); (echo x > /dev/tty) 2>&1 | grep -c 'not permitted'"),
+            None,
+            60.0,
+            &Input::Bytes(b"in\n".to_vec()),
+        )
+        .unwrap();
+    assert_eq!(report.stdout, "out\nin\nviafd\n000000\nsubstituted\n0\n", "{report:?}");
+    assert_eq!(report.stderr, "err\n", "{report:?}");
+}
+
+/// Audit 2026-11-29: a command could signal only its direct children, so a script could not stop
+/// a server its own subshell started, and lsof saw nothing. A run reaches every
+/// process of its own sandbox (kill, lsof -p), and no process outside it. ps (setuid) and
+/// pgrep/pkill (the whole Mac's process list) stay unavailable; the job's note says so.
+#[test]
+fn protected_commands_see_and_stop_their_own_processes_only() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    let report = sh(
+        &mut workspace,
+        "sh -c 'sleep 30 & echo $! > build/grandchild; wait' & sleep 1; pid=$(cat build/grandchild); kill -0 $pid && echo alive; lsof -p $pid >/dev/null && echo seen; kill $pid && echo stopped; wait; kill -0 $pid 2>/dev/null || echo gone",
+    );
+    assert_eq!(report.stdout, "alive\nseen\nstopped\ngone\n", "{report:?}");
+    // Another run's process stays out of reach: this one is outside the sandbox altogether.
+    let mut outside = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let report = sh(&mut workspace, &format!("kill {} 2>&1 | grep -c 'not permitted'", outside.id()));
+    let alive = outside.try_wait().unwrap().is_none();
+    let _ = outside.kill();
+    let _ = outside.wait();
+    assert!(alive, "a process of another sandbox was stopped: {report:?}");
+    assert_eq!(report.stdout, "1\n", "{report:?}");
+}
+
+/// Audit 2026-11-29: `git commit` failed in the protected terminal ("Please tell me who you are"):
+/// HOME is a private folder made for each command and removed after it, so no identity could be
+/// set once. A commit works, and the history is there for the next command.
+#[test]
+fn protected_commands_commit_with_git_across_commands() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    let report = sh(&mut workspace, "git init -q && git add main.py && git commit -q -m first && echo committed");
+    assert_eq!(report.stdout, "committed\n", "{report:?}");
+    let report = sh(&mut workspace, "git log --format=%s && git config user.name >/dev/null && echo named");
+    assert_eq!(report.stdout, "first\nnamed\n", "{report:?}");
+}
+
+/// Audit 2026-11-29: POSIX semaphores worked in the protected terminal only under the names Python
+/// and joblib give them, so a C, Rust or Node program with its own named semaphore failed. A
+/// semaphore by any name works (it carries no data; another app's could only be waited on by its
+/// exact name). Shared memory stays open only by those library names: a segment is data, and
+/// another app's (a database's) would be readable by name. The test shows that risk is real: under
+/// an unrestricted rule a sandboxed process reads a segment another process made.
+#[test]
+fn semaphores_by_any_name_work_and_shared_memory_stays_by_name() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    // A named semaphore as a C program makes one (sem_open with its own name), through CPython's.
+    let program = [
+        "import _multiprocessing, os",
+        "try:",
+        "    s = _multiprocessing.SemLock(1, 1, 1, '/earendel-job-%d' % os.getpid(), True)",
+        "    print('sem', s.acquire(), s.release())",
+        "except PermissionError:",
+        "    print('refused')",
+        "",
+    ]
+    .join("\n");
+    workspace.write_file("sem.py", &program).unwrap();
+    let report = sh(&mut workspace, "python3 sem.py");
+    assert_eq!(report.stdout, "sem True None\n", "{report:?}");
+
+    // The risk an unrestricted shared-memory rule would open: a segment made outside is read inside.
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].iter().find(|p| Path::new(p).exists()).unwrap().to_string();
+    let name = format!("/earendel-outside-{}", std::process::id());
+    let mut owner = std::process::Command::new(&python)
+        .args(["-c", &format!("from multiprocessing import shared_memory as s, resource_tracker as r; import sys, time\nm = s.SharedMemory(name='{}', create=True, size=16)\nr.unregister(m._name, 'shared_memory')\nm.buf[:6] = b'secret'\nprint('ready', flush=True)\nsys.stdin.read()\nm.close(); m.unlink()", name.trim_start_matches('/'))])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(owner.stdout.as_mut().unwrap()), &mut line).unwrap();
+    assert_eq!(line, "ready\n");
+    let reader = format!("from multiprocessing import shared_memory as s, resource_tracker as r\ntry:\n    m = s.SharedMemory(name='{}')\n    r.unregister(m._name, 'shared_memory')\n    print(bytes(m.buf[:6]).decode())\nexcept PermissionError:\n    print('closed')\n", name.trim_start_matches('/'));
+    workspace.write_file("reader.py", &reader).unwrap();
+    let closed = sh(&mut workspace, "python3 reader.py");
+    let profile = format!("(version 1)\n(allow default)\n(deny ipc-posix-shm)\n(allow ipc-posix-shm (ipc-posix-name-prefix \"/psm_\"))");
+    let restricted = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", &profile, &python, "-c", &reader]).output().unwrap();
+    let open = std::process::Command::new("/usr/bin/sandbox-exec").args(["-p", "(version 1)\n(allow default)\n(allow ipc-posix-shm)", &python, "-c", &reader]).output().unwrap();
+    drop(owner.stdin.take());
+    let _ = owner.wait();
+    assert_eq!(closed.stdout, "closed\n", "the protected terminal does not read it: {closed:?}");
+    assert_eq!(String::from_utf8_lossy(&restricted.stdout), "closed\n");
+    assert_eq!(String::from_utf8_lossy(&open.stdout), "secret\n", "an unrestricted rule would read another process's segment");
+}
+
+/// Audit 2026-11-29: a Node server on a fixed port (Express on 3000) failed with EPERM in the
+/// protected terminal, where only the leased ports may listen; Node had help for `listen(0)` only.
+/// A fixed port that is not leased is
+/// served on a leased one, the program says which on stderr, and a client in the same program that
+/// asks for the fixed port reaches it. The source is not changed.
+#[test]
+fn a_node_server_on_a_fixed_port_is_served_on_a_leased_one() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    if workspace.terminal_programs().contains_key("node") {
+        let node = "const http = require('http');\nconst s = http.createServer((q, r) => r.end('hi')).listen(3000, () => {\n  http.get('http://localhost:3000/', (res) => { let d = ''; res.on('data', (c) => d += c); res.on('end', () => { console.log(d, s.address().port !== 3000); s.close(); }); });\n});\n";
+        workspace.write_file("server.js", node).unwrap();
+        let report = sh(&mut workspace, "node server.js");
+        assert_eq!(report.stdout, "hi true\n", "{report:?}");
+        assert!(report.stderr.contains("port 3000 is served on 127.0.0.1:"), "{report:?}");
+    }
+}
+
+/// Audit 2026-11-29: Python servers had no leased-port help (Node had): Flask on 5000, FastAPI on
+/// 8000 and `python3 -m http.server` failed with EPERM. The same help as Node's, by a sitecustomize
+/// on the run's PYTHONPATH.
+#[test]
+fn a_python_server_on_a_fixed_port_is_served_on_a_leased_one() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    let python = [
+        "import http.server, threading, urllib.request",
+        "srv = http.server.HTTPServer(('', 8000), http.server.SimpleHTTPRequestHandler)",
+        "threading.Thread(target=srv.serve_forever, daemon=True).start()",
+        "print(urllib.request.urlopen('http://localhost:8000/notes.txt').read().decode().strip(), srv.server_address[1] != 8000)",
+        "srv.shutdown()",
+        "",
+    ]
+    .join("\n");
+    workspace.write_file("notes.txt", "hello\n").unwrap();
+    workspace.write_file("serve.py", &python).unwrap();
+    let report = sh(&mut workspace, "python3 serve.py");
+    assert_eq!(report.stdout, "hello True\n", "{report:?}");
+    assert!(report.stderr.contains("port 8000 is served on 127.0.0.1:"), "{report:?}");
+    // A program that reads its leased port and binds it on any address is not met by EADDRINUSE.
+    // So is a plain socket (no SO_REUSEADDR of its own) asking for a fixed port on any address.
+    workspace.write_file("leased.py", "import os, socket\np = int(os.environ['EARENDEL_TEST_PORTS'].split(',')[0])\ns = socket.socket()\ns.bind(('0.0.0.0', p))\ns.listen()\nt = socket.socket()\nt.bind(('', 5000))\nt.listen()\nprint(s.getsockname()[1] == p, t.getsockname()[1] != 5000)\n").unwrap();
+    let report = sh(&mut workspace, "python3 leased.py");
+    assert_eq!(report.stdout, "True True\n", "{report:?}");
+}
+
+/// Audit 2026-11-29: at the open level the checks (run_check, and the build and tests at finish)
+/// still ran in the offline sandbox, so a test that worked as a command failed as a check. At the
+/// open level a check runs like the open commands: without the sandbox, and its report says so.
+#[test]
+fn checks_run_open_at_the_open_level() {
+    let (_temp, top, mut workspace) = project(Terminal::Open);
+    let secret = top.join("outside/secret.txt");
+    let test = format!(
+        "import unittest\n\nclass T(unittest.TestCase):\n    def test_reads_outside(self):\n        with open({:?}) as f:\n            self.assertEqual(f.read(), 'not for the job\\n')\n\nif __name__ == '__main__':\n    unittest.main()\n",
+        secret.to_string_lossy()
+    );
+    workspace.write_file("tests/test_outside.py", &test).unwrap();
+    let report = workspace.run("python_test", "tests", None, 120.0).unwrap();
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.backend, Some("open"), "{report:?}");
+    // The same check at the protected level stays in the sandbox and cannot read it.
+    workspace.set_terminal(Terminal::Protected);
+    let report = workspace.run("python_test", "tests", None, 120.0).unwrap();
+    assert!(!report.ok, "{report:?}");
+    assert_eq!(report.backend, None, "{report:?}");
+}
+
+/// Audit 2026-11-29 (review): every reader of sources must take what the listing holds. A project
+/// of thousands of files with a 300 KB source: the ZIP, the recipe and a second listing (from the
+/// hash cache) all hold it.
+#[test]
+fn a_large_project_is_exported_and_detected_with_its_large_source() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    let root = top.join("project");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for i in 0..2500 {
+        std::fs::write(root.join(format!("src/m{i:04}.js")), format!("export const v{i} = {i};\n")).unwrap();
+    }
+    let big = format!("// generated\nexport const table = \"{}\";\n", "x".repeat(300 * 1024));
+    std::fs::write(root.join("src/big.js"), &big).unwrap();
+    std::fs::write(root.join("package.json"), "{\"name\": \"big\", \"scripts\": {\"test\": \"node --test\"}}\n").unwrap();
+    let started = std::time::Instant::now();
+    assert_eq!(workspace.sources().unwrap().len(), 2502);
+    let first = started.elapsed();
+    let started = std::time::Instant::now();
+    assert_eq!(workspace.sources().unwrap().len(), 2502);
+    println!("listing: first {first:?}, again {:?}", started.elapsed());
+    let recipe = workspace.write_recipe();
+    assert!(recipe.is_ok(), "{recipe:?}");
+    let export = workspace.export_source_zip("incomplete").unwrap();
+    assert!(export.sources.iter().any(|(path, bytes, _)| path == "src/big.js" && *bytes == big.len() as u64), "the large source is in the ZIP");
+    assert!(export.payload.windows(b"sources/src/big.js".len()).any(|w| w == b"sources/src/big.js"));
+}
+
+/// Review 2026-11-29: a shell or PHP file named after a secret (secrets.sh, credentials.php) holds the
+/// values themselves. Left in the project by the person or a command, it is in no listing the model
+/// reads and not in the download; deploy.sh and index.php are ordinary sources and are in both.
+#[test]
+fn a_secret_named_shell_or_php_file_is_neither_listed_nor_downloaded() {
+    let (_temp, top, workspace) = project(Terminal::Protected);
+    for (name, text) in [("secrets.sh", "export TOKEN=abc123\n"), ("deploy/credentials.php", "<?php $password = 'abc123';\n"),
+                         ("deploy.sh", "echo deploy\n"), ("index.php", "<?php echo 1;\n")] {
+        let path = top.join("project").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
+    let others: Vec<String> = workspace.other_files().unwrap().into_iter().map(|r| r.path).collect();
+    let listed: Vec<&String> = sources.iter().chain(others.iter()).collect();
+    assert!(sources.contains(&"deploy.sh".to_string()) && sources.contains(&"index.php".to_string()), "{sources:?}");
+    assert!(listed.iter().all(|p| !p.ends_with("secrets.sh") && !p.ends_with("credentials.php")), "{listed:?}");
+    let zip = workspace.export_zip().unwrap();
+    let names = |needle: &str| zip.windows(needle.len()).any(|w| w == needle.as_bytes());
+    assert!(names("deploy.sh") && names("index.php"), "the ordinary sources are downloaded");
+    assert!(!names("secrets.sh") && !names("credentials.php") && !names("abc123"), "the secret-named files are not");
+}
+
+/// Online, npm reaches a version the offline mirror's cache does not hold: the cache clone's registry
+/// documents list only the mirror's versions (express 5.3.0), and must not hide the registry's.
+/// Skipped offline, without npm or without the mirror's npm cache.
+#[test]
+fn npm_installs_a_version_the_mirror_lacks_when_online() {
+    if !earendel_sandbox::registry_proxy::online() {
+        eprintln!("the registries do not answer: skipped");
+        return;
+    }
+    let has_cache = earendel_sandbox::toolchains::offline_packages().is_some_and(|p| p.join("npm/cache").is_dir());
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    workspace.set_registries(earendel_sandbox::registry_proxy::Reach::Auto);
+    if !has_cache || !workspace.terminal_programs().contains_key("npm") {
+        eprintln!("no npm or no npm cache in the mirror: skipped");
+        return;
+    }
+    let report = sh(&mut workspace, "npm install --prefix build --no-audit --no-fund express@4.21.2 && node -e \"console.log(require('./build/node_modules/express/package.json').version)\"");
+    assert!(report.ok && report.stdout.trim_end().ends_with("4.21.2"), "{report:?}");
 }

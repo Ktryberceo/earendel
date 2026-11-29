@@ -85,6 +85,25 @@ assert.equal(button.attributes['aria-pressed'], 'false');
   assert.equal(button.attributes['aria-pressed'], 'false', 'the next new chat starts off again');
   go('/c/2');
   assert.equal(storage['earendel-project-mode:2'], undefined, 'nothing carried into another chat');
+  // Turned on in the new-chat screen, then an existing chat opened without sending: it stays off,
+  // and so does the next new chat.
+  go('/');
+  button.listeners.click({preventDefault() {}, stopPropagation() {}});
+  assert.equal(button.attributes['aria-pressed'], 'true');
+  go('/c/2');
+  assert.equal(button.attributes['aria-pressed'], 'false', 'an existing chat does not take the new-chat choice');
+  assert.equal(storage['earendel-project-mode:2'], undefined);
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Project'), null);
+  go('/');
+  assert.equal(button.attributes['aria-pressed'], 'false', 'the choice does not wait for the next new chat');
+  // Open WebUI's real order: the chat is created, its id enters the address, then the message is sent.
+  button.listeners.click({preventDefault() {}, stopPropagation() {}});
+  await context.window.fetch('http://127.0.0.1:47321/api/v1/chats/new', {method: 'POST', body: '{}'});
+  context.location.pathname = '/c/4';
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Project'), '1', 'the chat created from the new-chat screen keeps it');
+  assert.equal(storage['earendel-project-mode:4'], '1');
   go('/c/1');
 
   // Re-inserted when the chat re-renders the input.

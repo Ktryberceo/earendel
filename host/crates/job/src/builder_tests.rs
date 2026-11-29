@@ -301,8 +301,8 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
 
 
 /// A background command on the real sandbox through the job's workspace: its output arrives while
-/// it runs, the workspace's lock stays free for files and one command beside it, a check waits its
-/// turn, stop ends it.
+/// it runs, files stay readable and writable (audit 2026-11-29: writes were refused) and one command
+/// runs beside it, a check waits its turn, stop ends it.
 #[test]
 fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     use crate::jobs_host::Workspace as _;
@@ -319,6 +319,8 @@ fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     }
     assert_eq!(run.output_since(0).0, "begin\n");
     assert_eq!(ws.read_file(&s("main.py")).unwrap(), s("print('main')\n"));
+    ws.write_file(&s("main.py"), &s("print('changed')\n")).expect("a write goes through beside it");
+    assert_eq!(ws.read_file(&s("main.py")).unwrap(), s("print('changed')\n"));
     let beside = crate::bridge::block_on(ws.run_shell(s("echo now"), Value::Null, json!(10), Value::Null)).unwrap();
     assert_eq!(beside["stdout"], json!("now\n"), "one command runs beside it: {beside}");
     let busy = crate::bridge::block_on(ws.run(s("python_check"), s("main.py"), Value::Null, json!(10))).unwrap();
@@ -332,6 +334,87 @@ fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     assert_eq!((result["ok"].clone(), result["cancelled"].clone()), (json!(false), json!(true)), "{result}");
     let after = crate::bridge::block_on(ws.run_shell(s("echo again"), Value::Null, json!(10), Value::Null)).unwrap();
     assert_eq!(after["stdout"], json!("again\n"), "{after}");
+}
+
+/// Audit 2026-11-29: in the protected terminal the first background command of a Python project
+/// made the project's venv first, on the background twin, and that hidden run published its own
+/// leased ports: the model was told ports its server never had. The ports reported are the ones
+/// the model's command is given.
+#[test]
+fn a_background_command_reports_its_own_ports_not_the_venv_setups() {
+    use crate::jobs_host::Workspace as _;
+    let root = std::env::temp_dir().join(format!("earendel-bg-ports-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("main.py"), "print('main')\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open_at(&root.0, &config, None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let run = ws.start_shell("echo \"ports=$EARENDEL_TEST_PORTS\"; sleep 20", 120.0, None).unwrap().expect("background");
+    let started = std::time::Instant::now();
+    while !run.output_since(0).0.contains("ports=") && started.elapsed() < std::time::Duration::from_secs(90) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let printed = run.output_since(0).0;
+    let own: Vec<u16> = printed.trim().trim_start_matches("ports=").split(',').filter_map(|p| p.trim().parse().ok()).collect();
+    run.stop();
+    assert!(!own.is_empty(), "{printed}");
+    assert_eq!(run.ports(), own, "the reported ports are the command's own: {printed}");
+    assert!(root.0.join("build/venv/bin/python").exists(), "the venv was still made first");
+}
+
+/// Audit 2026-11-29 (review): the real flow of a fixed-port server: started in the background in the
+/// protected terminal, it is served on a leased port and says which; a command beside it reaches it
+/// there with curl.
+#[test]
+fn a_background_server_on_a_fixed_port_is_reached_beside_it_on_the_port_it_names() {
+    use crate::jobs_host::Workspace as _;
+    let root = std::env::temp_dir().join(format!("earendel-fixed-port-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("hello.txt"), "hello\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open_at(&root.0, &config, None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    crate::bridge::block_on(ws.prepare_background("python3 -m http.server 8000")).unwrap();
+    let run = ws.start_shell("python3 -m http.server 8000", 120.0, None).unwrap().expect("background");
+    let served = pycompat::pyre!(r"port 8000 is served on 127\.0\.0\.1:(\d+)");
+    let started = std::time::Instant::now();
+    let mut port = None;
+    while port.is_none() && started.elapsed() < std::time::Duration::from_secs(60) {
+        port = served.search(&run.output_since(0).0).and_then(|m| m.group(1).map(str::to_string));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let port = port.unwrap_or_else(|| panic!("no port named: {}", run.output_since(0).0));
+    assert!(run.ports().iter().any(|p| p.to_string() == port), "one of its leased ports: {port} {:?}", run.ports());
+    let beside = crate::bridge::block_on(ws.run_shell(s(&format!("curl -s http://127.0.0.1:{port}/hello.txt")), Value::Null, json!(30), Value::Null)).unwrap();
+    run.stop();
+    assert_eq!(beside["stdout"], json!("hello\n"), "{beside}");
+}
+
+/// Review 2026-11-29: in the protected terminal a write onto an existing file too large to keep as
+/// a previous version (a 240 KB table a command made) is refused, as it must be, but answered a
+/// bare file_too_large, which the model reads as its own content being too large. The refusal has
+/// its own reason and says what happened and what to do.
+#[test]
+fn a_write_onto_a_file_too_large_to_keep_says_why() {
+    let root = std::env::temp_dir().join(format!("earendel-too-large-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("main.py"), "print('main')\n").unwrap();
+    // Past the size a previous version is kept at (MAX_OTHER_HASH_BYTES): a recording, not text.
+    let table = vec![0u8; (earendel_sandbox::terminal::MAX_OTHER_HASH_BYTES as usize) + 1];
+    std::fs::write(root.0.join("big.csv"), &table).unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open_at(&root.0, &config, None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let plan = json!({"files": [{"path": "big.csv", "content": "a,b\n"}], "edits": [], "checks": [], "finish": false, "summary": ""});
+    let apply = crate::developer_jobs::Apply { support: &Value::Null, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: true };
+    let config = JobsConfig { scripts_dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts"), ..JobsConfig::default() };
+    let refused = crate::developer_jobs::apply_plan_changes(&ws, &plan, &apply, &config).unwrap_err();
+    assert_eq!(refused.message(), "previous_version_too_large", "{refused:?}");
+    // The tool loop's write() answers a ValueError with its reason and the detail, not by failing.
+    assert!(refused.is("ValueError"), "{refused:?}");
+    let detail = refused.attr("plan_error").and_then(Value::as_str).unwrap_or_default().to_string();
+    assert!(detail.contains("big.csv") && detail.contains("another path"), "{detail}");
+    assert!(std::fs::read(root.0.join("big.csv")).unwrap() == table, "left as it was");
 }
 
 /// collaudo-app, build 23 (progetto-3753cb058ab5): the football job delivered index.html and a tkinter
@@ -389,4 +472,36 @@ fn shell_checks_run_through_the_job_workspace() {
     std::fs::write(root.0.join("tests/test_main.sh"), "#!/bin/bash\n[ \"$(bash main.sh tests/numeri.txt)\" = 7 ] || { echo wrong; exit 1; }\n").unwrap();
     let tested = crate::bridge::block_on(ws.run(s("shell_test"), s(""), Value::Null, json!(60))).unwrap();
     assert!(tested["ok"] == json!(false) && tested["stdout"].as_str().unwrap().contains("wrong"), "{tested}");
+}
+
+/// Review 2026-11-29 (notebook_edit past one message), on the real sandbox at the protected level: a
+/// 3 MiB notebook already in the project is edited, and its previous version is kept, so the undo of
+/// the write restores it.
+#[test]
+fn notebook_edit_changes_a_large_notebook_on_the_real_sandbox() {
+    let root = std::env::temp_dir().join(format!("earendel-notebook-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    let output = "x".repeat(3 * 1024 * 1024);
+    let notebook = json!({"cells": [{"cell_type": "code", "execution_count": 1, "metadata": {}, "outputs": [{"output_type": "stream", "name": "stdout", "text": [output]}], "source": ["print(1)"]},
+                                    {"cell_type": "markdown", "metadata": {}, "source": ["# Note"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 4}).to_string();
+    std::fs::write(root.0.join("analysis.ipynb"), &notebook).unwrap();
+    std::fs::write(root.0.join("main.py"), "print('main')\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open_at(&root.0, &config, None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let model = Model { arc: Mutex::new(vec![]), parts: Mutex::new(vec![]) };
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, &model);
+    let contract = json!({"request": "Rename the note.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract, s("fixture-model"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let arguments = job.tool_arguments("notebook_edit", &json!({"path": "analysis.ipynb", "cell": "2", "mode": "replace", "source": "# Notes"})).unwrap();
+    let answer = crate::bridge::block_on(job.call_tool(&h, "notebook_edit", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(root.0.join("analysis.ipynb")).unwrap()).unwrap();
+    assert_eq!(written["cells"][1]["source"], json!(["# Notes"]));
+    assert_eq!(written["cells"][0]["outputs"][0]["text"][0].as_str().map(str::len), Some(output.len()), "the other cell is kept whole");
+    ws.rollback_file(&s("analysis.ipynb")).unwrap();
+    assert_eq!(std::fs::read_to_string(root.0.join("analysis.ipynb")).unwrap(), notebook, "the previous version was kept");
 }

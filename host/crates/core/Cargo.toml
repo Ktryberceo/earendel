@@ -11,3 +11,7 @@ pycompat = { path = "../pycompat" }
 serde_json.workspace = true
 num-bigint.workspace = true
 num-traits.workspace = true
+
+[dev-dependencies]
+# Reads the REA report archive back in the rea_contract tests (same pinned version as documents, tables).
+zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }

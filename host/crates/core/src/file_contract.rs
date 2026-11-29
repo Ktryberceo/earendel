@@ -21,6 +21,9 @@ pub const SKILL_UNAVAILABLE: &str = "Esportazione TXT esatta non disponibile: ve
 pub const FILE_FAILURE: &str = "Non sono riuscito a creare un allegato verificato. Nessun file \u{e8} stato salvato sulla Scrivania.";
 pub const FILE_INSTRUCTION: &str = "Questa richiesta richiede un allegato reale. Chiama write_file adesso con il contenuto completo richiesto e un nome con estensione {suffix}. Usa il contesto della conversazione. Non sostituire lo strumento con istruzioni o dichiarazioni di successo. Il salvataggio sul Mac avviene solo quando la persona usa Scarica.";
 pub const SKILL_FILE_INSTRUCTION: &str = "Questa richiesta TXT usa il testo e il nome gi\u{e0} acquisiti e validati dal server. Chiama write_file senza argomenti adesso; non copiare n\u{e9} riscrivere il testo negli argomenti. Attendi il risultato dello strumento prima di dichiarare un allegato. Il salvataggio sul Mac avviene solo quando la persona usa Scarica.";
+/// [`FILE_INSTRUCTION`] and [`SKILL_FILE_INSTRUCTION`] in the English app (2026-11-29).
+pub const FILE_INSTRUCTION_EN: &str = "This request needs a real attachment. Call write_file now with the complete requested content and a name with the {suffix} extension. Use the conversation's context. Do not replace the tool with instructions or claims of success. Saving on the Mac happens only when the person uses Download.";
+pub const SKILL_FILE_INSTRUCTION_EN: &str = "This TXT request uses the text and the name already acquired and validated by the server. Call write_file with no arguments now; do not copy or rewrite the text in the arguments. Wait for the tool's result before declaring an attachment. Saving on the Mac happens only when the person uses Download.";
 pub const LITERAL: &str = "(?:con questo testo esatto|contenente esattamente|with this exact text|containing exactly)";
 
 fn text_header() -> &'static Re {
@@ -335,13 +338,13 @@ pub fn skill_payload_matches(payload: Option<&[u8]>, contract: &Value) -> Result
 /// The instruction for the model; `Err` = Python KeyError when a free-form contract has no suffix.
 pub fn file_instruction(contract: &Value) -> Result<String, String> {
     if get(contract, "skill_id").as_str() == Some(FRONTEND_ID) {
-        return Ok(FRONTEND_INSTRUCTION.to_string());
+        return Ok(earendel_i18n::pick(FRONTEND_INSTRUCTION, crate::frontend_prototype::FRONTEND_INSTRUCTION_EN).to_string());
     }
     if truthy(get(contract, "skill_id")) {
-        return Ok(SKILL_FILE_INSTRUCTION.to_string());
+        return Ok(earendel_i18n::pick(SKILL_FILE_INSTRUCTION, SKILL_FILE_INSTRUCTION_EN).to_string());
     }
     let Some(suffix) = contract.get("suffix") else { return Err("KeyError: 'suffix'".into()) };
-    Ok(FILE_INSTRUCTION.replace("{suffix}", &py_str(suffix)))
+    Ok(earendel_i18n::pick(FILE_INSTRUCTION, FILE_INSTRUCTION_EN).replace("{suffix}", &py_str(suffix)))
 }
 
 /// Only action turns. Historical mentions alone never authorize a write.

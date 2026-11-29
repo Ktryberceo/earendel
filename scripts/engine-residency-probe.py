@@ -27,6 +27,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+import engine_address
+
 HEAVY = "qwen3.6:35b-coding"
 LIGHT = "qwen3.5:9b"
 # Fixed prompts for the engine-level run. They do not stand in for the unseen app requests.
@@ -199,7 +201,7 @@ def app(args, out):
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("mode", choices=["engine", "app"])
-    p.add_argument("--port", type=int, default=11434, help="earendel-engine's Ollama API")
+    p.add_argument("--port", type=int, default=engine_address.port(), help="earendel-engine's Ollama API (default: its recorded port)")
     p.add_argument("--router-port", type=int, default=47323, help="the llama-server router")
     p.add_argument("--messages", type=int, default=5)
     p.add_argument("--since", type=float, default=0.0, help="app mode: epoch seconds, only requests after it")

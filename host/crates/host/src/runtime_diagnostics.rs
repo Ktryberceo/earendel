@@ -14,6 +14,7 @@
 
 mod zip;
 
+use crate::language::{tr, trf};
 use crate::resident_model::io::{self, HttpRequest, Overrides, PyExc, PyResult, Val};
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -404,7 +405,7 @@ pub fn sample(model: &Val, seams: &dyn Seams) -> PyResult<Vec<(String, Val)>> {
     ];
     let chat_model = matches!(model, Val::Str(m) if CHAT_MODELS.contains(&m.as_str()));
     for (endpoint, field) in [("version", "service_available"), ("tags", "model_downloaded"), ("ps", "model_resident")] {
-        let mut request = HttpRequest::get(format!("http://127.0.0.1:11434/api/{endpoint}"), 0.7);
+        let mut request = HttpRequest::get(format!("{}/api/{endpoint}", earendel_address::url()), 0.7);
         request.read_limit = Some(1024 * 1024);
         let outcome = (|| -> PyResult<()> {
             let payload = io::loads_bytes(&seams.urlopen(&request)?)?;
@@ -464,8 +465,8 @@ pub fn account_home() -> Option<PathBuf> {
 ///
 /// Python also counts any process that imported unittest or pytest. Rust cannot see a test
 /// runner: in the shipped host `EARENDEL_TEST_ISOLATION=1` is the only trigger. scripts/check.sh
-/// sets it, and so do the Python harnesses that drive this code (tests/rust_port/shim.py and
-/// run_all.py; the bridge inherits it). Test tooling has two more triggers the app never has: a
+/// sets it (the Python harnesses that once drove this code, removed on 2026-11-29, did too; the
+/// bridge inherits it). Test tooling has two more triggers the app never has: a
 /// bridge entry point ran (bridge mode), or this crate's own `cargo test` (`cfg!(test)`).
 /// `EARENDEL_BRIDGE_ALLOW_HOME=1` lifts all of them.
 pub fn test_isolation() -> bool {
@@ -831,11 +832,11 @@ impl Store {
                 str_val("Size/age rotation or interrupted sessions can omit starts/ends. Partial is not success. Empty is not a passed test. Legacy/setup logs excluded."),
             ),
         ]);
-        let readable = format!(
+        let readable = trf!(
             "Earendel — diagnostica runtime locale, ultime 24 ore\n\n\
-             Eventi: {}; richieste: {}; campioni: {sample_count}\n\
+             Eventi: {}; richieste: {}; campioni: {}\n\
              Esiti osservati: {}\n\
-             Record invalidi/scartati: {invalid}\n\n\
+             Record invalidi/scartati: {}\n\n\
              events.json e events.csv: campi ammessi, senza conversazioni, documenti, percorsi, account o credenziali.\n\
              requests.json: richieste correlate, incluse parziali e annullate.\n\
              summary.json: configurazione, conteggi e limiti. Nessun invio automatico.\n\
@@ -849,7 +850,9 @@ impl Store {
              La rotazione (24 ore, massimo 4 MiB) può troncare una richiesta; partial non significa riuscita.\n",
             events.len(),
             requests.len(),
+            sample_count,
             dumps(&sorted_counts, true, None, ", ", ": "),
+            invalid,
         );
         let mut columns: Vec<String> = if events.is_empty() {
             vec!["event".into(), "timestamp".into()]
@@ -1108,7 +1111,7 @@ pub fn main(destination: &Path, validation_run_id: Option<&str>, build: &Build) 
     match store.export(destination, &id, build, &NativeSeams) {
         Ok(_) => 0,
         Err(e) if e.is("OSError") || e.is("ValueError") => {
-            eprintln!("Impossibile esportare la diagnostica locale. Scegli una cartella scrivibile e riprova.");
+            eprintln!("{}", tr("Impossibile esportare la diagnostica locale. Scegli una cartella scrivibile e riprova."));
             1
         }
         Err(e) => {
@@ -1249,6 +1252,188 @@ mod tests {
         assert_eq!(kinds, ["\"request\"", "\"phase\"", "\"first_content\"", "\"tool\"", "\"tool\"", "\"terminal\""]);
     }
 
+    // ------------------------------------------------------------------ export (the app's "export diagnostics")
+    // Moved from tests/test_runtime_diagnostics.py when the Python store left the repository
+    // (2026-11-29): the shipped export is `earendel-host diagnostics export`, this code.
+
+    fn store_in(root: &Path) -> Store {
+        Store::new(Some(root.join("store")), Val::Int(4096.into()), AGE)
+    }
+
+    fn build_in(root: &Path) -> Build {
+        Build { here: root.to_path_buf(), python_version: "3.12.14".into(), context_tokens: Val::Null }
+    }
+
+    /// The archive's entries as (name, bytes), read with the zip crate.
+    fn entries(archive: &Path) -> Vec<(String, Vec<u8>)> {
+        use std::io::Read;
+        let mut zip = ::zip::ZipArchive::new(std::fs::File::open(archive).unwrap()).unwrap();
+        (0..zip.len())
+            .map(|i| {
+                let mut entry = zip.by_index(i).unwrap();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                (entry.name().to_string(), bytes)
+            })
+            .collect()
+    }
+
+    fn entry_json(archive: &Path, name: &str) -> Value {
+        let (_, bytes) = entries(archive).into_iter().find(|(n, _)| n == name).unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    /// test_runtime_diagnostics.StoreTests.test_privacy_ingestion_and_export
+    #[test]
+    fn privacy_ingestion_and_export() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = scratch();
+        let clock = Clock(std::cell::Cell::new(200000.0));
+        let mut store = store_in(&root);
+        let secret = "/Users/private/Documents/password-secret alice@example.com Bearer credential";
+        let mut first = d(&[("event", str_val("request")), ("request_id", str_val(&"a".repeat(32)))]);
+        for key in ["model", "prompt", "response", "path", "error", "tool", "account"] {
+            first.push((key.into(), str_val(secret)));
+        }
+        store.emit(&first, &clock).unwrap();
+        store.emit(&d(&[("event", str_val("terminal")), ("request_id", str_val(&"a".repeat(32))), ("outcome", str_val("cancelled"))]), &clock).unwrap();
+        store.emit(&d(&[("event", str_val("request")), ("request_id", str_val(&"b".repeat(32)))]), &clock).unwrap();
+        let archive = store.export(&root.join("report.zip"), &Val::Null, &build_in(&root), &clock).unwrap();
+        let all = entries(&archive);
+        let mut names: Vec<&str> = all.iter().map(|(n, _)| n.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["LEGGIMI.txt", "events.csv", "events.json", "requests.json", "summary.json"]);
+        for (name, bytes) in &all {
+            assert!(!contains(bytes, secret.as_bytes()), "{name}");
+        }
+        assert_eq!(entry_json(&archive, "summary.json")["outcomes"], json!({"cancelled": 1, "partial": 1}));
+        assert!(!std::fs::read_to_string(store.directory.join("events.jsonl")).unwrap().contains(secret));
+        assert_eq!(std::fs::metadata(&archive).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(&store.directory).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// test_runtime_diagnostics.StoreTests.test_corrupt_oversized_and_export_resanitizes
+    #[test]
+    fn corrupt_oversized_and_export_resanitizes() {
+        use std::io::Write;
+        let root = scratch();
+        let clock = Clock(std::cell::Cell::new(200000.0));
+        let mut store = store_in(&root);
+        store.emit(&runtime(), &clock).unwrap();
+        let events = store.directory.join("events.jsonl");
+        let mut file = std::fs::OpenOptions::new().append(true).open(&events).unwrap();
+        file.write_all(b"not JSON\n").unwrap();
+        let private = json!({"event": "request", "timestamp": 200000.0, "prompt": "PRIVATE", "request_id": "a".repeat(32)});
+        file.write_all(format!("{private}\n").as_bytes()).unwrap();
+        drop(file);
+        let archive = store.export(&root.join("report.zip"), &Val::Null, &build_in(&root), &clock).unwrap();
+        let (_, events_json) = entries(&archive).into_iter().find(|(n, _)| n == "events.json").unwrap();
+        assert!(!contains(&events_json, b"PRIVATE"));
+        assert_eq!(entry_json(&archive, "summary.json")["invalid_records"], json!(2));
+        std::fs::write(&events, format!("{}\n", "x".repeat(20000))).unwrap();
+        store.prune(&clock).unwrap();
+        assert!(std::fs::metadata(&events).unwrap().len() <= 4096);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// `ZipFile.writestr` replaced by a failing one (the Python test's `patch.object`).
+    struct DiskFull;
+    impl Seams for DiskFull {
+        fn writestr(&self, _name: &str, _data: &str) -> Option<PyResult<()>> {
+            Some(Err(PyExc::new("OSError", "disk full")))
+        }
+    }
+
+    /// test_runtime_diagnostics.StoreTests.test_failure_isolated_and_destination_preserved
+    #[test]
+    fn failure_isolated_and_destination_preserved() {
+        let root = scratch();
+        let clock = Clock(std::cell::Cell::new(200000.0));
+        let build = build_in(&root);
+        let blocked = root.join("blocked");
+        std::fs::write(&blocked, "existing").unwrap();
+        let mut broken = Store::new(Some(blocked.clone()), Val::Int(4096.into()), AGE);
+        assert!(!broken.emit(&d(&[("event", str_val("request"))]), &clock).unwrap());
+        assert_eq!(broken.errors, 1);
+        assert!(broken.export(&root.join("no.zip"), &Val::Null, &build, &clock).unwrap_err().is("OSError"));
+        assert!(!root.join("no.zip").exists());
+        let mut store = store_in(&root);
+        store.emit(&runtime(), &clock).unwrap();
+        assert!(store.export(&blocked.join("report.zip"), &Val::Null, &build, &clock).unwrap_err().is("OSError"));
+        assert!(store.export(&blocked, &Val::Null, &build, &DiskFull).unwrap_err().is("OSError"));
+        assert_eq!(std::fs::read_to_string(&blocked).unwrap(), "existing");
+        let leftovers: Vec<_> = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".earendel-diagnostics-"))
+            .collect();
+        assert!(leftovers.is_empty());
+        let link = root.join("link.zip");
+        std::os::unix::fs::symlink(&blocked, &link).unwrap();
+        assert!(store.export(&link, &Val::Null, &build, &clock).unwrap_err().is("OSError"));
+        let events = store.directory.join("events.jsonl");
+        std::fs::remove_file(&events).unwrap();
+        std::os::unix::fs::symlink(&blocked, &events).unwrap();
+        assert!(!store.emit(&runtime(), &clock).unwrap());
+        assert_eq!(std::fs::read_to_string(&blocked).unwrap(), "existing");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// test_runtime_diagnostics.StoreTests.test_empty_and_validation_filter
+    #[test]
+    fn empty_and_validation_filter() {
+        let root = scratch();
+        let clock = Clock(std::cell::Cell::new(200000.0));
+        let build = build_in(&root);
+        let mut store = store_in(&root);
+        let empty = store.export(&root.join("empty.zip"), &Val::Null, &build, &clock).unwrap();
+        assert_eq!(entry_json(&empty, "summary.json")["request_count"], json!(0));
+        store.emit(&d(&[("event", str_val("request")), ("request_id", str_val(&"a".repeat(32))), ("validation_run_id", str_val(&"b".repeat(32)))]), &clock).unwrap();
+        store.emit(&d(&[("event", str_val("request")), ("request_id", str_val(&"c".repeat(32)))]), &clock).unwrap();
+        let run = store.export(&root.join("run.zip"), &str_val(&"b".repeat(32)), &build, &clock).unwrap();
+        assert_eq!(entry_json(&run, "events.json").as_array().unwrap().len(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Ollama's answers, one per `urlopen` call (the Python test's `patch.object(urlopen)`).
+    struct Answers(std::cell::RefCell<Vec<PyResult<Vec<u8>>>>);
+    impl Seams for Answers {
+        fn urlopen(&self, _request: &HttpRequest) -> PyResult<Vec<u8>> {
+            let mut queue = self.0.borrow_mut();
+            if queue.is_empty() { Err(PyExc::new("OSError", "")) } else { queue.remove(0) }
+        }
+    }
+
+    /// test_runtime_diagnostics.StoreTests.test_service_not_residency_or_response
+    #[test]
+    fn service_not_residency_or_response() {
+        let model = str_val("qwen3.5:9b");
+        let answers = Answers(std::cell::RefCell::new(
+            [json!({"version": "1.0"}), json!({"models": [{"name": "qwen3.5:9b"}]}), json!({"models": []})]
+                .iter()
+                .map(|v| Ok(v.to_string().into_bytes()))
+                .collect(),
+        ));
+        let sample = sample(&model, &answers).unwrap();
+        assert_eq!(compact(dict_get(&sample, "service_available").unwrap()), "true");
+        assert_eq!(compact(dict_get(&sample, "model_downloaded").unwrap()), "true");
+        assert_eq!(compact(dict_get(&sample, "model_resident").unwrap()), "false");
+        assert!(dict_get(&sample, "response_verified").is_none());
+        let down = Answers(std::cell::RefCell::new(vec![]));
+        let sample = sample_of(&model, &down);
+        assert_eq!(compact(dict_get(&sample, "service_available").unwrap()), "false");
+        assert_eq!(compact(dict_get(&sample, "model_resident").unwrap()), "null");
+    }
+
+    fn sample_of(model: &Val, seams: &dyn Seams) -> Vec<(String, Val)> {
+        sample(model, seams).unwrap()
+    }
+
     // ------------------------------------------------------------------ IsolationTests (2026-10-27)
     // Tests wrote fake events into the founder's real diagnostics. Under test isolation the store
     // refuses the account's real support folder, whatever HOME says. Like the Python tests, these
@@ -1343,9 +1528,8 @@ mod tests {
         std::fs::remove_dir_all(&tmp).unwrap();
     }
 
-    /// test_runtime_diagnostics.IsolationTests.test_check_script_isolates_home_and_turns_the_guard_on,
-    /// plus the Python harnesses that drive this code: Rust cannot see a unittest process, so they
-    /// must set EARENDEL_TEST_ISOLATION for it.
+    /// test_runtime_diagnostics.IsolationTests.test_check_script_isolates_home_and_turns_the_guard_on:
+    /// Rust cannot see a unittest process, so check.sh must set EARENDEL_TEST_ISOLATION for it.
     #[test]
     fn test_check_script_isolates_home_and_turns_the_guard_on() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -1355,7 +1539,5 @@ mod tests {
         for line in ["export EARENDEL_TEST_ISOLATION=1", "export HOME="] {
             assert!(script.find(line).is_some_and(|at| at < first_run), "{line}");
         }
-        assert!(read("tests/rust_port/shim.py").contains("os.environ.setdefault('EARENDEL_TEST_ISOLATION', '1')"));
-        assert!(read("tests/rust_port/run_all.py").contains("EARENDEL_TEST_ISOLATION='1'"));
     }
 }

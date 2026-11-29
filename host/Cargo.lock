@@ -696,6 +696,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "earendel-address"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
+name = "earendel-child"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "earendel-core"
 version = "0.1.0"
 dependencies = [
@@ -704,6 +718,7 @@ dependencies = [
  "num-traits",
  "pycompat",
  "serde_json",
+ "zip 8.6.0",
 ]
 
 [[package]]
@@ -727,6 +742,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "calamine",
+ "earendel-child",
  "earendel-media",
  "encoding_rs",
  "flate2",
@@ -741,9 +757,12 @@ dependencies = [
 name = "earendel-engine"
 version = "0.1.0"
 dependencies = [
+ "earendel-address",
  "earendel-core",
  "earendel-host",
  "earendel-i18n",
+ "earendel-job",
+ "earendel-sandbox",
  "earendel-setup",
  "fancy-regex",
  "libc",
@@ -757,6 +776,8 @@ dependencies = [
 name = "earendel-host"
 version = "0.1.0"
 dependencies = [
+ "earendel-address",
+ "earendel-child",
  "earendel-core",
  "earendel-data",
  "earendel-documents",
@@ -778,6 +799,7 @@ dependencies = [
  "tokio",
  "unicode-normalization",
  "url",
+ "zip 8.6.0",
 ]
 
 [[package]]
@@ -788,6 +810,7 @@ version = "0.1.0"
 name = "earendel-job"
 version = "0.1.0"
 dependencies = [
+ "earendel-address",
  "earendel-core",
  "earendel-data",
  "earendel-documents",
@@ -808,6 +831,8 @@ name = "earendel-media"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "earendel-address",
+ "earendel-child",
  "earendel-i18n",
  "libc",
  "serde_json",
@@ -819,6 +844,7 @@ name = "earendel-sandbox"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "earendel-child",
  "earendel-i18n",
  "libc",
  "lol_html",
@@ -833,6 +859,7 @@ dependencies = [
 name = "earendel-setup"
 version = "0.1.0"
 dependencies = [
+ "earendel-address",
  "earendel-core",
  "earendel-data",
  "earendel-host",
@@ -856,6 +883,7 @@ dependencies = [
  "calamine",
  "csv",
  "duckdb",
+ "earendel-i18n",
  "encoding_rs",
  "libc",
  "quick-xml",
@@ -869,6 +897,7 @@ dependencies = [
 name = "earendel-verify"
 version = "0.1.0"
 dependencies = [
+ "earendel-address",
  "earendel-core",
  "earendel-data",
  "earendel-engine",

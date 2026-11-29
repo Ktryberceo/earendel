@@ -161,7 +161,7 @@ pub fn request(body: &Value, model: &str) -> Result<Value, String> {
             if !system_text.is_empty() {
                 system_text.push_str("\n\n");
             }
-            system_text.push_str("Rispondi solo con un oggetto JSON valido, senza altro testo.");
+            system_text.push_str(earendel_i18n::pick("Rispondi solo con un oggetto JSON valido, senza altro testo.", "Answer only with a valid JSON object, with no other text."));
         }
         _ => {}
     }
@@ -190,6 +190,11 @@ pub fn request(body: &Value, model: &str) -> Result<Value, String> {
             })
             .collect();
         out.insert("tools".into(), Value::Array(converted));
+        // The facade's answer-now stop (`answer_now`): the tools stay defined beside the turn's
+        // tool_use blocks, and no further call is allowed.
+        if body["tool_choice"] == "none" {
+            out.insert("tool_choice".into(), json!({"type": "none"}));
+        }
     }
     Ok(Value::Object(out))
 }

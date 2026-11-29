@@ -36,6 +36,7 @@ pub mod sandbox;
 #[cfg(test)]
 mod tests;
 
+use crate::language::{tr, trf};
 use keychain::TokenStore;
 use mcp_client::{Client, McpError};
 use serde_json::{json, Value};
@@ -112,6 +113,22 @@ pub struct Connector {
     pub app: Option<String>,
 }
 
+/// Each connector's sentence for the page, by id: the catalog keeps the Italian, the page gets it in
+/// Earendel's language when it is listed.
+const DESCRIPTIONS: [(&str, &str); 7] = [
+    ("github", "Issue, pull request e codice dei tuoi repository."),
+    ("linear", "Issue, progetti e cicli del tuo spazio Linear."),
+    ("atlassian", "Ticket Jira e pagine Confluence del tuo sito Atlassian."),
+    ("sentry", "Errori e problemi registrati dai tuoi programmi."),
+    ("notion", "Pagine e database del tuo spazio Notion."),
+    ("unity", "Il progetto aperto in Unity: scena, oggetti, console; e, con il tuo sì, modifiche, script e codice C#."),
+    ("blender", "La scena aperta in Blender: oggetti, materiali, file collegati; e, con il tuo sì, modifiche e codice Python."),
+];
+
+fn description(id: &str) -> String {
+    DESCRIPTIONS.iter().find(|(i, _)| *i == id).map(|(_, d)| d.to_string()).unwrap_or_default()
+}
+
 /// The first five (docs/design/connectors.md §4). `support` is Earendel's Application Support.
 pub fn catalog(support: &Path) -> Vec<Connector> {
     let http = |id: &str, title: &str, description: &str, url: &str| Connector {
@@ -127,7 +144,7 @@ pub fn catalog(support: &Path) -> Vec<Connector> {
         Connector {
             id: "github".into(),
             title: "GitHub".into(),
-            description: "Issue, pull request e codice dei tuoi repository.".into(),
+            description: description("github"),
             transport: Transport::Stdio {
                 program: support.join("connectors/bin/github-mcp-server"),
                 args: vec!["stdio".into()],
@@ -138,10 +155,10 @@ pub fn catalog(support: &Path) -> Vec<Connector> {
             token_help: Some("https://github.com/settings/personal-access-tokens".into()),
             app: None,
         },
-        http("linear", "Linear", "Issue, progetti e cicli del tuo spazio Linear.", "https://mcp.linear.app/mcp"),
-        http("atlassian", "Jira e Confluence", "Ticket Jira e pagine Confluence del tuo sito Atlassian.", "https://mcp.atlassian.com/v2/mcp"),
-        http("sentry", "Sentry", "Errori e problemi registrati dai tuoi programmi.", "https://mcp.sentry.dev/mcp"),
-        http("notion", "Notion", "Pagine e database del tuo spazio Notion.", "https://mcp.notion.com/mcp"),
+        http("linear", "Linear", &description("linear"), "https://mcp.linear.app/mcp"),
+        http("atlassian", "Jira e Confluence", &description("atlassian"), "https://mcp.atlassian.com/v2/mcp"),
+        http("sentry", "Sentry", &description("sentry"), "https://mcp.sentry.dev/mcp"),
+        http("notion", "Notion", &description("notion"), "https://mcp.notion.com/mcp"),
         blender(support, desktop::Python::from_env()),
         unity(support, desktop::Python::from_env(), Path::new(&earendel_sandbox::workspace::home())),
     ]
@@ -155,7 +172,7 @@ pub fn unity(support: &Path, python: Option<desktop::Python>, home: &Path) -> Co
     Connector {
         id: "unity".into(),
         title: "Unity".into(),
-        description: "Il progetto aperto in Unity: scena, oggetti, console; e, con il tuo sì, modifiche, script e codice C#.".into(),
+        description: description("unity"),
         transport: Transport::Local {
             program: python.program.clone(),
             args: desktop::unity::args(&layout),
@@ -178,7 +195,7 @@ pub fn blender(support: &Path, python: Option<desktop::Python>) -> Connector {
     Connector {
         id: "blender".into(),
         title: "Blender".into(),
-        description: "La scena aperta in Blender: oggetti, materiali, file collegati; e, con il tuo sì, modifiche e codice Python.".into(),
+        description: description("blender"),
         transport: Transport::Local {
             program: python.program.clone(),
             args: desktop::blender_args(&layout, &python),
@@ -295,6 +312,9 @@ struct State {
     /// Answers to pending writes (id → allowed, when), kept for [`PENDING_TTL`] so a waiting job
     /// reads them.
     answered: HashMap<String, (bool, Instant)>,
+    /// The card's answer id and the reply of each answer taken with one (id → …), for a repeat
+    /// (person_questions::answer_id); kept as long as `answered`.
+    taken: HashMap<String, (String, Value)>,
     /// Writes the person allowed, each for one call within [`PENDING_TTL`]:
     /// (connector, tool, arguments hash, when).
     grants: Vec<(String, String, String, Instant)>,
@@ -452,9 +472,9 @@ impl Service {
 
     /// The tick of one tool on the page.
     pub fn set_tool(&self, id: &str, tool: &str, on: bool) -> Result<Value, Refusal> {
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", tr("Connettore sconosciuto.")))?.clone();
         if !self.tools(id)?.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(tool)) {
-            return Err(Refusal::new("unknown_tool", format!("{} non ha lo strumento «{tool}».", connector.title)));
+            return Err(Refusal::new("unknown_tool", trf!("{} non ha lo strumento «{}».", connector.title, tool)));
         }
         let mut settings = self.settings();
         let map = settings.as_object_mut().expect("object");
@@ -498,15 +518,15 @@ impl Service {
             return ("off", None);
         }
         if !self.visible(connector) {
-            return ("unavailable", Some(format!("{} non è installato su questo Mac.", connector.title)));
+            return ("unavailable", Some(trf!("{} non è installato su questo Mac.", connector.title)));
         }
         if !self.installed(connector) {
             if let Transport::Local { program, .. } = &connector.transport {
                 if !program.is_file() && self.app_installed(connector) {
-                    return ("unavailable", Some("Manca il Python di Earendel: riapri l'app.".into()));
+                    return ("unavailable", Some(tr("Manca il Python di Earendel: riapri l'app.").into()));
                 }
             }
-            return ("unavailable", Some("Il programma del connettore non è ancora installato su questo Mac.".into()));
+            return ("unavailable", Some(tr("Il programma del connettore non è ancora installato su questo Mac.").into()));
         }
         if !self.authorized(connector) {
             return ("needs_auth", None);
@@ -527,17 +547,26 @@ impl Service {
             .filter(|c| self.visible(c))
             .filter_map(|c| {
                 let (state, reason) = self.state_of(c);
-                let place = "Impostazioni › Connessioni › Connettori";
-                let how = match state {
-                    "connected" => return None,
-                    "off" => format!("{} ha un connettore in Earendel, ora spento: accendilo in {place} e potrò leggere da {} in questa chat.", c.title, c.title),
-                    "needs_auth" => format!("Il connettore {} è acceso ma non collegato: collegalo in {place}.", c.title),
-                    _ => format!("Il connettore {} non è disponibile ora: {}", c.title, reason.unwrap_or_else(|| format!("controlla {place}."))),
+                if state == "connected" {
+                    return None;
+                }
+                // Both languages: the chat's filter reads the one of the app's language at each
+                // request, so a language change needs no new state file.
+                let how_in = |english: bool| {
+                    earendel_i18n::in_language(english, || {
+                        let place = tr("Impostazioni › Connessioni › Connettori");
+                        match state {
+                            "off" => trf!("{} ha un connettore in Earendel, ora spento: accendilo in {} e potrò leggere da {} in questa chat.", c.title, place, c.title),
+                            "needs_auth" => trf!("Il connettore {} è acceso ma non collegato: collegalo in {}.", c.title, place),
+                            _ => trf!("Il connettore {} non è disponibile ora: {}", c.title, reason.clone().unwrap_or_else(|| trf!("controlla {}.", place))),
+                        }
+                    })
                 };
+                let (how, how_en) = (how_in(false), how_in(true));
                 let mut names = vec![c.id.clone()];
                 names.extend(words(&c.title).into_iter().filter(|w| w.chars().count() >= 3));
                 names.dedup();
-                Some(json!({"id": c.id, "title": c.title, "state": state, "words": names, "how": how}))
+                Some(json!({"id": c.id, "title": c.title, "state": state, "words": names, "how": how, "how_en": how_en}))
             })
             .collect();
         json!({"connectors": rows})
@@ -593,7 +622,7 @@ impl Service {
         let mut row = json!({
             "id": connector.id,
             "title": connector.title,
-            "description": connector.description,
+            "description": DESCRIPTIONS.iter().find(|(id, _)| *id == connector.id).map_or(connector.description.as_str(), |(_, d)| tr(d)),
             "auth": match connector.auth { Auth::OAuth => "oauth", Auth::Token => "token", Auth::None => "none" },
             "token_help": connector.token_help,
             "enabled": self.enabled(&connector.id),
@@ -640,10 +669,10 @@ impl Service {
     /// `POST /earendel/connectors/{id}/plan` `{"project"}`: the plan for adding Unity's connector to
     /// that project, for the page to show.
     pub fn plan_for(&self, id: &str, project: &str) -> Result<Value, Refusal> {
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
-        let found = self.app_of(&connector).ok_or_else(|| Refusal::new("app_missing", format!("{} non è installato su questo Mac.", connector.title)))?;
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", tr("Connettore sconosciuto.")))?.clone();
+        let found = self.app_of(&connector).ok_or_else(|| Refusal::new("app_missing", trf!("{} non è installato su questo Mac.", connector.title)))?;
         let project = desktop::unity::project(Path::new(project)).map_err(|e| Refusal::new("not_a_project", e))?;
-        let plan = self.plan(&connector, &found, Some(&project)).ok_or_else(|| Refusal::new("nothing_to_install", "Questo connettore non chiede un progetto."))?;
+        let plan = self.plan(&connector, &found, Some(&project)).ok_or_else(|| Refusal::new("nothing_to_install", tr("Questo connettore non chiede un progetto.")))?;
         let mut out = plan.json();
         out["project"] = project.json();
         Ok(out)
@@ -672,14 +701,14 @@ impl Service {
         fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
         runner: desktop::Runner,
     ) -> Result<Value, Refusal> {
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", tr("Connettore sconosciuto.")))?.clone();
         if connector.app.is_some() {
             return self.install_desktop(&connector, confirm, project, fetch, runner);
         }
-        let pin = self.pin(&connector).ok_or_else(|| Refusal::new("nothing_to_install", "Questo connettore non ha un programma da installare."))?;
+        let pin = self.pin(&connector).ok_or_else(|| Refusal::new("nothing_to_install", tr("Questo connettore non ha un programma da installare.")))?;
         let Transport::Stdio { program, .. } = &connector.transport else { unreachable!("a pin is only for stdio") };
-        let bin = program.parent().ok_or_else(|| Refusal::new("install_failed", "Cartella non valida."))?;
-        install::install(pin, bin, fetch).map_err(|e| Refusal::new("install_failed", format!("Installazione non riuscita: {e}")))?;
+        let bin = program.parent().ok_or_else(|| Refusal::new("install_failed", tr("Cartella non valida.")))?;
+        install::install(pin, bin, fetch).map_err(|e| Refusal::new("install_failed", trf!("Installazione non riuscita: {}", e)))?;
         self.drop_client(id);
         self.lock().errors.remove(id);
         self.publish_chat_state();
@@ -694,22 +723,22 @@ impl Service {
         fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>,
         runner: desktop::Runner,
     ) -> Result<Value, Refusal> {
-        let found = self.app_of(connector).ok_or_else(|| Refusal::new("app_missing", format!("{} non è installato su questo Mac.", connector.title)))?;
+        let found = self.app_of(connector).ok_or_else(|| Refusal::new("app_missing", trf!("{} non è installato su questo Mac.", connector.title)))?;
         let project = match (connector.app.as_deref(), project) {
             (Some("unity"), Some(path)) => Some(desktop::unity::project(Path::new(path)).map_err(|e| Refusal::new("not_a_project", e))?),
-            (Some("unity"), None) => return Err(Refusal::new("project_required", "Scegli il progetto Unity in cui aggiungere il connettore.")),
+            (Some("unity"), None) => return Err(Refusal::new("project_required", tr("Scegli il progetto Unity in cui aggiungere il connettore."))),
             _ => None,
         };
-        let plan = self.plan(connector, &found, project.as_ref()).ok_or_else(|| Refusal::new("nothing_to_install", "Questo connettore non si installa ancora."))?;
+        let plan = self.plan(connector, &found, project.as_ref()).ok_or_else(|| Refusal::new("nothing_to_install", tr("Questo connettore non si installa ancora.")))?;
         if confirm != Some(plan.token().as_str()) {
-            return Err(Refusal::new("confirmation_required", "Prima leggi cosa farà l'installazione e conferma."));
+            return Err(Refusal::new("confirmation_required", tr("Prima leggi cosa farà l'installazione e conferma.")));
         }
         let root = self.app_root(connector);
         let installed = match project {
             Some(project) => desktop::unity::install(&project, &desktop::unity::Layout { root }, &self.home, fetch),
             None => desktop::install_blender(&found, &self.layout(connector), fetch, runner),
         };
-        installed.map_err(|e| Refusal::new("install_failed", format!("Installazione non riuscita: {e}")))?;
+        installed.map_err(|e| Refusal::new("install_failed", trf!("Installazione non riuscita: {}", e)))?;
         self.drop_client(&connector.id);
         self.lock().errors.remove(&connector.id);
         self.set_flag("enabled", &connector.id, true).map_err(|e| Refusal::new("write_failed", e))?;
@@ -723,16 +752,16 @@ impl Service {
     }
 
     pub fn uninstall_with(&self, id: &str, runner: desktop::Runner) -> Result<Value, Refusal> {
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", tr("Connettore sconosciuto.")))?.clone();
         if connector.app.is_none() {
-            return Err(Refusal::new("nothing_to_install", "Questo connettore non ha niente da disinstallare."));
+            return Err(Refusal::new("nothing_to_install", tr("Questo connettore non ha niente da disinstallare.")));
         }
         self.drop_client(id);
         let removed = match connector.app.as_deref() {
             Some("unity") => desktop::unity::uninstall(&desktop::unity::Layout { root: self.app_root(&connector) }),
             _ => desktop::uninstall_blender(self.app_of(&connector).as_ref(), &self.layout(&connector), runner),
         };
-        removed.map_err(|e| Refusal::new("uninstall_failed", format!("Disinstallazione non riuscita: {e}")))?;
+        removed.map_err(|e| Refusal::new("uninstall_failed", trf!("Disinstallazione non riuscita: {}", e)))?;
         self.set_flag("enabled", id, false).map_err(|e| Refusal::new("write_failed", e))?;
         let mut state = self.lock();
         state.tools.remove(id);
@@ -743,7 +772,7 @@ impl Service {
     }
 
     pub fn set_enabled(&self, id: &str, on: bool) -> Result<Value, Refusal> {
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", tr("Connettore sconosciuto.")))?.clone();
         self.set_flag("enabled", id, on).map_err(|e| Refusal::new("write_failed", e))?;
         if !on {
             self.drop_client(id);
@@ -753,10 +782,10 @@ impl Service {
     }
 
     pub fn set_writes(&self, id: &str, on: bool) -> Result<Value, Refusal> {
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", tr("Connettore sconosciuto.")))?.clone();
         if on && connector.app.is_some() {
             // In an app a write may be any code: each one is shown to the person first.
-            return Err(Refusal::new("always_confirmed", format!("Con {} ogni modifica passa dalla tua conferma.", connector.title)));
+            return Err(Refusal::new("always_confirmed", trf!("Con {} ogni modifica passa dalla tua conferma.", connector.title)));
         }
         self.set_flag("writes", id, on).map_err(|e| Refusal::new("write_failed", e))?;
         self.publish_chat_state();
@@ -765,13 +794,13 @@ impl Service {
 
     /// A token pasted on the page (Auth::Token): kept in the Keychain, then the tools are read.
     pub fn set_token(&self, id: &str, token: &str) -> Result<Value, Refusal> {
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", tr("Connettore sconosciuto.")))?.clone();
         let token = token.trim();
         if connector.auth != Auth::Token {
-            return Err(Refusal::new("oauth_connector", "Questo connettore si collega dal browser."));
+            return Err(Refusal::new("oauth_connector", tr("Questo connettore si collega dal browser.")));
         }
         if token.is_empty() || token.len() > 4096 || token.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(Refusal::new("invalid_token", "Il token non è valido."));
+            return Err(Refusal::new("invalid_token", tr("Il token non è valido.")));
         }
         self.save_credential(id, &json!({"access_token": token})).map_err(|e| Refusal::new("keychain_failed", e))?;
         self.set_flag("enabled", id, true).map_err(|e| Refusal::new("write_failed", e))?;
@@ -784,7 +813,7 @@ impl Service {
 
     /// Forgets the credential (Keychain) and the session; the connector stays as switched.
     pub fn disconnect(&self, id: &str) -> Result<Value, Refusal> {
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", tr("Connettore sconosciuto.")))?.clone();
         self.store.delete(id);
         self.drop_client(id);
         let mut state = self.lock();
@@ -798,17 +827,32 @@ impl Service {
     /// The person's answer to a pending write. A yes allows exactly that call (same service, tool
     /// and arguments) once; writes without asking stay a separate switch (`writes`).
     pub fn answer_pending(&self, pending: &str, allow: bool) -> Result<Value, Refusal> {
+        self.answer_pending_keyed(pending, allow, None)
+    }
+
+    /// The same, with the card's answer id: a repeat of an answer already taken with that id gets
+    /// its reply again (`"repeat": true`), not «not found».
+    pub fn answer_pending_keyed(&self, pending: &str, allow: bool, key: Option<&str>) -> Result<Value, Refusal> {
         let mut state = self.lock();
         let now = Instant::now();
         state.pending.retain(|p| now.duration_since(p.at) < pending_ttl());
-        let index = state.pending.iter().position(|p| p.id == pending).ok_or_else(|| Refusal::new("not_found", "La richiesta non c'è più."))?;
+        state.answered.retain(|_, (_, at)| now.duration_since(*at) < PENDING_TTL);
+        let State { answered, taken, .. } = &mut *state;
+        taken.retain(|id, _| answered.contains_key(id));
+        if let Some(row) = crate::person_questions::repeat(&state.taken.get(pending).cloned(), key) {
+            return Ok(row);
+        }
+        let index = state.pending.iter().position(|p| p.id == pending).ok_or_else(|| Refusal::new("not_found", tr("La richiesta non c'è più.")))?;
         let found = state.pending.remove(index);
         if allow {
             state.grants.push((found.connector.clone(), found.tool.clone(), found.arguments_hash.clone(), now));
         }
-        state.answered.retain(|_, (_, at)| now.duration_since(*at) < PENDING_TTL);
         state.answered.insert(found.id.clone(), (allow, now));
-        Ok(json!({"id": found.id, "connector": found.connector, "allowed": allow}))
+        let row = json!({"id": found.id, "connector": found.connector, "allowed": allow});
+        if let Some(key) = key {
+            state.taken.insert(found.id.clone(), (key.to_string(), row.clone()));
+        }
+        Ok(row)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -816,16 +860,16 @@ impl Service {
 
     /// Starts an authorization: the URL the app opens in the person's browser.
     pub fn authorize(&self, id: &str) -> Result<String, Refusal> {
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", tr("Connettore sconosciuto.")))?.clone();
         let Transport::Http { url } = &connector.transport else {
-            return Err(Refusal::new("token_connector", "Questo connettore usa un token."));
+            return Err(Refusal::new("token_connector", tr("Questo connettore usa un token.")));
         };
         if connector.auth != Auth::OAuth {
-            return Err(Refusal::new("token_connector", "Questo connettore usa un token."));
+            return Err(Refusal::new("token_connector", tr("Questo connettore usa un token.")));
         }
-        let endpoints = oauth::discover(url, self.public_only).map_err(|e| Refusal::new("discovery_failed", format!("Il servizio non risponde: {e}")))?;
+        let endpoints = oauth::discover(url, self.public_only).map_err(|e| Refusal::new("discovery_failed", trf!("Il servizio non risponde: {}", e)))?;
         let client_id = oauth::register(&endpoints, &self.redirect, self.public_only)
-            .map_err(|e| Refusal::new("registration_failed", format!("Il servizio non ha registrato Earendel: {e}")))?;
+            .map_err(|e| Refusal::new("registration_failed", trf!("Il servizio non ha registrato Earendel: {}", e)))?;
         let verifier = oauth::verifier();
         let state_key = oauth::random_token(32);
         let link = oauth::authorize_url(&endpoints, &client_id, &self.redirect, &oauth::challenge(&verifier), &state_key, url);
@@ -850,14 +894,14 @@ impl Service {
     pub fn finish(&self, state_key: &str, code: &str) -> Result<String, Refusal> {
         let flow = {
             let mut state = self.lock();
-            let flow = state.flows.remove(state_key).ok_or_else(|| Refusal::new("unknown_state", "Autorizzazione scaduta o non riconosciuta: riprova dalla pagina Connettori."))?;
+            let flow = state.flows.remove(state_key).ok_or_else(|| Refusal::new("unknown_state", tr("Autorizzazione scaduta o non riconosciuta: riprova dalla pagina Connettori.")))?;
             if flow.at.elapsed() >= FLOW_TTL {
-                return Err(Refusal::new("unknown_state", "Autorizzazione scaduta: riprova dalla pagina Connettori."));
+                return Err(Refusal::new("unknown_state", tr("Autorizzazione scaduta: riprova dalla pagina Connettori.")));
             }
             flow
         };
         let credential = oauth::exchange_code(&flow.token_endpoint, &flow.client_id, code, &flow.verifier, &self.redirect, &flow.resource, self.public_only)
-            .map_err(|e| Refusal::new("token_failed", format!("Il servizio non ha concesso l'accesso: {e}")))?;
+            .map_err(|e| Refusal::new("token_failed", trf!("Il servizio non ha concesso l'accesso: {}", e)))?;
         self.save_credential(&flow.connector, &credential).map_err(|e| Refusal::new("keychain_failed", e))?;
         self.drop_client(&flow.connector);
         self.lock().errors.remove(&flow.connector);
@@ -880,13 +924,13 @@ impl Service {
         }
         if let Transport::Local { program, args, env, reads, own, ports } = &connector.transport {
             let wire = mcp_client::StdioWire::spawn_local(program, args, env, own, reads, ports, CALL_TIMEOUT)
-                .map_err(|e| self.failed(&connector.id, "start_failed", format!("Il programma del connettore non parte: {e}")))?;
+                .map_err(|e| self.failed(&connector.id, "start_failed", trf!("Il programma del connettore non parte: {}", e)))?;
             let client = Client::connect(Box::new(wire)).map_err(|e| self.mcp_failed(connector, e))?;
             let client = Arc::new(Mutex::new(client));
             self.clients.lock().unwrap_or_else(|e| e.into_inner()).insert(connector.id.clone(), client.clone());
             return Ok(client);
         }
-        let mut credential = self.credential(&connector.id).ok_or_else(|| Refusal::new("not_connected", format!("{} non è collegato.", connector.title)))?;
+        let mut credential = self.credential(&connector.id).ok_or_else(|| Refusal::new("not_connected", trf!("{} non è collegato.", connector.title)))?;
         if oauth::expired(&credential, now_s()) {
             credential = self.refreshed(connector, &credential)?;
         }
@@ -897,7 +941,7 @@ impl Service {
             Transport::Stdio { program, args, token_env, hosts } => {
                 let dir = mcp_client::server_dir(&self.support, &connector.id);
                 let wire = mcp_client::StdioWire::spawn_sandboxed(program, args, &[(token_env.clone(), token)], &dir, hosts, CALL_TIMEOUT, self.public_only)
-                    .map_err(|e| self.failed(&connector.id, "start_failed", format!("Il programma del connettore non parte: {e}")))?;
+                    .map_err(|e| self.failed(&connector.id, "start_failed", trf!("Il programma del connettore non parte: {}", e)))?;
                 Box::new(wire)
             }
         };
@@ -910,7 +954,7 @@ impl Service {
     /// A new access token from the refresh token, sent only to the token endpoint that issued it.
     fn refreshed(&self, connector: &Connector, credential: &Value) -> Result<Value, Refusal> {
         let fresh = oauth::refresh(credential, self.public_only).map_err(|e| {
-            self.failed(&connector.id, "reauthorize", format!("L'accesso a {} è scaduto: collegalo di nuovo ({e}).", connector.title))
+            self.failed(&connector.id, "reauthorize", trf!("L'accesso a {} è scaduto: collegalo di nuovo ({}).", connector.title, e))
         })?;
         self.save_credential(&connector.id, &fresh).map_err(|e| Refusal::new("keychain_failed", e))?;
         Ok(fresh)
@@ -924,11 +968,11 @@ impl Service {
     fn mcp_failed(&self, connector: &Connector, error: McpError) -> Refusal {
         self.drop_client(&connector.id);
         match error {
-            McpError::Unauthorized => self.failed(&connector.id, "reauthorize", format!("{} non accetta più l'accesso: collegalo di nuovo.", connector.title)),
-            McpError::Network(e) => Refusal::new("offline", format!("{} non è raggiungibile ({e}).", connector.title)),
-            McpError::Timeout => Refusal::new("timeout", format!("{} non ha risposto in tempo.", connector.title)),
-            McpError::Rpc(code, message) => Refusal::new("service_error", format!("{} ha risposto con un errore ({code}): {message}", connector.title)),
-            McpError::Protocol(e) => Refusal::new("protocol_error", format!("{} ha risposto in un modo inatteso: {e}", connector.title)),
+            McpError::Unauthorized => self.failed(&connector.id, "reauthorize", trf!("{} non accetta più l'accesso: collegalo di nuovo.", connector.title)),
+            McpError::Network(e) => Refusal::new("offline", trf!("{} non è raggiungibile ({}).", connector.title, e)),
+            McpError::Timeout => Refusal::new("timeout", trf!("{} non ha risposto in tempo.", connector.title)),
+            McpError::Rpc(code, message) => Refusal::new("service_error", trf!("{} ha risposto con un errore ({}): {}", connector.title, code, message)),
+            McpError::Protocol(e) => Refusal::new("protocol_error", trf!("{} ha risposto in un modo inatteso: {}", connector.title, e)),
         }
     }
 
@@ -937,9 +981,9 @@ impl Service {
         if let Some(tools) = self.lock().tools.get(id) {
             return Ok(tools.clone());
         }
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", "Connettore sconosciuto."))?.clone();
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", tr("Connettore sconosciuto.")))?.clone();
         if !self.connected(&connector) {
-            return Err(Refusal::new("not_connected", format!("{} non è collegato.", connector.title)));
+            return Err(Refusal::new("not_connected", trf!("{} non è collegato.", connector.title)));
         }
         let client = self.client(&connector)?;
         let started = Instant::now();
@@ -1005,39 +1049,40 @@ impl Service {
     }
 
     fn call_checked(&self, chat: &str, id: &str, tool: &str, arguments: &Value, origin: Origin) -> Result<Value, Refusal> {
-        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", format!("Nessun connettore «{id}».")))?.clone();
+        let connector = self.connector(id).ok_or_else(|| Refusal::new("unknown_connector", trf!("Nessun connettore «{}».", id)))?.clone();
         if !self.enabled(id) {
-            return Err(Refusal::new("off", format!("{} è spento: la persona lo accende nella pagina Connettori.", connector.title)));
+            return Err(Refusal::new("off", trf!("{} è spento: la persona lo accende nella pagina Connettori.", connector.title)));
         }
         let tools = self.tools(id)?;
         let Some(spec) = tools.iter().find(|t| t.get("name").and_then(Value::as_str) == Some(tool)) else {
-            return Err(Refusal::new("unknown_tool", format!("{} non ha lo strumento «{tool}».", connector.title)));
+            return Err(Refusal::new("unknown_tool", trf!("{} non ha lo strumento «{}».", connector.title, tool)));
         };
         if !self.tool_enabled(id, spec) {
-            return Err(Refusal::new("tool_off", format!("«{tool}» di {} è spento: la persona può accenderlo nella pagina Connettori.", connector.title)));
+            return Err(Refusal::new("tool_off", trf!("«{}» di {} è spento: la persona può accenderlo nella pagina Connettori.", tool, connector.title)));
         }
         if let Some(missing) = missing_arguments(spec, arguments) {
             return Err(Refusal::new(
                 "missing_arguments",
-                format!("«{tool}» vuole anche: {missing}. Parametri: {}", spec.get("inputSchema").cloned().unwrap_or_else(|| json!({}))),
+                trf!("«{}» vuole anche: {}. Parametri: {}", tool, missing, spec.get("inputSchema").cloned().unwrap_or_else(|| json!({}))),
             ));
         }
         if !read_only(spec) || write_by_arguments(connector.app.as_deref(), tool, arguments) {
             if origin == Origin::Job {
-                return Err(Refusal::new("write_not_allowed", "Un lavoro di progetto può solo leggere dai servizi collegati."));
+                return Err(Refusal::new("write_not_allowed", tr("Un lavoro di progetto può solo leggere dai servizi collegati.")));
             }
             if (origin == Origin::JobWrite || !self.writes_confirmed(id)) && !self.take_grant(id, tool, arguments) {
                 if arguments.to_string().chars().count() > CONFIRMABLE_ARGUMENTS {
                     return Err(Refusal::new(
                         "too_large_to_confirm",
-                        format!("«{tool}» su {} ha dati troppo lunghi da mostrare alla persona: dividi la modifica in parti più piccole.", connector.title),
+                        trf!("«{}» su {} ha dati troppo lunghi da mostrare alla persona: dividi la modifica in parti più piccole.", tool, connector.title),
                     ));
                 }
                 let pending = self.ask(id, tool, arguments, chat);
                 return Err(Refusal {
                     reason: "confirmation_needed",
-                    detail: format!(
-                        "«{tool}» modifica dati su {}: prima la persona deve confermarlo nella pagina Connettori di Earendel. Chiedile di confermare, poi riprova.",
+                    detail: trf!(
+                        "«{}» modifica dati su {}: prima la persona deve confermarlo nella pagina Connettori di Earendel. Chiedile di confermare, poi riprova.",
+                        tool,
                         connector.title
                     ),
                     pending: Some(pending),
@@ -1045,7 +1090,7 @@ impl Service {
             }
         }
         if !arguments.is_object() {
-            return Err(Refusal::new("invalid_arguments", "Gli argomenti devono essere un oggetto JSON."));
+            return Err(Refusal::new("invalid_arguments", tr("Gli argomenti devono essere un oggetto JSON.")));
         }
         let client = self.client(&connector)?;
         let started = Instant::now();
@@ -1154,22 +1199,23 @@ impl Service {
         vec![
             json!({
                 "name": SEARCH_TOOL,
-                "description": format!(
-                    "Servizi collegati: {}. Cerca lo strumento adatto e ne restituisce nome e parametri; poi usalo con {USE_TOOL}.",
-                    services.join(", ")
+                "description": trf!(
+                    "Servizi collegati: {}. Cerca lo strumento adatto e ne restituisce nome e parametri; poi usalo con {}.",
+                    services.join(", "),
+                    USE_TOOL
                 ),
                 "inputSchema": {"type": "object", "properties": {
-                    "cosa": {"type": "string", "description": "Cosa vuoi fare, in parole chiave inglesi, o il nome di uno strumento."},
-                    "servizio": {"type": "string", "description": "Facoltativo: uno dei servizi collegati."}
+                    "cosa": {"type": "string", "description": tr("Cosa vuoi fare, in parole chiave inglesi, o il nome di uno strumento.")},
+                    "servizio": {"type": "string", "description": tr("Facoltativo: uno dei servizi collegati.")}
                 }, "required": ["cosa"]},
                 "annotations": {"readOnlyHint": true},
             }),
             json!({
                 "name": USE_TOOL,
-                "description": format!("Esegue uno strumento trovato con {SEARCH_TOOL}. Una modifica ai dati aspetta la conferma della persona."),
+                "description": trf!("Esegue uno strumento trovato con {}. Una modifica ai dati aspetta la conferma della persona.", SEARCH_TOOL),
                 "inputSchema": {"type": "object", "properties": {
-                    "nome": {"type": "string", "description": format!("Il nome esatto dato da {SEARCH_TOOL}.")},
-                    "argomenti": {"type": "object", "description": "I parametri dello strumento."}
+                    "nome": {"type": "string", "description": trf!("Il nome esatto dato da {}.", SEARCH_TOOL)},
+                    "argomenti": {"type": "object", "description": tr("I parametri dello strumento.")}
                 }, "required": ["nome", "argomenti"]},
             }),
         ]
@@ -1210,7 +1256,7 @@ impl Service {
         let full_name = |id: &str, tool: &Value| format!("{id}{SEPARATOR}{}", tool.get("name").and_then(Value::as_str).unwrap_or(""));
         if !scored.iter().any(|(score, ..)| *score > 0) {
             let names: Vec<String> = scored.iter().take(SEARCH_NAMES).map(|(_, _, id, _, tool)| full_name(id, tool)).collect();
-            return json!({"trovati": [], "disponibili": names, "nota": "Nessuno strumento corrisponde: cerca di nuovo con uno di questi nomi."});
+            return json!({"trovati": [], "disponibili": names, "nota": tr("Nessuno strumento corrisponde: cerca di nuovo con uno di questi nomi.")});
         }
         scored.retain(|(score, ..)| *score > 0);
         // Highest score first; among equals the name with fewer words beyond the request, then the
@@ -1487,7 +1533,7 @@ pub fn open_webui_connection(port: u16, key: &str) -> String {
         "config": {"enable": true},
         // Open WebUI fills in the chat's id, so each call shows in that chat's status stack.
         "headers": {"X-Earendel-Chat": "{{CHAT_ID}}"},
-        "info": {"id": OPEN_WEBUI_ID, "name": "Connettori", "description": "I servizi collegati nella pagina Connettori di Earendel."},
+        "info": {"id": OPEN_WEBUI_ID, "name": tr("Connettori"), "description": tr("I servizi collegati nella pagina Connettori di Earendel.")},
     }])
     .to_string()
 }

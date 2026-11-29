@@ -26,6 +26,14 @@ enum WorkspaceCheck {
         // sign-in limit (429) and was left without a token; it takes the chat's own.
         expect(panelToken(chat: "chat-token") == "chat-token", "the chat's token, no new sign-in")
         expect(panelToken(chat: "") == nil, "no chat token yet: sign in")
+        // A sign-in refused at launch (the password changed in the chat): once the person signs in on
+        // the chat's page, its token reaches the native calls; never "" over a token, never a value
+        // that is not a session.
+        expect(recoveredToken(page: "eyJ.a.b", chat: "") == "eyJ.a.b", "the page's session, when the app has none")
+        expect(recoveredToken(page: "eyJ.a.b", chat: "eyJ.c.d") == nil, "the app's own session stays")
+        expect(recoveredToken(page: nil, chat: "") == nil && recoveredToken(page: "", chat: "") == nil, "nothing on the page yet")
+        expect(recoveredToken(page: NSNull(), chat: "") == nil && recoveredToken(page: 3, chat: "") == nil, "not a string")
+        expect(recoveredToken(page: "  ", chat: "") == nil, "blank")
         expect(SessionRow(["title": "x"]) == nil, "a row needs a chat id")
         expect(rows[5].title == "Sessione senza titolo", "an empty title reads as untitled")
         let sections = sessionSections(rows, now: now, calendar: calendar)
@@ -87,7 +95,42 @@ enum WorkspaceCheck {
         expect(oneLine("  a\u{2028}b  ") == "a b" && SessionRow(["chat_id": "e", "title": "\n\n"])!.title == "Sessione senza titolo", "separators and empty")
         expect(statusProject(files: "progetto-a", row: "progetto-b") == "progetto-a" && statusProject(files: nil, row: "progetto-b") == "progetto-b"
                && statusProject(files: " ", row: nil) == nil, "the bar's project: the host's for the chat, else the receipt's")
+        backupChecks()
         print("PASS: workspace logic")
+    }
+
+    /// The copy and the restore as the window says them (earendel-setup backup native / restore).
+    static func backupChecks() {
+        let done = backupSummary(status: 0, output: "backup: /x/backups/earendel-20261129-120000.earendel-backup\nskipped: 0\n")
+        expect(done.title == "Copia fatta: earendel-20261129-120000.earendel-backup" && done.detail.isEmpty, "a full copy: \(done)")
+        let partial = backupSummary(status: 0, output: "backup: /x/b/earendel-1.earendel-backup\nskipped: 3\n")
+        expect(partial.detail == "3 file non copiati: collegamenti, file speciali o file spariti durante la copia.", "skipped files are said: \(partial)")
+        let failed = backupSummary(status: 1, output: "Una copia è già in corso.\n")
+        expect(failed.title == "Una copia è già in corso." && failed.detail.isEmpty, "a failure says its reason: \(failed)")
+        expect(backupSummary(status: 1, output: "").title == "La copia non è riuscita.", "no reason given")
+
+        expect(restoreOutcome(status: 0, output: "restored: 7 files\naside: /x/backups/before-restore-1\nkey: kept\n")
+               == .restored(files: 7, aside: "/x/backups/before-restore-1", keyInstalled: false), "restored")
+        expect(restoreOutcome(status: 0, output: "restored: 2 files\naside: /a\nkey: installed\n")
+               == .restored(files: 2, aside: "/a", keyInstalled: true), "restored with the chosen key kept")
+        expect(restoreOutcome(status: 3, output: "Questa copia non si apre con la chiave di questo Mac.\n")
+               == .needsKey("Questa copia non si apre con la chiave di questo Mac."), "the key of the Mac that made it")
+        expect(restoreOutcome(status: 1, output: "La porta 47321 è usata da un altro programma.\n")
+               == .failed("La porta 47321 è usata da un altro programma.", servicesStopped: false), "failed before anything stopped")
+        expect(restoreOutcome(status: 1, output: "services: stopped\n/x/open-webui: disk said no\n")
+               == .failed("/x/open-webui: disk said no", servicesStopped: true), "failed after the services stopped: the app starts them")
+        expect(restoreOutcome(status: 1, output: "") == .failed("Il ripristino non è riuscito.", servicesStopped: false), "failed without a reason")
+        expect(restoreOutcome(status: 0, output: "something else\n") == .failed("Il ripristino non è riuscito.", servicesStopped: false), "an answer it cannot read is not a success")
+
+        // The conversations of the chat in Docker (earendel-setup docker-chats, mac-setup.sh).
+        expect(dockerChatsState("EARENDEL_DOCKER_CHATS {\"state\":\"docker-stopped\"}") == "docker-stopped", "setup's line")
+        expect(dockerChatsState("EARENDEL_SETUP {\"stage\":\"chat\"}") == nil && dockerChatsState("EARENDEL_DOCKER_CHATS {bad") == nil, "other lines")
+        expect(dockerChatsAnswer(status: 0, output: "docker-chats: imported 12\n") == .imported(12), "imported")
+        expect(dockerChatsAnswer(status: 0, output: "docker-chats: docker-stopped\n") == .dockerStopped, "Docker not up yet")
+        expect(dockerChatsAnswer(status: 0, output: "docker-chats: docker-missing\n") == .dockerMissing, "no Docker")
+        expect(dockerChatsAnswer(status: 0, output: "docker-chats: nothing\n") == .nothing, "nothing")
+        expect(dockerChatsAnswer(status: 1, output: "la chat non ha preso le conversazioni (busy)\n") == .failed("la chat non ha preso le conversazioni (busy)"), "failed")
+        expect(dockerChatsAnswer(status: 0, output: "?\n") == .failed(""), "an answer it cannot read")
     }
 
     /// The filter menu: grouping, order, state, archived, collapse, read.

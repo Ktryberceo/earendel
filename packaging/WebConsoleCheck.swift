@@ -79,6 +79,16 @@ enum WebConsoleCheck {
         refusing.freeMemory.performClick(nil)
         expect(unloads == 1 && refusing.freeMemory.isHidden && refusing.statusText == "Liberati 31,4 GB: Arc Light, Arc Heavy. Puoi avviare la verifica.",
                "after Libera memoria: \(refusing.statusText)")
+        // Audit 2026-11-29 (#12): the engine lists the levels whose unload it refused; they are named,
+        // with what to do, and the button stays for another try (before: «no idle model», close apps).
+        refusing.unloadIdle = { done in done(200, ["unloaded": [], "not_unloaded": ["Arc Light"], "freed_gb": 0.0]) }
+        refusing.freeMemory.performClick(nil)
+        expect(refusing.statusText == "Memoria non liberata: il motore non ha tolto dalla memoria Arc Light. Riprova; se succede ancora, riavvia Earendel." && !refusing.freeMemory.isHidden,
+               "every unload refused: \(refusing.statusText)")
+        refusing.unloadIdle = { done in done(200, ["unloaded": ["Arc Heavy"], "not_unloaded": ["Arc Light"], "freed_gb": 25.4]) }
+        refusing.freeMemory.performClick(nil)
+        expect(refusing.statusText == "Liberati 25,4 GB: Arc Heavy. Il motore non ha tolto dalla memoria Arc Light: riprova; se succede ancora, riavvia Earendel." && !refusing.freeMemory.isHidden,
+               "one unload refused: \(refusing.statusText)")
         refusing.send = { _, _, done in done(409, ["reason": "memory_unavailable"]) }
         refusing.start.performClick(nil)
         expect(refusing.statusText == "Verifica non avviata: memoria insufficiente." && !refusing.freeMemory.isHidden, "an engine that gives no reason: \(refusing.statusText)")

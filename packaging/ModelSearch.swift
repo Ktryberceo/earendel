@@ -4,6 +4,18 @@ import Cocoa
 /// marked as not tried by Earendel, and «Aggiungi file modello» for a GGUF already on the Mac. Every
 /// model shows whether it fits this Mac for each level before «Usa per» is offered. The engine
 /// does the work (model_search.rs, offer_downloads.rs, role_files.rs); this view only asks it.
+/// The line after «Usa per» when the engine did not answer 200. No reply at all is not a refusal: the
+/// engine may have saved the choice after the app stopped waiting, so the caller reads the models again.
+/// The engine's own words for a refusal, «errore 400» in the app's language when it gave none.
+func engineReason(_ code: Int, _ value: [String: Any]?) -> String {
+    value?["error"] as? String ?? value?["reason"] as? String ?? L("errore \(code)")
+}
+
+func levelUseFailure(_ code: Int, _ value: [String: Any]?) -> String {
+    if code == 0 { return L("Il motore non ha risposto in tempo: rileggo i modelli in uso.") }
+    return L("Non scelto: \(engineReason(code, value))")
+}
+
 final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
     let view = NSStackView()
     let query = SettingsControl.field(L("Cerca su Hugging Face: qwen, mistral, coder…"))
@@ -61,17 +73,27 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
             let added = self.defaults.stringArray(forKey: Self.addedKey) ?? []
             rows += added.filter { path in !rows.contains { $0["path"] as? String == path } }.map { ["path": $0, "file": ($0 as NSString).lastPathComponent, "added": true] }
             self.mine = rows
+            self.measured += 1
             self.render()
-            for (index, row) in rows.enumerated() {
-                guard let path = row["path"] as? String else { continue }
-                var body: [String: Any] = ["gguf": path]
-                if let mmproj = row["mmproj_path"] as? String { body["mmproj"] = mmproj }
-                self.request("POST", "/earendel/models/inspect", body) { [weak self] code, value in
-                    guard let self, self.mine.indices.contains(index) else { return }
-                    if code == 200, let v = value { self.mine[index]["inspect"] = v } else { self.mine[index]["error"] = value?["error"] as? String ?? L("non si legge") }
-                    self.render()
-                }
-            }
+            self.measure(from: 0, round: self.measured)
+        }
+    }
+
+    /// Each refresh's round of measures; an older round stops when a newer one starts.
+    private var measured = 0
+
+    /// One file at a time: the engine starts a llama-server to measure each one (audit 2026-11-29:
+    /// every file at once, each competing for memory and for the host's time limit).
+    private func measure(from index: Int, round: Int) {
+        guard round == measured, mine.indices.contains(index) else { return }
+        guard let path = mine[index]["path"] as? String else { return measure(from: index + 1, round: round) }
+        var body: [String: Any] = ["gguf": path]
+        if let mmproj = mine[index]["mmproj_path"] as? String { body["mmproj"] = mmproj }
+        request("POST", "/earendel/models/inspect", body) { [weak self] code, value in
+            guard let self, round == self.measured, self.mine.indices.contains(index) else { return }
+            if code == 200, let v = value { self.mine[index]["inspect"] = v } else { self.mine[index]["error"] = value?["error"] as? String ?? L("non si legge") }
+            self.render()
+            self.measure(from: index + 1, round: round)
         }
     }
 
@@ -127,8 +149,9 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
         request("POST", "/earendel/models/use", body) { [weak self] code, value in
             let model = (String(parts[1]) as NSString).lastPathComponent
             self?.searchRow.say(code == 200 ? levelChangeText(value, level: String(parts[0]).prefix(1).uppercased() + parts[0].dropFirst(), model: model)
-                                : L("Non scelto: \(value?["error"] as? String ?? "errore \(code)")"), problem: code != 200)
-            if code == 200 { self?.onLevelChanged?() }
+                                : levelUseFailure(code, value), problem: code != 200)
+            // No reply at all: the engine may still have saved the choice, so the page reads it again.
+            if code == 200 || code == 0 { self?.onLevelChanged?() }
         }
     }
 
@@ -156,13 +179,13 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
                 }
                 guard let level else { return forget() }
                 self.request("POST", "/earendel/models/use", ["role": level, "reset": true]) { code, value in
-                    if code == 200 { forget() } else { self.searchRow.say(L("Non tolto: \(value?["error"] as? String ?? "errore \(code)")"), problem: true) }
+                    if code == 200 { forget() } else { self.searchRow.say(L("Non tolto: \(engineReason(code, value))"), problem: true) }
                 }
                 return
             }
             self.request("POST", "/earendel/models/remove", ["gguf": path]) { code, value in
                 if code != 200 {
-                    self.searchRow.say(L("Non rimosso: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                    self.searchRow.say(L("Non rimosso: \(engineReason(code, value))"), problem: true)
                 } else if value?["waiting"] as? Bool == true {
                     self.searchRow.say(L("\(name) si rimuove appena finisce il lavoro in corso."))
                 } else {
@@ -199,7 +222,7 @@ final class ModelSearchSection: NSObject, NSSearchFieldDelegate {
             for file in files.list {
                 guard let name = file["file"] as? String else { continue }
                 let size = L10n.size((file["size_bytes"] as? NSNumber)?.int64Value ?? 0)
-                let button = SettingsControl.button("Scarica · " + size, self, #selector(downloadFoundPressed(_:))) as! SettingsButton
+                let button = SettingsControl.button(L("Scarica · \(size)"), self, #selector(downloadFoundPressed(_:))) as! SettingsButton
                 button.symbol = "arrow.down.to.line"
                 button.identifier = NSUserInterfaceItemIdentifier(name)
                 rows.append(SettingsRow(title: name, detail: L("\(files.repo) · impronta SHA-256 di Hugging Face, controllata alla fine"), control: button))

@@ -34,6 +34,12 @@ function element(tag, className = '') {
       walk(this);
       return found;
     },
+    querySelector(selector) {
+      const match = selector[0] === '#' ? (n) => n.id === selector.slice(1)
+        : (n) => String(n.className).split(/\s+/).includes(selector.slice(1));
+      const walk = (n) => { for (const c of n.children) { if (match(c)) return c; const f = walk(c); if (f) return f; } return null; };
+      return walk(this);
+    },
     get firstChild() { return this.children[0] || null; },
     get firstElementChild() { return this.children[0] || null; },
     get isConnected() { return !!this.parentElement; }};
@@ -49,8 +55,11 @@ function answerBox() {
   const name = column.appendChild(element('div', 'self-center font-semibold'));
   const chat = column.appendChild(element('div')).appendChild(element('div', 'chat-assistant w-full min-w-full'));
   const slot = chat.appendChild(element('div'));
-  slot.appendChild(element('div', 'w-full'));  // the content, still empty
-  return {box, logo, column, name, slot};
+  // The content (#response-content-container), still empty, with the cursor of a message not done.
+  const content = slot.appendChild(element('div', 'w-full flex flex-col relative'));
+  content.id = 'response-content-container';
+  const cursor = content.appendChild(element('div', 'text-[0.9375rem] leading-relaxed')).appendChild(element('span', 'inline-block animate-pulse'));
+  return {box, logo, column, name, slot, content, cursor};
 }
 
 function hostStatus(slot) {
@@ -59,13 +68,13 @@ function hostStatus(slot) {
   return slot.insertBefore(status, slot.firstChild);
 }
 
-function page() {
+function page(answerWith = async () => ({ok: true})) {
   let now = 1_000_000;
   const ticks = [];
   const messages = {};
   const location = {pathname: '/'};
   const sent = [];
-  const window = {fetch: async (input, init) => { sent.push([input, init]); return {ok: true}; }};
+  const window = {fetch: (input, init) => { sent.push([input, init]); return answerWith(); }};
   vm.runInNewContext(code, {window, location, Date: {now: () => now}, JSON,
     setInterval(f) { ticks.push(f); return ticks.length; }, clearInterval() {},
     document: {createElement: element, getElementById: (id) => messages[id] || null}});
@@ -90,15 +99,49 @@ test('a new session shows the routing line and the time from the send', async ()
   p.advance(9000);
   p.tick();
   assert.equal(p.line('m1').textContent, label + ' · Tempo trascorso 0:09');
-  // The chat exists: the host's line takes over shortly after, and ours goes.
+  // The chat exists, but the host has posted nothing yet: the line stays and keeps counting (it used
+  // to go 2.5 s after the chat's id appeared, leaving nothing on screen while Arc still routed).
   p.location.pathname = '/c/81c7c259';
-  p.advance(1000);
   p.tick();
-  assert.ok(p.line('m1'), 'kept for a moment, so there is no gap');
-  p.advance(3000);
+  p.advance(4000);
   p.tick();
-  assert.equal(p.line('m1'), null, 'gone once the host can post its own line');
+  assert.equal(p.line('m1') && p.line('m1').textContent, label + ' · Tempo trascorso 0:13', 'kept until the host speaks');
+  hostStatus(p.messages['message-m1'].children[1].children[1].children[0].children[0]);
+  p.tick();
+  assert.equal(p.line('m1'), null, 'gone once the host\'s own line is drawn');
   await answer;
+});
+
+test('the line goes on evidence only: the answer\'s text, an error inside a 200 answer, an answer finished empty', async () => {
+  const cases = [
+    ['text', (a) => { a.content.children[0].textContent = 'Ecco'; a.content.textContent = 'Ecco'; }],
+    // The host records the error in the message and Open WebUI draws Error.svelte in the content: the
+    // request was a 200, so only the page shows it.
+    ['error', (a) => { const e = a.content.appendChild(element('div', 'my-1.5 flex w-full items-start gap-2 rounded-2xl')); e.textContent = 'Open WebUI non risponde'; a.content.textContent = e.textContent; }],
+    ['finished empty', (a) => { a.cursor.remove(); }],
+  ];
+  for (const [name, change] of cases) {
+    const p = page();
+    await p.window.fetch('/api/chat/completions', {method: 'POST', body: JSON.stringify({id: 'm1', chat_id: ''})});
+    const a = answerBox();
+    p.messages['message-m1'] = a.box;
+    p.tick();
+    assert.ok(p.line('m1'), name + ': drawn');
+    change(a);
+    p.tick();
+    assert.equal(p.line('m1'), null, name + ': gone');
+  }
+});
+
+test('a slow model is never hidden by a clock: still routing after 15 minutes, the line still counts', async () => {
+  const p = page();
+  await p.window.fetch('/api/chat/completions', {method: 'POST', body: JSON.stringify({id: 'm1', chat_id: ''})});
+  p.messages['message-m1'] = answerBox().box;
+  p.location.pathname = '/c/81c7c259';
+  p.advance(15 * 60 * 1000);
+  p.tick();
+  assert.match(p.line('m1').textContent, /Tempo trascorso 15:00$/);
+  assert.doesNotMatch(code, /HANDOVER_MS|600000/, 'no time limit decides it');
 });
 
 test('the line sits where the host\'s line will appear: under the name, not beside the logo', () => {
@@ -165,4 +208,25 @@ test('other requests are untouched', () => {
   p.messages['message-x'] = answerBox().box;
   p.tick();
   assert.equal(p.sent.length, 2);
+});
+
+test('a request that fails stops the line instead of counting on', async () => {
+  for (const [name, answerWith] of [['refused', () => Promise.reject(new TypeError('Load failed'))],
+    ['500', async () => ({ok: false, status: 500})]]) {
+    const p = page(answerWith);
+    const answer = p.window.fetch('/api/chat/completions', {method: 'POST', body: JSON.stringify({id: 'm1', chat_id: ''})});
+    p.messages['message-m1'] = answerBox().box;
+    p.tick();
+    assert.ok(p.line('m1'), name + ': drawn from the send');
+    await answer.catch(() => {});
+    await new Promise((resolve) => setImmediate(resolve));
+    p.advance(5000);
+    p.tick();
+    assert.equal(p.line('m1'), null, name + ': gone once the request failed');
+  }
+});
+
+test('the page still sees the failure: the wrapper does not swallow it', async () => {
+  const p = page(() => Promise.reject(new TypeError('Load failed')));
+  await assert.rejects(p.window.fetch('/api/chat/completions', {method: 'POST', body: JSON.stringify({id: 'm1', chat_id: ''})}));
 });

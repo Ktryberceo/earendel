@@ -46,10 +46,16 @@ pub enum Control {
     /// absent (Qwen: on unless false; Gemma 4: off unless true); llama-server b12649 passes true when
     /// the caller says nothing, so with nothing sent every such family thinks ([`Family::server_default_on`]).
     Switch { default_on: bool },
-    /// A named effort in `reasoning_effort`: `off` turns thinking off; `values` are the levels
-    /// verified for this family, lowest first (empty: only on/off is verified, and on leaves the
-    /// template's own default effort).
-    Effort { off: &'static str, values: &'static [Level] },
+    /// A named effort in `reasoning_effort`: `off` is its lowest level, sent for «off»; `values` are the
+    /// levels verified for this family, lowest first (empty: only on/off is verified, and on leaves the
+    /// template's own default effort). `off_floor`: thinking tokens the model still writes at `off`, for
+    /// a model that never turns fully off; the engine adds them to a call's own output bound when that
+    /// call asks for no thinking (translate.rs), so the answer is not cut. 0 when not measured.
+    Effort { off: &'static str, off_floor: u32, values: &'static [Level] },
+    /// `enable_thinking` turns thinking off; on, a named effort in `reasoning_effort` (`values`, lowest
+    /// first) sets how much (Qwen3.8: low, medium, xhigh; any other effort raises in its template, so off is
+    /// never an effort).
+    SwitchEffort { values: &'static [Level] },
     /// No switch in the template: it thinks the way it was trained.
     Fixed,
     /// A family not in the table whose template reads both `enable_thinking` and `reasoning_effort`:
@@ -80,6 +86,27 @@ pub struct Family {
     pub source: &'static str,
 }
 
+const fn level(id: &'static str, en: &'static str, it: &'static str, hint_en: &'static str, hint_it: &'static str) -> Level {
+    Level { id, en, it, hint_en, hint_it, effort: Some(id) }
+}
+
+/// Inkling 2 Mini's efforts accepted by ggml-org's Q8_0 on llama.cpp b12649 (ragionamento-2026-11-29
+/// measures.jsonl: first answer after 11.5 / 15.6 / 26.5 / 42.2 s on a short question at 32K).
+pub const INKLING_LEVELS: [Level; 4] = [
+    level("low", "Low", "Basso", "reasons briefly", "ragiona poco"),
+    level("medium", "Medium", "Medio", "reasons more", "ragiona di più"),
+    level("high", "High", "Alto", "its default", "il suo predefinito"),
+    level("max", "Max", "Massimo", "reasons longest", "ragiona più a lungo"),
+];
+
+/// Qwen3.8 27B's efforts, the only ones its template accepts (unsloth Q8_0 4af51b35; measured 2026-11-29:
+/// first answer after 7.6 / 15.8 / 36.6 s on a short question).
+pub const QWEN38_LEVELS: [Level; 3] = [
+    level("low", "Low", "Basso", "reasons briefly", "ragiona poco"),
+    level("medium", "Medium", "Medio", "reasons more", "ragiona di più"),
+    level("xhigh", "Extra high", "Altissimo", "its default, the longest", "il suo predefinito, il più lungo"),
+];
+
 pub const FAMILIES: [Family; 6] = [
     Family { id: "qwen3.5", title: "Qwen3.5", architectures: &["qwen35"], names: &["qwen3.5"],
         control: Control::Switch { default_on: true }, server_default_on: true, chat_default: AUTO, job_default: AUTO,
@@ -95,16 +122,20 @@ pub const FAMILIES: [Family; 6] = [
         control: Control::Switch { default_on: false }, server_default_on: true, chat_default: AUTO, job_default: OFF,
         source: "tokenizer.chat_template of gemma-4-26B-A4B-it-Q8_0.gguf (ggml-org 1ca99aae), read 2026-11-29; rendered by llama-server b12649" },
     // Reads `reasoning_effort` (card: none … max, default 0.9), not `enable_thinking`. The accepted
-    // values are not verified (no weights on this Mac): on/off only until they are; then they go in
-    // `values`, lowest first, and the menu shows them.
-    Family { id: "inkling2", title: "Inkling 2", architectures: &["inkling2"], names: &["inkling"],
-        control: Control::Effort { off: "none", values: &[] }, server_default_on: true, chat_default: AUTO, job_default: AUTO,
+    // values are not verified in the app: on/off only until they are; then they go in `values`, lowest
+    // first, and the menu shows them. ggml-org's Q8_0 says `inkling2_loop`. At «none» it still reasons:
+    // 200-260 tokens on a short question (Q8_0, ragionamento-2026-11-29 measures.jsonl), 89-706 in IQ4_NL
+    // (docs/research/inkling-2-mini.md); routing as the only model lost 7 of 68 at a 320-token bound.
+    Family { id: "inkling2", title: "Inkling 2", architectures: &["inkling2", "inkling2_loop"], names: &["inkling"],
+        control: Control::Effort { off: "none", off_floor: 768, values: &INKLING_LEVELS }, server_default_on: true, chat_default: AUTO, job_default: AUTO,
         source: "not verified here: docs/research/inkling-2-mini.md (model card); off = \"none\" measured 2026-11-24" },
     // Drops «Reasoning effort is set to xhigh» when `enable_thinking` is false (LEARNINGS 2026-11-24);
     // a public listing names low, medium and xhigh, not verified here: on/off only.
-    Family { id: "qwen3.8", title: "Qwen3.8", architectures: &["qwen38"], names: &["qwen3.8"],
-        control: Control::Switch { default_on: true }, server_default_on: true, chat_default: AUTO, job_default: AUTO,
-        source: "not verified here (no weights on this Mac): LEARNINGS 2026-11-24" },
+    // unsloth's Q8_0 declares Qwen3.5's architecture (`qwen35`): told apart by its name. Its template reads
+    // `enable_thinking` (false = off) and `reasoning_effort` low, medium or xhigh (default xhigh).
+    Family { id: "qwen3.8", title: "Qwen3.8", architectures: &["qwen38", "qwen35"], names: &["qwen3.8"],
+        control: Control::SwitchEffort { values: &QWEN38_LEVELS }, server_default_on: true, chat_default: AUTO, job_default: AUTO,
+        source: "tokenizer.chat_template of Qwen3.8-27B-Q8_0.gguf (unsloth 4af51b35), read 2026-11-29; levels measured that day" },
     Family { id: "qwen3-vl", title: "Qwen3-VL", architectures: &["qwen3vl"], names: &["qwen3-vl"],
         control: Control::Fixed, server_default_on: true, chat_default: AUTO, job_default: AUTO,
         source: "tokenizer.chat_template of qwen3-vl 8b (blob 9c3e4853): no switch, read 2026-11-29" },
@@ -116,6 +147,11 @@ pub fn family_of(metadata: Option<&Map<String, Value>>) -> Family {
     let Some(meta) = metadata else { return unknown() };
     let text = |k: &str| meta.get(k).and_then(Value::as_str).unwrap_or("").to_lowercase();
     let (arch, name) = (text("general.architecture"), text("general.name"));
+    // Architecture and name together first: two families can share an architecture (Qwen3.8 27B's
+    // file declares Qwen3.5's `qwen35`).
+    if let Some(f) = FAMILIES.iter().find(|f| f.architectures.contains(&arch.as_str()) && f.names.iter().any(|n| name.contains(n))) {
+        return *f;
+    }
     if let Some(f) = FAMILIES.iter().find(|f| f.architectures.contains(&arch.as_str())) {
         return *f;
     }
@@ -131,7 +167,7 @@ pub fn control_from_template(template: Option<&str>) -> Control {
     match template {
         None => Control::Unknown,
         Some(t) if t.contains("reasoning_effort") && t.contains("enable_thinking") => Control::Both,
-        Some(t) if t.contains("reasoning_effort") => Control::Effort { off: "none", values: &[] },
+        Some(t) if t.contains("reasoning_effort") => Control::Effort { off: "none", off_floor: 0, values: &[] },
         Some(t) if t.contains("enable_thinking") => Control::Switch { default_on: !t.contains("enable_thinking | default(false)") },
         Some(_) => Control::Fixed,
     }
@@ -148,7 +184,7 @@ fn unknown() -> Family {
 /// A template that is not read keeps the caller's old guess (`fallback`).
 pub fn can_think(metadata: Option<&Map<String, Value>>, fallback: bool) -> bool {
     match family_of(metadata).control {
-        Control::Switch { .. } | Control::Effort { .. } | Control::Both => true,
+        Control::Switch { .. } | Control::Effort { .. } | Control::SwitchEffort { .. } | Control::Both => true,
         Control::Fixed => metadata
             .and_then(|m| m.get("tokenizer.chat_template").and_then(Value::as_str))
             .is_some_and(|t| t.contains("<think>") || t.contains("reasoning_content")),
@@ -161,8 +197,13 @@ pub fn can_think(metadata: Option<&Map<String, Value>>, fallback: bool) -> bool 
 /// cannot be turned off.
 pub fn levels(control: Control) -> Vec<Level> {
     match control {
-        Control::Effort { off, values } if !values.is_empty() => {
+        Control::Effort { off, values, .. } if !values.is_empty() => {
             let mut all = vec![Level { effort: Some(off), ..OFF_LEVEL }];
+            all.extend_from_slice(values);
+            all
+        }
+        Control::SwitchEffort { values } if !values.is_empty() => {
+            let mut all = vec![OFF_LEVEL];
             all.extend_from_slice(values);
             all
         }
@@ -173,7 +214,7 @@ pub fn levels(control: Control) -> Vec<Level> {
 
 /// Whether a family's menu offers named levels (beyond on and off).
 pub fn has_named_levels(control: Control) -> bool {
-    matches!(control, Control::Effort { values, .. } if !values.is_empty())
+    matches!(control, Control::Effort { values, .. } | Control::SwitchEffort { values } if !values.is_empty())
 }
 
 /// A level id as it arrives (a header, a stored choice): the old token levels mean On.
@@ -244,7 +285,7 @@ pub fn apply(control: Control, think: &Value, cap: Option<u64>) -> Applied {
     let off_asked = asked.as_deref().is_some_and(|a| a == OFF || a == "none" || a == "off" || a == "false");
     if off_asked {
         match control {
-            Control::Switch { .. } => {
+            Control::Switch { .. } | Control::SwitchEffort { .. } => {
                 vars.insert("enable_thinking".into(), json!(false));
             }
             Control::Effort { off, .. } => {
@@ -277,6 +318,17 @@ pub fn apply(control: Control, think: &Value, cap: Option<u64>) -> Applied {
                 return a;
             }
         }
+        Control::SwitchEffort { values } => {
+            vars.insert("enable_thinking".into(), json!(true));
+            if let Some(v) = values.iter().find(|l| l.id == asked || l.effort == Some(asked.as_str())) {
+                let effort = v.effort.unwrap_or(v.id).to_string();
+                vars.insert("reasoning_effort".into(), json!(effort));
+                let mut a = on(vars, cap);
+                a.effort = Some(effort);
+                a.level = v.id.into();
+                return a;
+            }
+        }
         Control::Effort { values, .. } => {
             if let Some(v) = values.iter().find(|l| l.id == asked || l.effort == Some(asked.as_str())) {
                 let effort = v.effort.unwrap_or(v.id).to_string();
@@ -301,7 +353,7 @@ fn on(vars: Map<String, Value>, cap: Option<u64>) -> Applied {
 pub fn name(id: &str, english: bool) -> String {
     let id = normalize(id);
     let found = [OFF_LEVEL, ON_LEVEL].iter().chain(FAMILIES.iter().flat_map(|f| match f.control {
-        Control::Effort { values, .. } => values.iter(),
+        Control::Effort { values, .. } | Control::SwitchEffort { values } => values.iter(),
         _ => [].iter(),
     })).find(|l| l.id == id).copied();
     match (found, id) {
@@ -320,6 +372,8 @@ pub fn describe(family: &Family) -> Value {
         Control::Switch { default_on } => ("switch", Some(default_on)),
         Control::Effort { values, .. } if !values.is_empty() => ("effort", None),
         Control::Effort { .. } => ("effort_on_off", None),
+        Control::SwitchEffort { values } if !values.is_empty() => ("effort", None),
+        Control::SwitchEffort { .. } => ("switch", None),
         Control::Fixed => ("fixed", None),
         Control::Both => ("switch_and_effort", None),
         Control::Unknown => ("unknown", None),
@@ -353,9 +407,12 @@ mod tests {
         assert_eq!(family_of(Some(&meta("qwen35moe", "", ""))).id, "qwen3.6");
         assert_eq!(family_of(Some(&meta("qwen35", "Qwen3.5-4B", ""))).id, "qwen3.5");
         assert_eq!(family_of(Some(&meta("inkling2", "Inkling-2-Mini", ""))).id, "inkling2");
+        // ggml-org's Inkling 2 Mini GGUF says `inkling2_loop` (candidati/ggml-org--Inkling-2-Mini-GGUF.json),
+        // whatever its general.name says.
+        assert_eq!(family_of(Some(&meta("inkling2_loop", "", ""))).id, "inkling2");
         // A file the table does not know: on/off by what its template reads.
         let other = family_of(Some(&meta("llama", "x", "{% if reasoning_effort %}")));
-        assert_eq!(other.control, Control::Effort { off: "none", values: &[] });
+        assert_eq!(other.control, Control::Effort { off: "none", off_floor: 0, values: &[] });
         let other = family_of(Some(&meta("llama", "x", "{%- set enable_thinking = enable_thinking | default(false) -%}")));
         assert_eq!(other.control, Control::Switch { default_on: false });
         assert_eq!(family_of(Some(&meta("llama", "x", "plain"))).control, Control::Fixed);
@@ -385,11 +442,12 @@ mod tests {
     fn levels_are_only_what_the_model_really_has() {
         let ids = |c: Control| levels(c).iter().map(|l| l.id).collect::<Vec<_>>();
         assert_eq!(ids(Control::Switch { default_on: true }), [OFF, ON]);
-        assert_eq!(ids(Control::Effort { off: "none", values: &[] }), [OFF, ON], "efforts not verified: on/off");
-        assert_eq!(ids(Control::Effort { off: "none", values: &VALUES }), [OFF, "low", "high"]);
+        assert_eq!(ids(Control::Effort { off: "none", off_floor: 0, values: &[] }), [OFF, ON], "efforts not verified: on/off");
+        assert_eq!(ids(Control::Effort { off: "none", off_floor: 0, values: &VALUES }), [OFF, "low", "high"]);
         assert_eq!(ids(Control::Fixed), [ON]);
+        // Named efforts only where they were measured on this Mac (2026-11-29): Inkling 2 and Qwen3.8.
         for f in FAMILIES {
-            assert!(!has_named_levels(f.control), "{}: no effort verified on this Mac yet", f.id);
+            assert_eq!(has_named_levels(f.control), ["inkling2", "qwen3.8"].contains(&f.id), "{}", f.id);
         }
         assert_eq!(FAMILIES.iter().find(|f| f.id == "gemma4").map(|f| (f.control, f.server_default_on)),
                    Some((Control::Switch { default_on: false }, true)), "template off, server on");
@@ -440,7 +498,7 @@ mod tests {
 
     #[test]
     fn named_efforts_are_sent_only_when_verified() {
-        let effort = Control::Effort { off: "none", values: &VALUES };
+        let effort = Control::Effort { off: "none", off_floor: 0, values: &VALUES };
         let a = apply(effort, &json!("high"), None);
         assert_eq!((Value::Object(a.vars), a.effort.as_deref(), a.level.as_str()), (json!({"reasoning_effort": "high"}), Some("high"), "high"));
         let a = apply(effort, &json!("xhigh"), None);
@@ -450,10 +508,42 @@ mod tests {
         assert_eq!((Value::Object(a.vars), a.level.as_str()), (json!({"enable_thinking": true}), ON));
     }
 
+    /// unsloth's Qwen3.8 27B Q8_0 declares `qwen35`, Qwen3.5's architecture, with `general.name`
+    /// «Qwen3.8-27B» (read from the file, 2026-11-29): it was taken for Qwen3.5, a switch with no levels,
+    /// so a job could only send `think: true` and the template fell back to xhigh.
+    #[test]
+    fn qwen3_8_is_told_from_qwen3_5_by_its_name_and_has_its_levels() {
+        let q38 = family_of(Some(&meta("qwen35", "Qwen3.8-27B", "")));
+        assert_eq!(q38.id, "qwen3.8");
+        assert_eq!(family_of(Some(&meta("qwen35", "Qwen3.5-4B", ""))).id, "qwen3.5");
+        let ids: Vec<&str> = levels(q38.control).iter().map(|l| l.id).collect();
+        assert_eq!(ids, [OFF, "low", "medium", "xhigh"]);
+        // A level: thinking on with that effort; off: the switch, never an effort the template refuses.
+        let a = apply(q38.control, &json!("medium"), None);
+        assert_eq!((Value::Object(a.vars), a.level.as_str()), (json!({"enable_thinking": true, "reasoning_effort": "medium"}), "medium"));
+        let off = apply(q38.control, &json!(false), None);
+        assert_eq!((Value::Object(off.vars), off.level.as_str()), (json!({"enable_thinking": false}), OFF));
+        let on = apply(q38.control, &json!(true), None);
+        assert_eq!(Value::Object(on.vars), json!({"enable_thinking": true}), "On: the template's own default effort");
+        assert!(can_think(Some(&meta("qwen35", "Qwen3.8-27B", "")), false) && has_named_levels(q38.control));
+    }
+
+    /// Inkling 2 Mini's efforts, each accepted by ggml-org's Q8_0 on this Mac (measures.jsonl, 2026-11-29:
+    /// none, low, medium, high, max).
+    #[test]
+    fn inkling_2_offers_its_measured_efforts() {
+        let ink = family_of(Some(&meta("inkling2_loop", "Inkling 2 Mini", "")));
+        let ids: Vec<&str> = levels(ink.control).iter().map(|l| l.id).collect();
+        assert_eq!(ids, [OFF, "low", "medium", "high", "max"]);
+        let a = apply(ink.control, &json!("medium"), None);
+        assert_eq!(Value::Object(a.vars), json!({"reasoning_effort": "medium"}));
+        assert_eq!(Value::Object(apply(ink.control, &json!(false), None).vars), json!({"reasoning_effort": "none"}));
+    }
+
     #[test]
     fn changing_model_keeps_the_nearest_level() {
         let qwen = Control::Switch { default_on: true };
-        let effort = Control::Effort { off: "none", values: &VALUES };
+        let effort = Control::Effort { off: "none", off_floor: 0, values: &VALUES };
         assert_eq!(nearest(qwen, qwen, ON), ON);
         assert_eq!(nearest(qwen, qwen, "alto"), ON, "an old level is On");
         assert_eq!(nearest(qwen, effort, "high"), ON);

@@ -215,7 +215,25 @@ private func setupLine(_ line: String) -> String? {
     case "Ricerca web disattivata.": return L("Ricerca web disattivata.")
     case "La chat funziona senza ricerca in rete.": return L("La chat funziona senza ricerca in rete.")
     case "Ricerca web non disponibile adesso.": return L("Ricerca web non disponibile adesso.")
+    case "La chat non accetta la password del primo accesso.": return L("La chat non accetta la password del primo accesso.")
+    case "La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac.": return L("La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac.")
+    case "Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.": return L("Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.")
     case "La chat funziona. Riprovo al prossimo avvio.": return L("La chat funziona. Riprovo al prossimo avvio.")
+    case "Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.": return L("Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.")
+    // earendel-setup backup restore (native_backup.rs), shown by the restore's alert.
+    case "Questa copia non si apre con la chiave di questo Mac: è stata fatta su un altro Mac, o è danneggiata. Scegli il file backup.key del Mac che l'ha fatta.":
+        return L("Questa copia non si apre con la chiave di questo Mac: è stata fatta su un altro Mac, o è danneggiata. Scegli il file backup.key del Mac che l'ha fatta.")
+    case "Questo file non è una copia di Earendel: scegli un file .earendel-backup.": return L("Questo file non è una copia di Earendel: scegli un file .earendel-backup.")
+    case "Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.": return L("Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.")
+    case "Una copia è già in corso.": return L("Una copia è già in corso.")
+    case "la chat non ha ancora un account": return L("la chat non ha ancora un account")
+    // mac-setup.sh import_docker_chats: the conversations of the earlier install.
+    case "Le conversazioni della versione precedente non sono ancora qui.": return L("Le conversazioni della versione precedente non sono ancora qui.")
+    case "Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.":
+        return L("Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.")
+    case "Gli allegati e i documenti caricati là restano in Application Support/Earendel/data.": return L("Gli allegati e i documenti caricati là restano in Application Support/Earendel/data.")
+    case "il database della versione precedente (il contenitore earendel-postgres) non è acceso: avvialo da Docker Desktop e riapri Earendel": return L("il database della versione precedente (il contenitore earendel-postgres) non è acceso: avvialo da Docker Desktop e riapri Earendel")
+    case "il database della versione precedente (il contenitore earendel-postgres) non è più in Docker": return L("il database della versione precedente (il contenitore earendel-postgres) non è più in Docker")
     case "Earendel è pronto.": return L("Earendel è pronto.")
     case "Earendel, in questa versione, si installa su un Mac.": return L("Earendel, in questa versione, si installa su un Mac.")
     case "Questa versione di Earendel richiede un Mac con chip Apple Silicon.": return L("Questa versione di Earendel richiede un Mac con chip Apple Silicon.")
@@ -225,16 +243,13 @@ private func setupLine(_ line: String) -> String? {
     case "Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel.": return L("Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel.")
     case "Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.": return L("Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.")
     case "Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.": return L("Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.")
-    case "Il giro del compito non risponde.": return L("Il giro del compito non risponde.")
-    case "Ollama è aperto e usa la porta del motore integrato. Chiudi Ollama e fai di nuovo doppio clic su Earendel.":
-        return L("Ollama è aperto e usa la porta del motore integrato. Chiudi Ollama e fai di nuovo doppio clic su Earendel.")
+    // How a failure says to try again (mac-setup.sh `again`): a value of the templates below.
+    case "premi Riprova": return L("premi Riprova")
+    case "avvia di nuovo Earendel": return L("avvia di nuovo Earendel")
     case "Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log.":
         return L("Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log.")
     case "Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato.":
         return L("Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato.")
-    case "Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel.": return L("Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel.")
-    case "La chat non si è aperta. Fai di nuovo doppio clic su Earendel.": return L("La chat non si è aperta. Fai di nuovo doppio clic su Earendel.")
-    case "Manca la configurazione della ricerca web.": return L("Manca la configurazione della ricerca web.")
     case "La configurazione della chat non è completa. Riapri Earendel per riprovare.": return L("La configurazione della chat non è completa. Riapri Earendel per riprovare.")
     // earendel-setup prepare-models.
     case "Preparazione dei modelli interrotta.": return L("Preparazione dei modelli interrotta.")
@@ -263,29 +278,21 @@ private func setupLine(_ line: String) -> String? {
     case "Ciao.": return L("Ciao.")
     case "Preparo Earendel su questo Mac. La prima volta può volerci un po'.": return L("Preparo Earendel su questo Mac. La prima volta può volerci un po'.")
     case "Lascia questa finestra aperta.": return L("Lascia questa finestra aperta.")
-    case "Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato.": return L("Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato.")
     case "Uso un modello alla volta per contenere la memoria.": return L("Uso un modello alla volta per contenere la memoria.")
-    case "La porta della chat è usata da un altro processo.": return L("La porta della chat è usata da un altro processo.")
     case "La chat è pronta.": return L("La chat è pronta.")
     case "Ho aperto la chat nel browser. Puoi chiudere questa finestra.": return L("Ho aperto la chat nel browser. Puoi chiudere questa finestra.")
-    case "La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto.": return L("La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto.")
-    case "Avvio Docker.": return L("Avvio Docker.")
-    case "Se si è aperta una finestra di Docker, segui le sue richieste. Io aspetto.": return L("Se si è aperta una finestra di Docker, segui le sue richieste. Io aspetto.")
-    case "Aspetto che Docker sia pronto.": return L("Aspetto che Docker sia pronto.")
-    case "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel.": return L("Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel.")
+    case "La chat ora gira dentro l'app e Docker non serve più: apri Earendel senza EARENDEL_CHAT=docker.": return L("La chat ora gira dentro l'app e Docker non serve più: apri Earendel senza EARENDEL_CHAT=docker.")
+    case "EARENDEL_CHAT può valere solo native.": return L("EARENDEL_CHAT può valere solo native.")
     case "Avvio il motore integrato.": return L("Avvio il motore integrato.")
     case "Ho messo un limite alla memoria, così il Mac resta usabile.": return L("Ho messo un limite alla memoria, così il Mac resta usabile.")
     case "Avvio Ollama.": return L("Avvio Ollama.")
-    case "Sistemo il database.": return L("Sistemo il database.")
     case "Aspetto che la chat sia pronta.": return L("Aspetto che la chat sia pronta.")
-    case "Earendel c'è già. Lo riaccendo.": return L("Earendel c'è già. Lo riaccendo.")
     case "Email e password sono in questo file:": return L("Email e password sono in questo file:")
     case "Apri la chat prima di installare Arc Heavy.": return L("Apri la chat prima di installare Arc Heavy.")
     case "Arc Heavy installato.": return L("Arc Heavy installato.")
     case "La disponibilità si aggiorna automaticamente. Heavy non viene caricato in memoria.": return L("La disponibilità si aggiorna automaticamente. Heavy non viene caricato in memoria.")
     case "Earendel è già acceso. Apro la chat.": return L("Earendel è già acceso. Apro la chat.")
     case "Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi.": return L("Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi.")
-    case "Mi fermo qui. Puoi rifare doppio clic quando vuoi.": return L("Mi fermo qui. Puoi rifare doppio clic quando vuoi.")
     case "Dimensione verificata dal catalogo Ollama.": return L("Dimensione verificata dal catalogo Ollama.")
     case "Medium non è pronto in questo avvio. Verrà caricato quando lo scegli.": return L("Medium non è pronto in questo avvio. Verrà caricato quando lo scegli.")
     case "La memoria disponibile consente di tenere pronto Light. Medium verrà caricato quando lo scegli.": return L("La memoria disponibile consente di tenere pronto Light. Medium verrà caricato quando lo scegli.")
@@ -301,6 +308,22 @@ private func setupLine(_ line: String) -> String? {
 
 /// The lines with values, as prepare-models and the engine write them (`%@` is a value).
 private let setupPatterns: [(String, ([String]) -> String)] = [
+    // mac-setup.sh ensure_task_loop: Earendel's own port (47321) held by another program; port, program, pid, how to try again.
+    ("La porta %@, che serve a Earendel, è usata da un altro processo: %@ (pid %@). Chiudi quel programma e %@.",  // i18n: keep, matched, not shown
+     { L("La porta \($0[0]), che serve a Earendel, è usata da un altro processo: \($0[1]) (pid \($0[2])). Chiudi quel programma e \($0[3]).") }),
+    // mac-setup.sh: lines that end with how to try again (`again`: press Retry in the window, start Earendel again from a terminal).
+    ("Qualcosa è andato storto: %@, riprende da dove era arrivato.", { L("Qualcosa è andato storto: \($0[0]), riprende da dove era arrivato.") }),  // i18n: keep, matched, not shown
+    ("Ollama non risponde. Aprilo dalle app e %@.", { L("Ollama non risponde. Aprilo dalle app e \($0[0]).") }),  // i18n: keep, matched, not shown
+    ("La chat non si è aperta: %@.", { L("La chat non si è aperta: \($0[0]).") }),  // i18n: keep, matched, not shown
+    ("Mi fermo qui. Quando vuoi, %@.", { L("Mi fermo qui. Quando vuoi, \($0[0]).") }),  // i18n: keep, matched, not shown
+    // mac-setup.sh ensure_task_loop: the host did not start; the value is how to try again.
+    ("Il servizio locale di Earendel non è partito. Il registro è in Application Support/Earendel/task-loop.log. Per riprovare, %@.", { L("Il servizio locale di Earendel non è partito. Il registro è in Application Support/Earendel/task-loop.log. Per riprovare, \($0[0]).") }),  // i18n: keep, matched, not shown
+    // mac-setup.sh check_memory: a Mac whose memory can never hold Arc Light (GB needed, GB it has).
+    ("Earendel ha bisogno di un Mac con almeno %@ GB di memoria; questo ne ha %@ GB. I modelli di Arc non possono caricarsi qui.",  // i18n: keep, matched, not shown
+     { L("Earendel ha bisogno di un Mac con almeno \($0[0]) GB di memoria; questo ne ha \($0[1]) GB. I modelli di Arc non possono caricarsi qui.") }),
+    // mac-setup.sh check_memory: Light fits this Mac but not the memory free now (GB needed, GB free).
+    ("Arc Light ha bisogno di %@ GB liberi per caricarsi; macOS ne ha liberi %@ adesso.",  // i18n: keep, matched, not shown
+     { L("Arc Light ha bisogno di \($0[0]) GB liberi per caricarsi; macOS ne ha liberi \($0[1]) adesso.") }),
     ("Scarico %@…", { L("Scarico \($0[0])…") }),  // i18n: keep, matched, not shown
     ("Carico %@ in memoria…", { L("Carico \($0[0]) in memoria…") }),  // i18n: keep, matched, not shown
     ("Download completato: %@.", { L("Download completato: \($0[0]).") }),  // i18n: keep, matched, not shown
@@ -335,6 +358,9 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("il file scaricato per \($0[0]) non corrisponde al checksum sha256 fissato (\($0[1]) di \($0[2]) byte, sha256:\($0[3]) invece di \($0[4])); l'ho scartato. Premi Riprova.") }),
     ("il manifest di %@ nel registro è sha256:%@, non quello fissato sha256:%@: non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.",  // i18n: keep, matched, not shown
      { L("il manifest di \($0[0]) nel registro è sha256:\($0[1]), non quello fissato sha256:\($0[2]): non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.") }),
+    // The reason inside «… non raggiungibile (…)» when the connection closed early (pull.rs `layer`).
+    ("connessione chiusa dopo %@ di %@ byte",  // i18n: keep, matched, not shown
+     { L("connessione chiusa dopo \($0[0]) di \($0[1]) byte") }),
     // 2026-11-26: the level that stands in while the planned one does not fit (prepare-models
     // `wait_for_level`), each level named with its model.
     ("Carico il livello più grande che entra adesso nella memoria libera…", { _ in L("Carico il livello più grande che entra adesso nella memoria libera…") }),  // i18n: keep, matched, not shown
@@ -354,6 +380,36 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
     ("%@ si scarica in background: intanto rispondo con %@, poi %@ prende il suo posto da solo.",  // i18n: keep, matched, not shown
      { L("\($0[0]) si scarica in background: intanto rispondo con \($0[1]), poi \($0[2]) prende il suo posto da solo.") }),
     ("%@ pronto.", { L("\($0[0]) pronto.") }),  // i18n: keep, matched, not shown
+    // earendel-setup backup restore: a port held by another program; a damaged archive.
+    ("La porta %@ è usata da un altro programma (%@, pid %@): chiudilo e riprova il ripristino.",  // i18n: keep, matched, not shown
+     { L("La porta \($0[0]) è usata da un altro programma (\($0[1]), pid \($0[2])): chiudilo e riprova il ripristino.") }),
+    ("La copia è danneggiata: %@ non corrisponde al suo elenco dei file.",  // i18n: keep, matched, not shown
+     { L("La copia è danneggiata: \($0[0]) non corrisponde al suo elenco dei file.") }),
+    // mac-setup.sh import_docker_chats.
+    ("Ho portato nella chat %@ conversazioni della versione precedente.",  // i18n: keep, matched, not shown
+     { L("Ho portato nella chat \($0[0]) conversazioni della versione precedente.") }),
+    ("Non sono riuscito a portarle nella chat: %@. Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente.",  // i18n: keep, matched, not shown
+     { L("Non sono riuscito a portarle nella chat: \($0[0]). Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente.") }),
+    ("la chat non ha preso le conversazioni (%@)", { L("la chat non ha preso le conversazioni (\($0[0]))") }),  // i18n: keep, matched, not shown
+    // docker-chats' other reasons (docker_chats.rs, session.rs), inside «Non sono riuscito a portarle nella chat: …».
+    ("non riesco a spegnere la vecchia chat in Docker (%@): %@", { L("non riesco a spegnere la vecchia chat in Docker (\($0[0])): \($0[1])") }),  // i18n: keep, matched, not shown
+    ("non riesco a entrare nella chat (%@)", { L("non riesco a entrare nella chat (\($0[0]))") }),  // i18n: keep, matched, not shown
+    // prepare-models watch: a load or an answer still pending, how long and what the engine says.
+    ("Da %@: il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.",  // i18n: keep, matched, not shown
+     { L("Da \($0[0]): il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.") }),
+    ("Da %@: il motore ci sta lavorando. Aspetto la sua risposta, senza limite di tempo.",  // i18n: keep, matched, not shown
+     { L("Da \($0[0]): il motore ci sta lavorando. Aspetto la sua risposta, senza limite di tempo.") }),
+    ("Da %@: il motore non risponde adesso. Aspetto la sua risposta.",  // i18n: keep, matched, not shown
+     { L("Da \($0[0]): il motore non risponde adesso. Aspetto la sua risposta.") }),
+    // prepare-models ready: the engine died while it loaded a model.
+    ("il motore dei modelli si è fermato mentre caricava %@ (il registro è in Application Support/Earendel/engine.log)",  // i18n: keep, matched, not shown
+     { L("il motore dei modelli si è fermato mentre caricava \($0[0]) (il registro è in Application Support/Earendel/engine.log)") }),
+    // prepare-models too_big: a level larger than all the memory this Mac gives the models.
+    ("%@ ha bisogno di %@ GB, più dei %@ che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per %@ un modello più piccolo, poi premi Riprova.",  // i18n: keep, matched, not shown
+     { L("\($0[0]) ha bisogno di \($0[1]) GB, più dei \($0[2]) che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per \($0[3]) un modello più piccolo, poi premi Riprova.") }),
+    // prepare-models not_loaded with the engine's reason already in English (last: the lines above win).
+    ("%@. Chiudi le app che usano più memoria e premi Riprova.",  // i18n: keep, matched, not shown
+     { L("\($0[0]). Chiudi le app che usano più memoria e premi Riprova.") }),
 ]
 
 /// The values of `template` (its `%@`) in `line`, or nil when the line is not that template.

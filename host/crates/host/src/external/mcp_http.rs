@@ -15,6 +15,7 @@ use super::backend::{host_addr, Body, Host, HostApi};
 use super::clients::client_token;
 use super::http::{self, Request};
 use super::mcp_tools::ArcTools;
+use crate::language::{tr, trf};
 use crate::mcp::{Server, SUPPORTED};
 use serde_json::{json, Value};
 use std::io::BufReader;
@@ -190,16 +191,16 @@ pub fn pair(args: &[String]) -> i32 {
     let exe = std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "/Applications/Earendel.app/Contents/Resources/earendel-host".into());
     println!("{token}");
     eprintln!("{}", snippets(&exe, &name, &token));
-    eprintln!("Approva \"{name}\" in Earendel quando lo chiede, se il codice è {code}; attendo…");
+    eprintln!("{}", trf!("Approva \"{}\" in Earendel quando lo chiede, se il codice è {}; attendo…", name, code));
     let approvals = HostApprovals { addr };
     for _ in 0..300 {
         if approvals.approved(&token).unwrap_or(false) {
-            eprintln!("Approvato.");
+            eprintln!("{}", tr("Approvato."));
             return 0;
         }
         std::thread::sleep(Duration::from_secs(2));
     }
-    eprintln!("Non ancora approvato: il token funzionerà quando lo approvi.");
+    eprintln!("{}", tr("Non ancora approvato: il token funzionerà quando lo approvi."));
     3
 }
 
@@ -207,9 +208,11 @@ pub fn pair(args: &[String]) -> i32 {
 pub fn snippets(exe: &str, name: &str, token: &str) -> String {
     let stdio = json!({"mcpServers": {"earendel": {"command": exe, "args": ["mcp", "--name", name]}}});
     let http = json!({"mcpServers": {"earendel": {"url": "http://127.0.0.1:47330/mcp", "headers": {"Authorization": format!("Bearer {token}")}}}});
-    format!(
-        "Configurazione stdio (il token è già salvato per \"{name}\"):\n{}\n\nOppure HTTP (con `{exe} mcp --http 127.0.0.1:47330` avviato):\n{}",
+    trf!(
+        "Configurazione stdio (il token è già salvato per \"{}\"):\n{}\n\nOppure HTTP (con `{} mcp --http 127.0.0.1:47330` avviato):\n{}",
+        name,
         serde_json::to_string_pretty(&stdio).unwrap_or_default(),
+        exe,
         serde_json::to_string_pretty(&http).unwrap_or_default()
     )
 }

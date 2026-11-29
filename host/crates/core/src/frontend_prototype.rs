@@ -20,8 +20,67 @@ pub const CONTRACT_ERROR: &str = "prototype_contract_invalid";
 pub const FRONTEND_INPUT_ERROR: &str = "Per creare il prototipo usa: Crea un prototipo frontend chiamato nome.html con questo brief:, seguito da un solo blocco ```text di 1\u{2013}4096 byte UTF-8.";
 pub const FRONTEND_UNAVAILABLE: &str = "Prototipo frontend non disponibile: verifica modello locale e strumenti Earendel aggiornati.";
 pub const FRONTEND_INSTRUCTION: &str = "Crea un prototipo frontend locale per il brief validato di questa richiesta. Chiama write_file con content contenente SOLO un oggetto JSON valido, senza Markdown o HTML. Il server costruisce e verifica il file HTML con un renderer sicuro. Schema esatto (nessun campo aggiuntivo): {\"version\":1,\"title\":\"titolo\",\"description\":\"descrizione\",\"layout\":\"catalog\",\"accent\":\"indigo\",\"items\":[]}. layout deve essere catalog, form o faq; accent indigo, teal, amber o rose. Rispetta esattamente titolo, nomi, quantit\u{e0}, categorie, risposte e tipi dei campi richiesti nel brief. Non aggiungere altri elementi, non espandere i nomi, non cambiare numeri, accenti o punteggiatura. Le categorie devono essere copiate letteralmente: non abbreviare, tradurre o correggere i valori. Se una FAQ elenca Etichetta (risposta), question \u{e8} soltanto Etichetta e answer \u{e8} soltanto risposta, senza trasformare le etichette in domande o aggiungere spiegazioni, giorni, condizioni o altri fatti. Prima della chiamata controlla ciascun valore rispetto al brief. Le descrizioni devono essere generiche: non inventare potenze, dimensioni, materiali, prezzi, certificazioni o altre specifiche tecniche non fornite nel brief. Usa 1\u{2013}12 elementi: se il brief elenca elementi, inserisci soltanto quelli. Per catalog ogni elemento ha esattamente {\"title\":\"titolo\",\"description\":\"descrizione\",\"tag\":\"categoria\"}; per form {\"label\":\"etichetta\",\"type\":\"text\",\"required\":true}, con type text, email o textarea e required booleano; per faq {\"question\":\"domanda\",\"answer\":\"risposta\"}. Titolo, etichetta e domanda: massimo 120 caratteri; descrizione e risposta: 800; categoria: 40. Sono prototipi dimostrativi: catalogo filtrabile, modulo con validazione locale o FAQ espandibili. Nessuna API, invio, acquisto, pubblicazione, immagine esterna o JavaScript personalizzato. Il nome del file \u{e8} gi\u{e0} acquisito dal server. Non usare altri strumenti. Chiama write_file una sola volta. Dopo il risultato ok:true, il lavoro \u{e8} concluso: non richiamare alcuno strumento e non generare altro JSON. Termina subito con una breve frase che invita a usare Scarica. Se il risultato \u{e8} un errore, termina riportando l\u{2019}errore. Attendi il risultato dello strumento prima di dichiarare il file disponibile.";
+/// [`FRONTEND_INSTRUCTION`] in the English app (2026-11-29): the same rules in the same order.
+pub const FRONTEND_INSTRUCTION_EN: &str = "Create a local frontend prototype for this request's validated brief. Call write_file with content containing ONLY a valid JSON object, with no Markdown or HTML. The server builds and checks the HTML file with a safe renderer. Exact schema (no extra fields): {\"version\":1,\"title\":\"title\",\"description\":\"description\",\"layout\":\"catalog\",\"accent\":\"indigo\",\"items\":[]}. layout must be catalog, form or faq; accent indigo, teal, amber or rose. Keep exactly the title, names, quantities, categories, answers and field types requested in the brief. Do not add other items, do not expand the names, do not change numbers, accents or punctuation. Categories must be copied literally: do not shorten, translate or correct the values. If a FAQ lists Label (answer), question is only Label and answer is only answer, without turning the labels into questions or adding explanations, days, conditions or other facts. Before the call check each value against the brief. Descriptions must be generic: do not invent power, sizes, materials, prices, certifications or other technical specifications not given in the brief. Use 1\u{2013}12 items: if the brief lists items, put in only those. For catalog each item has exactly {\"title\":\"title\",\"description\":\"description\",\"tag\":\"category\"}; for form {\"label\":\"label\",\"type\":\"text\",\"required\":true}, with type text, email or textarea and required a boolean; for faq {\"question\":\"question\",\"answer\":\"answer\"}. Title, label and question: at most 120 characters; description and answer: 800; category: 40. These are demonstration prototypes: a filterable catalog, a form with local validation or expandable FAQs. No API, sending, purchase, publication, external image or custom JavaScript. The file's name is already acquired by the server. Do not use other tools. Call write_file only once. After the ok:true result, the work is done: do not call any tool again and do not generate more JSON. End at once with a short sentence inviting to use Download. If the result is an error, end by reporting the error. Wait for the tool's result before declaring the file available.";
 pub const FP_CSS: &str = "*{box-sizing:border-box} :root{font-family:system-ui,-apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif;color:#23282d;background:#f4f4f0;line-height:1.5}body{margin:0}button,input,textarea,select{font:inherit}button{cursor:pointer}a,button,input,textarea,select{outline-offset:4px} :focus-visible{outline:3px solid var(--accent)}header{background:#fff;border-bottom:1px solid #ddd;padding:18px max(24px,calc((100vw - 1120px)/2));display:flex;justify-content:space-between;align-items:center;gap:16px}.brand{font-size:16px;font-weight:750;display:flex;align-items:center;gap:10px}.mark{height:24px;width:24px;border-radius:7px;background:var(--accent);display:inline-block}.local{font-size:12px;color:#59625f}.local:before{content:\"\";display:inline-block;background:#358168;width:7px;height:7px;border-radius:50%;margin-right:7px}main{max-width:1120px;margin:auto;padding:60px 24px 44px}.eyebrow{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);font-weight:750}h1{font-size:clamp(32px,5vw,56px);line-height:1.08;letter-spacing:-.045em;max-width:850px;margin:14px 0 18px}h2{font-size:20px;letter-spacing:-.02em}.description{color:#59625f;font-size:18px;max-width:760px;white-space:pre-wrap}.workspace{margin-top:36px}.toolbar{display:flex;gap:16px;align-items:end;margin-bottom:22px}.field{display:grid;gap:8px;font-size:14px;font-weight:600}.toolbar .field:first-child{flex:1}.field input,.field select,.field textarea{width:100%;border:1px solid #b8bfba;border-radius:8px;padding:12px;background:#fff;color:#23282d;min-width:0}.field textarea{min-height:120px;resize:vertical}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.card,.form-panel,.faq{background:#fff;border:1px solid #d8ded7;border-radius:14px;padding:24px}.card{display:flex;flex-direction:column;gap:12px}.card h2,.card p{margin:0}.card p,.answer{color:#59625f;white-space:pre-wrap;overflow-wrap:anywhere}.tag{font-size:12px;color:var(--accent);font-weight:650}.card button{margin-top:auto;align-self:flex-start}.button{border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:8px;padding:11px 18px;font-weight:650}.secondary{background:#fff;color:var(--accent)}.form-panel{max-width:700px}.form-panel .field{margin-bottom:20px}.form-actions{display:flex;gap:12px;flex-wrap:wrap}.note{color:#59625f;font-size:13px}.status{min-height:28px;margin:18px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}.faq{padding:0;overflow:hidden;max-width:850px}.faq-item+.faq-item{border-top:1px solid #d8ded7}.question{width:100%;text-align:left;border:0;background:#fff;color:#23282d;padding:22px 24px;display:flex;justify-content:space-between;gap:16px;font-weight:650}.question:after{content:\"+\";color:var(--accent)}.question[aria-expanded=\"true\"]:after{content:\"\u{2212}\"}.answer{padding:0 24px 24px;margin:0}footer{max-width:1120px;padding:22px 24px 38px;margin:auto;border-top:1px solid #d8ded7;color:#59625f;font-size:12px}[hidden]{display:none!important}@media(max-width:850px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){main{padding-top:36px}.grid{grid-template-columns:1fr}.toolbar{align-items:stretch;flex-direction:column}header{padding:16px 24px}.local{max-width:100px}.card,.form-panel{padding:20px}}";
 pub const FP_JS: &str = "\"use strict\";\nconst status=document.getElementById(\"status\");\nconst search=document.getElementById(\"search\");\nif(search){const filter=document.getElementById(\"filter\");const cards=Array.from(document.querySelectorAll(\".card\"));const apply=()=>{let shown=0;const q=search.value.toLocaleLowerCase().trim();for(const card of cards){const visible=(!q||card.textContent.toLocaleLowerCase().includes(q))&&(!filter.value||card.dataset.tag===filter.value);card.hidden=!visible;if(visible)shown++;}status.textContent=shown?shown+\" risultati\":\"Nessun risultato. Modifica la ricerca o la categoria.\";};search.addEventListener(\"input\",apply);filter.addEventListener(\"change\",apply);document.querySelectorAll(\".detail\").forEach(button=>button.addEventListener(\"click\",()=>{status.textContent=\"Selezionato: \"+button.closest(\".card\").querySelector(\"h2\").textContent+\". Dimostrazione locale: nessun acquisto o invio effettuato.\";}));apply();}\nconst form=document.getElementById(\"demo-form\");\nif(form){form.addEventListener(\"submit\",event=>{event.preventDefault();status.textContent=\"Dati validi. Dimostrazione completata localmente: nessun dato inviato o salvato.\";});form.addEventListener(\"reset\",()=>{status.textContent=\"Modulo ripristinato.\";});}\ndocument.querySelectorAll(\".question\").forEach(button=>button.addEventListener(\"click\",()=>{const expanded=button.getAttribute(\"aria-expanded\")===\"true\";button.setAttribute(\"aria-expanded\",String(!expanded));document.getElementById(button.getAttribute(\"aria-controls\")).hidden=expanded;}));";
+pub const FP_JS_EN: &str = "\"use strict\";\nconst status=document.getElementById(\"status\");\nconst search=document.getElementById(\"search\");\nif(search){const filter=document.getElementById(\"filter\");const cards=Array.from(document.querySelectorAll(\".card\"));const apply=()=>{let shown=0;const q=search.value.toLocaleLowerCase().trim();for(const card of cards){const visible=(!q||card.textContent.toLocaleLowerCase().includes(q))&&(!filter.value||card.dataset.tag===filter.value);card.hidden=!visible;if(visible)shown++;}status.textContent=shown?shown+\" results\":\"No results. Change the search or the category.\";};search.addEventListener(\"input\",apply);filter.addEventListener(\"change\",apply);document.querySelectorAll(\".detail\").forEach(button=>button.addEventListener(\"click\",()=>{status.textContent=\"Selected: \"+button.closest(\".card\").querySelector(\"h2\").textContent+\". Local demonstration: nothing bought or sent.\";}));apply();}\nconst form=document.getElementById(\"demo-form\");\nif(form){form.addEventListener(\"submit\",event=>{event.preventDefault();status.textContent=\"Valid data. Demonstration completed locally: no data sent or saved.\";});form.addEventListener(\"reset\",()=>{status.textContent=\"Form reset.\";});}\ndocument.querySelectorAll(\".question\").forEach(button=>button.addEventListener(\"click\",()=>{const expanded=button.getAttribute(\"aria-expanded\")===\"true\";button.setAttribute(\"aria-expanded\",String(!expanded));document.getElementById(button.getAttribute(\"aria-controls\")).hidden=expanded;}));";
+
+/// The prototype's own words, in the language it is rendered in.
+pub struct Ui {
+    pub lang: &'static str,
+    pub select: &'static str,
+    pub search: &'static str,
+    pub search_placeholder: &'static str,
+    pub category: &'static str,
+    pub all: &'static str,
+    pub required: &'static str,
+    pub form_note: &'static str,
+    pub form_try: &'static str,
+    pub form_reset: &'static str,
+    pub local: &'static str,
+    pub eyebrow: &'static str,
+    pub aria: &'static str,
+    pub footer: &'static str,
+    pub js: &'static str,
+}
+
+pub const FP_UI: Ui = Ui {
+    lang: "it",
+    select: "Seleziona",
+    search: "Cerca",
+    search_placeholder: "Cerca nel catalogo",
+    category: "Categoria",
+    all: "Tutte",
+    required: " (obbligatorio)",
+    form_note: "Prova il modulo: i dati restano nella pagina e non vengono inviati.",
+    form_try: "Prova il modulo",
+    form_reset: "Ripristina",
+    local: "Prototipo locale",
+    eyebrow: "Anteprima interattiva",
+    aria: "Prototipo",
+    footer: "Prototipo Earendel \u{b7} Funziona offline \u{b7} Interazioni dimostrative, senza servizi esterni.",
+    js: FP_JS,
+};
+
+/// [`FP_UI`] in the English app (2026-11-29: the delivered prototype spoke Italian).
+pub const FP_UI_EN: Ui = Ui {
+    lang: "en",
+    select: "Select",
+    search: "Search",
+    search_placeholder: "Search the catalog",
+    category: "Category",
+    all: "All",
+    required: " (required)",
+    form_note: "Try the form: the data stays in the page and is not sent.",
+    form_try: "Try the form",
+    form_reset: "Reset",
+    local: "Local prototype",
+    eyebrow: "Interactive preview",
+    aria: "Prototype",
+    footer: "Earendel prototype \u{b7} Works offline \u{b7} Demonstration interactions, with no external services.",
+    js: FP_JS_EN,
+};
 
 fn fp_header() -> &'static Re {
     pyre!(
@@ -589,6 +648,11 @@ fn s<'a>(item: &'a Value, key: &str) -> &'a str {
 
 /// `_fp_workspace`: the interactive part for each layout.
 pub fn fp_workspace(spec: &Value) -> String {
+    fp_workspace_in(spec, &FP_UI)
+}
+
+/// [`fp_workspace`] with the words of `ui`.
+pub fn fp_workspace_in(spec: &Value, ui: &Ui) -> String {
     let items = crate::py::list(&spec["items"]);
     let e = html_escape;
     match s(spec, "layout") {
@@ -601,16 +665,18 @@ pub fn fp_workspace(spec: &Value) -> String {
                 .iter()
                 .map(|i| {
                     format!(
-                        "<article class=\"card\" data-tag=\"{}\"><span class=\"tag\">{}</span><h2>{}</h2><p>{}</p><button class=\"button secondary detail\" type=\"button\">Seleziona</button></article>",
+                        "<article class=\"card\" data-tag=\"{}\"><span class=\"tag\">{}</span><h2>{}</h2><p>{}</p><button class=\"button secondary detail\" type=\"button\">{}</button></article>",
                         e(s(i, "tag")),
                         e(s(i, "tag")),
                         e(s(i, "title")),
-                        e(s(i, "description"))
+                        e(s(i, "description")),
+                        ui.select
                     )
                 })
                 .collect();
             format!(
-                "<div class=\"toolbar\"><label class=\"field\" for=\"search\">Cerca<input id=\"search\" type=\"search\" placeholder=\"Cerca nel catalogo\" autocomplete=\"off\"></label><label class=\"field\" for=\"filter\">Categoria<select id=\"filter\"><option value=\"\">Tutte</option>{options}</select></label></div><div class=\"grid\">{cards}</div>"
+                "<div class=\"toolbar\"><label class=\"field\" for=\"search\">{}<input id=\"search\" type=\"search\" placeholder=\"{}\" autocomplete=\"off\"></label><label class=\"field\" for=\"filter\">{}<select id=\"filter\"><option value=\"\">{}</option>{options}</select></label></div><div class=\"grid\">{cards}</div>",
+                ui.search, ui.search_placeholder, ui.category, ui.all
             )
         }
         "form" => {
@@ -627,10 +693,13 @@ pub fn fp_workspace(spec: &Value) -> String {
                 fields.push_str(&format!(
                     "<label class=\"field\" for=\"{ident}\">{}{}{control}</label>",
                     e(s(item, "label")),
-                    if req { " (obbligatorio)" } else { "" }
+                    if req { ui.required } else { "" }
                 ));
             }
-            format!("<form id=\"demo-form\" class=\"form-panel\"><p class=\"note\">Prova il modulo: i dati restano nella pagina e non vengono inviati.</p>{fields}<div class=\"form-actions\"><button class=\"button\" type=\"submit\">Prova il modulo</button><button class=\"button secondary\" type=\"reset\">Ripristina</button></div></form>")
+            format!(
+                "<form id=\"demo-form\" class=\"form-panel\"><p class=\"note\">{}</p>{fields}<div class=\"form-actions\"><button class=\"button\" type=\"submit\">{}</button><button class=\"button secondary\" type=\"reset\">{}</button></div></form>",
+                ui.form_note, ui.form_try, ui.form_reset
+            )
         }
         _ => {
             let sections: String = items
@@ -708,8 +777,13 @@ pub fn fp_declared_categories(brief: &str) -> (Declarations, bool) {
     (declarations, complete)
 }
 
-/// Return canonical portable HTML bytes, never execute model-supplied source.
+/// Return canonical portable HTML bytes, never execute model-supplied source; in Earendel's language.
 pub fn render_prototype(content: &Value, contract: &Value) -> Result<String, String> {
+    render_prototype_in(content, contract, if earendel_i18n::english() { &FP_UI_EN } else { &FP_UI })
+}
+
+/// [`render_prototype`] with the words of `ui`.
+pub fn render_prototype_in(content: &Value, contract: &Value, ui: &Ui) -> Result<String, String> {
     let mut spec = validate_spec(content)?;
     let binding = fp_binding(contract)?;
     let brief = contract["brief"].as_str().unwrap();
@@ -744,15 +818,21 @@ pub fn render_prototype(content: &Value, contract: &Value) -> Result<String, Str
     let policy = format!(
         "default-src 'none'; style-src 'sha256-{}'; script-src 'sha256-{}'; connect-src 'none'; img-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'",
         digest(&css),
-        digest(FP_JS)
+        digest(ui.js)
     );
     let data = fp_canonical(&json!({"binding": binding, "spec": spec}));
     let title = html_escape(s(&spec, "title"));
     Ok(format!(
-        "<!doctype html>\n<html lang=\"it\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"{}\"><title>{title}</title><style>{css}</style></head><body><header><div class=\"brand\"><span class=\"mark\" aria-hidden=\"true\"></span>{title}</div><span class=\"local\">Prototipo locale</span></header><main><p class=\"eyebrow\">Anteprima interattiva</p><h1>{title}</h1><p class=\"description\">{}</p><section class=\"workspace\" aria-label=\"Prototipo\">{}<p id=\"status\" class=\"status\" role=\"status\" aria-live=\"polite\"></p></section></main><footer>Prototipo Earendel \u{b7} Funziona offline \u{b7} Interazioni dimostrative, senza servizi esterni.</footer><script id=\"earendel-prototype\" type=\"application/json\">{data}</script><script>{FP_JS}</script></body></html>\n",
+        "<!doctype html>\n<html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><meta http-equiv=\"Content-Security-Policy\" content=\"{}\"><title>{title}</title><style>{css}</style></head><body><header><div class=\"brand\"><span class=\"mark\" aria-hidden=\"true\"></span>{title}</div><span class=\"local\">{}</span></header><main><p class=\"eyebrow\">{}</p><h1>{title}</h1><p class=\"description\">{}</p><section class=\"workspace\" aria-label=\"{}\">{}<p id=\"status\" class=\"status\" role=\"status\" aria-live=\"polite\"></p></section></main><footer>{}</footer><script id=\"earendel-prototype\" type=\"application/json\">{data}</script><script>{}</script></body></html>\n",
+        ui.lang,
         html_escape(&policy),
+        ui.local,
+        ui.eyebrow,
         html_escape(s(&spec, "description")),
-        fp_workspace(&spec)
+        ui.aria,
+        fp_workspace_in(&spec, ui),
+        ui.footer,
+        ui.js
     ))
 }
 
@@ -772,7 +852,9 @@ pub fn verify_prototype(payload: Option<&[u8]>, contract: &Value) -> bool {
         return false;
     }
     let Ok(binding) = fp_binding(contract) else { return false };
-    data["binding"] == binding && render_prototype(&data["spec"], contract).is_ok_and(|html| html.as_bytes() == payload)
+    // Rendered in either language: the app's language may have changed since the file was written.
+    data["binding"] == binding
+        && [&FP_UI, &FP_UI_EN].iter().any(|ui| render_prototype_in(&data["spec"], contract, ui).is_ok_and(|html| html.as_bytes() == payload))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -826,5 +908,31 @@ mod tests {
         let mut extra = spec();
         extra["items"].as_array_mut().unwrap().push(json!({"title": "Pinza", "description": "x", "tag": "y"}));
         assert_eq!(render_prototype(&extra, &c), Err(FRONTEND_SPEC_ERROR.to_string()));
+    }
+
+    /// The English app delivers the prototype in English (2026-11-29: «Cerca», «Prototipo locale» in the
+    /// English app), with the same structure; a file written in either language still verifies.
+    #[test]
+    fn the_english_app_renders_the_prototype_in_english_and_both_verify() {
+        let c = contract();
+        earendel_i18n::FORCED.with(|f| f.set(Some(true)));
+        let english = render_prototype(&spec(), &c).unwrap();
+        earendel_i18n::FORCED.with(|f| f.set(None));
+        let italian = render_prototype(&spec(), &c).unwrap();
+        assert!(english.starts_with("<!doctype html>\n<html lang=\"en\">"));
+        for word in ["Search the catalog", "Local prototype", "Interactive preview", "Earendel prototype", "No results."] {
+            assert!(english.contains(word), "{word}");
+        }
+        for word in ["Cerca", "Prototipo", "Anteprima", "Seleziona", "risultati", "Tutte"] {
+            assert!(!english.contains(word), "{word}");
+            assert!(italian.contains(word), "{word}");
+        }
+        assert!(verify_prototype(Some(english.as_bytes()), &c) && verify_prototype(Some(italian.as_bytes()), &c));
+        assert!(FRONTEND_INSTRUCTION_EN.starts_with("Create a local frontend prototype"));
+        // The same words as the chat's plug-in (scripts/frontend_prototype.py `_fp_UI_EN`, `_fp_JS_EN`).
+        let plugin = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/frontend_prototype.py")).unwrap();
+        for word in [FP_UI_EN.search_placeholder, FP_UI_EN.form_note, FP_UI_EN.footer, FP_UI_EN.required] {
+            assert!(plugin.contains(&format!("'{word}'")), "{word}");
+        }
     }
 }

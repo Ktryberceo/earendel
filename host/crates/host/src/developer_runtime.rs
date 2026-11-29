@@ -820,12 +820,19 @@ pub fn with_helpers(text: &str, request: &str, rows: &[Value]) -> String {
 /// A builder part as the person reads it: what it built and what became of it.
 fn built(row: &Value) -> String {
     let names = |key: &str| row.get(key).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
-    let what = names("merged").filter(|n| !n.is_empty()).or_else(|| names("files")).unwrap_or_default();
+    // `kept`: files of a part that was not merged, left in the project as its builder wrote them.
+    let kept = names("kept").filter(|n| !n.is_empty());
+    let what = names("merged").filter(|n| !n.is_empty()).or_else(|| kept.clone()).or_else(|| names("files")).unwrap_or_default();
     let outcome = match (row.get("ok") == Some(&json!(true)), row.get("reason").and_then(Value::as_str)) {
         (true, _) => tr("verifica superata, unita al progetto"),
+        (false, Some("part_check_failed")) if kept.is_some() => tr("verifica non superata, file lasciati nel progetto"),
         (false, Some("part_check_failed")) => tr("verifica non superata, non unita"),
+        (false, Some("merge_conflict")) if kept.is_some() => tr("file lasciati nel progetto; altri in conflitto con il progetto, non uniti"),
         (false, Some("merge_conflict")) => tr("in conflitto con il progetto, non unita"),
+        (false, Some("outside_part")) if kept.is_some() => tr("ha scritto anche fuori dalla sua parte, file della parte lasciati nel progetto"),
+        (false, Some("outside_part")) => tr("ha scritto anche fuori dalla sua parte, non unita"),
         (false, Some(earendel_job::agent_board::STOPPED_REASON)) => tr("fermata da te"),
+        (false, _) if kept.is_some() => tr("non finita, file lasciati nel progetto"),
         (false, Some(earendel_job::developer_builder::BUDGET_REASON)) => tr("ragionamento troppo lungo, non unita"),
         _ => tr("non riuscita"),
     };
@@ -1211,7 +1218,7 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         None => (String::new(), Vec::new()),
     };
     let mut lines = vec![format!("cd {dir}")];
-    lines.extend(command.as_ref().map(|_| shown));
+    lines.extend(command.as_ref().map(|_| shown.clone()));
     text.push_str(&trf!(" Per usarlo, apri il Terminale e scrivi:\n\n```\n{}\n```", lines.join("\n")));
     if let Some(folder) = folder {
         text.push_str("\n\n");
@@ -1230,8 +1237,10 @@ pub fn delivery_text(contract: &Value, verification: &Value, concerns: &Value, d
         text.push_str("\n\n");
         text.push_str(note);
     }
-    if let (Some(command), Some(output)) = (command, output) {
-        text.push_str(&trf!("\n\nDurante le prove `{}` ha stampato `{}`.", command, output));
+    // The command as the person runs it (live test 2026-11-29, J4: «`python3 main.py` printed …» beside
+    // `build/venv/bin/python3 main.py`; outside the job's environment the first finds no numpy).
+    if let (Some(_), Some(output)) = (command, output) {
+        text.push_str(&trf!("\n\nDurante le prove `{}` ha stampato `{}`.", shown, output));
     }
     Ok(trf!("{}\n\nSe vuoi una copia, usa Scarica.", text))
 }
@@ -1274,15 +1283,34 @@ pub fn run_only_failure_text(reason: &str) -> String {
 /// error's message: what happened and what to do next. It said «Non dichiaro un eseguibile
 /// disponibile» for every cause, a missing tool on a fresh Mac included.
 pub fn broken_job_text(reason: &str, notice: &str) -> String {
+    let status = earendel_sandbox::toolchains::mirror_status(&earendel_sandbox::toolchains::mirror_dir());
+    broken_job_text_with(reason, notice, &status)
+}
+
+/// [`broken_job_text`] with the engine's download status (`offline-packages/status.json`): on a Mac
+/// without Node or Rust the engine fetches the pinned official build (`node-toolchain`,
+/// `rust-toolchain`, engine/src/mirror.rs).
+pub fn broken_job_text_with(reason: &str, notice: &str, status: &Value) -> String {
     // A tool the Mac lacks, named with the way to get it (first install, 2026-11-26: a new user's Mac
     // has no Node, no Rust and no Apple command line tools; the reason carries them after «: »).
     if let Some(tools) = reason.strip_prefix("project_prerequisite_missing: ") {
-        let mut lines: Vec<&'static str> = Vec::new();
+        // While Earendel downloads the toolchain it says how far; failed, it also names the way by hand.
+        let fetched = |key: &str, name: &str, site: &str| -> Option<String> {
+            let percent = status[key]["percent"].as_u64().unwrap_or(0);
+            match status[key]["state"].as_str() {
+                Some("queued" | "downloading") => Some(trf!("Earendel sta ancora scaricando {} ({}%): chiedimelo di nuovo tra qualche minuto.", name, percent)),
+                Some("paused") => Some(trf!("Il download di {} per Earendel è in pausa ({}%): quando riprende e finisce, chiedimelo di nuovo.", name, percent)),
+                Some("failed") => Some(trf!("Il download di {} per Earendel non è riuscito e riprova da solo: chiedimelo di nuovo tra qualche minuto, oppure installalo da {}.", name, site)),
+                _ => None,
+            }
+        };
+        let mut lines: Vec<String> = Vec::new();
         for tool in tools.split(", ") {
             let line = match tool {
-                "node" => tr("Node.js non è installato su questo Mac: installalo da nodejs.org, poi chiedimelo di nuovo."),
-                "rustc" | "cargo" => tr("Rust non è installato su questo Mac: installalo da rustup.rs, poi chiedimelo di nuovo."),
-                "clang" => tr("Per compilare servono gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install, poi chiedimelo di nuovo."),
+                "node" => fetched("node-toolchain", "Node.js", "nodejs.org").unwrap_or_else(|| tr("Node.js non è installato su questo Mac: installalo da nodejs.org, poi chiedimelo di nuovo.").to_string()),
+                "rustc" | "cargo" => fetched("rust-toolchain", "Rust", "rustup.rs").unwrap_or_else(|| tr("Rust non è installato su questo Mac: installalo da rustup.rs, poi chiedimelo di nuovo.").to_string()),
+                // Only the person can install them (xcode-select asks them to accept Apple's licence).
+                "clang" => tr("Per compilare servono gli strumenti da riga di comando di Apple: in Terminale scrivi xcode-select --install, poi chiedimelo di nuovo.").to_string(),
                 _ => continue,
             };
             if !lines.contains(&line) {
@@ -1360,10 +1388,25 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
         "local_model_timeout" => (tr("la generazione locale non è finita nel tempo disponibile").to_string(), None),
         "developer_deadline" => (tr("è finito il tempo totale del lavoro").to_string(), None),
         "turn_limit" => (tr("ha usato tutti i passi che un lavoro può fare").to_string(), None),
-        "no_tool_calls" => (tr("il modello ha risposto più volte senza lavorare sul progetto").to_string(), None),
+        "no_tool_calls" => (
+            tr("il modello ha risposto più volte senza lavorare sul progetto").to_string(),
+            Some(tr("Riprova la domanda; se si ripete, scrivila con altre parole.")),
+        ),
         "project_context_too_large" => (
             tr("il progetto è troppo grande da leggere in una volta").to_string(),
             Some(tr("Chiedimi una parte alla volta, nominando i file che contano.")),
+        ),
+        "source_preservation_required" => (
+            tr("la richiesta chiedeva di lasciare invariati tutti i sorgenti, e un comando eseguito durante il lavoro ne ha cambiato qualcuno").to_string(),
+            Some(tr("Guarda quali in Rivedi o annulla e ripristinali; poi chiedimi di nuovo il controllo.")),
+        ),
+        "migration_not_verified" => (
+            tr("la migrazione non è andata a buon fine sulla copia del database, quindi non l\u{2019}ho applicata").to_string(),
+            Some(tr("La copia attuale è rimasta com\u{2019}era. Qui sotto c\u{2019}è quello che è stato eseguito: dimmi cosa cambiare in migration.sql.")),
+        ),
+        "source_limit" => (
+            tr("durante il lavoro il progetto è diventato più grande di quanto questo tipo di lavoro legga in una volta").to_string(),
+            Some(tr("Rimanda la richiesta: un progetto di queste dimensioni passa al motore che lo legge a parti.")),
         ),
         "correction_limit" if checks.is_empty() && no_source => (tr("non è stato scritto nessun sorgente, quindi build e test non sono partiti").to_string(), None),
         "correction_limit" => (tr("sono finiti i tentativi a disposizione").to_string(), None),
@@ -1381,6 +1424,12 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
     if let Some(next) = next {
         text.push(' ');
         text.push_str(next);
+    }
+    // The model's own last words when nothing was written (tool_loop.rs `last_words`): the only answer
+    // the person can get from the job (audit 2026-11-29).
+    if let Some(words) = result.get("last_words").and_then(Value::as_str).map(str::trim).filter(|w| !w.is_empty()) {
+        text.push_str("\n\n");
+        text.push_str(&trf!("Le ultime parole del modello: «{}»", words));
     }
     // The last run of each check, as the delivery lists them.
     let mut last: Vec<Value> = Vec::new();
@@ -2289,8 +2338,9 @@ impl<'e> Rt<'e> {
     /// M1.3) unless the app selects the previous engine.
     ///
     /// The tool loop inherits every host check, packaging and receipt of DeveloperJob and replaces
-    /// the actor and the static review (v2). Migrations and read-only verification keep the
-    /// current engine: the tool loop does not support them.
+    /// the actor and the static review (v2). Migrations and read-only verification keep the plan
+    /// engine while the project fits its one message; past it the job is built on the tool loop
+    /// (`construct_job`, `developer_jobs::plan_frame_fits`), which supports both.
     pub fn job_choice(&self, contract: &Value) -> R<JobChoice> {
         let engine = self.env.engine()?;
         if engine != json!("tools")
@@ -2339,19 +2389,32 @@ impl<'e> Rt<'e> {
         let Some(limit) = pyobj::int_i128(&limit) else {
             return Err(RtErr::raise("TypeError", "slice indices must be integers or None or have an __index__ method"));
         };
-        let count = if limit < 0 { (files.len() as i128 + limit).max(0) as usize } else { (limit as usize).min(files.len()) };
+        // Every file reaches the job, which copies the first `limit` and names the rest as not copied;
+        // a file past the count is not fetched (audit 2026-11-29: the fifth and later were dropped
+        // with no word, for the model and for the person).
+        let limit = limit.max(0) as usize;
         let mut inputs = Vec::new();
-        for item in &files[..count] {
-            let data = match self.fetch_input(lp, turn, item) {
-                Ok(bytes) => py::bytes_value(&bytes),
-                Err(e) if e.caught() => Value::Null,
-                Err(e) => return Err(e),
+        let mut names = Vec::new();
+        for (index, item) in files.iter().enumerate() {
+            let name = py::ditem(item, "sandbox_name")?;
+            let data = if index >= limit {
+                Value::Null
+            } else {
+                match self.fetch_input(lp, turn, item) {
+                    Ok(bytes) => py::bytes_value(&bytes),
+                    Err(e) if e.caught() => Value::Null,
+                    Err(e) => return Err(e),
+                }
             };
-            inputs.push(py::tuple(vec![py::ditem(item, "sandbox_name")?, data]));
+            names.push(py::str_of(&name));
+            inputs.push(py::tuple(vec![name, data]));
         }
-        let left = (limit.max(0) as usize).saturating_sub(inputs.len());
-        for (name, bytes) in referenced.into_iter().take(left) {
+        for (name, bytes) in referenced {
+            names.push(name.clone());
             inputs.push(py::tuple(vec![json!(name), py::bytes_value(&bytes)]));
+        }
+        if let Some(line) = not_copied_line(&names, limit) {
+            self.event(lp, turn, &s(&line))?;
         }
         let add = self.attr(job, "add_inputs")?;
         self.in_thread(&add, None, vec![Value::Array(inputs)]).map(|_| ())
@@ -2493,3 +2556,15 @@ pub fn ancestor_project(
 }
 
 mod owned;
+
+/// What the person reads when a project request carries more files than a job takes (`limit`): which
+/// ones are not copied, and how to send them. `None` when every file fits.
+/// A .zip up to 1 MB is copied into the project like any file (the job's `max_input_bytes`).
+pub fn not_copied_line(names: &[String], limit: usize) -> Option<String> {
+    let past = names.get(limit..).filter(|past| !past.is_empty())?;
+    Some(match past {
+        [one] => trf!("Non copio nel progetto 1 file: {}. Un progetto riceve al massimo {} file per richiesta: mettili in un solo archivio .zip (fino a 1 MB) e allegalo.", one, limit),
+        _ => trf!("Non copio nel progetto {} file: {}. Un progetto riceve al massimo {} file per richiesta: mettili in un solo archivio .zip (fino a 1 MB) e allegalo.",
+            past.len(), past.join(", "), limit),
+    })
+}

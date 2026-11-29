@@ -27,16 +27,19 @@ use serde_json::{json, Map, Value};
 
 use crate::pyshared::{pyv, Chat, ChatCall, PyFail};
 
-/// Medium writes about 8 tokens/s (LEARNINGS 2026-10-16). Its briefs measured 2,000-2,600 tokens and one hit
-/// the old fixed 240 s (session C, bench 2026-10-26), so the limit is the token cap at 8 tokens/s plus prompt time.
+/// Medium writes about 8 tokens/s (LEARNINGS 2026-10-16). Briefs measured 2,000-2,600 tokens without
+/// reasoning. The brief, its split retry and its check ask for no thinking (`think: false`, the model's
+/// lowest level; Inkling 2 Mini still writes a little at «none»), and that counted against the old 3,000.
+/// Since 2026-11-29 (founder: no cap cuts a slow model) a brief may write the model's served context, in
+/// the time of a full-length turn at 8 tokens/s.
 pub const SLOWEST_TOKENS_PER_S: i64 = 8;
-pub const BRIEF_TOKENS: i64 = 3000;
-pub const BRIEF_LIMIT_S: i64 = BRIEF_TOKENS / SLOWEST_TOKENS_PER_S + 60;
+pub const BRIEF_TOKENS: i64 = crate::developer_tools::ACTOR_OUTPUT_TOKENS;
+pub const BRIEF_LIMIT_S: i64 = BRIEF_TOKENS / SLOWEST_TOKENS_PER_S + 120;
 pub const MAX_ITEMS: usize = 30;
 /// An item the model wrote up to this length was cut by the schema mid-word (run 2: "forbids 'e").
 pub const ITEM_CHARS: usize = 600;
-pub const CHECK_TOKENS: i64 = 1500;
-pub const CHECK_LIMIT_S: i64 = CHECK_TOKENS / SLOWEST_TOKENS_PER_S + 60;
+pub const CHECK_TOKENS: i64 = crate::developer_tools::ACTOR_OUTPUT_TOKENS;
+pub const CHECK_LIMIT_S: i64 = CHECK_TOKENS / SLOWEST_TOKENS_PER_S + 120;
 pub const CHECK_MAX_FLAGGED: usize = 3;
 
 pub const BRIEF_INSTRUCTION: &str = include_str!("../texts/brief_instruction.txt");
@@ -151,8 +154,17 @@ pub fn brief_messages(request: &Value, runtime: &Value, files: &Value) -> Result
 /// files: [(path, first lines)] of the files attached to the request (M1.13), or None.
 /// `written`: the value of `EARENDEL_BRIEF_LANGUAGE`.
 pub fn brief_messages_with(request: &Value, runtime: &Value, files: &Value, written: Option<&str>) -> Result<Value, PyFail> {
+    brief_messages_for(request, runtime, files, written, false)
+}
+
+/// [`brief_messages_with`] for a job whose terminal is `open`: the environment says libraries missing
+/// from the mirror can be downloaded (audit 2026-11-29: it said only the offline mirror).
+pub fn brief_messages_for(request: &Value, runtime: &Value, files: &Value, written: Option<&str>, open: bool) -> Result<Value, PyFail> {
     // Defaults shown to the user must be buildable here (2026-10-20: a brief promised egui).
     let mut environment = with_mirror_note(environment_for(request, runtime), runtime, mirror_now().as_deref());
+    if open && !environment.is_empty() {
+        environment += " This job's terminal is open: a library the offline mirror lacks can be downloaded with pip, npm or cargo.";
+    }
     let language = request_language(request);
     // The brief guides the work in English, whatever the person's language: on Italian requests it passed
     // 2 of 3 comparable bench pairs where the Italian brief passed none, and did not invent a rule the
@@ -501,7 +513,7 @@ pub async fn check_brief(model: &Value, request: &Value, brief: &Value, chat: &d
         timeout_keyword: false,
         port: None,
         format_schema: check_schema().clone(),
-        think: None,
+        think: Some(json!(false)),
         num_predict: json!(CHECK_TOKENS),
         think_budget: None,
     };
@@ -671,16 +683,22 @@ pub async fn make_brief(model: &Value, request: &Value, runtime: &Value, timeout
 /// [`make_brief`] for a project that already has `sources` (path, text).
 #[allow(clippy::too_many_arguments)]
 pub async fn make_brief_in(model: &Value, request: &Value, runtime: &Value, timeout: &Value, chat: &dyn Chat, files: &Value, written: Option<&str>, check: bool, sources: &[(String, String)]) -> Result<(Value, Value), PyFail> {
+    make_brief_for(model, request, runtime, timeout, chat, files, written, check, sources, false).await
+}
+
+/// [`make_brief_in`] for a job whose terminal is `open` (libraries can be downloaded there).
+#[allow(clippy::too_many_arguments)]
+pub async fn make_brief_for(model: &Value, request: &Value, runtime: &Value, timeout: &Value, chat: &dyn Chat, files: &Value, written: Option<&str>, check: bool, sources: &[(String, String)], open: bool) -> Result<(Value, Value), PyFail> {
     let call = ChatCall {
         timeout: timeout.clone(),
         timeout_keyword: false,
         port: None,
         format_schema: brief_schema().clone(),
-        think: None,
+        think: Some(json!(false)),
         num_predict: json!(BRIEF_TOKENS),
         think_budget: None,
     };
-    let mut messages = brief_messages_with(request, runtime, files, written)?;
+    let mut messages = brief_messages_for(request, runtime, files, written, open)?;
     let block = project_block(&project_signatures(sources, 40));
     if !block.is_empty() {
         if let Some(user) = messages.get_mut(1).and_then(|m| m.get_mut("content")) {
@@ -702,7 +720,7 @@ pub async fn make_brief_in(model: &Value, request: &Value, runtime: &Value, time
         let mut again = messages.as_array().cloned().unwrap_or_default();
         again.push(json!({"role": "assistant", "content": content}));
         again.push(json!({"role": "user", "content": format!("{problem} {SPLIT_BY_MODULE}")}));
-        let call = ChatCall { timeout: timeout.clone(), timeout_keyword: false, port: None, format_schema: brief_schema().clone(), think: None, num_predict: json!(BRIEF_TOKENS), think_budget: None };
+        let call = ChatCall { timeout: timeout.clone(), timeout_keyword: false, port: None, format_schema: brief_schema().clone(), think: Some(json!(false)), num_predict: json!(BRIEF_TOKENS), think_budget: None };
         if let Ok((reply, _)) = chat.chat(model, Value::Array(again), json!([]), call).await {
             let text = pyv::get_or_null(&reply, "content").ok().filter(|c| truthy(c)).cloned().unwrap_or(json!(""));
             if let Some(second) = pyobj::loads(&text, &pyobj::Loads::default()).ok().and_then(|v| validate(&v).ok()).and_then(|v| sanitize(&v, request, runtime).ok()) {
@@ -823,12 +841,12 @@ pub fn target_notes(brief: &Value) -> Vec<String> {
             continue;
         }
         let text_of = |key: &str| target.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-        let mut line = format!("Obiettivo «{}»: non si può garantire.", text_of("asked"));
+        let mut line = earendel_i18n::trf!("Obiettivo «{}»: non si può garantire.", text_of("asked"));
         if !text_of("why").is_empty() {
             line.push_str(&format!(" {}", text_of("why")));
         }
         if !text_of("measure").is_empty() {
-            line.push_str(&format!(" Lo verifico così: {}", text_of("measure")));
+            line.push_str(&earendel_i18n::trf!(" Lo verifico così: {}", text_of("measure")));
         }
         notes.push(line);
     }
@@ -976,6 +994,32 @@ mod tests {
         }
     }
 
+    /// The `think` each call asked for, by schema: the brief's, the split retry's and the check's.
+    struct Thinks(std::sync::Mutex<Vec<Value>>, std::sync::Mutex<Vec<(bool, Option<Value>)>>);
+
+    impl Chat for Thinks {
+        fn chat<'a>(&'a self, _model: &'a Value, _messages: Value, _tools: Value, call: ChatCall) -> crate::pyshared::Fut<'a, crate::pyshared::Generated> {
+            let check = call.format_schema == *check_schema();
+            self.1.lock().unwrap().push((check, call.think.clone()));
+            let reply = if check { json!({"contradictions": []}) } else { self.0.lock().unwrap().remove(0) };
+            Box::pin(async move { Ok((json!({"content": reply.to_string()}), json!({}))) })
+        }
+    }
+
+    /// Revisione 2026-11-29: a brief took 4-5 minutes on Qwen3.8 27B and its comment said it was sent
+    /// with the server's default reasoning. Every brief call asks for no thinking itself (the model's
+    /// lowest level), not by a default two callers happen to share.
+    #[test]
+    fn every_brief_call_asks_for_no_thinking() {
+        let with = |parts: Value| json!({"goal": "g", "summary": "s", "requirements": ["r"], "interfaces": [],
+                                         "constraints": [], "acceptance": [], "open_questions": [], "targets": [], "parts": parts});
+        let bad = with(json!([{"goal": "code", "files": ["main.py", "lib/stats.py"], "check": ""}, {"goal": "tests", "files": ["tests/test_main.py"], "check": ""}]));
+        let chat = Thinks(std::sync::Mutex::new(vec![bad.clone(), bad]), std::sync::Mutex::new(vec![]));
+        crate::bridge::block_on(make_brief(&json!("m"), &json!("Statistiche dei libri"), &json!("python"), &json!(60), &chat, &Value::Null, None, true)).unwrap();
+        let calls = chat.1.into_inner().unwrap();
+        assert_eq!(calls, vec![(false, Some(json!(false))), (false, Some(json!(false))), (true, Some(json!(false)))]);
+    }
+
     /// Aider pilot, scale-generator (classifiche-pubbliche, docs/leaderboards.md §9.1): the brief named
     /// ScaleGenerator and `diatonic`, in neither the request nor the stub, and the model followed it.
     /// With existing files the brief is shown their signatures, and an item naming what is in neither is
@@ -1106,10 +1150,24 @@ mod tests {
     fn test_the_environment_says_when_cargo_works() {
         // test_environment_gaps.BriefFaithful; since 2026-11-25 cargo runs, offline, for a std-only package.
         let rust = ENVIRONMENT.iter().find(|(k, _)| *k == "rust").map(|(_, v)| *v).unwrap();
-        assert!(rust.contains("Cargo works offline, with dependencies only from the offline mirror") && rust.contains("skill offline-packages"), "{rust}");
+        // Founder, 2026-11-29: a job's terminal reaches crates.io through the registry proxy; the strict
+        // sandbox only the mirror.
+        assert!(rust.contains("Cargo works with dependencies from those sources only") && rust.contains("crates.io when the job's terminal reaches") && rust.contains("skill offline-packages"), "{rust}");
         assert!(rust.contains("build/app"), "{rust}");
         let instruction = BRIEF_INSTRUCTION.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
         assert!(instruction.contains("copy"));
+        // Revisione 2026-11-29: the brief wrote "standard library only, no crates" as a constraint while
+        // the skill and the tool table offer the mirror's crates, and a request naming clap or eframe got
+        // a constraint against it. One rule, in English, naming the common crates (the brief model has no
+        // tools to read the skill); the host's macOS module stays the default for a window.
+        for contradiction in ["no crates", "never a GUI crate", "librerie", "vedi skill"] {
+            assert!(!rust.contains(contradiction), "{contradiction}: {rust}");
+        }
+        assert!(rust.contains("Cargo.toml") && rust.contains("clap") && rust.contains("eframe") && rust.contains("macOS module"), "{rust}");
+        for gone in ["no packages beyond the standard library", "independent reviewer"] {
+            assert!(!instruction.contains(gone), "{gone}");
+        }
+        assert!(instruction.contains("libraries only as the environment says"), "{instruction}");
     }
 
     fn brief() -> Value {
@@ -1247,4 +1305,30 @@ mod tests {
         assert!(planned_programs(&json!({})).is_empty() && planned_programs(&Value::Null).is_empty());
     }
 
+}
+
+/// Founder, 2026-11-29: no cap cuts a slow model. The brief and its check ask for no thinking, but a
+/// model's lowest level may still reason a little and that counts in their output: at 3,000 and 1,500
+/// tokens they were cut. Now they may write as much
+/// as the model's served context, and their time is a full-length turn at 8 tokens/s.
+#[cfg(test)]
+mod no_caps_on_a_slow_model {
+    use super::*;
+    use crate::developer_tools::{ACTOR_OUTPUT_TOKENS, ACTOR_TURN_LIMIT_S};
+
+    #[test]
+    fn the_brief_and_its_check_are_not_cut_by_a_token_cap_or_its_time() {
+        assert_eq!((BRIEF_TOKENS, CHECK_TOKENS), (ACTOR_OUTPUT_TOKENS, ACTOR_OUTPUT_TOKENS));
+        assert!(BRIEF_LIMIT_S >= ACTOR_TURN_LIMIT_S && CHECK_LIMIT_S >= ACTOR_TURN_LIMIT_S);
+        // Qwen3.8 27B at 10 tokens/s writes its whole window inside the limit.
+        assert!(BRIEF_LIMIT_S as f64 >= ACTOR_OUTPUT_TOKENS as f64 / 10.0);
+    }
+
+    #[test]
+    fn a_job_and_its_parts_have_no_hour_cap() {
+        // A job ends at finish, at the person's Stop or at its turn count; an hour (1.5 for a slow model)
+        // stopped Qwen3.8 27B and could stop Inkling 2 Mini on a long job.
+        assert!(earendel_core::developer_intent::DEVELOPER_LIMIT_S >= 24 * 3600);
+        // A helper and a builder part: no wall clock at all (Subagent::budget has turns and bytes only).
+    }
 }

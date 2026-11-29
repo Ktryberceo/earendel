@@ -24,13 +24,13 @@ struct ArcHostSettings: Equatable {
         Limit(key: "max_turns", title: L("Passi massimi di un lavoro"), range: 20...200, standard: 80, step: 10),
         Limit(key: "generation_retries", title: L("Tentativi se il modello si interrompe"), range: 0...3, standard: 1, step: 1),
         Limit(key: "read_limit_kb", title: L("Lettura massima di un file (KB)"), range: 8...128, standard: 32, step: 8),
-        Limit(key: "output_excerpt_bytes", title: L("Uscita di un comando mostrata ad Arc (byte)"), range: 1024...16384, standard: 3072, step: 1024),
+        Limit(key: "output_excerpt_bytes", title: L("Uscita di un comando mostrata ad Arc (byte)"), range: 1024...32768, standard: 16384, step: 1024),
         Limit(key: "max_helpers", title: L("Sotto-agenti in parallelo"), range: 1...4, standard: 4, step: 1),
         Limit(key: "helper_turns", title: L("Passi massimi di un sotto-agente"), range: 4...40, standard: 10, step: 2),
-        Limit(key: "helper_minutes", title: L("Tempo massimo di un sotto-agente (minuti)"), range: 5...60, standard: 15, step: 5),
     ]
-    /// The keys of Modelli › Sotto-agenti; the others are Avanzate › Limiti di Arc.
-    static let helperKeys: Set<String> = ["max_helpers", "helper_turns", "helper_minutes"]
+    /// The keys of Modelli › Sotto-agenti; the others are Avanzate › Limiti di Arc. No minutes since
+    /// 2026-11-29 (founder: no time cap cuts a slow model): turns, conversation and Stop bound a helper.
+    static let helperKeys: Set<String> = ["max_helpers", "helper_turns"]
     /// A helper's thinking (arc_settings.rs HELPER_EFFORTS).
     static let helperEfforts: [(id: String, title: String)] = [("normal", L("Normale")), ("off", L("Spento: risponde subito")), ("deep", L("Profondo: pensa di più"))]
     var helperEffort = "normal"

@@ -171,7 +171,7 @@ def conditions(where, columns, rows, today=None):
         match = CONDITION.match(part)
         name = by_name.get(match.group(1).strip().strip('"\'').casefold()) if match else None
         if not match or name is None:
-            return f'Condizione non valida: "{part.strip()}". Scrivi colonna operatore valore (= != > >= < <=), separate da ";". Colonne: {", ".join(columns)}.'
+            return say(BAD_CONDITION).format(part.strip(), ", ".join(columns))
         op, raw = ('!=' if match.group(2) == '<>' else match.group(2)), match.group(3).strip().strip('"\'')
         when = today if raw.casefold() in ('oggi', 'today') else _date(raw)
         if when is not None:
@@ -183,7 +183,7 @@ def conditions(where, columns, rows, today=None):
             tests.append((name, op, 'number', (number, comma)))
             continue
         if op not in ('=', '!='):
-            return f'Condizione non valida: "{part.strip()}": {op} vuole un numero o una data.'
+            return say(BAD_OPERATOR).format(part.strip(), op)
         tests.append((name, op, 'text', raw.casefold()))
 
     def keep(row):
@@ -382,6 +382,55 @@ REFUSAL = ('Non sono riuscito a interrogare la tabella allegata, quindi non do c
            'da una query sul file potrebbe essere sbagliato. Riprova la domanda; se succede ancora, il motore '
            'delle tabelle di Earendel non risponde.')
 UNVERIFIED_NOTE = 'Attenzione: queste cifre non vengono da una query sulla tabella e vanno verificate: {}.'
+
+
+BAD_CONDITION = 'Condizione non valida: "{}". Scrivi colonna operatore valore (= != > >= < <=), separate da ";". Colonne: {}.'
+BAD_OPERATOR = 'Condizione non valida: "{}": {} vuole un numero o una data.'
+
+
+def app_english():
+    """Earendel in English: EARENDEL_LANGUAGE, else the app's `language` file beside arc-settings.json;
+    Italian without either (as the host's earendel_i18n and context_budget.app_language)."""
+    forced = os.environ.get('EARENDEL_LANGUAGE', '').strip()
+    if forced in ('en', 'it'):
+        return forced == 'en'
+    settings = os.environ.get('EARENDEL_ARC_SETTINGS')
+    if not settings:
+        return False
+    try:
+        with open(os.path.join(os.path.dirname(settings), 'language'), encoding='utf-8') as handle:
+            return handle.read(16).strip() == 'en'
+    except OSError:
+        return False
+
+
+# The lines this module adds to an answer or shows the person, keyed by their Italian (live test
+# 2026-11-29: Italian lines in the English app). English first.
+ENGLISH = {
+    REFUSAL: 'I could not query the attached table, so I give no figures: a number that does not come from a '
+             'query on the file could be wrong. Ask again; if it happens again, Earendel\'s table engine is not answering.',
+    UNVERIFIED_NOTE: 'Careful: these figures do not come from a query on the table and need checking: {}.',
+    '_Attenzione al calendario: {}._': '_Check the calendar: {}._',
+    '{} è {}, non {}': '{} is a {}, not {}',
+    '_Attenzione: {}._': '_Careful: {}._',
+    'Query su {}: {}': 'Query on {}: {}',
+    BAD_CONDITION: 'Invalid condition: "{}". Write column operator value (= != > >= < <=), separated by ";". Columns: {}.',
+    BAD_OPERATOR: 'Invalid condition: "{}": {} needs a number or a date.',
+}
+
+
+def say(text):
+    """`text` in Earendel's language: its English in English, the Italian as given otherwise."""
+    return ENGLISH.get(text, text) if app_english() else text
+
+
+def unverified_note(figures):
+    return say(UNVERIFIED_NOTE).format(', '.join(figures))
+
+
+def query_line(name, sql):
+    """The status line that shows the person the query their figures come from."""
+    return say('Query su {}: {}').format(name, sql)
 
 
 def _chat(chat_id):
@@ -642,8 +691,8 @@ def weekday_note(answer, today=None):
         except ValueError:
             continue
         if WEEKDAYS[day.weekday()] != said:
-            wrong.append(f'{match.group(2)} {match.group(3).lower()} {year} è {WEEKDAYS[day.weekday()]}, non {said}')
-    return f'_Attenzione al calendario: {"; ".join(wrong)}._' if wrong else None
+            wrong.append(say('{} è {}, non {}').format(f'{match.group(2)} {match.group(3).lower()} {year}', WEEKDAYS[day.weekday()], said))
+    return say('_Attenzione al calendario: {}._').format('; '.join(wrong)) if wrong else None
 
 
 def guarded_answer(chat_id, answer):
@@ -655,13 +704,13 @@ def guarded_answer(chat_id, answer):
         return answer
     results, wrong = found
     if wrong and results == 0:
-        return REFUSAL
+        return say(REFUSAL)
     # The model's text stays byte for byte; a note is only appended after it.
     out = answer
     if wrong:
-        out += f'\n\n_{UNVERIFIED_NOTE.format(", ".join(wrong[:8]))}_'
+        out += f'\n\n_{unverified_note(wrong[:8])}_'
     # A sum over different currencies is named even when the answer forgot to (live final28i).
     warnings = TABLE_CHATS[chat_id].pop('warnings', [])
     if warnings and 'valut' not in answer.lower():
-        out += f'\n\n_Attenzione: {warnings[-1].split(". ")[0]}._'
+        out += '\n\n' + say('_Attenzione: {}._').format(warnings[-1].split(". ")[0])
     return out

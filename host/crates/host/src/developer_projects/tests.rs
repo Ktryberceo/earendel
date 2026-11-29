@@ -86,7 +86,7 @@ fn test_secrets_dependencies_and_binary_assets_excluded_without_open() {
     let value = receipt.to_value();
     let counts = value["excluded"]["counts"].as_object().unwrap();
     assert_eq!(counts.values().map(|v| v.as_i64().unwrap()).sum::<i64>() as usize, receipt.excluded.len());
-    assert_eq!(counts["unsupported_binary_asset"], json!(2));
+    assert_eq!(counts["binary"], json!(2));
     for leaf in [
         ".env", ".env.local", ".git", ".svn", "credentials.json", "id_rsa", "cert.key", "secrets", "node_modules", "target", "build",
         ".earendel", "__pycache__", "dist", "cache", "photo.png", "font.woff2",
@@ -118,14 +118,64 @@ fn test_destination_created_at_publish_is_not_replaced_even_empty() {
     f.assert_no_copy();
 }
 
+/// Audit 2026-11-29: an ordinary repository was refused: past 128 files or 1 MiB (`source_limit`),
+/// past 2048 entries (`scan_limit`), at the first symlink (a venv's bin/python), FIFO, hard link,
+/// non-UTF-8 file or case clash. It now imports: what is not source is left out, each by name with
+/// its reason, and lock files and large generated text come with the sources.
 #[test]
-fn test_metadata_scan_bound_includes_exclusions() {
+fn an_ordinary_repository_imports_and_names_what_it_left_out() {
     let f = Fixture::new();
-    f.file("app.js", APP);
-    for i in 0..4 {
-        f.file(&format!(".hidden-{i}"), b"unread");
+    for i in 0..3000 {
+        f.file(&format!("src/m{:04}.js", i), format!("export const v{i} = {i};\n").as_bytes());
     }
-    f.rejected("scan_limit", &never, Limits { max_scan_entries: 3, ..Limits::default() }, &Probes::default());
+    f.file("package-lock.json", &vec![b'a'; 600 * 1024]);
+    f.file("Cargo.lock", b"version = 3\n");
+    f.file("generated/schema.js", &vec![b'b'; 2 * 1024 * 1024]);
+    f.file(".gitignore", b"node_modules\n");
+    f.file(".github/workflows/ci.yml", b"on: push\n");
+    f.file(".git/HEAD", b"ref: refs/heads/main\n");
+    f.file("node_modules/left-pad/index.js", b"x");
+    f.file("venv/pyvenv.cfg", b"home = /usr/bin\n");
+    std::os::unix::fs::symlink("/usr/bin/python3", f.source.join("venv/python")).unwrap();
+    f.file("tools/env/pyvenv.cfg", b"home = /usr/bin\n");
+    f.file("dist/bundle.js", b"x");
+    f.file("assets/logo.png", b"\x89PNG");
+    f.file("data/blob.bin", b"\xff\xfe\x00binary");
+    f.file("huge.txt", &vec![b'c'; earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES + 1]);
+    f.file(".env", b"SECRET=1\n");
+    f.file("deploy/secrets.sh", b"export TOKEN=abc\n");
+    std::os::unix::fs::symlink(f.source.join("src/m0000.js"), f.source.join("link.js")).unwrap();
+    f.file("shared.txt", b"also elsewhere\n");
+    std::fs::hard_link(f.source.join("shared.txt"), f.base.join("outside-hard-link")).unwrap();
+    let fifo = std::ffi::CString::new(f.source.join("pipe").to_string_lossy().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    // A case clash (README and readme) is left out as `name_clash`; this Mac's volume cannot hold one.
+    f.file("README", b"one\n");
+    let receipt = f.run(&never, Limits::default(), &Probes::default()).unwrap();
+    let copied: Vec<&str> = receipt.files.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(copied.len(), 3000 + 6, "{:?}", &copied[3000..]);
+    for kept in ["package-lock.json", "Cargo.lock", "generated/schema.js", ".gitignore", ".github/workflows/ci.yml", "README"] {
+        assert!(copied.contains(&kept), "{kept}");
+        assert!(f.destination.join(kept).is_file(), "{kept}");
+    }
+    let excluded: std::collections::BTreeMap<&str, &str> = receipt.excluded.iter().map(|(p, r)| (p.as_str(), *r)).collect();
+    let expected = [
+        (".env", "secret"),
+        (".git", "version_control"),
+        ("deploy/secrets.sh", "secret"),
+        ("assets/logo.png", "binary"),
+        ("data/blob.bin", "binary"),
+        ("dist", "build_output"),
+        ("huge.txt", "too_large"),
+        ("link.js", "link"),
+        ("node_modules", "dependencies"),
+        ("pipe", "not_a_file"),
+        ("shared.txt", "hard_link"),
+        ("tools/env", "dependencies"),
+        ("venv", "dependencies"),
+    ];
+    // shared.txt has a second link outside the folder: it is left out, never read.
+    assert_eq!(excluded, expected.into_iter().collect(), "{excluded:?}");
 }
 
 #[test]
@@ -318,4 +368,20 @@ fn exact_bytes_hashes_and_fingerprint() {
     let canonical = pycompat::json::Dumps::new().sorted(true).compact().dumps(&rows_value(&receipt.files));
     assert_eq!(receipt.source_fingerprint, pycompat::text::sha256_hex(canonical.as_bytes()));
     let _ = Path::new("/");
+}
+
+/// Audit 2026-11-29: one lock file above 128 KiB refused the whole folder (`file_too_large`), then
+/// was left out. A lock file is a source and is copied; only text past the size of one source
+/// (TOLERANT_MAX_FILE_BYTES) is left out, named `too_large`.
+#[test]
+fn a_lock_file_is_copied_and_only_text_past_one_sources_size_is_left_out() {
+    let f = Fixture::new();
+    f.file("app.js", APP);
+    f.file("package-lock.json", &vec![b'a'; 200 * 1024]);
+    f.file("trace.log", &vec![b'b'; earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES + 1]);
+    let receipt = f.run(&never, Limits::default(), &Probes::default()).unwrap();
+    assert_eq!(receipt.files.iter().map(|r| r.path.as_str()).collect::<Vec<_>>(), ["app.js", "package-lock.json"]);
+    assert_eq!(receipt.excluded, vec![("trace.log".to_string(), "too_large")]);
+    assert!(f.destination.join("package-lock.json").exists());
+    assert!(!f.destination.join("trace.log").exists());
 }

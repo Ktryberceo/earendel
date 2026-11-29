@@ -1,6 +1,7 @@
 //! `earendel-engine`: Earendel's embedded model engine (see the crate docs).
 //!
-//! - `serve`: the Ollama-compatible API on 127.0.0.1:11434 and the supervised llama-server.
+//! - `serve`: the Ollama-compatible API on 127.0.0.1 (from 11434 upward, recorded: earendel-address)
+//!   and the supervised llama-server.
 //! - `selected`: prints `ollama` or `embedded` (what `mac-setup.sh` starts).
 //! - `models`: the pinned models and where each was found, as JSON.
 //! - `preset`: the router preset this Mac would get.
@@ -77,7 +78,8 @@ fn catalog(s: &Settings) -> Catalog {
 /// Arc's own models with this Mac's settings (context, cache, slots, Light's memory lock), before
 /// «Usa per». Heavy's slots are the memory plan's (docs/design/memory-plan.md), at most three.
 fn own_catalog(s: &Settings) -> Catalog {
-    let mut c = Catalog::pinned();
+    // The most capable model that fits this Mac takes its level (catalog.rs `for_budget`).
+    let mut c = Catalog::pinned().for_budget(models_budget(s));
     for e in &mut c.entries {
         if let Some(ctx) = s.ctx.get(&e.name) {
             e.ctx = *ctx;
@@ -144,37 +146,102 @@ fn file_key(p: &std::path::Path) -> Option<String> {
 }
 
 /// Hashes every file once (cached by size and mtime); returns the ones that do not match.
-fn verify_all(models: &[Resolved], store: &Store) -> BTreeSet<PathBuf> {
-    let mut cache: BTreeMap<String, Value> = std::fs::read(verified_cache()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+/// `remove_corrupt`: the serving engine removes a mismatching file of its own store; the `verify`
+/// subcommand only reports.
+fn verify_all(models: &[Resolved], store: &Store, remove_corrupt: bool) -> BTreeSet<PathBuf> {
+    let _ = std::fs::create_dir_all(engine_dir());
+    verify_all_with(models, store, &verified_cache(), remove_corrupt)
+}
+
+/// [`verify_all`] with its cache at `cache_file`. A file in Earendel's own store that does not
+/// match is removed, so the model reads as missing and is downloaded again (the facade's repairer,
+/// [`after_verify`]); kept, it was dropped from the router but still offered as downloaded, and
+/// never fetched again (audit 2026-11-29). One in Ollama's store is Ollama's: it is only left unused.
+/// A Hugging Face level (the chat levels and their MTP heads, which have no manifest) is checked
+/// against its pinned SHA-256 too; the marker its download wrote once the hash matched stands for
+/// the check while the file is no newer than it, as the cache does for the others.
+fn verify_all_with(models: &[Resolved], store: &Store, cache_file: &std::path::Path, remove_corrupt: bool) -> BTreeSet<PathBuf> {
+    let mut cache: BTreeMap<String, Value> = std::fs::read(cache_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let mut bad = BTreeSet::new();
     for r in models {
-        let Ok((bytes, _)) = store.manifest(&r.entry) else { continue };
-        let Ok(layers) = earendel_engine::store::parse_manifest(&bytes) else { continue };
-        for l in layers.iter().filter(|l| l.kind() == "model" || l.kind() == "projector") {
-            let Ok((path, _)) = store.blob(&l.hex, Some(l.size)) else { continue };
+        let mut files: Vec<(PathBuf, String, earendel_engine::store::Origin)> = vec![];
+        if let (Some(h), None) = (&r.entry.hf, &r.entry.file) {
+            files.push((r.model.clone(), h.sha256.clone(), earendel_engine::store::Origin::Own));
+            if let (Some(d), Some(p)) = (&r.entry.draft, &r.draft) {
+                files.push((p.clone(), d.sha256.clone(), earendel_engine::store::Origin::Own));
+            }
+            files.retain(|(path, hex, _)| !marker_vouches(path, hex));
+        } else {
+            let Ok((bytes, _)) = store.manifest(&r.entry) else { continue };
+            let Ok(layers) = earendel_engine::store::parse_manifest(&bytes) else { continue };
+            for l in layers.iter().filter(|l| l.kind() == "model" || l.kind() == "projector") {
+                if let Ok((path, origin)) = store.blob(&l.hex, Some(l.size)) {
+                    files.push((path, l.hex.clone(), origin));
+                }
+            }
+        }
+        for (path, hex, origin) in files {
             let key = path.display().to_string();
             let stamp = file_key(&path);
             if stamp.is_some() && cache.get(&key).and_then(Value::as_str) == stamp.as_deref() {
                 continue;
             }
-            match verify_file(&path, &l.hex) {
+            match verify_file(&path, &hex) {
                 Ok(true) => {
                     if let Some(s) = stamp {
                         cache.insert(key, json!(s));
                     }
                 }
                 Ok(false) => {
-                    log(&format!("{} does not match sha256:{}: not used", path.display(), l.hex));
                     cache.remove(&key);
+                    if remove_corrupt && origin == earendel_engine::store::Origin::Own {
+                        match std::fs::remove_file(&path) {
+                            Ok(()) => {
+                                // A level's marker goes with it: it vouched for bytes no longer there.
+                                let _ = std::fs::remove_file(path.with_extension("gguf.sha256"));
+                                log(&format!("{} does not match sha256:{hex}: removed, {} is downloaded again", path.display(), r.entry.name));
+                            }
+                            Err(e) => log(&format!("{} does not match sha256:{hex}: not used (could not remove it: {e})", path.display())),
+                        }
+                    } else {
+                        log(&format!("{} does not match sha256:{hex}: not used", path.display()));
+                    }
                     bad.insert(path);
                 }
                 Err(e) => log(&format!("could not verify {}: {e}", path.display())),
             }
         }
     }
-    let _ = std::fs::create_dir_all(engine_dir());
-    let _ = std::fs::write(verified_cache(), serde_json::to_vec_pretty(&cache).unwrap_or_default());
+    let _ = std::fs::write(cache_file, serde_json::to_vec_pretty(&cache).unwrap_or_default());
     bad
+}
+
+/// The marker a level's download wrote once its SHA-256 matched (`<file>.gguf.sha256`, hash first)
+/// still stands for `path`: it names `hex` and the file was not written after it.
+fn marker_vouches(path: &std::path::Path, hex: &str) -> bool {
+    let marker = path.with_extension("gguf.sha256");
+    let names = std::fs::read_to_string(&marker).is_ok_and(|s| s.split_whitespace().next() == Some(hex));
+    let modified = |p: &std::path::Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    names && matches!((modified(path), modified(&marker)), (Some(f), Some(m)) if f <= m)
+}
+
+/// After the start's check (`found`: the files that did not match): a model whose file was removed
+/// is downloaded again now, in this run, its row saying why (`repair`, the facade's
+/// [`Facade::repairer`]; audit 2026-11-29 #8: it read as failed and waited for Riprova or the next
+/// start). Returns the files to keep out of the router: only those still on disk (Ollama's, or one
+/// that could not be removed). A removed path kept there would keep the repaired model, which comes
+/// back at the same path, out of the preset until the next start.
+fn after_verify(models: &[Resolved], found: &BTreeSet<PathBuf>, repair: &dyn Fn(&str, &str)) -> BTreeSet<PathBuf> {
+    for r in models {
+        let removed = [Some(&r.model), r.projector.as_ref(), r.draft.as_ref()].into_iter().flatten().any(|p| found.contains(p) && !p.exists());
+        if removed {
+            repair(&r.entry.name, &earendel_i18n::trf!(
+                "il file di {} sul disco non corrispondeva al checksum sha256 fissato: l'ho rimosso e lo scarico di nuovo",
+                r.entry.name
+            ));
+        }
+    }
+    found.iter().filter(|p| p.exists()).cloned().collect()
 }
 
 fn write_preset(path: &std::path::Path, models: &[Resolved]) -> std::io::Result<()> {
@@ -184,9 +251,23 @@ fn write_preset(path: &std::path::Path, models: &[Resolved]) -> std::io::Result<
     std::fs::rename(&tmp, path)
 }
 
+/// The port where another `earendel-engine` already serves for this support folder, if any: the
+/// recorded one, answering `/api/version` as the engine does (Ollama gives no "engine").
+fn engine_already_serving() -> Option<u16> {
+    let port = earendel_address::recorded_in(&settings::support_dir())?;
+    let body = earendel_engine::http::call(port, "GET", "/api/version", None, Some(Duration::from_secs(2))).and_then(|r| r.read_all()).ok()?;
+    serde_json::from_slice::<Value>(&body).ok()?.get("engine").is_some().then_some(port)
+}
+
 fn serve() -> i32 {
     // Impostazioni › Generale › Lingua: the engine's notes (cloud, memory, fallback) in the app's language.
     earendel_i18n::install();
+    // One engine per Mac: with the default port taken a second one would bind the next port and load
+    // the same models again beside the first.
+    if let Some(port) = engine_already_serving() {
+        log(&format!("earendel-engine already serves on 127.0.0.1:{port}; this one stops. Callers use that one (Application Support/Earendel/{}).", earendel_address::FILE));
+        return 2;
+    }
     let s = Settings::read(&settings_file());
     let c = catalog(&s);
     let store = Store::default_paths();
@@ -214,13 +295,16 @@ fn serve() -> i32 {
     let margin = s.memory_margin_mib.unwrap_or(2048);
     let keep_default = s.keep_alive_default();
 
-    // The API first: if the port is taken (Ollama is open), stop before starting llama-server.
+    // The API first: the first free port from EARENDEL_ENGINE_PORT (default 11434) upward, so a Mac
+    // where Ollama holds 11434 serves on the next one; only with every port taken does it stop,
+    // before starting llama-server.
     let mut cfg = FacadeConfig::new(c.clone(), store.clone(), router_port);
     // A chat's cache saved when needed (another chat takes its slot, an unload, ten idle minutes):
     // 6 GiB at most, prompts of 4096 tokens or more.
     let slot_dir = dir.join("slots");
     cfg.slots = Some(Arc::new(SlotCache::new(slot_dir.clone(), 6 << 30, 4096)));
-    cfg.listen_port = env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT);
+    let first_port = env_port(earendel_address::PORT_ENV, earendel_address::DEFAULT_PORT);
+    cfg.listen_port = first_port;
     cfg.keep_alive_default = keep_default;
     // One budget for every model loaded at the same time (Light and Heavy kept side by side).
     cfg.memory_budget_gb = Some(memory_bytes()).filter(|b| *b > 0).map(|_| models_budget(&s));
@@ -259,17 +343,23 @@ fn serve() -> i32 {
     // After a pull, a failed verification or a change of Heavy's slots before its load, the preset
     // is rewritten and the router reloads it.
     let slots_now: Arc<Mutex<BTreeMap<String, u32>>> = Arc::new(Mutex::new(BTreeMap::new()));
+    // A smaller window chosen before a load (window, ubatch measured there), when the planned one does not fit.
+    let window_now: Arc<Mutex<BTreeMap<String, (u32, Option<u32>)>>> = Arc::new(Mutex::new(BTreeMap::new()));
     let on_cpu_now: Arc<Mutex<BTreeMap<String, bool>>> = Arc::new(Mutex::new(BTreeMap::new()));
     // Models whose locked load failed: written without the lock from then on.
     let unlocked: Arc<Mutex<BTreeSet<String>>> = Arc::new(Mutex::new(BTreeSet::new()));
     // The catalog as «Usa per» left it (the facade's `on_catalog`), which the preset follows.
     let live = Arc::new(Mutex::new(c.clone()));
-    let (rc, rs, rb, rp, rn, ro, ru) = (live.clone(), store.clone(), bad.clone(), preset.clone(), slots_now.clone(), on_cpu_now.clone(), unlocked.clone());
+    let (rc, rs, rb, rp, rn, ro, ru, rw) = (live.clone(), store.clone(), bad.clone(), preset.clone(), slots_now.clone(), on_cpu_now.clone(), unlocked.clone(), window_now.clone());
     let refresh: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         let mut c = rc.lock().unwrap().clone();
         for e in &mut c.entries {
             if let Some(n) = rn.lock().unwrap().get(&e.router_id()) {
                 e.slots = *n;
+            }
+            if let Some((ctx, ubatch)) = rw.lock().unwrap().get(&e.router_id()) {
+                e.ctx = *ctx;
+                e.ubatch = *ubatch;
             }
             if let Some(cpu) = ro.lock().unwrap().get(&e.router_id()) {
                 e.on_cpu = *cpu;
@@ -299,6 +389,14 @@ fn serve() -> i32 {
     cfg.on_slots = Some(Arc::new(move |id: &str, n: u32| {
         sn.lock().unwrap().insert(id.to_string(), n);
         sr();
+    }));
+    let (wn, wr) = (window_now.clone(), refresh.clone());
+    cfg.on_window = Some(Arc::new(move |id: &str, window: Option<(u32, Option<u32>)>| {
+        match window {
+            Some(w) => wn.lock().unwrap().insert(id.to_string(), w),
+            None => wn.lock().unwrap().remove(id),
+        };
+        wr();
     }));
     let (un, ur) = (unlocked.clone(), refresh.clone());
     cfg.on_mlock_failed = Some(Arc::new(move |id: &str| {
@@ -347,7 +445,14 @@ fn serve() -> i32 {
     // The package mirror (not in the app: the notary refuses its unsigned binaries), right after Light:
     // the Python wheels (pandas, pytest in minutes), then npm, then the crates, then the voice.
     let support = settings::support_dir();
-    let mirror: Vec<earendel_engine::pieces::Piece> = [earendel_engine::mirror::python_piece(), earendel_engine::mirror::npm_piece(), earendel_engine::mirror::cargo_piece()].into_iter().flatten().collect();
+    // Node.js for a Mac that has none (a Node job did not start there), right after the wheels; a
+    // Mac with its own Node keeps it and fetches nothing. With downloads off it is not listed, and a
+    // status left by an earlier start is cleared (the chat then names nodejs.org).
+    let node = earendel_engine::mirror::node_for_this_mac(&support, !cfg.background.is_empty(), earendel_engine::mirror::node_on_mac());
+    // Rust likewise for a Mac without it (about 205 MB, after the crates): a Rust job then starts
+    // wherever Apple's command line tools are installed, which only the person can do.
+    let rust = earendel_engine::mirror::rust_for_this_mac(&support, !cfg.background.is_empty(), earendel_engine::mirror::rust_on_mac());
+    let mirror: Vec<earendel_engine::pieces::Piece> = [earendel_engine::mirror::python_piece(), node, earendel_engine::mirror::npm_piece(), earendel_engine::mirror::cargo_piece(), rust].into_iter().flatten().collect();
     for (i, p) in mirror.into_iter().enumerate() {
         if !cfg.background.is_empty() {
             cfg.background.insert((1 + i).min(cfg.background.len()), p.id.clone());
@@ -364,10 +469,16 @@ fn serve() -> i32 {
     let facade = match Facade::start(cfg) {
         Ok(f) => f,
         Err(e) => {
-            log(&format!("cannot serve 127.0.0.1:{}: {e} (is Ollama open?)", env_port("EARENDEL_ENGINE_PORT", earendel_engine::OLLAMA_PORT)));
+            log(&format!("cannot serve Ollama's API on 127.0.0.1 from port {first_port}: {e}. Quit a program that holds these ports (lsof -nP -iTCP -sTCP:LISTEN lists them) and start Earendel again."));
             return 2;
         }
     };
+    // Where every caller finds the engine (earendel-address): recorded before anything else starts.
+    let record_dir = settings::support_dir();
+    if let Err(e) = earendel_address::record_in(&record_dir, facade.port()) {
+        log(&format!("cannot record the engine's port {} in {}: {e}. Callers could not find the engine; free space or permissions there, then start Earendel again.", facade.port(), record_dir.join(earendel_address::FILE).display()));
+        return 2;
+    }
     // llama-server runs under `earendel-engine guard`, in the router's process group: an engine killed
     // outright (SIGKILL, an abort) can stop nothing, so the guard stops the group once it is gone.
     let guard = std::env::current_exe().unwrap_or_default();
@@ -375,6 +486,8 @@ fn serve() -> i32 {
     spec.args = vec!["guard".into(), std::process::id().to_string(), "--".into(), program.display().to_string()];
     spec.args.extend(router_args(&RouterConfig { port: router_port, preset: preset.clone(), models_max, memory_margin_mib: margin, slot_save_path: Some(slot_dir) }));
     spec.env = vec![("LLAMA_CACHE".into(), dir.join("cache").display().to_string())];
+    // The processes the engine starts are told its port.
+    spec.env.push((earendel_address::PORT_ENV.into(), facade.port().to_string()));
     spec.env.extend(earendel_engine::slots::debug_env(&|k| std::env::var(k).ok()));
     // TERM, then KILL after this: llama-server ends within a second when idle (log 2026-11-28); one
     // that does not must not keep tens of GB after Quit (release notes: everything stops in about 10 s).
@@ -385,14 +498,15 @@ fn serve() -> i32 {
 
     // EARENDEL_ENGINE_VERIFY=0 skips the one-time full hash (smoke runs that must not load the disk).
     let verify = std::env::var("EARENDEL_ENGINE_VERIFY").map(|v| v != "0").unwrap_or(true);
-    let (vs, vb, vr) = (store.clone(), bad.clone(), refresh.clone());
+    let (vs, vb, vr, repair) = (store.clone(), bad.clone(), refresh.clone(), facade.repairer());
     std::thread::spawn(move || {
         if !verify {
             return;
         }
-        let found = verify_all(&models, &vs);
+        let found = verify_all(&models, &vs, true);
+        let kept_out = after_verify(&models, &found, &*repair);
         if !found.is_empty() {
-            vb.lock().unwrap().extend(found);
+            vb.lock().unwrap().extend(kept_out);
             vr();
         }
     });
@@ -530,20 +644,151 @@ fn main() {
             let store = Store::default_paths();
             let models = resolved(&c, &store, &BTreeSet::new());
             let _ = std::fs::remove_file(verified_cache());
-            let bad = verify_all(&models, &store);
+            let bad = verify_all(&models, &store, false);
             for r in &models {
                 println!("{}: {}", r.entry.name, if bad.contains(&r.model) { "MISMATCH" } else { "ok" });
             }
             i32::from(!bad.is_empty())
+        }
+        // mac-setup.sh before any download: «ok»; «tight <GB Light needs with the margin> <GB macOS has
+        // free now>» when Light fits this Mac but not what is free now; «small <GiB this Mac has>
+        // <GiB of the smallest Mac sold that fits>» and exit 1 when Arc Light can never load here
+        // (plan::mac_check). Light is the one this Mac would load: the catalog with the person's
+        // «Usa per» file and the level the budget picks, as `serve` builds it. Unknown memory: «ok».
+        Some("fits") => {
+            let s = Settings::read(&settings_file());
+            let bytes = memory_bytes();
+            let free = match (earendel_engine::memory::available_gb(), earendel_engine::memory::macos_available_gb()) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            let check = earendel_engine::plan::mac_fits(bytes, s.memory_reserve_gb, &catalog(&s).entries)
+                .filter(|_| bytes > 0)
+                .map(|fit| earendel_engine::plan::mac_check(&fit, s.memory_reserve_gb, free));
+            match check {
+                Some(earendel_engine::plan::MacCheck::Small { smallest_mac_gib }) => {
+                    println!("small {} {smallest_mac_gib}", (bytes as f64 / 1_073_741_824.0).round());
+                    1
+                }
+                Some(earendel_engine::plan::MacCheck::Tight { need_gb, available_gb }) => {
+                    println!("tight {need_gb:.1} {available_gb:.1}");
+                    0
+                }
+                _ => {
+                    println!("ok");
+                    0
+                }
+            }
         }
         Some("version") => {
             println!("llama.cpp {} (commit {}), archive sha256 {}", earendel_engine::LLAMA_CPP_RELEASE, earendel_engine::LLAMA_CPP_COMMIT, earendel_engine::LLAMA_CPP_ARCHIVE_SHA256);
             0
         }
         _ => {
-            eprintln!("usage: earendel-engine serve|selected|models|preset|verify|version");
+            eprintln!("usage: earendel-engine serve|selected|models|preset|verify|fits|version");
             2
         }
     };
     std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use earendel_engine::catalog::{Entry, Role};
+    use earendel_engine::store::sha256_hex;
+
+    /// A model in Earendel's own store whose weights do not match their pinned SHA-256: the file is
+    /// removed, so the model no longer resolves and the next pull downloads it again.
+    #[test]
+    fn a_corrupt_model_in_the_own_store_is_removed_so_it_downloads_again() {
+        let dir = std::env::temp_dir().join(format!("earendel-verify-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let blobs = dir.join("own/blobs");
+        std::fs::create_dir_all(&blobs).unwrap();
+        let good = b"the right weights".to_vec();
+        let hex = sha256_hex(&good);
+        let corrupt = vec![0u8; good.len()];
+        std::fs::write(blobs.join(format!("sha256-{hex}")), &corrupt).unwrap();
+        let manifest = serde_json::to_vec(&json!({"schemaVersion": 2, "layers": [
+            {"mediaType": "application/vnd.ollama.image.model", "digest": format!("sha256:{hex}"), "size": good.len()}]})).unwrap();
+        let digest = sha256_hex(&manifest);
+        std::fs::write(blobs.join(format!("sha256-{digest}")), &manifest).unwrap();
+        let store = Store::new(dir.join("own"), None);
+        let entry = Entry::new("qwen3-embedding:4b", Role::Embedding, "qwen3-embedding", "4b", &digest);
+        let r = store.resolve(&entry).expect("resolves before the check: only the size is looked at");
+        // The `verify` subcommand only reports.
+        assert_eq!(verify_all_with(&[r.clone()], &store, &dir.join("verified.json"), false).len(), 1);
+        assert!(blobs.join(format!("sha256-{hex}")).exists());
+        let bad = verify_all_with(&[r.clone()], &store, &dir.join("verified.json"), true);
+        assert_eq!(bad.len(), 1);
+        assert!(!blobs.join(format!("sha256-{hex}")).exists(), "the corrupt file is removed");
+        assert!(store.resolve(&entry).is_err(), "the model reads as missing, so it is downloaded again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit 2026-11-29 (#8): the start's check skipped every Hugging Face level (Light, Medium,
+    /// Heavy and their MTP heads have no manifest), so a level file rewritten since its download
+    /// was never compared with its pinned SHA-256. A level file newer than the marker its download
+    /// wrote is hashed: a mismatch is removed with its marker, so the level downloads again.
+    #[test]
+    fn a_hugging_face_level_rewritten_since_its_download_is_checked_and_removed_when_corrupt() {
+        let dir = std::env::temp_dir().join(format!("earendel-verify-hf-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let own = dir.join("own");
+        let level = |name: &str, role: Role, file: &str, bytes: &[u8]| {
+            let mut e = Entry::new(name, role, "r", "t", &"0".repeat(64));
+            e.hf = Some(earendel_engine::catalog::HfFile::new("org/level-GGUF", &"1".repeat(40), file, bytes.len() as u64, &sha256_hex(bytes)));
+            e
+        };
+        let good = b"the level's right weights".to_vec();
+        let mut bad_bytes = good.clone();
+        bad_bytes[0] ^= 1;
+        let corrupt = level("qwen3.6:35b-coding", Role::Heavy, "heavy-Q8_0.gguf", &good);
+        let fine = level("qwen3.5:9b", Role::Light, "light-Q8_0.gguf", &good);
+        let later = std::time::SystemTime::now() + Duration::from_secs(60);
+        for (e, bytes) in [(&corrupt, &bad_bytes), (&fine, &good)] {
+            let h = e.hf.as_ref().unwrap();
+            let path = h.path(&own);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, bytes).unwrap();
+            std::fs::write(path.with_extension("gguf.sha256"), &h.sha256).unwrap();
+            // Written again after its download: newer than its marker.
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(later).unwrap();
+        }
+        let store = Store::new(own.clone(), None);
+        let models: Vec<Resolved> = [&corrupt, &fine].iter().map(|e| store.resolve(e).expect("size and marker match")).collect();
+        let bad = verify_all_with(&models, &store, &dir.join("verified.json"), true);
+        let heavy = corrupt.hf.as_ref().unwrap().path(&own);
+        assert_eq!(bad, [heavy.clone()].into_iter().collect::<BTreeSet<PathBuf>>());
+        assert!(!heavy.exists() && !heavy.with_extension("gguf.sha256").exists(), "the corrupt level and its marker are removed");
+        assert!(store.resolve(&corrupt).is_err(), "Heavy reads as missing, so it downloads again");
+        assert!(store.resolve(&fine).is_ok(), "the level that matched stays");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Audit 2026-11-29 (#8): after the start's check, a model whose file was removed is downloaded
+    /// again at once (its row says why), and only a mismatching file still on disk (Ollama's, or
+    /// one that could not be removed) stays out of the router: a removed path kept there would keep
+    /// the repaired model out of the preset until the next start.
+    #[test]
+    fn a_removed_file_is_repaired_and_only_files_still_on_disk_stay_out_of_the_router() {
+        let dir = std::env::temp_dir().join(format!("earendel-repair-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let kept = dir.join("ollama-blob");
+        std::fs::write(&kept, b"x").unwrap();
+        let gone = dir.join("own-blob");
+        let resolved = |name: &str, model: &std::path::Path| Resolved {
+            entry: Entry::new(name, Role::Embedding, "r", "t", &"0".repeat(64)), model: model.to_path_buf(), model_hex: String::new(),
+            projector: None, params: Default::default(), origin: earendel_engine::store::Origin::Own, size: 1, draft: None,
+        };
+        let models = vec![resolved("removed:1", &gone), resolved("ollamas:1", &kept), resolved("fine:1", &dir.join("fine"))];
+        let found: BTreeSet<PathBuf> = [gone.clone(), kept.clone()].into_iter().collect();
+        let asked = Mutex::new(vec![]);
+        let bad = after_verify(&models, &found, &|name: &str, why: &str| asked.lock().unwrap().push((name.to_string(), why.to_string())));
+        let asked = asked.into_inner().unwrap();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0].0, "removed:1");
+        assert!(asked[0].1.contains("removed:1") && asked[0].1.contains("sha256"), "{asked:?}");
+        assert_eq!(bad, [kept].into_iter().collect::<BTreeSet<PathBuf>>());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

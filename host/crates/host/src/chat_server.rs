@@ -1,10 +1,11 @@
-//! The chat without Docker: `earendel-host` runs Open WebUI from the app bundle as a supervised
+//! The chat inside the app: `earendel-host` runs Open WebUI from the app bundle as a supervised
 //! child on 127.0.0.1:47322 (the port the task module proxies to, `EARENDEL_CHAT_UPSTREAM`).
 //!
-//! On only when `EARENDEL_OPENWEBUI_DIR` names the bundled Open WebUI (`mac-setup.sh` sets it when
-//! the chat runs without Docker). The child is the bundled Python running `serve.py` from that
-//! folder, with SQLite and embedded Chroma in Earendel's Application Support folder; the
-//! settings mirror the Docker service in `docker-compose.yml` without Postgres and Qdrant.
+//! On when `EARENDEL_OPENWEBUI_DIR` names the bundled Open WebUI (`mac-setup.sh` always sets it;
+//! a host started without it, as in tests and harnesses, runs no chat). The child is the bundled
+//! Python running `serve.py` from that folder, with SQLite and embedded Chroma in Earendel's
+//! Application Support folder. No Docker: the chat in Docker of releases before 0.3.1 left the
+//! repository on 2026-11-29 (setup's docker-chats brings an old install's conversations over).
 //!
 //! The supervisor restarts the child when it exits (backoff from 1 s to 30 s, back to 1 s after a
 //! minute of running), appends its output to `open-webui.log` next to the data folder, and
@@ -17,7 +18,7 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -34,16 +35,25 @@ pub const ENV_KEYS: [&str; 4] = ["WEBUI_SECRET_KEY", "WEBUI_ADMIN_EMAIL", "WEBUI
 /// it is larger than this.
 pub const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 
-/// What the chat's fetched pages may add to one answer's prompt (live test final26,
-/// docs/measurements/2026-11-final26-web-timing.md). Heavy processed new prompt text at
-/// 371-471 tok/s in that run; one 8000-character page added ≈2560 tokens (≈3.1 characters per
-/// token) and 10 s of prompt, and nothing limited the pages. The fetched text of an answer is held to
-/// ≈7 s of prompt at the slowest measured speed: 7 s × 371 tok/s ≈ 2600 tokens ≈ 8000 characters,
-/// split as two pages (one source plus one check) of 4000 characters. Open WebUI cuts each page
-/// (`WEB_FETCH_MAX_CONTENT_LENGTH`); the engine cuts again and drops pages past the count
-/// (earendel-engine facade, `limit_pages`).
-pub const CHAT_PAGE_CHARS: usize = 4000;
-pub const CHAT_PAGES_PER_ANSWER: usize = 2;
+/// What the chat's fetched pages may add to one answer's prompt. Live test final26
+/// (docs/measurements/2026-11-final26-web-timing.md) held them to two pages of 4,000 characters, about
+/// 7 s of prompt on Heavy, and cut the rest of every page with nothing said (audit 2026-11-29): the
+/// fixed size now gives way to the served context. Open WebUI cuts a page at [`CHAT_PAGE_CHARS`]
+/// (`WEB_FETCH_MAX_CONTENT_LENGTH`, about ten printed pages); the engine (earendel-engine facade,
+/// `limit_pages`) keeps up to [`CHAT_PAGES_PER_ANSWER`] pages of [`chat_page_chars`] each, a quarter
+/// of the model's served context in all, and the answer says when a page was cut or not read.
+pub const CHAT_PAGE_CHARS: usize = 40_000;
+pub const CHAT_PAGES_PER_ANSWER: usize = 5;
+/// Characters per token of a fetched page (final26: one 8,000-character page added ≈ 2,560 tokens).
+pub const PAGE_CHARS_PER_TOKEN: f64 = 3.1;
+
+/// The characters each fetched page keeps for a model served with `ctx` tokens: the answer's pages
+/// take at most a quarter of the context, never more than Open WebUI hands on per page. Light at 32K:
+/// about 5,000; a level at 256K: the whole [`CHAT_PAGE_CHARS`].
+pub fn chat_page_chars(ctx: u32) -> usize {
+    let quarter = ctx as f64 / 4.0 * PAGE_CHARS_PER_TOKEN;
+    ((quarter / CHAT_PAGES_PER_ANSWER as f64) as usize).clamp(1_000, CHAT_PAGE_CHARS)
+}
 
 /// The model and key Open WebUI sends to the engine's `/v1/audio/*`: the engine serves loopback
 /// only and asks for no key (as Ollama's API), Open WebUI needs a value to send.
@@ -104,7 +114,9 @@ pub enum Search {
     /// Open WebUI's "external" engine (`retrieval/web/external.py`): POST `{query, count}` with a
     /// Bearer key, answered by `[{link, title, snippet}]`. The built-in search serves this.
     External { url: String, key: String },
-    /// A SearXNG instance (`/search`, JSON), as the Docker stack had.
+    /// A SearXNG instance the person runs themselves (`/search`, JSON): only when
+    /// `EARENDEL_SEARXNG_QUERY_URL` is set explicitly; nothing in Earendel sets it. The default is
+    /// the built-in search ([`Search::built_in`]), which needs no SearXNG.
     Searxng { url: String },
 }
 
@@ -135,7 +147,8 @@ impl Search {
 }
 
 impl Config {
-    /// `None` when the chat runs elsewhere (Docker); `Some(Err)` when the bundle is incomplete.
+    /// `None` when this host runs no chat (no `EARENDEL_OPENWEBUI_DIR`); `Some(Err)` when the
+    /// bundle is incomplete.
     pub fn from_env() -> Option<Result<Config, String>> {
         let bundle = PathBuf::from(std::env::var_os("EARENDEL_OPENWEBUI_DIR").filter(|v| !v.is_empty())?);
         let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
@@ -156,7 +169,7 @@ impl Config {
             bundle,
             data,
             port,
-            ollama: var("EARENDEL_OLLAMA_URL").unwrap_or_else(|| "http://127.0.0.1:11434".into()),
+            ollama: var("EARENDEL_OLLAMA_URL").unwrap_or_else(earendel_address::url),
             search: match Search::from_vars(&var) {
                 Search::Off => {
                     let port = var("EARENDEL_TEST_TASK_LOOP_PORT").and_then(|p| p.parse().ok()).unwrap_or(crate::task_loop::LISTEN.1);
@@ -215,14 +228,14 @@ impl Config {
         set("HF_HOME", &format!("{data}/cache/embedding/models"));
         set("SENTENCE_TRANSFORMERS_HOME", &format!("{data}/cache/embedding/models"));
         set("TIKTOKEN_CACHE_DIR", &format!("{data}/cache/tiktoken"));
-        // No download, no update check, no telemetry (the Docker image set the last three).
+        // No download, no update check, no telemetry.
         set("OFFLINE_MODE", "true");
         set("ENABLE_VERSION_UPDATE_CHECK", "false");
         set("SCARF_NO_ANALYTICS", "true");
         set("DO_NOT_TRACK", "true");
         set("ANONYMIZED_TELEMETRY", "false");
         set("ENV", "prod");
-        // docker-compose.yml's open-webui service, models through the local engine.
+        // Models and embeddings through the local engine.
         set("OLLAMA_BASE_URL", &self.ollama);
         set("RAG_EMBEDDING_ENGINE", "ollama");
         set("RAG_EMBEDDING_MODEL", "qwen3-embedding:4b");
@@ -234,6 +247,10 @@ impl Config {
         // Open WebUI's own memories stay off: Earendel's Memoria keeps what the person says.
         set("ENABLE_MEMORIES", "false");
         set("ENABLE_OPENAI_API", "false");
+        // A browser reaches the chat only from the chat's own page (served by the host); Open
+        // WebUI's default would allow every origin.
+        let port = crate::connectors::task_port();
+        set("CORS_ALLOW_ORIGIN", &format!("http://127.0.0.1:{port};http://localhost:{port}"));
         set("WEBUI_NAME", "Earendel");
         set("WEBUI_AUTH", "true");
         set("DEFAULT_MODELS", "qwen3.5:9b");
@@ -367,6 +384,27 @@ impl Config {
             ("web.fetch.max_content_length", serde_json::json!(CHAT_PAGE_CHARS)),
         ];
         let audio = format!("{}/v1", self.ollama.trim_end_matches('/'));
+        // The engine's address (earendel-address): it moves off 11434 when another program holds
+        // that port, and a saved address would keep the chat on the old one. Only Earendel's entry
+        // follows the engine (earendel_address::follow): the one on the port the chat was last given
+        // (the saved embedding address, which only Earendel writes); with none known, the one on
+        // 11434, else the first local one. A server the person added stays, a local Ollama on
+        // 127.0.0.1:11434 included.
+        let engine = self.ollama.trim_end_matches('/').to_string();
+        let saved_json = |key: &str| -> Option<serde_json::Value> {
+            db.query_row("SELECT value FROM config WHERE key = ?1", [key], |r| r.get::<_, String>(0)).ok().and_then(|t| serde_json::from_str(&t).ok())
+        };
+        let previous = saved_json("rag.ollama.base_url").and_then(|u| u.as_str().and_then(earendel_address::local_port));
+        let mut urls: Vec<serde_json::Value> = saved_json("ollama.base_urls").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let texts: Vec<&str> = urls.iter().map(|u| u.as_str().unwrap_or("")).collect();
+        let port = earendel_address::local_port(&engine).unwrap_or_else(earendel_address::port);
+        match earendel_address::follow(&texts, port, previous) {
+            earendel_address::Follow::Keep => {}
+            earendel_address::Follow::Replace(i) => urls[i] = serde_json::json!(engine),
+            earendel_address::Follow::Add => urls.push(serde_json::json!(engine)),
+        }
+        values.push(("ollama.base_urls", serde_json::Value::Array(urls)));
+        values.push(("rag.ollama.base_url", serde_json::json!(engine)));
         if self.reads_media() {
             // Saved as `[]` at a chat's first start, it hid every video from the reader (live H-022).
             values.push(("audio.stt.supported_content_types", serde_json::json!(UPLOAD_MEDIA_TYPES)));
@@ -500,7 +538,7 @@ pub enum Owner {
 }
 
 fn command_of(pid: i32) -> String {
-    Command::new("/bin/ps")
+    earendel_child::command("/bin/ps")
         .args(["-p", &pid.to_string(), "-o", "command="])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
@@ -511,7 +549,7 @@ fn command_of(pid: i32) -> String {
 /// chat runs (then any listener is another program's).
 pub fn owner(port: u16, group: Option<i32>) -> Owner {
     let listeners = || {
-        Command::new("/usr/sbin/lsof")
+        earendel_child::command("/usr/sbin/lsof")
             .args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).split_whitespace().filter_map(|p| p.parse().ok()).collect())
@@ -597,7 +635,7 @@ fn clear_leftover(spec: &Spec) {
     if pid <= 1 || !alive(pid) {
         return;
     }
-    let command = Command::new("/bin/ps").args(["-p", &pid.to_string(), "-o", "command="]).output();
+    let command = earendel_child::command("/bin/ps").args(["-p", &pid.to_string(), "-o", "command="]).output();
     let ours = command.map(|o| String::from_utf8_lossy(&o.stdout).contains(&spec.marker)).unwrap_or(false);
     if !ours {
         return;
@@ -688,7 +726,7 @@ impl Supervisor {
             let log = crate::log_rotation::open_append(&spec.log);
             let spawned = log.and_then(|out| {
                 let err = out.try_clone()?;
-                let mut command = Command::new(&spec.program);
+                let mut command = earendel_child::command(&spec.program);
                 command.args(&spec.args).env_clear().envs(spec.env.iter().map(|(k, v)| (k, v)));
                 command.current_dir(&spec.cwd).stdin(Stdio::null()).stdout(out).stderr(err);
                 std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -806,6 +844,21 @@ extern "C" fn remember(signal: libc::c_int) {
 /// SIGTERM, SIGINT and SIGHUP stop the child, then end the host the way the signal would have.
 /// The host releases its port at once: the child finishes on its own (uvicorn's graceful stop).
 pub fn stop_with_host(supervisor: Arc<Supervisor>) {
+    on_host_signals(Some(supervisor));
+}
+
+static SIGNALS_INSTALLED: std::sync::Once = std::sync::Once::new();
+
+/// SIGTERM, SIGINT and SIGHUP (Quit through the app watch among them) end the job's sandboxed runs
+/// (their process groups, whatever carries their markers, their host files: audit 2026-11-29, a Quit
+/// during a job left its processes running), stop the chat's child when this host runs it, then end
+/// the host the way the signal would have. Installed once, with or without the chat.
+pub fn on_host_signals(supervisor: Option<Arc<Supervisor>>) {
+    let mut first = false;
+    SIGNALS_INSTALLED.call_once(|| first = true);
+    if !first {
+        return;
+    }
     for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
         unsafe {
             libc::signal(signal, remember as extern "C" fn(libc::c_int) as libc::sighandler_t);
@@ -816,7 +869,10 @@ pub fn stop_with_host(supervisor: Arc<Supervisor>) {
         .spawn(move || loop {
             let signal = SIGNALLED.load(Ordering::SeqCst);
             if signal != 0 {
-                supervisor.signal_stop();
+                earendel_sandbox::live::end_all();
+                if let Some(supervisor) = &supervisor {
+                    supervisor.signal_stop();
+                }
                 unsafe {
                     libc::signal(signal, libc::SIG_DFL);
                     libc::raise(signal);
@@ -828,7 +884,7 @@ pub fn stop_with_host(supervisor: Arc<Supervisor>) {
 }
 
 /// This host runs the chat (`EARENDEL_OPENWEBUI_DIR`): it then shows Open WebUI's name next to
-/// Earendel's instead of the Docker path's "earendel" (`task_loop::view::shown_name_for`).
+/// Earendel's instead of "earendel" alone (`task_loop::view::shown_name_for`).
 pub fn native() -> bool {
     std::env::var_os("EARENDEL_OPENWEBUI_DIR").is_some_and(|v| !v.is_empty())
 }
@@ -836,7 +892,7 @@ pub fn native() -> bool {
 static RUNNING: OnceLock<Arc<Supervisor>> = OnceLock::new();
 
 /// The proxy's check before it talks to the chat port: `Some(message)` when this host runs the
-/// chat and another program holds the port. `None` when the chat is not this host's (Docker).
+/// chat and another program holds the port. `None` when this host runs no chat.
 pub fn upstream_refusal() -> Option<String> {
     RUNNING.get()?.upstream_refusal()
 }

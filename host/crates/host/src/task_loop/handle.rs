@@ -29,7 +29,7 @@ pub fn phase_label(phase: &str) -> &'static str {
         "strumento" => crate::language::pick("Eseguo l'azione.", "Running the action."),
         "pensiero" => crate::language::pick("Sto ragionando.", "Thinking."),
         "risposta" => "",
-        "scaduta" => crate::language::pick(EXPIRED, "This request expired. I am not using a partial answer."),
+        "scaduta" => crate::language::pick(EXPIRED, "This request stopped: nothing was arriving any more and the model engine was not working on it. I am not using a partial answer. Send the message again; if it stops again, restart Earendel."),
         "annullata" => crate::language::pick(CANCELLED, "Request cancelled."),
         "fallita" => crate::language::pick(FAILED, "The request failed."),
         "instradamento" => crate::language::pick("Arc legge la richiesta e sceglie cosa fare.", "Arc reads the request and chooses what to do."),
@@ -285,7 +285,7 @@ async fn engine_reading() -> Value {
     if cfg!(test) {
         return json!({});
     }
-    let url = format!("{}/earendel/reading", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into()));
+    let url = format!("{}/earendel/reading", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url()));
     tokio::task::spawn_blocking(move || {
         let request = crate::resident_model::io::HttpRequest::get(url, 0.5);
         crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
@@ -341,6 +341,39 @@ pub fn status_targets_reading(host: &Host, now: f64, reading: &Value) -> Vec<Tar
     targets
 }
 
+/// A turn the engine still holds is not silent (founder, 2026-11-29: a slow model is never cut, only a
+/// dead engine is): each active answer the engine reports in progress under its message id (`working`:
+/// waiting for a slot or a load, reading or generating) gets its limit again ([`reasoning::engine_holds`]),
+/// before and after its first text; one still waiting for its first text also when the engine queues it
+/// or reads its prompt, with the attribution of the status line ([`reading_for`], [`with_queue`]), so
+/// another chat's reading keeps no unrelated answer alive. `{}` (a dead engine) moves nothing.
+pub fn keep_engine_waits(host: &Host, now: f64, reading: &Value) {
+    if !truthy(reading) {
+        return;
+    }
+    let working: Vec<&str> = get(reading, "working").as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let waiting = host.active_values().iter().filter(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars")).count();
+    for (id, turn) in host.active_items() {
+        let progress = host.services.runtime.progress(&turn, now);
+        let mut data = lock(&turn.data);
+        if truthy(get(&data, "settled")) {
+            continue;
+        }
+        let mut live = progress_of(&data, now, progress);
+        if !get(&live, "developer_progress").is_null() {
+            continue;
+        }
+        let held = working.contains(&id.as_str());
+        let waits = matches!(get(&live, "phase").as_str(), Some("inoltro" | "attesa"));
+        if !held && !waits {
+            continue;
+        }
+        with_queue(&mut live, reading);
+        let mine = if waits { reading_for(reading, get(&data, "auth"), waiting, super::prewarm::started_by) } else { json!({}) };
+        earendel_core::reasoning::engine_holds(&mut data, &mine, get(&live, "queued") == &json!(true), held, now);
+    }
+}
+
 async fn post_status(host: &Host, chat_id: &str, message_id: &str, auth: &Value, data: Value) {
     let mut headers = auth.as_object().cloned().unwrap_or_default();
     headers.insert("content-type".into(), json!("application/json"));
@@ -352,9 +385,10 @@ async fn post_status(host: &Host, chat_id: &str, message_id: &str, auth: &Value,
 /// `status_tick(now)`: once a second, post a line only when it changed and hide it once it is
 /// no longer wanted. A status event sits above the answer's text, so a late one never replaces it.
 pub async fn status_tick(host: &Host, shown: &mut Vec<(String, (String, Value, String))>, now: f64) {
-    // Asked only while some answer waits for its first text.
-    let waiting = host.active_values().iter().any(|t| matches!(t.get("phase").as_str(), Some("inoltro" | "attesa")) && !t.truthy("shown_chars"));
-    let reading = if waiting { engine_reading().await } else { json!({}) };
+    // Asked while some chat answer is open: its status line, and whether the engine still works on it.
+    let open = host.active_values().iter().any(|t| !t.truthy("settled") && t.get("kind").as_str() != Some("developer"));
+    let reading = if open { engine_reading().await } else { json!({}) };
+    keep_engine_waits(host, now, &reading);
     let targets = status_targets_reading(host, now, &reading);
     let wanted = |id: &str| targets.iter().find(|(k, _)| k == id).and_then(|(_, t)| t.clone());
     let gone: Vec<(String, (String, Value, String))> = shown.iter().filter(|(id, _)| wanted(id).is_none()).cloned().collect();
@@ -927,7 +961,7 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             return Ok(());
         }
         // The query goes as it came (search words, a repository), only for these read-only routes.
-        let url = format!("{}{}", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into()), path);
+        let url = format!("{}{}", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url()), path);
         let value = tokio::task::spawn_blocking(move || {
             let request = crate::resident_model::io::HttpRequest::get(url, 25.0);
             crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
@@ -1149,6 +1183,12 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
         }
     }
     if method == "POST" && view::completion_path(&path)? {
+        if view::from_another_page(&headers) {
+            // Chat turns come from the chat's own page or the app, never from a page served
+            // elsewhere on this Mac.
+            let detail = String::from_utf8(dumps(&json!({"detail": "forbidden: Earendel's chat only"}))).unwrap_or_default();
+            return writer.write(&reply_json(403, &detail)).await;
+        }
         return handle_completion(host, writer, &path, &headers, body).await;
     }
     let asset = literal_input::asset_path(&route);

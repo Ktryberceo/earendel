@@ -15,7 +15,8 @@ enum DictationCheck {
         assert(!auto.contains("name=\"language\""), "no language: whisper detects it")
 
         let request = DictationRequest.request(audio: audio, filename: "a.wav", language: nil)
-        assert(request.url?.absoluteString == "http://127.0.0.1:11434/v1/audio/transcriptions")
+        // The engine's address (EngineAddress: EARENDEL_ENGINE_PORT, else the recorded port, else the default).
+        assert(request.url?.absoluteString == "http://127.0.0.1:\(EngineAddress.port)/v1/audio/transcriptions")
         assert(request.httpMethod == "POST")
         assert(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
 

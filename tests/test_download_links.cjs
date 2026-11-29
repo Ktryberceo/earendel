@@ -15,6 +15,8 @@ function button(messageId) {
   return node;
 }
 const nodes = [button('first'), button('second')];
+const boxes = [{id:'message-first'},{id:'message-second'}];
+const doneButtons = [];
 const messages = Object.fromEntries(['first','second','hidden-branch'].map((key)=>[key,
   {files:[{type:'file',id:key+'-file',name:'nota.txt'}]}]));
 let clock = 0;
@@ -28,9 +30,9 @@ const context = {location:{pathname:'/c/synthetic'}, Date:{now:()=>clock}, Promi
   setInterval:(cb)=>{timers.push(cb);return 1;},
   document:{body:{appendChild:(node)=>elements.set(node.id,node)},readyState:'complete',
     addEventListener:(kind,callback)=>listeners.set(kind,callback),getElementById:(id)=>elements.get(id),
-    querySelectorAll:()=>nodes,
+    querySelectorAll:(selector)=>selector==='[id^="message-"]'?boxes:selector==='.buttons button'?doneButtons:nodes,
     createElement:()=>({dataset:{},style:{},setAttribute(){},addEventListener(){},
-      appendChild(node){if(node.id)elements.set(node.id,node);},
+      appendChild(node){(this.children=this.children||[]).push(node);if(node.id)elements.set(node.id,node);},
       classList:{contains:(x)=>x==='earendel-scarica'}})}};
 vm.runInNewContext(src, context);
 (async()=>{
@@ -68,17 +70,71 @@ vm.runInNewContext(src, context);
   pending.get('/api/v1/files/first-file/content')(response('',false));
   await new Promise(setImmediate);
   assert.equal(elements.get('earendel-file-body').textContent,'SECOND AFTER OLD ERROR');
-  context.fetch=async()=>({ok:true,json:async()=>({chat:{history:{messages}}})});
-  // A new verified attachment appears after an earlier empty cached fetch.
-  // It must be attached on the next five-second refresh, not after 30 s.
+  // A binary file (a PDF, an archive) is not dumped as text: a short sentence and its download.
+  const body=elements.get('earendel-file-body');
+  body.children=[];
+  click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')({ok:true,headers:{get:()=> 'application/pdf'},text:async()=>'%PDF-1.7\n\uFFFD\uFFFD\u0000stream'});
+  await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.doesNotMatch(body.textContent,/PDF-1\.7/,'the bytes are not shown as text');
+  assert.match(body.textContent,/non si può mostrare qui/);
+  const download=body.children.at(-1);
+  assert.equal(download.href,'/api/v1/files/second-file/content?attachment=true');
+  assert.equal(download.textContent,'Scarica nota.txt');
+  // A PDF whose first bytes look like text is still not shown as text.
+  click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')({ok:true,headers:{get:()=> 'application/pdf'},text:async()=>'%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj'});
+  await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.match(body.textContent,/non si può mostrare qui/);
+  // A text file stays text even with an undecodable byte (a Latin-1 CSV with accented letters).
+  click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')({ok:true,headers:{get:()=> 'text/csv'},text:async()=>'citt\uFFFD;totale\nRoma;12'});
+  await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.equal(body.textContent,'citt\uFFFD;totale\nRoma;12');
+  // A source file served without a text type stays text too.
+  click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')({ok:true,headers:{get:()=> 'application/octet-stream'},text:async()=>'fn main() {}\n'});
+  await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.equal(body.textContent,'fn main() {}\n');
+  // A failure says which answer came back.
+  click(nodes[1]);
+  pending.get('/api/v1/files/second-file/content')({ok:false,status:404,headers:{get:()=> ''},text:async()=>''});
+  await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.equal(body.textContent,'Non sono riuscito ad aprire il file (HTTP 404).');
+  let chatReads=0;
+  context.fetch=async()=>{chatReads++;return {ok:true,json:async()=>({chat:{history:{messages}}})};};
+  // A new verified attachment appears after an earlier empty cached fetch: it is attached on the
+  // next refresh once the page shows the new message, not after 30 s.
   nodes[0].parentElement.nextElementSibling=null;
   nodes[0].parentElement.inserted=[];
   delete messages.first;
+  boxes.push({id:'message-third'});
   clock=5000;timers[0]();await new Promise(setImmediate);
   assert.equal(nodes[0].parentElement.inserted.length,0);
   messages.first={files:[{type:'file',id:'new-first-file',name:'nota.txt'}]};
+  boxes.push({id:'message-fourth'});
   clock=10000;timers[0]();await new Promise(setImmediate);
   assert.equal(nodes[0].parentElement.inserted.length,1);
   assert.equal(nodes[0].parentElement.inserted[0].dataset.fileId,'new-first-file');
+  // Nothing new on the page: the whole chat is not read again every 5 s (audit 2026-11-29)...
+  const before=chatReads;
+  for (const t of [15000,20000,25000,30000]) {clock=t;timers[0]();await new Promise(setImmediate);}
+  assert.equal(chatReads,before,'no read while the page is unchanged');
+  // ...but at most a minute later, in case the host added a file without a page change.
+  clock=71000;timers[0]();await new Promise(setImmediate);
+  assert.equal(chatReads,before+1);
+  // A job that showed only status lines delivers its files with no new message and no streaming
+  // cursor: the done message's buttons (ResponseMessage.svelte) are what changes, and the chat is read.
+  const beforeDone=chatReads;
+  doneButtons.push({}, {});
+  clock=72000;timers[0]();await new Promise(setImmediate);
+  assert.equal(chatReads,beforeDone+1,'read when the answer is done');
+  // A failed read keeps the files already placed instead of forgetting them.
+  context.fetch=async()=>({ok:false,status:503});
+  boxes.push({id:'message-fifth'});
+  nodes[0].parentElement.nextElementSibling=null;
+  nodes[0].parentElement.inserted=[];
+  clock=76000;timers[0]();await new Promise(setImmediate);await new Promise(setImmediate);
+  assert.equal(nodes[0].parentElement.inserted.length,1,'placed again from the list it had');
   console.log('PASS: same-name turns, hidden branch exclusion, repeated refresh');
 })();

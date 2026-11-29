@@ -97,6 +97,53 @@ const working = {active: true, goal: 'Sommo le spese del CSV.', step: 'Scrivere 
   await tick();
   assert.equal(text(stack()), 'ADESSO Scrivere i test', 'folded: one line');
 
+  // A slow or failed answer (Open WebUI busy, a dropped request) keeps the last stack drawn; only a
+  // run of failures, or the host's own {active: false}, takes it away.
+  answer = null;
+  for (let i = 0; i < 4; i++) {
+    await tick();
+    assert.ok(stack(), 'kept through failed answer ' + (i + 1));
+  }
+  answer = working;
+  await tick();
+  answer = null;
+  const fetchBefore = context.fetch;
+  context.fetch = async () => { throw new TypeError('Load failed'); };
+  await tick();
+  assert.ok(stack(), 'a network error keeps it too');
+  context.fetch = fetchBefore;
+  for (let i = 0; i < 5; i++) await tick();
+  assert.equal(stack(), undefined, 'gone after five failures in a row');
+  answer = working;
+  await tick();
+  assert.ok(stack(), 'back with the next good answer');
+  // An answer that never comes is aborted after 4 s, so the next poll still goes out.
+  const timeouts = [];
+  context.AbortController = AbortController;
+  context.setTimeout = (f, ms) => { timeouts.push([f, ms]); return timeouts.length; };
+  context.clearTimeout = () => {};
+  context.fetch = (url, init) => { requests.push([url, 'hung']); return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))); };
+  const before = requests.length;
+  await tick();
+  await tick();
+  assert.equal(requests.length, before + 1, 'one poll in flight at a time');
+  assert.equal(timeouts.at(-1)[1], 4000);
+  timeouts.at(-1)[0]();
+  for (let i = 0; i < 5; i++) await new Promise(setImmediate);
+  await tick();
+  assert.equal(requests.length, before + 2, 'the hung poll was aborted and the next one went out');
+  assert.ok(stack(), 'a hung answer counts as one failure, not a removal');
+  context.fetch = fetchBefore;
+  delete context.AbortController;
+  // Another chat whose answer fails never shows the previous chat's stack.
+  context.location.pathname = '/c/chat-2';
+  answer = null;
+  await tick();
+  assert.equal(stack(), undefined, 'another chat: the old stack is not kept');
+  context.location.pathname = '/c/chat-1';
+  answer = working;
+  await tick();
+
   answer = {active: false};
   await tick();
   assert.equal(stack(), undefined, 'the stack goes away when the turn ends');

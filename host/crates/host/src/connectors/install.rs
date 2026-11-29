@@ -7,9 +7,9 @@
 //! asset digests and the downloaded arm64 archive on 2026-10-30 (its program's SHA-256:
 //! 6164cef7e4d022bd99e5d3003e82740f1c4a3cd58dd1eee98c83a4c9d9ccc7a3).
 
+use crate::language::{tr, trf};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Pin {
@@ -60,11 +60,11 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 pub fn install(pin: &Pin, bin: &Path, fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Result<PathBuf, String> {
     let archive = fetch(pin.url)?;
     if archive.len() > MAX_ARCHIVE {
-        return Err("archivio troppo grande".into());
+        return Err(tr("archivio troppo grande").into());
     }
     let digest = sha256_hex(&archive);
     if digest != pin.sha256 {
-        return Err(format!("l'archivio scaricato non corrisponde alla versione fissata (SHA-256 {digest})"));
+        return Err(trf!("l'archivio scaricato non corrisponde alla versione fissata (SHA-256 {})", digest));
     }
     std::fs::create_dir_all(bin).map_err(|e| e.to_string())?;
     let work = bin.join(format!(".install-{}", super::oauth::random_token(8)));
@@ -80,7 +80,7 @@ fn unpack(pin: &Pin, bin: &Path, work: &Path, archive: &[u8], digest: &str) -> R
     let out = work.join("out");
     std::fs::create_dir(&out).map_err(|e| e.to_string())?;
     // The system's bsdtar takes out only the two named members, refuses absolute paths and `..`.
-    let ran = Command::new("/usr/bin/tar")
+    let ran = earendel_child::command("/usr/bin/tar")
         .arg("-xzf")
         .arg(&file)
         .arg("-C")
@@ -91,12 +91,12 @@ fn unpack(pin: &Pin, bin: &Path, work: &Path, archive: &[u8], digest: &str) -> R
         .output()
         .map_err(|e| e.to_string())?;
     if !ran.status.success() {
-        return Err(format!("archivio non leggibile: {}", String::from_utf8_lossy(&ran.stderr).trim()));
+        return Err(trf!("archivio non leggibile: {}", String::from_utf8_lossy(&ran.stderr).trim()));
     }
     for member in [pin.name, pin.license] {
         let meta = std::fs::symlink_metadata(out.join(member)).map_err(|_| format!("{member} manca nell'archivio"))?;
         if !meta.file_type().is_file() {
-            return Err(format!("{member} non è un file normale"));
+            return Err(trf!("{} non è un file normale", member));
         }
     }
     use std::os::unix::fs::PermissionsExt;
@@ -129,11 +129,11 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
     let mut address = url.to_string();
     for _ in 0..6 {
         if !address.starts_with("https://") {
-            return Err("indirizzo non https".into());
+            return Err(tr("indirizzo non https").into());
         }
         let response = send(&Request::get(&address), std::time::Duration::from_secs(180), MAX_ARCHIVE, true).map_err(|e| e.describe())?;
         match response.status {
-            200 if response.cut => return Err("archivio troppo grande".into()),
+            200 if response.cut => return Err(tr("archivio troppo grande").into()),
             200 => return Ok(response.body),
             301 | 302 | 303 | 307 | 308 => {
                 let next = response.location.ok_or("redirect senza destinazione")?;
@@ -148,6 +148,7 @@ pub fn download(url: &str) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
 
     struct Scratch(PathBuf);
     impl Drop for Scratch {

@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """Arc Bench runner (ROADMAP M1.1).
 
-    python3 bench/run.py --task <id|id,id|quick|all> --model <tag> --loop <plan|tool> [--offline]
+    python3 tests/rust_port/bench/run_rust.py --task <id|id,id|quick|all> --model <tag> [--loop tool] [--offline]
+
+The developer job runs in Rust (`earendel-job-runner`, through tests/rust_port/bench/run_rust.py,
+which supplies run_task's job_runner); this module is everything around it. Since 2026-11-29 it
+runs no job itself: the Python job left the repository, and `python3 bench/run.py` alone stops
+with a message naming run_rust.py.
 
 For each task: a fresh workspace under output/bench/<date>/<task>-<model>-<loop>/ (in the primary
-checkout, so evidence outlives a session's worktree), the task's
-request.txt sent through the developer job class the app selects (developer_runtime), then the
-task's hidden verifier run against the delivered project, outside the model's view. One line
+checkout, so evidence outlives a session's worktree), the task's request.txt sent through the
+developer job, then the task's hidden verifier run against the delivered project, outside the
+model's view. One line
 per run is appended to bench/results.jsonl (schema in bench/README.md); everything else stays
 in the evidence directory.
 
@@ -53,14 +58,13 @@ EVIDENCE_ROOT = primary_checkout()
 OUTPUT = EVIDENCE_ROOT / 'output' / 'bench'
 SERVER_LOG = Path.home() / '.ollama' / 'logs' / 'server.log'
 RUNNER = 'bench/run.py v1'
-LOOPS = {'plan': 'plan', 'tool': 'tools'}   # bench loop name -> developer_settings engine
-# Job reasons that mean the engine, not the model, failed (developer_tools.chat_turn).
+LOOPS = {'plan': 'plan', 'tool': 'tools'}   # bench loop name -> the job's engine
+# Job reasons that mean the engine, not the model, failed.
 ENGINE_REASONS = {'local_model_failed', 'local_model_invalid', 'local_model_incomplete',
                   'local_model_truncated', 'invalid_upstream_response'}
 ENGINE_LINE = re.compile(r'panic|fatal|level=ERROR|runner .*(terminated|exited)|signal arrived', re.I)
 ACTIVE_PATTERN = re.compile(r'bench/run\.py|developer_evaluation\.py|review_evaluation\.py')
 VERIFIER_TIMEOUT_S = 1800
-REQUIRED_TOOLS = {'rust': ('rustc', 'clang'), 'python': ('python',), 'node': ('node',)}
 
 
 class HarnessError(Exception):
@@ -132,8 +136,11 @@ def run_lock(directory):
 
 
 def ollama_url():
-    import resident_model
-    return resident_model.OLLAMA_URL
+    """The inference endpoint, read the way the Rust runner reads it (OLLAMA_URL)."""
+    if str(ROOT / 'scripts') not in sys.path:
+        sys.path.insert(0, str(ROOT / 'scripts'))
+    import engine_address
+    return os.environ.get('OLLAMA_URL', engine_address.url()).rstrip('/')
 
 
 def model_digest(model, url):
@@ -198,39 +205,10 @@ REVIEW_MODEL = None
 BRIEF = True
 # --no-acceptance: the job without the acceptance-by-execution step, for comparison.
 ACCEPTANCE = True
-# --no-contract: the job without the acceptance checker's contract step (developer_checker), for comparison.
-CONTRACT = True
 # --no-shell: run_command as one allowlisted program without /bin/sh, as before 2026-10-24.
 SHELL = True
-# --delegate: Arc may hand focused questions to a fresh-context subagent (developer_subagent).
+# --delegate: Arc may hand focused questions to a fresh-context subagent.
 DELEGATE = False
-
-
-def job_class_for(contract, loop):
-    """developer_runtime.developer_job_class with the app setting forced to `loop`, so the
-    bench measures exactly the class (and reviewer) the app would run."""
-    import developer_runtime
-    import developer_settings
-    original, original_review = developer_settings.engine, developer_runtime.review_model
-    developer_settings.engine = lambda: LOOPS[loop]
-    if REVIEW_MODEL:
-        developer_runtime.review_model = lambda: REVIEW_MODEL
-    try:
-        job_class = developer_runtime.developer_job_class(contract)
-        if not BRIEF and getattr(job_class, 'brief_first', False):
-            job_class = type(job_class.__name__, (job_class,), {'brief_first': False})
-        if not ACCEPTANCE and getattr(job_class, 'acceptance_first', False):
-            job_class = type(job_class.__name__, (job_class,), {'acceptance_first': False})
-        if not CONTRACT and getattr(job_class, 'contract_first', False):
-            job_class = type(job_class.__name__, (job_class,), {'contract_first': False})
-        if not SHELL and getattr(job_class, 'shell', False):
-            job_class = type(job_class.__name__, (job_class,), {'shell': False})
-        if DELEGATE:
-            job_class = type(job_class.__name__, (job_class,), {'delegate': True})
-        return job_class
-    finally:
-        developer_settings.engine = original
-        developer_runtime.review_model = original_review
 
 
 def routed_body(task, request):
@@ -247,45 +225,13 @@ def routed_body(task, request):
     return body
 
 
-async def run_job(task, request, model, loop, project, evidence, log):
-    """Returns the job result (history and transcript written to `evidence`)."""
-    from developer_intent import developer_request
-    from developer_workspace import Workspace
-    contract = developer_request(routed_body(task, request))
-    if not contract:
-        raise HarnessError('request_not_selected: developer_request() returned no contract')
-    if contract.get('skill_error'):
-        raise HarnessError(f'request_rejected: {contract["skill_error"]}')
-    job_class = job_class_for(contract, loop)
-    workspace = Workspace(project)
-    admission = await workspace.admission()
-    if not admission.get('ok'):
-        raise HarnessError(f'workspace admission failed: {admission.get("reason")}')
-    tools = admission['prerequisites']['tools']
-    missing = [name for name in REQUIRED_TOOLS.get(contract['runtime'], ()) if not tools.get(name)]
-    if missing:
-        raise HarnessError(f'project_prerequisite_missing: {", ".join(missing)}')
-    started = time.monotonic()
+def no_job_runner(task, request, model, loop, project, evidence, log):
+    """run_task's default: the Python job left the repository (2026-11-29); run_rust.py supplies the Rust one."""
+    raise HarnessError(NO_PYTHON_JOB)
 
-    async def notify(text):
-        log(f'{(time.monotonic() - started) / 60:6.1f} min  {text}')
 
-    job = job_class(workspace, contract, model, notify=notify)
-    review = getattr(job_class, 'review_v2_model', None)
-    log(f'job class {job_class.__name__}, runtime {contract["runtime"]}, review model {review or model}')
-    try:
-        result = await job.run()
-    finally:
-        transcript = getattr(job, 'messages', None)
-        if transcript:
-            write_json(evidence / 'transcript.json', transcript)
-    payload = result.pop('payload', None)
-    if payload and result.get('name'):
-        (evidence / Path(result['name']).name).write_bytes(payload)
-    result['review_model'] = review or model
-    result['job_class'] = job_class.__name__
-    result['contract'] = {key: contract.get(key) for key in ('runtime', 'role', 'request_sha256', 'limit_s')}
-    return result
+NO_PYTHON_JOB = ('bench/run.py runs no job itself since 2026-11-29 (the Python job left the repository): '
+                 'run python3 tests/rust_port/bench/run_rust.py with the same arguments')
 
 
 def run_verifier(verifier, project, keep, python=sys.executable, timeout=VERIFIER_TIMEOUT_S):
@@ -313,56 +259,6 @@ def run_verifier(verifier, project, keep, python=sys.executable, timeout=VERIFIE
     detail = 'timeout' if code is None else f'exit {code}'
     tail = (stderr.strip().splitlines() or stdout.strip().splitlines() or [''])[-1]
     return {'verdict': 'error', 'summary': f'verifier error ({detail}): {tail[:400]}', 'seconds': seconds}
-
-
-# Chat-side tasks (kind "chat", M1.4) --------------------------------------------------------
-
-def chat_inputs(task, target):
-    """The attachments the person sends, made by the task's verifier (`--inputs`)."""
-    done = subprocess.run([sys.executable, '-B', str(verifier_path(task)), '--inputs', str(target)],
-                          capture_output=True, text=True, timeout=300)
-    if done.returncode != 0 or not all((Path(target) / name).is_file() for name in task.get('attachments', ())):
-        raise HarnessError('chat inputs not made: ' + (done.stdout + done.stderr).strip()[-300:])
-
-
-async def run_chat_command(task, command, inputs, out):
-    """One command in a fresh per-chat sandbox, exactly as the app runs it; outputs copied to `out`."""
-    import chat_commands
-    root = Path(tempfile.mkdtemp(prefix='bench-chat-'))
-    try:
-        sandbox = chat_commands.ChatSandbox(root / 'chat')
-        for name in task.get('attachments', ()):
-            sandbox.add_input(chat_commands.safe_name(name), (Path(inputs) / name).read_bytes())
-        result, outputs = await sandbox.run(command)
-        Path(out).mkdir(parents=True, exist_ok=True)
-        for name, data in outputs:
-            (Path(out) / name).write_bytes(data)
-        return result
-    finally:
-        shutil.rmtree(root, ignore_errors=True)
-
-
-async def run_chat_job(task, request, model, loop, project, evidence, log, decide=None):
-    """The chat path: the agent's first action on the request with its attachments, then the
-    command in the chat sandbox. Another first action is the model's failure, recorded as such."""
-    import chat_agent
-    inputs = evidence / 'inputs'
-    chat_inputs(task, inputs)
-    files = [{'type': 'file', 'id': f'bench-{i}', 'name': name} for i, name in enumerate(task.get('attachments', ()))]
-    messages = chat_agent.conversation({'user_message': {'content': request, 'files': files}}, history=[])
-    agent = chat_agent.AGENT_MODELS.get(model, model)
-    decide = decide or (lambda m: chat_agent.first_action(m, model=agent))
-    try:
-        action = await asyncio.to_thread(decide, messages)
-    except chat_agent.AgentUnavailable as error:
-        return {'ok': False, 'reason': f'first_action_unavailable_{error}', 'agent_model': agent}
-    log(f'first action by {agent}: {action["route"]} {action.get("command", "")}')
-    if action['route'] != 'command':
-        return {'ok': False, 'reason': f'first_action_{action["route"]}', 'first_action': action, 'agent_model': agent}
-    result = await run_chat_command(task, action['command'], inputs, project)
-    return {'ok': bool(result.get('ok')), 'agent_model': agent, 'first_action': action,
-            'reason': None if result.get('ok') else (result.get('reason') or f'exit_{result.get("exit_code")}'),
-            'stdout': (result.get('stdout') or '')[-2000:], 'stderr': (result.get('stderr') or '')[-2000:]}
 
 
 def has_sources(project):
@@ -401,15 +297,23 @@ def classify(job, verifier, engine_lines):
 
 # Delivery label --------------------------------------------------------------------------
 
+def labelled_verified(job):
+    """Whether the old app would have opened the delivery with "Progetto verificato": the job
+    delivered, no review concern is open, and the acceptance state is `observed_pass` (the rule of
+    the removed Python checker, kept so results lines stay comparable). Since 2026-11-25 the host
+    labels nothing verified, so this is false for every new run."""
+    acceptance = (job or {}).get('acceptance') or {}
+    return bool((job or {}).get('ok')) and not (job or {}).get('review_concerns') \
+        and acceptance.get('state') == 'observed_pass'
+
+
 def delivery_label(job):
-    """(labelled_verified, acceptance) for a results row: whether the app would have said "Progetto
-    verificato" (developer_checker.labelled_verified, the function the chat uses) and the checker's
-    state and reason, or None when the job carries no acceptance."""
-    import developer_checker
+    """(labelled_verified, acceptance) for a results row: labelled_verified above, and the
+    acceptance state and reason, or None when the job carries no acceptance."""
     acceptance = job.get('acceptance')
     acceptance = ({'state': acceptance.get('state'), 'reason': acceptance.get('reason')}
                   if isinstance(acceptance, dict) else None)
-    return bool(developer_checker.labelled_verified(job)), acceptance
+    return labelled_verified(job), acceptance
 
 
 def summary(lines):
@@ -449,7 +353,7 @@ def append_result(results, line):
 
 
 def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, results=RESULTS,
-             job_runner=run_job, verifier_runner=run_verifier, engine_offset=log_offset,
+             job_runner=no_job_runner, verifier_runner=run_verifier, engine_offset=log_offset,
              engine_errors=engine_failures, today=None, echo=None):
     today = today or datetime.date.today().isoformat()
     evidence = evidence_dir(out_root, task['id'], model, loop, today)
@@ -462,8 +366,6 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
             progress.write(f'{datetime.datetime.now():%H:%M:%S} {line}\n')
 
     verifier = verifier_path(task)
-    if task.get('kind') == 'chat' and job_runner is run_job:
-        job_runner, loop = run_chat_job, 'chat'
     offset = engine_offset()
     started = time.monotonic()
     verdict = None
@@ -508,16 +410,17 @@ def run_task(task, *, model, loop, git, digest, offline, out_root=OUTPUT, result
             'offline': offline, 'runner': RUNNER, 'notes': notes, **flags,
             **({'brief_language': os.environ['EARENDEL_BRIEF_LANGUAGE']} if os.environ.get('EARENDEL_BRIEF_LANGUAGE') else {}),
             **({} if SHELL else {'shell': False}),
-            **({} if CONTRACT else {'contract': False}),
             **({'delegate': True, 'delegations': [{key: row.get(key) for key in ('kind', 'turns', 'ok', 'reason')}
                                                   for row in job.get('history') or [] if row.get('phase') == 'delegate']}
                if DELEGATE else {}),
-            **({'docker_runs': sum(1 for row in job.get('history') or [] if row.get('backend') == 'docker')}
-               if sys.modules.get('developer_docker') and sys.modules['developer_docker'].FORCE else {})}
+}
     write_json(evidence / 'run.json', line)
     append_result(results, line)
     log(f'outcome {outcome}: {notes}')
     return line
+
+
+_OWN_RUN_TASK = run_task   # run_rust.py replaces run_task; main refuses to run without it
 
 
 # Main ------------------------------------------------------------------------------------
@@ -536,32 +439,32 @@ def main(argv=None):
                         help='skip running the program on the request examples and an independent oracle')
     parser.add_argument('--no-brief', action='store_true',
                         help='skip the spec-first brief (M1.8), to compare with runs made before it')
-    parser.add_argument('--no-contract', action='store_true',
-                        help='skip the acceptance checker\'s contract step (contract_first), to compare with runs before it')
+    parser.add_argument('--no-contract', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--no-shell', action='store_true',
                         help='run_command without /bin/sh (one allowlisted program), to compare with the shell')
     parser.add_argument('--delegate', action='store_true',
                         help='offer Arc the delegate tool (fresh-context subagents), to compare with runs without it')
-    parser.add_argument('--docker', action='store_true',
-                        help='run the job\'s project commands in the Docker toolchain image (developer_docker; '
-                             'needs scripts/setup-docker-toolchain.sh once), as if the setting were on')
+    parser.add_argument('--docker', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--allow-dirty', action='store_true',
                         help='run uncommitted scripts/bench/tests code (recorded as <sha>-dirty)')
     args = parser.parse_args(argv)
-    global REVIEW_MODEL, BRIEF, ACCEPTANCE, CONTRACT, SHELL, DELEGATE
+    # Options of the removed Python job: a clear refusal, never a traceback.
+    if args.docker:
+        parser.error('--docker is gone: the Docker backend was Python-only and left with the Python job (2026-11-29)')
+    if args.no_contract:
+        parser.error('--no-contract is gone: the acceptance checker\'s contract step was Python-only (2026-11-29)')
+    if run_task is _OWN_RUN_TASK:
+        raise SystemExit(NO_PYTHON_JOB)
+    global REVIEW_MODEL, BRIEF, ACCEPTANCE, SHELL, DELEGATE
     REVIEW_MODEL = args.review_model
     BRIEF = not args.no_brief
     ACCEPTANCE = not args.no_acceptance
-    CONTRACT = not args.no_contract
     SHELL = not args.no_shell
     DELEGATE = args.delegate
     if sys.version_info < (3, 11):
         raise SystemExit('Python >= 3.11 required (LEARNINGS: python3 may be Xcode 3.9); '
                          'use /opt/homebrew/bin/python3')
     sys.path.insert(0, str(ROOT / 'scripts'))
-    if args.docker:
-        import developer_docker
-        developer_docker.FORCE = True
     tasks = load_tasks(args.task)
     runnable = [task for task in tasks if verifier_path(task)]
     for task in tasks:

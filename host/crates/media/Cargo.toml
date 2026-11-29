@@ -10,6 +10,10 @@ publish.workspace = true
 # the engine's bundled whisper.cpp, keyframes through the local vision model. No new third-party code
 # beyond base64 (MIT/Apache-2.0, already in Cargo.lock).
 [dependencies]
+# Programs the host process starts inherit no stray descriptor (earendel-child).
+earendel-child = { path = "../child" }
+# The engine's address: one setting, one default (11434), the port the engine recorded.
+earendel-address = { path = "../address" }
 serde_json.workspace = true
 sha2.workspace = true
 libc.workspace = true

@@ -92,11 +92,18 @@ pub fn bundled_offline_packages(exe: &Path) -> Option<PathBuf> {
     mirror(&resources.join("offline-packages"))
 }
 
+/// The pack folder: `$EARENDEL_TOOLCHAINS`, else `$EARENDEL_SUPPORT_DIR/toolchains`, else the support
+/// folder's. The engine downloads Node into `<its support folder>/toolchains` (engine/src/mirror.rs),
+/// and its support folder follows `EARENDEL_SUPPORT_DIR`, as [`mirror_dir`] does.
 pub fn pack_dir() -> PathBuf {
-    match std::env::var_os(ENV).filter(|value| !value.is_empty()) {
-        Some(value) => PathBuf::from(value),
-        None => PathBuf::from(PyPath::new(&home()).join("Library/Application Support/Earendel/toolchains").as_string()),
-    }
+    pack_dir_from(std::env::var_os(ENV), std::env::var_os("EARENDEL_SUPPORT_DIR"), &home())
+}
+
+fn pack_dir_from(toolchains: Option<std::ffi::OsString>, support: Option<std::ffi::OsString>, home: &str) -> PathBuf {
+    let set = |v: Option<std::ffi::OsString>| v.filter(|v| !v.is_empty()).map(PathBuf::from);
+    set(toolchains)
+        .or_else(|| set(support).map(|d| d.join("toolchains")))
+        .unwrap_or_else(|| PathBuf::from(PyPath::new(home).join("Library/Application Support/Earendel/toolchains").as_string()))
 }
 
 /// The resolved path of `name` in the pack at `root`, when the manifest lists it and it passes
@@ -182,6 +189,17 @@ mod tests {
 
     fn manifest(root: &Path, tools: Value) {
         std::fs::write(root.join(MANIFEST), serde_json::to_vec(&serde_json::json!({"schema": 1, "tools": tools})).unwrap()).unwrap();
+    }
+
+    /// The engine puts Node in `<support>/toolchains`, its support folder following
+    /// `EARENDEL_SUPPORT_DIR`: the host looks in the same place.
+    #[test]
+    fn the_pack_follows_the_support_folder_as_the_engine_does() {
+        let os = |s: &str| Some(std::ffi::OsString::from(s));
+        assert_eq!(pack_dir_from(os("/t"), os("/s"), "/Users/p"), PathBuf::from("/t"));
+        assert_eq!(pack_dir_from(None, os("/s"), "/Users/p"), PathBuf::from("/s/toolchains"));
+        assert_eq!(pack_dir_from(os(""), os(""), "/Users/p"), PathBuf::from("/Users/p/Library/Application Support/Earendel/toolchains"));
+        assert_eq!(pack_dir_from(None, None, "/Users/p"), PathBuf::from("/Users/p/Library/Application Support/Earendel/toolchains"));
     }
 
     #[test]

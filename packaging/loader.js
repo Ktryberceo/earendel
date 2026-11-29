@@ -15,10 +15,73 @@
   window.__earendelEnglish = english;
 })();
 
+// One watcher of the page for the sections that react to Open WebUI's DOM changes (audit
+// 2026-11-29: each had its own MutationObserver, and the usage tooltip, the "+" menu and the avatars
+// scanned the whole document on every change while an answer streamed). Changes are gathered and
+// handed over once per animation frame, before the page is painted, with the nodes added since the
+// last frame; a hidden page (no frames) gets them within 100 ms. A section run alone (a test) has
+// no window.__earendelDom and keeps its own observer.
+(function () {
+  if (typeof window === "undefined" || typeof document === "undefined" || typeof MutationObserver !== "function" ||
+      !document.documentElement || window.__earendelDom) return;
+  var subscribers = [];
+  var added = [];
+  var queued = false;
+  var frame = 0;
+  var timer = 0;
+  function flush() {
+    if (!queued) return;
+    queued = false;
+    if (frame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(frame);
+    if (timer) clearTimeout(timer);
+    frame = timer = 0;
+    var batch = added;
+    added = [];
+    for (var i = 0; i < subscribers.length; i++) {
+      try { subscribers[i](batch); } catch (error) { if (typeof console !== "undefined" && console.error) console.error("earendel: page watcher", error); }
+    }
+  }
+  function schedule() {
+    if (queued) return;
+    queued = true;
+    if (typeof requestAnimationFrame === "function") frame = requestAnimationFrame(flush);
+    timer = setTimeout(flush, 100);
+  }
+  new MutationObserver(function (records) {
+    for (var i = 0; i < records.length; i++) {
+      var nodes = records[i].addedNodes;
+      for (var j = 0; nodes && j < nodes.length; j++) added.push(nodes[j]);
+    }
+    schedule();
+  }).observe(document.documentElement, {childList: true, subtree: true});
+  // The elements matching `selector` in or around the added nodes: each node's own nearest match
+  // (a text node set inside a matching element) and the matches inside it.
+  function within(nodes, selector) {
+    var found = [];
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      var element = node && node.nodeType === 1 ? node : node && node.parentElement;
+      if (!element || (element.isConnected === false)) continue;
+      var hit = typeof element.closest === "function" ? element.closest(selector) : null;
+      if (hit && found.indexOf(hit) < 0) found.push(hit);
+      if (node.nodeType === 1 && typeof element.querySelectorAll === "function") {
+        var inner = element.querySelectorAll(selector);
+        for (var k = 0; k < inner.length; k++) if (found.indexOf(inner[k]) < 0) found.push(inner[k]);
+      }
+    }
+    return found;
+  }
+  window.__earendelDom = {
+    on: function (callback) { subscribers.push(callback); },
+    within: within,
+    flush: flush,
+  };
+})();
+
 // Puts Scarica next to a file in the chat. Open WebUI loads this file.
 (function () {
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
-  var cache = { id: "", files: [], at: 0 };
+  var cache = { id: "", files: [], at: 0, shape: "" };
   var previewRequest = 0;
 
   function chatId() {
@@ -41,25 +104,36 @@
     return found;
   }
 
+  // The chat's files, read again only when the page shows something new (audit 2026-11-29: the
+  // whole chat was fetched every 5 s): another chat, another message, a turn that ends (its
+  // streaming cursor goes, or ResponseMessage.svelte draws the buttons of a done message: a job that
+  // showed only status lines never has the cursor), or a minute since the last read. A failed read
+  // keeps the list it had.
+  var REREAD_MS = 60000;
+  function shape() {
+    var boxes = document.querySelectorAll('[id^="message-"]');
+    var done = document.querySelectorAll(".buttons button");
+    var busy = typeof document.querySelector === "function" && document.querySelector("#response-content-container .animate-pulse");
+    return chatId() + "|" + boxes.length + "|" + done.length + "|" + (busy ? "busy" : "idle");
+  }
   function loadFiles() {
     var id = chatId();
     if (!id) return Promise.resolve([]);
-    var now = Date.now();
-    // A completed attachment must be discoverable on the next UI refresh.
-    // Keeping an empty result for 30 s hid verified files after processing.
-    if (cache.id === id && now - cache.at < 4000) return Promise.resolve(cache.files);
+    var now = shape();
+    var known = cache.id === id;
+    if (known && cache.shape === now && Date.now() - cache.at < REREAD_MS) return Promise.resolve(cache.files);
     return fetch("/api/v1/chats/" + id, { credentials: "include" })
       .then(function (response) {
-        if (!response.ok) return [];
+        if (!response.ok) throw new Error("chat " + response.status);
         return response.json();
       })
       .then(function (chat) {
         var files = filesOf(chat);
-        cache = { id: id, files: files, at: Date.now() };
+        cache = { id: id, files: files, at: Date.now(), shape: now };
         return files;
       })
       .catch(function () {
-        return [];
+        return known ? cache.files : [];
       });
   }
 
@@ -157,6 +231,18 @@
     showFile(target.url, target.name);
   }
 
+  function textType(type) {
+    return /^text\/|[/+](json|xml|javascript|ecmascript|x-sh|x-yaml|yaml|toml)\b/i.test(type || "");
+  }
+  function binaryType(type) {
+    return /^(audio|video|font)\/|^application\/(pdf|zip|gzip|x-gzip|x-tar|x-7z-compressed|x-rar-compressed|x-bzip2|vnd\.)/i.test(type || "");
+  }
+  function binary(head) {
+    if (head.indexOf("\u0000") !== -1) return true;
+    var bad = head.split("\uFFFD").length - 1;
+    return head.length > 0 && bad / head.length > 0.1;
+  }
+
   function showFile(url, name) {
     var pane = document.getElementById("earendel-file");
     if (!pane) {
@@ -207,7 +293,11 @@
     fetch(url, { credentials: "include" })
       .then(function (response) {
         if (!current()) return;
-        if (!response.ok) throw new Error("file");
+        if (!response.ok) {
+          var failure = new Error("file");
+          failure.status = response.status;
+          throw failure;
+        }
         var type = response.headers.get("content-type") || "";
         if (type.indexOf("image/") === 0) {
           return response.blob().then(function (blob) {
@@ -220,11 +310,29 @@
           });
         }
         return response.text().then(function (text) {
-          if (current()) body.textContent = text;
+          if (!current()) return;
+          // Bytes that are not text (a PDF, an archive) are not dumped into the pane; the person
+          // gets a short sentence and the file's download. A known binary type (PDF, archives,
+          // office files, media) never is text; a text type always is (a Latin-1 CSV decodes with a
+          // few U+FFFD); any other type is text unless it has a NUL or is over a tenth undecodable.
+          if (binaryType(type) || (!textType(type) && binary(text.slice(0, 4096)))) {
+            body.textContent = t("Questo file non si può mostrare qui.") + "\n\n";
+            var link = document.createElement("a");
+            link.href = url + (url.indexOf("?") === -1 ? "?" : "&") + "attachment=true";
+            link.setAttribute("download", name || "");
+            link.textContent = t("Scarica {{name}}", {name: name || "File"});
+            link.style.cssText = "color:inherit;text-decoration:underline;font:600 15px/1.4 system-ui,sans-serif";
+            body.appendChild(link);
+            return;
+          }
+          body.textContent = text;
         });
       })
-      .catch(function () {
-        if (current()) body.textContent = t("Non sono riuscito ad aprire il file.");
+      .catch(function (error) {
+        if (!current()) return;
+        var status = error && error.status;
+        if (typeof console !== "undefined" && console.warn) console.warn("earendel: file preview failed", url, status || error);
+        body.textContent = status ? t("Non sono riuscito ad aprire il file (HTTP {{status}}).", {status: status}) : t("Non sono riuscito ad aprire il file.");
       });
   }
 
@@ -387,37 +495,90 @@
     paint();
   }
   function level(id) {
-    return LEVELS.filter(function (l) { return l.id === id; })[0] || LEVELS[LEVELS.length - 1];
+    return LEVELS.filter(function (l) { return l.id === id; })[0] || AUTO;
   }
-  function header() {
+  // What a request for `model` carries, checked at the moment it is sent (audit 2026-11-29: a level
+  // the model does not have went out between a change of model and the next repair, and a stored
+  // effort before the table loaded). With the table known it is always one of the model's own levels
+  // or Automatico: a level it lacks becomes its nearest, Off on a model that cannot stop thinking is
+  // On. Without the table (the engine never answered) only the rows the menu shows can be chosen:
+  // Automatico, On and Off, which the engine maps for every model (thinking.rs `apply`).
+  function header(model) {
     var value = current();
-    if (!value.on) return "spento";
-    if (value.level === "auto" || value.level === "acceso") return value.level;
-    return "effort:" + value.level;
+    var row = table && table[model];
+    var levels = row && Array.isArray(row.levels) ? row.levels.map(function (l) { return l && l.id; }) : null;
+    if (!value.on) return !levels || levels.indexOf("spento") >= 0 ? "spento" : "acceso";
+    // A model the table does not list has the menu's own rows (Automatico, On): a named effort known
+    // from another model is never sent to it.
+    var id = value.level;
+    var own = levelsOf(model);
+    if (!own.some(function (l) { return l.id === id; })) id = nearest(own, LEVELS, id);
+    if (id === "auto" || id === "acceso") return id;
+    return "effort:" + id;
   }
 
   // The engine's table, once and then every minute (a model downloaded or chosen with «Usa per»).
   var tableAt = 0;
-  function loadTable() {
-    if (Date.now() - tableAt < 60000) return;
+  var failedAt = 0;
+  var loading = null;
+  function loadTable(force) {
+    if (loading) return loading;
+    if (!force && Date.now() - tableAt < 60000) return Promise.resolve();
     tableAt = Date.now();
     var token = "";
     try { token = localStorage.getItem("token") || ""; } catch (e) { /* none */ }
     try {
-      Promise.resolve(original.call(window, "/earendel/reasoning", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" }))
+      loading = Promise.resolve(original.call(window, "/earendel/reasoning", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" }))
         .then(function (r) { return r && r.ok && typeof r.json === "function" ? r.json() : null; })
-        .then(function (body) { if (body && body.models && typeof body.models === "object") { table = body.models; follow(true); } })
-        .catch(function () { /* the four chat levels */ });
-    } catch (e) { /* the four chat levels */ }
+        .then(function (body) {
+          if (body && body.models && typeof body.models === "object") { table = body.models; follow(true); }
+          else retrySoon();
+        })
+        .catch(retrySoon)
+        .then(function () { loading = null; });
+      return loading;
+    } catch (e) { retrySoon(); return Promise.resolve(); }
   }
-  // The menu follows the selected model; a level it does not have becomes its nearest.
+  // Not known yet: asked again in 5 s, not a minute later (and not every second where it never answers).
+  function retrySoon() {
+    tableAt = Date.now() - 55000;
+    failedAt = Date.now();
+  }
+  // Before a chat request: the table, asked now if it is not known (unless it failed in the last
+  // 5 s), waited for at most READY_MS. A status call to the host, never the model's answer.
+  var READY_MS = 3000;
+  function ready() {
+    if (table) return Promise.resolve();
+    if (!loading && failedAt && Date.now() - failedAt < 5000) return Promise.resolve();
+    var asked = loading || loadTable(true);
+    if (typeof setTimeout !== "function") return asked;
+    return Promise.race([asked, new Promise(function (resolve) { setTimeout(resolve, READY_MS); })]);
+  }
+  // The model the request is for: its body's own (Open WebUI writes it), else the selector's.
+  function modelOf(request) {
+    try {
+      return request.clone().text().then(function (text) {
+        var body = JSON.parse(text || "{}");
+        return body && typeof body.model === "string" && body.model ? body.model : selectedModel();
+      }).catch(function () { return selectedModel(); });
+    } catch (e) {
+      return Promise.resolve(selectedModel());
+    }
+  }
+
+  // The menu follows the selected model; a level it does not have becomes its nearest. That repair
+  // also runs, once the table is known, for a chat opened on the same model with a level the model
+  // lacks, so the label and what is sent agree.
   var shownModel = null;
   function follow(force) {
     var model = selectedModel();
-    if (!force && model === shownModel) return;
+    var changed = force || model !== shownModel;
+    if (!changed && !table) return;
     var before = LEVELS;
-    LEVELS = levelsOf(model);
-    shownModel = model;
+    if (changed) {
+      LEVELS = levelsOf(model);
+      shownModel = model;
+    }
     var value = current();
     if (value.level !== "auto" && !LEVELS.some(function (l) { return l.id === value.level; })) {
       var id = chatId();
@@ -425,7 +586,7 @@
       if (id) write(PREFIX + id, moved);
       write(NEXT, moved);
     }
-    if (menu) rebuild();
+    if (changed && menu) rebuild();
   }
 
   var original = window.fetch;
@@ -433,10 +594,13 @@
     var url = new URL(input instanceof Request ? input.url : input, location.href);
     var method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
     if (url.origin === location.origin && method === "POST" && /\/chat\/completions$/.test(url.pathname)) {
+      var self = this;
       var request = new Request(input, init);
-      var headers = new Headers(request.headers);
-      headers.set("X-Earendel-Thinking", header());
-      return original.call(this, new Request(request, { headers: headers }));
+      return Promise.all([ready(), modelOf(request)]).then(function (got) {
+        var headers = new Headers(request.headers);
+        headers.set("X-Earendel-Thinking", header(got[1]));
+        return original.call(self, new Request(request, { headers: headers }));
+      });
     }
     return original.apply(this, arguments);
   };
@@ -614,22 +778,41 @@
     });
   }
 
+  // An Open WebUI anchor that stopped matching (a new release renamed a class): said once in the
+  // console with the control's name, and the control is shown in a fallback place (audit 2026-11-29).
+  var warned = {};
+  function missing(control, selector) {
+    if (warned[control]) return;
+    warned[control] = true;
+    if (typeof console !== "undefined" && console.warn) console.warn("earendel: " + control + ": Open WebUI's " + selector + " not found; shown in a fallback place");
+  }
+
   // Beside Open WebUI 0.11.4's model selector (MessageInput.svelte: the composer's "self-end" group
-  // starts with it); the composer re-renders, so the control is put back when it goes missing.
+  // starts with it); the composer re-renders, so the control is put back when it goes missing. When
+  // the group is gone for MISSES checks in a row (not a re-render), the control goes at the end of
+  // the composer, so the level that is sent stays in sight, and returns beside the model when the
+  // group does. The table and the repair of a lacking level never depend on where it is drawn.
+  var MISSES = 3;
+  var misses = 0;
   function ensure() {
+    loadTable();
+    follow(false);
     var container = document.getElementById("message-input-container");
     if (!container) return;
     var group = container.querySelector("div.self-end");
     var model = group && group.firstElementChild;
-    if (!model) return;
     style();
     if (!root) build();
     var id = chatId();
     // A chat's stored choice is never replaced while the table that may know it is still loading.
     if (id && !read(PREFIX + id) && (table || stored(PREFIX + id) === null)) write(PREFIX + id, current());
-    if (root.parentElement !== group || root.previousElementSibling !== model) group.insertBefore(root, model.nextSibling);
-    loadTable();
-    follow(false);
+    if (model) {
+      misses = 0;
+      if (root.parentElement !== group || root.previousElementSibling !== model) group.insertBefore(root, model.nextSibling);
+    } else if (++misses >= MISSES) {
+      missing("Ragionamento", "div.self-end (the model selector's group in #message-input-container)");
+      if (root.parentElement !== container) container.appendChild(root);
+    }
     paint();
   }
   setInterval(ensure, 1000);
@@ -733,15 +916,24 @@
     paint();
   }
   // The new chat's choice, once its id is in the address; another chat's own choice is kept.
+  // It goes only to a chat created from the new-chat screen (`created`); opening an existing chat
+  // drops it, so it neither leaks into that chat nor waits for the next new one.
+  var created = false;
   function carry() {
     var id = chatId();
     if (!id || pending === null) return;
-    if (stored(id) === null) set(pending);
+    if (created && stored(id) === null) set(pending);
     pending = null;
+    created = false;
   }
 
   var original = window.fetch;
   window.fetch = function (input, init) {
+    if (pending !== null && !chatId()) {
+      var made = new URL(input instanceof Request ? input.url : input, location.href);
+      var verb = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
+      if (made.origin === location.origin && verb === "POST" && /\/(chats\/new|chat\/completions)$/.test(made.pathname)) created = true;
+    }
     if (on()) {
       var url = new URL(input instanceof Request ? input.url : input, location.href);
       var method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
@@ -1003,6 +1195,10 @@
     "tasks completed": "attività completate",
     "{{COUNT}} Available Skills": "{{COUNT}} competenze disponibili"
   };
+  // Sentences Open WebUI 0.11.4 uses only as an aria-label (FileEntryRow, ModelItem, Selector,
+  // Placeholder). As visible text they would match anything that starts alike (a file called
+  // «Select all rows.sql»), so they are translated as a title, aria-label or placeholder only.
+  var LABELS = ["Select {{name}}", "Select {{modelName}} model", "Selected model: {{modelName}}", "Get information on {{name}} in the UI"];
   var exact = {};
   var patterns = [];
   Object.keys(IT).forEach(function (key) {
@@ -1012,7 +1208,7 @@
       if (index % 2) { names.push(part); return "(.+?)"; }
       return part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     }).join("");
-    patterns.push({ re: new RegExp("^" + source + "$"), names: names, out: IT[key], fixed: key.replace(/\{\{\w+\}\}/g, "").length });
+    patterns.push({ re: new RegExp("^" + source + "$"), names: names, out: IT[key], fixed: key.replace(/\{\{\w+\}\}/g, "").length , label: LABELS.indexOf(key) >= 0 });
   });
   // The most specific pattern first: "Select {{modelName}} model" before "Select {{name}}".
   patterns.sort(function (a, b) { return b.fixed - a.fixed; });
@@ -1021,13 +1217,15 @@
     try { return /^it/i.test(localStorage.getItem("locale") || document.documentElement.lang || ""); } catch (e) { return false; }
   }
 
-  function say(value) {
+  // `visible` is true for text shown on the page: the label-only sentences are not read into it.
+  function say(value, visible) {
     if (typeof value !== "string") return null;
     var trimmed = value.trim();
     if (!trimmed) return null;
     var done = exact[trimmed];
     if (done === undefined) {
       for (var i = 0; i < patterns.length && done === undefined; i++) {
+        if (visible === true && patterns[i].label) continue;
         var match = patterns[i].re.exec(trimmed);
         if (!match) continue;
         done = patterns[i].out;
@@ -1038,20 +1236,37 @@
   }
 
   var ATTRIBUTES = ["title", "aria-label", "placeholder"];
-  function translate(node) {
-    if (!node) return;
+  // Only Open WebUI's own words are translated, never what the person or Arc wrote: with the chat in
+  // Italian «Delete the build folder» typed in the composer became «Elimina the build folder» under
+  // the caret, and that was sent; the same line in an answer was shown translated (audit 2026-11-29).
+  // Nothing inside these is touched, text or attribute (Open WebUI 0.11.4): the composer and any
+  // field being typed in, a message's text (.markdown-prose in UserMessage and ContentRenderer, the
+  // plain div when Markdown is off), code and command output, Earendel's diff cards, a session's
+  // title in the sidebar. The holder's own title, aria-label and placeholder are chrome and stay
+  // translated, as do a message's buttons, which sit outside its text.
+  var CONTENT = '#chat-input, [contenteditable]:not([contenteditable="false"]), textarea, input, .markdown-prose, ' +
+    '[id^="message-"] div.whitespace-pre-wrap, pre, code, .earendel-diff, #sidebar-chat-item';
+  function written(node) {
+    var parent = node.parentElement || node.parentNode;
+    return !!(parent && typeof parent.closest === "function" && parent.closest(CONTENT));
+  }
+  // `known` is true only from the walk below, which has already looked above the node; an observer
+  // hands over the node alone (and forEach an index), so the ancestors are checked here.
+  function translate(node, known) {
+    if (!node || (node.nodeType !== 1 && node.nodeType !== 3)) return;
+    if (known !== true && written(node)) return;
     if (node.nodeType === 3) {
-      var text = say(node.nodeValue);
+      var text = say(node.nodeValue, true);
       if (text !== null) node.nodeValue = text;
       return;
     }
-    if (node.nodeType !== 1) return;
     ATTRIBUTES.forEach(function (name) {
       var value = node.getAttribute(name);
       var next = value === null ? null : say(value);
       if (next !== null) node.setAttribute(name, next);
     });
-    for (var child = node.firstChild; child; child = child.nextSibling) translate(child);
+    if (typeof node.matches === "function" && node.matches(CONTENT)) return;
+    for (var child = node.firstChild; child; child = child.nextSibling) translate(child, true);
   }
 
   function start() {
@@ -1119,8 +1334,16 @@
     input.focus();
   }
 
-  function enter(input) {
-    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+  // The row of exactly this model, once the menu's filter has drawn it, is clicked; Enter would
+  // take whatever row the menu has highlighted. If it never appears (about 0.5 s), nothing is
+  // picked and the search stays for the person to see.
+  function choose(box, id, tries) {
+    if (!document.body.contains(box)) return;
+    var rows = box.querySelectorAll("button[role=option][data-value]");
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute("data-value") === id) { rows[i].click(); return; }
+    }
+    if (tries > 0) setTimeout(function () { choose(box, id, tries - 1); }, 30);
   }
 
   function style() {
@@ -1135,7 +1358,14 @@
       ".earendel-rail img{width:18px;height:18px;border-radius:5px}" +
       ".earendel-rail .all{font-size:13px;line-height:1}" +
       "[" + MARK + "] button[role=option] img{border-radius:4px!important}" +
-      ".earendel-jump{margin-left:6px;font-size:10.5px;line-height:1;padding:2px 4px;border-radius:4px;border:1px solid rgba(128,128,128,.3);opacity:.7}" +
+      ".earendel-jump{margin-left:6px;font-size:10.5px;line-height:1;padding:2px 4px;border-radius:4px;border:1px solid rgba(128,128,128,.3);opacity:.7;white-space:nowrap;flex:none;align-self:center}" +
+      // An Arc row: the level, then the model on a smaller, dimmer line, both inside the row's 32 px
+      // (the menu's virtual list counts rows of 32 px); the name's tooltip target may shrink.
+      "[" + MARK + "] button[role=option] .min-w-0>div{min-width:0}" +
+      "[data-earendel-arc] .min-w-0 .line-clamp-1{display:none}" +
+      ".earendel-arc-name{display:flex;flex-direction:column;min-width:0}" +
+      ".earendel-arc-name>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:15px}" +
+      ".earendel-arc-name>span+span{font-size:11px;line-height:13px;opacity:.6}" +
       ".earendel-foot{display:flex;align-items:center;gap:8px;padding:6px 8px 4px;font-size:11px;opacity:.75}" +
       ".earendel-foot i{display:block;width:70px;height:4px;border-radius:2px;background:rgba(128,128,128,.25);overflow:hidden}" +
       ".earendel-foot i b{display:block;height:100%;background:currentColor}";
@@ -1206,6 +1436,30 @@
     box.appendChild(line);
   }
 
+  // An Arc row's two lines (the level, the model it serves) beside the menu's own name, hidden by the
+  // style; a row given another model loses them. Unchanged lines are not written again.
+  function arc(row) {
+    var names = window.__earendelArcNames;
+    var parts = names && names.parts ? names.parts(row.getAttribute("data-value")) : null;
+    var lines = row.querySelector(".earendel-arc-name");
+    var name = row.querySelector(".line-clamp-1");
+    if (!parts || !name || !name.parentNode) {
+      if (lines) lines.remove();
+      if (row.hasAttribute("data-earendel-arc")) row.removeAttribute("data-earendel-arc");
+      return;
+    }
+    if (!lines) {
+      lines = document.createElement("span");
+      lines.className = "earendel-arc-name";
+      lines.appendChild(document.createElement("span"));
+      lines.appendChild(document.createElement("span"));
+      name.parentNode.insertBefore(lines, name);
+    }
+    if (lines.children[0].textContent !== parts.level) lines.children[0].textContent = parts.level;
+    if (lines.children[1].textContent !== parts.model) lines.children[1].textContent = parts.model;
+    if (!row.hasAttribute("data-earendel-arc")) row.setAttribute("data-earendel-arc", "");
+  }
+
   // The rail's pressed button follows the search; the first nine models show their key.
   function paint(box, input) {
     var term = (input.value || "").trim().toLowerCase();
@@ -1213,6 +1467,7 @@
       b.setAttribute("aria-pressed", (b.getAttribute("data-term") || "").toLowerCase() === term ? "true" : "false");
     });
     Array.prototype.forEach.call(box.querySelectorAll("button[role=option][data-value]"), function (row) {
+      arc(row);
       var n = models.indexOf(row.getAttribute("data-value"));
       var hint = row.querySelector(".earendel-jump");
       if (n < 0 || n > 8) { if (hint) hint.remove(); return; }
@@ -1227,10 +1482,27 @@
     });
   }
 
+  // An Open WebUI anchor that stopped matching (a new release renamed a class): said once in the
+  // console with the control's name, and the control is shown in a fallback place (audit 2026-11-29).
+  var warned = {};
+  function missing(control, selector) {
+    if (warned[control]) return;
+    warned[control] = true;
+    if (typeof console !== "undefined" && console.warn) console.warn("earendel: " + control + ": Open WebUI's " + selector + " not found; shown in a fallback place");
+  }
+
+  // The open menu: Open WebUI 0.11.4's Selector box ("z-40") around its search field; else the
+  // nearest list or dialog around the field, else the field's grandparent.
   function current() {
     var input = document.getElementById("model-search-input");
     if (!input) return null;
     var box = input.closest ? input.closest("div.z-40") : null;
+    if (!box) {
+      ['[role="dialog"]', '[role="menu"]', '[role="listbox"]'].some(function (role) { box = input.closest ? input.closest(role) : null; return !!box; });
+      var up = input.parentElement || input.parentNode;
+      box = box || (up && (up.parentElement || up.parentNode)) || null;
+      if (box) missing("Model menu rail", "div.z-40 (the model selector's box)");
+    }
     return box ? { box: box, input: input } : null;
   }
 
@@ -1250,7 +1522,7 @@
     paint(open.box, open.input);
   }
 
-  // ⌘1…⌘9 while the menu is open: the model is searched by its id and chosen with the menu's Enter.
+  // ⌘1…⌘9 while the menu is open: the model is searched by its id and its own row is chosen.
   window.addEventListener("keydown", function (e) {
     if (!e.metaKey || e.altKey || e.ctrlKey || !/^[1-9]$/.test(e.key || "")) return;
     var open = current();
@@ -1260,10 +1532,11 @@
     e.preventDefault();
     e.stopPropagation();
     search(open.input, id);
-    setTimeout(function () { enter(open.input); }, 30);
+    setTimeout(function () { choose(open.box, id, 16); }, 30);
   }, true);
 
-  new MutationObserver(ensure).observe(document.documentElement, { childList: true, subtree: true });
+  if (window.__earendelDom) window.__earendelDom.on(function () { ensure(); });
+  else new MutationObserver(ensure).observe(document.documentElement, { childList: true, subtree: true });
   window.__earendelPicker = { ensure: ensure, family: family, models: function () { return models; }, reload: function () { loadedAt = 0; } };
 })();
 
@@ -1284,6 +1557,94 @@
     }
     return original.apply(this, arguments);
   };
+})();
+
+// Arc's three models by the model each uses now (founder, 2026-11-29: the menu said «Arc Heavy
+// (qwen3.6:35b-coding)», the caller's name, while Inkling 2 Mini Q8_0 served it). The engine says what
+// each level serves (GET /earendel/status → downloads: label, title, quant, also after «Usa per»): the
+// chat's model list (/api/models) gets «Arc Heavy · Inkling 2 Mini Q8_0» as each Arc model's name, so the
+// menu, the composer and the line under an answer say it; Open WebUI's tooltips that add the id
+// («name (id)», the id alone on the icon) lose it. The engine not answering: the names stay as stored.
+// These labels say «Q8» for the engine's «Q8_0» (too long for the menu, 2026-11-29); the tooltips keep
+// the full value, and the menu's rows show the level and the model on two lines (the picker, parts()).
+(function () {
+  if (typeof window === "undefined" || typeof window.fetch !== "function" || typeof Response === "undefined") return;
+  var original = window.fetch;
+  var names = {};
+  var full = {};
+  var parts = {};
+  var loadedAt = 0;
+  function short(quant) { return String(quant || "").replace(/^(Q\d+)_0$/i, "$1"); }
+  function token() { try { return localStorage.getItem("token") || ""; } catch (e) { return ""; } }
+  function load() {
+    if (Date.now() - loadedAt < 15000) return Promise.resolve(names);
+    loadedAt = Date.now();
+    return Promise.resolve(original.call(window, "/earendel/status", { headers: { Authorization: "Bearer " + token() }, credentials: "same-origin" }))
+      .then(function (r) { return r && r.ok ? r.json() : null; })
+      .then(function (status) {
+        var rows = (status && status.downloads && status.downloads.models) || [];
+        var found = {}, whole = {}, split = {};
+        rows.forEach(function (m) {
+          if (!m || !m.name || !m.label || !m.title || ["light", "medium", "heavy"].indexOf(m.role) < 0) return;
+          var q = short(m.quant);
+          found[m.name] = m.label + " · " + m.title + (q ? " " + q : "");
+          whole[m.name] = m.label + " · " + m.title + (m.quant ? " " + m.quant : "");
+          split[m.name] = { level: m.label, model: m.title + (q ? " · " + q : "") };
+        });
+        if (Object.keys(found).length) { names = found; full = whole; parts = split; }
+        return names;
+      })
+      .catch(function () { return names; });
+  }
+  window.fetch = function (input, init) {
+    var url = typeof input === "string" ? input : (input && input.url) || "";
+    var path = "";
+    try { path = new URL(url, location.origin).pathname; } catch (e) { path = url; }
+    var reply = original.apply(this, arguments);
+    if (path !== "/api/models" || ((init && init.method) || "GET").toUpperCase() !== "GET") return reply;
+    return Promise.all([reply, load()]).then(function (both) {
+      var response = both[0];
+      if (!response || !response.ok || !Object.keys(names).length || typeof response.clone !== "function") return response;
+      return response.clone().json().then(function (body) {
+        var changed = false;
+        (body && body.data || []).forEach(function (m) {
+          if (m && names[m.id] && m.name !== names[m.id]) { m.name = names[m.id]; changed = true; }
+        });
+        return changed ? new Response(JSON.stringify(body), { status: response.status, headers: { "Content-Type": "application/json" } }) : response;
+      }).catch(function () { return response; });
+    });
+  };
+  function tooltip(text) {
+    var ids = Object.keys(names);
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      if (text === id || (text === names[id] && full[id] !== text)) return full[id];
+      var tail = " (" + id + ")";
+      if (text.length > tail.length && text.slice(-tail.length) === tail) {
+        var rest = text.slice(0, -tail.length);
+        return rest === names[id] ? full[id] : rest;
+      }
+    }
+    return null;
+  }
+  function rewriteAll(found) {
+    for (var i = 0; i < found.length; i++) {
+      var box = found[i];
+      if (box.children && box.children.length) continue;
+      var text = String(box.textContent || "").trim();
+      var words = tooltip(text);
+      if (words !== null && words !== text) box.textContent = words;
+    }
+  }
+  if (window.__earendelDom) {
+    var dom = window.__earendelDom;
+    dom.on(function (nodes) { if (nodes.length) rewriteAll(dom.within(nodes, ".tippy-content, .tippy-content *")); });
+  } else if (typeof MutationObserver === "function" && typeof document !== "undefined" && document.documentElement) {
+    new MutationObserver(function () { rewriteAll(document.querySelectorAll(".tippy-content, .tippy-content *")); })
+      .observe(document.documentElement, {childList: true, subtree: true});
+  }
+  window.__earendelArcNames = { load: load, tooltip: tooltip, names: function () { return names; },
+    parts: function (id) { return parts[id] || null; } };
 })();
 
 // Chat header (chat.css makes it solid): a hairline once the messages scroll under it.
@@ -1309,10 +1670,15 @@
 // It sits where Open WebUI 0.11 draws the host's line (final7: it was left of Arc's logo): in the
 // answer's text column, under the name, as the first child of ".chat-assistant > div", in the same
 // type as StatusItem.svelte, so the handover does not move it.
+// It goes only on evidence, never on a clock (audit 2026-11-29: it went 2.5 s after the chat's id
+// appeared although the host had posted nothing, and it counted on over an error the host wrote into
+// a 200 answer): the request failed; the host's line is drawn; the answer's content
+// (ResponseMessage.svelte #response-content-container) has text, which is also where Error.svelte
+// shows an error the host recorded; or the answer is finished with nothing in it (no text and no
+// streaming cursor, the "animate-pulse" span shown while the message is not done).
 (function () {
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var ROUTING = t("Arc legge la richiesta e sceglie cosa fare.");  // handle.rs, phase "instradamento"
-  var HANDOVER_MS = 2500;
   var pending = {};
 
   function clock(ms) {
@@ -1336,19 +1702,37 @@
   var original = window.fetch;
   window.fetch = function (input, init) {
     var id = newSession(input, init);
-    if (id) pending[id] = { sent: Date.now(), line: null, chatAt: 0 };
-    return original.apply(this, arguments);
+    if (id) pending[id] = { sent: Date.now(), line: null };
+    var answer = original.apply(this, arguments);
+    // A request that fails stops the line: it must not count on as if Arc were still reading.
+    if (id && answer && typeof answer.then === "function") {
+      answer.then(function (response) { if (response && response.ok === false) drop(id); }, function () { drop(id); });
+    }
+    return answer;
   };
+
+  function drop(id) {
+    var item = pending[id];
+    if (!item) return;
+    if (item.line) item.line.remove();
+    delete pending[id];
+  }
+
+  // The answer has spoken for itself: text (an answer or Open WebUI's error box), or finished empty.
+  function answered(box) {
+    var content = box && typeof box.querySelector === "function" ? box.querySelector("#response-content-container") : null;
+    if (!content) return false;
+    if (String(content.textContent || "").trim()) return true;
+    return !content.querySelector(".animate-pulse");
+  }
 
   function tick() {
     Object.keys(pending).forEach(function (id) {
       var item = pending[id];
       var now = Date.now();
-      if (!item.chatAt && /\/c\/[^/]+/.test(location.pathname)) item.chatAt = now;
       var box = document.getElementById("message-" + id);
-      if ((item.chatAt && now - item.chatAt >= HANDOVER_MS) || now - item.sent > 600000) {
-        if (item.line) item.line.remove();
-        delete pending[id];
+      if (answered(box)) {
+        drop(id);
         return;
       }
       var chat = box && box.getElementsByClassName("chat-assistant")[0];
@@ -1532,7 +1916,7 @@
     if (advanced()) {
       var parts = [];
       if (data.detail) parts.push(data.detail);
-      if (data.checks) parts.push("Verifiche: " + data.checks.passed + " riuscite, " + data.checks.failed + " fallite");
+      if (data.checks) parts.push(t("Verifiche: {{passed}} riuscite, {{failed}} fallite", {passed: data.checks.passed, failed: data.checks.failed}));
       if (parts.length) root.appendChild(element("div", "section detail", parts.join(" · ")));
     }
     return root;
@@ -1542,11 +1926,24 @@
     if (box) box.remove();
     box = null;
     shown = "";
+    drawnFor = "";
+  }
+
+  // A failed or slow answer (Open WebUI busy, a dropped request) keeps the stack drawn for this chat;
+  // only FAILURES answers in a row, or the host's own {active: false}, take it away.
+  var FAILURES = 5;
+  var failures = 0;
+  var drawnFor = "";
+  function failed(id) {
+    failures += 1;
+    if (drawnFor !== id || failures >= FAILURES) remove();
   }
 
   function render(id, data) {
+    failures = 0;
     var composer = document.getElementById("message-input-container");
     if (!composer || !composer.parentElement || !data || !data.active) return remove();
+    drawnFor = id;
     var key = JSON.stringify([id, data, folded(id), advanced()]);
     if (key !== shown || !box || !box.isConnected) {
       var next = build(id, data);
@@ -1561,14 +1958,22 @@
     style();
     var id = chatId();
     if (!id) return remove();
+    if (drawnFor && drawnFor !== id) remove();
     if (pending) return;
     pending = true;
     var token = stored("token") || "";
-    fetch("/earendel/sessions/" + id + "/stack", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" })
-      .then(function (response) { return response.ok ? response.json() : null; })
-      .then(function (data) { if (chatId() === id) render(id, data); })
+    // A status poll, not a model: an answer that has not come in 4 s is a failed one, so `pending`
+    // never sticks.
+    var abort = typeof AbortController === "function" ? new AbortController() : null;
+    var timer = abort ? setTimeout(function () { abort.abort(); }, 4000) : null;
+    var options = { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" };
+    if (abort) options.signal = abort.signal;
+    Promise.resolve()
+      .then(function () { return fetch("/earendel/sessions/" + id + "/stack", options); })
+      .then(function (response) { return response && response.ok ? response.json() : Promise.reject(new Error("no stack")); })
+      .then(function (data) { if (chatId() === id) render(id, data); }, function () { if (chatId() === id) failed(id); })
       .catch(function () { remove(); })
-      .then(function () { pending = false; });
+      .then(function () { if (timer) clearTimeout(timer); pending = false; });
   }
 
   setInterval(tick, 1000);
@@ -1601,7 +2006,11 @@
 
   window.__earendelPaintAvatars = paint;
   window.addEventListener("earendel-avatars", paint);
-  if (typeof MutationObserver === "function" && document.documentElement) {
+  // Once a frame through the page's watcher; the whole page, since Open WebUI may set an image's
+  // src back without adding a node.
+  if (window.__earendelDom) {
+    window.__earendelDom.on(paint);
+  } else if (typeof MutationObserver === "function" && document.documentElement) {
     var pending = false;
     new MutationObserver(function () {
       if (pending) return;
@@ -2092,8 +2501,15 @@
 // of steps is [id$=-detail-group] (its header button has an aria-label), a step is [id$=-tc] (header
 // div[role=button], its bordered box there only while open), the reasoning is a Collapsible: a
 // button[aria-expanded] without aria-label straight inside its root. A step whose box would be empty
-// (no input, no output) is marked once it is done and has nothing to open. A <details> a model writes
-// in an answer looks the same as reasoning on the page and is treated as reasoning.
+// (no input, no output) is marked once it is done and has nothing to open.
+// A plain <details> (the host's «Command run», «Command failed…» and finished plan, or one a model
+// writes in an answer) is the same Collapsible, with no mark of its kind on the page: only the header's
+// words differ. Collapsible.svelte prints its own titles for the reasoning («Thought for…», «Thought»,
+// «Thinking...», in Open WebUI's language: REASONING below has the English and the Italian ones, read
+// from its it-IT file: «Pensiero per…», «Pensiero», «Sto pensando...») and
+// the summary as written for anything else. Only a header with those words is the reasoning; every
+// other block stays in sight at every level, folded, and opens in Dettagliata. A title this list does
+// not know (another language) shows the reasoning folded in Normale: more than asked, never less.
 (function () {
   if (typeof window !== "undefined" && window.__earendelTranscript) return;
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
@@ -2102,6 +2518,7 @@
   var NAMES = {normal: t("Normale"), reasoning: t("Ragionamento"), detailed: t("Dettagliata")};
   var memory = {};
   var applied = {};
+  var REASONING = /^(?:Thought(?: for .+)?|Thinking\.\.\.|Pensiero(?: per .+)?|Sto pensando\.\.\.)$/;
 
   function chatId() {
     var match = String(location.pathname || "").match(/^\/c\/([A-Za-z0-9-]{1,64})/);
@@ -2148,6 +2565,19 @@
     return null;
   }
 
+  // A header's words, without its icons: the spinner of a block still running is an <svg> with a
+  // <style> inside, whose text would otherwise count as part of the title.
+  function words(node) {
+    var kids = node.childNodes;
+    if (!kids) return String(node.textContent || "");
+    var text = "";
+    for (var i = 0; i < kids.length; i++) {
+      if (kids[i].nodeType === 3) text += kids[i].nodeValue;
+      else if (kids[i].nodeType === 1 && !/^(svg|style)$/i.test(kids[i].tagName || "")) text += words(kids[i]);
+    }
+    return text;
+  }
+
   function blocks(root) {
     var found = [];
     var groups = root.querySelectorAll("[id$='-detail-group']");
@@ -2170,9 +2600,11 @@
       var holder = button.parentElement;
       var message = button.closest("[id^='message-']");
       if (!holder || holder.id || !message || button.closest(".earendel-diff, [id^='earendel']")) continue;
-      holder.classList.add("earendel-reasoning");
+      var thought = REASONING.test(words(button).replace(/\s+/g, " ").trim());
+      holder.classList.toggle("earendel-reasoning", thought);
+      // One count for both kinds, so a block keeps its key whatever its header says.
       counts[message.id] = (counts[message.id] || 0) + 1;
-      found.push({key: message.id + ":reasoning-" + counts[message.id], kind: "reasoning", head: button, open: button.getAttribute("aria-expanded") === "true"});
+      found.push({key: message.id + ":reasoning-" + counts[message.id], kind: thought ? "reasoning" : "details", head: button, open: button.getAttribute("aria-expanded") === "true"});
     }
     return found;
   }
@@ -2265,15 +2697,43 @@
     box.insertBefore(rule, first);
     mark(box, id);
   }
-  function wait(tries) {
+  // An Open WebUI anchor that stopped matching (a new release renamed a class): said once in the
+  // console with the control's name, and the control is shown in a fallback place (audit 2026-11-29).
+  var warned = {};
+  function missing(control, selector) {
+    if (warned[control]) return;
+    warned[control] = true;
+    if (typeof console !== "undefined" && console.warn) console.warn("earendel: " + control + ": Open WebUI's " + selector + " not found; shown in a fallback place");
+  }
+  // The menu that the «…» button opened when Open WebUI's 12.5rem DropdownMenu is not found: a menu
+  // that was not on the page before the click, shown, and not one of Earendel's own (the Ragionamento
+  // menu stays on <body>, hidden).
+  function menus() {
+    return Array.prototype.slice.call(document.querySelectorAll('.app-dropdown-menu, [role="menu"]'));
+  }
+  function anyMenu(before) {
+    var fresh = menus().filter(function (m) {
+      var own = String(m.id || "").indexOf("earendel") === 0 || (typeof m.closest === "function" && m.closest("[id^='earendel']"));
+      var hidden = typeof m.hasAttribute === "function" && m.hasAttribute("hidden");
+      return before.indexOf(m) < 0 && !own && !hidden;
+    });
+    return fresh.length ? fresh[fresh.length - 1] : null;
+  }
+  function wait(tries, before) {
     setTimeout(function () {
       var box = menu();
-      if (box) fill(box); else if (tries > 0) wait(tries - 1);
+      if (box) return fill(box);
+      if (tries > 0) return wait(tries - 1, before);
+      // No new menu: the click closed it. A new menu that is not the one expected: Open WebUI changed.
+      var other = anyMenu(before);
+      if (!other) return;
+      missing("Transcript view", ".app-dropdown-menu.max-w-[12.5rem] (the chat's «…» menu)");
+      fill(other);
     }, 50);
   }
   document.addEventListener("click", function (event) {
     var target = event.target;
-    if (target && target.closest && target.closest("#chat-context-menu-button")) wait(20);
+    if (target && target.closest && target.closest("#chat-context-menu-button")) wait(20, menus());
   }, true);
 
   document.addEventListener("earendel-appearance", function () { apply(); });
@@ -2314,7 +2774,10 @@
   }
 
   function tidy(root) {
-    var items = (root || document).querySelectorAll(ITEM);
+    tidyItems((root || document).querySelectorAll(ITEM));
+  }
+
+  function tidyItems(items) {
     for (var i = 0; i < items.length; i++) {
       var item = items[i];
       // The menu's own box (DropdownMenu.svelte) carries "[&>button]:h-[1.6875rem]" in its class and
@@ -2333,7 +2796,12 @@
     }
   }
 
-  if (typeof MutationObserver === "function" && document.documentElement) {
+  // Only the items the frame added (or whose label it changed): a menu is drawn when it opens.
+  if (typeof window !== "undefined" && window.__earendelDom) {
+    var dom = window.__earendelDom;
+    dom.on(function (nodes) { if (nodes.length) tidyItems(dom.within(nodes, ITEM)); });
+    tidy(document);
+  } else if (typeof MutationObserver === "function" && document.documentElement) {
     var pending = false;
     new MutationObserver(function () {
       if (pending) return;
@@ -2513,21 +2981,25 @@
     return false;
   }
   function arrive(records) {
+    var nodes = [];
+    records.forEach(function (record) { for (var i = 0; i < record.addedNodes.length; i++) nodes.push(record.addedNodes[i]); });
+    arriveNodes(nodes);
+  }
+  function arriveNodes(nodes) {
     if (Date.now() - started < 2000) return;
     var answers = document.getElementsByClassName("chat-assistant");
     var last = answers.length ? answers[answers.length - 1] : null;
     if (!last) return;
-    records.forEach(function (record) {
-      for (var i = 0; i < record.addedNodes.length; i++) {
-        var node = record.addedNodes[i];
-        if (node.nodeType !== 1 || !BLOCKS[node.tagName] || !last.contains(node) || inside(node, last)) continue;
-        node.classList.add("earendel-arrive");
-      }
-    });
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      if (node.nodeType !== 1 || !BLOCKS[node.tagName] || !last.contains(node) || inside(node, last)) continue;
+      node.classList.add("earendel-arrive");
+    }
   }
   function start() {
     style();
-    new MutationObserver(arrive).observe(document.body, {childList: true, subtree: true});
+    if (typeof window !== "undefined" && window.__earendelDom) window.__earendelDom.on(arriveNodes);
+    else new MutationObserver(arrive).observe(document.body, {childList: true, subtree: true});
   }
   if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
 })();
@@ -3127,7 +3599,10 @@
   }
 
   function rewrite(root) {
-    var found = (root || document).querySelectorAll(".tippy-content pre");
+    rewriteAll((root || document).querySelectorAll(".tippy-content pre"));
+  }
+
+  function rewriteAll(found) {
     for (var i = 0; i < found.length; i++) {
       var pre = found[i];
       if (pre.getAttribute("data-earendel-usage")) continue;
@@ -3138,8 +3613,12 @@
     }
   }
 
-  // In the observer itself, before the tooltip is painted: the raw numbers never show.
-  if (typeof MutationObserver === "function" && document.documentElement) {
+  // Before the tooltip is painted (the page's watcher hands over each frame's added nodes before the
+  // paint): the raw numbers never show. Only the tooltips the frame added are read.
+  if (typeof window !== "undefined" && window.__earendelDom) {
+    var dom = window.__earendelDom;
+    dom.on(function (nodes) { if (nodes.length) rewriteAll(dom.within(nodes, ".tippy-content pre")); });
+  } else if (typeof MutationObserver === "function" && document.documentElement) {
     new MutationObserver(function () { rewrite(document); }).observe(document.documentElement, {childList: true, subtree: true});
   } else {
     setInterval(function () { rewrite(document); }, 500);

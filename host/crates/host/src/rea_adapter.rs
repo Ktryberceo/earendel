@@ -88,9 +88,10 @@ pub fn canonical(value: &Value) -> Vec<u8> {
     Dumps::new().ascii(true).sorted(true).compact().dumps(value).into_bytes()
 }
 
-/// `json.dumps(str(path))`.
+/// `str(path)` as an SBPL string ([`earendel_sandbox::policy::quote`]: a name outside ASCII is
+/// written as itself, which SBPL reads).
 pub fn quote(path: &str) -> String {
-    Dumps::new().dumps(&Value::String(path.to_string()))
+    earendel_sandbox::policy::quote(path)
 }
 
 fn path_str(p: &Path) -> String {
@@ -1370,6 +1371,13 @@ fn components_ok(p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A folder outside ASCII is named as itself in the reader's policy (SBPL has no \u escape).
+    #[test]
+    fn the_readers_policy_names_a_folder_with_an_accent_as_itself() {
+        assert_eq!(quote("/Users/josè/Progetti/caffè"), "\"/Users/josè/Progetti/caffè\"");
+        assert_eq!(quote("^/tmp/a\\.b$"), "\"^/tmp/a\\\\.b$\"");
+    }
 
     #[test]
     fn own_process_identity_has_run_token() {

@@ -43,20 +43,44 @@ Outside this list, the chat bundle keeps `open-webui/serve.py` and `earendel_tab
 |---|---|---|
 | Detached host start (RUSTLAUNCH heredoc) | mac-setup.sh `ensure_task_loop` | `earendel-setup mac-setup spawn-detached LOG PIDFILE earendel-host`; the shell passes `EARENDEL_PYTHON` (`command -v python3`) and `EARENDEL_PYTHON_VERSION` (printed by the toolchain check) |
 | Detached engine start (ENGINELAUNCH heredoc) | mac-setup.sh `ensure_engine` | `earendel-setup mac-setup spawn-detached LOG - earendel-engine serve` |
-| Docker stack backup and restore: backup-state.py, backup-extract.py, check-backup.py and five heredocs | backup.sh, restore.sh, check-backup.sh, backup-common.sh | `earendel-setup backup-state`, `backup-extract`, `check-backup` and `backup-stage manifest\|contents\|format\|compare`; the scripts find `earendel-setup` through `earendel_setup` (EARENDEL_SETUP, beside the scripts, the checkout's build, the installed app) |
+| Docker stack backup and restore: backup-state.py, backup-extract.py, check-backup.py and five heredocs | backup.sh, restore.sh, check-backup.sh, backup-common.sh | removed on 2026-11-29 with the Docker path, scripts and subcommands alike; the window's backup (`earendel-setup backup`, native_backup.rs) keeps the safe extraction of backup-extract.py (`backup::extract`) |
 | Toolchain check (`sys.version_info >= (3, 10)`) | mac-setup.sh start | stays: it checks the interpreter the chat and Arc's programs use, and prints its version |
 
-Not verified here: a real Docker backup and restore round trip with the ported steps (the Rust
-functions have unit tests; the scripts' wiring is checked by `tests/test_backup_paths.py`). Inside
-the Qdrant count, `backup-state` still runs `python` in the Open WebUI container: that is the
-container's Python, not the app's.
 
 `tests/test_bundle_modules.py` is the ratchet: it fixes the Python the bundle ships (the chat side
 only) and the `python3` lines left in mac-setup.sh (the interpreter on PATH, the toolchain check and
-its location), and refuses any inline Python program there; `tests/test_backup_paths.py` refuses
-`python3` in the backup scripts.
+its location), and refuses any inline Python program there.
 
-The repository still holds the frozen host's sources and their Python tests as history.
-Deleting them is a separate cleanup: the chat-side files import nothing from them at top level
-(`reasoning.progress_of` imports `runtime_diagnostics` inside the function; only the Python host
-called it).
+## The repository after the cleanup (2026-11-29, branch `claude/python-fuori-430d69`)
+
+The frozen host's sources (40 modules in `scripts/`), the Python tests whose subject was only that
+code, the Python job's evaluations and the Python-vs-Rust differentials in `tests/rust_port/` left
+the repository; the private backup of the old history keeps them. The `.py` files left in `scripts/`
+and why each stays (`tests/test_bundle_modules.py` fixes this list):
+
+| Files | Why they stay |
+|---|---|
+| write_file_tool, see_image_filter, context_budget, calculator, frontend_prototype, developer_intent, rea_intent, file_contract, reasoning | the chat plug-ins (class c above), copied by `build-mac-app.sh` |
+| earendel_tabular, earendel_media, earendel_project_reply, open_webui_serve, patch_open_webui | the chat bundle (`bundle-open-webui.sh`) |
+| bundle_bytecode, bench_shingles | build steps: the bundle's bytecode; `bench_shingles.json` (the same hashes the old `developer_skill_learning.py bench-shingles` printed) |
+| i18n_strings, provider_logo_layout, pin_unity_mcp_server, prepare_toolchains, build-brand, build-brand-final, check-model-library, engine-residency-probe, list-mcp-tools, measure-connector-tokens, measure-local | developer tools (localisation check, logo layout, pins, toolchain pack, brand, measurements) |
+| engine_address | the engine's address for the developer tools above, bench tools and tests (one setting with one default, the same rule as host/crates/address) |
+| offline-packages/*.py, developer-support/leggi_dati.py | the offline mirror's build and the projects' helper |
+
+Later the same day (branch `claude/python-ultimi-fa9231`) the last nine frozen-host modules left:
+
+| File | What used it | Now |
+|---|---|---|
+| developer_checker, developer_acceptance | `bench/run.py` `delivery_label` (for `labelled_verified`) | the three-line rule lives in `bench/run.py`; the Rust job dropped acceptance on 2026-11-25 |
+| runtime_diagnostics, chat_context | `reasoning.progress_of`, which only the Python host called | `progress_of` removed from the plug-in; the export is `runtime_diagnostics.rs`, whose tests now also cover what only the Python tests checked (privacy, corrupt records, failure isolation, validation filter, Ollama sample) |
+| rea_job | `include_bytes!` in `rea_job.rs`, hashed into `host_sources_sha256` | the job hashes `rea_job.rs`, `rea_contract.rs` and `rea_intent.py` |
+| rea_contract | `tests/test_rea_contract.py` (51 tests), the only detailed tests of `rea_contract.rs` | the 51 tests are Rust integration tests (`host/crates/core/tests/rea_contract_*.rs`), all passing with the same expected values |
+| developer_workspace, developer_data, developer_memory | five Python test modules (`test_developer_workspace`, `test_developer_data`, `test_developer_data_workspace`, `test_developer_check_identity`, `test_sandbox_test_ports`), which exercised only the Python once the differentials left | the tests no Rust test held were ported (`host/crates/sandbox/tests/ported_*.rs`, `host/crates/data/tests/ported_data_workspace.rs`); modules and tests removed; `check.sh` no longer has a root-run module; the five program texts `host/crates/sandbox/tests/test_ports.rs` read from the Python test are fixtures in `host/crates/sandbox/tests/fixtures/test_ports/` |
+
+No module of the frozen Python host is left in the repository.
+
+`bench/run.py` lost its own Python job path (`run_job`, `run_chat_job`, `--docker`, `--no-contract`):
+alone it stops with a message naming `tests/rust_port/bench/run_rust.py`, which runs the Rust job.
+`bench/tools/earendel_bridge.py`, `bench/tools/claude_actor.py` and `bench/routing/evaluate.py` drove
+the Python job or chat agent and were removed; `bench/tools/mac128_campaign.sh` keeps its speed and
+bench steps, the bench now through `run_rust.py`.

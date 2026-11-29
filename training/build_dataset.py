@@ -64,8 +64,9 @@ def primary_checkout(root=ROOT):
 
 
 def tool_names():
-    import developer_tools
-    return {tool['function']['name'] for tool in developer_tools.TOOLS}, developer_tools.TOOLS
+    # The Rust job's tool schemas (the Python developer_tools.TOOLS left with the frozen host, 2026-11-29).
+    tools = json.loads((ROOT / 'host/crates/job/src/jobs_texts/tools_tools.json').read_text())
+    return {tool['function']['name'] for tool in tools}, tools
 
 
 def audited(results_path):

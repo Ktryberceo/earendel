@@ -4,7 +4,7 @@
 //! Every child goes through [`Sandbox::execute`] (`ffi::spawn`). Python's coroutines become
 //! blocking calls: where Python awaited `_probe`/`_execute`, these block the calling thread.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -204,11 +204,21 @@ pub enum Input {
     Invalid,
 }
 
-/// `isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and 0 < timeout <= 600`;
-/// the JSON boundary passes NaN for a non-number or a bool.
+/// A positive number of seconds, infinity included (no wall limit); the JSON boundary passes NaN
+/// for a non-number or a bool. Founder decision 2026-11-29: no fixed wall-clock ceiling cuts a run
+/// that still prints or computes (the old ceiling was 600 s); a dead or silent and idle run is
+/// stopped by [`IDLE_STOP_S`] instead.
 fn valid_timeout(timeout: f64) -> bool {
-    timeout > 0.0 && timeout <= 600.0
+    timeout > 0.0
 }
+
+/// A command or check that printed nothing and whose processes used no CPU time for this long is
+/// stopped (`exec::IDLE_STOPPED`): it is waiting for something that does not come (input, a
+/// server or a timer it started and never closed). One that prints or computes is never stopped.
+pub const IDLE_STOP_S: f64 = 300.0;
+
+/// Present while the host makes the project's venv ([`Workspace::ensure_python`]).
+const VENV_MAKING: &str = ".earendel/venv-making";
 
 /// An owned temporary directory (`tempfile.TemporaryDirectory(prefix=...)`), removed on drop.
 struct TemporaryDirectory(PathBuf);
@@ -374,7 +384,7 @@ impl Workspace {
     fn input(&self, path: &str, default: &str) -> Result<String> {
         let selected = if path.is_empty() { default } else { path };
         parts(selected, false)?;
-        self.root.read(selected, false)?;
+        self.source_bytes(selected)?;
         Ok(self.path_of(selected))
     }
 
@@ -437,6 +447,24 @@ impl Workspace {
         profile: &str,
         path: &str,
     ) -> Result<(Vec<Vec<String>>, Vec<&'static str>)> {
+        self.commands_for_with(profile, path, self.cargo_registries(profile))
+    }
+
+    /// Where a cargo check's crates come from: at a tolerant level (a job's protected or open
+    /// terminal, whose commands fetch from crates.io) the registries through the proxy while the Mac
+    /// is online, so the checks at finish build what the terminal built; else the offline mirror.
+    pub(crate) fn cargo_registries(&self, profile: &str) -> Option<u16> {
+        (matches!(profile, "cargo_build" | "cargo_test") && self.terminal.tolerant()).then(|| self.registries.resolve()).flatten()
+    }
+
+    /// [`Workspace::commands_for`] with the registry proxy's port for a cargo check (`None`: the
+    /// offline mirror).
+    pub(crate) fn commands_for_with(
+        &self,
+        profile: &str,
+        path: &str,
+        registries: Option<u16>,
+    ) -> Result<(Vec<Vec<String>>, Vec<&'static str>)> {
         let build = self.path_of("build");
         let tool = |name: &str| self.tool_path(name);
         match profile {
@@ -447,7 +475,7 @@ impl Workspace {
                     _ => return Err(WorkspaceError::MissingMacosSdk.into()),
                 };
                 // A Cargo-style layout keeps its entry in src/main.rs (build 22, m3: «file_not_found»).
-                let default = if path.is_empty() && self.root.read("main.rs", false).is_err() && self.root.read("src/main.rs", false).is_ok() { "src/main.rs" } else { "main.rs" };
+                let default = if path.is_empty() && self.source_bytes("main.rs").is_err() && self.source_bytes("src/main.rs").is_ok() { "src/main.rs" } else { "main.rs" };
                 let source = self.input(path, default)?;
                 let binary = format!(
                     "{build}/{}",
@@ -477,7 +505,8 @@ impl Workspace {
             // Cargo only for a package that runs no external code at compile time (no dependencies,
             // no build.rs, no proc macro, no .cargo config: coordinator, 2026-11-25), offline, on the
             // copy [`Workspace::stage_cargo_package`] left in build/cargo, with its own CARGO_HOME
-            // (the run's private home), rustc and the linker the rustc profile uses.
+            // (the run's private home), rustc and the linker the rustc profile uses. With
+            // `registries` (a tolerant level, online) the crates come from crates.io through the proxy.
             "cargo_build" | "cargo_test" => {
                 let cargo = tool("cargo").ok_or(WorkspaceError::CargoDisabledUntrustedBuildScripts)?;
                 let rustc = tool("rustc").ok_or(WorkspaceError::MissingRustc)?;
@@ -486,22 +515,30 @@ impl Workspace {
                     _ => return Err(WorkspaceError::MissingMacosSdk.into()),
                 };
                 let verb = if profile == "cargo_test" { "test" } else { "build" };
-                let mut command = vec![
-                    cargo, verb.into(), "--offline".into(), "--quiet".into(),
+                let mut command = vec![cargo, verb.into()];
+                if registries.is_none() {
+                    command.push("--offline".into());
+                }
+                command.extend([
+                    "--quiet".into(),
                     "--manifest-path".into(), format!("{build}/{CARGO_DIR}/Cargo.toml"),
                     "--target-dir".into(), format!("{build}/{CARGO_TARGET}"),
                     "--config".into(), format!("build.rustc={}", toml_string(&rustc)),
                     "--config".into(), format!("target.aarch64-apple-darwin.linker={}", toml_string(&clang)),
-                ];
-                // Dependencies come only from the curated mirror, a directory source cargo checks file by
-                // file against its pinned checksums; a crate not there is cargo's «no matching package».
-                if let Some(packages) = crate::toolchains::offline_packages().filter(|p| crate::toolchains::has_ecosystem(p, "cargo")) {
+                ]);
+                // Online at a tolerant level, crates.io through the proxy. Otherwise dependencies come only
+                // from the curated mirror, a directory source cargo checks file by file against its pinned
+                // checksums; a crate not there is cargo's «no matching package».
+                if let Some(port) = registries {
+                    command.push("--config".into());
+                    command.push(format!("http.proxy={}", toml_string(&format!("127.0.0.1:{port}"))));
+                } else if let Some(packages) = crate::toolchains::offline_packages().filter(|p| crate::toolchains::has_ecosystem(p, "cargo")) {
                     let vendor = packages.join("cargo/vendor").to_string_lossy().into_owned();
                     command.push("--config".into());
                     command.push("source.crates-io.replace-with=\"earendel-offline\"".into());
                     command.push("--config".into());
                     command.push(format!("source.earendel-offline.directory={}", toml_string(&vendor)));
-                } else if self.root.read("Cargo.toml", false).ok().is_some_and(|b| declares_dependencies(&String::from_utf8_lossy(&b))) {
+                } else if self.source_bytes("Cargo.toml").ok().is_some_and(|b| declares_dependencies(&String::from_utf8_lossy(&b))) {
                     // The crates are not here (yet): say so, not cargo's «failed to download».
                     let answer = crate::offline::not_in_place(&crate::toolchains::mirror_dir(), "cargo", "");
                     return Err(if answer["reason"] == "package_mirror_downloading" { WorkspaceError::PackageMirrorDownloading } else { WorkspaceError::PackageMirrorUnavailable }.into());
@@ -676,7 +713,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             .sources()?
             .into_iter()
             .filter(|row| is_test(&row.path))
-            .filter_map(|row| self.root.read(&row.path, false).ok().map(|b| String::from_utf8_lossy(&b).into_owned()))
+            .filter_map(|row| self.source_bytes(&row.path).ok().map(|b| String::from_utf8_lossy(&b).into_owned()))
             .collect();
         let imports = |name: &str| texts.iter().any(|t| [format!("from '{name}'"), format!("from \"{name}\""), format!("require('{name}')"), format!("require(\"{name}\")")].iter().any(|i| t.contains(i.as_str())));
         let named = |name: &str| script.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).any(|w| w == name);
@@ -705,7 +742,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             command.extend(["--testPathIgnorePatterns=/node_modules/".into(), "--testPathIgnorePatterns=<rootDir>/build/".into()]);
             let configured = ["jest.config.js", "jest.config.ts", "jest.config.mjs", "jest.config.cjs", "jest.config.json", "package.json"]
                 .iter()
-                .any(|name| self.root.read(name, false).is_ok());
+                .any(|name| self.source_bytes(name).is_ok());
             if !configured {
                 // Without a config jest climbs above the project looking for one and stops with an error.
                 command.push(format!("--config={}", json!({"rootDir": self.root_text})));
@@ -812,6 +849,7 @@ except (SyntaxError, ValueError) as e:
             state.running = true;
             if self.live.is_some() {
                 state.background = Some((Vec::new(), None));
+                state.host_written = Some(HashSet::new());
                 return Some(Slot::Background);
             }
             return Some(Slot::Alone);
@@ -834,6 +872,7 @@ except (SyntaxError, ValueError) as e:
             Slot::Alone => state.running = false,
             Slot::Background => {
                 state.background = None;
+                state.host_written = None;
                 state.running = state.beside.is_some();
             }
             Slot::Beside => {
@@ -899,7 +938,7 @@ except (SyntaxError, ValueError) as e:
         if !PROFILES.contains(&profile) || !valid_timeout(timeout) {
             return Ok(base.with_reason("invalid_profile_or_timeout"));
         }
-        if !self.sandbox_ready() {
+        if self.terminal != crate::terminal::Terminal::Open && !self.sandbox_ready() {
             return Ok(Report {
                 prerequisites: Some(self.prerequisites()),
                 ..base.with_reason("sandbox_unavailable")
@@ -950,7 +989,7 @@ except (SyntaxError, ValueError) as e:
             let reason = if profile == "shell_test" { "missing_tests" } else { "missing_shell_source" };
             return Ok(Report::base(true).with_reason(reason));
         }
-        let zsh = |p: &str| p.ends_with(".zsh") || self.root.read(p, false).ok().is_some_and(|t| String::from_utf8_lossy(&t).lines().next().is_some_and(|l| l.starts_with("#!") && l.contains("zsh")));
+        let zsh = |p: &str| p.ends_with(".zsh") || self.source_bytes(p).ok().is_some_and(|t| String::from_utf8_lossy(&t).lines().next().is_some_and(|l| l.starts_with("#!") && l.contains("zsh")));
         let quote = |p: &str| format!("'{}'", p.replace('\'', "'\\''"));
         let shellcheck = self.shell_programs().contains_key("shellcheck");
         let mut line = String::from("rc=0");
@@ -997,13 +1036,18 @@ except (SyntaxError, ValueError) as e:
         if cargo {
             self.stage_cargo_package()?;
         }
-        let (commands, produced) = self.commands_for(profile, path)?;
+        let registries = self.cargo_registries(profile);
+        let (commands, produced) = self.commands_for_with(profile, path, registries)?;
         let (loopback, gui) = (
             LOOPBACK_PROFILES.contains(&profile),
             profile == "launch_gui",
         );
         let children = CHILD_PROFILES.contains(&profile);
-        if !self.probe(private, loopback, gui, false, children)? {
+        // At the open level a check runs as the open commands do, without the sandbox (audit
+        // 2026-11-29: a test that worked as a command failed as a check, and the build at finish
+        // ran offline); its report says so, and the job's delivery note too.
+        let open = self.terminal == crate::terminal::Terminal::Open;
+        if !open && !self.probe(private, loopback, gui, false, children)? {
             if self.lease_cancelled() || cancel.is_some_and(Event::is_set) {
                 return Ok(Report {
                     cancelled: true,
@@ -1014,7 +1058,7 @@ except (SyntaxError, ValueError) as e:
         }
         let rust = profile == "rust_build" || profile == "rust_test" || cargo;
         let diagnose = profile == "diagnose";
-        if (rust || diagnose) && !self.probe(private, false, false, true, false)? {
+        if !open && (rust || diagnose) && !self.probe(private, false, false, true, false)? {
             return Ok(base.with_reason("sandbox_probe_failed"));
         }
         let mut result = base.clone();
@@ -1052,15 +1096,26 @@ except (SyntaxError, ValueError) as e:
             if let Some(cache) = command.iter().position(|arg| arg == "-module-cache-path").and_then(|at| command.get(at + 1)).filter(|_| diagnose) {
                 policy.push_str(&format!("\n(allow file-read* file-write* (subpath {}))", policy::quote(cache)));
             }
+            for line in registries.map(crate::registry_proxy::policy_lines).unwrap_or_default() {
+                policy.push('\n');
+                policy.push_str(&line);
+            }
             let mut request = Request::new(command, policy, &step_private, remaining);
+            request.idle_limit = Some(self.idle_stop_s);
+            request.registries = registries;
             request.cancel = self.stop_events(cancel);
-            request.sweep = if children { Sweep::Homes } else { Sweep::No };
+            request.sweep = if children && !open { Sweep::Homes } else { Sweep::No };
             request.test_ports = ports.as_mut();
-            request.leased_listen = true;
+            request.leased_listen = !open;
             request.cwd = working.clone();
+            if open {
+                request.open = true;
+                request.env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, None, &crate::terminal::person_path())));
+            }
             let outcome = self.execute(request)?;
             result = Report {
                 artifacts: Some(Vec::new()),
+                backend: open.then_some("open"),
                 ..Report::from_outcome(&outcome)
             };
             if let Some(names) = working.as_deref().and_then(left_behind) {
@@ -1117,7 +1172,7 @@ except (SyntaxError, ValueError) as e:
         let rows = self.sources()?;
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         for row in &rows {
-            files.push((row.path.clone(), self.root.read(&row.path, false)?));
+            files.push((row.path.clone(), self.source_bytes(&row.path)?));
         }
         let manifest = files.iter().find(|(p, _)| p == "Cargo.toml").map(|(_, b)| String::from_utf8_lossy(b).into_owned());
         let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
@@ -1153,7 +1208,7 @@ except (SyntaxError, ValueError) as e:
 
     /// The package's one binary in the cargo target folder (its name, or the single `[[bin]]`).
     fn cargo_binary(&self) -> Option<String> {
-        let manifest = self.root.read("Cargo.toml", false).ok()?;
+        let manifest = self.source_bytes("Cargo.toml").ok()?;
         let manifest = String::from_utf8_lossy(&manifest).into_owned();
         let name = cargo_names(&manifest).into_iter().last()?;
         let relative = format!("build/{CARGO_TARGET}/debug/{name}");
@@ -1407,6 +1462,9 @@ except (SyntaxError, ValueError) as e:
         *ports = Some(lease);
         let mut env_set: Vec<(String, String)> = Vec::new();
         let mut cargo_config = None;
+        // pip, npm and cargo download from the official registries through the host's proxy in the
+        // protected terminal while the Mac is online; else the offline mirror (strict: always).
+        let registries = (terminal == crate::terminal::Terminal::Protected && shell_bin.is_some()).then(|| self.registries.resolve()).flatten();
         let (sweep, policy) = match shell_bin {
             Some(shell_bin) if terminal.tolerant() => {
                 // The host's own programs first, as links in host-owned .earendel/ (a run cannot add
@@ -1452,14 +1510,18 @@ except (SyntaxError, ValueError) as e:
                 } else {
                     let rest = beside.iter().cloned().chain([crate::terminal::SYSTEM_PATH.to_owned()]).collect::<Vec<_>>().join(":");
                     env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, Some(&shims), &rest)));
-                    let vendor = crate::toolchains::offline_packages()
-                        .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
-                        .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());
-                    cargo_config = Some(crate::terminal::cargo_config(
-                        vendor.as_deref(),
-                        self.tool_path("rustc").as_deref(),
-                        self.tool_path("clang").filter(|_| self.sdk.as_deref().is_some_and(|s| !s.is_empty())).as_deref(),
-                    ));
+                    // git's --global settings and identity last from one command to the next.
+                    env_set.extend(crate::terminal::git_config(&self.root).map(|config| ("GIT_CONFIG_GLOBAL".to_owned(), config)));
+                    let rustc = self.tool_path("rustc");
+                    let linker = self.tool_path("clang").filter(|_| self.sdk.as_deref().is_some_and(|s| !s.is_empty()));
+                    // Online, cargo's settings come from the environment (exec.rs, with the project's own
+                    // CARGO_HOME): no file of the host's in a folder commands may write.
+                    cargo_config = registries.is_none().then(|| {
+                        let vendor = crate::toolchains::offline_packages()
+                            .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
+                            .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());
+                        crate::terminal::cargo_config(vendor.as_deref(), rustc.as_deref(), linker.as_deref())
+                    });
                     let host = self.sandbox().host;
                     let listed: Vec<&String> = real.iter().collect();
                     let roots = crate::recipe::exec_roots(programs.values());
@@ -1469,6 +1531,7 @@ except (SyntaxError, ValueError) as e:
                         &listed,
                         &roots,
                         &test_ports,
+                        registries,
                     )?;
                     (Sweep::Programs(real), policy)
                 }
@@ -1555,7 +1618,9 @@ except (SyntaxError, ValueError) as e:
         request.cancel.extend(beside_stop.clone());
         request.sweep = sweep;
         request.cwd = (!cwd.is_empty()).then(|| self.root.path().join(cwd));
-        request.file_limit = file_limit;
+        // A normal terminal writes files of any size, as on the Mac (audit 2026-11-29: a download, a
+        // model's weights or a database stopped at 64 MB); the project folder bounds what it uses.
+        request.file_limit = if terminal.tolerant() { libc::RLIM_INFINITY } else { file_limit };
         request.stdin = stdin;
         request.test_ports = ports.as_mut();
         request.leased_listen = true;
@@ -1563,8 +1628,10 @@ except (SyntaxError, ValueError) as e:
         request.live = self.live.clone();
         request.env_set = env_set;
         request.cargo_config = cargo_config;
+        request.registries = registries;
         request.open = open;
         request.leased_listen = !open;
+        request.idle_limit = Some(self.idle_stop_s);
         let outcome = self.execute(request)?;
         let mut result = Report {
             artifacts: Some(Vec::new()),
@@ -1577,15 +1644,16 @@ except (SyntaxError, ValueError) as e:
             result = Report { ok: false, cancelled: false, ..result.with_reason("background_ended") };
         }
         self.repair_modes();
+        let changed = self.changed_since(&before)?;
         if terminal.tolerant() {
             // A command may change the project here: the journal compares the files before and
             // after it. What was built from the old sources is no longer current.
-            if self.source_hashes()? != before {
+            if changed {
                 self.invalidate_artifacts();
             }
             return Ok(Report { artifacts: Some(self.artifacts()?), ..result });
         }
-        if self.source_hashes()? != before {
+        if changed {
             self.invalidate_artifacts();
             return Ok(Report {
                 ok: false,
@@ -1611,11 +1679,12 @@ except (SyntaxError, ValueError) as e:
         timeout: f64,
         stdin: &Input,
     ) -> Result<Report> {
-        let Some(script) = script
-            .filter(|s| (1..=MAX_SHELL_CHARS).contains(&s.chars().count()) && !s.contains('\0'))
-        else {
+        let Some(script) = script.filter(|s| !s.is_empty() && !s.contains('\0')) else {
             return Ok(Report::base(true).with_reason("invalid_command"));
         };
+        if script.chars().count() > MAX_SHELL_CHARS {
+            return Ok(Report::base(true).with_reason("command_too_long"));
+        }
         // npm --offline needs a writable cache: the curated one is cloned into build/ first. A
         // failed clone shows as npm's own ENOTCACHED.
         if crate::offline::mentions_npm(script) {
@@ -1623,7 +1692,10 @@ except (SyntaxError, ValueError) as e:
                 let _ = crate::offline::ensure_npm_cache(&packages, &self.root_text);
             }
         }
-        if self.terminal.tolerant() {
+        // Not on a background twin: its setup run would take the background slot and publish its own
+        // leased ports as the command's (audit 2026-11-29). The owner prepares it first
+        // ([`Workspace::prepare_background`]).
+        if self.terminal.tolerant() && self.live.is_none() {
             self.ensure_python(script, cancel);
         }
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
@@ -1671,6 +1743,14 @@ except (SyntaxError, ValueError) as e:
     pub(crate) fn ensure_python(&mut self, script: &str, cancel: Option<&Event>) {
         let python = self.tools.python.clone();
         let venv = self.path_of(&format!("{}/bin/python", crate::offline::VENV));
+        // A venv the host began and did not finish (a stop, a crash) is made again: its python may be
+        // there without pip or pytest (audit 2026-11-29: it was never rebuilt). The mark is in the
+        // host's own folder, which no command writes; a venv the model made has none.
+        let making = self.path_of(VENV_MAKING);
+        if Path::new(&making).exists() && !crate::files::is_symlink(Path::new(&self.path_of(crate::offline::VENV))) {
+            let _ = std::fs::remove_dir_all(self.path_of(crate::offline::VENV));
+            let _ = std::fs::remove_file(&making);
+        }
         if python.is_empty() || Path::new(&venv).exists() || crate::files::is_symlink(Path::new(&self.path_of(crate::offline::VENV))) {
             return;
         }
@@ -1692,7 +1772,33 @@ except (SyntaxError, ValueError) as e:
         }
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
         argv.push(line);
-        let _ = self.run_command_as(&Argv::Strings(argv), cancel, 180.0, "", Some(MAX_ARCHIVE_BYTES as i128), &Input::None, true, &BTreeMap::new());
+        let _ = self.root.atomic(VENV_MAKING, b"making build/venv\n", true, 0o600);
+        // No wall clock (founder decision 2026-11-29; it had 180 s): the idle stop ends a hang.
+        let made = self.run_command_as(&Argv::Strings(argv), cancel, f64::INFINITY, "", Some(MAX_ARCHIVE_BYTES as i128), &Input::None, true, &BTreeMap::new());
+        if made.is_ok_and(|report| report.ok) {
+            let _ = std::fs::remove_file(&making);
+        }
+    }
+
+    /// Whether the sources differ from `before`, leaving out the files the host itself changed while
+    /// a background command ran ([`Workspace::note_host_write`]): those are not the command's.
+    fn changed_since(&self, before: &[(String, String)]) -> Result<bool> {
+        let after = self.source_hashes()?;
+        let written = self.shared().host_written.clone().unwrap_or_default();
+        if written.is_empty() {
+            return Ok(after != before);
+        }
+        let mine = |rows: &[(String, String)]| rows.iter().filter(|(path, _)| !written.contains(path)).cloned().collect::<Vec<_>>();
+        Ok(mine(&after) != mine(before))
+    }
+
+    /// What `run_shell` prepares before a command line, done on this workspace before a background
+    /// twin ([`Workspace::command_runner`]) runs `script`: the project's venv, made by a run of its
+    /// own, so the twin's only run is the model's command and the ports it publishes are its own.
+    pub fn prepare_background(&mut self, script: &str, cancel: Option<&Event>) {
+        if self.terminal.tolerant() {
+            self.ensure_python(script, cancel);
+        }
     }
 
     /// One command line in the open terminal whatever this workspace's level (the person said yes
@@ -1719,6 +1825,11 @@ except (SyntaxError, ValueError) as e:
         let asked = crate::offline::requested(ecosystem);
         if asked == Some("npm") && self.tool_path("node").is_none() {
             return Ok(no_node(name));
+        }
+        // A job's terminal (protected or open) while the Mac is online: from the official registries
+        // (founder, 2026-11-29), where the commands themselves would fetch it too.
+        if self.terminal.tolerant() && self.registries.resolve().is_some() {
+            return self.install_from_registry(name, asked, cancel, timeout);
         }
         // Each ecosystem of the mirror is there or not on its own (the first start downloads Python
         // first): one not there yet says how far its download is.
@@ -1765,6 +1876,68 @@ except (SyntaxError, ValueError) as e:
         Ok(json!({"ok": result.ok, "ecosystem": ecosystem, "package": found, "version": version,
             "command": line, "exit_code": result.exit_code, "reason": result.reason,
             "stdout": tail(&result.stdout), "stderr": tail(&result.stderr), "use": use_hint}))
+    }
+
+    /// `install_package` from the official registries (a job's terminal, online): pip into
+    /// the project's venv, npm into build/node_modules, a crate as the line for Cargo.toml. The
+    /// ecosystem is the one asked for, else the mirror's row for that name, else the answer asks.
+    fn install_from_registry(&mut self, name: &str, asked: Option<&'static str>, cancel: Option<&Event>, timeout: f64) -> Result<Value> {
+        let name = name.trim();
+        let package = pycompat::text::head(name, 100);
+        // One requirement, never an option or a second word for the shell or the installer.
+        let valid = !name.is_empty() && name.len() <= 200 && !name.starts_with('-')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || "._-@/=<>!~[],+*^".contains(c));
+        if !valid {
+            return Ok(json!({"ok": false, "reason": "invalid_package_name", "package": package,
+                "detail": "Give one package name, optionally with a version (pandas==3.1, express@5): no spaces, options or other words."}));
+        }
+        let bare = crate::offline::bare_name(name);
+        // A name the local copy holds for another Python (none, or other wheels, for this one) is a pip
+        // package all the same: it comes
+        // from PyPI for this job's Python (item 8 of 2026-11-29: it answered «ecosystem_needed»).
+        let ecosystem = asked.map(str::to_owned).or_else(|| {
+            let packages = crate::toolchains::offline_packages()?;
+            match crate::offline::find(&packages, &self.tools.python, name, "") {
+                Ok((eco, _, _)) => Some(eco),
+                Err(_) if !crate::offline::python_tags_listing(&packages, &crate::offline::bare_name(name)).is_empty() => Some("pip".to_owned()),
+                Err(_) => None,
+            }
+        });
+        let Some(ecosystem) = ecosystem else {
+            return Ok(json!({"ok": false, "reason": "ecosystem_needed", "package": package,
+                "detail": format!("Say which registry {bare} comes from: ecosystem pip, npm or cargo, then ask again.")}));
+        };
+        if ecosystem == "npm" && self.tool_path("node").is_none() {
+            return Ok(json!({"ok": false, "reason": "missing_node", "package": package,
+                "detail": "Node.js is not installed on this Mac, so npm packages cannot be installed. Tell the person in one sentence: install Node.js from nodejs.org, then ask again. Or write the program in Python."}));
+        }
+        let (line, use_hint) = match ecosystem.as_str() {
+            "pip" => {
+                let make = if Path::new(&self.path_of(&format!("{}/bin/python", crate::offline::VENV))).exists() {
+                    String::new()
+                } else {
+                    format!("python3 -m venv {} && ", crate::offline::VENV)
+                };
+                (format!("{make}{}/bin/python -m pip install --quiet '{name}'", crate::offline::VENV),
+                 format!("{v}/bin/python main.py (run_command and run_check use {v} when it exists; list it in requirements.txt)", v = crate::offline::VENV))
+            }
+            "npm" => (format!("npm install --prefix {} --no-audit --no-fund '{name}'", crate::offline::NODE_PREFIX),
+                      format!("require('{bare}') works from the project (NODE_PATH={}/node_modules); list it in package.json", crate::offline::NODE_PREFIX)),
+            _ => {
+                return Ok(json!({"ok": true, "ecosystem": "cargo", "package": bare, "source": "registry",
+                    "line": format!("{bare} = \"*\""),
+                    "detail": format!("Crates need no install: add this line under [dependencies] in Cargo.toml (or a version in place of *); cargo and the cargo checks download it from crates.io.")}));
+            }
+        };
+        let result = self.run_shell(Some(&line), cancel, timeout, &Input::None)?;
+        let tail = |text: &str| pycompat::text::tail(text, 1500).to_owned();
+        let mut answer = json!({"ok": result.ok, "ecosystem": ecosystem, "package": bare, "source": "registry",
+            "command": line, "exit_code": result.exit_code, "reason": result.reason,
+            "stdout": tail(&result.stdout), "stderr": tail(&result.stderr), "use": use_hint});
+        if !result.ok {
+            answer["detail"] = json!(format!("{bare} did not install from the {ecosystem} registry: read stderr (a wrong name or version is the registry's «no matching distribution» or «404»). Fix the name, choose another library, or do without it and say so in the delivery."));
+        }
+        Ok(answer)
     }
 
     /// `async admission()`: prove deny-read/write/external policies before admitting model

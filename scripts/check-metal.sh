@@ -7,7 +7,9 @@ MODEL="${1:-qwen3:4b}"
 OUT="$(mktemp)"
 trap 'rm -f "$OUT"' EXIT
 
-curl -sS http://127.0.0.1:11434/api/generate \
+# The engine's address: one setting (scripts/engine_address.py).
+ENGINE="$(python3 -B "$(dirname "$0")/engine_address.py")"
+curl -sS "${ENGINE}/api/generate" \
   -d "{\"model\":\"${MODEL}\",\"prompt\":\"Reply with ok\",\"stream\":false,\"think\":false,\"options\":{\"num_predict\":8,\"num_ctx\":32768}}" \
   >"$OUT" &
 pid=$!

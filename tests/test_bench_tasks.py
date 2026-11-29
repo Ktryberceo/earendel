@@ -120,40 +120,6 @@ class ChatTasks(unittest.TestCase):
                 self.assertNotIn('verify', request.lower())
                 self.assertNotIn('in/', request)   # the person never names sandbox paths
 
-    @unittest.skipIf(os.environ.get('EARENDEL_SKIP_BENCH_PROOFS') == '1', 'bench proofs skipped by request')
-    @unittest.skipUnless(Path('/usr/bin/sandbox-exec').exists(), 'macOS sandbox required')
-    def test_references_pass_and_fail_through_the_chat_sandbox(self):
-        import asyncio, shutil, tempfile
-        for task in self.chat_tasks():
-            if not all(shutil.which(t) or Path('/opt/homebrew/bin', t).is_file() for t in task.get('requires', ())):
-                continue
-            for which, code in (('good', 0), ('broken', 1)):
-                with self.subTest(task=task['id'], reference=which), tempfile.TemporaryDirectory() as tmp:
-                    inputs, out = Path(tmp) / 'inputs', Path(tmp) / 'out'
-                    bench_run.chat_inputs(task, inputs)
-                    command = (task['dir'] / 'reference' / which / 'command.txt').read_text().strip()
-                    result = asyncio.run(bench_run.run_chat_command(task, command, inputs, out))
-                    self.assertTrue(result.get('ok'), result)
-                    verdict = subprocess.run([sys.executable, '-B', str(verifier(task)), str(out)],
-                                             capture_output=True, text=True, timeout=300)
-                    self.assertEqual(verdict.returncode, code, verdict.stdout + verdict.stderr)
-                    self.assertIn('PASS: ' if code == 0 else 'FAIL: ', verdict.stdout)
-
-    def test_chat_runner_records_a_wrong_first_action_as_the_models_failure(self):
-        import asyncio, tempfile
-        task = next(t for t in self.chat_tasks() if t['id'] == 'chat-csv-country-counts')
-        with tempfile.TemporaryDirectory() as tmp:
-            evidence = Path(tmp)
-            job = asyncio.run(bench_run.run_chat_job(task, (task['dir'] / 'request.txt').read_text(), 'qwen3.5:9b',
-                'chat', evidence / 'project', evidence, lambda line: None,
-                decide=lambda messages: {'route': 'develop', 'runtime': 'python', 'task': 'x'}))
-            self.assertEqual((job['ok'], job['reason']), (False, 'first_action_develop'))
-            seen = []
-            asyncio.run(bench_run.run_chat_job(task, 'conta', 'qwen3.6:35b-coding', 'chat', evidence / 'p2', evidence,
-                lambda line: None, decide=lambda messages: seen.append(messages) or {'route': 'chat'}))
-            self.assertIn('in/vendite.csv', seen[0][-1]['content'])
-
-
 class Composition(unittest.TestCase):
     """Arc Bench v1 (ROADMAP M1.2): 30 tasks with verifiers, >= 6 per domain, levels 1-4 weighted
     towards 3-4, about 15 quick ones covering every domain."""

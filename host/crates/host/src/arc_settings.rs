@@ -21,17 +21,26 @@ pub const PERSONALITIES: [(&str, &str); 4] = [
     ("didattica", "Personalità scelta dalla persona: didattica. Spiega in passi numerati, ognuno con il suo perché, e chiudi con un esempio concreto."),
     ("tecnica", "Personalità scelta dalla persona: tecnica. Usa i termini tecnici esatti e i nomi propri delle cose, senza analogie né frasi di cortesia."),
 ];
+/// [`PERSONALITIES`] when Earendel is in English (`PERSONALITIES_EN` in context_budget.py).
+pub const PERSONALITIES_EN: [(&str, &str); 4] = [
+    ("concisa", "Personality the person chose: concise. Answer in at most 40 words in all, with no introduction, lists or summary: only the answer."),
+    ("calorosa", "Personality the person chose: warm. Open with a sentence of encouragement addressed to the person, stay precise and close by offering further help."),
+    ("didattica", "Personality the person chose: teaching. Explain in numbered steps, each with its reason, and close with a concrete example."),
+    ("tecnica", "Personality the person chose: technical. Use the exact technical terms and the proper names of things, without analogies or courtesy phrases."),
+];
 
 /// (key, lowest, highest, today's value).
-pub const LIMITS: [(&str, i64, i64, i64); 7] = [
+pub const LIMITS: [(&str, i64, i64, i64); 6] = [
     ("max_turns", 20, 200, earendel_job::developer_tools::MAX_TURNS),
     ("generation_retries", 0, 3, earendel_job::developer_tools::GENERATION_RETRIES as i64),
     ("read_limit_kb", 8, 128, (earendel_job::developer_tools::READ_LIMIT_BYTES / 1024) as i64),
-    ("output_excerpt_bytes", 1024, 16384, earendel_job::developer_tools::OUTPUT_EXCERPT_BYTES as i64),
+    // 16 KiB by default since the audit of 2026-11-29 (3 KiB hid a failed run's error), up to the 32 KiB
+    // the sandbox keeps of each stream (exec.rs MAX_OUTPUT_BYTES); the rest is read with command_status.
+    ("output_excerpt_bytes", 1024, 32768, earendel_job::developer_tools::OUTPUT_EXCERPT_BYTES as i64),
     ("max_helpers", 1, 4, 4),
-    // Impostazioni › Modelli › Sotto-agenti: a subagent's steps and minutes.
+    // Impostazioni › Modelli › Sotto-agenti: a subagent's steps. No minutes since 2026-11-29 (founder:
+    // no time cap cuts a slow model); a `helper_minutes` an older build wrote is not read.
     ("helper_turns", 4, 40, earendel_job::developer_subagent::MAX_TURNS),
-    ("helper_minutes", 5, 60, (earendel_job::developer_subagent::WALL_LIMIT_S / 60.0) as i64),
 ];
 
 /// A helper's thinking: "off" (none), "normal" (today's budget) or "deep" (four times it).
@@ -59,7 +68,6 @@ pub struct ArcSettings {
     pub output_excerpt_bytes: usize,
     pub max_helpers: usize,
     pub helper_turns: i64,
-    pub helper_wall_s: f64,
     /// Thinking bytes of a helper's turn (HELPER_EFFORTS); 0 is no thinking.
     pub helper_think_bytes: i64,
     /// Read an attached document before its question (task_loop/prewarm.rs). Off by default: live
@@ -118,7 +126,6 @@ impl ArcSettings {
             output_excerpt_bytes: number("output_excerpt_bytes") as usize,
             max_helpers: number("max_helpers") as usize,
             helper_turns: number("helper_turns"),
-            helper_wall_s: number("helper_minutes") as f64 * 60.0,
             helper_think_bytes: v.get("helper_effort").and_then(Value::as_str).and_then(|e| HELPER_EFFORTS.iter().find(|(id, _)| *id == e))
                 .map(|(_, bytes)| *bytes).unwrap_or(HELPER_EFFORTS[1].1),
             prewarm_documents: v.get("prewarm_documents").and_then(Value::as_bool).unwrap_or(false),
@@ -141,7 +148,8 @@ impl ArcSettings {
 
     /// The tone line, or None for Arc as it is.
     pub fn personality_line(&self) -> Option<&'static str> {
-        PERSONALITIES.iter().find(|(id, _)| *id == self.personality).map(|(_, line)| *line)
+        let lines = if earendel_i18n::english() { &PERSONALITIES_EN } else { &PERSONALITIES };
+        lines.iter().find(|(id, _)| *id == self.personality).map(|(_, line)| *line)
     }
 
     /// Today's line for a job or a chat answer, in the chosen zone (the Mac's when "").
@@ -198,7 +206,10 @@ mod tests {
     fn no_file_or_damaged_values_are_todays_behaviour() {
         let today = ArcSettings::read_at(Path::new("/nonexistent/arc-settings.json"));
         assert_eq!(today, ArcSettings::default());
-        assert_eq!((today.max_turns, today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes), (80, 1, 32 * 1024, 3072));
+        assert_eq!((today.max_turns, today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes), (80, 1, 32 * 1024, 16 * 1024));
+        // The page wrote only values other than the default, so no file holds the old 3072 unasked.
+        assert_eq!(ArcSettings::from_value(&json!({"output_excerpt_bytes": 32768})).output_excerpt_bytes, 32768);
+        assert_eq!(ArcSettings::from_value(&json!({"output_excerpt_bytes": 999999})).output_excerpt_bytes, 32768);
         // «Oscura i segreti» on from the start (founder decision 2026-11-02).
         assert_eq!((today.max_helpers, today.approval_minutes, today.redact_secrets), (4, 30, true));
         // Arc's terminal: protected unless the person chose another level; an unknown word is protected.
@@ -207,9 +218,12 @@ mod tests {
             assert_eq!(ArcSettings::from_value(&json!({"terminal_level": written})).terminal_level, read);
         }
         assert_eq!(ArcSettings::from_value(&json!({"terminal_level": true})).terminal_level, "protected");
-        assert_eq!((today.helper_turns, today.helper_wall_s, today.helper_think_bytes), (10, 900.0, 8 * 1024));
+        assert_eq!((today.helper_turns, today.helper_think_bytes), (10, 8 * 1024));
+        // No time cap on a helper (founder, 2026-11-29): the minutes an older build wrote change nothing.
         let helpers = ArcSettings::from_value(&json!({"helper_turns": 99, "helper_minutes": 2, "helper_effort": "off"}));
-        assert_eq!((helpers.helper_turns, helpers.helper_wall_s, helpers.helper_think_bytes), (40, 300.0, 0));
+        assert_eq!((helpers.helper_turns, helpers.helper_think_bytes), (40, 0));
+        assert_eq!(helpers, ArcSettings::from_value(&json!({"helper_turns": 99, "helper_effort": "off"})));
+        assert!(LIMITS.iter().all(|(key, ..)| *key != "helper_minutes"));
         assert_eq!(ArcSettings::from_value(&json!({"helper_effort": "deep"})).helper_think_bytes, 32 * 1024);
         assert!(today.personality_line().is_none() && today.time_zone.is_empty());
         // Live final28a: the prewarm made the first answer slower (74.67 s against 48 s): off until on.
@@ -234,10 +248,24 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The English app tells the model its personality in English (2026-11-29: Italian lines reached
+    /// the model in the English app).
+    #[test]
+    fn the_tone_line_follows_the_language() {
+        let s = ArcSettings::from_value(&json!({"personality": "concisa"}));
+        earendel_i18n::FORCED.with(|f| f.set(Some(true)));
+        let english = s.personality_line();
+        earendel_i18n::FORCED.with(|f| f.set(Some(false)));
+        let italian = s.personality_line();
+        earendel_i18n::FORCED.with(|f| f.set(None));
+        assert_eq!(english, Some(PERSONALITIES_EN[0].1));
+        assert_eq!(italian, Some(PERSONALITIES[0].1));
+    }
+
     #[test]
     fn the_chat_filter_has_the_same_tone_lines() {
         let filter = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/context_budget.py")).unwrap();
-        for (id, line) in PERSONALITIES {
+        for (id, line) in PERSONALITIES.iter().chain(PERSONALITIES_EN.iter()) {
             assert!(filter.contains(&format!("\"{id}\": \"{line}\"")), "{id}");
         }
         assert!(filter.contains(&format!("\"{ENV}\"")));

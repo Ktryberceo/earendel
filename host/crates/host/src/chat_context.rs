@@ -25,13 +25,13 @@ Write in the language of the conversation.
 - Do not invent anything that was not in the messages. If it was not said, leave it out.
 - The previous summary is a checkpoint. Read the messages being compacted; do not summarize only the previous summary.
 
-### Shape:
-- Obiettivo
-- Decisioni e preferenze
-- Vincoli
-- Fatti verificati e fonti
-- Risultati utili
-- Questioni aperte
+### Shape (headings in the language of the conversation):
+- Goal
+- Decisions and preferences
+- Constraints
+- Verified facts and sources
+- Useful results
+- Open questions
 
 ### Previous Summary:
 {{PREVIOUS_SUMMARY}}
@@ -59,11 +59,37 @@ pub const ARC_SYSTEM: &str = concat!(
     "Dopo, indica il nome del file. ",
     "Ricordi poche cose di chi parla: restano su questo Mac. ",
     "Se nel messaggio c'è una foto, guardala. Se c'è già una lettura, usala. Non dire di cambiare modello. ",
+    "Cerca in rete con search_web solo quando la risposta dipende da fatti recenti o che cambiano (notizie, prezzi, versioni, orari) o la persona chiede una fonte o una pagina; quello che sai già con sicurezza, rispondi senza cercare. ",
     "Dopo una o due ricerche con search_web leggi con fetch_url la pagina più pertinente e scrivi la risposta: non ripetere ricerche simili e non chiudere il turno sui risultati. ",
     "Se le fonti non bastano, rispondi con quello che hai trovato, dì cosa resta incerto e usa la data di oggi per capire cosa è già successo. ",
     "Per date e versioni preferisci il sito ufficiale del progetto e confronta le date tra le fonti. ",
     "Per contare, elencare tutte le volte che compare qualcosa o sommare dati di un documento allegato, chiama search_document e rispondi dal suo risultato, salvo quando trovi già le cifre esatte calcolate da Earendel: allora rispondi da quelle."
 );
+
+/// [`ARC_SYSTEM`] when Earendel is in English: the same rules in the same order (live test
+/// 2026-11-29: Arc's Italian instructions pulled a small model to Italian in the English app).
+pub const ARC_SYSTEM_EN: &str = concat!(
+    "You are Arc on this Mac. Answer in the language of the message. ",
+    "When the request says to answer only with a precise text, write exactly that text and stop. ",
+    "When you are asked to create, save or export a file, call write_file. ",
+    "The file appears in the chat. Download asks where to save it. Do not ask for a folder yourself, ",
+    "do not say you are writing it to the Desktop and do not explain how to copy the text. ",
+    "This holds for text, markdown, PDF, Word, spreadsheets, CSV, HTML, code and JSON. ",
+    "For a PDF, a Word document or a spreadsheet, pass the text; write_file produces the file. ",
+    "Afterwards, give the file's name. ",
+    "You remember a few things about the person you talk with: they stay on this Mac. ",
+    "If there is a photo in the message, look at it. If there is already a reading of it, use it. Do not say to change model. ",
+    "Search the web with search_web only when the answer depends on recent or changing facts (news, prices, versions, timetables) or the person asks for a source or a page; what you already know for certain, answer without searching. ",
+    "After one or two searches with search_web read the most relevant page with fetch_url and write the answer: do not repeat similar searches and do not end the turn on the results. ",
+    "If the sources are not enough, answer with what you found, say what remains uncertain and use today's date to tell what has already happened. ",
+    "For dates and versions prefer the project's official site and compare the dates across the sources. ",
+    "To count, list every time something appears or add up data from an attached document, call search_document and answer from its result, unless you already find the exact figures computed by Earendel: then answer from those."
+);
+
+/// Arc's instructions in Earendel's language.
+pub fn arc_system() -> &'static str {
+    earendel_i18n::pick(ARC_SYSTEM, ARC_SYSTEM_EN)
+}
 
 pub const MINIMUM_NUM_CTX: i128 = 262144;
 
@@ -305,6 +331,36 @@ mod tests {
         assert!(sql.contains("'{\"num_ctx\": 262144, \"compact_token_threshold\": 24000}'::jsonb)::text WHERE id = 'qwen3.8:27b';"));
         let small = statements(&Profile::new(8192).unwrap(), &CHAT_MODELS, SUMMARY_PROMPT).join("\n");
         assert!(small.contains("'{\"num_ctx\": 262144, \"compact_token_threshold\": 4096}'::jsonb)::text WHERE id = 'qwen3.5:9b';"));
+    }
+
+    /// Live test 2026-11-29 (A1): «What is the capital of Australia, and why was it chosen…» ran a web search.
+    /// The tool is offered on every turn, and Arc's only words about it said what to do after one or two
+    /// searches. Before them the instructions say when to search: a question the model can answer from
+    /// what it knows is answered without the web; one about current or exact facts still searches.
+    #[test]
+    fn arc_is_told_when_to_search_before_how() {
+        let when = ARC_SYSTEM.find("Cerca in rete con search_web solo").expect("a rule for when to search");
+        let after = ARC_SYSTEM.find("Dopo una o due ricerche").unwrap();
+        assert!(when < after);
+        assert!(ARC_SYSTEM.contains("rispondi senza cercare"));
+    }
+
+    /// The English app tells Arc the same rules in English (live test 2026-11-29: the Italian prompt
+    /// pulled a small model to Italian): one English sentence per Italian one, in the same order.
+    #[test]
+    fn arc_is_told_the_same_rules_in_english() {
+        let sentences = |t: &str| t.matches(". ").count() + t.matches(": ").count();
+        assert_eq!(sentences(ARC_SYSTEM), sentences(ARC_SYSTEM_EN));
+        let when = ARC_SYSTEM_EN.find("Search the web with search_web only").expect("a rule for when to search");
+        assert!(when < ARC_SYSTEM_EN.find("After one or two searches").unwrap());
+        assert!(ARC_SYSTEM_EN.starts_with("You are Arc on this Mac."), "context_budget.py ON_THE_MAC_EN");
+        earendel_i18n::FORCED.with(|f| f.set(Some(true)));
+        assert_eq!(arc_system(), ARC_SYSTEM_EN);
+        earendel_i18n::FORCED.with(|f| f.set(Some(false)));
+        assert_eq!(arc_system(), ARC_SYSTEM);
+        earendel_i18n::FORCED.with(|f| f.set(None));
+        let filter = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/context_budget.py")).unwrap();
+        assert!(filter.contains("ARC_SYSTEM_EN = \"\"\n") && filter.contains("ON_THE_MAC_EN = \"You are Arc on this Mac.\""));
     }
 
     struct Fails;

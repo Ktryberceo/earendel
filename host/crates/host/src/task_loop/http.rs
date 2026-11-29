@@ -180,7 +180,7 @@ pub async fn read_chunked<R: AsyncRead + Unpin>(reader: &mut R, data: Vec<u8>) -
         out.extend_from_slice(web::head(&data, size));
         data = web::tail(&data, size + 2).to_vec();
         if out.len() as i128 > BODY_LIMIT {
-            return Err(Fail::value("risposta troppo lunga"));
+            return Err(Fail::value(crate::language::tr("risposta troppo lunga")));
         }
     }
 }
@@ -257,7 +257,7 @@ pub fn upstream() -> Res<(String, u16)> {
     let host = pycompat::text::lower(&hostname);
     let host = if host.is_empty() { "127.0.0.1".to_string() } else { host };
     if !LOCAL_HOSTS.contains(&host.as_str()) {
-        eprintln!("Il modulo parla solo con la chat su questo Mac.");
+        eprintln!("{}", crate::language::tr("Il modulo parla solo con la chat su questo Mac."));
         std::process::exit(1);
     }
     let port = if port.is_empty() {

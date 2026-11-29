@@ -6,7 +6,7 @@
 //!
 //! The spec is one JSON object: `request`, `task` (task.json's `language`, `graphical`, `desktop`),
 //! `model`, `loop` (`tool` | `plan`), `project`, `python`, `scripts_dir`, optional `ollama_url`
-//! (else `OLLAMA_URL`, else http://127.0.0.1:11434), `review_model`, `brief`, `acceptance`,
+//! (else `OLLAMA_URL`, else the engine's address, earendel-address), `review_model`, `brief`, `acceptance`,
 //! `shell`, `migrate`, `max_turns`. Output: JSON lines on stdout, the last one `result`,
 //! `harness_error` or `exception`. Exit 0 when a final line was written, 2 on a bad spec.
 

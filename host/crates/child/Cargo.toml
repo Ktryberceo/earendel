@@ -1,0 +1,11 @@
+[package]
+name = "earendel-child"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The one way the host process starts a program with std::process::Command: the child inherits no
+# descriptor another thread had open without close-on-exec.
+[dependencies]
+libc.workspace = true

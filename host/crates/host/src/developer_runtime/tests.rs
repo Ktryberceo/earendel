@@ -193,6 +193,11 @@ fn test_the_runtime_turn_allows_the_stretched_deadline() {
     assert_eq!(one(json!({"started_at": 100.0, "developer_contract": {}})), 100.0 + limit * 1.5);
     assert_eq!(one(json!({"started_at": 100.0, "developer_contract": {"limit_s": limit * 10.0}})), 100.0 + limit * 1.5);
     assert!(deadline(json!({"deadline": 5.0, "started_at": 100.0, "developer_contract": {}})).is_empty());
+    // Audit 2026-11-29: the job got back the time it waited for the person; the turn's ceiling follows.
+    use super::owned::moved_deadline;
+    assert_eq!(moved_deadline(Some(1000.0), Some(1600.0)), Some(1600.0));
+    assert_eq!(moved_deadline(Some(1000.0), Some(900.0)), None, "a job that ended before keeps the ceiling");
+    assert_eq!((moved_deadline(None, Some(9.0)), moved_deadline(Some(9.0), None)), (None, None));
 }
 
 #[test]
@@ -279,11 +284,13 @@ fn the_receipt_keeps_the_label_and_the_checkers_reason() {
 fn failure_texts_are_distinct_and_state_only_facts() {
     let none: Vec<Value> = vec![];
     let empty = json!({});
-    let texts: Vec<String> = ["local_model_timeout", "developer_deadline", "project_context_too_large", "fixture_build_failed"]
-        .iter()
-        .map(|r| failure_text(r, &empty, &none).unwrap())
-        .collect();
-    assert_eq!(texts.iter().collect::<std::collections::BTreeSet<_>>().len(), 4);
+    // source_preservation_required, migration_not_verified and source_limit: the tool loop's and the
+    // plan engine's stops past the plan frame (review 2026-11-29), each with what to do next.
+    let reasons = ["local_model_timeout", "developer_deadline", "project_context_too_large", "fixture_build_failed",
+                   "source_preservation_required", "migration_not_verified", "source_limit"];
+    let texts: Vec<String> = reasons.iter().map(|r| failure_text(r, &empty, &none).unwrap()).collect();
+    assert_eq!(texts.iter().collect::<std::collections::BTreeSet<_>>().len(), reasons.len());
+    assert!(texts[4..].iter().all(|t| !t.contains("errore interno")), "{texts:?}");
     let source = vec![json!({"phase": "source", "ok": false, "reason": "source_creation_required"})];
     assert!(failure_text("correction_limit", &empty, &source).unwrap().contains("build e test non sono partiti"));
     let checks = vec![json!({"phase": "check", "profile": "python_test", "path": "", "ok": true, "exit_code": 0}),
@@ -295,6 +302,10 @@ fn failure_texts_are_distinct_and_state_only_facts() {
         assert!(!t.contains("verificat") && !t.contains("incomplet") && !t.contains("review"), "{t}");
     }
     assert!(failure_text("x", &json!([]), &none).is_err(), "result.get on a list raises");
+    // Audit 2026-11-29: replies without a tool call and nothing written said why, but neither what to do
+    // next nor what the model had said; its words are the only answer the person can get.
+    let said = failure_text("no_tool_calls", &json!({"last_words": "The sum of 2 and 3 is 5."}), &none).unwrap();
+    assert!(said.contains("Riprova") && said.contains("«The sum of 2 and 3 is 5.»"), "{said}");
     let text = incomplete_text("Il lavoro si è fermato.");
     assert!(text.contains("usa Scarica") && !text.contains("incomplet"), "{text}");
 }
@@ -666,6 +677,29 @@ fn the_delivery_says_what_each_builder_built_and_whether_they_worked_together() 
     assert_eq!(super::with_helpers("Fatto.", "uno strumento", &serial),
         "Fatto.\n\nSotto-agenti: 3, uno alla volta: costruzione di a.py (verifica superata, unita al progetto), esplorazione (riuscita), \
          costruzione di b.py (fermata da te).");
+    // A part that was not merged but whose files were left in the project (2026-11-29): the delivery
+    // says so, never «non unita» for files that are there.
+    let kept = [
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "part_check_failed", "files": ["report.py", "tests/test_report.py"], "kept": ["report.py"], "check_ok": false}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "subagent_no_report", "files": ["c.py"], "kept": ["c.py"], "check_ok": true}),
+    ];
+    assert_eq!(super::with_helpers("Fatto.", "uno strumento", &kept),
+        "Fatto.\n\nSotto-agenti: 2, uno alla volta: costruzione di report.py (verifica non superata, file lasciati nel progetto), \
+         costruzione di c.py (non finita, file lasciati nel progetto).");
+    // A conflict or a write outside the part with other files kept says both (review 2026-11-29).
+    let mixed = [
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "merge_conflict", "files": ["a.py", "shared.py"], "kept": ["a.py"], "conflicts": ["shared.py"]}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "outside_part", "files": ["b.py"], "kept": ["b.py"]}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "outside_part", "files": ["d.py"]}),
+    ];
+    assert_eq!(super::with_helpers("Fatto.", "uno strumento", &mixed),
+        "Fatto.\n\nSotto-agenti: 3, uno alla volta: costruzione di a.py (file lasciati nel progetto; altri in conflitto con il progetto, non uniti), \
+         costruzione di b.py (ha scritto anche fuori dalla sua parte, file della parte lasciati nel progetto), \
+         costruzione di d.py (ha scritto anche fuori dalla sua parte, non unita).");
+    let english = earendel_i18n::in_english(|| super::with_helpers("Done.", "a tool", &mixed));
+    assert!(english.contains("building a.py (files left in the project; others in conflict with the project, not merged)")
+        && english.contains("building b.py (also wrote outside its part, the part's files left in the project)")
+        && english.contains("building d.py (also wrote outside its part, not merged)"), "{english}");
 }
 
 /// final22 gym: the job ran out of time after four builders passed their checks one at a time; the
@@ -1290,6 +1324,9 @@ fn test_the_shown_command_uses_the_project_venv_and_node_modules() {
     let text = super::delivery_text(&json!({"runtime": "python"}), &json!("x"), &Value::Null, None, &json!({"command": "python3 main.py", "output": "42"}), Some(&project), &Value::Null).unwrap();
     assert!(text.contains("build/venv/bin/python3 main.py") && text.contains("build/venv"), "{text}");
     assert_eq!(run_block(&text).trim(), "42", "{text}");
+    // Live test 2026-11-29 (J4): the line of what the run printed named `python3 main.py`, the command that
+    // fails outside the project's environment; it names the one that runs.
+    assert!(text.contains("`build/venv/bin/python3 main.py`") && !text.contains("`python3 main.py`"), "{text}");
     if std::path::Path::new("/opt/homebrew/bin/node").exists() {
         let text = super::delivery_text(&json!({"runtime": "node"}), &json!("x"), &Value::Null, None, &json!({"command": "node main.js", "output": "7"}), Some(&project), &Value::Null).unwrap();
         assert!(text.contains("NODE_PATH=build/node_modules"), "{text}");
@@ -1511,6 +1548,70 @@ fn a_missing_tool_is_named_with_the_way_to_get_it() {
     assert!(super::broken_job_text("project_prerequisite_missing", "").contains("manca lo strumento"), "the plain reason keeps its text");
 }
 
+/// The owned job's admission check (owned.rs, the chat path): a runtime whose required tool the
+/// workspace did not find raises `project_prerequisite_missing: <tools>`, the form the chat text
+/// names the tool from (job_runner.rs raises the same). Every missing tool is named, in order.
+#[test]
+fn the_owned_admission_names_the_missing_tools() {
+    let env = ScriptedEnv { expire_below: 0.0, sets: Default::default() };
+    let rt = Rt::new(&env);
+    let message = |runtime: &str, tools: Value| rt.check_prerequisites(&json!(runtime), &tools).map_err(|e| (e.is("ValueError"), e.message()));
+    assert_eq!(message("node", json!({"python": "/usr/bin/python3", "node": null})), Err((true, "project_prerequisite_missing: node".to_string())));
+    assert_eq!(message("rust", json!({"rustc": false, "clang": null})), Err((true, "project_prerequisite_missing: rustc, clang".to_string())));
+    assert_eq!(message("rust", json!({"rustc": "/x/rustc", "clang": null})), Err((true, "project_prerequisite_missing: clang".to_string())));
+    assert_eq!(message("node", json!({"node": "/pack/node/bin/node"})), Ok(()));
+    assert_eq!(message("shell", json!({})), Ok(()));
+    assert!(rt.check_prerequisites(&json!("cobol"), &json!({})).is_err_and(|e| e.is("KeyError")));
+}
+
+/// ROADMAP Now 1: on a Mac without Node the engine downloads the pinned Node build itself
+/// (engine/src/mirror.rs, status key `node-toolchain`). While it is on its way the person is told so,
+/// not sent to nodejs.org; Rust still needs Apple's tools and keeps its guidance.
+#[test]
+fn a_node_job_on_a_mac_without_node_says_earendel_is_downloading_it() {
+    let status = |state: &str, percent: u64| json!({"node-toolchain": {"state": state, "percent": percent}});
+    let downloading = super::broken_job_text_with("project_prerequisite_missing: node", "", &status("downloading", 40));
+    assert!(downloading.contains("Node.js") && downloading.contains("40%") && !downloading.contains("nodejs.org"), "{downloading}");
+    let queued = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &status("queued", 0)));
+    assert_eq!(queued, "The job did not start. Earendel is still downloading Node.js (0%): ask again in a few minutes.");
+    let paused = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &status("paused", 70)));
+    assert!(paused.contains("paused (70%)") && !paused.contains("nodejs.org"), "{paused}");
+    let failed = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &status("failed", 12)));
+    assert!(failed.contains("tries again by itself") && failed.contains("nodejs.org"), "a failed download also names the other way: {failed}");
+    // Ready but not usable (a changed binary), or no download tracked: the way to get it by hand.
+    for nothing in [status("ready", 100), json!(null), json!({"npm": {"state": "downloading", "percent": 5}})] {
+        let text = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: node", "", &nothing));
+        assert!(text.starts_with("The job did not start. Node.js is not installed on this Mac: install it from nodejs.org"), "{nothing}: {text}");
+    }
+    let rust = earendel_i18n::in_english(|| super::broken_job_text_with("project_prerequisite_missing: rustc, clang", "", &status("downloading", 40)));
+    assert!(rust.contains("rustup.rs") && rust.contains("xcode-select --install") && !rust.contains("Node"), "{rust}");
+}
+
+/// Founder, 2026-11-29: tools may download what they need from official sources. On a Mac without
+/// rustc the engine downloads the pinned Rust toolchain (engine/src/mirror.rs, status key
+/// `rust-toolchain`): while it is on its way the person is told so, not sent to rustup.rs. Apple's
+/// command line tools are the person's to install (xcode-select's licence), so that line stays.
+#[test]
+fn a_rust_job_on_a_mac_without_rust_says_earendel_is_downloading_it() {
+    let status = |state: &str, percent: u64| json!({"rust-toolchain": {"state": state, "percent": percent}});
+    let english = |reason: &str, status: &Value| earendel_i18n::in_english(|| super::broken_job_text_with(reason, "", status));
+    assert_eq!(english("project_prerequisite_missing: rustc", &status("queued", 0)), "The job did not start. Earendel is still downloading Rust (0%): ask again in a few minutes.");
+    let both = english("project_prerequisite_missing: rustc, clang", &status("downloading", 40));
+    assert!(both.contains("downloading Rust (40%)") && !both.contains("rustup.rs") && both.contains("xcode-select --install"), "{both}");
+    let italian = super::broken_job_text_with("project_prerequisite_missing: rustc", "", &status("downloading", 40));
+    assert!(italian.contains("Rust") && italian.contains("40%") && !italian.contains("rustup.rs"), "{italian}");
+    let paused = english("project_prerequisite_missing: rustc", &status("paused", 70));
+    assert!(paused.contains("Rust is paused (70%)") && !paused.contains("rustup.rs"), "{paused}");
+    let failed = english("project_prerequisite_missing: rustc", &status("failed", 12));
+    assert!(failed.contains("tries again by itself") && failed.contains("rustup.rs"), "a failed download also names the other way: {failed}");
+    for nothing in [status("ready", 100), json!(null), json!({"node-toolchain": {"state": "downloading", "percent": 5}})] {
+        let text = english("project_prerequisite_missing: rustc", &nothing);
+        assert_eq!(text, "The job did not start. Rust is not installed on this Mac: install it from rustup.rs, then ask again.", "{nothing}");
+    }
+    let clang = english("project_prerequisite_missing: clang", &status("ready", 100));
+    assert_eq!(clang, "The job did not start. Building needs Apple's command line tools: run xcode-select --install in Terminal, then ask again.");
+}
+
 /// Prova guidata 2026-11-28 (chat 6aa8291b): «Thought for 5 seconds» opened on «‹|channel›thought»,
 /// Gemma 4's channel marker streamed as text in the reasoning. The model's control markers are not
 /// shown; a reasoning that was only a marker shows no block.
@@ -1609,4 +1710,16 @@ fn the_command_shown_is_a_real_run_with_its_arguments_never_a_help() {
     assert!(super::chained_example(&[command("echo x > build/other.txt && ./build/app build/gone.txt", "x")], &exists).is_none());
     assert!(super::chained_example(&[command("mkdir -p build/t && python3 main.py --help", "usage")], &exists).is_none());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Audit 2026-11-29: six attached files reached the job as four, and the other two were named
+/// nowhere. The person is told which files were not copied and how to send them.
+#[test]
+fn files_past_the_count_are_named_for_the_person() {
+    let names: Vec<String> = ["a.csv", "b.csv", "c.csv", "d.csv", "e.csv", "foto.png"].iter().map(|n| n.to_string()).collect();
+    let line = super::not_copied_line(&names, 4).unwrap();
+    assert_eq!(line, "Non copio nel progetto 2 file: e.csv, foto.png. Un progetto riceve al massimo 4 file per richiesta: mettili in un solo archivio .zip (fino a 1 MB) e allegalo.");
+    assert!(super::not_copied_line(&names[..5], 4).unwrap().starts_with("Non copio nel progetto 1 file: e.csv."));
+    assert_eq!(super::not_copied_line(&names[..4], 4), None);
+    assert_eq!(super::not_copied_line(&[], 4), None);
 }

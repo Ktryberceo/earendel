@@ -104,6 +104,33 @@ enum RoutinesCheck {
         }
         expect(!routineNavigationAllowed(nil), "no URL refused")
 
+        // work-swift-app-2: the run page's address becomes /c/<id> only after the answer (live final27,
+        // routines/http.rs), so the old 90 s before it marked a slow model's run as not started. The
+        // chat is now read from the page's completion request, and before it the run follows the host.
+        let wait = { (failed: Bool, starting: String??, age: Double, nudged: Bool) in
+            routineStartStep(pageFailed: failed, starting: starting, routine: "routine-a", age: age, nudged: nudged)
+        }
+        expect(wait(false, .some("routine-a"), 10, false) == .wait, "the host still waits for this run: wait")
+        expect(wait(false, .some("routine-a"), 600, true) == .wait, "however long the page takes, no clock fails it")
+        expect(wait(false, .some("routine-a"), 26, false) == .nudge, "one nudge after 25 s, if the page has not sent")
+        expect(wait(false, nil, 900, true) == .wait, "the host did not answer: nothing is decided")
+        expect(wait(false, .some(nil), 30, true) == .close, "the host no longer waits for it (it recorded why): the page closes")
+        expect(wait(false, .some("routine-b"), 30, true) == .close, "another run is starting: this one is over")
+        expect(wait(true, .some("routine-a"), 3, false) == .fail, "the page could not load: failed at once, with the host told")
+        expect(routineStartStep(pageFailed: false, starting: .some("routine-a"), routine: "", age: 30, nudged: true) == .wait,
+               "a claim without its routine id is never closed for another id")
+        expect(routineStartStep(pageFailed: false, starting: .some(nil), routine: "", age: 30, nudged: true) == .close, "but closed when nothing starts")
+        expect(routineLoadFailed(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost)), "the host refused the page: failed")
+        expect(!routineLoadFailed(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)), "a cancelled load is not a failure")
+        expect(!routineLoadFailed(NSError(domain: "WebKitErrorDomain", code: 102)), "a navigation the page's policy refused is not the run failing")
+        expect(routineChatID(in: #"{"chat_id": "0f0e0d0c-0b0a-4908-8706-050403020100", "messages": []}"#) == "0f0e0d0c-0b0a-4908-8706-050403020100",
+               "the chat id of the completion request")
+        expect(routineChatID(in: #"{"chat_id": "local:abc"}"#) == nil && routineChatID(in: #"{"messages": []}"#) == nil
+               && routineChatID(in: "not json") == nil, "a temporary or missing chat is not a run's chat")
+        for part in ["/chat/completions", "messageHandlers.\(RoutineRunner.chatMessage)", "postMessage", "init.body"] {
+            expect(RoutineRunner.chatScript.contains(part), "the page reports its completion request: \(part)")
+        }
+
         // AA in both appearances: text on the page and on a card, and on filled buttons.
         for name in [NSAppearance.Name.aqua, .darkAqua] {
             let appearance = NSAppearance(named: name)!

@@ -23,9 +23,9 @@
 pub mod unity;
 
 use super::install::{sha256_hex, Pin};
+use crate::language::{tr, trf};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 /// An app a desktop connector reaches, as macOS knows it.
@@ -132,7 +132,7 @@ fn plist_value(plist: &Path, key: &str) -> Option<String> {
     if !plist.is_file() {
         return None;
     }
-    let out = Command::new("/usr/bin/plutil").args(["-extract", key, "raw", "-o", "-"]).arg(plist).output().ok()?;
+    let out = earendel_child::command("/usr/bin/plutil").args(["-extract", key, "raw", "-o", "-"]).arg(plist).output().ok()?;
     let text = String::from_utf8(out.stdout).ok()?.trim().to_string();
     (out.status.success() && !text.is_empty()).then_some(text)
 }
@@ -159,7 +159,7 @@ pub fn listing(found: &[Found]) -> Value {
                 "path": first.map(|f| f.path.display().to_string()),
                 "copies": copies.len(),
                 "ready": app.ready,
-                "later": (!app.ready).then_some(app.later),
+                "later": (!app.ready).then(|| later(app)),
             })
         })
         .collect();
@@ -313,25 +313,33 @@ pub fn blender_plan(app: &Found, root: &Path, home: &Path) -> Plan {
     };
     Plan {
         steps: vec![
-            format!(
+            trf!(
                 "Scarica da projects.blender.org il server MCP ufficiale di Blender Lab e l'add-on «MCP», versione {} (licenza GPL-3.0-or-later), e da PyPI docutils {}, che serve al server: controlla l'impronta SHA-256 di ogni file e si ferma se non corrisponde.",
                 BLENDER_SERVER.version, DOCUTILS.version
             ),
-            format!("Scrive il server in {}. Gira in un recinto: legge solo i suoi file e il Python di Earendel, e si collega solo a Blender su 127.0.0.1:{BLENDER_PORT}.", tilde(root)),
-            format!(
+            trf!("Scrive il server in {}. Gira in un recinto: legge solo i suoi file e il Python di Earendel, e si collega solo a Blender su 127.0.0.1:{}.", tilde(root), BLENDER_PORT),
+            trf!(
                 "Controlla che {} sia firmato dalla Blender Foundation, poi apre Blender {} in background, senza finestra, per installare e attivare l'add-on: Blender lo copia in {} e lo segna attivo nelle sue preferenze.",
                 app.path.display(),
                 app.version,
                 tilde(&user.join("extensions/user_default/mcp"))
             ),
-            "Arc potrà leggere la scena da sola; ogni modifica e ogni codice Python da eseguire in Blender ti verrà mostrato prima, e partirà solo con il tuo sì.".into(),
-            "«Disinstalla» toglie l'add-on da Blender e cancella la cartella del server.".into(),
+            tr("Arc potrà leggere la scena da sola; ogni modifica e ogni codice Python da eseguire in Blender ti verrà mostrato prima, e partirà solo con il tuo sì.").into(),
+            tr("«Disinstalla» toglie l'add-on da Blender e cancella la cartella del server.").into(),
         ],
         then: vec![
-            "In Blender: Preferenze › Sistema › Rete › «Allow Online Access» (l'add-on lo chiede anche se usa solo una porta locale).".into(),
-            "Poi Preferenze › Add-on › MCP › «Start» (o «Auto Start» per averlo a ogni avvio).".into(),
-            format!("Finché l'add-on è avviato, qualsiasi programma di questo Mac può mandare codice a Blender sulla porta {BLENDER_PORT}: fermalo quando non ti serve."),
+            tr("In Blender: Preferenze › Sistema › Rete › «Allow Online Access» (l'add-on lo chiede anche se usa solo una porta locale).").into(),
+            tr("Poi Preferenze › Add-on › MCP › «Start» (o «Auto Start» per averlo a ogni avvio).").into(),
+            trf!("Finché l'add-on è avviato, qualsiasi programma di questo Mac può mandare codice a Blender sulla porta {}: fermalo quando non ti serve.", BLENDER_PORT),
         ],
+    }
+}
+
+/// What an app not ready yet says, in Earendel's language.
+fn later(app: &App) -> &'static str {
+    match app.id {
+        "unreal" => tr("Il connettore per Unreal Engine arriverà: passerà dal Python già incluso nell'editor."),
+        _ => app.later,
     }
 }
 
@@ -352,7 +360,7 @@ pub fn requirement(team: &str) -> String {
 /// installed Blender changes files inside its bundle (a strict check fails on the real 5.2.1); the
 /// program itself and its signer are still checked.
 pub fn run_blender(program: &Path, args: &[String]) -> Result<(bool, String), String> {
-    let checked = Command::new("/usr/bin/codesign")
+    let checked = earendel_child::command("/usr/bin/codesign")
         .arg("--verify")
         .arg("--ignore-resources")
         .arg(format!("-R={}", requirement(BLENDER_TEAM)))
@@ -360,13 +368,13 @@ pub fn run_blender(program: &Path, args: &[String]) -> Result<(bool, String), St
         .output()
         .map_err(|e| e.to_string())?;
     if !checked.status.success() {
-        return Err(format!("{} non è firmato dalla Blender Foundation: Earendel non lo esegue", program.display()));
+        return Err(trf!("{} non è firmato dalla Blender Foundation: Earendel non lo esegue", program.display()));
     }
     run(program, args)
 }
 
 fn run(program: &Path, args: &[String]) -> Result<(bool, String), String> {
-    let mut child = Command::new(program)
+    let mut child = earendel_child::command(program)
         .args(args)
         .env_clear()
         .env("HOME", earendel_sandbox::workspace::home())
@@ -386,7 +394,7 @@ fn run(program: &Path, args: &[String]) -> Result<(bool, String), String> {
         }
         if started.elapsed() > BLENDER_CLI_TIMEOUT {
             let _ = child.kill();
-            return Err("Blender non ha finito in tempo".into());
+            return Err(tr("Blender non ha finito in tempo").into());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
@@ -400,11 +408,11 @@ pub fn install_blender(app: &Found, layout: &Layout, fetch: &dyn Fn(&str) -> Res
     for pin in [&BLENDER_SERVER, &BLENDER_ADDON, &DOCUTILS] {
         let body = fetch(pin.url)?;
         if body.len() > super::install::MAX_ARCHIVE {
-            return Err(format!("{}: archivio troppo grande", pin.name));
+            return Err(trf!("{}: archivio troppo grande", pin.name));
         }
         let digest = sha256_hex(&body);
         if digest != pin.sha256 {
-            return Err(format!("{} scaricato non corrisponde alla versione fissata (SHA-256 {digest})", pin.name));
+            return Err(trf!("{} scaricato non corrisponde alla versione fissata (SHA-256 {})", pin.name, digest));
         }
         bytes.push(body);
     }
@@ -420,7 +428,7 @@ fn lay_out(app: &Found, layout: &Layout, work: &Path, bytes: &[Vec<u8>], runner:
     let server = work.join("server");
     unzip(&bytes[0], work, "server.mcpb", &server, &["blmcp/*", "manifest.json", "README.md"], &[])?;
     if !server.join("blmcp/__init__.py").is_file() {
-        return Err("il server non contiene blmcp".into());
+        return Err(tr("il server non contiene blmcp").into());
     }
     let deps = work.join("deps");
     unzip(&bytes[2], work, "docutils.whl", &deps, &["docutils/*", "docutils-0.23.dist-info/*"], &[])?;
@@ -444,7 +452,7 @@ fn lay_out(app: &Found, layout: &Layout, work: &Path, bytes: &[Vec<u8>], runner:
         .collect();
     let (ok, output) = runner(&blender_program(&app.path), &args)?;
     if !ok {
-        return Err(format!("Blender non ha installato l'add-on: {}", output.trim()));
+        return Err(trf!("Blender non ha installato l'add-on: {}", output.trim()));
     }
     let pins: Vec<Value> =
         [BLENDER_SERVER, BLENDER_ADDON, DOCUTILS].iter().map(|p| json!({"name": p.name, "version": p.version, "url": p.url, "sha256": p.sha256, "license": p.license})).collect();
@@ -467,14 +475,14 @@ fn unzip(bytes: &[u8], work: &Path, name: &str, out: &Path, members: &[&str], ex
     std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
     // The system's unzip skips `..` and absolute names; -o for a clean folder, -q quiet.
-    let mut command = Command::new("/usr/bin/unzip");
+    let mut command = earendel_child::command("/usr/bin/unzip");
     command.arg("-q").arg("-o").arg(&file).args(members);
     if !excluded.is_empty() {
         command.arg("-x").args(excluded);
     }
     let ran = command.arg("-d").arg(out).output().map_err(|e| e.to_string())?;
     if !ran.status.success() {
-        return Err(format!("{name} non leggibile: {}", String::from_utf8_lossy(&ran.stderr).trim()));
+        return Err(trf!("{} non leggibile: {}", name, String::from_utf8_lossy(&ran.stderr).trim()));
     }
     let _ = std::fs::remove_file(&file);
     no_links(out)
@@ -484,7 +492,7 @@ fn no_links(dir: &Path) -> Result<(), String> {
     for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
         let kind = entry.file_type().map_err(|e| e.to_string())?;
         if kind.is_symlink() {
-            return Err(format!("{} è un collegamento", entry.path().display()));
+            return Err(trf!("{} è un collegamento", entry.path().display()));
         }
         if kind.is_dir() {
             no_links(&entry.path())?;
@@ -499,7 +507,7 @@ pub fn uninstall_blender(app: Option<&Found>, layout: &Layout, runner: Runner) -
         let args: Vec<String> = ["--background", "--command", "extension", "remove", BLENDER_EXTENSION].iter().map(|s| s.to_string()).collect();
         let (ok, output) = runner(&blender_program(&app.path), &args)?;
         if !ok {
-            return Err(format!("Blender non ha tolto l'add-on: {}", output.trim()));
+            return Err(trf!("Blender non ha tolto l'add-on: {}", output.trim()));
         }
     }
     if layout.root.exists() {
@@ -691,7 +699,7 @@ pub(crate) mod tests {
         }
         let out = dir.join(name);
         let names: Vec<&str> = files.iter().map(|(p, _)| *p).collect();
-        assert!(Command::new("/usr/bin/zip").arg("-q").arg(&out).args(&names).current_dir(&src).status().unwrap().success());
+        assert!(earendel_child::command("/usr/bin/zip").arg("-q").arg(&out).args(&names).current_dir(&src).status().unwrap().success());
         std::fs::read(out).unwrap()
     }
 

@@ -89,6 +89,8 @@ pub fn ecosystem(piece_id: &str) -> Option<&'static str> {
         PYTHON_ID => Some("python"),
         CARGO_ID => Some("cargo"),
         NPM_ID => Some("npm"),
+        NODE_ID => Some(NODE_STATUS),
+        RUST_ID => Some(RUST_STATUS),
         _ => None,
     }
 }
@@ -158,6 +160,12 @@ pub fn finished(support: &Path, piece: &Piece) -> Result<(), String> {
         m["npm"] = Value::Array(rows);
         write_json(&path, &m)?;
     }
+    if eco == NODE_STATUS {
+        write_tool_manifest(support, piece, "node", &[("node", NODE_TOOL)])?;
+    }
+    if eco == RUST_STATUS {
+        write_tool_manifest(support, piece, "rust", &[("rustc", RUSTC_TOOL), ("cargo", CARGO_TOOL)])?;
+    }
     if eco == "cargo" {
         let rows: Vec<Value> = piece.meta.as_array().map(|rows| rows.iter().map(|r| json!({"name": r["name"], "version": r["version"], "license": r["license"].as_str().unwrap_or(""), "ok": true})).collect()).unwrap_or_default();
         let path = support.join("offline-packages/manifest.json");
@@ -172,6 +180,222 @@ pub fn finished(support: &Path, piece: &Piece) -> Result<(), String> {
 fn wheel_name_version(file: &str) -> (String, String) {
     let mut parts = file.splitn(3, '-');
     (parts.next().unwrap_or("").replace('_', "-"), parts.next().unwrap_or("").to_string())
+}
+
+// --- Node.js ----------------------------------------------------------------------------------------
+//
+// The official Node build for Apple silicon, for a Mac that has none (ROADMAP Now 1: a person without
+// developer tools got «install it from nodejs.org» for every Node job). It is fetched after install
+// like the mirror (the notary refuses unsigned binaries inside the app), checked against the pin of
+// nodejs.org/dist/v24.19.0/SHASUMS256.txt (the same pin as scripts/prepare_toolchains.py), unpacked
+// into `<support>/toolchains/node`, and listed in `toolchains/manifest.json` in the layout the sandbox
+// resolves first (host/crates/sandbox/src/toolchains.rs `pack_tool`: schema 1, a relative path, the
+// binary's exact size). A Mac with its own Node keeps it: nothing is fetched there.
+
+pub const NODE_ID: &str = "tools-node";
+/// Its key in `offline-packages/status.json`, apart from `npm`/`node`, which name the npm cache.
+pub const NODE_STATUS: &str = "node-toolchain";
+/// The tool's path inside the pack and the folder the piece fills.
+const NODE_TOOL: &str = "node/bin/node";
+
+/// nodejs.org/dist/v24.19.0/: the darwin-arm64 tar.xz, its size and its SHA-256 from SHASUMS256.txt
+/// (read 2026-11-29; equal to scripts/prepare_toolchains.py's pin of 2026-10-29).
+fn node_pin() -> Value {
+    json!({
+        "version": "24.19.0", "license": "MIT", "root": "node-v24.19.0-darwin-arm64",
+        "file": "node-v24.19.0-darwin-arm64.tar.xz",
+        "url": "https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.xz",
+        "size": 27162556u64,
+        "sha256": "3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94",
+    })
+}
+
+/// The pinned Node build as a piece placed in `toolchains/node` (staged beside it).
+pub fn node_piece() -> Option<Piece> {
+    node_piece_from(&node_pin())
+}
+
+/// [`node_piece`] from a pin (`{version, license, root, file, url, size, sha256}`).
+pub fn node_piece_from(pin: &Value) -> Option<Piece> {
+    let ok = |s: &str| !s.is_empty() && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    let file = pin["file"].as_str().filter(|f| ok(f) && f.ends_with(".tar.xz"))?;
+    let root = pin["root"].as_str().filter(|r| ok(r))?;
+    let version = pin["version"].as_str().filter(|v| ok(v))?;
+    let url = pin["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
+    let sha = pin["sha256"].as_str().filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))?;
+    Some(Piece {
+        id: NODE_ID.into(),
+        label: version.to_string(),
+        files: vec![PieceFile {
+            name: file.to_string(),
+            url: url.to_string(),
+            size: pin["size"].as_u64()?,
+            sha256: sha.to_ascii_lowercase(),
+            // npm and npx live in lib/node_modules/npm (the sandbox finds them beside bin/node).
+            unpack: Unpack::TarXz { root: root.to_string(), take: vec!["bin".into(), "include".into(), "lib".into(), "LICENSE".into()] },
+        }],
+        needs: vec!["bin/node".into(), "lib/node_modules/npm/bin/npm-cli.js".into(), "lib/node_modules/npm/bin/npx-cli.js".into()],
+        bundled: None,
+        place: Some("toolchains/node".into()),
+        meta: pin.clone(),
+    })
+}
+
+/// The Node piece the engine lists at start (founder, 2026-11-29: the downloaded official build is
+/// used by default): one already verified in the pack, or one to fetch on a Mac without Node
+/// (`own_node`, [`node_on_mac`]) while downloads are on. Not listed, a status left by an earlier
+/// start is removed, so a Mac without Node never reads «still downloading» for a download that
+/// will not come (the chat then names nodejs.org).
+pub fn node_for_this_mac(support: &Path, downloads: bool, own_node: bool) -> Option<Piece> {
+    let piece = node_piece()?;
+    if piece.verified(support) || (downloads && !own_node) {
+        return Some(piece);
+    }
+    let _ = clear_status(support, NODE_STATUS);
+    None
+}
+
+/// `ecosystem` taken out of `offline-packages/status.json`, the others kept.
+pub fn clear_status(support: &Path, ecosystem: &str) -> Result<(), String> {
+    let path = support.join("offline-packages/status.json");
+    let mut v = read_json(&path);
+    let removed = v.as_object_mut().is_some_and(|map| map.remove(ecosystem).is_some());
+    if removed {
+        write_json(&path, &v)
+    } else {
+        Ok(())
+    }
+}
+
+/// A `node` the sandbox would find without the pack (host/crates/sandbox/src/workspace.rs `tool`):
+/// on `PATH`, else in Homebrew's or the system's folders.
+pub fn node_on_mac() -> bool {
+    node_on(std::env::var_os("PATH").as_deref())
+}
+
+fn node_on(path: Option<&std::ffi::OsStr>) -> bool {
+    let fixed = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].map(std::path::PathBuf::from);
+    let listed: Vec<std::path::PathBuf> = path.map(|p| std::env::split_paths(p).collect()).unwrap_or_default();
+    listed.iter().chain(fixed.iter()).any(|dir| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(dir.join("node")).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    })
+}
+
+/// The rows of `pack`'s `tools` (`[(name, path in the pack)]`) in `toolchains/manifest.json`, the
+/// other tools' rows kept: each binary's size and SHA-256 measured from the copy just unpacked from
+/// the verified archive.
+fn write_tool_manifest(support: &Path, piece: &Piece, pack_name: &str, tools: &[(&str, &str)]) -> Result<(), String> {
+    let pack = support.join("toolchains");
+    let path = pack.join("manifest.json");
+    let pin = &piece.meta;
+    // Called again at every start for a verified piece: rows already written for this pin are kept,
+    // so a binary changed since is refused by its recorded size, never measured again and re-trusted.
+    let current = read_json(&path);
+    if current["schema"] == json!(1) && tools.iter().all(|(name, _)| current["tools"][name].is_object()) && current["packs"][pack_name]["archives"][0]["sha256"] == pin["sha256"] {
+        return Ok(());
+    }
+    let mut rows = Vec::new();
+    for (name, relative) in tools {
+        let tool = pack.join(relative);
+        let bytes = std::fs::metadata(&tool).map_err(|e| format!("{relative}: {e}"))?.len();
+        let sha = crate::pieces::sha256_of_file(&tool).ok_or_else(|| format!("{relative}: unreadable"))?;
+        rows.push((name, json!({"path": relative, "bytes": bytes, "sha256": sha, "version": pin["version"]})));
+    }
+    let mut m = current;
+    if m.get("schema").is_some_and(|v| v != &json!(1)) {
+        // Another schema is not this host's: replaced, as the sandbox would not read it anyway.
+        m = json!({});
+    }
+    m["schema"] = json!(1);
+    m["platform"] = json!("darwin-arm64");
+    for key in ["packs", "tools"] {
+        if !m[key].is_object() {
+            m[key] = json!({});
+        }
+    }
+    m["packs"][pack_name] = json!({"version": pin["version"], "license": pin["license"], "archives": [{"file": pin["file"], "url": pin["url"], "sha256": pin["sha256"]}]});
+    for (name, row) in rows {
+        m["tools"][*name] = row;
+    }
+    write_json(&path, &m)
+}
+
+// --- Rust -------------------------------------------------------------------------------------------
+//
+// The official Rust toolchain for Apple silicon, for a Mac that has none (a Rust job did not start
+// there: «install it from rustup.rs»). Founder, 2026-11-29: the model runs offline, tools may
+// download what they need from official sources. Fetched after install like Node, checked against
+// static.rust-lang.org's published SHA-256 (the same pin as scripts/prepare_toolchains.py), and only
+// rustc, cargo and the standard library installed into `<support>/toolchains/rust` by their own
+// `manifest.in` lists (nothing of the archive runs), then listed in `toolchains/manifest.json`. Rust
+// links with Apple's command line tools, which only the person can install (xcode-select's licence
+// dialog): without them the job names `xcode-select --install`. A Mac with its own Rust keeps it.
+
+pub const RUST_ID: &str = "tools-rust";
+/// Its key in `offline-packages/status.json`, apart from `cargo`, which names the crates.
+pub const RUST_STATUS: &str = "rust-toolchain";
+const RUSTC_TOOL: &str = "rust/bin/rustc";
+const CARGO_TOOL: &str = "rust/bin/cargo";
+
+/// static.rust-lang.org/dist/: the aarch64-apple-darwin tar.xz, its size and its SHA-256 from its
+/// `.sha256` (read 2026-11-29; equal to scripts/prepare_toolchains.py's pin of 2026-10-29).
+fn rust_pin() -> Value {
+    json!({
+        "version": "1.97.1", "license": "MIT OR Apache-2.0", "root": "rust-1.97.1-aarch64-apple-darwin",
+        "file": "rust-1.97.1-aarch64-apple-darwin.tar.xz",
+        "url": "https://static.rust-lang.org/dist/rust-1.97.1-aarch64-apple-darwin.tar.xz",
+        "size": 204675456u64,
+        "sha256": "c9748cc86107734a2a024069908a895de7caa2d37062fb641eef9f756938ace2",
+        "components": ["rustc", "cargo", "rust-std-aarch64-apple-darwin"],
+        "licenses": ["LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT"],
+    })
+}
+
+/// The pinned Rust toolchain as a piece placed in `toolchains/rust` (staged beside it).
+pub fn rust_piece() -> Option<Piece> {
+    rust_piece_from(&rust_pin())
+}
+
+/// [`rust_piece`] from a pin (`{version, license, root, file, url, size, sha256, components, licenses}`).
+pub fn rust_piece_from(pin: &Value) -> Option<Piece> {
+    let ok = |s: &str| !s.is_empty() && !s.starts_with('.') && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    let names = |key: &str| pin[key].as_array().filter(|a| !a.is_empty()).and_then(|a| a.iter().map(|v| v.as_str().filter(|s| ok(s)).map(str::to_string)).collect::<Option<Vec<_>>>());
+    let file = pin["file"].as_str().filter(|f| ok(f) && f.ends_with(".tar.xz"))?;
+    let root = pin["root"].as_str().filter(|r| ok(r))?;
+    let version = pin["version"].as_str().filter(|v| ok(v))?;
+    let url = pin["url"].as_str().filter(|u| u.starts_with("https://") || u.starts_with("http://"))?;
+    let sha = pin["sha256"].as_str().filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))?;
+    let components = names("components")?;
+    let keep = names("licenses").unwrap_or_default();
+    Some(Piece {
+        id: RUST_ID.into(),
+        label: version.to_string(),
+        files: vec![PieceFile { name: file.to_string(), url: url.to_string(), size: pin["size"].as_u64()?, sha256: sha.to_ascii_lowercase(), unpack: Unpack::RustDist { root: root.to_string(), components, keep } }],
+        needs: vec!["bin/rustc".into(), "bin/cargo".into(), "lib/rustlib/aarch64-apple-darwin/lib".into()],
+        bundled: None,
+        place: Some("toolchains/rust".into()),
+        meta: pin.clone(),
+    })
+}
+
+/// The Rust piece the engine lists at start: one already verified in the pack, or one to fetch on a
+/// Mac without Rust (`own_rust`, [`rust_on_mac`]) while downloads are on. Not listed, a status left by
+/// an earlier start is removed, so the chat never reads «still downloading» for a download that will
+/// not come.
+pub fn rust_for_this_mac(support: &Path, downloads: bool, own_rust: bool) -> Option<Piece> {
+    let piece = rust_piece()?;
+    if piece.verified(support) || (downloads && !own_rust) {
+        return Some(piece);
+    }
+    let _ = clear_status(support, RUST_STATUS);
+    None
+}
+
+/// rustc and cargo as the job's sandbox finds them (its own resolver: the pack, PATH, `~/.cargo/bin`,
+/// Homebrew; a rustup proxy counts only when it has a toolchain to run).
+pub fn rust_on_mac() -> bool {
+    earendel_sandbox::workspace::tool("rustc").is_some() && earendel_sandbox::workspace::tool("cargo").is_some()
 }
 
 // --- npm ------------------------------------------------------------------------------------------
@@ -243,7 +467,7 @@ pub(crate) fn store_tarball(cache: &Path, file: &Path, url: &str, integrity: &st
     let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
     let digest = sha512_of(&bytes);
     if format!("sha512-{}", base64(&digest)) != integrity {
-        return Err(format!("{url}: l'impronta sha512 non è quella del lock: file scartato"));
+        return Err(earendel_i18n::trf!("{}: l'impronta sha512 non è quella del lock: file scartato", url));
     }
     let to = content_path(cache, &digest);
     std::fs::create_dir_all(to.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;
@@ -403,5 +627,23 @@ mod tests {
         assert_eq!(super::base64(b"Man"), "TWFu");
         assert_eq!(super::base64(b"Ma"), "TWE=");
         assert_eq!(super::unbase64("TWE=").unwrap(), b"Ma");
+    }
+
+    /// A `node` on PATH counts only when it is an executable file (the Mac keeps its own Node then).
+    #[test]
+    fn a_node_on_path_is_found_only_when_executable() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mirror-node-on-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        let path = std::env::join_paths([dir.join("bin")]).unwrap();
+        let fixed_has_node = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node", "/bin/node"].iter().any(|p| std::path::Path::new(p).is_file());
+        assert_eq!(super::node_on(Some(&path)), fixed_has_node, "an empty folder adds nothing");
+        std::fs::write(dir.join("bin/node"), "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(dir.join("bin/node"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(super::node_on(Some(&path)), fixed_has_node, "not executable");
+        std::fs::set_permissions(dir.join("bin/node"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(super::node_on(Some(&path)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

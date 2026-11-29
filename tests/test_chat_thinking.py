@@ -80,6 +80,11 @@ class ChatThinking(unittest.TestCase):
         title = body([{'role': 'user', 'content': 'Ciao'}])
         out = asyncio.run(budget.Filter().inlet(title, __metadata__={'message_id': 'm-1', 'task': 'title_generation'}, __message_id__='m-1'))
         self.assertNotIn('earendel_turn', out['options'], "a task's call never replaces the answer's record")
+        # Founder, 2026-11-29: the engine lists the answers it works on by this id, and the host never
+        # cuts one of them; a request that came with no options still carries it.
+        bare = {'model': 'qwen3.6:35b-coding', 'messages': [{'role': 'user', 'content': 'Ciao'}]}
+        out = asyncio.run(budget.Filter().inlet(bare, __metadata__={'message_id': 'm-2'}, __message_id__='m-2'))
+        self.assertEqual(out['options'].get('earendel_turn'), 'm-2')
 
 
 if __name__ == '__main__':

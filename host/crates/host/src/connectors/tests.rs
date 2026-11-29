@@ -344,6 +344,20 @@ fn reads_run_at_once_writes_wait_for_the_person_and_jobs_never_write() {
     }
     assert_eq!(service.listing()["pending"], json!([]));
     assert_eq!(service.answer_pending(&refused[0], true).unwrap_err().reason, "not_found", "an answered card is gone");
+    // A card's answer whose reply was lost: sent again with the card's answer id, it gets the
+    // answer taken (audit 2026-11-29); another id, or none, is still «not found».
+    service.set_writes("tracker", false).unwrap();
+    service.call("tracker", "create_issue", &json!({"title": "k"}), Origin::Chat).unwrap_err();
+    let keyed = service.listing()["pending"][0]["id"].as_str().unwrap().to_string();
+    let first = routes::app(&service, "POST", &format!("/earendel/connectors/pending/{keyed}"), br#"{"allow": false, "answer_id": "w-1"}"#);
+    assert_eq!(first.code, 200);
+    let again = routes::app(&service, "POST", &format!("/earendel/connectors/pending/{keyed}"), br#"{"allow": true, "answer_id": "w-1"}"#);
+    assert_eq!(again.code, 200, "the repeat is not a 404");
+    let body: Value = serde_json::from_str(&again.body).unwrap();
+    assert_eq!((body["allowed"].clone(), body["repeat"].clone()), (json!(false), json!(true)), "the answer taken counts: {body}");
+    assert_eq!(service.pending_answer(&keyed), Some(false));
+    assert_eq!(routes::app(&service, "POST", &format!("/earendel/connectors/pending/{keyed}"), br#"{"allow": true, "answer_id": "w-2"}"#).code, 404);
+    assert_eq!(routes::app(&service, "POST", &format!("/earendel/connectors/pending/{keyed}"), br#"{"allow": true}"#).code, 404);
     // The switch on the page allows every write of that service without asking.
     service.set_writes("tracker", true).unwrap();
     service.call("tracker", "create_issue", &json!({"title": "z"}), Origin::Chat).unwrap();
@@ -890,6 +904,8 @@ fn the_chat_learns_which_connectors_are_not_usable_yet_and_how_to_turn_them_on()
     assert_eq!(github["state"], "off");
     assert_eq!(github["words"], json!(["github"]));
     assert!(github["how"].as_str().unwrap().contains("accendilo in Impostazioni › Connessioni › Connettori"), "{github}");
+    // English app, 2026-11-29: the chat's filter reads `how_en` when the app is English.
+    assert_eq!(github["how_en"], "GitHub has a connector in Earendel, now off: turn it on in Settings › Connections › Connectors and I can read from GitHub in this chat.");
     let atlassian = rows.iter().find(|r| r["id"] == "atlassian").unwrap();
     assert_eq!(atlassian["words"], json!(["atlassian", "jira", "confluence"]));
 

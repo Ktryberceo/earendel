@@ -68,7 +68,7 @@ impl Generator for StepCall<'_> {
                 ModelGenerate::Ollama(model) => {
                     let chat = crate::jobs_bridge::NativeChat { h: self.h, scope, python: self.h.chat_turn_default };
                     let think_limit = json!(v2::THINK_CALL_LIMIT_S);
-                    let mut generate = v2::ollama_generate(model.clone(), think_limit, json!(11434), &chat);
+                    let mut generate = v2::ollama_generate(model.clone(), think_limit, json!(earendel_address::port()), &chat);
                     generate.remaining_tokens = Some(self.remaining_tokens);
                     let (value, metrics) = generate
                         .generate(messages, self.schema, self.validator, timeout, self.thinking.clone(), &self.step)
@@ -222,15 +222,15 @@ impl Job {
                 result["browser_counterexample"] = json!({"reproduced":reproduced,"steps":finding["reproduction"],"reason":reason,
                     "text":crate::jobs_py::str_or_empty(&probe["text"]).chars().take(1000).collect::<String>()});
                 if reproduced { return Ok(()) }
-                if reason.is_empty() { "la pagina non ha riprodotto il risultato errato previsto".to_owned() }
-                else { format!("il browser ha restituito {reason} senza confermare il difetto previsto") }
+                if reason.is_empty() { earendel_i18n::tr("la pagina non ha riprodotto il risultato errato previsto").to_owned() }
+                else { earendel_i18n::trf!("il browser ha restituito {} senza confermare il difetto previsto", reason) }
             }
             Ok(Err(error)) if error.is("Cancelled") => return Err(error),
-            Ok(Err(_)) => "il controllo della pagina non era disponibile".to_owned(),
-            Err(_) => "il tempo disponibile per la controprova è terminato".to_owned(),
+            Ok(Err(_)) => earendel_i18n::tr("il controllo della pagina non era disponibile").to_owned(),
+            Err(_) => earendel_i18n::tr("il tempo disponibile per la controprova è terminato").to_owned(),
         };
         result["web_review_outcome"] = json!("insufficient");
-        result["summary"] = json!(format!("Resta una riserva sulla revisione: {reason}."));
+        result["summary"] = json!(earendel_i18n::trf!("Resta una riserva sulla revisione: {}.", reason));
         result["reasons"] = json!([{"kind":"web_review","detail":result["summary"]}]);
         Ok(())
     }
@@ -288,7 +288,7 @@ impl Job {
         };
         self.st().review_status = "pending".into();
         self.progress_event(h, Some("review"), true, vec![]);
-        self.phase(h, "Progetto: controllo i requisiti uno per uno.").await?;
+        self.phase(h, earendel_i18n::tr("Progetto: controllo i requisiti uno per uno.")).await?;
         let fingerprint_before = self.review_v2_fingerprint(h)?;
         let contract = self.contract();
         let source = self.source_snapshot(h)?;
@@ -333,8 +333,8 @@ impl Job {
                 "review_time_budget_exhausted" | "review_token_budget_exhausted" | "review_output_limit" |
                 "review_thinking_budget" | "review_invalid_json" | "review_invalid_answer") => {
                 let summary = match error.message() {
-                    "review_invalid_json" | "review_invalid_answer" => "Il programma è stato eseguito. La revisione finale non ha restituito un giudizio utilizzabile.",
-                    _ => "Il programma è stato eseguito. La revisione finale ha raggiunto il limite prima di giudicare tutti i requisiti.",
+                    "review_invalid_json" | "review_invalid_answer" => earendel_i18n::tr("Il programma è stato eseguito. La revisione finale non ha restituito un giudizio utilizzabile."),
+                    _ => earendel_i18n::tr("Il programma è stato eseguito. La revisione finale ha raggiunto il limite prima di giudicare tutti i requisiti."),
                 };
                 json!({"finish":false,"summary":summary,"incomplete_reason":error.message(),"cli_review_outcome":"insufficient",
                     "fingerprint":fingerprint_before,"reasons":[{"kind":"cli_review","detail":summary}]})

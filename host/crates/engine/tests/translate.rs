@@ -87,6 +87,34 @@ fn think_reaches_templates_that_read_reasoning_effort() {
     assert!(on["chat_template_kwargs"].get("reasoning_effort").is_none(), "on: the template's own default effort");
 }
 
+/// A model whose lowest effort still reasons (Inkling 2 Mini at «none»: 200-260 thinking tokens on a short
+/// question, 89-706 in IQ4_NL): a call of the host's own that bounds its output and turns thinking off gets
+/// the model's lowest level and room for that reasoning beside the answer. As the only model on a 64 GB Mac
+/// it routed 58/68, 7 of them cut at exactly the router's 320 tokens (output/ragionamento-2026-11-29,
+/// routing/ink-off/llama-server.log). A model that truly turns off keeps the caller's bound.
+#[test]
+fn a_bounded_call_with_thinking_off_leaves_room_for_a_model_that_always_reasons() {
+    use earendel_core::thinking::{Control, FAMILIES};
+    use earendel_engine::translate::chat_request_with;
+    let msg = json!([{"role": "user", "content": "hi"}]);
+    let body = json!({"model": "m", "messages": msg, "think": false, "options": {"num_predict": 320, "earendel_internal": true}});
+    let inkling = FAMILIES.iter().find(|f| f.id == "inkling2").unwrap().control;
+    let Control::Effort { off_floor, .. } = inkling else { panic!("Inkling reads reasoning_effort") };
+    assert!(off_floor >= 706, "room for the longest reasoning measured at «none»: {off_floor}");
+    let (out, applied) = chat_request_with(&body, &Map::new(), "m", inkling).unwrap();
+    assert_eq!(out["chat_template_kwargs"]["reasoning_effort"], "none", "the model's lowest level");
+    assert_eq!(out["max_tokens"].as_u64(), Some(320 + u64::from(off_floor)));
+    assert_eq!(applied.level, earendel_core::thinking::OFF);
+    let gemma = FAMILIES.iter().find(|f| f.id == "gemma4").unwrap().control;
+    let (out, _) = chat_request_with(&body, &Map::new(), "m", gemma).unwrap();
+    assert_eq!((out["max_tokens"].as_u64(), out["chat_template_kwargs"]["enable_thinking"].clone()), (Some(320), json!(false)));
+    // Thinking on, or an answer the caller did not bound, is not touched.
+    let on = json!({"model": "m", "messages": msg, "think": true, "options": {"num_predict": 320}});
+    assert_eq!(chat_request_with(&on, &Map::new(), "m", inkling).unwrap().0["max_tokens"].as_u64(), Some(320));
+    let free = json!({"model": "m", "messages": msg, "think": false});
+    assert_eq!(chat_request_with(&free, &Map::new(), "m", inkling).unwrap().0["max_tokens"].as_i64(), Some(earendel_engine::translate::DEFAULT_OUTPUT_TOKENS));
+}
+
 #[test]
 fn think_absent_leaves_the_template_default() {
     let body = json!({"model": "m", "messages": [{"role": "user", "content": "hi"}]});
@@ -297,4 +325,30 @@ fn the_done_frame_names_the_level_that_ran() {
     let done = s.response();
     assert_eq!(done["earendel_reasoning"]["level"], "acceso");
     assert_eq!(done["earendel_reasoning"]["model"], "Qwen3.6 35B-A3B");
+}
+
+/// Audit 2026-11-29: a tool call reached the caller only once complete, so a whole-file rewrite the host
+/// refuses was refused after minutes of generation, and a caller could not tell a working engine from
+/// a dead one while a long call was written. The call is named (`earendel_call`, with its path) as soon
+/// as both are known, once; an empty frame says the engine is still working.
+#[test]
+fn a_tool_call_is_named_when_it_begins_and_a_heartbeat_is_empty() {
+    let mut s = Stream::new("qwen3.6:35b-coding", Mode::Chat);
+    let delta = |args: &str, name: Option<&str>| {
+        let mut f = json!({"index": 0, "function": {"arguments": args}});
+        if let Some(n) = name {
+            f["function"]["name"] = json!(n);
+        }
+        sse(json!({"choices": [{"index": 0, "delta": {"tool_calls": [f]}}]}))
+    };
+    assert!(s.push(&delta("{\"path\": \"src/ma", Some("write_file"))).is_empty(), "the path is not complete yet");
+    let named = s.push(&delta("in.py\", \"content\": \"import os", None));
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0]["earendel_call"], json!({"index": 0, "name": "write_file", "path": "src/main.py"}));
+    assert_eq!((named[0]["message"]["content"].clone(), named[0]["done"].clone()), (json!(""), json!(false)));
+    assert!(s.push(&delta("\\nprint(1)\"}", None)).is_empty(), "named once");
+    let end = s.push(&sse(json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})));
+    assert_eq!(end[0]["message"]["tool_calls"][0]["function"]["arguments"]["path"], "src/main.py");
+    let beat = s.heartbeat();
+    assert_eq!((beat["message"]["content"].clone(), beat["done"].clone(), beat.get("earendel_call")), (json!(""), json!(false), None));
 }

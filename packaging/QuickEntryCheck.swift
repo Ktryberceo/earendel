@@ -147,6 +147,11 @@ enum QuickEntryCheck {
             expect(message.contains("Il testo è ancora qui"), "every failure says the text is kept: \(message)")
         }
         guard case .failed = QuickEntrySendResult.from("sent", error: NSError(domain: "x", code: 1)) else { return expect(false, "an error is a failure") }
+        // The services down (the window's ServiceRecovery has an alarm or restarts): refused before the page.
+        expect(QuickEntrySendResult.unavailable(servicesAnswering: true) == nil, "services answering: go on")
+        guard case .failed(let down)? = QuickEntrySendResult.unavailable(servicesAnswering: false) else { return expect(false, "services down: refused") }
+        expect(down.contains("Il testo è ancora qui") && down.contains("non rispondono"), "says what happened and that the text is kept: \(down)")
+        expect(!QuickEntrySend.script.contains("Date.now() + 20000"), "no fixed 20 s from the press")
         let script = QuickEntrySend.script
         for part in ["getElementById('chat-input')", "getElementById('send-message-button')", "button.disabled", "return 'draft'",
                      "execCommand('insertText', false, text)", "'/c/' + chat", "location.pathname === wanted"] {

@@ -78,7 +78,7 @@ impl ModelPrice {
     fn from_json(v: &Value) -> Result<ModelPrice, String> {
         let id = v["id"].as_str().unwrap_or("").trim().to_string();
         if !model_id_ok(&id) {
-            return Err(format!("nome di modello non valido: {id:?}"));
+            return Err(earendel_i18n::trf!("nome di modello non valido: {}", format!("{id:?}")));
         }
         let label = v["label"].as_str().map(str::trim).filter(|l| !l.is_empty() && l.chars().count() <= 60).unwrap_or(&id).to_string();
         let price = |k: &str| -> Result<Option<f64>, String> {
@@ -86,7 +86,7 @@ impl ModelPrice {
                 Value::Null => Ok(None),
                 p => match p.as_f64() {
                     Some(n) if n.is_finite() && (0.0..=1000.0).contains(&n) => Ok(Some(n)),
-                    _ => Err(format!("prezzo non valido per {id}")),
+                    _ => Err(earendel_i18n::trf!("prezzo non valido per {}", id)),
                 },
             }
         };
@@ -95,7 +95,7 @@ impl ModelPrice {
             (Value::Null, Value::Null) => (None, None),
             (f, x) => match (f.as_u64().filter(|n| *n >= 1000), x.as_f64().filter(|n| n.is_finite() && (1.0..=10.0).contains(n))) {
                 (Some(f), Some(x)) => (Some(f), Some(x)),
-                _ => return Err(format!("fascia di prezzo non valida per {id}: soglia da 1000 token e moltiplicatore da 1 a 10, insieme")),
+                _ => return Err(earendel_i18n::trf!("fascia di prezzo non valida per {}: soglia da 1000 token e moltiplicatore da 1 a 10, insieme", id)),
             },
         };
         Ok(ModelPrice { input_per_mtok: price("input_per_mtok")?, output_per_mtok: price("output_per_mtok")?, id, label, long_from_tokens: from, long_factor: factor })
@@ -246,7 +246,7 @@ impl CloudConfig {
     /// This configuration with the fields `v` gives replaced; anything invalid refuses the whole
     /// change (nothing is half applied).
     pub fn merged(&self, v: &Value) -> Result<CloudConfig, String> {
-        let Value::Object(o) = v else { return Err("la configurazione deve essere un oggetto".into()) };
+        let Value::Object(o) = v else { return Err(earendel_i18n::tr("la configurazione deve essere un oggetto").into()) };
         let mut c = self.clone();
         if let Some(e) = o.get("enabled") {
             c.enabled = e.as_bool().ok_or("enabled deve essere vero o falso")?;
@@ -256,12 +256,12 @@ impl CloudConfig {
         }
         if let Some(b) = o.get("daily_budget_usd") {
             let n = b.as_f64().filter(|n| n.is_finite() && (0.0..=MAX_BUDGET_USD).contains(n));
-            c.daily_budget_usd = n.ok_or_else(|| format!("il budget va da 0 a {MAX_BUDGET_USD} dollari"))?;
+            c.daily_budget_usd = n.ok_or_else(|| earendel_i18n::trf!("il budget va da 0 a {} dollari", MAX_BUDGET_USD))?;
         }
         if let Some(f) = o.get("fallback_model") {
             let name = f.as_str().unwrap_or("").trim();
             if name.is_empty() || name.starts_with("cloud/") || name.len() > 80 {
-                return Err("il modello di riserva deve essere un modello locale".into());
+                return Err(earendel_i18n::tr("il modello di riserva deve essere un modello locale").into());
             }
             c.fallback_model = name.to_string();
         }
@@ -283,14 +283,14 @@ fn merge_provider(c: &mut ProviderConfig, v: &Value) -> Result<(), String> {
     if let Some(u) = o.get("base_url").filter(|u| !u.as_str().unwrap_or("").trim().is_empty()) {
         let url = u.as_str().unwrap_or("").trim().trim_end_matches('/');
         if !base_url_ok(url) {
-            return Err("l'indirizzo del fornitore deve iniziare con https://".into());
+            return Err(earendel_i18n::tr("l'indirizzo del fornitore deve iniziare con https://").into());
         }
         c.base_url = url.to_string();
     }
     if let Some(m) = o.get("models") {
         let list = m.as_array().ok_or("models deve essere un elenco")?;
         if list.len() > 20 {
-            return Err("al massimo 20 modelli per fornitore".into());
+            return Err(earendel_i18n::tr("al massimo 20 modelli per fornitore").into());
         }
         let mut models: Vec<ModelPrice> = Vec::new();
         for item in list {

@@ -284,7 +284,8 @@ struct CloudOffer: Equatable {
               let input = (value["input_per_mtok"] as? NSNumber)?.doubleValue, let output = (value["output_per_mtok"] as? NSNumber)?.doubleValue else { return nil }
         self.id = id
         label = String((value["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }?.prefix(80) ?? Substring(id))
-        about = String((value["about"] as? String ?? "").prefix(200))
+        // The verified table's Italian line, in Earendel's language (Localizable.strings, like the models' catalog).
+        about = String(catalogText(value["about"] as? String ?? "").prefix(200))
         self.input = input
         self.output = output
         priceKnown = value["price_known"] as? Bool ?? false

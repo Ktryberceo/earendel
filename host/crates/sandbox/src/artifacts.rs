@@ -114,6 +114,12 @@ impl Workspace {
     }
 
     /// `_invalidate_artifacts()`: sealed app files move to the retired set; nothing stays verified.
+    /// What was built from the sources is no longer current: a run outside this workspace (a job's
+    /// command on a [`Workspace::command_runner`] twin) changed them.
+    pub fn forget_built(&mut self) {
+        self.invalidate_artifacts();
+    }
+
     pub(crate) fn invalidate_artifacts(&mut self) {
         let sealed: Vec<(String, Row)> = self
             .verified
@@ -573,7 +579,7 @@ impl Workspace {
                     self.hooks.lock().unwrap_or_else(|e| e.into_inner()).read = Some(hook);
                 }
             }
-            let payload = self.root.read(&row.path, false)?;
+            let payload = self.source_bytes(&row.path)?;
             if payload.len() as u64 != row.bytes || digest(&payload) != row.sha256 {
                 return Err(WorkspaceError::SourcesChanged.into());
             }

@@ -166,6 +166,12 @@ pub trait Callable {
 pub trait Background: Send + Sync {
     /// What it printed after the first `from` bytes: (text, the next `from`, bytes no longer kept).
     fn output_since(&self, from: usize) -> (String, usize, usize);
+    /// The same as raw bytes: the offsets count bytes, and text decoded lossily is longer than the
+    /// bytes it came from when they are not UTF-8. A handle that holds raw bytes overrides it.
+    fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
+        let (text, next, missed) = self.output_since(from);
+        (text.into_bytes(), next, missed)
+    }
     /// Its result, as `run_shell` returns it, once it has ended.
     fn finished(&self) -> Option<Value>;
     /// Stop it (its process group is killed); `finished` follows shortly.
@@ -238,6 +244,17 @@ pub trait Workspace {
     fn start_shell(&self, _line: &str, _timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn Background>>> {
         Ok(None)
     }
+    /// [`Self::start_shell`] for a foreground command the job waits for and may move to the
+    /// background (`developer_tools::HANDOVER`): the run is stopped once it printed nothing and used
+    /// no CPU for `idle_s` seconds. A background command started by the model has no such stop.
+    fn start_shell_idle(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, _idle_s: f64) -> JR<Option<std::sync::Arc<dyn Background>>> {
+        self.start_shell(line, timeout, stdin)
+    }
+    /// What a background `line` needs before it starts (the project's venv), made off the job's
+    /// event loop: `start_shell` then starts the command alone (audit 2026-11-29).
+    fn prepare_background<'a>(&'a self, _line: &'a str) -> Fut<'a, JR<()>> {
+        Box::pin(async { Ok(()) })
+    }
     fn observe_app<'a>(&'a self, seconds: Value, keys: Value, cancel: Value, screen: Value, screen_after: Value) -> Fut<'a, JR<Value>>;
     /// `check_web(path, steps, cancel)`: open the project's page in the host's browser and run
     /// the steps (Rust workspace only; `has("check_web")` is false elsewhere).
@@ -247,6 +264,11 @@ pub trait Workspace {
     fn remove_output(&self, path: &str) -> JR<()>;
     fn write_output(&self, path: &str, data: &Value) -> JR<()>;
     fn remove_stray_outputs(&self) -> JR<Value>;
+    /// Before a delivery: a page's `earendel:three/…` address becomes the relative path of the
+    /// project's own copy, placed beside it (sandbox `bring_libraries`). The paths written.
+    fn bring_libraries(&self) -> JR<Value> {
+        Ok(json!([]))
+    }
     fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value>;
     fn package_app(&self) -> JR<()>;
     fn export_zip(&self) -> JR<Value>;

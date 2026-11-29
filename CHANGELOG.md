@@ -2,6 +2,50 @@
 
 ## Unreleased
 
+### The chat needs no Docker, and the Docker path left the repository (2026-11-29)
+- The chat runs only inside the app (Open WebUI from the bundle, SQLite and Chroma, the host's own web
+  search). `docker-compose.yml`, the Docker toolchain image, the Docker stack's backup, restore and
+  check scripts, the SearXNG settings template and the `earendel-setup` subcommands only those
+  scripts used are gone. `EARENDEL_CHAT=docker` now stops setup with one sentence saying the chat
+  runs inside the app.
+- An install from before 0.3.1 still gets its conversations: with Docker open they are read from the
+  running Postgres (read-only) and brought into the chat. If the old chat container
+  `earendel-open-webui` holds the chat's port, it is stopped before the chat starts; only after the
+  import succeeded is it set not to restart, so it never takes the port again. Nothing asks the
+  person to stop it by hand.
+  Postgres, Qdrant and SearXNG containers and every volume are never touched. Without Docker the app
+  says where the conversations are and offers to bring them over later.
+
+### Tools download what they need from official sources (2026-11-29)
+- On a Mac without Node or Rust, Earendel downloads the pinned official builds after setup (nodejs.org
+  24.19.0, 27 MB; static.rust-lang.org 1.97.1, 205 MB, only rustc, cargo and the standard library), checks
+  their SHA-256 and uses them for jobs by default. The chat, Settings › Capabilities and the downloads chip
+  say how far each download is; Apple's command line tools, which only the person can install, are named
+  with `xcode-select --install`.
+
+### Default models of the first alpha (2026-11-29)
+- Capability first, speed never decides: each catalog model carries a capability rank and its measured costs,
+  and the engine makes the working model the most capable that fits with at least a 64K window (16-24 GB
+  Gemma 4 E4B, 32 GB Gemma 4 12B, 48 GB Gemma 4 12B beside Gemma 4 E4B, 64 GB Inkling 2 Mini alone, 96 GB and
+  more Inkling 2 Mini beside Gemma 4 E4B). Medium is Qwen3.8 27B; Gemma 4 26B-A4B, Qwen3.6 35B-A3B and Gemma 4
+  12B are alternatives. Light stays beside the working model wherever both fit.
+- Settings › Models lists every catalog model for the Mac, most capable first, with quantisation, window,
+  memory, disk and whether Arc Light fits beside it; those that do not fit are listed as needing a larger Mac.
+- The reasoning level picked in the chat or in Settings reaches the job for Qwen3.8 27B (low, medium, extra
+  high; its file was taken for Qwen3.5) and Inkling 2 Mini (none to max).
+- No time cap cuts a slow model: the job's hour (1.5 for a slow model) is gone, the brief and its check may
+  write the model's whole window, a helper part has an hour by default, and a route waits 300 s.
+- Light is Gemma 4 E4B Q8_0 with its MTP head, at 32K (6.0 GB): it routes 65 of 68 test requests with
+  thinking off in 0.3 s, where Qwen3.5 4B routed 49-58 in 0.7-3.1 s.
+- Heavy is Inkling 2 Mini Q8_0 at 256K (38.8 GB, about 24 tokens a second on an M2 Max): one-shot 3 of 3
+  and 7 of 8 in an earlier round. It is the working model of a 64 GB Mac, alone; 16-48 GB Macs work on
+  Gemma 4 E4B; from 96 GB Gemma 4 E4B stays beside Inkling 2 Mini (see above for 32-48 GB).
+- Qwen3.6 35B-A3B, Heavy until now, stays a choice in Settings › Arc (its Q8_0 file; no Q4 offered).
+- The first start downloads only the levels the memory plan uses: a 64 GB Mac no longer fetches Medium
+  beside its working model.
+- A routing call on a model that reasons even at its lowest level (Inkling 2 Mini at «none») gets room
+  for that reasoning: as the only model it had lost 7 of 68 routes, cut at 320 tokens.
+
 ### First alpha's guided test: voice and the new chat's level (2026-11-27)
 - Dictation works with what WebKit records since macOS 27 (Opus in WebM): the engine moves the Opus packets
   into CAF, which macOS decodes, instead of answering «unsupported audio format».

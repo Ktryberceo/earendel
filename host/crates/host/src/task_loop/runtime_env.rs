@@ -256,7 +256,7 @@ fn ws_rt(e: earendel_sandbox::workspace::Error) -> RtErr {
 impl NativeEnv {
     pub fn new(host: Arc<Host>, handle: tokio::runtime::Handle, sessions: &'static ds::ProjectSessions, resources: &'static NativeResources,
                config: earendel_sandbox::HostConfig, migrate: Option<PathBuf>) -> NativeEnv {
-        let port = earendel_job::job_runner::Endpoint::parse(&crate::chat_agent::ollama_url()).map(|e| e.port).unwrap_or(11434);
+        let port = earendel_job::job_runner::Endpoint::parse(&crate::chat_agent::ollama_url()).map(|e| e.port).unwrap_or_else(|_| earendel_address::port());
         // Test isolation: never the live Ollama (port 1 refuses every connection).
         let port = if crate::resident_model::io::refuse_live_ollama(port) { 1 } else { port };
         let mut table = Table { next: FIRST_ID, ..Table::default() };
@@ -702,13 +702,13 @@ impl NativeEnv {
         // the slots Light's memory held; its slots are read again after (final22).
         let _engine_job = job.job.kind.tool_loop.then(|| {
             let model = earendel_job::jobs_py::str_of(&job.job.st().model);
-            let reply = engine_job("open");
+            let (engine_job, reply) = EngineJob::open();
             if reply.is_some() {
                 let mut st = job.job.st();
                 st.tl.parallel = slots_in(reply.as_deref(), &model).min(crate::arc_settings::ArcSettings::current().max_helpers.max(1));
                 st.tl.memory_limited = memory_limited_in(reply.as_deref(), &model);
             }
-            EngineJob::open()
+            engine_job
         });
         // A cloud job's hold in today's budget is released when the job ends, however it ended.
         let _hold = earendel_job::jobs_host::Workspace::root(&job.workspace.rust).ok().flatten().map(|root| CloudHold(PathBuf::from(root)));
@@ -756,12 +756,14 @@ impl NativeEnv {
         };
         let contract = args.get(1).cloned().unwrap_or(Value::Null);
         let model = args.get(2).cloned().unwrap_or(Value::Null);
-        let class = choice.class();
         let jget = earendel_job::jobs_py::get;
-        if class.kind.tool_loop && (jget(&contract, "needs_migration") == &json!(true) || jget(&contract, "source_readonly") == &json!(true)) {
-            return Err(RtErr::value("tool_loop_unsupported_contract"));
-        }
         let (cfg, tools_cfg) = configs(&self.0.host.scripts);
+        // The plan engine frames every source in one message: a project past it runs on the tool loop,
+        // which reads it in parts and keeps a read-only request's sources and a migration's stage
+        // (review 2026-11-29: an imported repository of ordinary size stopped with source_limit).
+        let routed = engine_for_project(choice, &workspace.rust, &cfg).map_err(rt_job)?;
+        let choice = &routed;
+        let class = choice.class();
         let prepared = kwargs.get("prepared_support").cloned().unwrap_or(Value::Null);
         let fields = class.kind.tool_loop.then(|| json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, "runtime"), "request": jget(&contract, "request")}));
         let model_name = earendel_job::jobs_py::str_of(&model);
@@ -773,7 +775,7 @@ impl NativeEnv {
         if job.kind.tool_loop {
             // view_image is offered only with the vision model installed (final2, 2026-11-25) and
             // room for it beside the job's model (job n2, 2026-11-26: memory «one»).
-            let ollama = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+            let ollama = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
             let vision = crate::capabilities::job_vision(crate::capabilities::ollama_models(&ollama).as_deref(), crate::capabilities::ollama_ps(&ollama).as_deref());
             job.attrs.lock().unwrap_or_else(|e| e.into_inner()).vision = vision;
         }
@@ -1672,8 +1674,10 @@ fn apply_limits(cfg: &mut earendel_job::developer_tools::ToolsConfig, arc: &crat
     cfg.read_limit_bytes = arc.read_limit_bytes;
     cfg.output_excerpt_bytes = arc.output_excerpt_bytes;
     cfg.subagent_turns = arc.helper_turns;
-    cfg.subagent_wall_s = arc.helper_wall_s;
     cfg.subagent_think_bytes = arc.helper_think_bytes;
+    // A question to the person or a command's approval waits as long as a connector write does
+    // (Impostazioni › Sicurezza, 2 to 30 minutes), then Arc decides (audit 2026-11-29).
+    cfg.person_wait_s = arc.approval_minutes as f64 * 60.0;
 }
 
 /// Settings of developer-settings.json that the native host applies to a new job: subagents for
@@ -1688,7 +1692,7 @@ fn configure_job(job: &Job, settings: &std::path::Path) {
 /// port), and whether the engine gave it fewer because the Mac's memory is taken; 1 when it does
 /// not say (Ollama, an older engine, no answer within a second).
 fn engine_slots(model: &str) -> (usize, bool) {
-    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
     let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/slots"), 1.0);
     let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok();
     (slots_in(reply.as_deref(), model), memory_limited_in(reply.as_deref(), model))
@@ -1701,50 +1705,120 @@ fn engine_job_default(model: &str) -> Option<String> {
     if cfg!(test) {
         return None;
     }
-    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
     let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/reasoning"), 5.0);
     let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()?;
     let table: Value = serde_json::from_slice(&reply).ok()?;
     table["models"][model]["job_default"].as_str().map(str::to_string)
 }
 
-/// `POST /earendel/job/{what}` on the model port ("open", "close"): the engine's reply, or None
-/// when it does not serve it (Ollama, an older engine). Never from the tests: the app's engine may be
-/// running on this Mac, and a test job must not unload its Light (the engine's own tests cover it).
-fn engine_job(what: &str) -> Option<Vec<u8>> {
-    if cfg!(test) {
-        return None;
-    }
-    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-    let mut request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/job/{what}"), 30.0);
+/// The model port's address (the engine's wherever it bound, or Ollama's).
+fn engine_base() -> String {
+    crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url())
+}
+
+/// `POST {base}{path}` with a JSON body: the engine's reply, or None when it does not serve it
+/// (Ollama, an older engine, no answer).
+/// A POST to the engine's controls, with the host's admin token (`admin`): the engine takes them
+/// from Earendel's host only.
+fn engine_post(base: &str, path: &str, body: &Value, timeout_s: f64, admin: Option<&str>) -> Option<Vec<u8>> {
+    let mut request = crate::resident_model::io::HttpRequest::get(format!("{base}{path}"), timeout_s);
     request.method = Some("POST".into());
-    request.data = Some(b"{}".to_vec());
+    request.data = Some(serde_json::to_vec(body).unwrap_or_default());
     request.headers.push(("Content-Type".into(), "application/json".into()));
+    if let Some(token) = admin {
+        request.headers.push(("X-Earendel-Admin".into(), token.to_string()));
+    }
     crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()
 }
 
-/// Developer jobs this host has open in the engine.
-static ENGINE_JOBS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// `POST /earendel/job/{what}` on the model port ("open", "close") for the job `id` of this host
+/// ([`ENGINE_OWNER`]): the engine's reply, or None. Never from the tests: the app's engine may be
+/// running on this Mac, and a test job must not unload its Light (the engine's own tests cover it).
+fn engine_job(what: &str, id: &str) -> Option<Vec<u8>> {
+    if cfg!(test) {
+        return None;
+    }
+    let admin = crate::cloud_gate::host_admin_token();
+    engine_post(&engine_base(), &format!("/earendel/job/{what}"), &json!({"id": id, "owner": ENGINE_OWNER.get()}), 30.0, admin.as_deref())
+}
+
+/// This host in the engine's job list: its listen port, the same after a restart, so a restarted
+/// host's declaration replaces the jobs its predecessor left open and never another host's (a test
+/// host on its own port). Set when the host starts ([`declare_engine_jobs_in_background`]).
+static ENGINE_OWNER: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// This host's name in the engine's job list, once the host has started ([`ENGINE_OWNER`]).
+pub fn engine_owner() -> Option<String> {
+    ENGINE_OWNER.get().cloned()
+}
+
+/// Developer jobs this host has open in the engine, by id (`<pid>-<n>`). Each open and close names
+/// its job, and the whole list is declared when the host starts and every [`DECLARE_EVERY`]
+/// ([`declare_engine_jobs_in_background`]): the engine keeps a job of any length open and ends the
+/// jobs of a host that crashed (audit 2026-11-29, #7). The lock is held across each call, so a
+/// declaration never misses a job that is opening.
+static ENGINE_JOBS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static ENGINE_JOB_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// How often the host declares its jobs again: an engine that restarted learns them within this.
+const DECLARE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn engine_jobs() -> std::sync::MutexGuard<'static, Vec<String>> {
+    ENGINE_JOBS.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn engine_jobs_open() -> usize {
-    ENGINE_JOBS.load(std::sync::atomic::Ordering::SeqCst)
+    engine_jobs().len()
+}
+
+/// `POST /earendel/jobs/declare` with this host's open job ids, as `owner`: the engine's reply, or
+/// None.
+fn declare_engine_jobs(base: &str, owner: &str, admin: Option<&str>) -> Option<Vec<u8>> {
+    let jobs = engine_jobs();
+    engine_post(base, "/earendel/jobs/declare", &json!({"owner": owner, "ids": *jobs}), 5.0, admin)
+}
+
+/// From the host's start, as the host on `port`: its jobs declared now (none, after a crash: the
+/// jobs it left open end) and every [`DECLARE_EVERY`] (a job of any length keeps its hold; an engine
+/// that restarted learns the running jobs again). Never from the tests (the app's engine may be
+/// running on this Mac).
+pub fn declare_engine_jobs_in_background(port: u16) {
+    if cfg!(test) {
+        return;
+    }
+    let owner = ENGINE_OWNER.get_or_init(|| port.to_string()).clone();
+    let _ = std::thread::Builder::new().name("engine jobs".into()).spawn(move || loop {
+        declare_engine_jobs(&engine_base(), &owner, crate::cloud_gate::host_admin_token().as_deref());
+        std::thread::sleep(DECLARE_EVERY);
+    });
 }
 
 /// Closes the engine's job however the run ends; after the last one, Light's slot gets the
 /// classifier's prompt again once the engine has loaded Light back.
-struct EngineJob;
+struct EngineJob {
+    id: String,
+}
 
 impl EngineJob {
-    fn open() -> EngineJob {
-        ENGINE_JOBS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        EngineJob
+    /// The job registered and opened in the engine, with the engine's reply (its slots).
+    fn open() -> (EngineJob, Option<Vec<u8>>) {
+        let id = format!("{}-{}", std::process::id(), ENGINE_JOB_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1);
+        let mut jobs = engine_jobs();
+        jobs.push(id.clone());
+        let reply = engine_job("open", &id);
+        drop(jobs);
+        (EngineJob { id }, reply)
     }
 }
 
 impl Drop for EngineJob {
     fn drop(&mut self) {
-        let left = ENGINE_JOBS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst).saturating_sub(1);
-        if engine_job("close").is_some() && left == 0 {
+        let mut jobs = engine_jobs();
+        jobs.retain(|j| *j != self.id);
+        let left = jobs.len();
+        let closed = engine_job("close", &self.id).is_some();
+        drop(jobs);
+        if closed && left == 0 {
             crate::chat_agent::reprime_after_job_in_background(engine_jobs_open);
         }
     }
@@ -1778,13 +1852,17 @@ mod delegate_tests {
         super::apply_limits(&mut cfg, &ArcSettings::default());
         let today = earendel_job::developer_tools::ToolsConfig::default();
         assert_eq!((cfg.generation_retries, cfg.read_limit_bytes, cfg.output_excerpt_bytes), (today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes));
-        assert_eq!((cfg.subagent_turns, cfg.subagent_wall_s, cfg.subagent_think_bytes), (today.subagent_turns, today.subagent_wall_s, today.subagent_think_bytes));
+        assert_eq!((cfg.subagent_turns, cfg.subagent_think_bytes), (today.subagent_turns, today.subagent_think_bytes));
         let chosen = ArcSettings::from_value(&json!({"generation_retries": 3, "read_limit_kb": 64, "output_excerpt_bytes": 8192, "max_turns": 150, "max_helpers": 1,
                                                      "helper_turns": 20, "helper_minutes": 30, "helper_effort": "off"}));
         super::apply_limits(&mut cfg, &chosen);
         assert_eq!((cfg.generation_retries, cfg.read_limit_bytes, cfg.output_excerpt_bytes), (3, 64 * 1024, 8192));
-        assert_eq!((cfg.subagent_turns, cfg.subagent_wall_s, cfg.subagent_think_bytes), (20, 1800.0, 0));
+        // helper_minutes, written by builds before 2026-11-29, is no longer read: no time cap cuts a helper.
+        assert_eq!((cfg.subagent_turns, cfg.subagent_think_bytes), (20, 0));
         assert_eq!((chosen.max_turns, chosen.max_helpers), (150, 1));
+        assert_eq!(today.person_wait_s, 1800.0, "a question waits the approval minutes' default");
+        super::apply_limits(&mut cfg, &ArcSettings::from_value(&json!({"approval_minutes": 5})));
+        assert_eq!(cfg.person_wait_s, 300.0);
         // The tool loop counts its rounds from what init_tool_loop gets.
         let job = job(true);
         job.init_tool_loop(chosen.max_turns);
@@ -1843,6 +1921,68 @@ mod delegate_tests {
         configure_job(&plan, &file);
         assert!(!plan.a().delegate, "the plan engine has no tool loop to delegate from");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod engine_job_tests {
+    use super::{declare_engine_jobs, EngineJob};
+    use std::io::{Read, Write};
+
+    /// Audit 2026-11-29 (#7): each job this host opens in the engine has its own id, and the host
+    /// declares the ids it has open (when it starts and while it runs), so the engine can end the
+    /// jobs of a host that crashed and keep a long job's hold. The declaration is
+    /// `POST /earendel/jobs/declare` with `{"ids": [...]}`.
+    #[test]
+    fn the_host_declares_the_ids_of_the_jobs_it_has_open() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut seen = vec![];
+            for _ in 0..2 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut buf = vec![0u8; 65536];
+                let mut got = vec![];
+                loop {
+                    let n = s.read(&mut buf).unwrap();
+                    got.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&got).to_string();
+                    if let Some((head, body)) = text.split_once("\r\n\r\n") {
+                        let len = head.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+                        if body.len() >= len {
+                            seen.push((head.lines().next().unwrap().to_string(), body.to_string(), head.to_string()));
+                            break;
+                        }
+                    }
+                    if n == 0 {
+                        break;
+                    }
+                }
+                let reply = b"{\"jobs\": 1}";
+                write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reply.len()).unwrap();
+                s.write_all(reply).unwrap();
+            }
+            seen
+        });
+        let base = format!("http://127.0.0.1:{port}");
+        let (a, _) = EngineJob::open();
+        let (b, _) = EngineJob::open();
+        assert_ne!(a.id, b.id, "every job has its own id");
+        assert!(a.id.starts_with(&format!("{}-", std::process::id())), "{}", a.id);
+        let token = "ad".repeat(32);
+        assert!(declare_engine_jobs(&base, "47321", Some(&token)).is_some(), "the engine's reply comes back");
+        let a_id = a.id.clone();
+        drop(a);
+        declare_engine_jobs(&base, "47321", Some(&token));
+        let seen = server.join().unwrap();
+        assert_eq!(seen[0].0, "POST /earendel/jobs/declare HTTP/1.1");
+        assert!(seen.iter().all(|(_, _, head)| head.contains(&format!("X-Earendel-Admin: {token}"))), "the engine takes job declarations from the host only: {seen:?}");
+        let first: serde_json::Value = serde_json::from_str(&seen[0].1).unwrap();
+        assert_eq!(first["owner"], "47321", "the host names itself by its port: {first}");
+        let ids = |v: &serde_json::Value| v["ids"].as_array().unwrap().iter().map(|x| x.as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert!(ids(&first).contains(&a_id) && ids(&first).contains(&b.id), "{first}");
+        let second: serde_json::Value = serde_json::from_str(&seen[1].1).unwrap();
+        assert!(!ids(&second).contains(&a_id) && ids(&second).contains(&b.id), "a closed job is no longer declared: {second}");
     }
 }
 
@@ -1951,6 +2091,44 @@ mod board_end_tests {
         running.begin(None, None, Some("j3"), "m", "g");
         close_dropped_board(&running, &Ok(json!({"ok": true})));
         assert!(running.running(), "only a job that never closed its row is closed here");
+    }
+}
+
+/// The engine a job on this project runs on: the plan engine frames every source in one message, so
+/// a project past it (`developer_jobs::plan_frame_fits`) runs on the tool loop, which reads it in parts
+/// and supports read-only requests and migrations (review 2026-11-29).
+fn engine_for_project(choice: &JobChoice, workspace: &dyn earendel_job::jobs_host::Workspace, cfg: &earendel_job::developer_jobs::JobsConfig) -> JR<JobChoice> {
+    Ok(match choice {
+        JobChoice::Plan if !earendel_job::developer_jobs::plan_frame_fits(workspace, cfg)? => JobChoice::ToolLoop { review_model: Value::Null },
+        other => other.clone(),
+    })
+}
+
+#[cfg(test)]
+mod engine_tests {
+    use super::*;
+
+    /// Review 2026-11-29: a read-only check or a migration of an imported repository (past 128 files)
+    /// stopped with source_limit on the plan engine. On the real sandbox, such a project's job is built
+    /// on the tool loop; a small one keeps the plan engine, and a tool-loop choice stays one.
+    #[test]
+    fn a_project_past_the_plan_frame_gets_the_tool_loop() {
+        let root = std::env::temp_dir().join(format!("earendel-engine-route-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("pkg")).unwrap();
+        std::fs::write(root.join("main.py"), "print('ok')\n").unwrap();
+        let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| std::path::Path::new(p).exists()).unwrap();
+        let config = earendel_sandbox::HostConfig { python: python.into(), support_dir: None };
+        let open = || RustWs::open_at(&root, &config, None, earendel_sandbox::exec::Event::default(), "protected").unwrap();
+        let (cfg, _) = configs(std::path::Path::new("scripts"));
+        assert_eq!(engine_for_project(&JobChoice::Plan, &open(), &cfg).unwrap(), JobChoice::Plan);
+        for i in 0..200 {
+            std::fs::write(root.join(format!("pkg/m{i:03}.py")), format!("X = {i}\n")).unwrap();
+        }
+        assert_eq!(engine_for_project(&JobChoice::Plan, &open(), &cfg).unwrap(), JobChoice::ToolLoop { review_model: Value::Null });
+        let tools = JobChoice::ToolLoop { review_model: json!("heavy") };
+        assert_eq!(engine_for_project(&tools, &open(), &cfg).unwrap(), tools);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

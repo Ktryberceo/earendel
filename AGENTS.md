@@ -3,9 +3,10 @@
 Earendel is a local, offline-first macOS workshop. Its assistant, **Arc**, runs open-weight
 models through Ollama on the founder's Mac. Its host (task module, developer job, tools, the
 build and tests run at finish) is the Rust binary `earendel-host` built from `host/`. Earendel is Rust: since
-2026-10-30 there is no Python rollback host. The frozen Python host in `scripts/` is history, not
-shipped and not run; the only Python in the app is the chat's (Open WebUI and the plug-in sources
-pinned into it) ([docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md)). Not in Rust,
+2026-10-30 there is no Python rollback host, and since 2026-11-29 its frozen sources and their tests
+are out of the repository (their tests of shipped behaviour were first ported to Rust). The only Python in the app is the
+chat's (Open WebUI and the plug-in sources pinned into it); the repository also keeps build-time and
+developer scripts. Every `.py` left in `scripts/` is listed with its reason in [docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md). Not in Rust,
 so not available: the Docker backend (off by default before). Subagents (`delegate`, builder parts)
 run in the Rust host. The switch runbook ([docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md))
 is history. Since 2026-11-25 the host does not judge whether a delivery is right (no acceptance
@@ -34,7 +35,7 @@ Bench results decide everything in between.
    because timings and memory become meaningless.
 5. Run `scripts/check.sh` (Python, Node and the Rust host). If it is red on `main`, making it
    green is your task. The Rust host is verified by its own tests, targeted tests and live use of
-   the app; it is never compared with the frozen Python host (founder decision 2026-10-30).
+   the app; it is never compared with the removed Python host (founder decision 2026-10-30).
 
 ## 2. Choosing what to do (never idle)
 
@@ -148,11 +149,11 @@ release builds; cleaning artifacts your own sessions created.
 | [docs/prompts/](docs/prompts/) | Session prompts: `continue.md` plus one per milestone |
 | [bench/](bench/) | Arc Bench: tasks, hidden verifiers, results |
 | `host/` | Rust host (cargo workspace): `earendel-host` serves 47321, `earendel-migrate` runs data migrations; tests via `cargo test --workspace` (in `check.sh`) |
-| `scripts/` | Setup and build/release scripts, the chat's plug-in sources (`write_file_tool.py`, `context_budget.py` and what they import) and, as history only, the frozen Python host (`task_loop.py` and its modules): not shipped, not run, not a reference |
+| `scripts/` | Setup and build/release scripts, the chat's plug-in sources (`write_file_tool.py`, `context_budget.py` and what they import), the chat bundle's files, build and developer tools (list and reasons: `docs/rust-migration/python-inventory.md`) |
 | [docs/rust-migration/](docs/rust-migration/) | How the host was ported (history): state, syncs, test classes, the parity evidence of the switch |
 | [docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md) | History: the 0.3.0 switch procedure; the Python rollback it describes is gone |
 | `packaging/` | Native macOS app (Swift) and web loader |
-| `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` keeps the Rust test runner (`cargo_tests.py`) and, as history only, the Python-vs-Rust differentials and shims: not a gate, not run |
+| `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` keeps the Rust test runner (`cargo_tests.py`), the Rust bench entry (`bench/run_rust.py`), the sandbox goldens a Rust test reads and two harness files a Rust test asserts on |
 | [docs/releases/](docs/releases/) | Release notes per version |
 
 ## 9. Runtime facts
@@ -165,13 +166,21 @@ release builds; cleaning artifacts your own sessions created.
   role files, not here.
 
 - Ollama is native at `127.0.0.1:11434`; task module `47321` (`earendel-host`, Rust, the only host);
-  Open WebUI `47322` (run by the host from the bundle, or Docker with `EARENDEL_CHAT=docker`);
-  Postgres, Qdrant and SearXNG run in Docker and hold real user data.
-- Models (founder, 2026-11-25; docs/models/ranking-2026-11-25.md), all GGUF Q8_0 with MTP (MLX builds
-  crash or stall on M1/M2, see LEARNINGS): Light Qwen3.5 4B at 32K, Medium Gemma 4 26B-A4B at 256K, Heavy
-  Qwen3.6 35B-A3B at 256K (MoE; ≈55 tokens/s short, 100K read in ≈5 min). Their caller names stay
-  `qwen3.5:9b`, `qwen3.8:27b` and `qwen3.6:35b-coding` (engine `catalog.rs`). Embedding
-  `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
+  Open WebUI `47322` (run by the host from the app bundle, SQLite and Chroma in Application Support;
+  no Docker, [docs/chat.md](docs/chat.md)). An install from before 0.3.1 may still have Docker
+  containers and volumes with real user data (Postgres, Qdrant, SearXNG): never touch them; only the
+  one-time upgrade (`earendel-setup docker-chats`) reads Postgres and turns off `earendel-open-webui`.
+- Models (founder, 2026-11-29: capability first, speed never decides; output/ragionamento-2026-11-29/TABELLA.md),
+  all GGUF Q8_0 (MLX builds crash or stall on M1/M2, see LEARNINGS): Light Gemma 4 E4B + MTP at 32K (6.0 GB,
+  routes 65/68 with thinking off), Medium Qwen3.8 27B (dense, 38.0 GB at 256K, 10-12 tokens/s, levels
+  low/medium/xhigh), Heavy Inkling 2 Mini (MoE 26B/5.4B, 38.8 GB at 256K, ≈24 tokens/s, levels none…max,
+  never fully off). Alternatives in the catalog: Qwen3.6 35B-A3B, Gemma 4 26B-A4B (the fast choices),
+  Gemma 4 12B. Each model's capability rank and measured costs are data in `catalog.rs`; the engine
+  (`Catalog::for_budget`) makes the working model the highest-ranked one that fits with ≥ 64K and 5 GB of
+  margin: 16-24 GB Gemma 4 E4B, 32 GB Gemma 4 12B, 48 GB Gemma 4 12B beside Gemma 4 E4B, 64 GB Inkling 2
+  Mini alone (it also routes), 96 GB and more Inkling 2 Mini beside Gemma 4 E4B. No time cap cuts a slow
+  model's job (founder, 2026-11-29). Caller names stay `qwen3.5:9b`, `qwen3.8:27b` and
+  `qwen3.6:35b-coding`. Embedding `qwen3-embedding:4b`; vision `qwen3-vl:8b`.
 - Development Mac: MacBook Pro M2 Max, 64 GB, macOS 27. Signing identity
   `Developer ID Application: Giuseppe Albrizio (G82L8GHKMW)`, notary profile `aegis-notary`.
 - Release: `bash scripts/build-mac-app.sh` then `bash scripts/notarize-mac-app.sh <dist-dir>`
@@ -179,5 +188,4 @@ release builds; cleaning artifacts your own sessions created.
   `cargo build --release --locked` (or takes it from `EARENDEL_HOST_BIN_DIR`) and signs
   `earendel-host` and `earendel-migrate` with hardened runtime.
 - Checks need Rust (`cargo`), Python ≥ 3.11 and Node ≥ 22; `check.sh` fails if `cargo` is missing.
-  Gates are the Rust tests, the targeted tests and live use of the app; the frozen Python host is
-  never a reference to match (founder decision 2026-10-30).
+  Gates are the Rust tests, the targeted tests and live use of the app (founder decision 2026-10-30).

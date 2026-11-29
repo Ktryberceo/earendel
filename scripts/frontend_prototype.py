@@ -3,6 +3,7 @@ import base64
 import hashlib
 import html
 import json
+import os
 import re
 
 FRONTEND_ID = 'frontend.prototype.create'
@@ -40,6 +41,8 @@ FRONTEND_INSTRUCTION = (
     'che invita a usare Scarica. Se il risultato è un errore, termina riportando l’errore. '
     'Attendi il risultato dello strumento prima di dichiarare il file disponibile.'
 )
+# The same rules in the English app (the host's frontend_prototype.rs FRONTEND_INSTRUCTION_EN).
+FRONTEND_INSTRUCTION_EN = 'Create a local frontend prototype for this request\'s validated brief. Call write_file with content containing ONLY a valid JSON object, with no Markdown or HTML. The server builds and checks the HTML file with a safe renderer. Exact schema (no extra fields): {"version":1,"title":"title","description":"description","layout":"catalog","accent":"indigo","items":[]}. layout must be catalog, form or faq; accent indigo, teal, amber or rose. Keep exactly the title, names, quantities, categories, answers and field types requested in the brief. Do not add other items, do not expand the names, do not change numbers, accents or punctuation. Categories must be copied literally: do not shorten, translate or correct the values. If a FAQ lists Label (answer), question is only Label and answer is only answer, without turning the labels into questions or adding explanations, days, conditions or other facts. Before the call check each value against the brief. Descriptions must be generic: do not invent power, sizes, materials, prices, certifications or other technical specifications not given in the brief. Use 1–12 items: if the brief lists items, put in only those. For catalog each item has exactly {"title":"title","description":"description","tag":"category"}; for form {"label":"label","type":"text","required":true}, with type text, email or textarea and required a boolean; for faq {"question":"question","answer":"answer"}. Title, label and question: at most 120 characters; description and answer: 800; category: 40. These are demonstration prototypes: a filterable catalog, a form with local validation or expandable FAQs. No API, sending, purchase, publication, external image or custom JavaScript. The file\'s name is already acquired by the server. Do not use other tools. Call write_file only once. After the ok:true result, the work is done: do not call any tool again and do not generate more JSON. End at once with a short sentence inviting to use Download. If the result is an error, end by reporting the error. Wait for the tool\'s result before declaring the file available.'
 _fp_HEADER = re.compile(r'(?:crea un prototipo frontend(?: chiamato (?P<it>[^\n]+?))? con questo brief:|'
                      r'create a frontend prototype(?: named (?P<en>[^\n]+?))? with this brief:)\s*\n', re.I)
 _fp_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.html')
@@ -177,23 +180,67 @@ if(search){const filter=document.getElementById("filter");const cards=Array.from
 const form=document.getElementById("demo-form");
 if(form){form.addEventListener("submit",event=>{event.preventDefault();status.textContent="Dati validi. Dimostrazione completata localmente: nessun dato inviato o salvato.";});form.addEventListener("reset",()=>{status.textContent="Modulo ripristinato.";});}
 document.querySelectorAll(".question").forEach(button=>button.addEventListener("click",()=>{const expanded=button.getAttribute("aria-expanded")==="true";button.setAttribute("aria-expanded",String(!expanded));document.getElementById(button.getAttribute("aria-controls")).hidden=expanded;}));'''
+_fp_JS_EN = '''"use strict";
+const status=document.getElementById("status");
+const search=document.getElementById("search");
+if(search){const filter=document.getElementById("filter");const cards=Array.from(document.querySelectorAll(".card"));const apply=()=>{let shown=0;const q=search.value.toLocaleLowerCase().trim();for(const card of cards){const visible=(!q||card.textContent.toLocaleLowerCase().includes(q))&&(!filter.value||card.dataset.tag===filter.value);card.hidden=!visible;if(visible)shown++;}status.textContent=shown?shown+" results":"No results. Change the search or the category.";};search.addEventListener("input",apply);filter.addEventListener("change",apply);document.querySelectorAll(".detail").forEach(button=>button.addEventListener("click",()=>{status.textContent="Selected: "+button.closest(".card").querySelector("h2").textContent+". Local demonstration: nothing bought or sent.";}));apply();}
+const form=document.getElementById("demo-form");
+if(form){form.addEventListener("submit",event=>{event.preventDefault();status.textContent="Valid data. Demonstration completed locally: no data sent or saved.";});form.addEventListener("reset",()=>{status.textContent="Form reset.";});}
+document.querySelectorAll(".question").forEach(button=>button.addEventListener("click",()=>{const expanded=button.getAttribute("aria-expanded")==="true";button.setAttribute("aria-expanded",String(!expanded));document.getElementById(button.getAttribute("aria-controls")).hidden=expanded;}));'''
+
+# The prototype's own words, in the language it is rendered in (the host's FP_UI, FP_UI_EN).
+_fp_UI = {
+    'lang': 'it', 'select': 'Seleziona', 'search': 'Cerca', 'search_placeholder': 'Cerca nel catalogo',
+    'category': 'Categoria', 'all': 'Tutte', 'required': ' (obbligatorio)',
+    'form_note': 'Prova il modulo: i dati restano nella pagina e non vengono inviati.', 'form_try': 'Prova il modulo',
+    'form_reset': 'Ripristina', 'local': 'Prototipo locale', 'eyebrow': 'Anteprima interattiva', 'aria': 'Prototipo',
+    'footer': 'Prototipo Earendel · Funziona offline · Interazioni dimostrative, senza servizi esterni.', 'js': _fp_JS,
+}
+_fp_UI_EN = {
+    'lang': 'en', 'select': 'Select', 'search': 'Search', 'search_placeholder': 'Search the catalog',
+    'category': 'Category', 'all': 'All', 'required': ' (required)',
+    'form_note': 'Try the form: the data stays in the page and is not sent.', 'form_try': 'Try the form',
+    'form_reset': 'Reset', 'local': 'Local prototype', 'eyebrow': 'Interactive preview', 'aria': 'Prototype',
+    'footer': 'Earendel prototype · Works offline · Demonstration interactions, with no external services.', 'js': _fp_JS_EN,
+}
 
 
-def _fp_workspace(spec):
+def _fp_english():
+    """Earendel in English: EARENDEL_LANGUAGE, else the app's `language` file beside arc-settings.json;
+    Italian without either. Its own copy: this module is inlined before any other plug-in code."""
+    forced = os.environ.get('EARENDEL_LANGUAGE', '').strip()
+    if forced in ('en', 'it'):
+        return forced == 'en'
+    settings = os.environ.get('EARENDEL_ARC_SETTINGS')
+    if not settings:
+        return False
+    try:
+        with open(os.path.join(os.path.dirname(settings), 'language'), encoding='utf-8') as handle:
+            return handle.read(16).strip() == 'en'
+    except OSError:
+        return False
+
+
+def _fp_workspace(spec, ui=None):
+    ui = _fp_UI if ui is None else ui
     items = spec['items']
     if spec['layout'] == 'catalog':
         tags = sorted({item['tag'] for item in items})
         options = ''.join('<option value="' + _fp_escape(tag) + '">' + _fp_escape(tag) + '</option>' for tag in tags)
-        cards = ''.join('<article class="card" data-tag="' + _fp_escape(item['tag']) + '"><span class="tag">' + _fp_escape(item['tag']) + '</span><h2>' + _fp_escape(item['title']) + '</h2><p>' + _fp_escape(item['description']) + '</p><button class="button secondary detail" type="button">Seleziona</button></article>' for item in items)
-        return '<div class="toolbar"><label class="field" for="search">Cerca<input id="search" type="search" placeholder="Cerca nel catalogo" autocomplete="off"></label><label class="field" for="filter">Categoria<select id="filter"><option value="">Tutte</option>' + options + '</select></label></div><div class="grid">' + cards + '</div>'
+        cards = ''.join('<article class="card" data-tag="' + _fp_escape(item['tag']) + '"><span class="tag">' + _fp_escape(item['tag']) + '</span><h2>' + _fp_escape(item['title']) + '</h2><p>' + _fp_escape(item['description']) + '</p><button class="button secondary detail" type="button">' + ui['select'] + '</button></article>' for item in items)
+        return ('<div class="toolbar"><label class="field" for="search">' + ui['search'] + '<input id="search" type="search" placeholder="'
+                + ui['search_placeholder'] + '" autocomplete="off"></label><label class="field" for="filter">' + ui['category']
+                + '<select id="filter"><option value="">' + ui['all'] + '</option>' + options + '</select></label></div><div class="grid">' + cards + '</div>')
     if spec['layout'] == 'form':
         fields = []
         for index, item in enumerate(items):
             ident = 'field-' + str(index)
             required = ' required' if item['required'] else ''
             control = ('<textarea id="' + ident + '" maxlength="2000"' + required + '></textarea>' if item['type'] == 'textarea' else '<input id="' + ident + '" type="' + item['type'] + '" maxlength="200"' + required + '>')
-            fields.append('<label class="field" for="' + ident + '">' + _fp_escape(item['label']) + (' (obbligatorio)' if item['required'] else '') + control + '</label>')
-        return '<form id="demo-form" class="form-panel"><p class="note">Prova il modulo: i dati restano nella pagina e non vengono inviati.</p>' + ''.join(fields) + '<div class="form-actions"><button class="button" type="submit">Prova il modulo</button><button class="button secondary" type="reset">Ripristina</button></div></form>'
+            fields.append('<label class="field" for="' + ident + '">' + _fp_escape(item['label']) + (ui['required'] if item['required'] else '') + control + '</label>')
+        return ('<form id="demo-form" class="form-panel"><p class="note">' + ui['form_note'] + '</p>' + ''.join(fields)
+                + '<div class="form-actions"><button class="button" type="submit">' + ui['form_try'] + '</button><button class="button secondary" type="reset">'
+                + ui['form_reset'] + '</button></div></form>')
     return '<div class="faq">' + ''.join('<section class="faq-item"><h2><button type="button" class="question" aria-expanded="false" aria-controls="answer-' + str(index) + '">' + _fp_escape(item['question']) + '</button></h2><p class="answer" id="answer-' + str(index) + '" hidden>' + _fp_escape(item['answer']) + '</p></section>' for index, item in enumerate(items)) + '</div>'
 
 
@@ -231,8 +278,9 @@ def _fp_declared_categories(brief):
     return declarations, complete and bool(declarations)
 
 
-def render_prototype(content, contract):
-    """Return canonical portable HTML bytes, never execute model-supplied source."""
+def render_prototype(content, contract, ui=None):
+    """Return canonical portable HTML bytes, never execute model-supplied source; in Earendel's language."""
+    ui = (_fp_UI_EN if _fp_english() else _fp_UI) if ui is None else ui
     spec = validate_spec(content)
     binding = _fp_binding(contract)
     # Like the owned filename, an explicit title is input data, not generated prose.
@@ -253,9 +301,9 @@ def render_prototype(content, contract):
                 item['tag'] = next(iter(categories))
     css = ':root{--accent:' + _fp_ACCENTS[spec['accent']] + '}' + _fp_CSS
     digest = lambda value: base64.b64encode(hashlib.sha256(value.encode('utf-8')).digest()).decode('ascii')
-    policy = "default-src 'none'; style-src 'sha256-" + digest(css) + "'; script-src 'sha256-" + digest(_fp_JS) + "'; connect-src 'none'; img-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"
+    policy = "default-src 'none'; style-src 'sha256-" + digest(css) + "'; script-src 'sha256-" + digest(ui['js']) + "'; connect-src 'none'; img-src 'none'; font-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"
     data = _fp_canonical({'binding': binding, 'spec': spec})
-    result = ('<!doctype html>\n<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="' + _fp_escape(policy) + '"><title>' + _fp_escape(spec['title']) + '</title><style>' + css + '</style></head><body><header><div class="brand"><span class="mark" aria-hidden="true"></span>' + _fp_escape(spec['title']) + '</div><span class="local">Prototipo locale</span></header><main><p class="eyebrow">Anteprima interattiva</p><h1>' + _fp_escape(spec['title']) + '</h1><p class="description">' + _fp_escape(spec['description']) + '</p><section class="workspace" aria-label="Prototipo">' + _fp_workspace(spec) + '<p id="status" class="status" role="status" aria-live="polite"></p></section></main><footer>Prototipo Earendel · Funziona offline · Interazioni dimostrative, senza servizi esterni.</footer><script id="earendel-prototype" type="application/json">' + data + '</script><script>' + _fp_JS + '</script></body></html>\n')
+    result = ('<!doctype html>\n<html lang="' + ui['lang'] + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="' + _fp_escape(policy) + '"><title>' + _fp_escape(spec['title']) + '</title><style>' + css + '</style></head><body><header><div class="brand"><span class="mark" aria-hidden="true"></span>' + _fp_escape(spec['title']) + '</div><span class="local">' + ui['local'] + '</span></header><main><p class="eyebrow">' + ui['eyebrow'] + '</p><h1>' + _fp_escape(spec['title']) + '</h1><p class="description">' + _fp_escape(spec['description']) + '</p><section class="workspace" aria-label="' + ui['aria'] + '">' + _fp_workspace(spec, ui) + '<p id="status" class="status" role="status" aria-live="polite"></p></section></main><footer>' + ui['footer'] + '</footer><script id="earendel-prototype" type="application/json">' + data + '</script><script>' + ui['js'] + '</script></body></html>\n')
     return result.encode('utf-8')
 
 
@@ -270,6 +318,8 @@ def verify_prototype(payload, contract):
             return False
         data = _fp_json(matches[0])
         _fp_keys(data, ('binding', 'spec'))
-        return data['binding'] == _fp_binding(contract) and render_prototype(data['spec'], contract) == payload
+        # Rendered in either language: the app's language may have changed since the file was written.
+        return data['binding'] == _fp_binding(contract) and any(
+            render_prototype(data['spec'], contract, ui) == payload for ui in (_fp_UI, _fp_UI_EN))
     except (ValueError, TypeError, KeyError, UnicodeError, RecursionError):
         return False

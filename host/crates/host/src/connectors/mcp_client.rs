@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, ChildStdin, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
@@ -173,7 +173,7 @@ pub struct StdioWire {
 impl StdioWire {
     pub fn spawn(program: &Path, args: &[String], extra: &[(String, String)], dir: &Path, timeout: Duration) -> Result<StdioWire, String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let mut command = Command::new(program);
+        let mut command = earendel_child::command(program);
         command.args(args).current_dir(dir).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         for key in ["HOME", "USER", "LOGNAME", "LANG", "TMPDIR"] {
             if let Some(value) = std::env::var_os(key) {

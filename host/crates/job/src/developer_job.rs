@@ -128,6 +128,13 @@ pub trait Transport {
     fn thinking_supported<'a>(&'a self, model: &'a Value) -> Fut<'a, JR<bool>>;
     /// `wait_for_engine(limit)`'s probe of the local engine.
     fn engine_answers<'a>(&'a self, limit: f64) -> Fut<'a, JR<bool>>;
+    /// The context window the engine serves `model` at (`/api/show`'s `<arch>.context_length`):
+    /// the embedded engine fits the working model from 64K up by the Mac's memory, so it can be less
+    /// than MODEL_NUM_CTX. `None` when unknown (no engine, a cloud model, a test): the measured
+    /// table stands.
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async { None })
+    }
 }
 
 /// `await generator(model, messages, timeout=...)`.
@@ -195,7 +202,14 @@ pub struct State {
     pub migration_stage: Value,
     pub migration_ready: bool,
     pub migration_result: Value,
+    /// The sha256 of migration.sql as the current stage ran it: the tool loop delivers and promotes a
+    /// migration only while migration.sql is still that (the plan engine binds its sources through its
+    /// static review instead).
+    pub migration_sql: Option<String>,
     pub source_readonly: bool,
+    /// The plan engine's sources left out of its one message when the project is larger than it
+    /// ([`crate::developer_jobs::frame_selection`]): named in the message, never refused.
+    pub frame_omitted: Vec<String>,
     /// `getattr(self, 'generation_limit_s', GENERATION_LIMIT_S)`.
     pub generation_limit_s: Option<Value>,
     /// Inside the tool loop's `LIVE.set(self.live_sink)`.
@@ -227,6 +241,17 @@ pub fn py_min(a: Value, b: Value) -> Value {
         (Some(x), Some(y)) if y < x => b,
         _ => a,
     }
+}
+
+/// A check stopped at its time limit carries the limit it had (`limit_s`): the job's remaining time
+/// may have made it shorter than the profile's (review 2026-11-29).
+fn with_limit_had(mut result: Value, timeout: &Value) -> Value {
+    if py::truthy(get(&result, "timed_out")) && get(&result, "limit_s").is_null() {
+        if let (Some(m), Some(limit)) = (result.as_object_mut(), py::num(timeout)) {
+            m.insert("limit_s".into(), json!(limit));
+        }
+    }
+    result
 }
 
 /// `max(a, b)` as Python returns it.
@@ -336,9 +361,11 @@ impl Job {
             support: Value::Null,
             prepared_support,
             migration_binding: Value::Null,
+            frame_omitted: Vec::new(),
             migration_stage: Value::Null,
             migration_ready: false,
             migration_result: Value::Null,
+            migration_sql: None,
             source_readonly: false,
             generation_limit_s: None,
             live_active: false,
@@ -390,7 +417,9 @@ impl Job {
             && get(&contract, "runtime").as_str().is_some_and(|r| r == "node" || r == "python");
         self.st().source_readonly = readonly;
         if readonly {
-            let snapshot = self.source_snapshot(h)?;
+            // Unbounded here: past the plan engine's limits the job's first context says why,
+            // with the detail in its history, rather than an init exception with the code alone.
+            let snapshot = self.source_files(h)?;
             if !snapshot.values().any(|t| !pycompat::text::strip(&py::str_of(t)).is_empty()) {
                 return Err(JobError::value("source_verification_sources_required"));
             }
@@ -428,10 +457,28 @@ impl Job {
         Ok(())
     }
 
+    /// The sha256 of migration.sql now; None when there is none to read.
+    fn migration_sql_sha(&self, h: &Host<'_>) -> JR<Option<String>> {
+        match h.workspace.read_file(&s("migration.sql")) {
+            Ok(text) => Ok(Some(py::sha_text(&text)?)),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// A stage is held and migration.sql is still the file it ran.
+    pub fn migration_sql_current(&self, h: &Host<'_>) -> JR<bool> {
+        let (staged, held) = {
+            let st = self.st();
+            (st.migration_sql.clone(), !st.migration_stage.is_null())
+        };
+        Ok(held && staged.is_some() && staged == self.migration_sql_sha(h)?)
+    }
+
     pub fn close_migration(&self, h: &Host<'_>) -> JR<()> {
         let stage = {
             let mut st = self.st();
             st.migration_ready = false;
+            st.migration_sql = None;
             std::mem::take(&mut st.migration_stage)
         };
         if !stage.is_null() {
@@ -459,7 +506,14 @@ impl Job {
             return Err(JobError::raise("DataError", "cancelled"));
         }
         self.validate_migration_binding(h)?;
-        if self.current_review(h)?.is_null() {
+        // The tool loop has no static review (founder decision 2026-11-25): the stage recorded the
+        // migration.sql it ran, and the promotion happens only while that is still the file.
+        let same_sources = if self.kind.tool_loop {
+            self.migration_sql_current(h)?
+        } else {
+            !self.current_review(h)?.is_null()
+        };
+        if !same_sources {
             return Err(JobError::value("review_source_changed"));
         }
         let result = match h.workspace.promote_migration(&stage, h.cancel.as_value()) {
@@ -654,6 +708,13 @@ impl Job {
     }
 
     pub fn source_snapshot(&self, h: &Host<'_>) -> JR<Map<String, Value>> {
+        let snapshot = self.source_files(h)?;
+        self.plan_limits_checked(snapshot)
+    }
+
+    /// The listed sources, path to text, without build/ and target/ and the support file; a
+    /// plan-engine job reads them through [`Job::source_snapshot`], which keeps its limits.
+    fn source_files(&self, h: &Host<'_>) -> JR<Map<String, Value>> {
         let support = self.st().support.clone();
         let mut snapshot = Map::new();
         let files = h.workspace.list_files()?;
@@ -674,6 +735,23 @@ impl Job {
             snapshot.insert(text_path, content);
         }
         Ok(snapshot)
+    }
+
+    fn plan_limits_checked(&self, snapshot: Map<String, Value>) -> JR<Map<String, Value>> {
+        if self.kind.tool_loop {
+            return Ok(snapshot);
+        }
+        // The plan engine frames its sources in one context and its review, both bounded by the
+        // workspace limits. A project larger than that is never refused (coordinator, 2026-11-29): the
+        // frame holds the files the request and the migration name first, then the rest that fit, and
+        // names the ones left out ([`State::frame_omitted`]). Until then a project that grew past the
+        // frame during the job (its own migration.sql included) stopped with source_limit.
+        let cfg = self.cfg();
+        let request = py::str_of(&self.contract_get("request"));
+        let binding = py::str_of(&self.st().migration_binding);
+        let (selected, omitted) = dj::frame_selection(snapshot, &[request.as_str(), binding.as_str()], &cfg);
+        self.st().frame_omitted = omitted;
+        Ok(selected)
     }
 
     fn support_check(&self) -> JR<()> {
@@ -864,12 +942,14 @@ impl Job {
         };
         let mut attempt = 0;
         let mut waited = 0.0;
+        // The wait for a loading model follows the job's time when it began (its time is given back).
+        let mut budget: Option<f64> = None;
         loop {
         match self.generation_once(h, generator, messages.clone()).await {
             Ok(value) => return Ok(value),
             // The engine is loading the model (503 while it waits for memory): asked again, not a
             // retry (live final27t, 2026-11-03: a job ended in 1.9 s while Heavy reloaded for it).
-            Err(error) if waits_for_model(&error) && waited + poll <= wait_limit && self.remaining(h)? - 60.0 > poll => {
+            Err(error) if waits_for_model(&error) && waited + poll <= wait_limit.min(*budget.get_or_insert((self.remaining(h)? - 60.0).max(0.0))) => {
                 self.history_push(dict(vec![
                     ("phase", s("model_wait")),
                     ("upstream_error", get(&error.metrics(), "upstream_error").clone()),
@@ -877,6 +957,8 @@ impl Job {
                 ]));
                 tokio::time::sleep(std::time::Duration::from_secs_f64(poll)).await;
                 waited += poll;
+                // The engine loading the model is not the job's work: its time is given back.
+                self.pause_clock(poll, "model_wait");
                 continue;
             }
             // TimeoutError is an OSError subclass, with its own handling (act-now turn, deadline).
@@ -900,6 +982,9 @@ impl Job {
                 if !back {
                     return Err(error);
                 }
+                // An engine that was not answering at the job's start, or came back, may serve the
+                // model at another window: Arc's view and the helpers follow it.
+                self.learn_served_context(h).await;
             }
             Err(error) => return Err(error),
         }
@@ -912,11 +997,10 @@ impl Job {
         if remaining <= 1.0 {
             return Err(JobError::timeout("developer_deadline"));
         }
-        let limit = self.st().generation_limit_s.clone().unwrap_or_else(|| {
-            let g = self.cfg().generation_limit_s;
-            if g.fract() == 0.0 { json!(g as i64) } else { py::float(g) }
-        });
-        let generation_timeout = py_min(limit.clone(), py::float(remaining - 1.0));
+        // No clock on a turn (founder decision 2026-11-29): a turn that degenerates is stopped by what it
+        // produces (the stream's repetition stop, the engine's silence), and only the job's own end
+        // bounds it. `generation_limit_s` stays a measure in the history, not a cap.
+        let generation_timeout = py::float(remaining - 1.0);
         self.st().stream_previous = (0, 0);
         let scope = Scope { deadline: Some(monotonic() + remaining), stream: true, live: self.st().live_active };
         let model = self.st().model.clone();
@@ -934,12 +1018,12 @@ impl Job {
         self.progress_event(h, None, true, vec![]);
         let result = match outcome {
             Ok(result) => result,
-            Err(error) if error.is("TimeoutError") => {
-                if py::num(&generation_timeout) < py::num(&limit) {
-                    let metrics = error.metrics_or_cause();
-                    return Err(JobError::timeout("developer_deadline").with("metrics", metrics));
-                }
-                return Err(error);
+            // The job's own end (the outer timeout above, or a generator's at the deadline) is the
+            // deadline; a turn's own timeout (a socket that timed out) while the job still has time is
+            // that turn's, and the caller goes on (review 2026-11-29).
+            Err(error) if error.is("TimeoutError") && (error.message().is_empty() || { let st = self.st(); monotonic() >= st.deadline - st.reserve_s - 1.5 }) => {
+                let metrics = error.metrics_or_cause();
+                return Err(JobError::timeout("developer_deadline").with("metrics", metrics));
             }
             Err(error) => return Err(error),
         };
@@ -965,7 +1049,7 @@ impl Job {
         let input_identity = self.review_identity(&messages)?;
         self.st().review_status = "pending".into();
         self.progress_event(h, Some("review"), true, vec![]);
-        self.phase(h, "Progetto: eseguo una review statica del comportamento.").await?;
+        self.phase(h, earendel_i18n::tr("Progetto: eseguo una review statica del comportamento.")).await?;
         let generated = self.generation(h, &CallableGenerator(h.reviewer), messages).await?;
         let (plan, metrics) = py::unpack2(generated)?;
         dj::validate_plan(&plan, false, cfg.max_plan_bytes)?;
@@ -1091,7 +1175,7 @@ impl Job {
         if !self.st().migration_binding.is_null() {
             checks.push(json!({"profile": "sqlite_migrate", "path": "migration.sql"}));
         }
-        if self.kind.tool_loop && self.script_only() {
+        if self.kind.tool_loop && self.script_only() && !self.tests_wanted() {
             checks.retain(|c| !py::str_of(&c["profile"]).ends_with("_test"));
         }
         Ok(checks)
@@ -1121,13 +1205,21 @@ impl Job {
             _ => {}
         }
         if get(check, "profile").as_str() == Some(RECIPE_PROFILE) {
-            // Real builds of imported projects take longer than a single-file check.
-            let timeout = py_min(json!(600), py::float(remaining));
-            return h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout).await;
+            // No wall-clock limit of its own (founder decision 2026-11-29): the job's remaining time;
+            // the sandbox stops a run only when it printed nothing and used no CPU for a while.
+            let timeout = py::float(remaining);
+            let result = h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
+            return Ok(with_limit_had(result, &timeout));
         }
         if get(check, "profile").as_str() != Some("sqlite_migrate") {
-            let timeout = py_min(json!(120), py::float(remaining));
-            return h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout).await;
+            let timeout = py::float(remaining);
+            let result = h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
+            // At the open level a check runs without the sandbox, as the open commands do: the
+            // delivery says so (audit 2026-11-29).
+            if get(&result, "backend").as_str() == Some("open") {
+                self.delivery_note(earendel_i18n::tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+            }
+            return Ok(with_limit_had(result, &timeout));
         }
         let binding = self.st().migration_binding.clone();
         if binding.is_null() {
@@ -1135,6 +1227,7 @@ impl Job {
         }
         self.validate_migration_binding(h)?;
         self.close_migration(h)?;
+        let sql = self.migration_sql_sha(h)?;
         let stage = h
             .workspace
             .stage_migration(
@@ -1152,7 +1245,11 @@ impl Job {
             }
             return Ok(stage);
         }
-        self.st().migration_stage = stage.clone();
+        {
+            let mut st = self.st();
+            st.migration_stage = stage.clone();
+            st.migration_sql = sql;
+        }
         // Only inert metadata goes to the model, history and receipt. The
         // stage capability and private filesystem paths remain host-only.
         let mut out = py::plain_dict(py::idx(&stage, "execution")?).cloned().unwrap_or_default();

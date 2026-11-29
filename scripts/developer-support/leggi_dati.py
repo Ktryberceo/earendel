@@ -104,7 +104,7 @@ def load_table(source, encoding="utf-8-sig"):
     elif str(source).strip() and "\n" not in str(source) and not any(d in str(source) for d in ";,\t|"):
         # One line with no delimiter is a path, not data: say the file is missing (it was read as a
         # one-column table named after the file, 2026-11-24).
-        raise FileNotFoundError(f"file non trovato: {source}")
+        raise FileNotFoundError(f"file not found: {source}")
     else:
         text = str(source)
     sample = text[:8192]

@@ -18,7 +18,11 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
-OLLAMA = os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+import engine_address  # noqa: E402
+
+OLLAMA = os.environ.get('OLLAMA_URL', engine_address.url()).rstrip('/')
 
 
 def call(path, body, timeout=900):

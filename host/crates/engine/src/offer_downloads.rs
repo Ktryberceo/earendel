@@ -46,7 +46,9 @@ pub fn found(models: &Path) -> Vec<Value> {
         let files: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| verified(p)).collect();
         let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let projector = files.iter().find(|p| name(p).to_ascii_lowercase().contains("mmproj")).cloned();
-        for f in files.iter().filter(|p| !name(p).to_ascii_lowercase().contains("mmproj") && !catalog.contains(&name(p).as_str())) {
+        // A model's separate MTP head is not a model (measuring one crashed llama-server, 2026-11-29).
+        let head = |p: &PathBuf| crate::gguf::is_mtp_head(p).unwrap_or(false);
+        for f in files.iter().filter(|p| !name(p).to_ascii_lowercase().contains("mmproj") && !catalog.contains(&name(p).as_str()) && !head(p)) {
             let repo = dir.file_name().map(|n| n.to_string_lossy().replacen("--", "/", 1)).unwrap_or_default();
             out.push(json!({"repo": repo, "file": name(f), "path": f, "mmproj_path": projector, "size_bytes": std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)}));
         }
@@ -57,12 +59,12 @@ pub fn found(models: &Path) -> Vec<Value> {
 /// The file «Rimuovi» may delete: a model `.gguf` Earendel downloaded, inside a repository's folder
 /// under `<models>/offers/`. A file anywhere else (one added from the Mac, Arc's own models) is refused.
 pub fn removable(models: &Path, gguf: &Path) -> Result<PathBuf, String> {
-    let root = models.join("offers").canonicalize().map_err(|_| "nessun modello scaricato da Earendel".to_string())?;
-    let file = gguf.canonicalize().map_err(|_| "il file non c'è più".to_string())?;
+    let root = models.join("offers").canonicalize().map_err(|_| earendel_i18n::tr("nessun modello scaricato da Earendel").to_string())?;
+    let file = gguf.canonicalize().map_err(|_| earendel_i18n::tr("il file non c'è più").to_string())?;
     let name = file.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let inside = file.parent().is_some_and(|dir| dir != root && dir.starts_with(&root));
     if !inside || !name.ends_with(".gguf") || name.contains("mmproj") {
-        return Err("Earendel rimuove solo i modelli che ha scaricato nella sua cartella".into());
+        return Err(earendel_i18n::tr("Earendel rimuove solo i modelli che ha scaricato nella sua cartella").into());
     }
     Ok(file)
 }
@@ -74,7 +76,7 @@ pub fn remove(models: &Path, gguf: &Path) -> Result<u64, String> {
     let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
     let size = |p: &Path| std::fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     let mut freed = size(&file);
-    std::fs::remove_file(&file).map_err(|e| format!("non rimosso: {e}"))?;
+    std::fs::remove_file(&file).map_err(|e| earendel_i18n::trf!("non rimosso: {}", e))?;
     let _ = std::fs::remove_file(file.with_extension("gguf.sha256"));
     let left: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
     let model_left = left.iter().any(|p| {
@@ -128,7 +130,7 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
     }
     if have > size {
         let _ = std::fs::remove_file(&part);
-        return Err("il file parziale è più grande di quello vero: riparto da zero".into());
+        return Err(earendel_i18n::tr("il file parziale è più grande di quello vero: riparto da zero").into());
     }
     if have < size {
         let mut headers = vec![("User-Agent".to_string(), format!("Earendel/{}", env!("CARGO_PKG_VERSION")))];
@@ -136,7 +138,7 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
             headers.push(("Range".into(), format!("bytes={have}-")));
         }
         let request = earendel_setup::http::Request { url: url.to_string(), method: Some("GET".into()), data: None, headers, timeout: Some(60.0) };
-        let mut response = earendel_setup::http::urlopen(&request).map_err(|e| format!("Hugging Face non ha risposto: {}", e.message))?;
+        let mut response = earendel_setup::http::urlopen(&request).map_err(|e| earendel_i18n::trf!("Hugging Face non ha risposto: {}", e.message))?;
         if have > 0 && response.status != 206 {
             // The server sent the whole file: start again from the first byte.
             hasher = Sha256::new();
@@ -147,13 +149,13 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
             if stop.load(Ordering::SeqCst) {
                 return Err("annullato".into());
             }
-            let chunk = response.read(1 << 20).map_err(|e| format!("download interrotto: {}", e.message))?;
+            let chunk = response.read(1 << 20).map_err(|e| earendel_i18n::trf!("download interrotto: {}", e.message))?;
             if chunk.is_empty() {
                 break;
             }
             if have + chunk.len() as u64 > size {
                 let _ = std::fs::remove_file(&part);
-                return Err("Hugging Face ha mandato più byte di quelli del catalogo: file scartato".into());
+                return Err(earendel_i18n::tr("Hugging Face ha mandato più byte di quelli del catalogo: file scartato").into());
             }
             out.write_all(&chunk).map_err(|e| e.to_string())?;
             hasher.update(&chunk);
@@ -162,12 +164,12 @@ pub fn fetch(url: &str, path: &Path, size: u64, sha256: &str, progress: &mut dyn
         }
     }
     if have != size {
-        return Err(format!("arrivati {have} byte su {size}: riprova, il download riparte da qui"));
+        return Err(earendel_i18n::trf!("arrivati {} byte su {}: riprova, il download riparte da qui", have, size));
     }
     let got = hex(&hasher.finalize());
     if got != sha256 {
         let _ = std::fs::remove_file(&part);
-        return Err("l'impronta SHA-256 non è quella del catalogo: file scartato".into());
+        return Err(earendel_i18n::tr("l'impronta SHA-256 non è quella del catalogo: file scartato").into());
     }
     std::fs::rename(&part, path).map_err(|e| e.to_string())?;
     std::fs::write(path.with_extension("gguf.sha256"), sha256).map_err(|e| e.to_string())?;
@@ -192,8 +194,8 @@ impl OfferDownloads {
     /// A model found on Hugging Face (model_search.rs), not in the catalog: `{repo, revision, file,
     /// size_bytes, sha256, mmproj?: {file, size_bytes, sha256}}`, checked the same way.
     pub fn start_found(self: &Arc<Self>, v: &Value, models: &Path, base: &str) -> Result<Value, String> {
-        let repo = v["repo"].as_str().filter(|r| crate::model_search::repo_ok(r)).ok_or("repository non valido")?;
-        let revision = v["revision"].as_str().filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit())).ok_or("commit non valido")?;
+        let repo = v["repo"].as_str().filter(|r| crate::model_search::repo_ok(r)).ok_or(earendel_i18n::tr("repository non valido"))?;
+        let revision = v["revision"].as_str().filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit())).ok_or(earendel_i18n::tr("commit non valido"))?;
         let part = |p: &Value| -> Option<(String, u64, String)> {
             let file = p["file"].as_str().filter(|f| f.ends_with(".gguf") && !f.contains("..") && !f.starts_with('/'))?;
             let sha = p["sha256"].as_str().filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))?;
@@ -202,7 +204,7 @@ impl OfferDownloads {
         let model = part(v).ok_or("file, dimensione o impronta mancanti")?;
         let mut parts = vec![model.clone()];
         if v["mmproj"].is_object() {
-            parts.push(part(&v["mmproj"]).ok_or("il proiettore delle immagini non è valido")?);
+            parts.push(part(&v["mmproj"]).ok_or(earendel_i18n::tr("il proiettore delle immagini non è valido"))?);
         }
         let key = format!("{repo}/{}", model.0);
         let dir = models.join("offers").join(repo.replace('/', "--"));
@@ -211,7 +213,7 @@ impl OfferDownloads {
 
     /// Starts the offer named by its model `file`, from `base` (Hugging Face, or a fake in tests).
     pub fn start(self: &Arc<Self>, file: &str, models: &Path, base: &str) -> Result<Value, String> {
-        let offer = OFFERS.iter().find(|o| o.file == file).ok_or("questo modello non è nel catalogo")?;
+        let offer = OFFERS.iter().find(|o| o.file == file).ok_or(earendel_i18n::tr("questo modello non è nel catalogo"))?;
         if installed(models, offer).is_some() {
             return Ok(json!({"file": file, "state": "installed"}));
         }

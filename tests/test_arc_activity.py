@@ -44,6 +44,33 @@ class ArcActivityTests(unittest.TestCase):
         self.assertIn('ArcWorkSettings.awakeKey', settings)
         self.assertIn('settings.onWorkSettingsChanged = { [weak self] in self?.arcActivity.settingsChanged() }', swift)
 
+    def test_the_window_performs_what_service_recovery_decides(self):
+        # work-swift-app-2: the decisions are in ServiceRecovery (run above); the window only feeds it
+        # the polls, the page's loads and the restarts' ends, and performs its actions.
+        swift = (PACKAGING / 'EarendelWindow.swift').read_text()
+        for feed in ('self.services.health(code: code, refused: refused)', 'self.services.engine(answered: answered, refused: refused)',
+                     'perform(services.pageLoaded())', 'perform(services.pageFailed(cancelled:', 'self.services.restartEnded(ok: code == 0, reason: reason.text)',
+                     'perform(services.pressed())', 'services.quit()'):
+            self.assertIn(feed, swift)
+        # The engine's version at its address (fix/engine-port: 11434 unless another program held it).
+        self.assertIn('URLRequest(url: EngineAddress.url("/api/version"))', swift)
+        self.assertIn('runPreparation(kind == .engine ? ["--engine"] : [], failure:', swift)
+        self.assertIn('if let failure, let reason = preparationFailure(line) { failure(setupText(reason)) }', swift)
+        # No decision is left in the window: the old flags are gone.
+        for gone in ('serviceWatch', 'autoRestartTried', 'restartingServices', 'navigationFailures'):
+            self.assertNotIn(gone, swift)
+        # The engine alone: mac-setup.sh --engine runs ensure_ollama (a live engine is left as it is)
+        # and exits before anything touches the host.
+        setup = (ROOT / 'scripts/mac-setup.sh').read_text()
+        branch = setup[setup.index('if [ "${1:-}" = "--engine" ]; then'):]
+        branch = branch[:branch.index('\nfi\n')]
+        self.assertIn('ensure_ollama', branch)
+        self.assertIn('exit 0', branch)
+        self.assertNotIn('ensure_task_loop', branch)
+        self.assertLess(setup.index('"--engine"'), setup.index('\nif stack_ready; then'))
+        ensure_engine = setup[setup.index('ensure_engine() {'):]
+        self.assertIn('if engine_is_up; then\n    return 0', ensure_engine[:300])
+
 
 if __name__ == '__main__':
     unittest.main()

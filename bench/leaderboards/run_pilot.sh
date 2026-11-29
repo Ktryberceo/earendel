@@ -60,12 +60,14 @@ PY
 cp -p "$SUP/model-engine.json" "$L/model-engine.json.during-$STAMP"
 E0=$(wc -c < "$SUP/engine.log" 2>/dev/null || echo 0)
 open -g "$DIST/Earendel.app"
-for i in $(seq 1 180); do curl -sf localhost:11434/api/tags | grep -q 'qwen3.6:35b-coding' && break; sleep 5; done
-curl -sf localhost:11434/api/tags | grep -q 'qwen3.6:35b-coding' || { echo "engine not ready"; exit 3; }
+# The engine's address, read again each time (it is recorded when the engine binds).
+engine() { python3 -B "$WT/scripts/engine_address.py"; }
+for i in $(seq 1 180); do curl -sf "$(engine)/api/tags" | grep -q 'qwen3.6:35b-coding' && break; sleep 5; done
+curl -sf "$(engine)/api/tags" | grep -q 'qwen3.6:35b-coding' || { echo "engine not ready"; exit 3; }
 
 # 4. The pilot.
 cd "$WT"
-OLLAMA_URL=http://127.0.0.1:11434 caffeinate -d -i /opt/homebrew/bin/python3 -B bench/leaderboards/aider_polyglot.py run \
+OLLAMA_URL="$(engine)" caffeinate -d -i /opt/homebrew/bin/python3 -B bench/leaderboards/aider_polyglot.py run \
   --exercises-dir "$L/polyglot-benchmark" --aider-dir "$L/aider" --out "$RUNS/earendel-pilot-qwen36-q8-mtp" \
   --model qwen3.6:35b-coding --display-model "Earendel (Qwen3.6 35B-A3B Q8_0 + MTP, local)" \
   --runner "$RUNNER" --keywords "$(cat "$L/pilot-keywords.txt")" --budget-hours 3 --reserve-minutes 60 \

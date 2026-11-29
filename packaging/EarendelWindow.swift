@@ -1,4 +1,5 @@
 import Cocoa
+import UniformTypeIdentifiers
 import UserNotifications
 import WebKit
 
@@ -48,6 +49,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // The host and the engine stop with the app, so quitting ends the work in progress: ask first
+        // (audit 2026-11-29: the red button and ⌘Q ended a long job without a question). The count is
+        // the last poll's, at most 5 s old.
+        if quitNeedsQuestion(runningTurns: chat.arcActivity.runningTurns, relaunching: Relaunch.underway) {
+            let alert = NSAlert()
+            alert.messageText = L("Arc sta ancora lavorando.")
+            alert.informativeText = L("Se esci da Earendel, il lavoro in corso si ferma.")
+            alert.addButton(withTitle: L("Esci e ferma il lavoro"))
+            alert.addButton(withTitle: L("Annulla"))
+            if alert.runModal() != .alertFirstButtonReturn { return .terminateCancel }
+            // The stop below may take up to 40 s: say what Earendel is doing meanwhile.
+            chat.showStopping()
+        }
+        chat.quit()
         chat.stopSetup()
         chat.stopProjects {}
         chat.stopShells()
@@ -224,7 +239,7 @@ private func installMenus() {
     NSApp.mainMenu = main
 }
 
-final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     static weak var current: ChatWindow?
     private let window: NSWindow
     private let setupView = SetupView(frame: .zero)
@@ -265,7 +280,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     private var chatBesideFile: NSLayoutConstraint?
     private var chatAtEdge: NSLayoutConstraint?
     private let root = NSView()
-    private var navigationFailures = 0
+    /// The services behind the chat (audit 2026-11-29): ServiceRecovery (ArcActivity.swift, run by
+    /// ArcActivityCheck) decides from the polls and the page's loads; the window shows its line over
+    /// the chat and performs its restarts.
+    private var services = ServiceRecovery()
+    private let serviceBanner = ServiceBanner()
     private var setupProcess: Process?
     private var heavyToken = ""
     /// Arc's questions and approvals as cards inside the chat (ChatCards.swift): no native window.
@@ -426,14 +445,32 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         settings.onVerify = { [weak self] host in self?.verifyEarendel(over: host) }
         settings.onExportDiagnostics = { [weak self] host in self?.exportRuntimeDiagnostics(over: host) }
         settings.onBackup = { [weak self] in self?.makeBackup(nil) }
+        settings.onRestore = { [weak self] in self?.restoreBackup(nil) }
         settings.latestBackup = { latestBackup() }
         return settings
     }
 
-    /// The chat's token for a native panel; a new sign-in only when the chat has none yet.
+    /// The chat's token for a native panel; a new sign-in only when the chat has none yet, and that
+    /// sign-in then reaches everything the first one should have (setToken).
     private func panelSessionToken() async -> String {
         if let token = await MainActor.run(body: { panelToken(chat: client.token) }) { return token }
-        return await localSession()?.token ?? ""
+        let token = await localSession()?.token ?? ""
+        if !token.isEmpty { await MainActor.run { self.setToken(token) } }
+        return token
+    }
+
+    /// The chat's sign-in, for everything that asks the host as the person: the workspace client,
+    /// the panels, Arc's activity, the approvals and the routines. A sign-in that failed at launch
+    /// left them all empty for the session; a later one now reaches them. Never "" over a token.
+    private func setToken(_ token: String) {
+        guard !token.isEmpty || heavyToken.isEmpty else { return }
+        heavyToken = token
+        client.token = token
+        // Arc's terminal tab took the token once, when the workspace was built (startWorkspace).
+        panelArc.client.token = token
+        arcActivity.start(token: token)
+        clientApprovals.start(token: token)
+        startRoutines(token: token)
     }
 
     @objc func openProjects(_ sender: Any?) {
@@ -516,15 +553,61 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         if let process = setupProcess, process.isRunning { process.terminate() }
     }
 
+    /// The red button while Arc works: closing this window quits Earendel, so the quit asks its
+    /// question (applicationShouldTerminate) and the window stays when the person cancels.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard quitNeedsQuestion(runningTurns: arcActivity.runningTurns, relaunching: Relaunch.underway) else { return true }
+        NSApp.terminate(nil)
+        return false
+    }
+
+    /// «Fermo Arc…» over the window while the quit waits for the host to stop the work.
+    func showStopping() {
+        let spinner = NSProgressIndicator()
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.startAnimation(nil)
+        let line = NSStackView(views: [spinner, NSTextField(labelWithString: L("Fermo Arc…"))])
+        line.spacing = 8
+        // The title bar is see-through (WindowChrome): the line starts below it.
+        line.edgeInsets = NSEdgeInsets(top: 32, left: 24, bottom: 18, right: 24)
+        let panel = WindowChrome.panel(.zero, style: [.titled])
+        panel.title = L("Earendel")
+        panel.isReleasedWhenClosed = false
+        panel.contentView = line
+        panel.setContentSize(line.fittingSize)
+        if window.isVisible {
+            let frame = window.frame
+            panel.setFrameOrigin(NSPoint(x: frame.midX - panel.frame.width / 2, y: frame.midY - panel.frame.height / 2))
+        } else {
+            // On the screen the person is on, never AppKit's center() (WindowChrome.place).
+            WindowChrome.place(panel)
+        }
+        panel.orderFrontRegardless()
+        stoppingPanel = panel
+    }
+    private var stoppingPanel: NSPanel?
+
     override init() {
         window = WindowChrome.window(NSRect(x: 0, y: 0, width: 1100, height: 760),
                                      style: [.titled, .closable, .miniaturizable, .resizable])
         super.init()
+        window.delegate = self
         ChatWindow.current = self
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
+        arcActivity.onHealth = { [weak self] code, refused in
+            guard let self else { return }
+            self.perform(self.services.health(code: code, refused: refused))
+        }
+        arcActivity.onEngine = { [weak self] answered, refused in
+            guard let self else { return }
+            self.perform(self.services.engine(answered: answered, refused: refused))
+        }
+        serviceBanner.button.target = self
+        serviceBanner.button.action = #selector(restartServicesPressed(_:))
         arcActivity.onConfirmations = { [weak self] cards in self?.chatCards.update(cards) }
-        chatCards.onAnswer = { [weak self] card, answer, done in self?.arcActivity.send(card, answer, done) }
+        chatCards.onAnswer = { [weak self] card, answer, key, done in self?.arcActivity.send(card, answer, key: key, done) }
         chatCards.onOpen = { [weak self] chat in self?.openChat(chat) }
         UNUserNotificationCenter.current().delegate = arcActivity
         ArcActivityWatcher.registerCategories()
@@ -566,7 +649,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         let waiting = await MainActor.run { webView == nil }
         guard waiting else { return }
         if code == 0, await chatIsUp() {
-            let session = await localSession()
+            let session = await signInWithRetries()
             await MainActor.run { showChat(session: session) }
         } else {
             await MainActor.run {
@@ -575,14 +658,38 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         }
     }
 
+    /// The first sign-in, tried again a few times a second apart when the chat's account exists but
+    /// the chat did not answer it yet; the chat opens without one after that (reloadChat signs in again).
+    private func signInWithRetries() async -> LocalSession? {
+        var session = await localSession()
+        var tries = 1
+        while session == nil, tries < 4, localAccount() != nil {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            session = await localSession()
+            tries += 1
+        }
+        return session
+    }
+
+    /// The chat after the preparation said it is up, asked until chatProbeStep decides.
     private func chatIsUp() async -> Bool {
-        var request = URLRequest(url: chatURL)
-        request.timeoutInterval = 3
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return (response as? HTTPURLResponse)?.statusCode == 200
-        } catch {
-            return false
+        let start = Date()
+        while true {
+            var request = URLRequest(url: chatURL)
+            request.timeoutInterval = 10
+            var code = 0
+            var refused = false
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            } catch {
+                refused = (error as? URLError)?.code == .cannotConnectToHost
+            }
+            switch chatProbeStep(code: code, refused: refused, elapsed: Date().timeIntervalSince(start)) {
+            case .up: return true
+            case .down: return false
+            case .again: try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
         }
     }
 
@@ -596,14 +703,16 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         await runPreparation()
     }
 
-    private func runPreparation() async -> Int32 {
+    /// mac-setup.sh through setup-runner; `arguments` go to the script (`--engine`: only the model
+    /// engine). Its lines go to the setup screen, and a failure's reason also to `failure`.
+    private func runPreparation(_ arguments: [String] = [], failure: ((String) -> Void)? = nil) async -> Int32 {
         guard let script = Bundle.main.url(forResource: "mac-setup", withExtension: "sh"),
               let resources = Bundle.main.resourceURL else { return 1 }
         let process = Process()
         // earendel-setup setup-runner (host/crates/setup/src/setup_runner.rs): no Python script runs
         // the setup; the bundled interpreter stays on PATH for the chat and Arc's programs.
         process.executableURL = resources.appendingPathComponent("earendel-setup")
-        process.arguments = ["setup-runner", script.path]
+        process.arguments = ["setup-runner", script.path] + arguments
         setupProcess = process
         var environment = ProcessInfo.processInfo.environment
         environment["EARENDEL_WINDOW"] = "1"
@@ -632,26 +741,93 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                         while let end = pending.firstIndex(of: 10) {
                             let line = String(decoding: pending[..<end], as: UTF8.self)
                             pending.removeSubrange(...end)
-                            DispatchQueue.main.async { self.preparationLine(line) }
+                            DispatchQueue.main.async { self.preparationLine(line, failure: failure) }
                         }
                     }
                     if !pending.isEmpty {
                         let line = String(decoding: pending, as: UTF8.self)
-                        DispatchQueue.main.async { self.preparationLine(line) }
+                        DispatchQueue.main.async { self.preparationLine(line, failure: failure) }
                     }
                     process.waitUntilExit()
                     continuation.resume(returning: process.terminationStatus)
                 } catch {
-                    DispatchQueue.main.async { self.preparationLine(L("Non riesco ad avviare la preparazione.")) }
+                    DispatchQueue.main.async {
+                        self.preparationLine(L("Non riesco ad avviare la preparazione."))
+                        failure?(L("Non riesco ad avviare la preparazione."))
+                    }
                     continuation.resume(returning: 1)
                 }
             }
         }
     }
 
-    /// Setup's progress lines go to the setup screen.
-    private func preparationLine(_ line: String) {
+    /// Setup's progress lines go to the setup screen; once the chat is shown that screen is hidden,
+    /// so a failure's reason is also handed to `failure` (the banner over the chat).
+    private func preparationLine(_ line: String, failure: ((String) -> Void)? = nil) {
+        if let state = dockerChatsState(line) {
+            dockerChatsWaiting = state
+            return
+        }
         setupView.receive(line)
+        if let failure, let reason = preparationFailure(line) { failure(setupText(reason)) }
+    }
+
+    /// The conversations of the chat in Docker wait for Docker (setup's EARENDEL_DOCKER_CHATS): the
+    /// state, asked about once the chat opens.
+    private var dockerChatsWaiting: String?
+
+    /// Once the chat is open: the conversations of the earlier install whose chat ran in Docker are
+    /// readable only with Docker running. Without Docker Desktop the person reads where they are and
+    /// how they come over; with it stopped, Earendel offers to open it and bring them over as soon as
+    /// it answers (earendel-setup docker-chats, every 5 s for up to 10 minutes; after that, at the
+    /// next start with Docker open).
+    private func offerDockerChats() {
+        guard let state = dockerChatsWaiting else { return }
+        dockerChatsWaiting = nil
+        let alert = NSAlert()
+        alert.messageText = L("Le conversazioni della versione con Docker non sono ancora qui.")
+        if state == "docker-missing" {
+            alert.informativeText = L("Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker Desktop, che non è su questo Mac. Installalo da docker.com e aprilo: al prossimo avvio di Earendel le porto nella chat.")
+            alert.runModal()
+            return
+        }
+        alert.informativeText = L("Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker acceso. Apro Docker Desktop e le porto nella chat appena è pronto?")
+        alert.addButton(withTitle: L("Apri Docker e portale qui"))
+        alert.addButton(withTitle: L("Più tardi"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        if let docker = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.docker.docker") {
+            NSWorkspace.shared.openApplication(at: docker, configuration: NSWorkspace.OpenConfiguration()) { _, _ in }
+        }
+        DispatchQueue.global(qos: .utility).async {
+            var answer = DockerChatsAnswer.dockerStopped
+            for _ in 0..<120 {
+                let (status, output) = runBundled("earendel-setup", ["docker-chats"]) ?? (1, "")
+                answer = dockerChatsAnswer(status: status, output: output)
+                if answer != .dockerStopped { break }
+                Thread.sleep(forTimeInterval: 5)
+            }
+            DispatchQueue.main.async {
+                let done = NSAlert()
+                switch answer {
+                case let .imported(count):
+                    done.messageText = L("Ho portato nella chat \(count) conversazioni della versione con Docker.")
+                    done.informativeText = L("Gli allegati e i documenti caricati là restano nella versione con Docker, in Application Support/Earendel/data.")
+                    self.refreshSessions()
+                case .nothing:
+                    done.messageText = L("Le conversazioni della versione con Docker sono già nella chat.")
+                case .dockerStopped:
+                    done.messageText = L("Docker non si è avviato.")
+                    done.informativeText = L("Le porto nella chat al prossimo avvio di Earendel con Docker aperto.")
+                case .dockerMissing:
+                    done.messageText = L("Docker Desktop non è su questo Mac.")
+                    done.informativeText = L("Installalo da docker.com e aprilo: al prossimo avvio di Earendel le porto nella chat.")
+                case let .failed(reason):
+                    done.messageText = L("Non sono riuscito a portare le conversazioni della versione con Docker.")
+                    done.informativeText = (reason.isEmpty ? "" : setupText(reason) + "\n\n") + L("Riprovo al prossimo avvio di Earendel.")
+                }
+                done.runModal()
+            }
+        }
     }
 
     private func add(_ line: String) {
@@ -659,9 +835,10 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     private func showChat(session: LocalSession?) {
-        heavyToken = session?.token ?? ""
-        client.token = heavyToken
-        guard webView == nil else { return }
+        // The workspace client signs its first requests below; the rest starts at the end, as before.
+        let token = session?.token ?? ""
+        if !token.isEmpty || heavyToken.isEmpty { heavyToken = token; client.token = token }
+        guard webView == nil else { return setToken(token) }
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController.addUserScript(startupScript(session: session))
@@ -715,6 +892,12 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             self?.workspaceLayout?.refit()
         }
+        root.addSubview(serviceBanner, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            serviceBanner.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
+            serviceBanner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            serviceBanner.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
+        ])
         window.contentView = root
         layout.alignToggle(in: window)
         webView = view
@@ -724,9 +907,34 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         // Fetch the local entry page so its versioned input assets cannot stay
         // on a previous application revision. Keep cookies and chat storage.
         view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
-        arcActivity.start(token: session?.token ?? "")
-        clientApprovals.start(token: session?.token ?? "")
-        startRoutines(token: session?.token ?? "")
+        // No session (client.token is set above): the one the person makes on the page is taken.
+        if client.token.isEmpty { startTokenRecovery() }
+        DispatchQueue.main.async { [weak self] in self?.offerDockerChats() }
+        setToken(token)
+    }
+
+    private var tokenRecovery: Timer?
+
+    /// No session at launch (the sign-in refused and none could be made on this Mac: the chat in
+    /// Docker with a changed password): the chat shows its own sign-in page, and once the person signs
+    /// in there its session reaches the sidebar, Settings and the panels (recoveredToken), checked
+    /// with the chat first. Every 2 s until the app has a token.
+    private func startTokenRecovery() {
+        guard tokenRecovery == nil else { return }
+        tokenRecovery = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+            guard let self, self.client.token.isEmpty else {
+                timer.invalidate()
+                self?.tokenRecovery = nil
+                return
+            }
+            self.webView?.evaluateJavaScript("localStorage.getItem('token')") { value, _ in
+                guard let token = recoveredToken(page: value, chat: self.client.token) else { return }
+                Task {
+                    guard await sessionWorks(token) else { return }
+                    await MainActor.run { self.setToken(token) }
+                }
+            }
+        }
     }
 
     private func showFile(_ url: URL) {
@@ -918,7 +1126,7 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        navigationFailures = 0
+        if webView === self.webView { perform(services.pageLoaded()) }
         // A voice the person picked stays theirs when the chat's default changes with the language
         // (Open WebUI drops a choice whose defaultVoice is not the chat's default).
         if webView === self.webView, VoiceSettings.chosenVoice() != nil { webView.evaluateJavaScript(VoiceSettings.chatScript()) }
@@ -942,19 +1150,11 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
     }
 
     private func recover(from error: Error) {
-        if (error as NSError).code == NSURLErrorCancelled {
-            return
-        }
-        navigationFailures += 1
-        if navigationFailures > 3 {
-            add(!L10n.isEnglish
-                ? L("La chat non risponde. Chiudi la finestra e riaprila.")
-                : "The chat is not responding. Close the window and open it again.")
-            return
-        }
-        add(!L10n.isEnglish
-            ? L("La chat non risponde. Riprovo.")
-            : "The chat is not responding. Trying again.")
+        perform(services.pageFailed(cancelled: (error as NSError).code == NSURLErrorCancelled))
+    }
+
+    /// The chat page again, with a fresh sign-in and the startup scripts.
+    private func reloadChat() {
         Task {
             let session = await localSession()
             await MainActor.run {
@@ -963,9 +1163,58 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
                 controller.removeAllUserScripts()
                 controller.addUserScript(startupScript(session: session))
                 controller.addUserScript(self.workspaceScript())
-                if let token = session?.token { self.client.token = token }
+                if let token = session?.token { self.setToken(token) }
                 view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
             }
+        }
+    }
+
+    /// The quit goes ahead: the host and the engine stop on purpose, nothing restarts them.
+    func quit() {
+        services.quit()
+    }
+
+    /// What ServiceRecovery decided, done: the line over the chat, a restart, the page again.
+    private func perform(_ actions: [ServiceAction]) {
+        for action in actions {
+            switch action {
+            case .show(let text, let button, let busy):
+                serviceBanner.show(text, action: button.map(serviceButtonTitle), busy: busy)
+            case .hide:
+                serviceBanner.hide()
+            case .restart(let kind):
+                restart(kind)
+            case .reloadChat(let delay):
+                if delay <= 0 { reloadChat(); continue }
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.reloadChat() }
+            }
+        }
+    }
+
+    private func serviceButtonTitle(_ button: ServiceButton) -> String {
+        switch button {
+        case .reloadChat: return L("Ricarica la chat")
+        case .restartServices: return L("Riavvia i servizi")
+        case .retry: return L("Riprova")
+        }
+    }
+
+    @objc private func restartServicesPressed(_ sender: Any?) {
+        perform(services.pressed())
+    }
+
+    /// The preparation again (`prepare()` cannot: it stops once the chat is shown), or only the
+    /// engine (`mac-setup.sh --engine`). The whole preparation runs only when nothing listens on
+    /// the host's port (ServiceRecovery): it starts only what is down, and the engine's part leaves a
+    /// live engine alone (ensure_engine returns at once when it answers).
+    private func restart(_ kind: ServiceRestart) {
+        guard setupProcess?.isRunning != true else {
+            return perform(services.restartEnded(ok: false, reason: L("un’altra preparazione è in corso.")))
+        }
+        let reason = PreparationFailure()
+        Task {
+            let code = await runPreparation(kind == .engine ? ["--engine"] : [], failure: { reason.text = $0 })
+            await MainActor.run { self.perform(self.services.restartEnded(ok: code == 0, reason: reason.text)) }
         }
     }
 
@@ -1063,11 +1312,17 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         webView.load(URLRequest(url: url))
     }
 
+    /// A copy is being written: «Fai una copia ora…» waits for it (a second click started a second one).
+    private var backingUp = false
+
     @objc func makeBackup(_ sender: Any?) {
+        guard !backingUp else { return }
         let italian = !L10n.isEnglish
         let ask = NSAlert()
         ask.messageText = L("Faccio una copia.")
-        var detail = L("Copio la chat, i progetti e le impostazioni in un archivio cifrato in Application Support/Earendel/backups. La chat resta aperta. I modelli restano dove sono.")
+        var detail = L("Copio la chat, i progetti, la memoria di Arc e le impostazioni in un archivio cifrato in Application Support/Earendel/backups. La chat resta aperta.")
+        // What stays out on purpose, one line per kind (native_backup.rs left_out_lines, NOT_COPIED).
+        detail += L("\n\nNon copio:") + backupLeftOut().map { "\n• " + $0 }.joined()
         if let latest = latestBackup() {
             detail += L("\n\nUltima copia: \(latest)")
         }
@@ -1075,13 +1330,99 @@ final class ChatWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
         ask.addButton(withTitle: L("Continua"))
         ask.addButton(withTitle: L("Annulla"))
         guard ask.runModal() == .alertFirstButtonReturn else { return }
+        backingUp = true
+        settings.backup.isEnabled = false
+        settings.backupRow?.say(L("Copia in corso…"))
         DispatchQueue.global(qos: .userInitiated).async {
             let result = runBackup()
             DispatchQueue.main.async {
+                self.backingUp = false
+                self.settings.backup.isEnabled = true
                 self.settings.showLatestBackup()
                 let done = NSAlert()
-                done.messageText = result
+                done.messageText = result.title
+                done.informativeText = result.detail
                 done.runModal()
+            }
+        }
+    }
+
+    /// Ripristina una copia (Impostazioni › Memoria e copia): the person picks an archive and says
+    /// yes; earendel-setup opens and checks it, stops the host and the chat, moves what is there to
+    /// backups/before-restore-… and puts the copy in place; then Earendel opens again on it. A copy
+    /// made on another Mac asks for that Mac's backup.key.
+    @objc func restoreBackup(_ sender: Any?) {
+        guard !backingUp else { return }
+        let panel = NSOpenPanel()
+        panel.message = L("Scegli la copia da ripristinare.")
+        panel.directoryURL = backupsFolder()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        if let type = UTType(filenameExtension: "earendel-backup") { panel.allowedContentTypes = [type] }
+        guard panel.runModal() == .OK, let archive = panel.url else { return }
+        let ask = NSAlert()
+        ask.messageText = L("Ripristino questa copia?")
+        ask.informativeText = L("Chat, progetti, memoria di Arc e impostazioni tornano come in \(archive.lastPathComponent). Quello che c’è adesso non si cancella: lo sposto in Application Support/Earendel/backups. Earendel ferma la chat, ripristina la copia e si riapre.")
+        // The restore stops the host, so Arc's running work stops too: said first, as the quit does.
+        if quitNeedsQuestion(runningTurns: arcActivity.runningTurns, relaunching: false) {
+            ask.informativeText += L("\n\nArc sta ancora lavorando: il ripristino ferma il lavoro in corso.")
+        }
+        ask.addButton(withTitle: L("Ripristina"))
+        ask.addButton(withTitle: L("Annulla"))
+        guard ask.runModal() == .alertFirstButtonReturn else { return }
+        restore(archive, key: nil)
+    }
+
+    private func restore(_ archive: URL, key: URL?) {
+        backingUp = true
+        settings.backup.isEnabled = false
+        settings.restore.isEnabled = false
+        settings.restoreRow?.say(L("Ripristino in corso…"))
+        // The host and the chat stop on purpose: nothing restarts them meanwhile (ServiceRecovery).
+        services.hold()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let (status, output) = runRestore(archive: archive, key: key)
+            DispatchQueue.main.async {
+                self.backingUp = false
+                self.settings.backup.isEnabled = true
+                self.settings.restore.isEnabled = true
+                self.settings.restoreRow?.say("")
+                let outcome = restoreOutcome(status: status, output: output)
+                if case .restored = outcome {} else {
+                    // Nothing changed: the services come back if the restore stopped them.
+                    var stopped = false
+                    if case let .failed(_, servicesStopped) = outcome { stopped = servicesStopped }
+                    self.perform(self.services.release(stopped: stopped))
+                }
+                let alert = NSAlert()
+                switch outcome {
+                case let .restored(files, aside, keyInstalled):
+                    alert.messageText = L("Copia ripristinata.")
+                    var detail = L("\(files) file tornati come nella copia. Quello che c’era prima è in \(aside).")
+                    if keyInstalled { detail += L(" La chiave che hai scelto è ora la chiave delle copie di questo Mac.") }
+                    alert.informativeText = detail + L("\n\nEarendel si riapre adesso.")
+                    alert.addButton(withTitle: L("Riapri"))
+                    alert.runModal()
+                    relaunch()
+                case let .needsKey(message):
+                    alert.messageText = L("Serve la chiave di questa copia.")
+                    alert.informativeText = setupText(message)
+                    alert.addButton(withTitle: L("Scegli la chiave…"))
+                    alert.addButton(withTitle: L("Annulla"))
+                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    let pick = NSOpenPanel()
+                    pick.message = L("Scegli il file backup.key del Mac che ha fatto la copia.")
+                    pick.canChooseDirectories = false
+                    pick.allowsMultipleSelection = false
+                    pick.showsHiddenFiles = true
+                    guard pick.runModal() == .OK, let chosen = pick.url else { return }
+                    self.restore(archive, key: chosen)
+                case let .failed(message, servicesStopped):
+                    alert.messageText = L("Il ripristino non è riuscito.")
+                    alert.informativeText = setupText(message) + L("\n\nNon ho cambiato niente: chat, progetti e impostazioni sono come prima.")
+                        + (servicesStopped ? L(" Riavvio la chat.") : "")
+                    alert.runModal()
+                }
             }
         }
     }
@@ -1250,6 +1591,15 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     private var seenJob: Int?
     /// Opens a chat by id when the person clicks a notification.
     var openChat: ((String) -> Void)?
+    /// Every poll's status code (0 for no reply) and whether the connection was refused: the window
+    /// watches the services with it.
+    var onHealth: ((Int, Bool) -> Void)?
+    /// Every poll of the model engine's port: whether it answered and whether it was refused.
+    var onEngine: ((Bool, Bool) -> Void)?
+    private var probingEngine = false
+
+    /// The turns running at the last poll, for the question before a quit.
+    var runningTurns: Int { state.running }
 
     func start(token: String) {
         self.token = token
@@ -1268,14 +1618,37 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         polling = true
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/task-loop")!)
         request.timeoutInterval = 4  // the module waits up to 2 s for the chat before answering
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             // 503 only says the chat behind the module is down; its turns are still current.
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let running = code == 200 || code == 503 ? runningArcTurns(data) : nil
+            // Refused: nothing listens on the port (a slow host times out instead).
+            let refused = (error as? URLError)?.code == .cannotConnectToHost
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.polling = false
+                self.onHealth?(code, refused)
                 self.apply(running)
+            }
+        }.resume()
+        probeEngine()
+    }
+
+    /// The model engine (earendel-engine, or Ollama when chosen) at its address (EngineAddress, 11434
+    /// unless another program held it): any HTTP answer is alive,
+    /// a refused connection is nothing listening, a late answer is a busy engine.
+    private func probeEngine() {
+        guard !probingEngine else { return }
+        probingEngine = true
+        var request = URLRequest(url: EngineAddress.url("/api/version"))
+        request.timeoutInterval = 4
+        URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+            let answered = response is HTTPURLResponse
+            let refused = (error as? URLError)?.code == .cannotConnectToHost
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.probingEngine = false
+                self.onEngine?(answered, refused)
             }
         }.resume()
     }
@@ -1385,19 +1758,24 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// The person's answer from a chat card, sent with the app's token; `done` gets the host's
-    /// status (0 when it did not answer).
-    func send(_ card: Confirmation, _ answer: CommandAnswer, _ done: @escaping (Int) -> Void) {
-        let (path, body) = card.answer(answer)
+    /// The person's answer from a chat card, sent with the app's token and the card's answer id
+    /// (`key`, the same on every send of that card, so the host knows a repeat); `done` gets the
+    /// host's status (0 when it did not answer) and its reply.
+    func send(_ card: Confirmation, _ answer: CommandAnswer, key: String, _ done: @escaping (Int, [String: Any]?) -> Void) {
+        let (path, base) = card.answer(answer)
+        var body = base
+        body["answer_id"] = key
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321" + path)!)
         request.httpMethod = "POST"
-        request.timeoutInterval = 6
+        // A busy host (a model loading) answers late; past this the card says the reply did not come.
+        request.timeoutInterval = 20
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        URLSession.shared.dataTask(with: request) { _, response, _ in
+        URLSession.shared.dataTask(with: request) { data, response, _ in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            DispatchQueue.main.async { done(status) }
+            let reply = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            DispatchQueue.main.async { done(status, reply) }
         }.resume()
     }
 
@@ -1863,7 +2241,9 @@ extension ChatWindow: NSMenuItemValidation {
         statusPopover?.close()
         let text = NSTextField(wrappingLabelWithString: statusBar.downloads?.details ?? "")
         text.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
-        let title = NSTextField(labelWithString: L("Modelli"))
+        // The list has the toolchains and libraries too (Node.js, Rust, the Python libraries), not
+        // only models.
+        let title = NSTextField(labelWithString: L("Download"))
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         let note = NSTextField(wrappingLabelWithString: L("Scaricano in background. Intanto risponde Arc Light; ogni modello entra in uso appena è pronto."))
         note.font = .systemFont(ofSize: 12)
@@ -1925,19 +2305,28 @@ extension ChatWindow: NSMenuItemValidation {
         for chat in finished {
             let since = (workingSince.removeValue(forKey: chat) ?? clock) - 5
             guard chat == shownChat else { continue }
-            lookForDeliveredPage(chat: chat, since: since, tries: 6)
+            lookForDeliveredPage(chat: chat, since: since, answersLeft: 6, failures: 0)
         }
     }
 
     /// The delivery's receipt may be written a moment after the session stops working: asked again
-    /// every 2 s, a few times.
-    private func lookForDeliveredPage(chat: String, since: Double, tries: Int) {
+    /// while the host answers without it (six answers) or does not answer (deliveredPageStep).
+    private func lookForDeliveredPage(chat: String, since: Double, answersLeft: Int, failures: Int) {
         client.request("GET", "/earendel/artifacts") { [weak self] code, value in
             guard let self, chat == self.shownChat else { return }
-            if code == 200, let list = value?["artifacts"] as? [[String: Any]], let page = deliveredWebPage(list, chat: chat, since: since) {
-                self.openInChatBrowser(id: page.id, name: page.name)
-            } else if tries > 1 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.lookForDeliveredPage(chat: chat, since: since, tries: tries - 1) }
+            let list = code == 200 ? value?["artifacts"] as? [[String: Any]] : nil
+            let page = list.flatMap { deliveredWebPage($0, chat: chat, since: since) }
+            let answered = deliveredPageAnswered(code: code)
+            switch deliveredPageStep(answered: answered, found: page != nil, answersLeft: answersLeft, failures: failures + 1) {
+            case .open:
+                if let page { self.openInChatBrowser(id: page.id, name: page.name) }
+            case .again(let delay, let left):
+                let failed = answered ? 0 : failures + 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    self.lookForDeliveredPage(chat: chat, since: since, answersLeft: left, failures: failed)
+                }
+            case .stop:
+                break
             }
         }
     }
@@ -2362,6 +2751,14 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
     let italian = preferredLocale() == "it-IT"
     let stopLabel = L("Arresta il lavoro di Arc")
     let stoppingLabel = L("Arresto in corso…")
+    let stopFailedLabel = L("Non sono riuscito a fermare il lavoro di Arc: riprova")
+    // The note under the composer: stopping, stopped, or why it could not stop and what to do.
+    let stoppedLabel = L("Lavoro di Arc fermato.")
+    let stopNotYet = L("Il lavoro di Arc non si è ancora fermato. Premi di nuovo il pulsante per fermarlo.")
+    let stopFailedNote = L("Non sono riuscito a fermare il lavoro di Arc: \("{reason}") Premi di nuovo il pulsante per riprovare.")
+    let stopUnconfirmed = L("il lavoro non ha confermato l’arresto.")
+    let stopUnanswered = L("il servizio di Earendel non ha risposto.")
+    let stopRefusedStatus = L("la chat ha rifiutato la richiesta (errore \("{status}")).")
     let source = """
     (function() {
       var host = location.hostname;
@@ -2369,6 +2766,15 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       var local = (host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]') && port === '47321';
       if (!local) return;
       const originalFetch = window.fetch;
+      // The page's own requests in flight: Quick Entry's wait (QuickEntrySend) counts only while there
+      // are none, so a page still waiting for the service is never given up by a clock.
+      window.__earendelPending = 0;
+      const counted = function(promise) {
+        window.__earendelPending += 1;
+        const done = function() { window.__earendelPending = Math.max(0, window.__earendelPending - 1); };
+        promise.then(done, done);
+        return promise;
+      };
       let lastActivity = 0;
       document.addEventListener('input', function(event) {
         if (!event.target.closest('textarea, [contenteditable="true"]')) return;
@@ -2390,16 +2796,40 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
           const request = new Request(input, init);
           const headers = new Headers(request.headers);
           headers.set('X-Earendel-Window', '\(windowSessionID)');
-          return originalFetch.call(this, new Request(request, { headers }));
+          return counted(originalFetch.call(this, new Request(request, { headers })));
         }
-        return originalFetch.call(this, input, init);
+        return counted(originalFetch.call(this, input, init));
       };
       // The chat's own Stop goes away once the host takes a project job over. While the host says this
       // window's open chat has a job running, the composer's send button shows as Open WebUI's own Stop
       // (its classes and icon, in the same place); no composer, no Stop (Giuseppe, 2026-11-05: the
       // floating red pill was detached from the composer and styled outside the theme).
       (function() {
-        let button = null, chat = null, stopping = null;
+        let button = null, chat = null, stopping = null, failed = null, misses = 0;
+        // The note: its element, the chat it speaks of, and the chat whose stop the host accepted.
+        let note = null, noteChat = null, accepted = null;
+        const say = function(text, target, kind) {
+          noteChat = text ? target : null;
+          const box = document.getElementById('message-input-container');
+          if (!text) { if (note) note.style.display = 'none'; return; }
+          if (!box) return;
+          if (!note) {
+            note = document.createElement('div');
+            note.id = 'earendel-arc-stop-note';
+            note.setAttribute('role', 'status');
+            note.setAttribute('aria-live', 'polite');
+          }
+          // Open WebUI may draw the composer again: the note follows it, set only when it changes so
+          // the page's observer below does not see a mutation at every call.
+          if (note.nextElementSibling !== box) box.insertAdjacentElement('beforebegin', note);
+          const look = 'text-xs px-3 pb-1 ' + (kind === 'error' ? 'text-red-600 dark:text-red-400' : 'text-gray-500 dark:text-gray-400');
+          if (note.className !== look) note.className = look;
+          if (note.textContent !== text) note.textContent = text;
+          note.style.display = '';
+        };
+        const fade = function(target, text) {
+          setTimeout(function() { if (noteChat === target && note && note.textContent === text) say('', null); }, 8000);
+        };
         const login = function() {
           return {'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'X-Earendel-Window': '\(windowSessionID)'};
         };
@@ -2420,11 +2850,40 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
             if (!chat || stopping === chat) return;
             const target = chat;
             stopping = target;
+            failed = null;
+            accepted = null;
+            say('\(jsString(stoppingLabel))', target);
             show(true);
+            // Refused or unanswered: the note says why and what to do, the button can be pressed again.
+            const refused = function(reason) {
+              failed = target;
+              say('\(jsString(stopFailedNote))'.replace('{reason}', reason), target, 'error');
+              if (chat === target) show(true);
+              setTimeout(function() { if (failed === target) { failed = null; if (chat === target) show(true); } }, 8000);
+            };
             window.fetch('/api/tasks/chat/' + encodeURIComponent(target) + '/stop', {method: 'POST', headers: {
               'Authorization': 'Bearer ' + (localStorage.getItem('token') || ''), 'Content-Type': 'application/json'
-            }, body: '{}'}).then(r => { if (!r.ok && stopping === target) stopping = null; })
-              .catch(() => { if (stopping === target) stopping = null; })
+            }, body: '{}'}).then(r => {
+              if (!r.ok && stopping === target) stopping = null;
+              if (r.ok) {
+                accepted = target;
+                // Accepted, and the job still runs a while later: say so, and let it be pressed again.
+                setTimeout(function() {
+                  if (stopping === target && chat === target) {
+                    stopping = null;
+                    say('\(jsString(stopNotYet))', target);
+                    show(true);
+                  }
+                }, 15000);
+                return;
+              }
+              // The host's own sentence when it gives one (403: the job belongs to another window).
+              return Promise.resolve().then(() => r.json()).catch(() => null).then(body => {
+                const detail = body && typeof body.detail === 'string' && body.detail.trim() ? body.detail.trim() : '';
+                refused(detail || (r.status === 503 ? '\(jsString(stopUnconfirmed))'
+                  : '\(jsString(stopRefusedStatus))'.replace('{status}', String(r.status))));
+              });
+            }).catch(() => { if (stopping === target) stopping = null; refused('\(jsString(stopUnanswered))'); })
               .finally(() => setTimeout(poll, 500));
           });
           return made;
@@ -2460,27 +2919,46 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
           if (!button) return;
           button.style.display = visible ? '' : 'none';
           button.disabled = stopping !== null && stopping === chat;
-          const label = button.disabled ? '\(jsString(stoppingLabel))' : '\(jsString(stopLabel))';
+          const label = button.disabled ? '\(jsString(stoppingLabel))'
+            : failed !== null && failed === chat ? '\(jsString(stopFailedLabel))' : '\(jsString(stopLabel))';
           button.setAttribute('aria-label', label);
           button.title = label;
         };
         const poll = function() {
           const id = openChat();
+          if (noteChat !== null && noteChat !== id) say('', null);
           if (!id) { chat = null; show(false); return; }
+          // One slow or failed answer keeps what the window last knew; three in a row, or another
+          // chat open, and no Stop is offered for a job the window cannot see.
           originalFetch('/earendel/running', {headers: login()})
-            .then(r => r.ok ? r.json() : {chats: []})
+            .then(r => { if (!r.ok) throw new Error('running ' + r.status); return r.json(); })
             .then(v => {
+              misses = 0;
               const running = Array.isArray(v.chats) && v.chats.indexOf(id) >= 0;
               chat = running ? id : null;
               if (stopping !== null && stopping !== id) stopping = null;
+              if (!running && accepted === id) {
+                accepted = null;
+                say('\(jsString(stoppedLabel))', id);
+                fade(id, '\(jsString(stoppedLabel))');
+              } else if (!running && noteChat === id) {
+                say('', null);
+              }
               if (!running && stopping === id) stopping = null;
               show(running);
             })
-            .catch(() => show(false));
+            .catch(() => {
+              misses += 1;
+              if (misses >= 3 || chat !== id) { chat = null; show(false); }
+            });
         };
         setInterval(poll, 2000);
         // Typing swaps the voice-mode button for send (and back): the Stop follows at once, not at the next poll.
-        new MutationObserver(function() { if (chat) show(true); }).observe(document.documentElement, {childList: true, subtree: true});
+        // A composer drawn again takes the note along (say() moves it only when it is not in place).
+        new MutationObserver(function() {
+          if (chat) show(true);
+          if (noteChat !== null && note && note.style.display !== 'none') say(note.textContent, noteChat, note.className.indexOf('text-red') >= 0 ? 'error' : '');
+        }).observe(document.documentElement, {childList: true, subtree: true});
       })();
       \(tokenLine)
       localStorage.setItem('locale', '\(preferredLocale())');
@@ -2497,7 +2975,43 @@ private func jsString(_ value: String) -> String {
         .replacingOccurrences(of: "\n", with: "")
 }
 
+/// The chat's session for the app: the sign-in with .env's first-run password, else (the chat
+/// refused it: the password was changed in the chat) the session of .env's account made from this
+/// Mac's own files (`earendel-setup session-token`, host/crates/setup/src/session.rs), once the chat
+/// accepts it. Nil for the chat in Docker with a changed password: startTokenRecovery then takes the
+/// session the person makes on the chat's page.
 private func localSession() async -> LocalSession? {
+    if let signed = await signedInSession() { return signed }
+    guard localAccount() != nil, let made = runBundled("earendel-setup", ["session-token"]), made.0 == 0 else { return nil }
+    let token = made.1.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !token.isEmpty, !token.contains("\n"), await sessionWorks(token) else { return nil }
+    await keepSessionCookie(token)
+    return LocalSession(token: token, locale: preferredLocale())
+}
+
+/// The chat answers `GET /api/v1/auths/` with this session.
+private func sessionWorks(_ token: String) async -> Bool {
+    var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/api/v1/auths/")!)
+    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+    request.timeoutInterval = 10
+    guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+    return (response as? HTTPURLResponse)?.statusCode == 200
+}
+
+/// The session as the chat's own cookie, so the page opens signed in.
+private func keepSessionCookie(_ token: String) async {
+    if let cookie = HTTPCookie(properties: [
+        .domain: "127.0.0.1",
+        .path: "/",
+        .name: "token",
+        .value: token,
+        .expires: Date().addingTimeInterval(60 * 60 * 24 * 28),
+    ]) {
+        await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
+    }
+}
+
+private func signedInSession() async -> LocalSession? {
     guard let account = localAccount() else { return nil }
     var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/api/v1/auths/signin")!)
     request.httpMethod = "POST"
@@ -2513,15 +3027,7 @@ private func localSession() async -> LocalSession? {
               let token = json["token"] as? String,
               !token.isEmpty
         else { return nil }
-        if let cookie = HTTPCookie(properties: [
-            .domain: "127.0.0.1",
-            .path: "/",
-            .name: "token",
-            .value: token,
-            .expires: Date().addingTimeInterval(60 * 60 * 24 * 28),
-        ]) {
-            await WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie)
-        }
+        await keepSessionCookie(token)
         return LocalSession(token: token, locale: preferredLocale())
     } catch {
         return nil
@@ -2540,14 +3046,8 @@ private func localAccount() -> LocalAccount? {
     }
     let support = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Earendel")
-    // The chat without Docker keeps its account in Application Support, even when an older
-    // Docker stack still names a checkout with another .env. Docker is asked only when setup
-    // chose the chat in Docker (mac-setup.sh chat_mode), never to find out.
-    let mode = (try? String(contentsOf: support.appendingPathComponent("chat-mode"), encoding: .utf8))?
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-    if mode == "docker", let stack = stackRoot() {
-        roots.append(stack)
-    }
+    // The chat runs inside the app and keeps its account in Application Support; Docker is never
+    // asked (the chat in Docker left on 2026-11-29).
     roots.append(support.path)
     for root in roots {
         let values = envFile(URL(fileURLWithPath: root).appendingPathComponent(".env"))
@@ -2571,33 +3071,6 @@ private func envFile(_ url: URL) -> [String: String] {
     return values
 }
 
-private func stackRoot() -> String? {
-    let candidates = [
-        "/opt/homebrew/bin/docker",
-        "/usr/local/bin/docker",
-        "/Applications/Docker.app/Contents/Resources/bin/docker",
-    ]
-    guard let bin = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-        return nil
-    }
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: bin)
-    process.arguments = [
-        "inspect", "-f",
-        "{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}",
-        "earendel-open-webui",
-    ]
-    let pipe = Pipe()
-    process.standardOutput = pipe
-    process.standardError = Pipe()
-    do { try process.run() } catch { return nil }
-    process.waitUntilExit()
-    let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-    if text.isEmpty || text == "<no value>" { return nil }
-    return text
-}
-
 private func latestBackup() -> String? {
     let folder = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/Earendel/backups")
@@ -2615,38 +3088,53 @@ private func latestBackup() -> String? {
         .lastPathComponent
 }
 
-// The copy is made by earendel-setup (host/crates/setup/src/native_backup.rs): the chat's SQLite and
-// Chroma files, the projects and the settings, AES-256-GCM, no Docker and no gpg.
-private func runBackup() -> String {
-    let italian = !L10n.isEnglish
-    guard let resources = Bundle.main.resourceURL else {
-        return L("Manca il programma della copia.")
-    }
-    let setup = resources.appendingPathComponent("earendel-setup")
-    guard FileManager.default.isExecutableFile(atPath: setup.path) else {
-        return L("Manca il programma della copia.")
-    }
+/// What the copy leaves out on purpose, one line per kind, as native_backup.rs `left_out_lines` says
+/// it (tests/test_backup_line.py keeps the two the same).
+private func backupLeftOut() -> [String] {
+    [
+        L("i modelli e gli strumenti scaricati: si scaricano di nuovo"),
+        L("la chiave della copia, backup.key: tienila a parte, senza di lei la copia non si apre su un altro Mac"),
+        L("le chiavi e gli accessi di questo Mac (l'accesso a ChatGPT, le app approvate): si rifanno"),
+        L("i registri e le diagnosi"),
+        L("cache e file che Earendel rifà a ogni avvio"),
+        L("la vecchia chat in Docker, che l'avvio porta nella chat"),
+    ]
+}
+
+private func backupsFolder() -> URL {
+    FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Earendel/backups")
+}
+
+/// A program of the app's bundle (`earendel-setup`) with `arguments`: exit status and everything it
+/// wrote; nil when it is missing.
+private func runBundled(_ tool: String, _ arguments: [String]) -> (Int32, String)? {
+    guard let resources = Bundle.main.resourceURL else { return nil }
+    let setup = resources.appendingPathComponent(tool)
+    guard FileManager.default.isExecutableFile(atPath: setup.path) else { return nil }
     let process = Process()
     process.executableURL = setup
-    process.arguments = ["backup", "native"]
+    process.arguments = arguments
     let pipe = Pipe()
     process.standardOutput = pipe
     process.standardError = pipe
-    do { try process.run() } catch {
-        return L("Non riesco a fare la copia.")
-    }
+    do { try process.run() } catch { return nil }
     let output = pipe.fileHandleForReading.readDataToEndOfFile()
     process.waitUntilExit()
-    let text = String(data: output, encoding: .utf8) ?? ""
-    if process.terminationStatus != 0 {
-        let last = text.split(whereSeparator: \.isNewline).last.map(String.init) ?? ""
-        return last.isEmpty ? L("La copia non è riuscita.") : last
+    return (process.terminationStatus, String(data: output, encoding: .utf8) ?? "")
+}
+
+// The copy is made by earendel-setup (host/crates/setup/src/native_backup.rs): the chat's SQLite and
+// Chroma files, the projects, Arc's memory and the settings, AES-256-GCM, no Docker and no gpg.
+private func runBackup() -> (title: String, detail: String) {
+    guard let (status, text) = runBundled("earendel-setup", ["backup", "native"]) else {
+        return (L("Manca il programma della copia."), "")
     }
-    if let line = text.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("backup:") }) {
-        let path = line.dropFirst("backup:".count).trimmingCharacters(in: .whitespaces)
-        return L("Copia fatta: ") + URL(fileURLWithPath: path).lastPathComponent
-    }
-    return L("Copia fatta.")
+    return backupSummary(status: status, output: text)
+}
+
+/// `earendel-setup backup restore ARCHIVE [KEYFILE]` (native_backup.rs `restore`).
+private func runRestore(archive: URL, key: URL?) -> (Int32, String) {
+    runBundled("earendel-setup", ["backup", "restore", archive.path] + (key.map { [$0.path] } ?? [])) ?? (1, L("Manca il programma della copia."))
 }
 
 private func isChat(_ url: URL) -> Bool {
@@ -2729,6 +3217,9 @@ extension ChatWindow {
         configuration.websiteDataStore = .default()
         configuration.userContentController.addUserScript(startupScript(session: LocalSession(token: token, locale: preferredLocale())))
         configuration.userContentController.addUserScript(workspaceScript())
+        // The run's chat from its completion request, not from the address (set only after the answer).
+        configuration.userContentController.addUserScript(WKUserScript(source: RoutineRunner.chatScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        configuration.userContentController.add(routineRunner, name: RoutineRunner.chatMessage)
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: configuration)
         view.alphaValue = 0
         view.setAccessibilityElement(false)
@@ -2779,6 +3270,7 @@ extension ChatWindow {
         guard let webView, setupProcess?.isRunning != true else {
             return done(.failed(L("La chat non è ancora pronta. Il testo è ancora qui: riprova tra poco.")))
         }
+        if let refused = QuickEntrySendResult.unavailable(servicesAnswering: services.answering) { return done(refused) }
         switch target {
         case .new: newConversation(nil)
         case .chat: navigate(to: target.path)
@@ -2892,5 +3384,70 @@ extension ChatWindow {
                 if code == 200 { self?.webView?.reload() }
             }
         }
+    }
+}
+
+/// The last failure sentence a preparation printed, read on the main queue after it ended.
+private final class PreparationFailure {
+    var text: String?
+}
+
+/// The line over the chat when the services behind it stop (audit 2026-11-29): what happened, a
+/// spinner while Earendel works on it, and a button when the person can do something.
+final class ServiceBanner: NSView {
+    private let label = NSTextField(wrappingLabelWithString: "")
+    private let spinner = NSProgressIndicator()
+    let button = NSButton(title: "", target: nil, action: nil)
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.borderWidth = 1
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = .labelColor
+        label.maximumNumberOfLines = 3
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        button.bezelStyle = .rounded
+        let line = NSStackView(views: [spinner, label, button])
+        line.spacing = 10
+        line.alignment = .centerY
+        line.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        line.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(line)
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: leadingAnchor), line.trailingAnchor.constraint(equalTo: trailingAnchor),
+            line.topAnchor.constraint(equalTo: topAnchor), line.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setAccessibilityRole(.group)
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.borderColor = NSColor.systemOrange.cgColor
+    }
+
+    /// `action` names the button (nil hides it); `busy` turns the spinner.
+    func show(_ text: String, action: String?, busy: Bool = false) {
+        label.stringValue = text
+        setAccessibilityLabel(text)
+        button.title = action ?? ""
+        button.isHidden = action == nil
+        spinner.isHidden = !busy
+        if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        if isHidden { NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: text]) }
+        isHidden = false
+    }
+
+    func hide() {
+        spinner.stopAnimation(nil)
+        isHidden = true
     }
 }

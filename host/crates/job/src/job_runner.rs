@@ -46,8 +46,6 @@ use std::sync::{Arc, Mutex};
 pub const HEAVY_MODEL: &str = "qwen3.6:35b-coding";
 /// `bench/run.py` `REQUIRED_TOOLS`.
 pub const REQUIRED_TOOLS: [(&str, &[&str]); 4] = [("rust", &["rustc", "clang"]), ("python", &["python"]), ("node", &["node"]), ("shell", &[])];
-/// `resident_model.OLLAMA_URL`'s default.
-pub const DEFAULT_OLLAMA_URL: &str = "http://127.0.0.1:11434";
 
 // ---------------------------------------------------------------------------------------------
 // Output
@@ -139,7 +137,7 @@ impl Spec {
         let flag = |key: &str| v.get(key).map(py::truthy).unwrap_or(true);
         let url = match v["ollama_url"].as_str() {
             Some(u) => u.to_string(),
-            None => std::env::var("OLLAMA_URL").unwrap_or_else(|_| DEFAULT_OLLAMA_URL.into()),
+            None => std::env::var("OLLAMA_URL").unwrap_or_else(|_| earendel_address::url()),
         };
         Ok(Spec {
             request: text("request")?,
@@ -204,6 +202,11 @@ impl JobClass {
         if engine != "tools" || py::get(contract, "needs_migration") == &json!(true) || py::get(contract, "source_readonly") == &json!(true) {
             return JobClass { kind: Kind::default(), attrs: ClassAttrs::default(), name: "DeveloperJob" };
         }
+        Self::tools(review_model, brief, acceptance, shell)
+    }
+
+    /// The tool loop's class (`select` past the plan engine's choice, and a project past its frame).
+    pub fn tools(review_model: Option<&str>, brief: bool, acceptance: bool, shell: bool) -> JobClass {
         // with_review_v2(ToolLoopJob, model=review_model()); brief_first = True. No acceptance
         // examples, contract or checker since the founder decision of 2026-11-25: facts, no verdict.
         let mut attrs = ClassAttrs { brief_first: true, acceptance_first: false, contract_first: false, ..ClassAttrs::default() };
@@ -480,7 +483,61 @@ impl RustWs {
     }
 }
 
-/// A background `run_shell` on a [`earendel_sandbox::Workspace::command_runner`] twin, on a
+impl RustWs {
+    /// A `run_shell` on a [`earendel_sandbox::Workspace::command_runner`] twin, on a thread of its own
+    /// ([`ShellRun`]); `idle_s`: the twin's idle stop (infinite: none). The twin keeps no verified
+    /// artifacts of its own: when the run changed the project's sources, the job's workspace forgets
+    /// what it built from the old ones, as a run on it does (review 2026-11-29: foreground commands
+    /// now run on the twin too).
+    fn start_run(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+        let live = earendel_sandbox::exec::LiveOutput::default();
+        let (mut runner, state, before) = {
+            let mut ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+            // The venv first, here (the job made it off its event loop already, so this is quick): on
+            // the twin its run would publish its own ports as the command's.
+            ws.prepare_background(line, Some(&self.cancel));
+            (ws.command_runner(live.clone()), ws.state(), source_hashes(&ws))
+        };
+        runner.idle_stop_s = idle_s;
+        let mut run = ShellRun { live, stop: earendel_sandbox::exec::Event::new(), result: Arc::new(Mutex::new(None)), ports: Vec::new() };
+        let (stop, result, line, main) = (run.stop.clone(), run.result.clone(), line.to_string(), self.ws.clone());
+        let input = stdin.map(Input::Bytes).unwrap_or(Input::None);
+        std::thread::Builder::new()
+            .name("earendel-background".into())
+            .spawn(move || {
+                let report = match runner.run_shell(Some(&line), Some(&stop), timeout, &input) {
+                    Ok(report) => tags_to_py(report.to_json()),
+                    Err(_) => serde_json::json!({"ok": false, "reason": "workspace_io_error", "exit_code": null, "stdout": "", "stderr": ""}),
+                };
+                *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
+                let mut ws = main.lock().unwrap_or_else(|e| e.into_inner());
+                if source_hashes(&ws) != before {
+                    ws.forget_built();
+                }
+            })
+            .map_err(|e| JobError::raise("OSError", e.to_string()))?;
+        // Its ports are leased on its thread right before it starts: the model needs them now.
+        let asked = std::time::Instant::now();
+        while asked.elapsed() < std::time::Duration::from_secs(5) {
+            if let Some(ports) = state.background_ports() {
+                run.ports = ports;
+                break;
+            }
+            if run.result.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Ok(Some(Arc::new(run)))
+    }
+}
+
+/// The project's sources and their hashes, to tell whether a run on the twin changed them.
+fn source_hashes(ws: &earendel_sandbox::Workspace) -> Option<Vec<(String, String)>> {
+    ws.sources().ok().map(|rows| rows.into_iter().map(|r| (r.path, r.sha256)).collect())
+}
+
+/// A `run_shell` on a [`earendel_sandbox::Workspace::command_runner`] twin, on a
 /// thread of its own: the job's workspace lock is free while it runs.
 struct ShellRun {
     live: earendel_sandbox::exec::LiveOutput,
@@ -492,6 +549,9 @@ struct ShellRun {
 impl crate::jobs_host::Background for ShellRun {
     fn output_since(&self, from: usize) -> (String, usize, usize) {
         self.live.lock().unwrap_or_else(|e| e.into_inner()).since(from)
+    }
+    fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).bytes_since(from)
     }
     fn finished(&self) -> Option<Value> {
         self.result.lock().unwrap_or_else(|e| e.into_inner()).clone()
@@ -509,37 +569,22 @@ impl Workspace for RustWs {
         true
     }
     fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
-        let live = earendel_sandbox::exec::LiveOutput::default();
-        let (mut runner, state) = {
-            let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
-            (ws.command_runner(live.clone()), ws.state())
-        };
-        let mut run = ShellRun { live, stop: earendel_sandbox::exec::Event::new(), result: Arc::new(Mutex::new(None)), ports: Vec::new() };
-        let (stop, result, line) = (run.stop.clone(), run.result.clone(), line.to_string());
-        let input = stdin.map(Input::Bytes).unwrap_or(Input::None);
-        std::thread::Builder::new()
-            .name("earendel-background".into())
-            .spawn(move || {
-                let report = match runner.run_shell(Some(&line), Some(&stop), timeout, &input) {
-                    Ok(report) => tags_to_py(report.to_json()),
-                    Err(_) => serde_json::json!({"ok": false, "reason": "workspace_io_error", "exit_code": null, "stdout": "", "stderr": ""}),
-                };
-                *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
+        // A background command: no idle stop (a server waits for requests by design).
+        self.start_run(line, timeout, stdin, f64::INFINITY)
+    }
+    fn start_shell_idle(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+        self.start_run(line, timeout, stdin, idle_s)
+    }
+    fn prepare_background<'a>(&'a self, line: &'a str) -> Fut<'a, JR<()>> {
+        let (line, cancel) = (line.to_string(), self.cancel.clone());
+        Box::pin(async move {
+            self.blocking(move |ws| {
+                ws.prepare_background(&line, Some(&cancel));
+                Ok(Value::Null)
             })
-            .map_err(|e| JobError::raise("OSError", e.to_string()))?;
-        // Its ports are leased on its thread right before it starts: the model needs them now.
-        let asked = std::time::Instant::now();
-        while asked.elapsed() < std::time::Duration::from_secs(5) {
-            if let Some(ports) = state.background_ports() {
-                run.ports = ports;
-                break;
-            }
-            if run.result.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        Ok(Some(Arc::new(run)))
+            .await
+            .map(|_| ())
+        })
     }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some(self.root.clone()))
@@ -575,8 +620,10 @@ impl Workspace for RustWs {
     fn unlock(&self) -> JR<()> {
         Ok(())
     }
+    /// Whether the project files are held now (a check, a command, an owned API); a background
+    /// command alone does not hold them (`Workspace::writes_held`).
     fn running(&self) -> JR<bool> {
-        Ok(self.ws.lock().unwrap_or_else(|e| e.into_inner()).running())
+        Ok(self.ws.lock().unwrap_or_else(|e| e.into_inner()).writes_held())
     }
     fn prerequisites(&self) -> JR<Value> {
         self.with(|ws| Ok(ws.prerequisites().to_json())).map(tags_to_py)
@@ -659,10 +706,15 @@ impl Workspace for RustWs {
     fn remove_stray_outputs(&self) -> JR<Value> {
         self.with(|ws| ws.remove_stray_outputs()).map(|v| json!(v))
     }
+    fn bring_libraries(&self) -> JR<Value> {
+        self.with(|ws| ws.bring_libraries()).map(|v| json!(v))
+    }
     fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
         // Synchronous in the trait: the job's own stop event ends the install (pip or npm) early.
         let (name, ecosystem, cancel) = (py::str_of(name), ecosystem.as_str().unwrap_or("").to_owned(), self.cancel.clone());
-        self.with(|ws| ws.install_offline(&name, &ecosystem, Some(&cancel), 180.0)).map(tags_to_py)
+        // No wall clock (founder decision 2026-11-29; it had 180 s): the sandbox's idle stop ends a
+        // hang, and the job's stop ends it at once.
+        self.with(|ws| ws.install_offline(&name, &ecosystem, Some(&cancel), f64::INFINITY)).map(tags_to_py)
     }
     fn package_app(&self) -> JR<()> {
         self.with(|ws| ws.package_app("Progetto")).map(|_| ())
@@ -752,6 +804,12 @@ impl Workspace for Traced<'_> {
     }
     fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
         self.inner.start_shell(line, timeout, stdin)
+    }
+    fn start_shell_idle(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
+        self.inner.start_shell_idle(line, timeout, stdin, idle_s)
+    }
+    fn prepare_background<'a>(&'a self, line: &'a str) -> Fut<'a, JR<()>> {
+        self.inner.prepare_background(line)
     }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()
@@ -861,6 +919,9 @@ impl Workspace for Traced<'_> {
     }
     fn remove_stray_outputs(&self) -> JR<Value> {
         self.rec("remove_stray_outputs", Value::Null, self.inner.remove_stray_outputs())
+    }
+    fn bring_libraries(&self) -> JR<Value> {
+        self.rec("bring_libraries", Value::Null, self.inner.bring_libraries())
     }
     fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
         self.rec("install_package", name.clone(), self.inner.install_package(name, ecosystem))
@@ -1045,6 +1106,16 @@ impl earendel_core::ollama_stream::Sink for StreamSink<'_> {
         }
         Ok(())
     }
+
+    /// A write_file the rewrite rule refuses stops the turn as soon as the engine names it.
+    fn call_started(&mut self, name: &str, path: &str) -> Result<(), earendel_core::ollama_stream::Fail> {
+        if let Some(o) = self.observers {
+            if o.job.refuse_rewrite_early(&o.host(), name, path) {
+                return Err(earendel_core::ollama_stream::Fail::Value(crate::tool_loop::EARLY_REFUSAL.into()));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `developer_tools.chat_turn` on the configured port: the job's `chat`, the brief's and the
@@ -1093,7 +1164,8 @@ impl Callable for ChatFn<'_> {
                 actor_num_ctx: json!(crate::developer_tools::actor_num_ctx()),
                 keep_alive: s(crate::ollama::KEEP_ALIVE),
                 stream_limit: crate::developer_tools::STREAM_LIMIT_BYTES,
-                max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
+                max_plan_bytes: crate::developer_tools::TURN_STREAM_BYTES,
+                silence_s: None,
             };
             let observers = *self.observers.lock().unwrap_or_else(|e| e.into_inner());
             let mut sink = StreamSink { observers, stream: scope.stream, live: scope.live };
@@ -1144,6 +1216,10 @@ impl Transport for PortTransport {
                 Err(crate::ollama::Raised(raised)) => Err(raised_error(&raised)),
             }
         })
+    }
+
+    fn served_context<'a>(&'a self, model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { crate::ollama::served_context(&py::str_of(model), self.port).await })
     }
 
     fn engine_answers<'a>(&'a self, limit: f64) -> Fut<'a, JR<bool>> {
@@ -1294,6 +1370,18 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     }
     out.send(&json!({"event": "started"}));
     let (cfg, tools_cfg) = configs(&spec.scripts_dir);
+    // As the app does (runtime_env `construct_job`): a project past the plan engine's one message runs
+    // on the tool loop, which reads it in parts.
+    if !class.kind.tool_loop {
+        match crate::developer_jobs::plan_frame_fits(workspace, &cfg) {
+            Ok(true) => {}
+            Ok(false) => {
+                class = JobClass::tools(review.as_deref(), spec.brief, spec.acceptance, spec.shell);
+                class.attrs.delegate = spec.delegate;
+            }
+            Err(error) => return Outcome::Exception { kind: error.type_name(), message: error.message().to_string(), transcript: None },
+        }
+    }
     let review_name = class.review_v2_model();
     let job = Job::new(class.kind.clone(), class.attrs.clone(), cfg.clone(), contract.clone(), s(&spec.model), Value::Null);
     job.st().tl.parallel = spec.parallel;
@@ -1335,9 +1423,8 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         today: None,
     };
     let outcome: JR<Value> = async {
-        if job.kind.tool_loop && (py::get(&contract, "needs_migration") == &json!(true) || py::get(&contract, "source_readonly") == &json!(true)) {
-            return Err(JobError::value("tool_loop_unsupported_contract"));
-        }
+        // The tool loop runs read-only requests and migrations too (review 2026-11-29): a project
+        // past the plan engine's frame gets it above.
         job.init(&host, Value::Null).await?;
         if job.kind.tool_loop {
             job.init_tool_loop(spec.max_turns);
@@ -1372,14 +1459,27 @@ mod tests {
     /// librerie-offline, 2026-11-25: the job's install_package tool reaches the offline mirror
     /// through the runner's workspace (the path a job in the app takes): a listed name is installed
     /// in the real sandbox, an unlisted one is refused with close names. Skipped without the mirror.
+    ///
+    /// The interpreter is the one a job in the app gets: EARENDEL_PYTHON (the app's own Python 3.12,
+    /// which the copy's wheels are filled for: engine mirror.rs, python/cp312). It took Homebrew's
+    /// python3 instead, a 3.15 no job of the app runs, for which the copy holds no wheels, and failed on
+    /// this Mac (wheels are per interpreter). Without EARENDEL_PYTHON, an interpreter the copy has
+    /// wheels for, as python_test_runs_pytest_when_the_venv_has_it does (56a12468).
     #[test]
     fn install_package_through_the_job_workspace_uses_the_offline_mirror() {
-        if earendel_sandbox::toolchains::offline_packages().is_none() {
+        let Some(packages) = earendel_sandbox::toolchains::offline_packages() else {
             eprintln!("no offline mirror here: skipped");
             return;
-        }
+        };
         let root = std::env::temp_dir().join(format!("earendel-job-install-{}", std::process::id()));
-        let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).unwrap();
+        let app = std::env::var("EARENDEL_PYTHON").ok().filter(|p| Path::new(p).exists());
+        let has_wheels = |p: &str| earendel_sandbox::offline::wheelhouse(&packages, &earendel_sandbox::sweep::py_realpath(p)).is_some();
+        let candidates = ["/opt/homebrew/bin/python3.12", "/usr/local/bin/python3.12", "/opt/homebrew/bin/python3", "/usr/bin/python3"];
+        let python = app.unwrap_or_else(|| {
+            candidates.iter().find(|p| Path::new(p).exists() && has_wheels(p)).map(|p| p.to_string())
+                .unwrap_or_else(|| panic!("the offline copy {} has wheels for none of {candidates:?}: set EARENDEL_PYTHON to the app's Python", packages.display()))
+        });
+        let python = python.as_str();
         let ws = RustWs::open(&root, &HostConfig { python: python.into(), support_dir: None }, None, Event::default()).unwrap();
         let installed = ws.install_package(&json!("pyyaml"), &json!(null)).unwrap();
         assert_eq!((installed["ok"].clone(), installed["ecosystem"].clone()), (json!(true), json!("pip")), "{installed}");
@@ -1388,6 +1488,65 @@ mod tests {
         assert_eq!(missing["reason"], json!("not_available_offline"), "{missing}");
         assert!(missing["close"].as_array().unwrap().iter().any(|n| n == "PyYAML (pip)"), "{missing}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Founder decision 2026-11-29, in the real sandbox: a foreground run the job may hand over has the
+    /// idle stop (nothing printed, no CPU), a background command started by the model has none (a
+    /// server waits by design), and neither has a wall clock of its own.
+    #[test]
+    fn a_run_to_hand_over_has_the_idle_stop_and_a_background_command_none() {
+        let root = std::env::temp_dir().join(format!("earendel-job-idle-{}", std::process::id()));
+        let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).unwrap();
+        let ws = RustWs::open(&root, &HostConfig { python: python.into(), support_dir: None }, None, Event::default()).unwrap();
+        let wait = |run: &Arc<dyn crate::jobs_host::Background>, seconds: u64| {
+            let started = std::time::Instant::now();
+            while run.finished().is_none() && started.elapsed() < std::time::Duration::from_secs(seconds) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            run.finished()
+        };
+        let idle = ws.start_shell_idle("echo waiting; sleep 30", f64::INFINITY, None, 1.0).unwrap().unwrap();
+        let stopped = wait(&idle, 20).expect("stopped by the idle rule");
+        assert_eq!((stopped["timed_out"].clone(), stopped["reason"].clone()), (json!(true), json!("idle_stopped")), "{stopped}");
+        let background = ws.start_shell("sleep 2; echo done", f64::INFINITY, None).unwrap().unwrap();
+        let ended = wait(&background, 20).expect("ends on its own");
+        assert_eq!((ended["ok"].clone(), ended["stdout"].clone()), (json!(true), json!("done\n")), "silent for 2 s and not stopped: {ended}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Review 2026-11-29, through the app's own workspace (RustWs, as runtime_env uses it): a server the
+    /// job started with start_shell (the background command) serves a page on its leased port, and
+    /// check_web of that address opens it while the command runs. Skipped without the host's browser
+    /// (no swiftc) or with the screen asleep (no frames), as the sandbox's web tests are.
+    #[test]
+    fn check_web_through_the_job_workspace_opens_the_background_servers_page() {
+        let root = std::env::temp_dir().join(format!("earendel-job-served-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).unwrap();
+        let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/developer-support");
+        let ws = RustWs::open_at(&root, &HostConfig { python: python.into(), support_dir: Some(support) }, None, Event::default(), "protected").unwrap();
+        std::fs::write(root.join("serve.py"), "import http.server, os\nport = int(os.environ['EARENDEL_TEST_PORTS'].split(',')[0])\n\
+            class H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers(); self.wfile.write(b'<!doctype html><title>S</title><p>Served by the job</p>')\n    def log_message(self, *a):\n        pass\n\
+            http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()\n").unwrap();
+        let run = ws.start_shell("python3 serve.py", f64::INFINITY, None).unwrap().expect("a background run");
+        let started = std::time::Instant::now();
+        let port = loop {
+            if let Some(port) = run.ports().first().copied() {
+                break port;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(30), "no ports");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let result = crate::bridge::block_on(ws.check_web(json!(format!("http://127.0.0.1:{port}/")), json!([]), Value::Null)).unwrap();
+        run.stop();
+        let _ = std::fs::remove_dir_all(&root);
+        if matches!(result["reason"].as_str(), Some("no_frames" | "web_check_unavailable")) {
+            eprintln!("SKIPPED: {result}");
+            return;
+        }
+        assert_eq!(result["ok"], json!(true), "{result}");
+        assert!(result["text"].as_str().unwrap_or("").contains("Served by the job"), "{result}");
     }
 
     /// Python's `_THINKS` is a module global: a second job of the same host does not ask

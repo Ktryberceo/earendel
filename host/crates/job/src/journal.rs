@@ -648,16 +648,21 @@ struct JournaledRun {
     line: String,
     started: String,
     recorded: std::sync::atomic::AtomicBool,
+    /// Started as a background command (false: a foreground command the job waited for).
+    background: bool,
 }
 
 impl crate::jobs_host::Background for JournaledRun {
     fn output_since(&self, from: usize) -> (String, usize, usize) {
         self.inner.output_since(from)
     }
+    fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
+        self.inner.bytes_since(from)
+    }
     fn finished(&self) -> Option<Value> {
         let result = self.inner.finished()?;
         if !self.recorded.swap(true, std::sync::atomic::Ordering::SeqCst) {
-            let what = obj(vec![("line", json!(self.line)), ("background", json!(true))]);
+            let what = obj(vec![("line", json!(self.line)), ("background", json!(self.background))]);
             self.journal.command_of(self.call.clone(), what, ".", &result, &self.started);
         }
         Some(result)
@@ -679,6 +684,10 @@ pub struct Journaled<'w> {
 impl<'w> Journaled<'w> {
     pub fn new(inner: &'w dyn Workspace, journal: Arc<Journal>) -> Journaled<'w> {
         Journaled { inner, journal }
+    }
+
+    fn run(&self, inner: std::sync::Arc<dyn crate::jobs_host::Background>, call: Option<String>, line: &str, started: String, background: bool) -> std::sync::Arc<dyn crate::jobs_host::Background> {
+        std::sync::Arc::new(JournaledRun { inner, journal: self.journal.clone(), call, line: line.to_string(), started, recorded: std::sync::atomic::AtomicBool::new(false), background })
     }
 
     fn recorded<'a>(&'a self, what: Map<String, Value>, cwd: &'static str, run: Fut<'a, JR<Value>>) -> Fut<'a, JR<Value>> {
@@ -704,10 +713,15 @@ impl Workspace for Journaled<'_> {
     fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
         let started = now();
         let call = self.journal.current_call();
-        Ok(self.inner.start_shell(line, timeout, stdin)?.map(|inner| {
-            std::sync::Arc::new(JournaledRun { inner, journal: self.journal.clone(), call, line: line.to_string(), started, recorded: std::sync::atomic::AtomicBool::new(false) })
-                as std::sync::Arc<dyn crate::jobs_host::Background>
-        }))
+        Ok(self.inner.start_shell(line, timeout, stdin)?.map(|inner| self.run(inner, call, line, started, true)))
+    }
+    fn start_shell_idle(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
+        let started = now();
+        let call = self.journal.current_call();
+        Ok(self.inner.start_shell_idle(line, timeout, stdin, idle_s)?.map(|inner| self.run(inner, call, line, started, false)))
+    }
+    fn prepare_background<'a>(&'a self, line: &'a str) -> Fut<'a, JR<()>> {
+        self.inner.prepare_background(line)
     }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()
@@ -796,6 +810,9 @@ impl Workspace for Journaled<'_> {
     }
     fn remove_stray_outputs(&self) -> JR<Value> {
         self.inner.remove_stray_outputs()
+    }
+    fn bring_libraries(&self) -> JR<Value> {
+        self.inner.bring_libraries()
     }
     fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
         self.inner.install_package(name, ecosystem)

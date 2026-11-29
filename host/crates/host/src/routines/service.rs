@@ -84,13 +84,25 @@ pub struct Service<Z> {
 pub fn run_text(routine: &Routine) -> String {
     let mut before = String::new();
     if !routine.notes.trim().is_empty() {
-        before.push_str(&format!("{NOTES_LEAD}{}\n\n", routine.notes.trim()));
+        before.push_str(&format!("{}{}\n\n", crate::language::pick(NOTES_LEAD, NOTES_LEAD_EN), routine.notes.trim()));
     }
-    format!("{before}{} {ROUTINE_MARK}{}» sul progetto {})", routine.request.trim_end(), routine.name, routine.project)
+    let on = crate::language::pick(ON_PROJECT, ON_PROJECT_EN);
+    format!("{before}{} {ROUTINE_MARK}{}{on}{})", routine.request.trim_end(), routine.name, routine.project)
 }
 
 /// How [`run_text`] opens the routine's notes, before its request.
 const NOTES_LEAD: &str = "Note della routine, da tenere presenti: ";
+/// [`NOTES_LEAD`] in the English app; both are read back.
+const NOTES_LEAD_EN: &str = "Routine notes, to keep in mind: ";
+/// Between the routine's name and its project in [`run_text`].
+const ON_PROJECT: &str = "» sul progetto ";
+/// [`ON_PROJECT`] in the English app; both are read back (a chat keeps the messages of either language).
+const ON_PROJECT_EN: &str = "» on project ";
+
+/// `tail` (from the routine's name on) split at its project marker, either language.
+fn split_project(tail: &str) -> Option<(&str, &str)> {
+    tail.rsplit_once(ON_PROJECT).or_else(|| tail.rsplit_once(ON_PROJECT_EN))
+}
 
 /// A routine's text ([`is_routine_text`]) as its request, without the notes and the mark, and the
 /// project it runs on; None for any other text or a malformed project id.
@@ -99,9 +111,9 @@ pub fn routine_request(text: &str) -> Option<(&str, &str)> {
         return None;
     }
     let at = text.rfind(ROUTINE_MARK)?;
-    let project = text[at..].rsplit_once("» sul progetto ")?.1.strip_suffix(')')?;
+    let project = split_project(&text[at..])?.1.strip_suffix(')')?;
     let request = &text[..at];
-    let request = match request.strip_prefix(NOTES_LEAD) {
+    let request = match request.strip_prefix(NOTES_LEAD).or_else(|| request.strip_prefix(NOTES_LEAD_EN)) {
         Some(noted) => noted.split_once("\n\n").map_or("", |(_, rest)| rest),
         None => request,
     };
@@ -132,7 +144,7 @@ pub fn monitor_note(account: &Path, text: &str) -> Option<String> {
     }
     let line = text.lines().last()?;
     let tail = &line[line.rfind(ROUTINE_MARK)? + ROUTINE_MARK.len()..];
-    let (name, rest) = tail.split_once("» sul progetto ")?;
+    let (name, rest) = split_project(tail)?;
     let project = rest.strip_suffix(')')?;
     if !project_ok(project) {
         return None;
@@ -169,7 +181,7 @@ pub fn is_routine_text(text: &str) -> bool {
     let Some(line) = text.lines().last() else { return false };
     let Some(at) = line.rfind(ROUTINE_MARK) else { return false };
     let tail = &line[at..];
-    tail.contains("» sul progetto progetto-") && tail.ends_with(')') && (at == 0 || line[..at].ends_with(' '))
+    (tail.contains(&format!("{ON_PROJECT}progetto-")) || tail.contains(&format!("{ON_PROJECT_EN}progetto-"))) && tail.ends_with(')') && (at == 0 || line[..at].ends_with(' '))
 }
 
 fn outcome_of(result: &str) -> Outcome {

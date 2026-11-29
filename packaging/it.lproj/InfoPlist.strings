@@ -1,1 +1,2 @@
-/* Italian is the source language: Info.plist already holds these texts. */
+/* Info.plist texts in Italian (docs/i18n.md): the base Info.plist is English, the fallback language. */
+"NSMicrophoneUsageDescription" = "Earendel usa il microfono solo quando lo attivi nella chat, per la dettatura e la conversazione a voce. L'audio resta su questo Mac.";

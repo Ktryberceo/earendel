@@ -152,18 +152,108 @@ fn a_resident_that_waits_for_memory_says_what_it_waits_for() {
     assert_eq!(plan.wait_why(Role::Heavy, &grew), "Arc Heavy aspetta che il Mac liberi memoria: lo swap è cresciuto di 2,0 GB di recente (servono 30,4 GB compreso il margine, macOS ne ha liberi 37,7)");
 }
 
+/// Live test 2026-11-29: «Arc Heavy is waiting for the Mac to free memory (it needs 43.8 GB including the
+/// margin, macOS has 43.8 free)» for ten minutes. Inkling 2 Mini's 38.82 + the 5 GB margin (43.82) was a few
+/// hundredths over what macOS had beside Light leaving (43.78): a true refusal printed as two equal numbers.
+/// A refusal never shows the two equal; and a load that needs exactly what is free is not refused.
+#[test]
+fn a_refusal_never_prints_the_need_equal_to_what_is_free() {
+    use earendel_engine::policy::{fit, Model, Note, Reading, View};
+    let plan = Plan::new(45.0, &pinned(1).entries);
+    let w = earendel_engine::plan::Wait { need_gb: 43.82, available_gb: 43.78, swap_growth_gb: None };
+    earendel_i18n::FORCED.with(|c| c.set(Some(true)));
+    let why = plan.wait_why(Role::Heavy, &w);
+    let note = Note { asked: Role::Heavy, need_gb: 38.82, left_gb: 38.78, swap_growth_gb: None, resident: true, waited_long: true, model: None, min_ctx: None }.why(45.0);
+    let small = Note { asked: Role::Embedding, need_gb: 3.82, left_gb: 3.78, swap_growth_gb: None, resident: false, waited_long: false, model: None, min_ctx: None }.why(45.0);
+    earendel_i18n::FORCED.with(|c| c.set(None));
+    assert_eq!(why, "Arc Heavy is waiting for the Mac to free memory (it needs 43.82 GB including the margin, macOS has 43.78 free)");
+    // The note adds the load figure (2.0 GB) to the model's 38.82 and to the 38.78 left; until 2026-11-29 it
+    // added the 5 GB planning margin («43.82»), which kept Arc Heavy waiting in the live case.
+    assert!(note.contains("it needs 40.82 GB including the margin, macOS has 40.78 free"), "{note}");
+    assert!(small.contains("3.82") && small.contains("3.78"), "{small}");
+    // Numbers that differ at one decimal keep one decimal.
+    let far = earendel_engine::plan::Wait { need_gb: 30.35, available_gb: 22.1, swap_growth_gb: None };
+    assert!(plan.wait_why(Role::Heavy, &far).contains("servono 30,4 GB compreso il margine, macOS ne ha liberi 22,1"));
+    // Exactly what is free (the model plus the load figure): it loads, Light leaving for it.
+    let need = 38.82 + earendel_engine::catalog::LOAD_HEADROOM_GB;
+    let light = Model { id: "light".into(), name: String::new(), role: Role::Light, gb: 6.0, ctx: 32_768, windows: vec![], cpu_gb: 0.0, loaded: true, busy: false, resident: false, kept: false, projector: false, last_used: None };
+    let heavy = Model { id: "heavy".into(), name: String::new(), role: Role::Heavy, gb: 38.82, ctx: 262_144, windows: vec![], cpu_gb: 0.0, loaded: false, busy: false, resident: true, kept: true, projector: false, last_used: None };
+    let at = |room: f64| View { budget_gb: Some(45.0), models: vec![light.clone(), heavy.clone()], reading: Reading { strict_gb: Some(room), macos_gb: None, swap_growth_gb: None }, light_held: false };
+    let f = fit(&at(need - 6.0), "heavy", 38.82, false, |m: &Model| m.id == "light");
+    assert!(f.ok && f.unload == ["light"], "{f:?}");
+    assert!(!fit(&at(need - 0.04 - 6.0), "heavy", 38.82, false, |m: &Model| m.id == "light").ok);
+}
+
 /// final28b: engine.log read «qwen3-embedding-4b not loaded: Il modello Documenti non entra adesso in
 /// memoria…» with Earendel in Italian. The chat's note follows the app's language; engine.log is read
 /// by whoever debugs it beside its other lines, so its copy of the note is English in either.
 #[test]
 fn the_note_s_engine_log_line_is_english_in_either_language() {
     use earendel_engine::policy::Note;
-    let note = Note { asked: Role::Embedding, need_gb: 3.77, left_gb: 0.0, swap_growth_gb: Some(1.3), resident: false, waited_long: false };
+    let note = Note { asked: Role::Embedding, need_gb: 3.77, left_gb: 0.0, swap_growth_gb: Some(1.3), resident: false, waited_long: false, model: None, min_ctx: None };
     earendel_i18n::FORCED.with(|c| c.set(Some(false)));
     let chat = note.why(41.23);
     let log = note.log_line(41.23);
     earendel_i18n::FORCED.with(|c| c.set(None));
     assert!(chat.starts_with("Il modello Documenti non entra adesso in memoria"), "{chat}");
-    assert_eq!(log, "The model Documenti does not fit in memory right now: swap grew by 1.3 GB recently (it needs 3.8 GB, 0.0 are left)");
+    assert_eq!(log, "The model Documents does not fit in memory right now: swap grew by 1.3 GB recently (it needs 3.8 GB, 0.0 are left)");
     assert!(earendel_i18n::FORCED.with(|c| c.get()).is_none(), "the language is given back");
+}
+
+/// The Mac check before any download (mac-setup.sh, `earendel-engine fits`): Arc Light, the first
+/// model every start loads, must fit the budget at all; on 8 GB it never does (budget 0.59 GB).
+#[test]
+fn the_mac_check_refuses_a_mac_where_light_can_never_load() {
+    use earendel_engine::plan::mac_fits;
+    let c = Catalog::pinned();
+    let light = earendel_engine::catalog::entry_memory_gb(c.entries.iter().find(|e| e.role == Role::Light).unwrap(), 1);
+    let eight = mac_fits(gib(8), None, &c.entries).unwrap();
+    assert!(!eight.fits, "8 GiB: {eight:?}");
+    assert!(near(eight.need_gb, light));
+    assert!(eight.min_memory_gb > 8.59 && eight.min_memory_gb <= 17.18, "the minimum is above 8 GB and at most 16 GiB: {eight:?}");
+    assert!(budget_gb(((eight.min_memory_gb + 0.01) * 1e9) as u64, None) >= light, "a Mac with the stated minimum fits Light");
+    assert!(budget_gb(((eight.min_memory_gb - 0.1) * 1e9) as u64, None) < light, "and the minimum is the least that does");
+    for ram in [16, 24, 32, 64, 128] {
+        assert!(mac_fits(gib(ram), None, &c.entries).unwrap().fits, "{ram} GiB fits");
+    }
+    // The person's own reserve counts: 16 GiB with 12 GB kept for the apps leaves 5.18 GB.
+    let reserved = mac_fits(gib(16), Some(12.0), &c.entries).unwrap();
+    assert_eq!(reserved.fits, 5.18 >= light);
+    assert!(near(reserved.min_memory_gb, light + 12.0));
+    // No Light in the list: nothing to say.
+    let others: Vec<_> = c.entries.iter().filter(|e| e.role != Role::Light).cloned().collect();
+    assert!(mac_fits(gib(8), None, &others).is_none());
+}
+
+/// What `earendel-engine fits` tells setup before any download (mac-setup.sh check_memory): too
+/// small names the smallest Mac sold that holds Light; one that fits but has too little free now
+/// is warned; the rest goes on.
+#[test]
+fn the_mac_check_names_a_mac_that_is_sold_and_warns_a_tight_one() {
+    use earendel_engine::plan::{mac_check, mac_fits, MacCheck, MAC_MEMORY_GIB};
+    let c = Catalog::pinned();
+    let light = earendel_engine::catalog::entry_memory_gb(c.entries.iter().find(|e| e.role == Role::Light).unwrap(), 1);
+    let eight = mac_fits(gib(8), None, &c.entries).unwrap();
+    let MacCheck::Small { smallest_mac_gib } = mac_check(&eight, None, Some(40.0)) else { panic!("8 GiB is too small") };
+    assert!(MAC_MEMORY_GIB.contains(&smallest_mac_gib), "{smallest_mac_gib} GB is a size Macs are sold with");
+    assert!(budget_gb(gib(u64::from(smallest_mac_gib)), None) >= light, "Light fits the named Mac");
+    let below = MAC_MEMORY_GIB.iter().copied().filter(|s| *s < smallest_mac_gib).max().unwrap();
+    assert!(budget_gb(gib(u64::from(below)), None) < light, "and not the size below it ({below} GB)");
+    // The person's own reserve is counted for the named Mac too.
+    let reserved = mac_fits(gib(16), Some(14.0), &c.entries).unwrap();
+    let MacCheck::Small { smallest_mac_gib } = mac_check(&reserved, Some(14.0), None) else { panic!("{reserved:?}") };
+    assert!(budget_gb(gib(u64::from(smallest_mac_gib)), Some(14.0)) >= light);
+    // Fits this Mac, but macOS has less free now than Light and what a load needs beside it: warned, not stopped.
+    let sixteen = mac_fits(gib(16), None, &c.entries).unwrap();
+    assert!(sixteen.fits);
+    match mac_check(&sixteen, None, Some(light + 1.0)) {
+        MacCheck::Tight { need_gb, available_gb } => {
+            assert!(near(need_gb, light + earendel_engine::catalog::LOAD_HEADROOM_GB));
+            assert!(near(available_gb, light + 1.0));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(mac_check(&sixteen, None, Some(light + 10.0)), MacCheck::Fits);
+    // macOS's free memory unknown: nothing to warn about.
+    assert_eq!(mac_check(&sixteen, None, None), MacCheck::Fits);
 }

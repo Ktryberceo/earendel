@@ -17,7 +17,6 @@ APP="${BUILD}/Earendel.app"
 STAGE="${BUILD}/Earendel-${VERSION}"
 mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources"
 
-cp docker-compose.yml "${APP}/Contents/Resources/docker-compose.yml"
 cp scripts/mac-setup.sh "${APP}/Contents/Resources/mac-setup.sh"
 cp assets/brand/final/earendel-symbol-white-1024.png "${APP}/Contents/Resources/SetupSymbol.png"
 bash scripts/bundle-python.sh "${APP}/Contents/Resources" "$IDENTITY"
@@ -37,7 +36,7 @@ cp docs/skills/rea-static/SKILL.md "${APP}/Contents/Resources/skills/rea-static/
 mkdir -p "${APP}/Contents/Resources/licenses"
 cp scripts/licenses/*.txt "${APP}/Contents/Resources/licenses/"
 # Learned skills refuse bench task text; the app carries only hashes of it (M1.24).
-"${PYTHON:-python3}" scripts/developer_skill_learning.py bench-shingles > "${APP}/Contents/Resources/bench_shingles.json"
+"${PYTHON:-python3}" -I -B scripts/bench_shingles.py > "${APP}/Contents/Resources/bench_shingles.json"
 cp -R scripts/developer-skills "${APP}/Contents/Resources/developer-skills"
 cp -R scripts/developer-support "${APP}/Contents/Resources/developer-support"
 # Page and screen checks without Apple's command line tools: the Swift helpers, precompiled for
@@ -57,15 +56,12 @@ if [ "${EARENDEL_BUNDLE_MIRROR:-0}" = "1" ]; then
 fi
 cp scripts/file_contract.py "${APP}/Contents/Resources/file_contract.py"
 cp scripts/reasoning.py "${APP}/Contents/Resources/reasoning.py"
-cp scripts/backup.sh "${APP}/Contents/Resources/backup.sh"
-cp scripts/backup-common.sh "${APP}/Contents/Resources/backup-common.sh"
-cp scripts/restore.sh "${APP}/Contents/Resources/restore.sh"
 cp scripts/install-ollama-limits.sh "${APP}/Contents/Resources/install-ollama-limits.sh"
-cp searxng/settings.yml.template "${APP}/Contents/Resources/searxng-settings.yml"
 cp packaging/loader.js "${APP}/Contents/Resources/loader.js"
 cp packaging/chat-cards.js "${APP}/Contents/Resources/chat-cards.js"
-# English (docs/i18n.md): texts keyed by their Italian; Italian is the development region, its
-# folder only marks the app as Italian for macOS.
+# English (docs/i18n.md): texts keyed by their Italian. English is the development region (the
+# fallback on a Mac in another language); it.lproj marks the app as Italian too and holds the
+# Italian Info.plist texts.
 mkdir -p "${APP}/Contents/Resources/en.lproj" "${APP}/Contents/Resources/it.lproj"
 cp packaging/en.lproj/*.strings "${APP}/Contents/Resources/en.lproj/"
 cp packaging/it.lproj/*.strings "${APP}/Contents/Resources/it.lproj/"
@@ -96,6 +92,7 @@ rm -rf "$(dirname "$ICONSET")"
 swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   -o "${APP}/Contents/MacOS/Earendel" \
   packaging/L10n.swift \
+  packaging/EngineAddress.swift \
   packaging/ChatTyping.swift \
   packaging/Relaunch.swift \
   packaging/ChatPolicy.swift \
@@ -233,9 +230,6 @@ required=(
   developer-support/web_check.swift
   developer-support/leggi_dati.py
   developer-support/leggi_dati.js
-  backup.sh
-  backup-common.sh
-  restore.sh
   verification-fixtures/quick-v1.json
   verification-fixtures/extended-v1.json
   mac-setup.sh
@@ -251,7 +245,6 @@ required=(
   open-webui/site-packages/open_webui/frontend/index.html
   open-webui/MANIFEST.tsv
   open-webui/PROVENANCE.txt
-  docker-compose.yml
   AppIcon.icns
 )
 # The voice's weights are in the app unless they download after the first chat (bundle-voice.sh).

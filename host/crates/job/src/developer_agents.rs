@@ -51,10 +51,11 @@ pub const AGENT_TASK: &str = "<request>
 You are working in an offline project directory on the user's Mac. There is no
 network and no package installation; use only what is installed.
 {runtime_rules}
-When you finish, the host copies the text source files from this directory,
-rebuilds and retests them itself with exactly the commands above, and an
-independent reviewer compares the source with the request. Build outputs and
-hidden directories are not copied.
+When you finish, the host copies the text source files from this directory and
+runs the build and the tests itself with exactly the commands above. If they
+fail, you get their output and work again; when they pass, the work goes to the
+person, who tries it and asks for changes in the chat. Build outputs and hidden
+directories are not copied.
 </host_contract>
 {support}
 <quality>
@@ -130,10 +131,14 @@ pub const PROXY_PROMPT_BYTES: i128 = AGENT_CONTEXT_TOKENS as i128 * 4;
 // ---------------------------------------------------------------------------------------------
 // Policy, argv and environment
 
-/// `json.dumps(str(Path(path).resolve()))`
+/// `str(Path(path).resolve())` as an SBPL string ([`earendel_sandbox::policy::quote`]: a name
+/// outside ASCII is written as itself, which SBPL reads).
 fn quote(path: &[u8]) -> JR<String> {
     let resolved = fs::resolve(path)?;
-    py::dumps(&fs::value(&resolved), &Dumps::new())
+    match fs::value(&resolved) {
+        Value::String(text) => Ok(earendel_sandbox::policy::quote(&text)),
+        other => py::dumps(&other, &Dumps::new()),
+    }
 }
 
 fn join(base: &[u8], tail: &str) -> Vec<u8> {
@@ -648,7 +653,7 @@ impl ExternalAgentJob {
             return Err(JobError::timeout("developer_deadline"));
         }
         let model = h.model()?;
-        let proxy = ModelProxy::start(model.clone(), proxy::OLLAMA_PORT, self.config.thinking).map_err(|e| fs::os_error(&e, None))?;
+        let proxy = ModelProxy::start(model.clone(), earendel_address::port(), self.config.thinking).map_err(|e| fs::os_error(&e, None))?;
         let outcome = self.run_agent_proxied(h, prompt, index, timeout, &model, &proxy);
         // finally: await proxy.close()
         proxy.close();
@@ -734,6 +739,8 @@ impl ExternalAgentJob {
             })
             .map_err(|e| fs::os_error(&e, None))?
         };
+        // Held until the pass ends, so a Quit, or the next start after a crash, ends it too.
+        let _live = earendel_sandbox::live::enter(&marker, pid, &String::from_utf8_lossy(&cfg.workdir));
         let deadline = started + Duration::from_secs_f64(timeout.max(0.0));
         let (mut code, cancelled) = wait(pid, deadline, &|| h.cancelled());
         let mut timed_out = false;
@@ -810,7 +817,7 @@ impl ExternalAgentJob {
         let mut index = 1;
         while index <= self.config.max_passes {
             h.progress_event("generation", index)?;
-            h.phase("Progetto: l'agente scrive e verifica il codice.")?;
+            h.phase(earendel_i18n::tr("Progetto: l'agente scrive e verifica il codice."))?;
             let mut record = self.run_agent(h, prompt.as_bytes(), index)?;
             record["import"] = self.import_sources(h)?;
             self.passes.lock().unwrap_or_else(|e| e.into_inner()).push(record.clone());

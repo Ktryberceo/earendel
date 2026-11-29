@@ -118,7 +118,7 @@ impl Voice {
     /// `reading` what macOS reads now, asked again while the request waits for room.
     fn acquire(&self, stt: bool, room: &Mutex<()>, reading: &dyn Fn() -> Reading) -> Result<u16, Refusal> {
         let (service, slot) = self.side(stt);
-        let Some(service) = service else { return Err(Refusal(503, "La voce non è installata in questa versione di Earendel.".into())) };
+        let Some(service) = service else { return Err(Refusal(503, earendel_i18n::tr("La voce non è installata in questa versione di Earendel.").into())) };
         if let Some(percent) = self.cfg.waiting.as_ref().and_then(|w| w(stt)) {
             return Err(Refusal(503, still_downloading(stt, percent)));
         }
@@ -168,7 +168,7 @@ impl Voice {
         let started = Instant::now();
         let r = (service.launch)().map_err(|e| {
             eprintln!("[earendel-engine] voice: {} did not start: {e}", service.name);
-            Refusal(503, "Il motore vocale non è partito: riprova tra poco.".into())
+            Refusal(503, earendel_i18n::tr("Il motore vocale non è partito: riprova tra poco.").into())
         })?;
         eprintln!("[earendel-engine] voice: {} started in {:.1} s", service.name, started.elapsed().as_secs_f64());
         let port = r.port();
@@ -229,7 +229,7 @@ impl Voice {
         self.release(true);
         out.map_err(|e| {
             eprintln!("[earendel-engine] voice: transcription failed: {e}");
-            Refusal(502, "Trascrizione non riuscita.".into())
+            Refusal(502, earendel_i18n::tr("Trascrizione non riuscita.").into())
         })
     }
 
@@ -250,11 +250,11 @@ impl Voice {
             Ok((200, audio)) if audio.starts_with(b"RIFF") => Ok(audio),
             Ok((status, b)) => {
                 eprintln!("[earendel-engine] voice: speech answered {status}: {}", String::from_utf8_lossy(&b[..b.len().min(200)]));
-                Err(Refusal(502, "Sintesi vocale non riuscita.".into()))
+                Err(Refusal(502, earendel_i18n::tr("Sintesi vocale non riuscita.").into()))
             }
             Err(e) => {
                 eprintln!("[earendel-engine] voice: speech failed: {e}");
-                Err(Refusal(502, "Sintesi vocale non riuscita.".into()))
+                Err(Refusal(502, earendel_i18n::tr("Sintesi vocale non riuscita.").into()))
             }
         }
     }
@@ -484,12 +484,12 @@ pub fn webm_to_caf(bytes: &[u8]) -> Option<Vec<u8>> {
 pub fn decode(afconvert: &Path, work: &Path, n: u64, bytes: &[u8]) -> Result<Vec<u8>, Refusal> {
     let remuxed;
     let bytes = if is_webm(bytes) {
-        remuxed = webm_to_caf(bytes).ok_or_else(|| Refusal(415, "Formato audio non supportato.".into()))?;
+        remuxed = webm_to_caf(bytes).ok_or_else(|| Refusal(415, earendel_i18n::tr("Formato audio non supportato.").into()))?;
         &remuxed[..]
     } else {
         bytes
     };
-    let Some(ext) = container(bytes) else { return Err(Refusal(415, "Formato audio non supportato.".into())) };
+    let Some(ext) = container(bytes) else { return Err(Refusal(415, earendel_i18n::tr("Formato audio non supportato.").into())) };
     std::fs::create_dir_all(work).map_err(|e| Refusal(500, e.to_string()))?;
     let tag = format!("{}-{n}", std::process::id());
     let input = work.join(format!("in-{tag}.{ext}"));
@@ -505,7 +505,7 @@ pub fn decode(afconvert: &Path, work: &Path, n: u64, bytes: &[u8]) -> Result<Vec
             .map_err(|e| Refusal(500, format!("afconvert: {e}")))?;
         if !out.status.success() {
             eprintln!("[earendel-engine] voice: afconvert failed: {}", String::from_utf8_lossy(&out.stderr).trim());
-            return Err(Refusal(415, "Audio non leggibile.".into()));
+            return Err(Refusal(415, earendel_i18n::tr("Audio non leggibile.").into()));
         }
         std::fs::read(&output).map_err(|e| Refusal(500, e.to_string()))
     })();

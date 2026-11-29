@@ -12,6 +12,8 @@
 //! native loop (`earendel_verify::native`) replaces the host's idle one.
 
 fn main() {
+    // First: `mcp`, `mcp pair` and `acp` below speak to the person too (English app, 2026-11-29).
+    earendel_host::language::install();
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("mcp") {
         if args.get(2).map(String::as_str) == Some("pair") {
@@ -41,7 +43,6 @@ fn main() {
         std::process::exit(earendel_verify::export::main(&args[2..], scripts));
     }
     // Impostazioni › Generale › Lingua: the server writes its texts in the app's language.
-    earendel_host::language::install();
     // Impostazioni › Sicurezza › Approvazione dei comandi: jobs and the chat ask through the host's store.
     earendel_host::command_approval::install();
     earendel_host::person_questions::install();

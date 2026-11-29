@@ -244,13 +244,14 @@ pub fn service_snapshot() -> Val {
         return Val::Dict(vec![]);
     }
     let mut result = Val::Dict(vec![]);
+    let engine = earendel_address::url();
     for (name, url) in [
-        ("ollama", "http://127.0.0.1:11434/api/version"),
-        ("resident_models", "http://127.0.0.1:11434/api/ps"),
-        ("chat", "http://127.0.0.1:47321/earendel/task-loop"),
+        ("ollama", format!("{engine}/api/version")),
+        ("resident_models", format!("{engine}/api/ps")),
+        ("chat", "http://127.0.0.1:47321/earendel/task-loop".to_string()),
     ] {
         let outcome = (|| -> PyResult<Val> {
-            let mut response = http::urlopen(&Request::get(url, 0.7))?;
+            let mut response = http::urlopen(&Request::get(&url, 0.7))?;
             let body = pyjson::loads_bytes(&response.read_all()?)?;
             if name == "chat" {
                 let Val::Dict(_) = body else {
@@ -396,9 +397,14 @@ impl Diagnostics {
         let readme = self.directory.join("LEGGIMI.txt");
         std::fs::write(
             &readme,
-            "Diagnostica locale Earendel\n\nsummary.json: sistema, fase, durata, esito e stato dei servizi.\n\
-             events.jsonl: eventi e output tecnico oscurato della preparazione.\n\
-             Non include chat, documenti, file .env o credenziali. Non viene inviato automaticamente.\n",
+            earendel_i18n::pick(
+                "Diagnostica locale Earendel\n\nsummary.json: sistema, fase, durata, esito e stato dei servizi.\n\
+                 events.jsonl: eventi e output tecnico oscurato della preparazione.\n\
+                 Non include chat, documenti, file .env o credenziali. Non viene inviato automaticamente.\n",
+                "Earendel local diagnostics\n\nsummary.json: system, phase, duration, outcome and state of the services.\n\
+                 events.jsonl: events and the preparation's redacted technical output.\n\
+                 It includes no chats, documents, .env files or credentials. It is not sent automatically.\n",
+            ),
         )
         .map_err(|e| os(&e, &readme))?;
         let entries = std::fs::read_dir(&self.directory).map_err(|e| os(&e, &self.directory))?;
@@ -431,7 +437,7 @@ impl Diagnostics {
                 Err(e) => return Err(e),
             }
         }
-        Err(PyExc::new("OSError", "Impossibile esportare il rapporto diagnostico"))
+        Err(PyExc::new("OSError", earendel_i18n::tr("Impossibile esportare il rapporto diagnostico")))
     }
 }
 

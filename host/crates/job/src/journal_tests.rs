@@ -239,6 +239,34 @@ fn a_background_command_gets_its_own_stream_under_the_call_that_started_it() {
     }
 }
 
+/// Review of fe04552d: Arc's foreground commands now run as runs the job may hand over
+/// (`start_shell_idle`), not through `run_shell`. The journal records them as before: one command record
+/// under the call that ran them, not marked background, with its stream and exit code (`command` is
+/// `command_of` the current call, which the run captured when it started).
+#[test]
+fn a_foreground_command_run_to_hand_over_is_journaled_as_a_command() {
+    let t = Temp::new("handover");
+    write(&t.0, "main.py", "print('ok')\n");
+    let ws = RustWs::open(&t.0, &config(), None, earendel_sandbox::exec::Event::new()).unwrap();
+    let opened = journal::begin(&ws, json!({"model": "m", "request": "r", "route": "developer"})).unwrap();
+    let journaled = journal::Journaled::new(&ws, opened.clone());
+    let call = opened.intent(1, "run_command", &json!({"command": "python3 main.py && echo made > build/out.txt"}));
+    let run = journaled.start_shell_idle("python3 main.py && echo made > build/out.txt", 60.0, None, 300.0).unwrap().expect("a run");
+    let started = std::time::Instant::now();
+    while run.finished().is_none() && started.elapsed() < std::time::Duration::from_secs(20) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(run.finished().unwrap()["exit_code"], json!(0));
+    opened.result(&call, &json!({"ok": true}), None, None);
+    journal::finish_job(&opened, &Ok(json!({"ok": true})), &ws);
+    let rows = records(&t.0, opened.job_id());
+    let commands: Vec<&Value> = rows.iter().filter(|r| r["kind"] == "command").collect();
+    assert_eq!(commands.len(), 1, "{commands:?}");
+    assert_eq!((commands[0]["call_id"].clone(), commands[0]["background"].clone(), commands[0]["exit_code"].clone()), (json!(call.call_id), json!(false), json!(0)));
+    let stream = std::fs::read_to_string(t.0.join(journal::DIR).join(opened.job_id()).join("streams").join(format!("{}.log", commands[0]["stream"]))).unwrap();
+    assert!(stream.contains("ok\n") && journal::stream_exit(&stream) == Some(0), "{stream}");
+}
+
 /// H-047 (final28r): the person's answer to ask_person never reached the journal, so nobody could
 /// tell afterwards what the job was told. The answer (or «left to Arc») is kept, cut short.
 #[test]
@@ -908,4 +936,59 @@ fn each_model_turn_names_the_model_and_the_level_that_ran() {
     let row = read.records.iter().find(|r| r["kind"] == "model").unwrap();
     assert_eq!((row["model"].clone(), row["reasoning"].clone()), (json!("Qwen3.6 35B-A3B"), json!("acceso")), "{row}");
     assert!(read.invalid.is_none() && !read.torn);
+}
+
+/// Audit 2026-11-29: files may now change while a background command runs. A write made then is
+/// journaled (and undone) as its own path only, never with a file the program rewrote meanwhile.
+#[test]
+fn a_write_beside_a_background_command_is_journaled_as_its_own_file_only() {
+    let t = Temp::new("write-beside-background");
+    write(&t.0, "main.py", "print('ok')\n");
+    let ws = RustWs::open_at(&t.0, &config(), None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel);
+    let contract = json!({"request": "Correggi il programma.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract.clone(), s("fixture-model"), Value::Null);
+    let opened = journal::begin(&ws, json!({"model": "fixture-model", "request": contract["request"], "route": "developer"})).expect("journal");
+    job.attach_journal(opened.clone());
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value, turn: i64| crate::bridge::block_on(job.guarded_call(&h, name, &arguments, turn)).unwrap().0;
+    let started = call("run_command", json!({"command": "while :; do echo $RANDOM > out.txt; done", "background": "true"}), 1);
+    assert!(started["id"].is_number(), "{started}");
+    let begun = std::time::Instant::now();
+    while !t.0.join("out.txt").exists() && begun.elapsed() < std::time::Duration::from_secs(30) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let written = call("write_file", json!({"path": "main.py", "content": "print('changed')\n"}), 2);
+    assert_eq!(written["ok"], json!(true), "a write goes through beside the background command: {written}");
+    job.stop_background();
+    journal::finish_job(&opened, &Ok(json!({"ok": true})), &ws);
+    let rows = records(&t.0, opened.job_id());
+    let write_call = rows.iter().find(|r| r["kind"] == "intent" && r["tool"] == "write_file").expect("write intent")["call_id"].clone();
+    let files: Vec<Value> = rows.iter().filter(|r| r["kind"] == "file" && r["call_id"] == write_call).map(|r| r["path"].clone()).collect();
+    assert_eq!(files, [json!("main.py")], "{rows:?}");
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("print('changed')\n"));
+}
+
+/// Audit 2026-11-29: a file the project holds that is no source (not text, or past the size of one)
+/// answered `file_missing` with the listing, as if it did not exist. read_file says it exists and
+/// how to read it in parts.
+#[test]
+fn read_file_of_a_file_listed_apart_says_it_exists_and_how_to_read_it() {
+    let t = Temp::new("not-a-source");
+    write(&t.0, "main.py", "print('ok')\n");
+    std::fs::write(t.0.join("trace.log"), "line\n".repeat(earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES / 5 + 1)).unwrap();
+    let ws = RustWs::open_at(&t.0, &config(), None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel);
+    let contract = json!({"request": "Leggi il log.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract, s("fixture-model"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let (answer, _) = crate::bridge::block_on(job.guarded_call(&h, "read_file", &json!({"path": "trace.log"}), 1)).unwrap();
+    assert_eq!(answer["reason"], json!("not_a_source"), "{answer}");
+    assert!(answer["detail"].as_str().is_some_and(|d| d.contains("trace.log exists") && d.contains("sed -n")), "{answer}");
+    let (missing, _) = crate::bridge::block_on(job.guarded_call(&h, "read_file", &json!({"path": "nothing.txt"}), 2)).unwrap();
+    assert_eq!(missing["reason"], json!("file_missing"), "{missing}");
 }

@@ -11,7 +11,7 @@
 use crate::developer_job::{Generator, Host, Job};
 use crate::pyshared::Fut;
 use crate::developer_tools as dt;
-use crate::jobs_host::{monotonic, JobError, Scope, JR};
+use crate::jobs_host::{JobError, Scope, JR};
 use crate::jobs_py::{self as py, dict, get, s};
 use pycompat::text;
 use serde_json::{json, Map, Value};
@@ -29,15 +29,22 @@ pub const MAX_TURNS: i64 = 10;
 pub const MAX_CALLS_PER_TURN: usize = 4;
 pub const DELEGATIONS_PER_JOB: i64 = 6;
 pub const TASK_CHARS: usize = 2000;
-pub const RESULT_CHARS: usize = 2000;
-/// The subagent's whole conversation; past it, one last turn may only report (Arc's own view is 144 KB).
+/// A report's length: about 2,000 tokens, still a small share of Arc's context (a tool result may be
+/// 128 KiB); 2,000 characters until 2026-11-29 cut a builder's account of its part.
+pub const RESULT_CHARS: usize = 8000;
+/// The subagent's whole conversation for a model served with a 64K context, where Arc's own view is
+/// 144 KiB; it grows with the served context as Arc's view does ([`Subagent::budget`]). Past it, one
+/// last turn may only report.
 pub const CONTEXT_BYTES: usize = 64 * 1024;
 /// History: a subagent turn wrote at most 8,192 tokens; since 2026-11-29 (founder) it writes up to its
 /// model's maximum, the served context. Kept for the frozen bridge's state table.
 pub const OUTPUT_TOKENS: i64 = 8192;
 pub const THINK_BUDGET_BYTES: i64 = 8 * 1024;
-/// Wall clock per delegation: ten reasoning turns of the dense Medium model (~8-10 tokens/s, M1.15).
-pub const WALL_LIMIT_S: f64 = 900.0;
+/// History: a delegation's wall clock (15 minutes, then an hour from Settings › Models › Helpers,
+/// 5-60 minutes). Since 2026-11-29 (founder: no time cap cuts a slow model) a helper, like a builder,
+/// is bounded by its turns, its conversation and the person's Stop, never by time. Kept for the
+/// frozen bridge's state table.
+pub const WALL_LIMIT_S: f64 = 3600.0;
 /// `ARGUMENTS`: (required, optional) of the delegate call.
 pub const ARGUMENTS: (&[&str], &[&str]) = (&["task"], &["kind", "files", "check"]);
 
@@ -254,7 +261,8 @@ struct SubagentGenerator<'a> {
 impl Generator for SubagentGenerator<'_> {
     fn generate<'a>(&'a self, model: Value, messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
-            let num_ctx = self.job.st().tl.cfg.actor_num_ctx;
+            // The window this model is served at, as Arc's own turn sends (tool_loop.rs ActorGenerator).
+            let num_ctx = self.job.st().tl.cfg.num_ctx_for(model.as_str().unwrap_or(""));
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             let level = self.job.st().tl.cfg.think_level.clone();
@@ -311,15 +319,20 @@ impl<'a> Subagent<'a> {
         allowed(&self.kind)
     }
 
-    /// Turns, conversation bytes and wall clock: a builder writes a part, so it gets more.
-    pub(crate) fn budget(&self) -> (i64, usize, f64) {
+    /// Turns and conversation bytes: a builder writes a part, so it gets more. The conversation grows
+    /// with the model's view as Arc's does (the bases are set for a 64K context); a builder's never
+    /// exceeds Arc's own view. No wall clock (founder, 2026-11-29: no time cap cuts a slow model):
+    /// turns, the conversation and the person's Stop bound every helper.
+    pub(crate) fn budget(&self) -> (i64, usize) {
+        let st = self.job.st();
+        let cfg = &st.tl.cfg;
+        let view = cfg.view_bytes_for(st.model.as_str().unwrap_or(""));
+        let scaled = |base: usize| (base as u128 * view as u128 / dt::TOOL_CONTEXT_BYTES as u128) as usize;
         match self.part {
-            Some(_) => (crate::developer_builder::BUILD_TURNS, crate::developer_builder::BUILD_CONTEXT_BYTES, crate::developer_builder::BUILD_WALL_S),
-            // Impostazioni › Modelli › Sotto-agenti: steps and minutes the person chose (today's by default).
-            None => {
-                let cfg = &self.job.st().tl.cfg;
-                (cfg.subagent_turns, CONTEXT_BYTES, cfg.subagent_wall_s)
-            }
+            // Settings › Helpers raise a builder's steps too.
+            Some(_) => (crate::developer_builder::BUILD_TURNS.max(cfg.subagent_turns), scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view)),
+            // Impostazioni › Modelli › Sotto-agenti: the steps the person chose (today's by default).
+            None => (cfg.subagent_turns, scaled(CONTEXT_BYTES)),
         }
     }
 
@@ -335,9 +348,13 @@ impl<'a> Subagent<'a> {
     }
 
     fn opening(&self) -> JR<Vec<Value>> {
+        let (place, network) = crate::developer_tools::subagent_place(&self.h.workspace.terminal());
         let system = INSTRUCTION
+            .replace("{place}", place)
+            .replace("{network}", network)
             .replace("{rule}", rule(&self.kind))
             .replace("{calls}", &MAX_CALLS_PER_TURN.to_string())
+            .replace("{reads}", &crate::developer_tools::MAX_READS_PER_TURN.to_string())
             .replace("{turns}", &self.budget().0.to_string())
             .replace("{chars}", &RESULT_CHARS.to_string());
         let mut files = Vec::new();
@@ -382,9 +399,10 @@ impl<'a> Subagent<'a> {
             Some(f) => f.call(vec![model.clone()], Map::new(), Scope::default()).await?,
             None => json!(h.transport.thinking_supported(&model).await?),
         };
-        let started = monotonic();
-        let (max_turns, context_bytes, wall_s) = self.budget();
+        let (max_turns, context_bytes) = self.budget();
         let mut budget: Option<&str> = None;
+        // Replies in a row with neither a tool call nor a word (developer_tools::NO_TOOL_STREAK_LIMIT).
+        let mut empty_streak = 0;
         loop {
             if self.agent.stop_asked() {
                 return Ok(stopped(job, h));
@@ -394,14 +412,18 @@ impl<'a> Subagent<'a> {
                     budget = Some("turns");
                 } else if size(&messages)? > context_bytes {
                     budget = Some("context");
-                } else if monotonic() - started > wall_s {
-                    budget = Some("time");
                 }
                 if let Some(reached) = budget {
                     let label = if reached == "turns" { "turn" } else { reached };
                     messages.push(dict(vec![
                         ("role", s("user")),
                         ("content", s(&format!("Your {label} budget is used up. Call report now with what you found and what you could not establish."))),
+                    ]));
+                } else if max_turns - self.turns == 2 && self.turns > 0 {
+                    // As the main loop warns at 10 and 3 turns left: the helper plans its last steps.
+                    messages.push(dict(vec![
+                        ("role", s("user")),
+                        ("content", s("2 turns are left, this one included: finish the most important step now, and call report by your last turn with what you found and what you could not establish.")),
                     ]));
                 }
             }
@@ -476,11 +498,21 @@ impl<'a> Subagent<'a> {
                     return Ok(answer(&dict(vec![("result", s(content))]), budget));
                 }
                 if forced {
-                    return Ok(refusal("subagent_no_report", vec![]));
+                    return Ok(refusal("subagent_no_report", vec![("detail", s("The helper stopped without a report or a word."))]));
+                }
+                // Audit 2026-11-29: empty replies went on until the turns ran out. After the job's own
+                // streak limit the helper is asked for its report at once, as at a budget; a builder's
+                // files then go to its part's check either way.
+                empty_streak += 1;
+                if empty_streak >= job.tcfg_no_tool_streak() {
+                    budget = Some("no_tool_calls");
+                    messages.push(dict(vec![("role", s("user")), ("content", s(&format!("You replied {empty_streak} times without a tool call or a word. Call report now with what you found and what you could not establish.")))]));
+                    continue;
                 }
                 messages.push(dict(vec![("role", s("user")), ("content", s("No tool was called. Continue, or call report."))]));
                 continue;
             }
+            empty_streak = 0;
             if forced {
                 return Ok(refusal("subagent_no_report", vec![]));
             }
@@ -494,37 +526,50 @@ impl<'a> Subagent<'a> {
                 py::set(&mut assistant, "thinking", reply["thinking"].clone());
             }
             messages.push(assistant);
-            for (index, item) in calls.iter().enumerate() {
+            let (mut reads, mut actions) = (0, 0);
+            for item in calls.iter() {
                 if self.agent.stop_asked() {
                     return Ok(stopped(job, h));
                 }
                 // (item.get('function') or {}).get('name', '')
                 let function = get(item, "function");
                 let tool_name = if py::truthy(function) && py::has(function, "name") { function["name"].clone() } else { s("") };
-                let result = self.execute(item, index).await?;
+                let read = tool_name.as_str().is_some_and(crate::developer_tools::is_read_tool);
+                let (count, cap) = if read { (&mut reads, crate::developer_tools::MAX_READS_PER_TURN) } else { (&mut actions, MAX_CALLS_PER_TURN) };
+                *count += 1;
+                let result = self.execute(item, *count <= cap).await?;
                 messages.push(dict(vec![("role", s("tool")), ("tool_name", tool_name), ("content", s(&crate::developer_tools::capped_tool_result(&py::dumps_utf8(&result)?)))]));
             }
         }
     }
 
-    async fn execute(&self, item: &Value, index: usize) -> JR<Value> {
+    /// `runs`: whether this call is among those a turn runs (reads beside the actions, as in Arc's turn).
+    pub(crate) async fn execute(&self, item: &Value, runs: bool) -> JR<Value> {
         let function = if py::is_dict(item) { get(item, "function").clone() } else { Value::Null };
         let name = if py::is_dict(&function) { get(&function, "name").clone() } else { s("") };
-        if index >= MAX_CALLS_PER_TURN {
-            return Ok(refusal("not_executed", vec![("detail", s(&format!("at most {MAX_CALLS_PER_TURN} calls per turn")))]));
+        if !runs {
+            return Ok(refusal("not_executed", vec![("detail", s(&format!(
+                "Not run: a turn runs at most {MAX_CALLS_PER_TURN} calls that change or run something and {} reads. Send it again next turn if you still need it.",
+                crate::developer_tools::MAX_READS_PER_TURN
+            )))]));
         }
         let name = match name.as_str() {
             Some(n) if self.allowed().contains(&n) => n.to_string(),
             _ => {
-                let mut tools: Vec<Value> = self.allowed().iter().map(|n| s(n)).collect();
-                tools.push(s("report"));
+                // The tools this helper is offered (view_image only with vision), report last.
+                let tools: Vec<Value> = py::list(&self.tools()).iter().map(|tool| tool["function"]["name"].clone()).collect();
                 return Ok(refusal("not_allowed_for_subagent", vec![("tools", Value::Array(tools))]));
             }
         };
         let raw = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
         let arguments = match self.job.tool_arguments(&name, &raw) {
             Ok(arguments) => arguments,
-            Err(error) if error.is("ValueError") => return Ok(refusal(error.message(), vec![])),
+            Err(error) if error.is("ValueError") => {
+                // The same result the job's own turn reads: what was wrong and what to send.
+                let mut refused = self.job.argument_refusal(&name, &error);
+                py::set(&mut refused, "tools", Value::Array(self.allowed().iter().map(|n| s(n)).collect()));
+                return Ok(refused);
+            }
             Err(error) => return Err(error),
         };
         // A background command belongs to Arc's own turns: a helper's would outlive its report.
@@ -573,6 +618,8 @@ mod tests {
 
     #[test]
     fn test_a_report_given_as_text_or_json_is_bounded() {
+        // Revisione 2026-11-29: a builder's account of its part fits (it was cut at 2,000 characters).
+        assert!(answer(&json!({ "result": "y".repeat(5000) }), None).get("truncated").is_none());
         let long = "x".repeat(RESULT_CHARS + 5);
         let out = answer(&json!({ "result": long }), Some("turns"));
         assert_eq!(out["result"].as_str().unwrap().len(), RESULT_CHARS);

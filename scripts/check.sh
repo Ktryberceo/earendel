@@ -68,8 +68,7 @@ run() {  # name, directory, command...
 }
 
 echo "python: $PYTHON ($("$PYTHON" --version 2>&1)), node: $NODE ($(node --version))"
-# test_developer_data imports from the repository root; every other module runs from tests/.
-MODULES=$(cd tests && ls test_*.py | grep -vx 'test_developer_data.py' | sed 's/\.py$//')
+MODULES=$(cd tests && ls test_*.py | sed 's/\.py$//')
 # EARENDEL_CHECK_FAST=1 skips the curriculum proofs (16 verifiers with Rust builds, about 3 minutes);
 # the default run, and every merge to main, runs them.
 if [ "${EARENDEL_CHECK_FAST:-0}" = "1" ]; then
@@ -77,7 +76,6 @@ if [ "${EARENDEL_CHECK_FAST:-0}" = "1" ]; then
   echo "fast mode: test_curriculum_tasks skipped (unset EARENDEL_CHECK_FAST for the full run)"
 fi
 run python-suites tests "$PYTHON" -m unittest $MODULES
-run python-root   .     "$PYTHON" -m unittest tests.test_developer_data
 for test in tests/test_*.cjs; do
   run "node-$(basename "$test" .cjs)" . node "$test"
 done
@@ -85,7 +83,7 @@ if command -v rustc >/dev/null 2>&1; then
   run rust-sdk "$LOG_DIR" bash -c "rustc --edition=2021 --test -o sdk-tests '$PWD/scripts/developer-support/earendel_macos.rs' && ./sdk-tests"
 fi
 # Rust host (the app's task module since 0.3.0): the workspace's tests. The Python-vs-Rust
-# differentials in tests/rust_port are history, not a gate (Giuseppe 2026-10-30): the Rust host is
+# differentials left the repository on 2026-11-29 with the frozen Python host: the Rust host is
 # verified by its own tests, the targeted tests and live use of the app.
 if [ -f host/Cargo.toml ] && ! command -v cargo >/dev/null 2>&1; then
   echo "FAIL  rust-host  (cargo not found: the app's host cannot be tested)"; FAILED=1

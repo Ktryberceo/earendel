@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key>
-  <string>it</string>
+  <string>en</string>
   <key>CFBundleLocalizations</key>
   <array>
     <string>it</string>
@@ -35,7 +35,7 @@
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Earendel usa il microfono solo quando lo attivi nella chat, per la dettatura e la conversazione a voce. L'audio resta su questo Mac.</string>
+  <string>Earendel uses the microphone only when you turn it on in the chat, for dictation and voice conversation. The audio stays on this Mac.</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

@@ -472,3 +472,67 @@ fn imported_cargo_project_gets_its_cargo_commands() {
     assert_eq!(shown["recipe"]["commands"]["test"]["line"], "cargo test --offline");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Review 2026-11-29: what an import leaves out was shown as a bare count, so a real source left out
+/// went unseen. The reply names every path left out with its reason; a lock file is copied.
+#[test]
+fn an_import_names_what_it_left_out_and_why() {
+    let base = std::env::temp_dir().join(format!("earendel-sessions-too-large-{}", crate::resident_model::io::uuid4_hex()));
+    let original = base.join("web");
+    std::fs::create_dir_all(original.join("node_modules/x")).unwrap();
+    std::fs::write(original.join("app.js"), "export const x = 1;\n").unwrap();
+    std::fs::write(original.join("package-lock.json"), vec![b'a'; 200 * 1024]).unwrap();
+    std::fs::write(original.join("logo.png"), b"\x89PNG").unwrap();
+    std::fs::write(original.join("node_modules/x/index.js"), "x").unwrap();
+    let base = base.canonicalize().unwrap();
+    let host = HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let controller = ProjectSessions::new(&base.join("projects"), &base.join("native-access"), host, PathBuf::from("earendel-migrate"));
+    controller.prepare().unwrap();
+    let project = controller.import_selected(&s("account"), &s(WINDOW), &s(&base.join("web").to_string_lossy())).unwrap();
+    assert_eq!((&project["file_count"], &project["excluded_count"]), (&json!(2), &json!(2)), "{project}");
+    assert_eq!(project["excluded"], json!([{"path": "logo.png", "reason": "binary"}, {"path": "node_modules", "reason": "dependencies"}]), "{project}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Audit 2026-11-29: an import of more than 128 files was refused (`source_limit`), and the copy
+/// opened right after it was strict. Thousands of files import, and every later opening of the copy
+/// (the preview, the undo, the recipe: strict level) lists all of them.
+#[test]
+fn an_import_of_thousands_of_files_opens_with_all_of_them() {
+    let base = std::env::temp_dir().join(format!("earendel-sessions-limit-{}", crate::resident_model::io::uuid4_hex()));
+    let original = base.join("big");
+    std::fs::create_dir_all(&original).unwrap();
+    for i in 0..2500 {
+        std::fs::write(original.join(format!("f{i:04}.js")), "export const x = 1;\n").unwrap();
+    }
+    let base = base.canonicalize().unwrap();
+    let host = HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let controller = ProjectSessions::new(&base.join("projects"), &base.join("native-access"), host.clone(), PathBuf::from("earendel-migrate"));
+    controller.prepare().unwrap();
+    let project = controller.import_selected(&s("account"), &s(WINDOW), &s(&base.join("big").to_string_lossy())).unwrap();
+    assert_eq!(project["file_count"], json!(2500), "{project}");
+    let (workspace, _) = controller.project(&s("account"), &project["project_id"]).unwrap();
+    assert_eq!(workspace.list_files().unwrap().len(), 2500);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Audit 2026-11-29: with no limit on how many files an import copies, choosing the home folder or a
+/// volume would copy everything in it. Such a folder is refused at once with its reason.
+#[test]
+fn a_folder_that_holds_far_more_than_a_project_is_refused() {
+    for selected in ["/", "/Users", "/Volumes/Data", "/Users/someone", "/Applications", &earendel_sandbox::workspace::home()] {
+        assert!(not_a_project_folder(selected), "{selected}");
+    }
+    for selected in ["/Users/someone/code/app", "/Volumes/Data/projects/web", "/private/tmp/x/y"] {
+        assert!(!not_a_project_folder(selected), "{selected}");
+    }
+    let base = std::env::temp_dir().join(format!("earendel-sessions-home-{}", crate::resident_model::io::uuid4_hex()));
+    std::fs::create_dir_all(&base).unwrap();
+    let base = base.canonicalize().unwrap();
+    let host = HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let controller = ProjectSessions::new(&base.join("projects"), &base.join("native-access"), host, PathBuf::from("earendel-migrate"));
+    controller.prepare().unwrap();
+    let error = controller.import_selected(&s("account"), &s(WINDOW), &s(&earendel_sandbox::workspace::home())).unwrap_err();
+    assert!(error.is("ProjectImportError") && error.message == "not_a_project_folder", "{error:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}

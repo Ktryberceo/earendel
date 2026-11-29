@@ -37,36 +37,48 @@ use crate::{ffi, sweep, WorkspaceError, MAX_ARCHIVE_BYTES, TEST_PORTS_ENV};
 /// port with no host (Express's `app.listen(port)`) got EADDRINUSE on the wildcard address, which
 /// the host's guard sockets hold so nothing reaches the LAN. So `listen()`, `listen(0)` and
 /// `listen({port: 0})` take a leased port no open server of this process holds, the least recently
-/// taken one, and a listen on a leased port with no host binds 127.0.0.1. A port comes back once
-/// its server has closed and the loop has read the closed connections (a client's kept-alive
-/// connection must not meet the next server there); a listen that finds every port held waits for
-/// one, up to five seconds, then goes through unchanged. A path, a handle or another port is left
-/// alone. No error listener is added: a failed listen throws as before.
+/// taken one, and a listen on a leased port with no host binds 127.0.0.1. A fixed port that is not
+/// leased (Express on 3000, audit 2026-11-29), on a loopback or any address, is served the same way
+/// on a leased one: the program says which on stderr once, and a client of the same program that
+/// connects to the fixed port on a loopback address reaches it. A port comes back once its server
+/// has closed and the loop has read the closed connections (a client's kept-alive connection must
+/// not meet the next server there); a listen that finds every port held waits for one, up to five
+/// seconds, then goes through unchanged. A path, a handle or another address is left alone. No
+/// error listener is added: a failed listen throws as before.
 const LEASED_PORTS_PRELOAD: &str = "'use strict';\n\
 const net = require('net');\n\
 const leased = (process.env.EARENDEL_TEST_PORTS || '').split(',').map(Number).filter((p) => p > 0).reverse();\n\
 if (leased.length && !net.Server.prototype.__earendelLeased) {\n\
   const original = net.Server.prototype.listen;\n\
+  const connect = net.Socket.prototype.connect;\n\
   const held = new Set();\n\
   const used = new Map();\n\
+  const mapped = new Map();\n\
+  const said = new Set();\n\
   const waiting = [];\n\
   let tick = 0;\n\
   const loopback = '127.0.0.1';\n\
   const any = (v) => v === undefined || v === null || v === 0 || v === '0';\n\
+  const local = (h) => h === undefined || h === null || ['', '0.0.0.0', '::', '127.0.0.1', 'localhost', '::1'].includes(h);\n\
   const free = () => leased.filter((p) => !held.has(p)).sort((a, b) => (used.get(a) || 0) - (used.get(b) || 0))[0];\n\
   const bind = (server, form, first, args, port) => {\n\
     if (form === 'none') args.unshift(port, loopback);\n\
-    else if (form === 'positional') { args[0] = port; if (typeof args[1] !== 'string') args.splice(1, 0, loopback); }\n\
-    else args[0] = { ...first, port, host: first.host || loopback };\n\
+    else if (form === 'positional') { args[0] = port; if (typeof args[1] !== 'string') args.splice(1, 0, loopback); else if (['', '0.0.0.0', '::'].includes(args[1])) args[1] = loopback; }\n\
+    else args[0] = { ...first, port, host: first.host && !['', '0.0.0.0', '::'].includes(first.host) ? first.host : loopback };\n\
     return original.apply(server, args);\n\
   };\n\
-  const take = (server, form, first, args) => {\n\
+  const take = (server, form, first, args, asked) => {\n\
     const port = free();\n\
     if (!port) return false;\n\
     held.add(port);\n\
     used.set(port, ++tick);\n\
+    if (asked) {\n\
+      mapped.set(asked, port);\n\
+      if (!said.has(asked)) { said.add(asked); process.stderr.write(`earendel: port ${asked} is served on 127.0.0.1:${port} in this job (only the ports in $EARENDEL_TEST_PORTS listen here)\\n`); }\n\
+    }\n\
     server.once('close', () => setImmediate(() => setImmediate(() => {\n\
       held.delete(port);\n\
+      if (asked && mapped.get(asked) === port) mapped.delete(asked);\n\
       const next = waiting.shift();\n\
       if (next) { clearTimeout(next.timer); if (!take(...next.call)) original.apply(next.call[0], next.call[3]); }\n\
     })));\n\
@@ -82,14 +94,114 @@ if (leased.length && !net.Server.prototype.__earendelLeased) {\n\
     else if (first && typeof first === 'object' && !(first instanceof net.Server) && !first._handle && first.fd === undefined && first.path === undefined) form = 'options';\n\
     if (!form) return original.apply(this, args);\n\
     const port = form === 'none' ? 0 : form === 'positional' ? Number(first) : first.port;\n\
-    if (!any(port)) return leased.includes(Number(port)) ? bind(this, form, first, args, Number(port)) : original.apply(this, args);\n\
-    if (take(this, form, first, args)) return this;\n\
-    const call = [this, form, first, args];\n\
+    const host = form === 'positional' ? (typeof args[1] === 'string' ? args[1] : undefined) : form === 'options' ? first.host : undefined;\n\
+    let asked = 0;\n\
+    if (!any(port)) {\n\
+      if (leased.includes(Number(port))) return bind(this, form, first, args, Number(port));\n\
+      if (!local(host)) return original.apply(this, args);\n\
+      asked = Number(port);\n\
+    }\n\
+    if (take(this, form, first, args, asked)) return this;\n\
+    const call = [this, form, first, args, asked];\n\
     const entry = { call, timer: setTimeout(() => { waiting.splice(waiting.indexOf(entry), 1); original.apply(this, args); }, 5000) };\n\
     waiting.push(entry);\n\
     return this;\n\
   };\n\
+  const redirect = (o) => (o && typeof o === 'object' && o.port !== undefined && mapped.has(Number(o.port)) && local(o.host) ? { ...o, port: mapped.get(Number(o.port)) } : o);\n\
+  net.Socket.prototype.connect = function (...args) {\n\
+    if (mapped.size) {\n\
+      if (Array.isArray(args[0])) args[0][0] = redirect(args[0][0]);\n\
+      else if (typeof args[0] === 'object') args[0] = redirect(args[0]);\n\
+      else if (mapped.has(Number(args[0])) && local(typeof args[1] === 'string' ? args[1] : undefined)) args[0] = mapped.get(Number(args[0]));\n\
+    }\n\
+    return connect.apply(this, args);\n\
+  };\n\
 }\n";
+
+/// The Python side of [`LEASED_PORTS_PRELOAD`] (audit 2026-11-29: Flask on 5000, FastAPI on 8000 and
+/// `python3 -m http.server` failed with EPERM): a `sitecustomize` on the run's PYTHONPATH wraps
+/// `socket.bind` so a port that is not leased (or port 0), on a loopback or any address, is bound on
+/// a free leased port of 127.0.0.1 (as a mapped address on an IPv6 socket, so a dual-stack server
+/// such as http.server's answers 127.0.0.1), said once on stderr, and `connect` of the same
+/// program to the asked port on a loopback address reaches it; a leased port asked on any address
+/// binds 127.0.0.1, where the host's guard sockets do not answer EADDRINUSE. The project's or the venv's own
+/// sitecustomize is loaded after it.
+const LEASED_PORTS_SITECUSTOMIZE: &str = r#"import os as _os, socket as _socket, sys as _sys
+_leased = [int(p) for p in _os.environ.get('EARENDEL_TEST_PORTS', '').split(',') if p.strip().isdigit()]
+if _leased and not getattr(_socket.socket, '_earendel_leased', False):
+    _bind, _connect, _connect_ex = _socket.socket.bind, _socket.socket.connect, _socket.socket.connect_ex
+    _local = ('', '0.0.0.0', '::', '127.0.0.1', 'localhost', '::1')
+    _mapped, _said = {}, set()
+
+    def _leased_bind(self, address):
+        inet = self.family in (_socket.AF_INET, _socket.AF_INET6) and self.type == _socket.SOCK_STREAM and isinstance(address, tuple) and len(address) >= 2
+        # IPv6 (http.server's dual-stack server): the IPv4 loopback as a mapped address, so a client
+        # of 127.0.0.1 reaches it as it would reach the wildcard.
+        loop = '::ffff:127.0.0.1' if self.family == _socket.AF_INET6 else '127.0.0.1'
+        # The host's guard sockets hold the leased ports' wildcard address: a loopback bind beside
+        # them needs SO_REUSEADDR (node sets it on every server), and any address binds loopback.
+        def _share():
+            try:
+                self.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+                if self.family == _socket.AF_INET6:
+                    self.setsockopt(_socket.IPPROTO_IPV6, _socket.IPV6_V6ONLY, 0)
+            except OSError:
+                pass
+        if inet and address[0] in _local and address[1] in _leased:
+            _share()
+            host = loop if address[0] in ('', '0.0.0.0', '::') else address[0]
+            return _bind(self, (host, address[1]) + tuple(address[2:]))
+        if inet and address[0] in _local and isinstance(address[1], int) and address[1] not in _leased:
+            _share()
+            error = None
+            # The same order as node's preload: the last leased port first.
+            target = '::1' if address[0] == '::1' else loop
+            for port in reversed(_leased):
+                try:
+                    _bind(self, (target, port) + tuple(address[2:]))
+                except OSError as e:
+                    error = e
+                    continue
+                if address[1]:
+                    _mapped[address[1]] = port
+                    if address[1] not in _said:
+                        _said.add(address[1])
+                        _sys.stderr.write('earendel: port %d is served on 127.0.0.1:%d in this job (only the ports in $EARENDEL_TEST_PORTS listen here)\n' % (address[1], port))
+                        _sys.stderr.flush()
+                return None
+            raise error
+        return _bind(self, address)
+
+    def _redirect(address):
+        if isinstance(address, tuple) and len(address) >= 2 and address[0] in _local and address[1] in _mapped:
+            return (address[0], _mapped[address[1]]) + tuple(address[2:])
+        return address
+
+    _socket.socket.bind = _leased_bind
+    _socket.socket.connect = lambda self, address: _connect(self, _redirect(address))
+    _socket.socket.connect_ex = lambda self, address: _connect_ex(self, _redirect(address))
+    _socket.socket._earendel_leased = True
+
+def _next_sitecustomize():
+    import importlib.machinery, importlib.util
+    here = _os.path.dirname(_os.path.abspath(__file__))
+    path = [d for d in _sys.path if _os.path.abspath(d or '.') != here]
+    spec = importlib.machinery.PathFinder.find_spec('sitecustomize', path)
+    if spec is not None and spec.loader is not None:
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+_next_sitecustomize()
+"#;
+
+/// Writes [`LEASED_PORTS_SITECUSTOMIZE`] in the run's private folder and gives the PYTHONPATH that
+/// loads it, for a run whose servers listen on leased ports.
+fn leased_python_path(private: &Path) -> io::Result<String> {
+    let folder = private.join("earendel-python");
+    mkdir_private(&folder)?;
+    std::fs::write(folder.join("sitecustomize.py"), LEASED_PORTS_SITECUSTOMIZE)?;
+    Ok(path_text(&folder))
+}
 
 /// `MAX_OUTPUT_BYTES = 32768`: the most a run's stdout (and, separately, stderr) keeps.
 pub const MAX_OUTPUT_BYTES: usize = 32768;
@@ -165,18 +277,20 @@ impl std::fmt::Debug for Event {
 /// than [`Live::KEEP`] behind knows how much it missed.
 #[derive(Debug, Default)]
 pub struct Live {
-    tail: Vec<u8>,
+    tail: std::collections::VecDeque<u8>,
     seen: usize,
 }
 
 pub type LiveOutput = Arc<Mutex<Live>>;
 
 impl Live {
-    pub const KEEP: usize = 64 * 1024;
+    /// What is kept of a run's output for reading in parts (audit 2026-11-29: 64 KiB, so a long build
+    /// log could not be read in full). A ring buffer: dropping the oldest bytes moves nothing else.
+    pub const KEEP: usize = 4 * 1024 * 1024;
 
     pub fn push(&mut self, chunk: &[u8]) {
         self.seen += chunk.len();
-        self.tail.extend_from_slice(chunk);
+        self.tail.extend(chunk.iter().copied());
         if self.tail.len() > Self::KEEP {
             let excess = self.tail.len() - Self::KEEP;
             self.tail.drain(..excess);
@@ -185,10 +299,15 @@ impl Live {
 
     /// What arrived after the first `from` bytes: (text, the next `from`, bytes no longer kept).
     pub fn since(&self, from: usize) -> (String, usize, usize) {
+        let (bytes, next, missed) = self.bytes_since(from);
+        (String::from_utf8_lossy(&bytes).into_owned(), next, missed)
+    }
+
+    /// [`Live::since`] as raw bytes, so a reader that shows only part of them can count what it showed.
+    pub fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
         let kept_from = self.seen - self.tail.len();
         let start = from.clamp(kept_from, self.seen);
-        let text = String::from_utf8_lossy(&self.tail[start - kept_from..]).into_owned();
-        (text, self.seen, start.saturating_sub(from.min(self.seen)))
+        (self.tail.range(start - kept_from..).copied().collect(), self.seen, start.saturating_sub(from.min(self.seen)))
     }
 }
 
@@ -309,7 +428,19 @@ pub struct Request<'a> {
     pub cargo_config: Option<String>,
     /// The open terminal: no sandbox, the host's own environment with `env_set` on top.
     pub open: bool,
+    /// Stop the run once it has printed nothing and its processes have used no CPU time for this
+    /// many seconds (founder decision 2026-11-29: only a dead or silent and idle process is
+    /// stopped, never one still printing or computing). None: no such stop. The result's reason is
+    /// then [`IDLE_STOPPED`].
+    pub idle_limit: Option<f64>,
+    /// The loopback port of the registry proxy ([`crate::registry_proxy`]) when this run's pip, npm
+    /// and cargo download from the official registries; `None`: the offline mirror only. The
+    /// policy must allow the same port ([`crate::registry_proxy::policy_lines`]).
+    pub registries: Option<u16>,
 }
+
+/// The reason of a run stopped by [`Request::idle_limit`].
+pub const IDLE_STOPPED: &str = "idle_stopped";
 
 impl<'a> Request<'a> {
     pub fn new(
@@ -340,6 +471,8 @@ impl<'a> Request<'a> {
             env_set: Vec::new(),
             cargo_config: None,
             open: false,
+            idle_limit: None,
+            registries: None,
         }
     }
 }
@@ -416,13 +549,15 @@ impl Sandbox {
 
     /// `Workspace._environment(private, test_ports, path)`: the complete environment of a run, in
     /// Python's insertion order. Creates `private/home` and `private/tmp` (mode 0o700); fails if
-    /// they exist.
+    /// they exist. `registries`: the registry proxy's port when pip, npm and cargo download from the
+    /// official registries (then nothing forces them offline), `None` for the offline mirror only.
     pub fn environment(
         &self,
         private: &Path,
         test_ports: &[u16],
         path: Option<&str>,
         leased_listen: bool,
+        registries: Option<u16>,
     ) -> io::Result<Vec<(String, String)>> {
         let private = PyPath::new(&private.to_string_lossy());
         let home = private.join("home");
@@ -455,10 +590,28 @@ impl Sandbox {
             ("CARGO_HOME".into(), home.join(".cargo").as_string()),
         ];
         // Where the curated offline libraries are, for reading their APIs (the job's HOME is private).
-        if let Some(packages) = crate::toolchains::offline_packages() {
+        let packages = crate::toolchains::offline_packages();
+        if let Some(packages) = &packages {
             environment.push(("EARENDEL_OFFLINE_PACKAGES".into(), packages.to_string_lossy().into_owned()));
+        }
+        match (registries, &packages) {
+            // pip, npm and cargo reach their official registries through the host's proxy, with the
+            // mirror beside them where pip and npm can use it (crate::offline::registry_environment).
+            (Some(port), _) => {
+                set(&mut environment, "CARGO_NET_OFFLINE", "false".into());
+                // The project's own CARGO_HOME, the same for every command and check: the crates are
+                // downloaded and compiled once, not again at each run's private home (a second
+                // `cargo build` took 2.1 s instead of 0.2 s, and recompiled every dependency). Cargo's
+                // settings are variables, which a config file there cannot override.
+                set(&mut environment, "CARGO_HOME", format!("{}/build/.cargo-home", self.host.root));
+                if let Some(rustc) = self.host.tools.rustc.as_deref().filter(|r| !r.is_empty()) {
+                    set(&mut environment, "CARGO_BUILD_RUSTC", rustc.to_owned());
+                }
+                environment.extend(crate::offline::registry_environment(packages.as_deref(), &self.host.root, &self.host.tools.python, port));
+            }
             // pip and npm read only the wheelhouse and a clone of the npm cache (crate::offline).
-            environment.extend(crate::offline::environment(&packages, &self.host.root, &self.host.tools.python));
+            (None, Some(packages)) => environment.extend(crate::offline::environment(packages, &self.host.root, &self.host.tools.python)),
+            (None, None) => {}
         }
         if let Some(path) = path.filter(|p| !p.is_empty()) {
             // A venv or node packages the job installed in build/ come first (`pip`, `pytest`, `tsc`).
@@ -549,13 +702,20 @@ impl Sandbox {
             .map(|p| p.ports.clone())
             .unwrap_or_default();
         let mut environment =
-            match self.environment(&request.private, &ports, request.path.as_deref(), request.leased_listen) {
+            match self.environment(&request.private, &ports, request.path.as_deref(), request.leased_listen, request.registries) {
                 Ok(environment) => environment,
                 Err(error) => return Ok(unavailable(result, format!("environment: {error}"))),
             };
         for (key, value) in &request.probe_env {
             if key.starts_with("EARENDEL_PROBE") {
                 set(&mut environment, key, value.clone());
+            }
+        }
+        // Python servers get the same leased-port help as node's preload (audit 2026-11-29).
+        if request.leased_listen && !request.open && !ports.is_empty() {
+            match leased_python_path(&request.private) {
+                Ok(path) => set(&mut environment, "PYTHONPATH", path),
+                Err(error) => return Ok(unavailable(result, format!("python ports: {error}"))),
             }
         }
         if let Some(config) = &request.cargo_config {
@@ -612,6 +772,8 @@ impl Sandbox {
         // session or directory they moved to; swept on every way out, before the caller releases
         // test ports or leases.
         let marker = policy::policy_marker(&request.policy);
+        // Held until this run ends, so a Quit or the next start after a crash ends it too.
+        let _live = marker.as_deref().map(|m| crate::live::enter(m, pid.as_raw_nonzero().get(), &self.host.root));
         let sweep_run = || {
             if let Some(marker) = marker.as_deref() {
                 sweep::sweep_marker(marker);
@@ -646,6 +808,16 @@ impl Sandbox {
         let deadline = Instant::now().checked_add(
             Duration::try_from_secs_f64(request.timeout.max(0.0)).unwrap_or(Duration::MAX),
         );
+        // The idle stop: activity is a byte of output, a change in the CPU time of the run's
+        // process group, or a process that joined or left it (a build starting compilers).
+        let idle = request.idle_limit.filter(|l| l.is_finite() && *l > 0.0).map(Duration::from_secs_f64);
+        let poll = idle.map(|l| (l / 4).clamp(Duration::from_millis(20), Duration::from_secs(5)));
+        let raw_pid = pid.as_raw_nonzero().get();
+        let run_marker = policy::policy_marker(&request.policy);
+        let sample = || (drains.seen(), ffi::group_activity(raw_pid, run_marker.as_deref()));
+        let mut last_activity = sample();
+        let mut active_at = Instant::now();
+        let mut idle_stopped = false;
         let (exited, cancelled, aborted) = {
             let mut state = wake.state.lock().unwrap_or_else(|e| e.into_inner());
             loop {
@@ -655,11 +827,23 @@ impl Sandbox {
                     break (state.exited.is_some(), cancelled, aborted);
                 }
                 let now = Instant::now();
+                if let Some(limit) = idle {
+                    let activity = sample();
+                    // Processes that cannot be looked at count as working: only a run seen idle is stopped.
+                    if activity.1.is_none() || activity != last_activity {
+                        last_activity = activity;
+                        active_at = now;
+                    } else if now.duration_since(active_at) >= limit {
+                        idle_stopped = true;
+                        break (false, false, false);
+                    }
+                }
                 let remaining = match deadline {
                     Some(deadline) if deadline <= now => break (false, false, false),
                     Some(deadline) => deadline - now,
                     None => Duration::from_secs(3600),
                 };
+                let remaining = poll.map_or(remaining, |p| remaining.min(p));
                 state = wake
                     .signal
                     .wait_timeout(state, remaining)
@@ -718,6 +902,16 @@ impl Sandbox {
         }
         result.stdout = stdout.unwrap_or_default();
         result.stderr = stderr.unwrap_or_default();
+        if idle_stopped {
+            result.reason = Some(IDLE_STOPPED);
+        }
+        if let Some(note) = (!request.open).then(|| limit_note(code, cpu_limit(request.timeout), request.file_limit, shell_line(&request.argv), &result.stderr)).flatten() {
+            if !result.stderr.is_empty() && !result.stderr.ends_with('\n') {
+                result.stderr.push('\n');
+            }
+            result.stderr.push_str(&note);
+            result.stderr.push('\n');
+        }
         result.exit_code = Some(code);
         result.ok = code == 0
             && !result.cancelled
@@ -792,6 +986,51 @@ fn kill_group(pid: Pid) {
     let _ = rustix::process::kill_process_group(pid, Signal::KILL);
 }
 
+/// The run's RLIMIT_CPU: a backstop, not a second wall limit. It counts the CPU time of every
+/// thread, so it is the wall limit times the cores, plus 2 s; the wall timer and the group kill
+/// end a run at its time limit (audit 2026-11-29: at the wall limit + 2 s, a correct program on
+/// eight cores died with -24 in a few seconds).
+/// A run with no wall limit (an infinite timeout) has no CPU limit either: it is unlimited
+/// (review 2026-11-29: an infinite timeout gave cores + 2 seconds, which killed a working program).
+pub fn cpu_limit(timeout: f64) -> u64 {
+    if timeout.is_infinite() && timeout > 0.0 {
+        return libc::RLIM_INFINITY;
+    }
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as u64;
+    let seconds = if timeout.is_finite() { (timeout.ceil() as i64).max(1) as u64 } else { 1 };
+    seconds.saturating_mul(cores).saturating_add(2).min(libc::RLIM_INFINITY)
+}
+
+/// One line for the model when a limit of ours ended the program: SIGXCPU and SIGXFSZ otherwise
+/// show only as a negative exit code and empty output. A shell line (`shell`) reports a command it
+/// ran that the signal ended as 128 + the signal (152, 153): there the note says what that code
+/// usually means, since a program may also exit with it on its own.
+/// Python ignores SIGXFSZ, so its write fails with EFBIG instead («OSError: [Errno 27] File too large»,
+/// audit 2026-11-29: the limit was then never named): that is said too.
+fn limit_note(code: i32, cpu: u64, file_limit: u64, shell: bool, stderr: &str) -> Option<String> {
+    let size = || if file_limit >= 1 << 20 { format!("{} MB", file_limit >> 20) } else { format!("{file_limit} bytes") };
+    if code != 0 && file_limit < libc::RLIM_INFINITY && (stderr.contains("File too large") || stderr.contains("EFBIG")) {
+        return Some(format!("Earendel stopped a write of this program: a file may hold at most {} here (the file-size limit). Write smaller files, or split the data into several.", size()));
+    }
+    if code == -libc::SIGXCPU {
+        Some(format!("Earendel stopped this program: it used its CPU-time limit of {cpu} seconds (all threads together). Make one run do less work, or check for a loop that never ends."))
+    } else if code == -libc::SIGXFSZ {
+        Some(format!("Earendel stopped this program: it wrote a file larger than the file-size limit of {}. Write smaller files.", size()))
+    } else if shell && code == 128 + libc::SIGXCPU {
+        Some(format!("Exit code {code} usually means Earendel stopped a command in this line: it used its CPU-time limit of {cpu} seconds (all threads together). Make one run do less work, or check for a loop that never ends."))
+    } else if shell && code == 128 + libc::SIGXFSZ {
+        Some(format!("Exit code {code} usually means Earendel stopped a command in this line: it wrote a file larger than the file-size limit of {}. Write smaller files.", size()))
+    } else {
+        None
+    }
+}
+
+/// A shell line (`/bin/zsh --emulate sh … -c line`, or any `…sh -c`): its exit code for a command
+/// a signal ended is 128 + the signal.
+fn shell_line(argv: &[String]) -> bool {
+    argv.first().is_some_and(|program| program.rsplit('/').next().is_some_and(|name| name.ends_with("sh"))) && argv.iter().any(|a| a == "-c")
+}
+
 /// `process.returncode` from a wait status: the exit code, or minus the terminating signal.
 fn return_code(status: rustix::process::WaitStatus) -> i32 {
     status
@@ -853,7 +1092,7 @@ impl Child {
             }
             None => None,
         };
-        let cpu = (request.timeout.ceil() as i64).max(1) + 2;
+        let cpu = cpu_limit(request.timeout);
         let spawned = ffi::spawn(&ffi::Spawn {
             path: &path,
             argv: &args,
@@ -873,7 +1112,7 @@ impl Child {
                 core: 0,
                 file_size: request.file_limit,
                 open_files: 256,
-                cpu_seconds: cpu.max(0) as u64,
+                cpu_seconds: cpu,
             }),
         });
         let raw = spawned.map_err(os)?;
@@ -941,6 +1180,8 @@ struct Drains {
     thread: std::thread::JoinHandle<(Option<String>, Option<String>)>,
     done: mpsc::Receiver<()>,
     wake: OwnedFd,
+    /// Every byte read from stdout and stderr so far (the idle stop's output activity).
+    seen: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Drains {
@@ -953,10 +1194,12 @@ impl Drains {
         live: Option<LiveOutput>,
     ) -> io::Result<Drains> {
         let (sender, done) = mpsc::channel();
+        let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = seen.clone();
         let thread = std::thread::Builder::new()
             .name("earendel-exec-io".into())
             .spawn(move || {
-                let result = pump(out_r, err_r, input, wake_r, live);
+                let result = pump(out_r, err_r, input, wake_r, live, &counter);
                 let _ = sender.send(());
                 result
             })?;
@@ -964,7 +1207,13 @@ impl Drains {
             thread,
             done,
             wake: wake_w,
+            seen,
         })
+    }
+
+    /// The bytes of output read so far.
+    fn seen(&self) -> usize {
+        self.seen.load(Ordering::SeqCst)
     }
 
     /// `asyncio.wait(drains, timeout)`: each stream's text when it reached EOF in time.
@@ -982,6 +1231,7 @@ fn pump(
     input: Option<(OwnedFd, Vec<u8>)>,
     wake_r: OwnedFd,
     live: Option<LiveOutput>,
+    seen: &std::sync::atomic::AtomicUsize,
 ) -> (Option<String>, Option<String>) {
     let mut outputs = [
         (Some(out_r), Capture::default()),
@@ -1034,6 +1284,7 @@ fn pump(
                     match rustix::io::read(open, &mut buffer) {
                         Ok(0) => *fd = None,
                         Ok(n) => {
+                            seen.fetch_add(n, Ordering::SeqCst);
                             capture.push(&buffer[..n]);
                             if let Some(live) = &live {
                                 live.lock().unwrap_or_else(|e| e.into_inner()).push(&buffer[..n]);
@@ -1075,6 +1326,33 @@ fn pump(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review 2026-11-29: the CPU-limit note had no test that ran (the integration test ends at the
+    /// wall timer now). A direct child ended by SIGXCPU or SIGXFSZ gets a note; a shell line
+    /// reports 152 or 153 for a command it ran, and gets a note that says what that code means;
+    /// any other code, and 152 from a program run directly, gets none.
+    #[test]
+    fn a_limit_that_stops_a_program_is_named() {
+        let cpu = limit_note(-libc::SIGXCPU, 10, 1 << 26, false, "").unwrap();
+        assert!(cpu.contains("CPU-time limit of 10 seconds"), "{cpu}");
+        let size = limit_note(-libc::SIGXFSZ, 10, 1 << 26, false, "").unwrap();
+        assert!(size.contains("file-size limit of 64 MB"), "{size}");
+        assert_eq!(limit_note(0, 10, 1 << 26, false, ""), None);
+        assert_eq!(limit_note(1, 10, 1 << 26, true, ""), None);
+        let shell_cpu = limit_note(128 + libc::SIGXCPU, 10, 1 << 26, true, "").unwrap();
+        assert!(shell_cpu.contains("152") && shell_cpu.contains("CPU-time limit of 10 seconds"), "{shell_cpu}");
+        let shell_size = limit_note(128 + libc::SIGXFSZ, 10, 1000, true, "").unwrap();
+        assert!(shell_size.contains("153") && shell_size.contains("1000 bytes"), "{shell_size}");
+        assert_eq!(limit_note(128 + libc::SIGXCPU, 10, 1 << 26, false, ""), None, "a program's own exit code");
+        // Audit 2026-11-29: Python ignores SIGXFSZ, so its write fails with EFBIG and exits 1.
+        let efbig = limit_note(1, 10, 1 << 26, false, "OSError: [Errno 27] File too large\n").unwrap();
+        assert!(efbig.contains("at most 64 MB") && efbig.contains("file-size limit"), "{efbig}");
+        assert_eq!(limit_note(1, 10, libc::RLIM_INFINITY, false, "File too large"), None, "no limit of ours, no note");
+        let line = |a: &[&str]| shell_line(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(line(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", "cd x && python3 y.py"]));
+        assert!(!line(&["python3", "-c", "print(1)"]));
+        assert!(!line(&["/usr/bin/python3", "main.py"]));
+    }
 
     /// test_developer_workspace (main 8f4cef51): EPERM from killpg on a finished group (empty, or
     /// only zombies) is not a failure; anything else still is.

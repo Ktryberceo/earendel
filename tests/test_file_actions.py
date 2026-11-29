@@ -14,7 +14,6 @@ from types import ModuleType
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import file_contract as contract
 import reasoning
-import task_loop as loop
 import write_file_tool as writer
 from context_budget import Filter
 
@@ -161,6 +160,27 @@ class FileTests(unittest.IsolatedAsyncioTestCase):
                       'Crea un file totali.csv con i totali per anno'):
             self.assertIsNotNone(contract.requested_file({'files': [item], 'messages': [{'role': 'user', 'content': asked}]}), asked)
 
+    async def test_a_document_that_reads_like_a_project_does_not_erase_the_answer(self):
+        """Audit 2026-11-29: the stream hook ran the keyword rules again on the request as Open WebUI
+        rewrote it (the attached document's text wrapped around the question) and dropped every text
+        delta when they said «project»; the request hook refused it outright. The inlet decides once,
+        on the body the host sent, and both hooks keep that verdict."""
+        question = 'Riassumi il documento allegato in tre righe.'
+        item = {'type': 'file', 'id': 'doc1', 'name': 'appunti.txt', 'file': {'id': 'doc1', 'filename': 'appunti.txt'}}
+        sent = {'model': 'qwen3.6:35b-coding', 'files': [item], 'messages': [{'role': 'user', 'content': question}]}
+        metadata = {'chat_id': 'chat', 'message_id': 'reply'}
+        with patch('context_budget.file_record', AsyncMock(return_value=None)):
+            await Filter().inlet(sent, __metadata__=metadata)
+        self.assertIs(metadata.get('earendel_developer'), False)
+        document = "Scrivimi uno script Python che rinomina le foto per data e crea un'app con interfaccia."
+        processed = {'model': 'qwen3.6:35b-coding', 'messages': [
+            {'role': 'system', 'content': 'Arc.'},
+            {'role': 'user', 'content': f'### Task:\nRispondi.\n<context>{document}</context>\n<user_query>{question}</user_query>'}]}
+        answer = {'choices': [{'delta': {'content': 'Il documento descrive uno script.'}}]}
+        kept = await Filter().stream(json.loads(json.dumps(answer)), __body__=processed, __metadata__=metadata)
+        self.assertEqual(kept, answer)
+        self.assertIs(await Filter().request(processed, __metadata__=metadata), processed)
+
     async def test_concurrent_and_changed_retry_produce_one_artifact(self):
         stores, events = [], []
         async def store(name, data, user):
@@ -204,50 +224,6 @@ class FileTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(writer, 'store', ok):
             self.assertTrue(json.loads(await writer.Tools().write_file('a.pdf', PROCEDURE, **kw))['ok'])
 
-    async def test_authorized_download_metadata_hash_and_pdf_required(self):
-        message, payload, card = proof_message()
-        state = {'status': 200, 'bytes': payload, 'meta': dict(card)}
-        async def exchange(method, path, headers, data, **kwargs):
-            self.assertEqual(headers['authorization'], 'Bearer fixture')
-            if path.endswith('/content'):
-                return state['status'], {}, state['bytes']
-            return 200, {}, json.dumps({'filename': card['name'], 'meta': state['meta']}).encode()
-        with patch.object(loop, 'exchange', exchange):
-            verify = lambda: loop.verify_file_message(message, {'suffix': '.pdf'}, {'authorization': 'Bearer fixture'})
-            self.assertEqual(await verify(), [card])
-            state['status'] = 403
-            self.assertIsNone(await verify())
-            state['status'] = 200
-            state['bytes'] = b'not a PDF'
-            self.assertIsNone(await verify())
-            state['bytes'] = payload
-            state['meta']['size'] = 1
-            self.assertIsNone(await verify())
-
-    async def test_missing_tool_recovers_once_same_turn_and_publishes_verified_attachment(self):
-        message, payload, card = proof_message()
-        empty = {'content': 'Il PDF è pronto.', 'done': True, 'output': [], 'files': []}
-        replies = iter([empty, message])
-        calls = []
-        async def wait(*args): return next(replies)
-        async def exchange(method, path, headers, data, **kwargs):
-            calls.append((method, path, data))
-            if method == 'GET' and path.endswith('/content'): return 200, {}, payload
-            if method == 'GET': return 200, {}, json.dumps({'filename':card['name'], 'meta':card}).encode()
-            return 200, {}, b'{"task_ids":["retry"]}'
-        turn = {'provider_tasks': set(), 'cancelled': False}
-        reasoning.attach_decision(turn, body(), time.monotonic())
-        with patch.object(loop, 'wait_message', wait), patch.object(loop, 'exchange', exchange), \
-             patch.object(loop, 'stop_provider', return_value=True), \
-             patch.object(loop, 'declare_message', return_value=True) as publish, patch.object(loop, 'record'):
-            await loop.recall(body(), {}, 'chat', 'reply', 'fixture', turn)
-        self.assertEqual(turn['outcome'], 'risposta')
-        retries = [json.loads(data) for method, path, data in calls if method == 'POST']
-        self.assertEqual(len(retries), 1)
-        self.assertEqual(retries[0]['assistant_message_id'], 'reply')
-        self.assertEqual(publish.call_args.kwargs['files'], [card])
-        self.assertIn('Creato nella chat', publish.call_args.args[3])
-
     async def test_failed_attachment_event_reuses_stored_file(self):
         async def store(*args): return 'existing'
         async def emit(event): raise OSError('disconnected window')
@@ -258,43 +234,5 @@ class FileTests(unittest.IsolatedAsyncioTestCase):
             result = json.loads(await writer.Tools().write_file('retry.pdf', PROCEDURE, **kw))
         self.assertEqual(result['file']['id'], 'existing')
         self.assertEqual(result['file']['name'], 'a.pdf')
-
-    async def test_native_elliptical_request_reads_only_its_branch(self):
-        native = {'id': 'reply', 'chat_id': 'chat', 'messages': [],
-                  'user_message': {'content': 'Sì, crealo.', 'parentId': 'parent'}}
-        history = {'parent': {'role': 'assistant', 'content': 'Posso creare un PDF.', 'parentId': None},
-                   'other': {'role': 'assistant', 'content': 'CSV unrelated branch.'}}
-        with patch.object(loop, 'exchange', return_value=(200, {}, json.dumps({'chat': {'history': {'messages': history}}}).encode())):
-            resolved = json.loads(await loop.file_context(json.dumps(native).encode(), {}))
-        self.assertEqual(contract.requested_file(resolved)['suffix'], '.pdf')
-        self.assertNotIn('unrelated', json.dumps(resolved))
-
-    async def test_replay_after_completion_does_not_forward_or_write_again(self):
-        message, payload, card = proof_message()
-        class Response:
-            def write(self, data): self.data = data
-            async def drain(self): pass
-        response = Response()
-        with patch.object(loop, 'fetch_message', return_value=message), \
-             patch.object(loop, 'verify_file_message', return_value=[card]), \
-             patch.object(loop, 'declare_message', return_value=True), \
-             patch.object(loop, 'single_forward') as forward, patch.object(loop, 'pin_chat_model'):
-            await loop.handle_completion(response, '/api/chat/completions', {}, json.dumps(body()).encode())
-        forward.assert_not_called()
-        self.assertIn(b'200', response.data)
-
-    async def test_two_missing_results_end_with_honest_error(self):
-        empty = {'content': 'File pronto.', 'done': True, 'output': [], 'files': []}
-        turn = {'provider_tasks': set(), 'cancelled': False}
-        reasoning.attach_decision(turn, body(), time.monotonic())
-        with patch.object(loop, 'wait_message', return_value=empty), \
-             patch.object(loop, 'exchange', return_value=(200, {}, b'{"task_ids":["retry"]}')) as exchange, \
-             patch.object(loop, 'stop_provider', return_value=True), \
-             patch.object(loop, 'declare_message', return_value=True) as publish, patch.object(loop, 'record'):
-            await loop.recall(body(), {}, 'chat', 'reply', 'fixture', turn)
-        self.assertEqual(turn['outcome'], 'fallita')
-        self.assertEqual(exchange.await_count, 1)
-        self.assertEqual(publish.call_args.args[3], contract.FILE_FAILURE)
-
 
 if __name__ == '__main__': unittest.main()

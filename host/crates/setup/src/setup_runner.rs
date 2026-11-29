@@ -3,7 +3,8 @@
 //!
 //! Runs `/bin/bash <script> [args]` in a new session with stdout and stderr on one pipe, turns
 //! its `EARENDEL_STAGE`/`EARENDEL_FAILURE`/`EARENDEL_MODEL`/`EARENDEL_SETUP` lines into
-//! `EARENDEL_SETUP` events, every other line into `EARENDEL_DETAIL`, emits an
+//! `EARENDEL_SETUP` events, passes `EARENDEL_DOCKER_CHATS` lines as they are, every other line
+//! into `EARENDEL_DETAIL`, emits an
 //! `EARENDEL_HEARTBEAT` each second, and on SIGTERM/SIGINT or when its parent goes away stops the
 //! whole process group (TERM, then KILL after 3 s) and exits 130.
 
@@ -76,6 +77,13 @@ impl Runner {
                 }
                 Err(e) => return Err(e),
             }
+        } else if line.starts_with("EARENDEL_DOCKER_CHATS ") {
+            // The app's own line (mac-setup.sh import_docker_chats): to the window as it is.
+            self.diagnostics.event(&py::dict(vec![("kind", py::s("output")), ("text", py::s(&line))]))?;
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush();
         } else {
             self.diagnostics.event(&py::dict(vec![("kind", py::s("output")), ("text", py::s(&line))]))?;
             emit("EARENDEL_DETAIL", &py::dict(vec![("text", py::s(&line))]));
@@ -255,6 +263,8 @@ pub fn main(args: &[String], diagnostics: Diagnostics) -> i32 {
 
 /// `python3 setup-runner.py <script> [args]`
 pub fn cli(args: &[String]) -> i32 {
+    // The diagnostics it may export (LEGGIMI.txt) follow the app's language (2026-11-29).
+    earendel_i18n::install();
     let root = std::env::var_os("EARENDEL_DIAGNOSTIC_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from);
     match Diagnostics::new(root.as_deref()) {
         Ok(d) => main(args, d),

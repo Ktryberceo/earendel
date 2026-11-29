@@ -52,10 +52,10 @@ pub fn classify_shell(script: &str) -> Risk {
     // Command substitutions anywhere, inside double quotes too, are commands of their own; a
     // script whose quotes or substitutions do not close cannot be read whole, so it is asked.
     let Some(inner) = substitutions(script) else {
-        return Risk::Risky("il comando non si legge per intero (virgolette o parentesi aperte, o un testo << dentro)".into());
+        return Risk::Risky(earendel_i18n::tr("il comando non si legge per intero (virgolette o parentesi aperte, o un testo << dentro)").into());
     };
     let parts = split_script(script);
-    let mut risks: Vec<Risk> = parts.iter().map(|(words, truncates)| if *truncates { Risk::Risky("scrive in un file con > o >>".into()) } else { simple(words) }).collect();
+    let mut risks: Vec<Risk> = parts.iter().map(|(words, truncates)| if *truncates { Risk::Risky(earendel_i18n::tr("scrive in un file con > o >>").into()) } else { simple(words) }).collect();
     risks.extend(inner.iter().map(|s| classify_shell(s)).filter(|r| !matches!(r, Risk::Blocked(_))));
     if risks.is_empty() {
         return Risk::Safe;
@@ -148,12 +148,12 @@ fn simple(words: &[String]) -> Risk {
     // Options of a wrapper (`nice -n 5`, `env -S …`, `exec -a x`): which program follows is not
     // read here, so it is asked.
     if wrapped && first.starts_with('-') {
-        return Risk::Risky("un comando che ne lancia un altro con opzioni".into());
+        return Risk::Risky(earendel_i18n::tr("un comando che ne lancia un altro con opzioni").into());
     }
     // A program named by a variable, a substitution or a pattern: what runs is decided only then.
     // Any character outside a plain program path is read the same way.
     if !["[", "[["].contains(&first.as_str()) && !first.chars().all(|c| c.is_ascii_alphanumeric() || "._/+-".contains(c)) {
-        return Risk::Risky("il programma da eseguire si decide solo al momento".into());
+        return Risk::Risky(earendel_i18n::tr("il programma da eseguire si decide solo al momento").into());
     }
     let program = base(first);
     let args = &words[i + 1..];
@@ -172,9 +172,9 @@ fn simple(words: &[String]) -> Risk {
         // A program named by its path (the project's build/app, another tool): what it does cannot
         // be read from here, so it is asked.
         if first.contains('/') {
-            return Risk::Risky("esegue un programma che non si può leggere da qui".into());
+            return Risk::Risky(earendel_i18n::tr("esegue un programma che non si può leggere da qui").into());
         }
-        return Risk::Blocked(format!("{program} non è tra i programmi che Arc può usare"));
+        return Risk::Blocked(earendel_i18n::trf!("{} non è tra i programmi che Arc può usare", program));
     }
     // Safe by list, never by exclusion (2026-11-01): only these programs in these forms run
     // without asking; anything else, any option not listed, is risky.
@@ -192,13 +192,13 @@ fn simple(words: &[String]) -> Risk {
         Risk::Safe
     } else {
         Risk::Risky(match program {
-            "rm" | "rmdir" | "unlink" => "cancella file",
-            "mv" => "sposta o sovrascrive file",
-            "cp" | "tee" | "sort" | "split" | "patch" | "sed" | "tar" | "unzip" | "zip" | "gzip" | "gunzip" => "può scrivere o sovrascrivere file",
-            "chmod" | "ln" | "touch" | "mkdir" => "cambia file o cartelle",
-            "python3" | "python" | "node" => "esegue codice scritto nel comando o fuori dal progetto",
-            "find" => "find con un'azione che scrive, cancella o esegue",
-            _ => "non è tra i comandi che Arc esegue senza chiedere",
+            "rm" | "rmdir" | "unlink" => earendel_i18n::tr("cancella file"),
+            "mv" => earendel_i18n::tr("sposta o sovrascrive file"),
+            "cp" | "tee" | "sort" | "split" | "patch" | "sed" | "tar" | "unzip" | "zip" | "gzip" | "gunzip" => earendel_i18n::tr("può scrivere o sovrascrivere file"),
+            "chmod" | "ln" | "touch" | "mkdir" => earendel_i18n::tr("cambia file o cartelle"),
+            "python3" | "python" | "node" => earendel_i18n::tr("esegue codice scritto nel comando o fuori dal progetto"),
+            "find" => earendel_i18n::tr("find con un'azione che scrive, cancella o esegue"),
+            _ => earendel_i18n::tr("non è tra i comandi che Arc esegue senza chiedere"),
         }.into())
     }
 }

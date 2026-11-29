@@ -1,4 +1,4 @@
-//! Ollama's HTTP API on 127.0.0.1:11434, served from llama-server's router.
+//! Ollama's HTTP API on 127.0.0.1 at the engine's port (earendel-address), served from llama-server's router.
 //!
 //! Every caller (the Rust host, the frozen Python host, Open WebUI and its image filter, the
 //! setup) keeps using Ollama's endpoints. Names are the catalog's (or an alias made with
@@ -36,13 +36,17 @@ pub struct FacadeConfig {
     /// How long a request waits for a router that refuses connections (starting, or restarted
     /// by the supervisor after a crash) before it fails.
     pub router_wait: Duration,
+    /// The first port tried for the API (0: any free one).
     pub listen_port: u16,
+    /// How many ports from `listen_port` upward are tried when it is taken (earendel-address).
+    pub listen_tries: u16,
     /// For requests that set no `keep_alive`; `None` keeps the model loaded until evicted.
     pub keep_alive_default: Option<Duration>,
     pub reaper_interval: Duration,
     /// Where `/api/pull` downloads from; empty turns downloads off.
     pub registry: String,
-    /// How long a preload waits for the router to report the model loaded.
+    /// How long a load waits while the router lists nothing loading (it accepted the load and
+    /// never started it). A model the router is loading is waited for however long it takes.
     pub load_timeout: Duration,
     /// The supervisor's state, for `GET /earendel/engine`.
     pub status: Option<StatusFn>,
@@ -62,8 +66,17 @@ pub struct FacadeConfig {
     pub warm_after_download: Vec<String>,
     /// Wait after a failed background download before trying it again.
     pub retry_after: Duration,
-    /// An answer the facade bounds (the caller set no `num_predict`) stops after this long.
-    pub answer_time_limit: Duration,
+    /// First wait before a streamed `/api/pull` (the setup's) tries again after the network failed
+    /// mid-download; the next ones are 3, 6 and 12 times longer ([`pull_retry_wait`]).
+    pub pull_retry: Duration,
+    /// How long the model's server may send nothing once it has sent a piece of an answer ([`SILENCE_BETWEEN`]);
+    /// before the first piece it may stay silent for a model load too (`load_timeout` + this). Past it
+    /// the server is stuck, never slow: the request is stopped ([`http::Silence`]), whoever bounds it.
+    /// A slot that llama-server reports decoding counts as a piece ([`slot_work`]: only a decoded count that moved).
+    pub silence_between: Duration,
+    /// How long a streamed answer may send nothing before the relay looks whether llama-server still
+    /// works on it ([`HEARTBEAT`]; tests shorten it).
+    pub heartbeat: Duration,
     /// The cloud gate (`cloud/<provider>/<model>` names); `None` answers every such name locally.
     pub cloud: Option<Arc<crate::cloud::Cloud>>,
     /// GB all loaded models may take together ([`crate::catalog::models_budget_gb`]); `None` leaves
@@ -103,6 +116,10 @@ pub struct FacadeConfig {
     /// Called before a load whose slots change (router id, slots): the preset is rewritten and the
     /// router reloads it.
     pub on_slots: Option<Arc<dyn Fn(&str, u32) + Send + Sync>>,
+    /// Called before a load whose window changes (router id, the smaller window and the ubatch measured
+    /// there, or `None` back to the catalog's): the preset is rewritten and the router reloads it
+    /// ([`crate::policy::Policy::window`]).
+    pub on_window: Option<Arc<dyn Fn(&str, Option<(u32, Option<u32>)>) + Send + Sync>>,
     /// Called before the documents model loads when it goes on the GPU (false) or back on the CPU
     /// (true): the preset is rewritten and the router reloads it.
     pub on_placement: Option<Arc<dyn Fn(&str, bool) + Send + Sync>>,
@@ -115,6 +132,15 @@ pub struct FacadeConfig {
     /// macOS's memory pressure (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warn, 4
     /// critical); `None` never looks.
     pub pressure: Option<Arc<dyn Fn() -> Option<u32> + Send + Sync>>,
+    /// GB free on the models' disk; `None` reads it with `statvfs` (the tests set it).
+    pub disk_free_gb: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
+    /// A developer job opened without its host (`owner`) that made no model request for this long
+    /// counts as gone (a host that never closed it).
+    pub job_hold_max: Duration,
+    /// A job opened with its host (`owner`) counts as gone once that host has not declared its jobs
+    /// for this long (`POST /earendel/jobs/declare`, sent every minute): it crashed and nothing
+    /// restarted it. However long a job runs, a host alive keeps its hold.
+    pub job_declare_max: Duration,
     /// Pressure in this long after a model's load is the load's own and does not count.
     pub pressure_settle: Duration,
     /// Pressure below "warn" this long lifts the one-slot cap held pressure set: Heavy may load with
@@ -152,7 +178,8 @@ impl FacadeConfig {
             store,
             router_port,
             router_wait: Duration::from_secs(90),
-            listen_port: crate::OLLAMA_PORT,
+            listen_port: earendel_address::DEFAULT_PORT,
+            listen_tries: earendel_address::SCAN,
             keep_alive_default: Some(Duration::from_secs(300)),
             reaper_interval: Duration::from_secs(5),
             registry: crate::REGISTRY.into(),
@@ -166,10 +193,9 @@ impl FacadeConfig {
             pieces_support: crate::settings::support_dir(),
             warm_after_download: Vec::new(),
             retry_after: Duration::from_secs(60),
-            // Long enough for a full-length answer (founder, 2026-11-29: the model's maximum output,
-            // the largest served context) at the slowest measured speed, 8 tokens/s, plus two minutes of
-            // reading; a caller that leaves or a Stop ends it sooner.
-            answer_time_limit: ANSWER_TIME_LIMIT,
+            pull_retry: Duration::from_secs(5),
+            silence_between: SILENCE_BETWEEN,
+            heartbeat: HEARTBEAT,
             cloud: None,
             memory_budget_gb: None,
             memory_bytes: None,
@@ -184,12 +210,16 @@ impl FacadeConfig {
             reclaimable_memory: None,
             swap: None,
             on_slots: None,
+            on_window: None,
             on_placement: None,
             // Two minutes: it is loaded for a document and stays out of the chat models' way.
             // Ten minutes: two minutes reloaded it cold for a follow-up question (final22).
             embedding_idle: Duration::from_secs(600),
             voice: None,
             pressure: None,
+            disk_free_gb: None,
+            job_hold_max: JOB_HOLD_MAX,
+            job_declare_max: JOB_DECLARE_MAX,
             pressure_hold: Duration::from_secs(30),
             command_timeout: Duration::from_secs(30),
             pressure_settle: Duration::from_secs(60),
@@ -241,6 +271,11 @@ struct Inner {
     rewarm_after: Mutex<HashMap<String, Instant>>,
     /// Slots each model (router id) has now: the catalog's, or fewer chosen at its last load.
     slots_now: Mutex<HashMap<String, u32>>,
+    /// The smaller window (and its GB at one slot) each model's preset says now, chosen at its last load
+    /// ([`apply_window`]); none: the catalog's.
+    window_now: Mutex<HashMap<String, (u32, f64)>>,
+    /// The note of a load at a smaller window not yet given with an answer of that model.
+    window_untold: Mutex<HashMap<String, String>>,
     /// Whether a CPU model (the documents model) runs on the CPU now (true) or was put on the GPU.
     on_cpu_now: Mutex<HashMap<String, bool>>,
     /// One decision about memory at a time: requests arriving together each unloaded the same
@@ -263,10 +298,19 @@ struct Inner {
     calm_since: Mutex<Option<Instant>>,
     /// When a model last started or finished loading.
     last_load: Mutex<Option<Instant>>,
-    /// Developer jobs open now (`POST /earendel/job/open`), when each opened.
-    jobs: Mutex<Vec<Instant>>,
+    /// The router ids [`load_once`] is waiting for now, with how many waits each: what
+    /// `GET /earendel/slots` names as `loading`, from memory (never a look at the router).
+    loads_now: Mutex<HashMap<String, usize>>,
+    /// The router ids the router itself listed `loading` at its last answered look (the reaper's
+    /// every tick, any `/models` look), and when: a load the router started on its own (a `/v1/`
+    /// request for a model not loaded) is named too.
+    router_loading: Mutex<Option<(Instant, Vec<String>)>>,
+    /// Developer jobs open now (`POST /earendel/job/open`).
+    jobs: Mutex<Vec<JobOpen>>,
     /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
     light_held: AtomicBool,
+    /// When Light, busy or refused when a job opened, is sent away again ([`held_light_leaves`]).
+    light_leave_retry: Mutex<Option<Instant>>,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
     /// The level each recent chat turn ran at, by the turn id the chat filter puts in the options
     /// (`earendel_turn`): the page shows it beside the answer's model.
@@ -284,8 +328,12 @@ struct Inner {
     warming: crate::prewarm::Warming,
     /// Levels downloading because the person chose them ([`request_download`]): one thread each.
     chosen: Mutex<std::collections::HashSet<String>>,
+    /// Models downloaded again because their file failed its checksum ([`repair`]), until back.
+    repairs: Mutex<std::collections::HashSet<String>>,
     /// The long prompt being read now, for the status line under the message (`/earendel/reading`).
     reading: crate::prewarm::Reading,
+    /// The chat answers in progress, by message id (`/earendel/reading`'s `working`).
+    working: crate::prewarm::Working,
 }
 
 pub struct Facade {
@@ -293,11 +341,16 @@ pub struct Facade {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     downloads: Arc<Downloads>,
+    inner: Arc<Inner>,
 }
 
 impl Facade {
     pub fn start(cfg: FacadeConfig) -> std::io::Result<Facade> {
-        let listener = TcpListener::bind(("127.0.0.1", cfg.listen_port))?;
+        // Another program on the default port (Ollama, most often): the next free one upward.
+        let listener = match cfg.listen_port {
+            0 => TcpListener::bind(("127.0.0.1", 0))?,
+            first => earendel_address::bind_from(first, cfg.listen_tries)?,
+        };
         let port = listener.local_addr()?.port();
         let interval = cfg.reaper_interval;
         let light_return_after = cfg.light_return_after;
@@ -323,6 +376,8 @@ impl Facade {
             keep: Mutex::new(HashMap::new()),
             rewarm_after: Mutex::new(HashMap::new()),
             slots_now: Mutex::new(HashMap::new()),
+            window_now: Mutex::new(HashMap::new()),
+            window_untold: Mutex::new(HashMap::new()),
             on_cpu_now: Mutex::new(HashMap::new()),
             room: Mutex::new(()),
             unloaded_at: Mutex::new(HashMap::new()),
@@ -332,8 +387,11 @@ impl Facade {
             stand_in: Mutex::new(None),
             calm_since: Mutex::new(None),
             last_load: Mutex::new(None),
+            loads_now: Mutex::new(HashMap::new()),
+            router_loading: Mutex::new(None),
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
+            light_leave_retry: Mutex::new(None),
             meta: Mutex::new(HashMap::new()),
             applied: Mutex::new(std::collections::VecDeque::new()),
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
@@ -342,7 +400,9 @@ impl Facade {
             settle: Mutex::new(crate::policy::Settle::new(room_window, engine_settle)),
             warming: Default::default(),
             chosen: Default::default(),
+            repairs: Default::default(),
             reading: Default::default(),
+            working: Default::default(),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let handler_inner = inner.clone();
@@ -361,6 +421,7 @@ impl Facade {
                 }
                 relieve_pressure(&reaper_inner);
                 stand_in_leaves(&reaper_inner);
+                held_light_leaves(&reaper_inner);
                 apply_pending(&reaper_inner);
                 rewarm(&reaper_inner);
                 if let Some(v) = &reaper_inner.cfg.voice {
@@ -381,11 +442,19 @@ impl Facade {
             std::thread::Builder::new().name("background downloads".into()).spawn(move || background(&bg_inner, &s))?;
         }
         let downloads = inner.cfg.downloads.clone();
-        Ok(Facade { port, stop, threads: vec![server, reaper], downloads })
+        Ok(Facade { port, stop, threads: vec![server, reaper], downloads, inner })
     }
 
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// `(name, why)`: a catalog model whose file failed its checksum and was removed is downloaded
+    /// again now, in this run, its `/earendel/downloads` row saying `why` while it downloads
+    /// ([`repair`]). For the start's check, which runs on its own thread.
+    pub fn repairer(&self) -> Arc<dyn Fn(&str, &str) + Send + Sync> {
+        let inner = self.inner.clone();
+        Arc::new(move |name: &str, why: &str| repair(&inner, name, why))
     }
 
     pub fn stop(mut self) {
@@ -506,7 +575,15 @@ fn router_post_within(inner: &Inner, path: &str, body: &Value, timeout: Duration
 
 /// The router's model ids with their status (`loaded`, `loading`, `unloaded`, …).
 fn router_models(inner: &Inner) -> Result<Vec<(String, String)>, String> {
-    Ok(models_in(&router_get(inner, "/models")?))
+    let models = models_in(&router_get(inner, "/models")?);
+    remember_router(inner, &models);
+    Ok(models)
+}
+
+/// Keeps what the router listed `loading` at this look ([`Inner::router_loading`]).
+fn remember_router(inner: &Inner, models: &[(String, String)]) {
+    let loading = models.iter().filter(|(_, s)| s == "loading").map(|(id, _)| id.clone()).collect();
+    *inner.router_loading.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), loading));
 }
 
 fn models_in(v: &Value) -> Vec<(String, String)> {
@@ -527,7 +604,52 @@ fn models_in(v: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-fn unload(inner: &Inner, id: &str) {
+/// The catalog names of the models whose router ids are being loaded now.
+fn loading_in(entries: &[Entry], loading: &[String]) -> Vec<String> {
+    entries.iter().filter(|e| loading.contains(&e.router_id())).map(|e| e.name.clone()).collect()
+}
+
+/// `id` among [`Inner::loads_now`] while one [`load_once`] waits for it, whatever way it ends.
+struct LoadingNow<'a> {
+    inner: &'a Inner,
+    id: String,
+}
+
+impl<'a> LoadingNow<'a> {
+    fn start(inner: &'a Inner, id: &str) -> LoadingNow<'a> {
+        *inner.loads_now.lock().unwrap_or_else(|e| e.into_inner()).entry(id.to_string()).or_insert(0) += 1;
+        LoadingNow { inner, id: id.to_string() }
+    }
+}
+
+impl Drop for LoadingNow<'_> {
+    fn drop(&mut self) {
+        let mut loads = self.inner.loads_now.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = loads.get_mut(&self.id) {
+            *n -= 1;
+            if *n == 0 {
+                loads.remove(&self.id);
+            }
+        }
+    }
+}
+
+/// The router ids being loaded now, from memory only: the loads [`load_once`] waits for, and what
+/// the router listed `loading` at its last look, while that look is recent (a router too busy to
+/// answer the next looks is still at the load it was at).
+fn loading_now(inner: &Inner) -> Vec<String> {
+    let mut ids: Vec<String> = inner.loads_now.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+    if let Some((at, listed)) = inner.router_loading.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if at.elapsed() < LOAD_POLLS_MISSED {
+            ids.extend(listed.iter().filter(|id| !ids.contains(id)).cloned().collect::<Vec<_>>());
+        }
+    }
+    ids
+}
+
+/// `id` leaves memory with its chats' slots saved first, so a later question restores them
+/// ([`router_unload`]).
+fn unload(inner: &Inner, id: &str) -> Result<(), String> {
     if let Some(c) = &inner.cfg.slots {
         // Its chats are saved now, so a later question restores them.
         for line in c.save_all(inner.cfg.router_port, id) {
@@ -535,7 +657,41 @@ fn unload(inner: &Inner, id: &str) {
         }
         c.forget(id);
     }
-    let _ = router_post(inner, "/models/unload", &json!({"model": id}));
+    router_unload(inner, id)
+}
+
+/// Asks the router to unload `id`. Ok once it left memory: the router said so (2xx), or it refused
+/// a model it no longer lists in memory (nothing was left to unload). Only then is `id` counted out
+/// at once ([`loaded_now`]); a refusal is written to engine.log, `id` still counts as loaded, and
+/// the Err says what the router answered (audit 2026-11-29 #12: every answer was taken as success
+/// and the model counted gone for 30 s, so another could load beside it).
+fn router_unload(inner: &Inner, id: &str) -> Result<(), String> {
+    let why = match router_post(inner, "/models/unload", &json!({"model": id})) {
+        Ok((status, _)) if (200..300).contains(&status) => None,
+        Ok((status, body)) => Some(format!("llama-server answered HTTP {status}: {}", String::from_utf8_lossy(&body).chars().take(200).collect::<String>().trim())),
+        Err(e) => Some(e),
+    };
+    let gone = why.is_none() || router_models(inner).is_ok_and(|m| !m.iter().any(|(m, s)| m == id && in_memory(s)));
+    if gone {
+        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), Instant::now());
+        return Ok(());
+    }
+    let why = why.unwrap_or_default();
+    eprintln!("[earendel-engine] {id} not unloaded: {why}; it still counts as loaded");
+    Err(why)
+}
+
+/// A refused unload of a model whose keep had ended ([`reap`], [`leave`]) is tried again this long
+/// after (ten reaper ticks), not at every tick.
+fn unload_retry(inner: &Inner) -> Duration {
+    inner.cfg.reaper_interval * 10
+}
+
+/// `id`'s unload was refused after its keep was removed: it gets a deadline again, so the reaper
+/// tries once more ([`unload_retry`]); a request that came meanwhile keeps its own entry.
+fn retry_unload_later(inner: &Inner, id: &str) {
+    let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+    keep.entry(id.to_string()).or_insert_with(|| Keep { deadline: Instant::now().checked_add(unload_retry(inner)), ..Keep::default() });
 }
 
 fn reap(inner: &Inner) {
@@ -549,7 +705,9 @@ fn reap(inner: &Inner) {
         due
     };
     for id in due {
-        unload(inner, &id);
+        if unload(inner, &id).is_err() {
+            retry_unload_later(inner, &id);
+        }
     }
 }
 
@@ -558,8 +716,95 @@ fn catalog_now(inner: &Inner) -> Arc<Catalog> {
     inner.catalog.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// GB `id` takes as its preset says now: at the smaller window of its last load ([`apply_window`]) when
+/// it has one. For a model loaded or loading; a load still to come is judged at its planned window
+/// ([`planned_memory_of`]).
 fn memory_of(inner: &Inner, id: &str) -> Option<f64> {
-    catalog_now(inner).entries.iter().find(|e| e.router_id() == id).map(|e| if runs_on_cpu(inner, e) { 0.0 } else { crate::catalog::entry_memory_gb(e, slots_of(inner, e)) })
+    let window = inner.window_now.lock().unwrap_or_else(|e| e.into_inner()).get(id).map(|w| w.1);
+    catalog_now(inner).entries.iter().find(|e| e.router_id() == id).map(|e| match window {
+        _ if runs_on_cpu(inner, e) => 0.0,
+        // One slot at a smaller window: the per-slot cost is measured at the planned one only.
+        Some(gb) => gb,
+        None => crate::catalog::entry_memory_gb(e, slots_of(inner, e)),
+    })
+}
+
+/// GB `e` takes at its planned window, whatever window its last load had.
+fn planned_memory_of(inner: &Inner, e: &Entry) -> f64 {
+    if runs_on_cpu(inner, e) { 0.0 } else { crate::catalog::entry_memory_gb(e, slots_of(inner, e)) }
+}
+
+/// The window `e` is served at now: the smaller one of its last load, else the catalog's.
+fn ctx_now(inner: &Inner, e: &Entry) -> u32 {
+    inner.window_now.lock().unwrap_or_else(|e| e.into_inner()).get(&e.router_id()).map_or(e.ctx, |w| w.0)
+}
+
+/// The window `e` is served at, or for a model not loaded the one its next load would get now: the
+/// policy's decision tried on a copy, nothing loads or changes. A job reads it (`/api/show`) at its start,
+/// before its first turn loads the model, and sizes its view and turns from it.
+fn ctx_served(inner: &Inner, e: &Entry) -> u32 {
+    if plan(inner).is_none() {
+        return ctx_now(inner, e);
+    }
+    let id = e.router_id();
+    let models = router_models(inner).unwrap_or_default();
+    if loaded_now(inner, &models, &id) {
+        return ctx_now(inner, e);
+    }
+    let v = view(inner, &models);
+    let mut trial = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match trial.admit(&v, &id, false, false, Instant::now()) {
+        crate::policy::Decision::Use { id: by, .. } if by == id => trial.window(&id).map_or(e.ctx, |w| w.ctx),
+        _ => ctx_now(inner, e),
+    }
+}
+
+/// The smaller measured windows `e` may load at (policy `Model::windows`): its catalog costs below its
+/// planned window, never for a person's own file («Usa per»), whose costs are not the catalog's.
+fn windows_of(e: &Entry) -> Vec<(u32, f64)> {
+    if e.file.is_some() {
+        return Vec::new();
+    }
+    e.costs.iter().filter(|(ctx, _, _)| *ctx < e.ctx && *ctx >= crate::catalog::JOB_MIN_CTX).map(|(ctx, gb, _)| (*ctx, *gb)).collect()
+}
+
+/// Before `id` loads, after the policy decided it ([`crate::policy::Policy::window`]): its preset takes
+/// the window of that decision, the smaller one or back to the planned one, and a smaller one leaves its
+/// note for the next answer. Never called for a loaded model: a window never changes under a job.
+fn apply_window(inner: &Inner, id: &str) {
+    let chosen = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).window(id).cloned();
+    let cat = catalog_now(inner);
+    let Some(e) = cat.entries.iter().find(|e| e.router_id() == id) else { return };
+    let before = inner.window_now.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied();
+    let after = chosen.as_ref().map(|w| (w.ctx, w.gb));
+    match &chosen {
+        Some(w) => {
+            eprintln!("[earendel-engine] {id}: loads at a window of {} instead of {} ({:.1} GB free, {:.1} needed at {})", w.ctx, w.planned_ctx, w.free_gb, w.planned_need_gb, w.planned_ctx);
+            inner.window_untold.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), w.note());
+        }
+        None => {
+            inner.window_untold.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        }
+    }
+    if before.map(|w| w.0) == after.map(|w| w.0) {
+        return;
+    }
+    {
+        let mut now = inner.window_now.lock().unwrap_or_else(|e| e.into_inner());
+        match after {
+            Some(w) => now.insert(id.to_string(), w),
+            None => now.remove(id),
+        };
+    }
+    let window = after.map(|(ctx, _)| (ctx, e.costs.iter().find(|(c, _, _)| *c == ctx).map_or(e.ubatch, |(_, _, u)| *u)));
+    if let Some(set) = &inner.cfg.on_window {
+        set(id, window);
+    }
+}
+
+/// The note of a load at a smaller window, once, for the first answer `id` gives after it.
+fn take_window_note(inner: &Inner, id: &str) -> Option<String> {
+    inner.window_untold.lock().unwrap_or_else(|e| e.into_inner()).remove(id)
 }
 
 /// The slots `e` has now.
@@ -634,7 +879,7 @@ fn planned_slots(inner: &Inner, e: &Entry, models: &[(String, String)], settled:
             .filter(|m| m != id && !loaded(m))
             .filter(|m| keep.get(m).is_some_and(|k| k.forever) || catalog_now(inner).entries.iter().any(|e| e.router_id() == *m && e.role == Role::Light))
             .filter(|m| !(held && is_light(inner, m)))
-            .filter_map(|m| memory_of(inner, &m))
+            .filter_map(|m| catalog_now(inner).entries.iter().find(|e| e.router_id() == m).map(|e| planned_memory_of(inner, e)))
             .sum()
     };
     let cap = if inner.pressure_capped.load(Ordering::SeqCst) { 1 } else { e.slots.max(1) };
@@ -757,7 +1002,9 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
         .entries
         .iter()
         .map(|e| match e.role {
-            Role::Heavy if !loaded(&e.router_id()) => planned_slots(inner, e, models, Some(reading)).map_or_else(|| memory_of(inner, &e.router_id()).unwrap_or(0.0), |(n, ..)| crate::catalog::entry_memory_gb(e, n)),
+            Role::Heavy if !loaded(&e.router_id()) => planned_slots(inner, e, models, Some(reading)).map_or_else(|| planned_memory_of(inner, e), |(n, ..)| crate::catalog::entry_memory_gb(e, n)),
+            // A model not loaded is judged at its planned window: the policy chooses a smaller one.
+            _ if !loaded(&e.router_id()) => planned_memory_of(inner, e),
             _ => memory_of(inner, &e.router_id()).unwrap_or(0.0),
         })
         .collect();
@@ -771,6 +1018,9 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
             let id = e.router_id();
             let k = keep.get(&id);
             Some(crate::policy::Model {
+                name: if e.file.is_some() { level_model_name(e) } else { e.title() },
+                ctx: e.ctx,
+                windows: windows_of(e),
                 loaded: loaded(&id),
                 busy: k.is_some_and(|k| k.inflight > 0),
                 resident: plan.as_ref().is_some_and(|p| p.is_resident(&id)),
@@ -786,7 +1036,7 @@ fn view(inner: &Inner, models: &[(String, String)]) -> crate::policy::View {
         .collect();
     // One model in memory: an open job holds Light out too (its level is the job's; a chat on Light
     // then goes to it instead of sending it away mid-job), with nothing unloaded for it.
-    let job_open = inner.cfg.one_model && inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|opened| opened.elapsed() < JOB_HOLD_MAX);
+    let job_open = inner.cfg.one_model && open_jobs(inner) > 0;
     crate::policy::View { budget_gb: inner.cfg.memory_budget_gb, models, reading, light_held: inner.light_held.load(Ordering::SeqCst) || job_open }
 }
 
@@ -799,8 +1049,14 @@ fn loaded_now(inner: &Inner, models: &[(String, String)], id: &str) -> bool {
 
 /// The router's models from one short look, never a wait for a router that is starting.
 fn models_at_a_glance(inner: &Inner) -> Option<Vec<(String, String)>> {
-    let listed = http::call(inner.cfg.router_port, "GET", "/models", None, Some(Duration::from_secs(2))).ok().filter(|r| r.status == 200).and_then(|r| r.read_all().ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok())?;
-    Some(models_in(&listed))
+    let models = models_in(&models_at_a_glance_raw(inner)?);
+    remember_router(inner, &models);
+    Some(models)
+}
+
+/// [`models_at_a_glance`] as the router answered it.
+fn models_at_a_glance_raw(inner: &Inner) -> Option<Value> {
+    http::call(inner.cfg.router_port, "GET", "/models", None, Some(Duration::from_secs(2))).ok().filter(|r| r.status == 200).and_then(|r| r.read_all().ok()).and_then(|b| serde_json::from_slice::<Value>(&b).ok())
 }
 
 /// What macOS reads now, recorded with the GB the engine's own models hold, and the lowest of the
@@ -824,14 +1080,15 @@ pub fn internal_call(body: &Value) -> bool {
 
 /// One model in memory: `by`, a chat level not loaded, takes the place of the chat levels in `leave`.
 /// They unload, then `by` loads at once, and engine.log says how long each part took (the person
-/// waits for both). False when this is not a switch of levels: the request loads `by` as usual.
-fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[String]) -> bool {
+/// waits for both). False when this is not a switch of levels: the request loads `by` as usual. Err
+/// when a level did not leave ([`send_away`]): `by` is not loaded beside it.
+fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[String]) -> Result<bool, String> {
     let chat = |id: &str| v.model(id).is_some_and(|m| m.role.chat());
     if !chat(by) || v.model(by).is_some_and(|m| m.loaded) || !leave.iter().any(|m| chat(m)) {
-        return false;
+        return Ok(false);
     }
     let started = Instant::now();
-    send_away(inner, v, by, leave);
+    send_away(inner, v, by, leave)?;
     let unloaded = started.elapsed().as_secs_f64();
     choose_slots(inner, by);
     let loading_from = Instant::now();
@@ -841,11 +1098,11 @@ fn level_switch(inner: &Inner, v: &crate::policy::View, by: &str, leave: &[Strin
     match outcome {
         Ok(()) => {
             eprintln!("[earendel-engine] level switch {from} -> {by}: unloaded in {unloaded:.1} s, loaded in {loaded:.1} s, {:.1} s in all", started.elapsed().as_secs_f64());
-            true
+            Ok(true)
         }
         Err(err) => {
             eprintln!("[earendel-engine] level switch {from} -> {by}: unloaded in {unloaded:.1} s, load failed after {loaded:.1} s ({err}); the request loads it");
-            false
+            Ok(false)
         }
     }
 }
@@ -863,15 +1120,24 @@ fn policy_log(inner: &Inner) {
 }
 
 /// Unloads the idle models a decision sends away so `id` loads; a resident leaves only for the
-/// person's choice or, Light, for Heavy.
-fn send_away(inner: &Inner, v: &crate::policy::View, id: &str, unload_ids: &[String]) {
+/// person's choice or, Light, for Heavy. Err when one did not leave (the router refused its unload,
+/// audit 2026-11-29 #12): `id` must not load beside it, and the sentence says what happened and what
+/// to do; the model still counts as loaded for the next decision.
+fn send_away(inner: &Inner, v: &crate::policy::View, id: &str, unload_ids: &[String]) -> Result<(), String> {
     for m in unload_ids {
         let how = if v.model(m).is_some_and(|x| x.resident) { "unloaded explicitly" } else { "unloaded" };
         let gb = v.model(m).map_or(0.0, |x| x.gb);
         eprintln!("[earendel-engine] {m} {how} to make room for {id} ({gb:.1} GB; {} GB read)", v.reading.strict_gb.map_or("?".into(), |a| format!("{a:.1}")));
-        unload(inner, m);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(m.clone(), Instant::now());
+        if let Err(why) = unload(inner, m) {
+            return Err(trf!("{} non si carica: {} non ha lasciato la memoria ({}). Riprova tra poco; se succede ancora, riavvia Earendel.", label_of(inner, id), label_of(inner, m), why));
+        }
     }
+    Ok(())
+}
+
+/// What the person calls the catalog model with router id `id` (its level), else the id.
+fn label_of(inner: &Inner, id: &str) -> String {
+    catalog_now(inner).entries.iter().find(|e| e.router_id() == id).map(|e| e.role.label().to_string()).unwrap_or_else(|| id.to_string())
 }
 
 /// A request is about to load `id` (the router loads it with the request): engine.log says so with
@@ -894,20 +1160,22 @@ fn keep_forever(inner: &Inner, id: &str) {
 
 /// Before `id` is used by a caller that did not ask [`crate::policy::Policy::admit`]: the idle models
 /// the policy sends away so it fits ([`crate::policy::Policy::room_for`]), none when it cannot fit.
-fn make_room(inner: &Inner, id: &str, explicit: bool) {
+/// Err when one of them did not leave ([`send_away`], audit 2026-11-29 #12): `id` must not load
+/// beside it, so the caller refuses its request (or skips its load) with the sentence.
+fn make_room(inner: &Inner, id: &str, explicit: bool) -> Result<(), String> {
     if inner.cfg.memory_budget_gb.is_none() && inner.cfg.available_memory.is_none() {
-        return;
+        return Ok(());
     }
-    let Ok(models) = router_models(inner) else { return };
+    let Ok(models) = router_models(inner) else { return Ok(()) };
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
-        return;
+        return Ok(());
     }
     if inner.light_held.load(Ordering::SeqCst) && is_light(inner, id) {
         eprintln!("[earendel-engine] {id} loaded on request during a job (a chat message)");
     }
     let v = view(inner, &models);
     let leave = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).room_for(&v, id, explicit);
-    send_away(inner, &v, id, &leave);
+    send_away(inner, &v, id, &leave)
 }
 
 /// macOS's memory pressure held at "warn" or worse for [`FacadeConfig::pressure_hold`]: an idle
@@ -954,9 +1222,11 @@ fn relieve_pressure(inner: &Inner) {
         }
         if idle {
             eprintln!("[earendel-engine] memory pressure held {:.0} s: {id} unloaded, back with one slot", started.elapsed().as_secs_f64());
-            inner.pressure_capped.store(true, Ordering::SeqCst);
-            unload(inner, &id);
-            *since = None;
+            // Refused: the pressure still holds, and the next tick tries again.
+            if unload(inner, &id).is_ok() {
+                inner.pressure_capped.store(true, Ordering::SeqCst);
+                *since = None;
+            }
         } else {
             let mut step = inner.step_down.lock().unwrap_or_else(|e| e.into_inner());
             if step.is_none() {
@@ -983,9 +1253,43 @@ fn stand_in_leaves(inner: &Inner) {
         return;
     }
     eprintln!("[earendel-engine] {id} unloaded: it stood in for another level and is not the level in use; it comes back with one slot");
-    inner.pressure_capped.store(true, Ordering::SeqCst);
-    unload(inner, &id);
-    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+    match unload(inner, &id) {
+        Ok(()) => inner.pressure_capped.store(true, Ordering::SeqCst),
+        // Still loaded: it leaves at a later tick.
+        Err(_) => *inner.stand_in.lock().unwrap_or_else(|e| e.into_inner()) = Some(id),
+    }
+}
+
+/// Light a job could not send away when it opened ([`job_open`]): busy then, it leaves once its
+/// requests end; refused by the router (audit 2026-11-29 #12), it is tried again every
+/// [`unload_retry`] until it leaves. A job that ended, or a Light no longer loaded, ends it.
+fn held_light_leaves(inner: &Inner) {
+    // Its lock is never held while waiting for the room lock ([`job_open`] takes it with the room held).
+    let set = |at: Option<Instant>| *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) = at;
+    let Some(at) = *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+    if !inner.light_held.load(Ordering::SeqCst) {
+        return set(None);
+    }
+    if Instant::now() < at {
+        return;
+    }
+    let Some(light_id) = catalog_now(inner).entries.iter().find(|e| e.role == Role::Light).map(Entry::router_id) else { return set(None) };
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(models) = router_models(inner) else { return };
+    if !loaded_now(inner, &models, &light_id) {
+        return set(None);
+    }
+    // A chat message answered by Light now: tried at the next tick after it.
+    if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&light_id).is_some_and(|k| k.inflight > 0) {
+        return;
+    }
+    match unload(inner, &light_id) {
+        Ok(()) => {
+            eprintln!("[earendel-engine] {light_id} unloaded for the job on a later try");
+            set(None);
+        }
+        Err(_) => set(Instant::now().checked_add(unload_retry(inner))),
+    }
 }
 
 /// Heavy waiting to step down ([`relieve_pressure`]) and idle now: unloaded, back with one slot.
@@ -1000,8 +1304,10 @@ fn step_down_when_idle(inner: &Inner) -> bool {
     *step = None;
     drop(step);
     eprintln!("[earendel-engine] {id} unloaded {:.0} s after held pressure called for it, once its requests ended: back with one slot", since.elapsed().as_secs_f64());
-    unload(inner, &id);
-    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+    // A refusal is in engine.log and the requests waiting for the step-down go on with the slots it
+    // has; it is not dropped: while the pressure holds, [`relieve_pressure`]'s next tick finds this
+    // Heavy idle with its slots and sends it away again (its hold already passed), until it leaves.
+    let _ = unload(inner, &id);
     true
 }
 
@@ -1017,21 +1323,75 @@ fn wait_for_step_down(inner: &Inner, id: &str) {
     }
 }
 
-/// A developer job open longer than this no longer holds Light out (a host that never closed it).
+/// One developer job open in the engine (audit 2026-11-29, #7). The host's jobs come with their id
+/// and their host (`{"id": …, "owner": …}` on open and close; the owner is the host's port, the same
+/// after a restart). Such a job stays open until its close, until its host's declaration
+/// (`POST /earendel/jobs/declare`, sent when the host starts and every minute) no longer lists it, or
+/// until that host has been silent for `job_declare_max`: a job of any length keeps its hold, a
+/// crashed host's jobs end when it starts again (or when nothing restarts it), and another host
+/// never ends them. A job without an owner (an older caller) ends `job_hold_max` after its last
+/// model request.
+#[derive(Debug, Clone)]
+struct JobOpen {
+    id: Option<String>,
+    owner: Option<String>,
+    /// The opening, then its owner's last declaration listing it; without an owner, the last model
+    /// request ([`touch_jobs`]).
+    seen: Instant,
+}
+
+/// A short printable name (a job's `id`, its host's `owner`), or none.
+fn short_name(v: &Value) -> Option<String> {
+    v.as_str().map(str::trim).filter(|id| !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control)).map(str::to_string)
+}
+
+/// A developer job without an owner no longer holds Light out after this long without a request.
 const JOB_HOLD_MAX: Duration = Duration::from_secs(3 * 3600);
+/// A host that declared nothing for this long (five of its declarations) no longer holds jobs open.
+const JOB_DECLARE_MAX: Duration = Duration::from_secs(5 * 60);
 
 fn is_light(inner: &Inner, id: &str) -> bool {
     catalog_now(inner).entries.iter().any(|e| e.router_id() == id && e.role == Role::Light)
 }
 
-/// Whether Light is still kept out for open jobs; holds older than [`JOB_HOLD_MAX`] are dropped.
+/// Developer jobs open now, wherever jobs are counted (audit 2026-11-29: they were dropped only
+/// while Light was held out, so a job never closed kept the engine busy for good in one-model mode).
+/// A job whose host has been silent for `job_declare_max` is dropped; one without a host, after
+/// `job_hold_max` without a model request ([`JobOpen`]).
+fn open_jobs(inner: &Inner) -> usize {
+    let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+    jobs.retain(|j| j.seen.elapsed() < if j.owner.is_some() { inner.cfg.job_declare_max } else { inner.cfg.job_hold_max });
+    jobs.len()
+}
+
+/// The open jobs as (owner, job id), after [`open_jobs`] dropped the ended ones.
+fn open_job_ids(inner: &Inner) -> Vec<(String, String)> {
+    open_jobs(inner);
+    inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().filter_map(|j| Some((j.owner.clone()?, j.id.clone()?))).collect()
+}
+
+/// A cloud hold bound to a host's job stays while that host has the job open (`<pid>-<n>` ids
+/// under its owner name, opened and declared by the host); one whose host is gone is dropped.
+fn prune_cloud_holds(inner: &Inner) {
+    let Some(cloud) = &inner.cfg.cloud else { return };
+    let open = open_job_ids(inner);
+    cloud.prune_holds(&|owner, host| open.iter().any(|(o, id)| o == owner && id.strip_prefix(host).is_some_and(|rest| rest.starts_with('-'))));
+}
+
+/// A model request starts or ends: the holds of the jobs without a host run again from now.
+/// Requests carry no job id, so any request refreshes every such job; one the host never closed
+/// still goes `job_hold_max` after the last request. A job with a host lives by its declarations.
+fn touch_jobs(inner: &Inner) {
+    let now = Instant::now();
+    inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().filter(|j| j.owner.is_none()).for_each(|j| j.seen = now);
+}
+
+/// Whether Light is still kept out for open jobs; holds older than `job_hold_max` are dropped.
 fn light_still_held(inner: &Inner) -> bool {
     if !inner.light_held.load(Ordering::SeqCst) {
         return false;
     }
-    let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-    jobs.retain(|opened| opened.elapsed() < JOB_HOLD_MAX);
-    if jobs.is_empty() {
+    if open_jobs(inner) == 0 {
         inner.light_held.store(false, Ordering::SeqCst);
         eprintln!("[earendel-engine] job hold expired: Light may load again");
         return false;
@@ -1058,8 +1418,7 @@ fn reload_with_room(inner: &Inner, why: &str) {
         return;
     }
     eprintln!("[earendel-engine] {id} unloaded to load again with {planned} slots ({why}; {now} now)");
-    unload(inner, &id);
-    inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Instant::now());
+    let _ = unload(inner, &id);
 }
 
 /// A developer job opens (the host, before its first model call). Light only serves the chat, so
@@ -1068,10 +1427,15 @@ fn reload_with_room(inner: &Inner, why: &str) {
 /// Heavy that would get more slots without Light beside it is unloaded to load again with them
 /// (final22: Light's 11 GB stayed loaded, unused, while four helpers waited for Heavy's one slot).
 /// A chat message during the job loads Light on request, as always.
-fn job_open(inner: &Inner) {
+fn job_open(inner: &Inner, id: Option<String>, owner: Option<String>) {
     let open = {
         let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        jobs.push(Instant::now());
+        if let Some(j) = id.as_ref().and_then(|id| jobs.iter_mut().find(|j| j.id.as_ref() == Some(id) && j.owner == owner)) {
+            j.seen = Instant::now();
+            eprintln!("[earendel-engine] job {} opened again ({} open): counted once", id.as_deref().unwrap_or(""), jobs.len());
+            return;
+        }
+        jobs.push(JobOpen { id, owner, seen: Instant::now() });
         jobs.len()
     };
     if inner.light_held.load(Ordering::SeqCst) {
@@ -1107,11 +1471,18 @@ fn job_open(inner: &Inner) {
     let light_id = light.router_id();
     if loaded(&light_id) && idle(&light_id) {
         eprintln!("[earendel-engine] job opened ({open} open): {light_id} unloaded for the job (pressure {level}, {} has {slots} slots)", heavy.router_id());
-        unload(inner, &light_id);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(light_id.clone(), Instant::now());
+        if unload(inner, &light_id).is_err() {
+            // Still loaded beside Heavy: tried again a little later while the job holds it out.
+            eprintln!("[earendel-engine] {light_id} is tried again in {:.0} s while the job runs", unload_retry(inner).as_secs_f64());
+            *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now().checked_add(unload_retry(inner));
+        }
     } else {
         eprintln!("[earendel-engine] job opened ({open} open): {light_id} kept out for the job, {} (pressure {level}, {} has {slots} slots)",
             if loaded(&light_id) { "unloaded once idle" } else { "not loaded" }, heavy.router_id());
+        if loaded(&light_id) {
+            // [`held_light_leaves`] waits for its running requests to end, then sends it away.
+            *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+        }
     }
     // A loaded Heavy runs the job as it is: it is never unloaded only for more slots or room (final
     // build, «two»: every job paid «unloaded to load again with the room Light left», 25.4 GB read
@@ -1122,16 +1493,65 @@ fn job_open(inner: &Inner) {
     }
 }
 
-/// A developer job closes. With the last one, Light may load again: [`rewarm`] brings it back when
-/// it fits, and an idle Heavy loaded with Light's room is unloaded so both load again side by side.
-fn job_close(inner: &Inner) {
+/// A developer job closes: the one with that id and host, or without an id the last one opened
+/// without one (an id not open closes nothing else). With the last one, Light may load again.
+fn job_close(inner: &Inner, id: Option<String>, owner: Option<String>) {
     let open = {
         let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
-        jobs.pop();
+        let at = match &id {
+            Some(id) => jobs.iter().position(|j| j.id.as_ref() == Some(id) && j.owner == owner),
+            None => jobs.iter().rposition(|j| j.id.is_none()),
+        };
+        match at {
+            Some(i) => {
+                jobs.remove(i);
+            }
+            None => {
+                eprintln!("[earendel-engine] job close for {}: not open ({} open)", id.as_deref().unwrap_or("a job without id"), jobs.len());
+                return;
+            }
+        }
         jobs.len()
     };
-    if open > 0 || !inner.light_held.swap(false, Ordering::SeqCst) {
+    if open > 0 {
         eprintln!("[earendel-engine] job closed ({open} open)");
+        return;
+    }
+    release_after_jobs(inner);
+}
+
+/// A host's jobs (`POST /earendel/jobs/declare`, `{"owner": …, "ids": [...]}`), sent when it starts
+/// and every minute: they replace that host's jobs. One of its jobs not listed (it crashed and
+/// started again) ends now, a listed one stays open from now, and one not open yet (the engine
+/// restarted) opens. Other hosts' jobs are left as they are.
+fn jobs_declare(inner: &Inner, owner: String, ids: Vec<String>) {
+    let owner = Some(owner);
+    let (dropped, added) = {
+        let mut jobs = inner.jobs.lock().unwrap_or_else(|e| e.into_inner());
+        let before = jobs.len();
+        jobs.retain(|j| j.owner != owner || j.id.as_ref().is_some_and(|id| ids.contains(id)));
+        let dropped = before - jobs.len();
+        let now = Instant::now();
+        jobs.iter_mut().filter(|j| j.owner == owner).for_each(|j| j.seen = now);
+        let added: Vec<String> = ids.iter().filter(|id| !jobs.iter().any(|j| j.owner == owner && j.id.as_ref() == Some(*id))).cloned().collect();
+        (dropped, added)
+    };
+    if dropped > 0 {
+        eprintln!("[earendel-engine] the host on {} declared {} job(s): {dropped} no longer open (a host that ended without closing them)", owner.as_deref().unwrap_or(""), ids.len());
+    }
+    for id in added {
+        job_open(inner, Some(id), owner.clone());
+    }
+    if open_jobs(inner) == 0 && dropped > 0 {
+        release_after_jobs(inner);
+    }
+}
+
+/// No job is open any more: Light may load again. [`rewarm`] brings it back when it fits, and an
+/// idle Heavy loaded with Light's room is unloaded so both load again side by side.
+fn release_after_jobs(inner: &Inner) {
+    if !inner.light_held.swap(false, Ordering::SeqCst) {
+        eprintln!("[earendel-engine] job closed (0 open)");
         return;
     }
     let cat = catalog_now(inner);
@@ -1151,8 +1571,7 @@ fn job_close(inner: &Inner) {
     };
     if !loaded(&light_id) && loaded(&heavy_id) && heavy_idle && room_for_light {
         eprintln!("[earendel-engine] job closed: {heavy_id} unloaded so {light_id} fits again; both load again");
-        unload(inner, &heavy_id);
-        inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).insert(heavy_id, Instant::now());
+        let _ = unload(inner, &heavy_id);
     } else {
         eprintln!("[earendel-engine] job closed: {light_id} may load again");
     }
@@ -1174,7 +1593,7 @@ fn job_reply(inner: &Inner) -> Response {
     let models: serde_json::Map<String, Value> = catalog_now(inner).entries.iter().map(|e| (e.name.clone(), json!(slots(e)))).collect();
     let cat = catalog_now(inner);
     let limited: Vec<&str> = cat.entries.iter().filter(|e| slots(e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
-    let open = inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).len();
+    let open = open_jobs(inner);
     Response::json(200, &json!({"jobs": open, "light_held": inner.light_held.load(Ordering::SeqCst), "light_yields": light_yields(inner), "models": models, "memory_limited": limited}))
 }
 
@@ -1206,9 +1625,15 @@ fn rewarm(inner: &Inner) {
     if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).values().any(|k| k.inflight > 0) {
         return;
     }
-    send_away(inner, &v, &id, &leave);
+    if let Err(why) = send_away(inner, &v, &id, &leave) {
+        eprintln!("[earendel-engine] {id} not loaded again: {why}");
+        return;
+    }
+    if v.model(&id).is_some_and(|m| !m.loaded) {
+        apply_window(inner, &id);
+    }
     choose_slots(inner, &id);
-    let need = v.model(&id).map_or(0.0, |m| m.gb);
+    let need = memory_of(inner, &id).unwrap_or_else(|| v.model(&id).map_or(0.0, |m| m.gb));
     let used: f64 = v.models.iter().filter(|m| m.loaded).map(|m| m.gb).sum();
     eprintln!("[earendel-engine] {id} loaded again ({need:.1} GB, {used:.1} GB loaded)");
     if let Err(err) = load(inner, &id) {
@@ -1225,43 +1650,92 @@ struct InFlight<'a> {
 }
 
 impl<'a> InFlight<'a> {
-    fn new(inner: &'a Inner, id: &str, requested: &Value) -> InFlight<'a> {
+    fn new(inner: &'a Inner, id: &str, requested: &Value) -> Result<InFlight<'a>, String> {
         InFlight::enter(inner, id, requested, false)
     }
 
     /// A preload: the person asked for this model, so it may send Heavy away ([`make_room`]).
-    fn preload(inner: &'a Inner, id: &str, requested: &Value) -> InFlight<'a> {
+    fn preload(inner: &'a Inner, id: &str, requested: &Value) -> Result<InFlight<'a>, String> {
         InFlight::enter(inner, id, requested, true)
     }
 
-    fn enter(inner: &'a Inner, id: &str, requested: &Value, explicit: bool) -> InFlight<'a> {
+    /// Err when a model sent away to make room for `id` did not leave ([`make_room`]): nothing is
+    /// marked, and the caller must not use `id` (the router would load it beside that model).
+    fn enter(inner: &'a Inner, id: &str, requested: &Value, explicit: bool) -> Result<InFlight<'a>, String> {
         wait_for_step_down(inner, id);
-        {
+        touch_jobs(inner);
+        let (fresh, used_before) = {
             let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+            let fresh = !keep.contains_key(id);
             let k = keep.entry(id.into()).or_default();
             k.inflight += 1;
-            k.last_used = Some(Instant::now());
-        }
+            (fresh, k.last_used.replace(Instant::now()))
+        };
         {
             let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
             choose_slots(inner, id);
-            make_room(inner, id, explicit);
+            if let Err(why) = make_room(inner, id, explicit) {
+                eprintln!("[earendel-engine] {id} not used: {why}");
+                // The mark undone as it was: no deadline set, no keep left for a model never used.
+                let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(k) = keep.get_mut(id) {
+                    k.inflight = k.inflight.saturating_sub(1);
+                    if k.inflight == 0 {
+                        k.last_used = used_before;
+                    }
+                    if fresh && k.inflight == 0 && !k.forever && k.deadline.is_none() {
+                        keep.remove(id);
+                    }
+                }
+                return Err(why);
+            }
             // The router loads it with this request if it is not loaded.
             inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         }
-        InFlight { inner, id: id.into(), keep: keep_alive(requested) }
+        Ok(InFlight { inner, id: id.into(), keep: keep_alive(requested) })
+    }
+}
+
+impl InFlight<'_> {
+    /// The same mark, owned, for a stream that outlives this call: never let go in between, where
+    /// a `keep_alive: 0` or a step-down would unload the model answering (audit 2026-11-29).
+    fn hold(self, inner: Arc<Inner>) -> HeldInFlight {
+        let mut me = std::mem::ManuallyDrop::new(self);
+        HeldInFlight { inner, id: std::mem::take(&mut me.id), keep: me.keep }
+    }
+}
+
+/// [`InFlight`] moved into a streamed answer ([`InFlight::hold`]).
+struct HeldInFlight {
+    inner: Arc<Inner>,
+    id: String,
+    keep: Option<Option<Duration>>,
+}
+
+impl Drop for HeldInFlight {
+    fn drop(&mut self) {
+        leave(&self.inner, &self.id, self.keep);
     }
 }
 
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        let default = self.inner.cfg.keep_alive_default;
-        let job_open = !self.inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+        leave(self.inner, &self.id, self.keep);
+    }
+}
+
+/// A request on `id` ends: its deadline from `requested_keep` ([`keep_alive`]), unloaded at once
+/// for a zero one when no other request runs.
+fn leave(inner: &Inner, id: &str, requested_keep: Option<Option<Duration>>) {
+    {
+        let default = inner.cfg.keep_alive_default;
+        touch_jobs(inner);
+        let job_open = open_jobs(inner) > 0;
         let unload_now = {
-            let mut keep = self.inner.keep.lock().unwrap_or_else(|e| e.into_inner());
-            let k = keep.entry(self.id.clone()).or_default();
+            let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+            let k = keep.entry(id.to_string()).or_default();
             k.inflight = k.inflight.saturating_sub(1);
-            match self.keep {
+            match requested_keep {
                 Some(None) => {
                     k.forever = true;
                     k.deadline = None;
@@ -1281,22 +1755,22 @@ impl Drop for InFlight<'_> {
                 }
             }
             // The documents model goes soon after its last use, whatever the caller asked.
-            let embedding = catalog_now(&self.inner).entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == self.id);
+            let embedding = catalog_now(inner).entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == id);
             if embedding {
-                let soon = Instant::now().checked_add(self.inner.cfg.embedding_idle);
+                let soon = Instant::now().checked_add(inner.cfg.embedding_idle);
                 if k.forever || k.deadline.is_none_or(|d| soon.is_some_and(|s| d > s)) {
                     k.forever = false;
                     k.deadline = soon;
                 }
             }
-            let now = matches!(self.keep, Some(Some(d)) if d.is_zero()) && k.inflight == 0;
+            let now = matches!(requested_keep, Some(Some(d)) if d.is_zero()) && k.inflight == 0;
             if now {
-                keep.remove(&self.id);
+                keep.remove(id);
             }
             now
         };
-        if unload_now {
-            unload(self.inner, &self.id);
+        if unload_now && unload(inner, id).is_err() {
+            retry_unload_later(inner, id);
         }
     }
 }
@@ -1338,25 +1812,49 @@ fn on_request(inner: &Inner, e: &Entry) -> bool {
         && inner.cfg.store.resolve(e).is_err()
 }
 
+/// A model whose file failed its checksum and was removed (the start's check, audit 2026-11-29 #8)
+/// is downloaded again now, as a level the person chose is ([`request_download`]): its row says
+/// `why` until it is downloaded, a failure is tried again, a pause ends it and the bar's resume
+/// starts it again. With downloads off its row fails with `why` and what to do instead.
+fn repair(inner: &Arc<Inner>, name: &str, why: &str) {
+    let Some(e) = catalog_now(inner).entries.iter().find(|e| e.name == name).cloned() else { return };
+    if inner.cfg.registry.is_empty() {
+        inner.cfg.downloads.fail(&e.name, &trf!("{}. I download sono spenti su questo Mac: con \"allow_pull\": true in model-engine.json e un riavvio di Earendel si scarica di nuovo.", why));
+        return;
+    }
+    inner.cfg.downloads.set_note(&e.name, Some(why));
+    inner.repairs.lock().unwrap_or_else(|p| p.into_inner()).insert(e.name.clone());
+    request_download_because(inner, &e, "its file failed its checksum");
+}
+
 /// The person chose `e` (the chat's model selector, Impostazioni › Modelli): its download starts now,
 /// with its progress in `/earendel/downloads` and in the stand-in's note. One thread per model; a
 /// failure is tried again after `retry_after`, as the background's models are; a pause ends it, and
 /// the bar's resume starts it again ([`resume_chosen`]).
 fn request_download(inner: &Arc<Inner>, e: &Entry) {
+    request_download_because(inner, e, "the person chose it");
+}
+
+/// [`request_download`], its log line saying `why`.
+fn request_download_because(inner: &Arc<Inner>, e: &Entry, why: &str) {
     if !inner.chosen.lock().unwrap_or_else(|p| p.into_inner()).insert(e.name.clone()) {
         return;
     }
     if !inner.cfg.downloads.paused() {
         inner.cfg.downloads.set_state(&e.name, State::Downloading);
     }
-    eprintln!("[earendel-engine] {} downloads because the person chose it", e.name);
+    eprintln!("[earendel-engine] {} downloads because {why}", e.name);
     let (inner, e) = (inner.clone(), e.clone());
     let spawned = std::thread::Builder::new().name("download on request".into()).spawn({
         let (inner, e) = (inner.clone(), e.clone());
         move || {
             loop {
-                match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause) {
-                    Ok(()) => break,
+                // No setup check stands before this one (a level chosen in the chat): the background's floor.
+                match pull_tracked(&inner, &e, &mut |_| {}, &inner.cfg.downloads.pause, DOWNLOAD_DISK_FLOOR_GB) {
+                    Ok(()) => {
+                        inner.repairs.lock().unwrap_or_else(|p| p.into_inner()).remove(&e.name);
+                        break;
+                    }
                     Err(err) if err == crate::pull::PAUSED || inner.cfg.downloads.paused() => break,
                     Err(err) => eprintln!("[earendel-engine] download of {} failed: {err}; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs()),
                 }
@@ -1376,9 +1874,11 @@ fn request_download(inner: &Arc<Inner>, e: &Entry) {
     }
 }
 
-/// The bar's resume: a level the person chose and whose download stopped (paused, failed) goes on.
+/// The bar's resume: a level the person chose, or a model being repaired ([`repair`]), whose download
+/// stopped (paused, failed) goes on.
 fn resume_chosen(inner: &Arc<Inner>) {
-    for e in catalog_now(inner).entries.iter().filter(|e| on_request(inner, e)) {
+    let repairs = inner.repairs.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for e in catalog_now(inner).entries.iter().filter(|e| on_request(inner, e) || repairs.contains(&e.name)) {
         if inner.cfg.downloads.get(&e.name).is_some_and(|p| matches!(p.state, State::Paused | State::Failed | State::Downloading)) {
             request_download(inner, e);
         }
@@ -1458,8 +1958,36 @@ fn reasoning_table(inner: &Inner) -> Value {
 /// answer limit was before 2026-11-29 (a wait, not the length of an answer).
 pub const WAIT_LIMIT: Duration = Duration::from_secs(900);
 
-/// A full-length answer's time (see FacadeConfig::answer_time_limit).
-pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(crate::catalog::NATIVE_CTX as u64 / 8 + 120);
+/// The longest a working llama-server goes without sending a piece of an answer once it has started
+/// (review of 2026-11-29: the length budget of before, ≈ 9 h, never stopped a stuck server in practice).
+/// The longest gap is one reading step: llama-server reads a prompt in steps of at most the preset's
+/// batch-size (512 tokens) and reports each one (`return_progress`); at the slowest reading measured
+/// (80 tokens/s, core reasoning::READ_TOKENS_PER_S) a step takes 6.4 s, and ten times that for a Mac in
+/// swap (generation fell from ≈ 55 to 8 tokens/s, LEARNINGS 2026-11): 64 s. Generating, a token comes
+/// far more often. Before the first piece a model load may come first: `load_timeout` (900 s) more.
+pub const SILENCE_BETWEEN: Duration = Duration::from_secs(READ_STEP_TOKENS * SWAP_SLOWDOWN / SLOWEST_READ_TOKENS_PER_S);
+/// The preset's batch-size (preset.rs, role_files.rs): one reading step of llama-server.
+const READ_STEP_TOKENS: u64 = 512;
+/// The slowest prompt reading measured, tokens per second (core reasoning::READ_TOKENS_PER_S).
+const SLOWEST_READ_TOKENS_PER_S: u64 = 80;
+/// How much slower a step may run while the Mac swaps (≈ 7× measured, rounded up).
+const SWAP_SLOWDOWN: u64 = 10;
+
+/// The silence a request to llama-server for `id` may keep ([`FacadeConfig::silence_between`]): a model
+/// load before its first piece, and a wait behind the model's other requests in flight (each watched
+/// the same way), which do not count; nor does the time the router is still loading the model (from
+/// memory, [`loading_now`]): a load is never cut by the load timeout (9ce7cd04).
+fn silence(inner: &Arc<Inner>, id: &str) -> http::Silence {
+    let (inner2, id2) = (inner.clone(), id.to_string());
+    http::Silence {
+        first: inner.cfg.load_timeout + inner.cfg.silence_between,
+        between: inner.cfg.silence_between,
+        queued: Some(Box::new(move || {
+            inner2.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id2).is_some_and(|k| k.inflight > 1)
+                || loading_now(&inner2).contains(&id2)
+        })),
+    }
+}
 
 fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
     if r.entry.embedding {
@@ -1490,7 +2018,7 @@ fn modified_at(r: &Resolved) -> String {
 
 fn details(inner: &Inner, r: &Resolved) -> Value {
     let family = metadata(inner, r).and_then(|m| m.get("general.architecture").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
-    json!({"parent_model": "", "format": "gguf", "family": family, "families": [family], "parameter_size": "", "quantization_level": "Q4_K_M"})
+    json!({"parent_model": "", "format": "gguf", "family": family, "families": [family], "parameter_size": "", "quantization_level": entry_quantization(&r.entry)})
 }
 
 fn tag_of(inner: &Inner, name: &str, r: &Resolved) -> Value {
@@ -1544,8 +2072,10 @@ fn ps(inner: &Inner) -> Response {
         let cat = catalog_now(inner);
         let Some(e) = cat.entries.iter().find(|e| e.router_id() == id) else { continue };
         let Ok(r) = inner.cfg.store.resolve(e) else { continue };
-        // What it takes: llama-server's own measure with the slots it has now (memory_gb).
-        let size = (crate::catalog::entry_memory_gb(e, slots_of(inner, e)) * 1e9) as u64;
+        // What it takes: llama-server's own measure with the slots it has now (memory_gb), at the smaller
+        // window of its last load when it has one.
+        let window = inner.window_now.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|w| w.1);
+        let size = (window.unwrap_or_else(|| crate::catalog::entry_memory_gb(e, slots_of(inner, e))) * 1e9) as u64;
         let expires = match keep.get(&id) {
             Some(k) if k.forever => "2318-01-01T00:00:00.000000000Z".to_string(),
             Some(Keep { deadline: Some(d), .. }) => {
@@ -1560,7 +2090,10 @@ fn ps(inner: &Inner) -> Response {
         m["size"] = json!(size);
         m["size_vram"] = json!(size);
         m["expires_at"] = json!(expires);
-        m["context_length"] = json!(e.ctx);
+        m["context_length"] = json!(ctx_now(inner, e));
+        // The host's classifier reasons first only on a model measured to gain from it (a person's
+        // own file in the level is not).
+        m["router_thinks"] = json!(e.router_thinks && e.file.is_none());
         models.push(m);
     }
     Response::json(200, &json!({"models": models}))
@@ -1581,7 +2114,7 @@ fn show(inner: &Inner, body: &Value) -> Response {
     let arch = metadata(inner, &r).and_then(|m| m.get("general.architecture").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
     let mut info = Map::new();
     info.insert("general.architecture".into(), json!(arch));
-    info.insert(format!("{arch}.context_length"), json!(r.entry.ctx));
+    info.insert(format!("{arch}.context_length"), json!(ctx_served(inner, &r.entry)));
     Response::json(
         200,
         &json!({
@@ -1613,7 +2146,10 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
     if let Some(c) = &inner.cfg.slots {
         c.forget(id);
     }
+    let _named = LoadingNow::start(inner, id);
     loading(inner);
+    // A failure still listed from an earlier load is not this one's ([`LoadWatch`]).
+    let failed_before = models_at_a_glance_raw(inner).and_then(|v| load_status(&v, id)).is_some_and(|(_, failed, _)| failed);
     let (status, body) = router_post(inner, "/models/load", &json!({"model": id}))?;
     if status != 200 {
         let text = String::from_utf8_lossy(&body).to_string();
@@ -1621,18 +2157,100 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
             return Err(format!("llama-server could not load {id}: {text}"));
         }
     }
-    let t = Instant::now();
-    while t.elapsed() < inner.cfg.load_timeout {
-        match router_models(inner)?.into_iter().find(|(m, _)| m == id).map(|(_, s)| s) {
-            Some(s) if s == "loaded" => {
+    let mut watch = LoadWatch { failed_before, loading_seen: false };
+    let mut missed: Option<Instant> = None;
+    // No clock ends a load the router is working on (founder: a slow model is never cut, only a
+    // dead process). The load ends when it is loaded, when its server stops ([`LoadWatch`]), when
+    // the router stays silent ([`LOAD_POLLS_MISSED`]), or when nothing at all has been loading for
+    // `load_timeout`: a load the router accepted and never started.
+    let mut busy = Instant::now();
+    loop {
+        // One look that does not answer (the router busy while the model maps) is not a failed load;
+        // a router that stays silent for [`LOAD_POLLS_MISSED`] is.
+        let asked = Instant::now();
+        let listed = match router_get(inner, "/models") {
+            Ok(v) => v,
+            Err(e) if missed.get_or_insert(asked).elapsed() >= LOAD_POLLS_MISSED => return Err(e),
+            Err(_) => {
+                std::thread::sleep(Duration::from_millis(250));
+                continue;
+            }
+        };
+        missed = None;
+        let status = load_status(&listed, id);
+        let models = models_in(&listed);
+        remember_router(inner, &models);
+        // This model, or one it waits behind in the router's queue, is loading: the router works.
+        if models.iter().any(|(_, s)| s == "loading") {
+            busy = Instant::now();
+        }
+        match watch.step(&load_name(&catalog_now(inner), id), status) {
+            Some(Ok(())) => {
                 loading(inner);
                 return Ok(());
             }
-            Some(s) if s == "failed" || s == "error" => return Err(format!("llama-server failed to load {id}")),
-            _ => std::thread::sleep(Duration::from_millis(250)),
+            Some(Err(why)) => return Err(why),
+            None if busy.elapsed() >= inner.cfg.load_timeout => {
+                return Err(format!(
+                    "llama-server never started loading {id}: nothing was loading for {}s after it was asked. Restart Earendel and try again; llama-server.log has the reason.",
+                    inner.cfg.load_timeout.as_secs()
+                ))
+            }
+            None => std::thread::sleep(Duration::from_millis(250)),
         }
     }
-    Err(format!("{id} not loaded after {:?}", inner.cfg.load_timeout))
+}
+
+/// The model a load failure names: its title and the router id (`Inkling 2 Mini (qwen3.6-35b-coding)`),
+/// so the person reads which model's server stopped, not only the level's caller name.
+fn load_name(catalog: &Catalog, id: &str) -> String {
+    catalog.entries.iter().find(|e| e.router_id() == id).map_or_else(|| id.to_string(), |e| format!("{} ({id})", e.title()))
+}
+
+/// How long the looks at `/models` may go unanswered while a model loads, from the first one that
+/// did, before the load fails (each look waits 10 s at most; a router that is gone fails the first).
+const LOAD_POLLS_MISSED: Duration = Duration::from_secs(30);
+
+/// `id`'s status as the router lists it: its value (`loaded`, `loading`, `unloaded`, …), whether its
+/// last load failed, and the exit code of its server. llama-server's router lists a child that
+/// exited while loading as `{"value": "unloaded", "failed": true, "exit_code": N}`, never as "failed".
+fn load_status(listed: &Value, id: &str) -> Option<(String, bool, Option<i64>)> {
+    let m = listed["data"].as_array()?.iter().find(|m| m["id"] == id)?;
+    Some(match &m["status"] {
+        Value::Object(s) => (s.get("value").and_then(Value::as_str).unwrap_or("").to_string(), s.get("failed").and_then(Value::as_bool).unwrap_or(false), s.get("exit_code").and_then(Value::as_i64)),
+        Value::String(s) => (s.clone(), false, None),
+        _ => (String::new(), false, None),
+    })
+}
+
+/// One load as its looks at `/models` show it ([`load_once`]).
+struct LoadWatch {
+    /// The router listed a failure before this load was asked: not this load's until it is seen loading.
+    failed_before: bool,
+    loading_seen: bool,
+}
+
+impl LoadWatch {
+    /// `Some` when the load ended: loaded, or failed with what happened and what to do. `None` while
+    /// it loads, or waits its turn in the router's queue (listed `unloaded`, with no time limit here).
+    fn step(&mut self, id: &str, status: Option<(String, bool, Option<i64>)>) -> Option<Result<(), String>> {
+        const NEXT: &str = "Free memory or choose a smaller model, then try again; llama-server.log has the reason.";
+        let (value, failed, exit_code) = status?;
+        match value.as_str() {
+            "loaded" => Some(Ok(())),
+            "loading" => {
+                self.loading_seen = true;
+                None
+            }
+            "failed" | "error" => Some(Err(format!("llama-server could not load {id}: its server stopped while loading. {NEXT}"))),
+            _ if failed && (self.loading_seen || !self.failed_before) => {
+                let code = exit_code.map_or(String::new(), |c| format!(" (exit code {c})"));
+                Some(Err(format!("llama-server could not load {id}: its server stopped while loading{code}. {NEXT}")))
+            }
+            "unloaded" if self.loading_seen => Some(Err(format!("llama-server could not load {id}: it was loading and is no longer in memory. Try again; llama-server.log has the reason."))),
+            _ => None,
+        }
+    }
 }
 
 /// Reloads of one model whose server died, within [`RELOAD_WINDOW`]: then the error stands.
@@ -1671,7 +2289,8 @@ fn revive_once(inner: &Inner, id: &str) -> bool {
         recent.push(Instant::now());
     }
     eprintln!("[earendel-engine] {id}: its llama-server is gone (connection refused) while the router lists it as loaded; reloading it");
-    unload(inner, id);
+    // A refused unload is in engine.log; the load below says whether the model is back.
+    let _ = unload(inner, id);
     load(inner, id).is_ok()
 }
 
@@ -1710,8 +2329,32 @@ fn upstream_error(status: u16, body: &[u8]) -> Response {
 /// A cloud model's request goes through the cloud gate; when the gate may not or could not send
 /// it, the configured local model answers instead and its answer starts by saying why. Every other
 /// request is the local engine's.
-fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>) -> Response {
+///
+/// A cloud model answers only Earendel itself (`from_earendel`: the request carried the cloud pass,
+/// [`crate::cloud::Cloud::from_earendel`]) and, for a developer job's request, only while a job on
+/// that model holds its estimate ([`crate::cloud::Cloud::job_in_force`]). Any other request for one
+/// is refused before anything leaves the Mac, without a local answer in its place.
+fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>, from_earendel: bool) -> Response {
     let name = body["model"].as_str().unwrap_or("").to_string();
+    if name.starts_with(crate::cloud::PREFIX) && mode == Mode::Generate && body["prompt"].as_str().unwrap_or("").is_empty() {
+        // Open WebUI's load and unload (`keep_alive`, no prompt): nothing to send, nothing to keep.
+        return text_answer(&name, mode, &body, "");
+    }
+    if name.starts_with(crate::cloud::PREFIX) {
+        if let Some(cloud) = &inner.cfg.cloud {
+            if !from_earendel {
+                eprintln!("[earendel-engine] cloud: {name} refused: the request did not come from Earendel");
+                return Response::error(403, tr("i modelli cloud rispondono solo a Earendel: questa richiesta non porta la chiave di Earendel, quindi niente è uscito dal Mac"));
+            }
+            if job_request(&body) {
+                prune_cloud_holds(inner);
+            }
+            if job_request(&body) && !cloud.job_in_force(&name) {
+                eprintln!("[earendel-engine] cloud: {name} refused: no job on it holds its estimate");
+                return Response::error(403, tr("nessun lavoro di Earendel su questo modello cloud è in corso con il consenso per il progetto, quindi niente è uscito dal Mac"));
+            }
+        }
+    }
     if name.starts_with(crate::cloud::PREFIX) && crate::prewarm::is_prewarm(&body) {
         // Nothing to read ahead on the Mac for a cloud model.
         return text_answer(&name, mode, &body, "");
@@ -1720,7 +2363,14 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
         return complete_local(inner, body, mode, peer, None);
     }
     let started = match &inner.cfg.cloud {
-        Some(cloud) => cloud.start(&name, &body, mode),
+        Some(cloud) => {
+            // The cloud's copy: a fallback to the local model below starts from the request as sent.
+            let mut sent = body.clone();
+            if mode == Mode::Chat && answer_now(&mut sent, true) {
+                eprintln!("[earendel-engine] {MAX_TOOL_ROUNDS} tool rounds in this turn: {name} answers without another call");
+            }
+            cloud.start(&name, &sent, mode)
+        }
         None => Err(tr("i modelli cloud non sono disponibili in questo motore").to_string()),
     };
     match started {
@@ -1741,32 +2391,41 @@ fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::n
 /// an error and no answer: live test final15, six web searches in a row).
 pub const MAX_TOOL_ROUNDS: usize = 4;
 
-/// The chat's web tools (Open WebUI's): the rounds [`answer_now`] counts.
-const CHAT_WEB_TOOLS: [&str; 2] = ["search_web", "fetch_url"];
+/// A request of a developer job's tool loop (the job crate's [`earendel_job::ollama::JOB_MARK`]):
+/// one long turn of tool calls, whose tools are never taken away. The mark stays in the engine:
+/// the requests built for llama-server and the cloud providers carry only the fields they name.
+fn job_request(body: &Value) -> bool {
+    body[earendel_job::ollama::JOB_MARK] == json!(true)
+}
 
-/// A chat turn that already made [`MAX_TOOL_ROUNDS`] rounds of web searches since the person's last
-/// message goes to the model without tools, with a note to answer from what it found. Only rounds
-/// whose calls are all the chat's web tools count: a developer job is one long turn of other tools
-/// (live test final20: seventeen job requests went out without tools).
-fn answer_now(body: &mut Value) -> bool {
+/// A chat turn that already made [`MAX_TOOL_ROUNDS`] rounds of tool calls since the person's last
+/// message is asked to answer from what it found, so it never reaches Open WebUI's stop at six
+/// («Tool-call limit reached», no text: live test final15, collaudo-finale g4 and h1, LEARNINGS
+/// final27y). Every round counts, whatever its tools. A job's request ([`job_request`], live test
+/// final20: seventeen job requests went out without tools) keeps its tools.
+///
+/// The local engine gets the request without tools. A cloud provider (`keep_tools`) gets them still
+/// defined with `tool_choice` "none": Anthropic refuses `tool_use` blocks without their tools, and
+/// every provider's translation turns "none" into its own form (audit 2026-11-29: cloud requests
+/// skipped this stop, and a chat with web search off was not recognised as a chat).
+fn answer_now(body: &mut Value, keep_tools: bool) -> bool {
+    if job_request(body) {
+        return false;
+    }
     let Some(messages) = body["messages"].as_array() else { return false };
     let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
-    let web_round = |m: &Value| {
-        m["role"] == "assistant"
-            && m["tool_calls"].as_array().is_some_and(|calls| {
-                !calls.is_empty() && calls.iter().all(|c| c["function"]["name"].as_str().is_some_and(|n| CHAT_WEB_TOOLS.contains(&n)))
-            })
-    };
-    let rounds = messages[start..].iter().filter(|m| web_round(m)).count();
+    let rounds = messages[start..].iter().filter(|m| m["role"] == "assistant" && m["tool_calls"].as_array().is_some_and(|c| !c.is_empty())).count();
     if rounds < MAX_TOOL_ROUNDS || body.get("tools").is_none_or(|t| t.as_array().is_none_or(Vec::is_empty)) {
         return false;
     }
-    if let Some(o) = body.as_object_mut() {
+    if keep_tools {
+        body["tool_choice"] = json!("none");
+    } else if let Some(o) = body.as_object_mut() {
         o.remove("tools");
     }
     if let Some(messages) = body["messages"].as_array_mut() {
         // A user message: the chat templates refuse a system message anywhere but first.
-        messages.push(json!({"role": "user", "content": "No more tool calls in this turn: answer now from the results above, name the sources you used and say what remains uncertain."}));
+        messages.push(json!({"role": "user", "content": "No more tool calls in this turn: answer now from the results above, name the sources or tools you used and say what remains uncertain."}));
     }
     true
 }
@@ -1777,24 +2436,29 @@ const CHAT_PAGE_TOOL: &str = "fetch_url";
 /// both reads the same and the cached prompt stays the same from round to round.
 const PAGE_CUT_MARK: &str = "\n\n[Content truncated...]";
 
-/// A chat turn reads at most [`CHAT_PAGES_PER_ANSWER`] pages of [`CHAT_PAGE_CHARS`] characters
-/// (sizes derived from live test final26, see their documentation): since the person's last message
-/// each fetch_url result is cut to the page size, a result past the count is replaced by a short
-/// note, and once the count is reached fetch_url is no longer offered. The same input always gives
-/// the same prompt, so the engine's cached prefix survives the next round. True when it changed
-/// something.
+/// A chat turn reads at most [`CHAT_PAGES_PER_ANSWER`] pages of [`chat_page_chars`] characters for a
+/// model served with `ctx` tokens (a quarter of the context in all; audit 2026-11-29, before: two pages
+/// of 4,000 for every model): since the person's last message each fetch_url result is cut to the page
+/// size, a result past the count is replaced by a short note, and once the count is reached fetch_url
+/// is no longer offered. The same input always gives the same prompt, so the engine's cached prefix
+/// survives the next round. Says whether it changed something, and how many pages of the latest round
+/// were cut (here or already by Open WebUI) or not read, for the note the answer opens with.
 ///
 /// [`CHAT_PAGES_PER_ANSWER`]: earendel_host::chat_server::CHAT_PAGES_PER_ANSWER
-/// [`CHAT_PAGE_CHARS`]: earendel_host::chat_server::CHAT_PAGE_CHARS
-fn limit_pages(body: &mut Value) -> bool {
-    use earendel_host::chat_server::{CHAT_PAGES_PER_ANSWER, CHAT_PAGE_CHARS};
-    let Some(messages) = body["messages"].as_array_mut() else { return false };
+/// [`chat_page_chars`]: earendel_host::chat_server::chat_page_chars
+fn limit_pages(body: &mut Value, ctx: u32) -> PageLimit {
+    use earendel_host::chat_server::{chat_page_chars, CHAT_PAGES_PER_ANSWER};
+    let page_chars = chat_page_chars(ctx);
+    let mut out = PageLimit::default();
+    let Some(messages) = body["messages"].as_array_mut() else { return out };
     let start = messages.iter().rposition(|m| m["role"] == "user").map_or(0, |i| i + 1);
-    let mut changed = false;
+    // The latest round: the tool results after the last assistant message (an earlier round's pages
+    // were noted when that round was answered).
+    let latest = messages.iter().rposition(|m| m["role"] == "assistant").map_or(start, |i| i + 1).max(start);
     let mut pages = 0;
     // The calls a tool message answers, in order (as translate.rs pairs them): by id, else the next.
     let mut pending: Vec<(Option<String>, bool)> = vec![];
-    for m in messages[start..].iter_mut() {
+    for (index, m) in messages.iter_mut().enumerate().skip(start) {
         if m["role"] == "assistant" {
             if let Some(calls) = m["tool_calls"].as_array().filter(|c| !c.is_empty()) {
                 pending = calls.iter().map(|c| (c["id"].as_str().map(str::to_string), c["function"]["name"] == CHAT_PAGE_TOOL)).collect();
@@ -1814,37 +2478,83 @@ fn limit_pages(body: &mut Value) -> bool {
         }
         pages += 1;
         let Some(text) = m["content"].as_str() else { continue };
+        let now = index >= latest;
         let kept = if pages > CHAT_PAGES_PER_ANSWER {
+            out.not_read += now as usize;
             format!("Not read: this answer already read {CHAT_PAGES_PER_ANSWER} pages. Answer from the pages above.")
-        } else if text.chars().count() > CHAT_PAGE_CHARS {
-            let mut cut: String = text.chars().take(CHAT_PAGE_CHARS).collect();
+        } else if text.strip_suffix(PAGE_CUT_MARK).unwrap_or(text).chars().count() > page_chars {
+            out.cut += now as usize;
+            let mut cut: String = text.chars().take(page_chars).collect();
             cut.push_str(PAGE_CUT_MARK);
             cut
         } else {
+            // Open WebUI already cut it at its own size.
+            out.cut += (now && text.ends_with(PAGE_CUT_MARK)) as usize;
             continue;
         };
         if kept != text {
             m["content"] = json!(kept);
-            changed = true;
+            out.changed = true;
         }
     }
     if pages >= CHAT_PAGES_PER_ANSWER {
         if let Some(tools) = body["tools"].as_array_mut() {
             let before = tools.len();
             tools.retain(|t| t["function"]["name"] != CHAT_PAGE_TOOL);
-            changed |= tools.len() != before;
+            out.changed |= tools.len() != before;
         }
     }
-    changed
+    out
+}
+
+/// What [`limit_pages`] did.
+#[derive(Default)]
+struct PageLimit {
+    changed: bool,
+    /// Pages of the latest round kept only in part.
+    cut: usize,
+    /// Pages of the latest round past the count.
+    not_read: usize,
+}
+
+impl PageLimit {
+    /// The line the answer opens with when the latest round lost text: what happened and what the
+    /// person can do (audit 2026-11-29: the rest of every page was cut and nobody was told).
+    fn note(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        match self.cut {
+            0 => {}
+            1 => parts.push(tr("Di 1 pagina web ho letto solo l'inizio: il resto non entrava in questa risposta.").to_string()),
+            n => parts.push(trf!("Di {} pagine web ho letto solo l'inizio: il resto non entrava in questa risposta.", n)),
+        }
+        match self.not_read {
+            0 => {}
+            1 => parts.push(trf!("1 pagina web non è stata letta: una risposta ne legge al massimo {}.", earendel_host::chat_server::CHAT_PAGES_PER_ANSWER)),
+            n => parts.push(trf!("{} pagine web non sono state lette: una risposta ne legge al massimo {}.", n, earendel_host::chat_server::CHAT_PAGES_PER_ANSWER)),
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        parts.push(tr("Se ti serve il resto, chiedi della parte che ti interessa in un nuovo messaggio.").to_string());
+        Some(format!("_{}_\n\n", parts.join(" ")))
+    }
 }
 
 /// The local engine's answer; `extra` is Earendel's own line put before it.
 fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>, extra: Option<String>) -> Response {
     let mut body = body;
-    if mode == Mode::Chat && limit_pages(&mut body) {
-        eprintln!("[earendel-engine] web pages in this turn held to {} of {} characters", earendel_host::chat_server::CHAT_PAGES_PER_ANSWER, earendel_host::chat_server::CHAT_PAGE_CHARS);
+    let mut extra = extra;
+    if mode == Mode::Chat {
+        let ctx = body["model"].as_str().and_then(|n| catalog_now(inner).find(n).map(|e| ctx_now(inner, e))).unwrap_or(crate::catalog::NATIVE_CTX);
+        let pages = limit_pages(&mut body, ctx);
+        if pages.changed {
+            eprintln!("[earendel-engine] web pages in this turn held to {} of {} characters", earendel_host::chat_server::CHAT_PAGES_PER_ANSWER, earendel_host::chat_server::chat_page_chars(ctx));
+        }
+        if let Some(note) = pages.note() {
+            extra = Some(format!("{}{note}", extra.unwrap_or_default()));
+        }
     }
-    if mode == Mode::Chat && answer_now(&mut body) {
+    if mode == Mode::Chat && answer_now(&mut body, false) {
         eprintln!("[earendel-engine] {} tool rounds in this turn: answering without tools", MAX_TOOL_ROUNDS);
     }
     let mut name = body["model"].as_str().unwrap_or("").to_string();
@@ -1906,11 +2616,21 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         policy_log(inner);
         match decision {
             crate::policy::Decision::Use { id: by, unload: leave, note: why } => {
-                if inner.cfg.one_model && level_switch(inner, &v, &by, &leave) {
+                // Its window, smaller or back to the planned one, before it loads; never under a loaded model.
+                if v.model(&by).is_some_and(|m| !m.loaded) {
+                    apply_window(inner, &by);
+                }
+                let switched = if inner.cfg.one_model { level_switch(inner, &v, &by, &leave) } else { Ok(false) };
+                match switched {
                     // Loaded already: nothing left for the request to load.
-                } else {
-                    send_away(inner, &v, &by, &leave);
-                    says_it_loads(&v, &by);
+                    Ok(true) => {}
+                    Ok(false) => {
+                        if let Err(why) = send_away(inner, &v, &by, &leave) {
+                            return Response::error(503, &why);
+                        }
+                        says_it_loads(&v, &by);
+                    }
+                    Err(why) => return Response::error(503, &why),
                 }
                 if let Some(n) = &why {
                     if n.resident {
@@ -1964,14 +2684,21 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             // Unloading a model still downloading never unloads its stand-in.
             if !stand_in_for_pending {
                 inner.keep.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
-                unload(inner, &id);
+                if let Err(why) = unload(inner, &id) {
+                    // Still loaded, its keep gone: the reaper tries again a little later.
+                    retry_unload_later(inner, &id);
+                    return Response::error(502, &trf!("{} non è stato tolto dalla memoria: {}. Riprova tra poco; se succede ancora, riavvia Earendel.", name, why));
+                }
             }
             "unload"
         } else if deferred {
             // A resident that does not fit now is loaded by [`rewarm`] once it does.
             "deferred"
         } else {
-            let guard = InFlight::preload(inner, &id, &body["keep_alive"]);
+            let guard = match InFlight::preload(inner, &id, &body["keep_alive"]) {
+                Ok(g) => g,
+                Err(why) => return Response::error(503, &why),
+            };
             if let Err(e) = load(inner, &id) {
                 drop(guard);
                 return Response::error(500, &e);
@@ -1986,6 +2713,15 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
         return Response::json(200, &f);
     }
+    // The first answer at a smaller window says which and why; never in a JSON answer, a call of the
+    // host's own or a prewarm, which the person does not read.
+    if body["format"].is_null() && !internal_call(&body) && !crate::prewarm::is_prewarm(&body) {
+        if let Some(told) = take_window_note(inner, &id) {
+            note = Some(format!("{}{told}", note.unwrap_or_default()));
+        }
+    }
+    // The window it is served at now bounds its output.
+    r.entry.ctx = ctx_now(inner, &r.entry);
     // What this model's template reads to think more or less (earendel_core::thinking), from its file.
     let family = earendel_core::thinking::family_of(metadata(inner, &r).as_ref());
     let request = match mode {
@@ -2026,20 +2762,26 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             crate::prewarm::Yield::Wait => eprintln!("[earendel-engine] {id}: waited {:.1} s for the prewarm of this request's start", waited.elapsed().as_secs_f64()),
             crate::prewarm::Yield::Cancel => eprintln!("[earendel-engine] {id}: a request of another start stopped the prewarm: {}",
                 warming.map(|w| crate::prewarm::parting(&w, &marks)).unwrap_or_default()),
+            crate::prewarm::Yield::Ahead => eprintln!("[earendel-engine] {id}: the prewarm of this request's start had not started reading: stopped, the request reads it now"),
             crate::prewarm::Yield::Go => {}
         }
     }
     let mut request = request;
     let streaming = request["stream"] == true;
-    if streaming && mode == Mode::Chat {
-        // llama-server reports how far it read a long prompt: the status line shows it.
-        request["return_progress"] = json!(true);
-    }
-    // Bounded by the facade (no bound of the caller's): a cut answer says so, and a time limit holds.
+    // Always streamed from llama-server, a whole answer too (gathered here): each piece and each reading
+    // step (`return_progress`, also shown on the status line) says the server works, so only a server
+    // that sends nothing is stopped, never a long answer (founder, 2026-11-29).
+    request["stream"] = json!(true);
+    request["return_progress"] = json!(true);
+    // Its counts in the last piece, as every streamed request asks (translate::common).
+    request["stream_options"] = json!({"include_usage": true});
+    // Bounded by the facade (no bound of the caller's): a cut answer says so.
     let bounded_here = translate::default_cap(&body, &r.params);
     let say_cut = bounded_here && body["format"].is_null();
-    let limit = bounded_here.then_some(inner.cfg.answer_time_limit);
-    let guard = InFlight::enter(inner, &id, &body["keep_alive"], explicit && id == r.entry.router_id());
+    let guard = match InFlight::enter(inner, &id, &body["keep_alive"], explicit && id == r.entry.router_id()) {
+        Ok(g) => g,
+        Err(why) => return Response::error(503, &why),
+    };
     // The chat this request continues; its saved slot is restored if the model holds another one.
     // Every slot busy (a job's turn writing): it waits here for one, while the caller stays, so the
     // chat in that slot is saved before this one replaces it (collaudo 2026-11-25, `slots`).
@@ -2082,18 +2824,19 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             Ok(s) => s,
             Err(e) => return Response::error(500, &format!("llama-server: {e}")),
         };
-        // The caller leaving (or the time limit) closes the upstream request: llama-server stops. It
-        // watches from the moment the request is sent: a whole answer has no head until it is done.
+        // The caller leaving (or the server's silence) closes the upstream request: llama-server stops.
+        // It watches from the moment the request is sent: the head comes after a model load.
         let watch = match sent.socket() {
-            Ok(socket) => Some(http::Watch::start(peer.clone(), socket, limit)),
+            Ok(socket) => Some(http::Watch::start(peer.clone(), socket, Some(silence(inner, &id)))),
             Err(_) => None,
         };
         let response = sent.response();
         match ended(&watch) {
             http::Ended::CallerGone => return Response::error(499, "the caller went away"),
-            http::Ended::TimeLimit if !streaming => {
+            http::Ended::TimeLimit => {
                 drop(guard);
-                let mut answer = text_frame(&name, mode, tr(CUT_TEXT).trim_start(), true);
+                restart_stuck(inner, &id);
+                let mut answer = text_frame(&name, mode, tr(STALL_TEXT).trim_start(), true);
                 answer["done_reason"] = json!("length");
                 return Response::json(200, &answer);
             }
@@ -2125,30 +2868,98 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         break (watch, up);
     };
     if !streaming {
-        let read = up.read_all();
-        match ended(&watch) {
-            http::Ended::CallerGone => return Response::error(499, "the caller went away"),
-            http::Ended::TimeLimit => {
-                drop(guard);
-                let mut answer = text_frame(&name, mode, tr(CUT_TEXT).trim_start(), true);
-                answer["done_reason"] = json!("length");
-                return Response::json(200, &answer);
-            }
-            http::Ended::Running => {}
-        }
-        drop(watch);
-        let b = match read {
-            Ok(b) => b,
-            Err(e) => return Response::error(500, &e.to_string()),
-        };
-        drop(guard);
-        let v: Value = match serde_json::from_slice(&b) {
-            Ok(v) => v,
-            Err(e) => return Response::error(500, &format!("llama-server answered something that is not JSON: {e}")),
+        let stalled = |guard: InFlight| {
+            drop(guard);
+            restart_stuck(inner, &id);
+            let mut answer = text_frame(&name, mode, tr(STALL_TEXT).trim_start(), true);
+            answer["done_reason"] = json!("length");
+            Response::json(200, &answer)
         };
         let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
-        s.push(&v);
-        save_slot(&inner.cfg, &id, &chat, slots::Usage::of(&v));
+        let mut usage = slots::Usage::default();
+        if up.header("content-type").is_some_and(|t| t.contains("event-stream")) {
+            // The whole answer gathered from llama-server's stream, the same way as a streamed one (its
+            // reading steps only say the server works: the status line shows the streamed answers').
+            let mut answered = false;
+            let mut silent = false;
+            loop {
+                let read = up.line();
+                if let (Ok(Some(_)), Some(w)) = (&read, &watch) {
+                    w.touch();
+                }
+                match ended(&watch) {
+                    http::Ended::CallerGone => return Response::error(499, "the caller went away"),
+                    http::Ended::TimeLimit => {
+                        s.stall();
+                        silent = true;
+                        break;
+                    }
+                    http::Ended::Running => {}
+                }
+                let line = match read {
+                    Ok(Some(l)) => l,
+                    Ok(None) if answered && !s.finished() => {
+                        return Response::error(500, "llama-server ended the answer early: its model stopped before finishing");
+                    }
+                    Ok(None) => break,
+                    Err(e) => return Response::error(500, &format!("llama-server stream ended: {e}")),
+                };
+                let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
+                if data == "[DONE]" {
+                    break;
+                }
+                let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                if crate::prewarm::progress_of(&v).is_some() {
+                    continue;
+                }
+                usage = usage.merge(slots::Usage::of(&v));
+                if let Some(err) = v.get("error") {
+                    let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
+                    return Response::error(500, &msg);
+                }
+                answered |= v["choices"].as_array().is_some_and(|c| !c.is_empty());
+                s.push(&v);
+            }
+            drop(watch);
+            drop(guard);
+            if silent {
+                restart_stuck(inner, &id);
+                // What arrived stays, with what happened and what to do; the slot is not saved as read.
+                let mut answer = s.response();
+                let field = if mode == Mode::Chat { &mut answer["message"]["content"] } else { &mut answer["response"] };
+                let text = format!("{}{}", field.as_str().unwrap_or(""), tr(STALL_TEXT));
+                *field = json!(text.trim_start());
+                return Response::json(200, &answer);
+            }
+            // A stream with no answer in it (no `choices`) is not an empty answer.
+            if !answered {
+                return Response::error(500, "llama-server answered with no answer in it (no choices)");
+            }
+        } else {
+            let read = up.read_all();
+            match ended(&watch) {
+                http::Ended::CallerGone => return Response::error(499, "the caller went away"),
+                http::Ended::TimeLimit => return stalled(guard),
+                http::Ended::Running => {}
+            }
+            drop(watch);
+            let b = match read {
+                Ok(b) => b,
+                Err(e) => return Response::error(500, &e.to_string()),
+            };
+            drop(guard);
+            let v: Value = match serde_json::from_slice(&b) {
+                Ok(v) => v,
+                Err(e) => return Response::error(500, &format!("llama-server answered something that is not JSON: {e}")),
+            };
+            // A 200 with no answer in it (no `choices[0]`) is not an empty answer.
+            if v["choices"].as_array().and_then(|c| c.first()).is_none() {
+                return Response::error(500, "llama-server answered with no answer in it (no choices)");
+            }
+            s.push(&v);
+            usage = slots::Usage::of(&v);
+        }
+        save_slot(&inner.cfg, &id, &chat, usage);
         slot_guard.disarm();
         let cut = s.cut();
         let mut answer = s.response();
@@ -2162,32 +2973,100 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }
         return Response::json(200, &answer);
     }
+    let guard = guard.hold(inner.clone());
     let inner = inner.clone();
-    drop(guard);
+    let internal = internal_call(&body);
     Response::stream(
         "application/x-ndjson",
         Box::new(move |out| {
-            let _guard = InFlight::new(&inner, &id, &body["keep_alive"]);
+            let _guard = guard;
             // The slot stays taken while the answer streams; freed here on every way out.
             let mut slot_guard = slot_guard;
-            let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone()));
+            let mut s = Stream::new(&name, mode).with_reasoning(Some(reasoning.clone())).with_call_progress(internal);
             if let Some(n) = &note {
                 out.send(format!("{}\n", text_frame(&name, mode, n, false)).as_bytes())?;
             }
             let mut usage = slots::Usage::default();
             let _reading = ReadingEnd(&inner, &id);
+            let mut stalled = false;
+            // While llama-server works with nothing to send (a long prompt, a tool call's arguments),
+            // an empty frame now and then: a caller that hears nothing at all for long knows the engine
+            // stopped working (audit 2026-11-29, the job's dead-engine detection).
+            let mut last_sent = Instant::now();
+            let heartbeat = inner.cfg.heartbeat;
+            // llama-server's lines are read on a thread of their own, so the relay can look at the
+            // engine while nothing arrives: an empty frame goes out only while llama-server says it
+            // works (a line of any kind, or its slot's decoded count growing), never on a timer alone,
+            // so a caller that hears nothing for long knows the engine stopped working.
+            let (lines, read_lines) = std::sync::mpsc::channel();
+            let reader = std::thread::Builder::new().name("earendel-relay-read".into()).spawn(move || loop {
+                let line = up.line();
+                let end = !matches!(line, Ok(Some(_)));
+                if lines.send(line).is_err() || end {
+                    break;
+                }
+            });
+            if let Err(e) = reader {
+                return out.send(format!("{}\n", json!({"error": format!("llama-server stream: {e}")})).as_bytes());
+            }
+            let mut decoded: Option<i64> = None;
             loop {
-                let read = up.line();
+                let read = match read_lines.recv_timeout(heartbeat) {
+                    Ok(read) => read,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Ok(None),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        match ended(&watch) {
+                            http::Ended::CallerGone => return Err(std::io::Error::other("the caller went away")),
+                            http::Ended::TimeLimit => {
+                                s.stall();
+                                stalled = true;
+                                break;
+                            }
+                            http::Ended::Running => {}
+                        }
+                        match slot_work(&inner, &id, &mut decoded) {
+                            SlotWork::Decoding => {
+                                // A slot still decoding is a server at work, not a stuck one: its silence
+                                // starts again (a long tool call's arguments may arrive in one piece).
+                                if let Some(w) = &watch {
+                                    w.touch();
+                                }
+                                out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                                last_sent = Instant::now();
+                            }
+                            SlotWork::Unreadable => {
+                                // Slots the relay cannot read show no work: the caller is not cut for
+                                // that, but the server's silence keeps counting, so a server that sends
+                                // nothing and shows no work is stopped at its silence limit (review
+                                // 2026-11-29: these heartbeats reset it and a stuck server ran forever).
+                                out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                                last_sent = Instant::now();
+                            }
+                            SlotWork::Idle => {}
+                        }
+                        continue;
+                    }
+                };
+                if let (Ok(Some(_)), Some(w)) = (&read, &watch) {
+                    w.touch();
+                }
                 match ended(&watch) {
                     http::Ended::CallerGone => return Err(std::io::Error::other("the caller went away")),
                     http::Ended::TimeLimit => {
-                        s.mark_cut();
+                        s.stall();
+                        stalled = true;
                         break;
                     }
                     http::Ended::Running => {}
                 }
                 let line = match read {
                     Ok(Some(l)) => l,
+                    // Ended with no finish_reason and no [DONE]: the model's server went away
+                    // mid-answer (audit 2026-11-29). Not a finished answer: no closing frame, no
+                    // half tool call, the slot is not saved as read.
+                    Ok(None) if !s.finished() => {
+                        return out.send(format!("{}\n", json!({"error": "llama-server ended the answer early: its model stopped before finishing"})).as_bytes());
+                    }
                     Ok(None) => break,
                     Err(e) => {
                         return out.send(format!("{}\n", json!({"error": format!("llama-server stream ended: {e}")})).as_bytes());
@@ -2200,6 +3079,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 if let Some(p) = crate::prewarm::progress_of(&v) {
                     inner.reading.set(&id, p, false);
+                    if last_sent.elapsed() >= heartbeat {
+                        out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                        last_sent = Instant::now();
+                    }
                     continue;
                 }
                 usage = usage.merge(slots::Usage::of(&v));
@@ -2207,13 +3090,22 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
                     return out.send(format!("{}\n", json!({"error": msg})).as_bytes());
                 }
-                for f in s.push(&v) {
+                let frames = s.push(&v);
+                if frames.is_empty() && last_sent.elapsed() >= heartbeat {
+                    out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                    last_sent = Instant::now();
+                }
+                for f in frames {
                     inner.reading.clear(&id);
                     out.send(format!("{f}\n").as_bytes())?;
+                    last_sent = Instant::now();
                 }
             }
             drop(watch);
-            if s.cut() && say_cut {
+            if stalled {
+                restart_stuck(&inner, &id);
+                out.send(format!("{}\n", text_frame(&name, mode, tr(STALL_TEXT), false)).as_bytes())?;
+            } else if s.cut() && say_cut {
                 out.send(format!("{}\n", text_frame(&name, mode, tr(CUT_TEXT), false)).as_bytes())?;
             }
             out.send(format!("{}\n", s.finish()).as_bytes())?;
@@ -2225,9 +3117,88 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     )
 }
 
+/// How often an answer that has nothing to send yet, while llama-server works on it, sends an empty
+/// frame ([`FacadeConfig::heartbeat`]; see the relay loop).
+pub const HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// A model server stopped for sending nothing and showing no work (its silence limit) is stuck or dead:
+/// the router is asked to unload it, so the next request loads it fresh instead of meeting the same stuck
+/// process (review 2026-11-29). Its chats' slots are not saved first: that would ask the stuck server.
+fn restart_stuck(inner: &Inner, id: &str) {
+    eprintln!("[earendel-engine] {id}: its llama-server sent nothing and showed no work for its silence limit; unloading it so the next request loads it again");
+    if let Some(c) = &inner.cfg.slots {
+        c.forget(id);
+    }
+    let _ = router_unload(inner, id);
+}
+
+/// What llama-server's slots show for `router_id` while its answer sends nothing ([`slot_work`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotWork {
+    /// Some slot is processing and the slots' decoded count changed since the last look: the server
+    /// works (a tool call's arguments may come in one piece at the end).
+    Decoding,
+    /// The router does not answer, or the slots say nothing is decoding or nothing moved.
+    Idle,
+    /// /slots answered in a shape the relay does not know (an HTTP error, no JSON, no `is_processing`,
+    /// a busy slot without `n_decoded`): no sign of work, and none of a stop either.
+    Unreadable,
+}
+
+/// Whether llama-server's slot for `router_id` is decoding now (`last`: the decoded count of the last
+/// look). Only [`SlotWork::Decoding`] is work in progress and starts the server's silence again; a
+/// server that sends nothing and shows no work (stuck, or slots that cannot be read) is stopped at its
+/// silence limit like any other (founder decision 2026-11-29: a slow model is never cut, only a dead
+/// process is; review 2026-11-29: unreadable slots counted as work and a stuck server was never stopped).
+fn slot_work(inner: &Inner, router_id: &str, last: &mut Option<i64>) -> SlotWork {
+    let Ok(answer) = router_call(inner, "GET", &format!("/slots?model={router_id}"), None, Some(Duration::from_secs(10))) else { return SlotWork::Idle };
+    let status = answer.status;
+    let Ok(body) = answer.read_all() else { return SlotWork::Idle };
+    if status != 200 {
+        return SlotWork::Unreadable;
+    }
+    let Ok(slots) = serde_json::from_slice::<Value>(&body) else { return SlotWork::Unreadable };
+    let Some(all) = slots.as_array().filter(|all| all.iter().any(|s| s["is_processing"].is_boolean())) else { return SlotWork::Unreadable };
+    let busy: Vec<&Value> = all.iter().filter(|s| s["is_processing"] == true).collect();
+    if busy.is_empty() {
+        return SlotWork::Idle;
+    }
+    // llama-server 0.9 answers each slot with `next_token: [{n_decoded}]` and `n_prompt_tokens_processed`
+    // (seen on the live router, 2026-11-29, GET /slots?model=<alias>): tokens written and prompt tokens
+    // read both count as work in progress.
+    let decoded = |slot: &Value| -> Option<i64> {
+        let next = &slot["next_token"];
+        let one = |v: &Value| v["n_decoded"].as_i64();
+        let written: Option<i64> = match next.as_array() {
+            Some(each) => each.iter().map(one).sum(),
+            None => one(next),
+        };
+        written.map(|w| w + slot["n_prompt_tokens_processed"].as_i64().unwrap_or(0))
+    };
+    let Some(now) = busy.iter().map(|s| decoded(s)).sum::<Option<i64>>() else { return SlotWork::Unreadable };
+    let moved = *last != Some(now);
+    *last = Some(now);
+    if moved { SlotWork::Decoding } else { SlotWork::Idle }
+}
+
 /// How long a question waits for the prewarm of its start (≤160 KB of text: ≈55K tokens at ≈400
 /// tok/s), and a prewarm waits for its model and the jobs to be idle.
 const PREWARM_WAIT: Duration = Duration::from_secs(300);
+
+/// `response` with `work` held until its stream ends (dropped at once for a whole answer).
+fn holding(response: Response, work: Option<crate::prewarm::WorkGuard>) -> Response {
+    match (response.body, work) {
+        (http::Body::Stream(f), Some(work)) => Response {
+            status: response.status,
+            content_type: response.content_type,
+            body: http::Body::Stream(Box::new(move |out| {
+                let _work = work;
+                f(out)
+            })),
+        },
+        (body, _) => Response { status: response.status, content_type: response.content_type, body },
+    }
+}
 
 /// The reading shown for `id` ends with its request, however it ends.
 struct ReadingEnd<'a>(&'a Inner, &'a str);
@@ -2254,7 +3225,7 @@ fn engine_busy(inner: &Inner) -> bool {
     let catalog = catalog_now(inner);
     let indexing = |id: &str| catalog.entries.iter().any(|e| e.role == Role::Embedding && e.router_id() == id);
     inner.keep.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(id, k)| k.inflight > 0 && !indexing(id))
-        || !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+        || open_jobs(inner) > 0
 }
 
 /// An attached document read before its question (`crate::prewarm`): `request` (as translated for
@@ -2285,7 +3256,10 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
     }
     let waited = asked.elapsed().as_secs_f64();
     eprintln!("[earendel-engine] prewarm {id}: starts reading after {waited:.1} s waiting for the engine");
-    let guard = InFlight::new(inner, id, &body["keep_alive"]);
+    let guard = match InFlight::new(inner, id, &body["keep_alive"]) {
+        Ok(g) => g,
+        Err(why) => return done(&format!("not read ahead: {why}")),
+    };
     let chat = inner.cfg.slots.as_ref().and_then(|c| {
         c.acquire_start(inner.cfg.router_port, id, &request).map(|lease| {
             if let Some(what) = &lease.note {
@@ -2316,14 +3290,19 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
         Err(e) => return done(&format!("llama-server: {e}")),
     };
     let mut usage = slots::Usage::default();
+    // A read that ends with no [DONE] and no finish_reason (the model's server went away) is not a
+    // slot read to the end: it is not saved as one.
+    let mut complete = false;
     loop {
         match up.line() {
             Ok(Some(line)) => {
                 let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
                 if data == "[DONE]" {
+                    complete = true;
                     break;
                 }
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+                complete |= v["choices"][0]["finish_reason"].is_string();
                 match crate::prewarm::progress_of(&v) {
                     Some(p) => inner.reading.set(id, p, true),
                     None => usage = usage.merge(slots::Usage::of(&v)),
@@ -2334,7 +3313,7 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
         }
     }
     drop(watch);
-    if inner.warming.cancelled(ticket) || usage.prompt <= 0 {
+    if inner.warming.cancelled(ticket) || usage.prompt <= 0 || !complete {
         // The slot keeps what it read, as a cut request does (`SlotCache::abandon`).
         return done(&format!("stopped after {:.1} s", started.elapsed().as_secs_f64()));
     }
@@ -2352,8 +3331,10 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
     text_answer(name, Mode::Chat, body, "")
 }
 
-/// Appended to an answer the facade's bound or time limit cut.
+/// Appended to an answer the facade's bound (the model's maximum output) cut.
 const CUT_TEXT: &str = "\n\n_Risposta interrotta: troppo lunga._";
+/// The model's server sent nothing for its silence ([`SILENCE_BETWEEN`], a load before the first piece): stuck, not slow.
+const STALL_TEXT: &str = "\n\n_Risposta interrotta: il server del modello non mandava più niente. Invia di nuovo il messaggio; se succede ancora, riavvia Earendel._";
 
 /// One Ollama frame carrying `text` from Earendel itself.
 fn text_frame(name: &str, mode: Mode, text: &str, done: bool) -> Value {
@@ -2444,7 +3425,9 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
             policy_log(inner);
             match decision {
                 crate::policy::Decision::Use { id: by, unload: leave, .. } if by == id => {
-                    send_away(inner, &v, &id, &leave);
+                    if let Err(why) = send_away(inner, &v, &id, &leave) {
+                        return Response::error(503, &why);
+                    }
                     says_it_loads(&v, &id);
                     if waited {
                         eprintln!("[earendel-engine] {id} loads after waiting {:.0} s for swap to settle", sent.elapsed().as_secs_f64());
@@ -2480,7 +3463,10 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         Ok(v) => v,
         Err(e) => return Response::error(400, &e),
     };
-    let _guard = InFlight::new(inner, &id, &body["keep_alive"]);
+    let _guard = match InFlight::new(inner, &id, &body["keep_alive"]) {
+        Ok(g) => g,
+        Err(why) => return Response::error(503, &why),
+    };
     // A whole document's pieces on the CPU take longer than a command (final22: the 30 s of a
     // command cut the embedding twice, "os error 35", and the attached file was never indexed).
     let within = WAIT_LIMIT;
@@ -2518,9 +3504,22 @@ fn models_changed(inner: &Inner) {
 /// three Q8_0 levels).
 pub const DOWNLOAD_DISK_FLOOR_GB: f64 = 20.0;
 
+/// GB a download through `/api/pull` (the setup's, which checks the model's size + 5 GB first in
+/// prepare_models) leaves free, so the first start does not pass the setup's check and then stop at
+/// the engine's (audit 2026-11-29). A level chosen in the chat keeps [`DOWNLOAD_DISK_FLOOR_GB`].
+pub const REQUESTED_DOWNLOAD_DISK_FLOOR_GB: f64 = 5.0;
+
+/// GB free on the disk that holds the models.
+fn models_disk_free_gb(inner: &Inner) -> Option<f64> {
+    match &inner.cfg.disk_free_gb {
+        Some(read) => read(),
+        None => disk_free_gb(&inner.cfg.store.own),
+    }
+}
+
 /// A Hugging Face level ([`Entry::hf`]): its GGUF and its MTP head, each resumed, hashed and marked
 /// as the offers' downloads are, with `/api/pull`'s events (`digest`, `total`, `completed`).
-fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
+fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool, floor_gb: f64) -> Result<(), String> {
     let models = &inner.cfg.store.own;
     let files: Vec<&crate::catalog::HfFile> = e.hf.iter().chain(e.draft.iter()).collect();
     let missing: Vec<&&crate::catalog::HfFile> = files.iter().filter(|f| f.present(models).is_none()).collect();
@@ -2532,7 +3531,7 @@ fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &Ato
         return Err(format!("{} is not on this Mac and downloads are off", e.name));
     }
     let need = missing.iter().map(|f| f.size).sum::<u64>() as f64 / 1e9;
-    if let Some(why) = crate::downloads::disk_short(&level_and_model(e), need, disk_free_gb(models), DOWNLOAD_DISK_FLOOR_GB) {
+    if let Some(why) = crate::downloads::disk_short(&level_and_model(e), need, models_disk_free_gb(inner), floor_gb) {
         return Err(why);
     }
     for f in files {
@@ -2541,7 +3540,7 @@ fn pull_hf(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &Ato
             progress(json!({"status": format!("pulling {}", &f.sha256[..12]), "digest": digest, "total": f.size, "completed": f.size}));
             continue;
         }
-        let url = f.url(crate::offer_downloads::HUGGING_FACE);
+        let url = f.url(&inner.cfg.offers_base);
         let result = crate::offer_downloads::fetch(&url, &f.path(models), f.size, &f.sha256, &mut |done| {
             progress(json!({"status": format!("pulling {}", &f.sha256[..12]), "digest": digest, "total": f.size, "completed": done}));
         }, stop);
@@ -2615,7 +3614,9 @@ fn fetch_piece(inner: &Inner, p: &crate::pieces::Piece, stop: &AtomicBool) -> Re
     result
 }
 
-fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool) -> Result<(), String> {
+/// `floor_gb`: [`REQUESTED_DOWNLOAD_DISK_FLOOR_GB`] for a download asked for, else
+/// [`DOWNLOAD_DISK_FLOOR_GB`] (the background's).
+fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop: &AtomicBool, floor_gb: f64) -> Result<(), String> {
     let lock = inner.cfg.downloads.lock_for(&e.name);
     let _held = lock.lock().unwrap_or_else(|p| p.into_inner());
     if inner.cfg.store.resolve(e).is_err() {
@@ -2628,7 +3629,7 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
                 d.on_event(&e.name, &ev);
             }
             progress(ev);
-        }, stop);
+        }, stop, floor_gb);
         match &result {
             Ok(()) => {
                 inner.cfg.downloads.set_state(&e.name, State::Downloaded);
@@ -2639,7 +3640,7 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
         }
         return result;
     }
-    let result = crate::pull::pull_until(
+    let result = crate::pull::pull_with_floor(
         e,
         &inner.cfg.store,
         &inner.cfg.registry,
@@ -2651,6 +3652,8 @@ fn pull_tracked(inner: &Inner, e: &Entry, progress: &mut dyn FnMut(Value), stop:
             progress(ev);
         },
         stop,
+        models_disk_free_gb(inner),
+        floor_gb,
     );
     match &result {
         Ok(()) => {
@@ -2670,7 +3673,7 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
     };
     let inner = inner.clone();
     if body["stream"] == false {
-        return match pull_tracked(&inner, &entry, &mut |_| {}, &AtomicBool::new(false)) {
+        return match pull_tracked(&inner, &entry, &mut |_| {}, &AtomicBool::new(false), REQUESTED_DOWNLOAD_DISK_FLOOR_GB) {
             Ok(()) => Response::json(200, &json!({"status": "success"})),
             Err(e) => Response::error(500, &e),
         };
@@ -2680,34 +3683,110 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
         Box::new(move |out| {
             // The background downloads may hold this model: show their progress until they end.
             let lock = inner.cfg.downloads.lock_for(&entry.name);
-            while lock.try_lock().is_err() {
+            while matches!(lock.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
                 if let Some(p) = inner.cfg.downloads.get(&entry.name).filter(|p| p.total > 0) {
                     out.send(format!("{}\n", json!({"status": format!("pulling {}", entry.name), "digest": format!("download:{}", entry.name), "total": p.total, "completed": p.done})).as_bytes())?;
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            let mut send_err = None;
-            let result = pull_tracked(
-                &inner,
-                &entry,
-                &mut |ev| {
-                    if send_err.is_none() {
-                        if let Err(e) = out.send(format!("{ev}\n").as_bytes()) {
-                            send_err = Some(e);
-                        }
+            // The last event with numbers, and when anything was last sent: repeated while the pull
+            // waits to try again.
+            let mut last: (Option<Value>, Instant) = (None, Instant::now());
+            let mut result = pull_sending(&inner, &entry, out, &mut last, false)?;
+            // The network failed once bytes had arrived (a Wi-Fi drop, a lid closed, a CDN reset):
+            // tried again from the partial file while the setup waits, as its screen promises
+            // (audit 2026-11-29: one attempt, and the first start stopped). Nothing arrived yet (no
+            // network at all), an HTTP error, a checksum or the disk still end it with the reason.
+            let mut attempt = 0;
+            loop {
+                let err = match result {
+                    Ok(()) => return Ok(()),
+                    Err(e) => e,
+                };
+                let arrived = inner.cfg.downloads.get(&entry.name).is_some_and(|p| p.done > 0);
+                if !(arrived && network_failure(&err)) {
+                    return out.send(format!("{}\n", json!({"error": err})).as_bytes());
+                }
+                let wait = pull_retry_wait(inner.cfg.pull_retry, attempt);
+                attempt += 1;
+                eprintln!("[earendel-engine] download of {} interrupted ({err}); tried again in {:.0} s from what arrived", entry.name, wait.as_secs_f64());
+                inner.cfg.downloads.set_state(&entry.name, State::Downloading);
+                // The setup reads with a 120 s timeout: the last event with numbers again (the same
+                // digest and bytes, so its totals stay right) now, every so often while waiting for
+                // the next attempt or for the background holding the model, and just before the
+                // attempt. A stalled read (60 s) plus a re-hash and a connect stay under its limit.
+                let mut repeat = |out: &mut crate::http::Chunks, last: &mut (Option<Value>, Instant)| -> std::io::Result<()> {
+                    if let Some(ev) = &last.0 {
+                        out.send(format!("{ev}\n").as_bytes())?;
                     }
-                },
-                &AtomicBool::new(false),
-            );
-            if let Some(e) = send_err {
-                return Err(e);
-            }
-            match result {
-                Ok(()) => Ok(()),
-                Err(e) => out.send(format!("{}\n", json!({"error": e})).as_bytes()),
+                    last.1 = Instant::now();
+                    Ok(())
+                };
+                repeat(out, &mut last)?;
+                let since = Instant::now();
+                while since.elapsed() < wait || matches!(lock.try_lock(), Err(std::sync::TryLockError::WouldBlock)) {
+                    if last.1.elapsed() >= PULL_KEEPALIVE {
+                        repeat(out, &mut last)?;
+                    }
+                    std::thread::sleep(Duration::from_millis(50).min(wait));
+                }
+                repeat(out, &mut last)?;
+                result = pull_sending(&inner, &entry, out, &mut last, true)?;
             }
         }),
     )
+}
+
+/// [`pull_tracked`] with its events sent to `out`; `last` keeps the last one with numbers (`total`)
+/// and when anything was sent. On a `retry` only events with numbers and the success go out: a
+/// «pulling manifest» without numbers reads in the setup as the files being verified. The caller
+/// gone is the outer error.
+fn pull_sending(inner: &Inner, entry: &Entry, out: &mut crate::http::Chunks, last: &mut (Option<Value>, Instant), retry: bool) -> std::io::Result<Result<(), String>> {
+    let mut send_err = None;
+    let result = pull_tracked(
+        inner,
+        entry,
+        &mut |ev| {
+            let numbers = ev.get("total").is_some();
+            if retry && !numbers && ev["status"] != "success" {
+                return;
+            }
+            if send_err.is_none() {
+                if let Err(e) = out.send(format!("{ev}\n").as_bytes()) {
+                    send_err = Some(e);
+                }
+            }
+            last.1 = Instant::now();
+            if numbers {
+                last.0 = Some(ev);
+            }
+        },
+        &AtomicBool::new(false),
+        REQUESTED_DOWNLOAD_DISK_FLOOR_GB,
+    );
+    match send_err {
+        Some(e) => Err(e),
+        None => Ok(result),
+    }
+}
+
+/// How often a streamed pull waiting to try again repeats its numbers: under the setup's 120 s read
+/// timeout, and rare enough that its «non avanza» hint (after 30 s without news) stays up.
+const PULL_KEEPALIVE: Duration = Duration::from_secs(90);
+
+/// The wait before attempt `attempt + 1` of a streamed pull: 1, 3, 6, then 12 times `first`.
+fn pull_retry_wait(first: Duration, attempt: u32) -> Duration {
+    first * [1, 3, 6, 12][attempt.min(3) as usize]
+}
+
+/// A download error that is the network (connect, timeout, a connection cut or closed before the
+/// end): worth trying again from the partial file. Not an HTTP status, a checksum, the disk.
+fn network_failure(err: &str) -> bool {
+    const LEAD: &str = " non raggiungibile (";
+    if let Some(i) = err.find(LEAD) {
+        return !err[i + LEAD.len()..].starts_with("HTTP Error");
+    }
+    err.contains(": arrivati ") && err.contains(" byte su ")
 }
 
 /// The models of `cfg.background` that are missing, one after the other; a failed one is tried
@@ -2757,7 +3836,7 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
             continue;
         }
         let Some(e) = entries.iter().find(|e| e.name == name) else { return };
-        match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause) {
+        match pull_tracked(inner, e, &mut |_| {}, &inner.cfg.downloads.pause, DOWNLOAD_DISK_FLOOR_GB) {
             Ok(()) if inner.cfg.store.resolve(e).is_err() => {
                 // Reported done but not on disk: wait as for a failure, never a loop without pause.
                 eprintln!("[earendel-engine] background download of {} ended but the model is not on disk; it is tried again in {} s", e.name, inner.cfg.retry_after.as_secs());
@@ -2770,11 +3849,16 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
                     eprintln!("[earendel-engine] {} downloaded; it loads once it fits in the memory available", e.name);
                 } else if inner.cfg.warm_after_download.contains(&e.name) {
                     let id = e.router_id();
-                    let guard = InFlight::new(inner, &id, &json!(-1));
-                    if let Err(err) = load(inner, &id) {
-                        eprintln!("[earendel-engine] {} downloaded, not loaded: {err}", e.name);
+                    match InFlight::new(inner, &id, &json!(-1)) {
+                        Ok(guard) => {
+                            if let Err(err) = load(inner, &id) {
+                                eprintln!("[earendel-engine] {} downloaded, not loaded: {err}", e.name);
+                            }
+                            drop(guard);
+                        }
+                        // Its next request loads it, once the model that stayed has left.
+                        Err(why) => eprintln!("[earendel-engine] {} downloaded, not loaded now: {why}", e.name),
                     }
-                    drop(guard);
                 }
             }
             Err(err) if err == crate::pull::PAUSED => {}
@@ -2823,7 +3907,7 @@ fn use_for(inner: &Inner, body: &Value) -> Result<Value, String> {
 
 /// Whether a job or a turn runs on the level with router id `id`: its change waits.
 fn level_busy(inner: &Inner, id: &str) -> bool {
-    !inner.jobs.lock().unwrap_or_else(|e| e.into_inner()).is_empty()
+    open_jobs(inner) > 0
         || inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(id).is_some_and(|k| k.inflight > 0)
 }
 
@@ -2855,6 +3939,11 @@ fn swap_level(inner: &Inner, e: &Entry) -> bool {
     if level_busy(inner, &id) {
         return false;
     }
+    // Its slots are not saved: another model's cache must not be restored into the new one. A
+    // refusal leaves the change waiting, tried again with the next pending changes.
+    if router_unload(inner, &id).is_err() {
+        return false;
+    }
     if let Some(c) = &inner.cfg.slots {
         c.forget(&id);
         c.set_load(&id, &slots::load_of(e));
@@ -2865,8 +3954,6 @@ fn swap_level(inner: &Inner, e: &Entry) -> bool {
             }
         }
     }
-    let _ = router_post(inner, "/models/unload", &json!({"model": id}));
-    inner.unloaded_at.lock().unwrap_or_else(|p| p.into_inner()).insert(id.clone(), Instant::now());
     inner.rewarm_after.lock().unwrap_or_else(|p| p.into_inner()).remove(&id);
     let catalog = {
         let mut now = inner.catalog.write().unwrap_or_else(|p| p.into_inner());
@@ -2998,6 +4085,14 @@ pub fn quantization(tag: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The quantization of the model a level uses: the chosen file's, else its tag's ("" when none).
+fn entry_quantization(e: &crate::catalog::Entry) -> String {
+    match &e.file {
+        Some(f) => quantization(f.gguf.file_stem().and_then(|s| s.to_str()).unwrap_or("")),
+        None => quantization(&e.tag),
+    }
+}
+
 /// `GET /earendel/downloads`: every pinned model's state for the setup screen and the bar.
 fn downloads_status(inner: &Inner) -> Response {
     let loaded: Vec<String> = router_models(inner).unwrap_or_default().into_iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id).collect();
@@ -3036,11 +4131,8 @@ fn downloads_status(inner: &Inner) -> Response {
             // Impostazioni › Arc's card: «Qwen3.6 35B-A3B coding», or the chosen offer's name.
             row["title"] = json!(if e.file.is_some() { level_model_name(e) } else { e.title() });
             // Impostazioni › Modelli di Arc: the model itself, not only its download.
-            row["quant"] = json!(match &e.file {
-                Some(f) => quantization(f.gguf.file_stem().and_then(|s| s.to_str()).unwrap_or("")),
-                None => quantization(&e.tag),
-            });
-            row["ctx"] = json!(e.ctx);
+            row["quant"] = json!(entry_quantization(e));
+            row["ctx"] = json!(ctx_now(inner, e));
             row["slots"] = json!(slots_of(inner, e));
             row["path"] = json!(on_disk.as_ref().map(|r| r.model.display().to_string()));
             row["size_bytes"] = json!(on_disk.as_ref().map(|r| r.size));
@@ -3088,30 +4180,37 @@ fn level_model_name(e: &Entry) -> String {
 /// (Verifica Earendel's «Libera memoria», when it found too little free). Kept models come back on
 /// their next request, not before [`UNLOAD_IDLE_HOLD`].
 fn unload_idle(inner: &Inner) -> Value {
-    let Ok(models) = router_models(inner) else { return json!({"unloaded": [], "freed_gb": 0.0}) };
+    let Ok(models) = router_models(inner) else { return json!({"unloaded": [], "not_unloaded": [], "freed_gb": 0.0}) };
     let idle: Vec<String> = {
         let keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
         models.iter().filter(|(_, s)| s == "loaded").map(|(m, _)| m.clone()).filter(|m| keep.get(m).is_none_or(|k| k.inflight == 0)).collect()
     };
     let mut freed = 0.0;
-    let mut names = vec![];
+    let (mut names, mut refused) = (vec![], vec![]);
     for id in &idle {
-        freed += memory_of(inner, id).unwrap_or(0.0);
+        let label = catalog_now(inner).entries.iter().find(|e| e.router_id() == *id).map(|e| e.role.label().to_string()).unwrap_or_else(|| id.clone());
+        // Only what left is counted freed and held back; a refusal is listed and in engine.log.
+        if unload(inner, id).is_err() {
+            refused.push(label);
+            continue;
+        }
         eprintln!("[earendel-engine] {id} unloaded on request: memory for the person's work");
-        unload(inner, id);
+        freed += memory_of(inner, id).unwrap_or(0.0);
         inner.rewarm_after.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), Instant::now() + UNLOAD_IDLE_HOLD);
-        names.push(catalog_now(inner).entries.iter().find(|e| e.router_id() == *id).map(|e| e.role.label().to_string()).unwrap_or_else(|| id.clone()));
+        names.push(label);
     }
-    json!({"unloaded": names, "freed_gb": (freed * 10.0_f64).round() / 10.0})
+    json!({"unloaded": names, "not_unloaded": refused, "freed_gb": (freed * 10.0_f64).round() / 10.0})
 }
 
 /// After «Libera memoria», kept models wait this long (or a request) before they load again.
 const UNLOAD_IDLE_HOLD: Duration = Duration::from_secs(15 * 60);
 
-/// `/v1/*` (OpenAI-compatible clients): the model name rewritten to the router's id.
-fn passthrough(inner: &Inner, req: &Request) -> Response {
+/// `/v1/*` (OpenAI-compatible clients): the model name rewritten to the router's id. A generation is
+/// streamed from llama-server whatever the caller asked (a whole answer is gathered here), with its
+/// reading steps (`return_progress`, not passed on): only a server that sends nothing is stopped.
+fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
     let generates = req.method == "POST" && matches!(req.path(), "/v1/chat/completions" | "/v1/completions");
-    let mut limit = None;
+    let mut whole = false;
     if req.method == "GET" && req.path() == "/v1/models" {
         let data: Vec<Value> = inner
             .cfg
@@ -3132,8 +4231,14 @@ fn passthrough(inner: &Inner, req: &Request) -> Response {
                     let rid = r.entry.router_id();
                     v["model"] = json!(rid);
                     id = Some(rid);
-                    if generates && translate::bound_openai(&mut v) {
-                        limit = Some(inner.cfg.answer_time_limit);
+                    if generates {
+                        translate::bound_openai(&mut v);
+                        whole = v["stream"] != true;
+                        v["stream"] = json!(true);
+                        v["return_progress"] = json!(true);
+                        if whole {
+                            v["stream_options"] = json!({"include_usage": true});
+                        }
                     }
                     body = v.to_string().into_bytes();
                 }
@@ -3141,15 +4246,25 @@ fn passthrough(inner: &Inner, req: &Request) -> Response {
             }
         }
     }
-    let guard = id.as_ref().map(|i| InFlight::new(inner, i, &Value::Null));
+    let guard = match id.as_ref().map(|i| InFlight::new(inner, i, &Value::Null)).transpose() {
+        Ok(g) => g,
+        Err(why) => return Response::error(503, &why),
+    };
     let sent = match router_send(inner, &req.method, &req.target, (!body.is_empty()).then_some(&body[..])) {
         Ok(s) => s,
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
     };
-    // A generation ends when its caller leaves (and, bounded here, at the time limit).
-    let watch = if generates { sent.socket().ok().map(|socket| http::Watch::start(req.peer.clone(), socket, limit)) } else { None };
+    // A generation ends when its caller leaves, or when its server sends nothing for its silence.
+    let watch = if generates {
+        sent.socket().ok().map(|socket| http::Watch::start(req.peer.clone(), socket, id.as_deref().map(|i| silence(inner, i))))
+    } else {
+        None
+    };
+    let ended = |w: &Option<http::Watch>| w.as_ref().map_or(http::Ended::Running, http::Watch::ended);
+    let stalled = || Response::error(504, tr(STALL_TEXT).trim_start().trim_matches('_'));
     let mut up = match sent.response() {
         Ok(u) => u,
+        Err(_) if ended(&watch) == http::Ended::TimeLimit => return stalled(),
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
     };
     let ctype = up.header("content-type").unwrap_or("application/json").to_string();
@@ -3160,18 +4275,83 @@ fn passthrough(inner: &Inner, req: &Request) -> Response {
         drop(guard);
         return Response::raw(status, &ctype, b);
     }
-    drop(guard);
+    if whole {
+        let mut gathered = translate::OpenAiGather::default();
+        loop {
+            let read = up.line();
+            if let (Ok(Some(_)), Some(w)) = (&read, &watch) {
+                w.touch();
+            }
+            match ended(&watch) {
+                http::Ended::CallerGone => return Response::error(499, "the caller went away"),
+                http::Ended::TimeLimit => return stalled(),
+                http::Ended::Running => {}
+            }
+            let line = match read {
+                Ok(Some(l)) => l,
+                Ok(None) if gathered.answered() && !gathered.finished() => {
+                    return Response::error(500, "llama-server ended the answer early: its model stopped before finishing");
+                }
+                Ok(None) => break,
+                Err(e) => return Response::error(500, &format!("llama-server stream ended: {e}")),
+            };
+            let Some(data) = line.strip_prefix("data:").map(str::trim) else { continue };
+            if data == "[DONE]" {
+                break;
+            }
+            let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
+            if crate::prewarm::progress_of(&v).is_some() {
+                continue;
+            }
+            if let Some(err) = v.get("error") {
+                let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
+                return Response::error(500, &msg);
+            }
+            gathered.push(&v);
+        }
+        drop(watch);
+        drop(guard);
+        if !gathered.answered() {
+            return Response::error(500, "llama-server answered with no answer in it (no choices)");
+        }
+        return Response::json(status, &gathered.response());
+    }
+    // Held while the answer streams (audit 2026-11-29: let go here, the model counted idle).
+    let guard = guard.map(|g| g.hold(inner.clone()));
     let mut resp = Response::stream(
         &ctype,
         Box::new(move |out| {
-            let _watch = watch;
-            let mut buf = vec![0u8; 16 * 1024];
+            let _guard = guard;
+            // The reading steps are the engine's own: the caller never asked for them.
+            let mut after_progress = false;
             loop {
-                let n = up.read(&mut buf)?;
-                if n == 0 {
-                    return Ok(());
+                let read = up.line();
+                if let (Ok(Some(_)), Some(w)) = (&read, &watch) {
+                    w.touch();
                 }
-                out.send(&buf[..n])?;
+                match ended(&watch) {
+                    http::Ended::CallerGone => return Err(std::io::Error::other("the caller went away")),
+                    http::Ended::TimeLimit => {
+                        let note = json!({"error": {"message": tr(STALL_TEXT).trim_start().trim_matches('_'), "type": "server_error", "code": 504}});
+                        return out.send(format!("data: {note}\n\n").as_bytes());
+                    }
+                    http::Ended::Running => {}
+                }
+                let Some(line) = read? else { return Ok(()) };
+                let progress = line
+                    .strip_prefix("data:")
+                    .and_then(|d| serde_json::from_str::<Value>(d.trim()).ok())
+                    .is_some_and(|v| crate::prewarm::progress_of(&v).is_some());
+                if progress {
+                    after_progress = true;
+                    continue;
+                }
+                if after_progress && line.is_empty() {
+                    after_progress = false;
+                    continue;
+                }
+                after_progress = false;
+                out.send(format!("{line}\n").as_bytes())?;
             }
         }),
     );
@@ -3267,6 +4447,19 @@ fn audio(inner: &Inner, req: &Request) -> Response {
     }
 }
 
+/// Whether `req` comes from Earendel's host: it carries the admin token (`X-Earendel-Admin`).
+fn from_host(inner: &Inner, req: &Request) -> bool {
+    inner.cfg.cloud.as_ref().is_some_and(|c| c.admin(req.header(crate::cloud::ADMIN_HEADER)))
+}
+
+/// Whether `req` carries the cloud pass (the host and the chat Earendel configures send it): in
+/// `X-Earendel-Cloud`, or as the connection's key (`Authorization: Bearer`), which Open WebUI sends on
+/// every request to the engine, its text completions included.
+fn from_earendel(inner: &Inner, req: &Request) -> bool {
+    let bearer = req.header("authorization").and_then(|a| a.trim().strip_prefix("Bearer "));
+    inner.cfg.cloud.as_ref().is_some_and(|c| c.from_earendel(req.header(earendel_address::CLOUD_PASS_HEADER)) || c.from_earendel(bearer))
+}
+
 fn handle(inner: &Arc<Inner>, req: Request) -> Response {
     if !allowed(&req) {
         return Response::error(403, "forbidden: this address serves only Earendel on this Mac");
@@ -3287,8 +4480,12 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("GET", "/api/tags") => tags(inner),
         ("GET", "/api/ps") => ps(inner),
         ("POST", "/api/show") => show(inner, &body),
-        ("POST", "/api/chat") => complete(inner, body, Mode::Chat, req.peer.clone()),
-        ("POST", "/api/generate") => complete(inner, body, Mode::Generate, req.peer.clone()),
+        ("POST", "/api/chat") => {
+            // Held from now (a wait for a slot or a load included) until the answer's stream ends.
+            let work = crate::prewarm::turn_of(&body).map(|turn| inner.working.enter(turn));
+            holding(complete(inner, body, Mode::Chat, req.peer.clone(), from_earendel(inner, &req)), work)
+        }
+        ("POST", "/api/generate") => complete(inner, body, Mode::Generate, req.peer.clone(), from_earendel(inner, &req)),
         ("POST", "/api/embed") => embed(inner, &body, false),
         ("POST", "/api/embeddings") => embed(inner, &body, true),
         ("POST", "/api/pull") => pull(inner, &body),
@@ -3314,10 +4511,20 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             if !queued.is_empty() {
                 v["queued_ms"] = json!(queued);
             }
+            // The answers in progress: the host never cuts one of them for silence.
+            let working = inner.working.turns();
+            if !working.is_empty() {
+                v["working"] = json!(working);
+            }
             Response::json(200, &v)
         }
         // The host: the file was removed, a newer one attached or the window closed.
-        ("POST", "/earendel/prewarm/cancel") => Response::json(200, &json!({"cancelled": inner.warming.cancel_all()})),
+        ("POST", "/earendel/prewarm/cancel") => {
+            if !from_host(inner, &req) {
+                return Response::error(403, "forbidden: Earendel's host only");
+            }
+            Response::json(200, &json!({"cancelled": inner.warming.cancel_all()}))
+        }
         ("GET", "/earendel/downloads") => downloads_status(inner),
         ("GET", "/earendel/reasoning") => Response::json(200, &reasoning_table(inner)),
         ("GET", "/earendel/reasoning/applied") => Response::json(200, &applied_for(inner, req.target.split_once('?').map_or("", |(_, q)| q))),
@@ -3335,6 +4542,8 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("GET", "/earendel/models/catalog") => {
             let own = |role: Role| catalog_now(inner).entries.iter().find(|e| e.role == role).and_then(|e| inner.cfg.store.resolve(e).ok()).map(|r| r.size);
             let mut v = crate::offers::catalog_for(inner.cfg.memory_budget_gb, &own, inner.cfg.one_model);
+            // Settings › Models: every catalog model for this Mac, most capable first (catalog.rs `choices`).
+            v["choices"] = json!(Catalog::pinned().choices(inner.cfg.memory_budget_gb));
             // Each offer's download and, once its bytes are verified, its files for «Usa per».
             if let Some(rows) = v["offers"].as_array_mut() {
                 for row in rows {
@@ -3432,14 +4641,34 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             let cat = catalog_now(inner);
             let limited: Vec<&str> = cat.entries.iter().filter(|e| slots_of(inner, e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
             // Light yielded its room to Heavy (memory plan): Heavy routes and answers until both fit.
-            Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner)}))
+            // `loading`: the models the engine is loading now, so setup follows a slow load (and
+            // knows the engine is still at work) instead of a clock of its own. From memory: a look
+            // at the router can wait 10 s while it maps a model, and this answer must come at once
+            // (the host asks with a 1 s limit, then runs jobs on one slot).
+            let loading = loading_in(&cat.entries, &loading_now(inner));
+            Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner), "loading": loading}))
+        }
+        // The job flag decides which models stay loaded: the host's to change (its admin token).
+        ("POST", "/earendel/job/open") | ("POST", "/earendel/job/close") | ("POST", "/earendel/jobs/declare") if !from_host(inner, &req) => {
+            Response::error(403, "forbidden: Earendel's host only")
         }
         ("POST", "/earendel/job/open") => {
-            job_open(inner);
+            job_open(inner, short_name(&body["id"]), short_name(&body["owner"]));
             job_reply(inner)
         }
         ("POST", "/earendel/job/close") => {
-            job_close(inner);
+            job_close(inner, short_name(&body["id"]), short_name(&body["owner"]));
+            job_reply(inner)
+        }
+        ("POST", "/earendel/jobs/declare") => {
+            let Some(owner) = short_name(&body["owner"]) else {
+                return Response::error(400, "owner required: the declaring host's port");
+            };
+            let Some(ids) = body["ids"].as_array().map(|a| a.iter().filter_map(short_name).collect::<Vec<_>>()) else {
+                return Response::error(400, "ids required: the list of the host's open job ids");
+            };
+            jobs_declare(inner, owner, ids);
+            prune_cloud_holds(inner);
             job_reply(inner)
         }
         ("GET", "/earendel/cloud") => match &inner.cfg.cloud {
@@ -3480,6 +4709,77 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         (_, p) if p.starts_with("/v1/") => passthrough(inner, &req),
         (_, p) if p.starts_with("/api/") => Response::error(501, &format!("{p} is not served by Earendel's embedded engine")),
         _ => Response::error(404, "not found"),
+    }
+}
+
+#[cfg(test)]
+mod load_watch_tests {
+    use super::{load_status, LoadWatch};
+    use serde_json::json;
+
+    fn listed(status: serde_json::Value) -> Option<(String, bool, Option<i64>)> {
+        load_status(&json!({"data": [{"id": "other", "status": {"value": "loaded"}}, {"id": "m", "status": status}]}), "m")
+    }
+
+    #[test]
+    fn a_server_that_exits_while_loading_ends_the_load_with_its_exit_code() {
+        let mut w = LoadWatch { failed_before: false, loading_seen: false };
+        assert!(w.step("m", listed(json!({"value": "loading"}))).is_none());
+        let why = w.step("m", listed(json!({"value": "unloaded", "failed": true, "exit_code": 134}))).unwrap().unwrap_err();
+        assert!(why.contains("exit code 134") && why.contains("try again"), "{why}");
+        // Too quick to be seen loading: the failure is new, so it is this load's.
+        let mut quick = LoadWatch { failed_before: false, loading_seen: false };
+        assert!(quick.step("m", listed(json!({"value": "unloaded", "failed": true, "exit_code": 1}))).is_some_and(|r| r.is_err()));
+    }
+
+    /// A server that crashes while loading is reported with the model's name, not the level's caller
+    /// name alone (2026-11-29: Heavy's router id is `qwen3.6-35b-coding`, its model Inkling 2 Mini).
+    #[test]
+    fn a_failed_load_names_the_model() {
+        let catalog = crate::catalog::Catalog::pinned();
+        let heavy = catalog.entries.iter().find(|e| e.role == crate::catalog::Role::Heavy).unwrap().router_id();
+        let name = super::load_name(&catalog, &heavy);
+        assert_eq!(name, format!("Inkling 2 Mini ({heavy})"));
+        let mut w = LoadWatch { failed_before: false, loading_seen: true };
+        let why = w.step(&name, listed(json!({"value": "unloaded", "failed": true, "exit_code": 139}))).unwrap().unwrap_err();
+        assert!(why.contains("Inkling 2 Mini") && why.contains("exit code 139"), "{why}");
+        assert_eq!(super::load_name(&catalog, "unknown-id"), "unknown-id");
+    }
+
+    #[test]
+    fn an_earlier_failure_and_a_queued_load_keep_waiting() {
+        let mut w = LoadWatch { failed_before: true, loading_seen: false };
+        assert!(w.step("m", listed(json!({"value": "unloaded", "failed": true, "exit_code": 1}))).is_none(), "the earlier load's failure");
+        assert!(w.step("m", listed(json!({"value": "loading"}))).is_none());
+        assert!(w.step("m", listed(json!({"value": "unloaded", "failed": true, "exit_code": 1}))).is_some_and(|r| r.is_err()), "seen loading: this load's");
+        let mut queued = LoadWatch { failed_before: false, loading_seen: false };
+        assert!(queued.step("m", listed(json!({"value": "unloaded"}))).is_none(), "waiting its turn");
+        assert!(queued.step("m", None).is_none(), "not listed yet");
+        assert!(queued.step("m", listed(json!("loading"))).is_none(), "the status as a plain string");
+        assert!(queued.step("m", listed(json!({"value": "loaded"}))).is_some_and(|r| r.is_ok()));
+    }
+
+    #[test]
+    fn a_model_that_stops_loading_without_a_failure_ends_the_load_too() {
+        let mut w = LoadWatch { failed_before: false, loading_seen: false };
+        assert!(w.step("m", listed(json!({"value": "loading"}))).is_none());
+        assert!(w.step("m", listed(json!({"value": "unloaded"}))).is_some_and(|r| r.is_err()));
+    }
+}
+
+#[cfg(test)]
+mod loading_tests {
+    use super::loading_in;
+    use crate::catalog::{Catalog, Role};
+
+    /// `GET /earendel/slots` lists what the engine is loading, by the names setup asks for.
+    #[test]
+    fn the_slots_answer_names_the_models_loading_now() {
+        let c = Catalog::pinned();
+        let light = c.entries.iter().find(|e| e.role == Role::Light).unwrap();
+        let router = vec![light.router_id(), "other".to_string()];
+        assert_eq!(loading_in(&c.entries, &router), vec![light.name.clone()]);
+        assert!(loading_in(&c.entries, &[]).is_empty());
     }
 }
 

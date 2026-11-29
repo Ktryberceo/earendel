@@ -90,7 +90,7 @@ pub struct Config {
 impl Config {
     /// As the module computes them at import.
     pub fn from_env() -> PyResult<Config> {
-        let url = std::env::var("OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+        let url = std::env::var("OLLAMA_URL").unwrap_or_else(|_| earendel_address::url());
         let profile = crate::chat_context::Profile::from_env()?;
         Ok(Config {
             ollama_url: url.trim_end_matches('/').to_string(),
@@ -327,6 +327,12 @@ impl Resident<'_> {
 
     /// `post(body, timeout=30)`: the decoded JSON reply, `{}` for an empty one.
     pub fn post(&self, body: &Value, timeout: f64) -> PyResult<Value> {
+        self.post_waiting(body, Some(timeout))
+    }
+
+    /// [`Resident::post`] with `None`: no time limit of its own. Loading and answering wait for the
+    /// engine, which ends them with its own error; a dead engine closes the connection at once.
+    pub fn post_waiting(&self, body: &Value, timeout: Option<f64>) -> PyResult<Value> {
         if let Some(r) = self.over.call("post", vec![body.clone(), json!(timeout)]) {
             return r;
         }
@@ -335,7 +341,7 @@ impl Resident<'_> {
             method: None,
             data: Some(pycompat::json::dumps(body).into_bytes()),
             headers: vec![("Content-Type".into(), "application/json".into())],
-            timeout: Some(timeout),
+            timeout,
             as_request: true,
             read_limit: None,
         };
@@ -351,7 +357,7 @@ impl Resident<'_> {
         if let Some(r) = self.over.call("warm", vec![json!(model)]) {
             return r.map(|_| ());
         }
-        self.post(&json!({"model": model, "keep_alive": -1, "options": {"num_ctx": self.cfg.num_ctx_for(model)}}), 180.0)?;
+        self.post_waiting(&json!({"model": model, "keep_alive": -1, "options": {"num_ctx": self.cfg.num_ctx_for(model)}}), None)?;
         Ok(())
     }
 
@@ -370,7 +376,7 @@ impl Resident<'_> {
             "keep_alive": -1,
             "options": {"num_ctx": self.cfg.num_ctx_for(model), "temperature": 0, "num_predict": 16, "earendel_internal": true},
         });
-        let reply = io::value_to_val(&self.post(&body, 180.0)?);
+        let reply = io::value_to_val(&self.post_waiting(&body, None)?);
         if let Some(error) = io::val_get(&reply, "error")? {
             if error.truthy() {
                 return Err(PyExc::new("RuntimeError", py_str_val(error)));
@@ -387,9 +393,9 @@ impl Resident<'_> {
         let lower = pycompat::text::lower(&text);
         if !lower.contains("paris") && !lower.contains("parigi") {
             let message = if text.is_empty() {
-                "nessuna risposta".to_string()
+                crate::language::tr("nessuna risposta").to_string()
             } else {
-                format!("risposta inattesa {}", py_repr_text(pycompat::text::head(&text, 80)))
+                crate::language::trf!("risposta inattesa {}", py_repr_text(pycompat::text::head(&text, 80)))
             };
             return Err(PyExc::new("RuntimeError", message));
         }
@@ -722,6 +728,28 @@ mod tests {
         r.warm("qwen3.5:9b").unwrap();
         let sent: Vec<Value> = sys.0.borrow().iter().map(|b| b["options"]["num_ctx"].clone()).collect();
         assert_eq!(sent, vec![json!(262144), json!(262144), json!(262144)]);
+    }
+
+    /// A slow load or a slow answer is never cut by a clock of setup's own (founder decision): warm
+    /// and touch wait for the engine's answer with no time limit, and end only with the engine's own
+    /// error or a connection a dead engine closed. At 180 s a slow Light ended the first start; at
+    /// 960 s a load queued behind another would have ended it too.
+    #[test]
+    fn warm_and_touch_wait_for_the_engine_without_a_clock_of_their_own() {
+        struct Waits(std::cell::RefCell<Vec<Option<f64>>>);
+        impl System for Waits {
+            fn urlopen(&self, request: &HttpRequest) -> PyResult<Vec<u8>> {
+                self.0.borrow_mut().push(request.timeout);
+                Ok(br#"{"response": "Paris"}"#.to_vec())
+            }
+        }
+        let (over, sys) = (Overrides::none(), Waits(Default::default()));
+        let r = Resident { cfg: cfg(), sys: &sys, over: &over };
+        r.warm("qwen3.5:9b").unwrap();
+        r.touch("qwen3.5:9b").unwrap();
+        r.soften("qwen3.5:9b").unwrap();
+        let waits = sys.0.borrow().clone();
+        assert_eq!(waits, vec![None, None, Some(30.0)], "warm and touch unbounded; soften keeps its short limit");
     }
 
     #[test]

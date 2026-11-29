@@ -556,7 +556,10 @@ fn sweep_falls_back_to_lsof_without_libproc() {
     assert!(killed.contains(&boxed.pid()));
 }
 
-/// The two tables agree on this user's processes (pid → directory) for processes alive in both.
+/// The two tables agree (pid → directory). They are compared on processes that stay put for the whole
+/// test: twelve children of this test, each sleeping in a folder of its own, and the sandboxed sleeper.
+/// Every other process of the user may exit, or a new one take its pid, between the two readings (the
+/// test raced over all of them and failed now and then).
 #[test]
 fn libproc_and_lsof_report_the_same_directories() {
     let project = Project::new();
@@ -565,20 +568,28 @@ fn libproc_and_lsof_report_the_same_directories() {
         project.temp.file_name().unwrap().to_string_lossy()
     );
     let boxed = boxed_sleeper(&project, &marker);
+    let mut children = Vec::new();
+    for i in 0..12 {
+        let folder = project.temp.join(format!("agree-{i}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let child = std::process::Command::new("/bin/sleep").arg("30").current_dir(&folder).spawn().unwrap();
+        children.push((child, std::fs::canonicalize(&folder).unwrap()));
+    }
     std::thread::sleep(Duration::from_millis(300));
     let libproc = sweep::working_directories().unwrap();
     let lsof = sweep::lsof_directories().unwrap();
-    let mut compared = 0;
-    for (pid, directory) in lsof.rows() {
-        if let Some(found) = libproc.get(*pid) {
-            if alive(*pid) {
-                compared += 1;
-                assert_eq!(found, directory, "pid {pid}");
-            }
-        }
+    for (child, folder) in &children {
+        let pid = child.id() as i32;
+        let expected = folder.to_string_lossy();
+        assert_eq!(libproc.get(pid), Some(expected.as_ref()), "libproc, pid {pid}");
+        assert_eq!(lsof.get(pid), Some(expected.as_ref()), "lsof, pid {pid}");
     }
-    assert!(compared > 10, "{compared}");
-    assert!(lsof.get(boxed.pid()).is_some());
+    assert!(lsof.get(boxed.pid()).is_some(), "lsof sees the sandboxed sleeper");
+    assert_eq!(libproc.get(boxed.pid()), lsof.get(boxed.pid()), "the sandboxed sleeper's directory");
+    for (mut child, _) in children {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }
 
 /// test_compiler_setcontrol_does_not_block_setsid_and_cargo_is_closed (the `_execute` part)
@@ -753,10 +764,15 @@ fn child_gets_session_rlimits_environment_and_directory() {
     request.file_limit = 12345;
     let result = project.sandbox.execute(request).unwrap();
     assert!(result.ok, "{result:?}");
+    // CPU time counts every thread: the backstop is the wall limit times the cores, plus 2 s
+    // (audit 2026-11-29: it was ceil(7.2)+2 = 10, and a program on 8 cores died in ~1 s).
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as u64;
+    let cpu = 8 * cores + 2;
+    assert_eq!(earendel_sandbox::exec::cpu_limit(7.2), cpu);
     let value: serde_json::Value = serde_json::from_str(result.stdout.trim()).unwrap();
     assert_eq!(
         value["limits"],
-        serde_json::json!([[0, 0], [12345, 12345], [256, 256], [10, 10]])
+        serde_json::json!([[0, 0], [12345, 12345], [256, 256], [cpu, cpu]])
     );
     assert_eq!(value["session"], true);
     assert_eq!(value["group"], true);
@@ -793,6 +809,19 @@ fn child_gets_session_rlimits_environment_and_directory() {
     assert_eq!(names, expected);
 }
 
+/// Audit 2026-11-29: RLIMIT_CPU was the wall limit + 2 s, but it counts the CPU time of every
+/// thread, so a correct program using all cores died with -24 long before its time limit. A
+/// program that keeps every core busy for 2 s of an 8 s limit now ends on its own (on this Mac's
+/// cores the old limit of 10 CPU-seconds stopped it).
+#[test]
+fn a_program_using_every_core_is_not_stopped_before_its_time_limit() {
+    let project = Project::new();
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get()).max(2);
+    let burn = format!("import hashlib,threading,time\nb=b'x'*(1<<22)\nend=time.time()+2\ndef f():\n while time.time()<end: hashlib.sha256(b).digest()\nt=[threading.Thread(target=f) for _ in range({cores})]\n[x.start() for x in t]\n[x.join() for x in t]\nprint('done')");
+    let result = project.run(&burn, &Options::default(), 8.0);
+    assert_eq!((result.exit_code, result.stdout.trim()), (Some(0), "done"), "{result:?}");
+}
+
 /// Exit codes as `process.returncode`: the status, or minus the signal; the file-size limit
 /// raises SIGXFSZ (default action, as Python's restore_signals leaves it) in a program that does
 /// not ignore it, EFBIG in Python (which ignores it); RLIMIT_CPU ends a CPU-bound program.
@@ -819,10 +848,14 @@ fn exit_codes_signals_and_limits_map_like_python() {
     request.file_limit = 1000;
     let reset = project.sandbox.execute(request).unwrap();
     assert_eq!(reset.exit_code, Some(-25), "{reset:?}"); // SIGXFSZ, default action
-                                                         // CPU: limit ceil(1)+2 = 3 s; 8 threads hashing (GIL released) reach it before the 1 s wall.
+    assert!(reset.stderr.contains("file-size limit"), "the model reads why: {reset:?}");
+    // CPU: a backstop of the cores' time; 8 threads hashing end at the 1 s wall or at it.
     let burn = "import hashlib,threading\nb=b'x'*(1<<24)\ndef f():\n while True: hashlib.sha256(b).digest()\n[threading.Thread(target=f).start() for _ in range(8)]\nimport time; time.sleep(30)";
     let cpu = project.run(burn, &Options::default(), 1.0);
     assert!(cpu.exit_code == Some(-24) || cpu.timed_out, "{cpu:?}");
+    if cpu.exit_code == Some(-24) {
+        assert!(cpu.stderr.contains("CPU-time limit"), "the model reads why: {cpu:?}");
+    }
     // Open files: 256 at most.
     let files = project.run("import os\nn=0\ntry:\n while True: os.open('/dev/null',os.O_RDONLY); n+=1\nexcept OSError as e: print(e.errno, n+3)", &Options::default(), 10.0);
     assert_eq!(files.stdout.trim(), "24 256", "{files:?}"); // EMFILE

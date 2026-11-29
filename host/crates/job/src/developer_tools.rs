@@ -15,7 +15,17 @@ use serde_json::{json, Map, Value};
 use std::sync::OnceLock;
 
 pub const MAX_TURNS: i64 = 80;
+/// Tool calls per turn that change or run something (writes, commands, checks, delegate…).
 pub const MAX_CALLS_PER_TURN: usize = 4;
+/// Reads per turn, beside those ([`is_read_tool`]): audit 2026-11-29, a turn that read six files got two
+/// «not_executed» and cost another model turn; each read is bounded by its own size limit.
+pub const MAX_READS_PER_TURN: usize = 16;
+
+/// A tool that only reads (it changes nothing and runs nothing): it does not count against
+/// [`MAX_CALLS_PER_TURN`].
+pub fn is_read_tool(name: &str) -> bool {
+    matches!(name, "read_file" | "list_files" | "search_files" | "read_skill" | "query_table" | "view_image" | "update_plan" | COMMAND_STATUS) || is_web_tool(name)
+}
 pub const TURN_OUTPUT_TOKENS: i64 = 8192;
 /// The actor reasons before acting, with the model card's own sampling (the Modelfile defaults):
 /// temperature 0 is what the Qwen cards warn against (repetition, endless loops), and a model run
@@ -76,8 +86,10 @@ pub const STREAM_LIMIT_BYTES: usize = 48 * 1024 * 1024;
 /// A reasoning turn on the dense Medium model runs at ~8-10 tokens/s: ACTOR_OUTPUT_TOKENS at
 /// 8 tokens/s is the longest legitimate turn (2026-10-20: a 16-minute first turn was cut).
 pub const ACTOR_TURN_LIMIT_S: i64 = ACTOR_OUTPUT_TOKENS / 8 + 120;
-/// After the first turn the limit follows the speed this model actually shows here, so a fast
-/// model cannot spend 15 minutes in one runaway turn (2026-10-20, Heavy at 18-40 tokens/s).
+/// After the first turn the measure follows the speed this model actually shows here (2026-10-20,
+/// Heavy at 18-40 tokens/s). Since the founder decision of 2026-11-29 these are recorded measures, not
+/// a cap: no clock cuts a turn. A turn that loops is stopped by its own stream (the same lines over
+/// and over, `model_repeating`) and a dead engine by its silence (`engine_silent`, ollama.rs).
 pub const ACTOR_TURN_FLOOR_S: i64 = 300;
 /// The job deadline was one fixed hour for every model. Medium at 8-9 tokens/s lost two of four bench tasks to
 /// it on 2026-10-26, one with a program the hidden verifier passes, where Heavy (33-55 tokens/s) needed 15-55
@@ -119,13 +131,23 @@ pub fn prefill_allowance_s(context_bytes: usize) -> i64 {
 /// The engine loads a waiting model by itself once macOS gives the memory back (engine.log, live
 /// final27t: Heavy reloaded for a job waited for memory, then loaded); a job asks again meanwhile.
 pub const MODEL_WAIT_POLL_S: f64 = 10.0;
-pub const MODEL_WAIT_LIMIT_S: f64 = 600.0;
+/// No fixed bound (audit 2026-11-29: 600 s whatever time the job had): a model the engine is loading
+/// is waited for as long as the job had left when the wait began, and that time is given back to the
+/// job (pause_clock). A Stop ends it at once.
+pub const MODEL_WAIT_LIMIT_S: f64 = f64::INFINITY;
+/// The bytes one actor turn's stream may carry: 16 per token of a whole context, more than any token
+/// takes, so it never cuts a model before its context does (audit 2026-11-29: the 1 MiB of
+/// MAX_PLAN_BYTES could, for output of many bytes per token).
+pub const TURN_STREAM_BYTES: usize = 16 * ACTOR_OUTPUT_TOKENS as usize;
 pub const ELIDE_TARGET: f64 = 0.6;
 pub const KEEP_RECENT_EXCHANGES: usize = 6;
 pub const READ_LIMIT_BYTES: usize = 32 * 1024;
 /// A generation the engine cut is retried this many times, after the engine answers again.
 pub const GENERATION_RETRIES: usize = 1;
-pub const OUTPUT_EXCERPT_BYTES: usize = 3072;
+/// The bytes of each output stream of a command or check the model reads at once (audit 2026-11-29:
+/// 3 KiB hid the error of a failed test run; the 256K context holds this easily, and the rest of a
+/// long output is read in parts with command_status).
+pub const OUTPUT_EXCERPT_BYTES: usize = 16 * 1024;
 pub const NO_TOOL_STREAK_LIMIT: i64 = 3;
 pub const TOOL_PROFILES: [&str; 10] = ["node_check", "node_test", "python_check", "python_test", "rust_build", "rust_test", "cargo_build", "cargo_test", "shell_check", "shell_test"];
 pub const FAILURE_FOCUS_BYTES: usize = 6144;
@@ -142,12 +164,83 @@ pub const SHELL_ARGV: [&str; 2] = ["/bin/sh", "-c"];
 pub const TOOL_INSTRUCTION: &str = include_str!("jobs_texts/tools_tool_instruction.txt");
 /// The sentence of [`TOOL_INSTRUCTION`] that states the protected terminal's wall, and what an
 /// open terminal's job reads in its place (Settings › Security › Arc's terminal).
-pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no network except the loopback ports in $EARENDEL_TEST_PORTS, and nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
+pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no network except pip, npm and cargo downloading from their official registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org) through Earendel's proxy, and the loopback ports in $EARENDEL_TEST_PORTS; nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
 pub const TERMINAL_OPEN: &str = "The person opened this terminal for the job: it is the Mac's own, with the network and every folder and program their account reaches, and libraries can be downloaded. Work in the project folder unless the request needs something outside it: what a command changes outside the project the person cannot undo from the app.";
+/// The sentence of [`TOOL_INSTRUCTION`] that says where libraries come from (the protected and the
+/// open terminal: the registries, the mirror without network).
+pub const TERMINAL_LIBRARIES: &str = "Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).";
+/// What a strict job (the sandbox with no proxy: the bench, the tests) reads in place of the wall.
+pub const TERMINAL_WALL_STRICT: &str = "Outside the project the terminal is closed: no network except the loopback ports in $EARENDEL_TEST_PORTS, and nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
+/// The other passages of [`TOOL_INSTRUCTION`] a strict job reads as they were before the registry
+/// proxy (2026-11-29), byte for byte: (the text now, the strict text).
+pub const STRICT_PASSAGES: [(&str, &str); 4] = [
+    // The protected terminal reaches the registries (review 2026-11-29: the role line still said
+    // «offline» there); only the strict one is offline.
+    ("working in a local project workspace", "working in a local, offline project workspace"),
+    (
+        "python3, pip and pytest are one Python, the project's own (build/venv).\n  Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).\n  Programs and tests may call",
+        "python3, pip and pytest are one Python, the project's own (build/venv). Libraries come from the\n  offline mirror (the read_skill tool with name offline-packages lists them; it is a tool, not a command): pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. Programs and\n  tests may call",
+    ),
+    (
+        "A Cargo.toml works too, with dependencies from where the\n  libraries sentence above says (run_check cargo_build and cargo_test).",
+        "A Cargo.toml works too, with dependencies only from\n  the offline mirror (skill offline-packages; run_check cargo_build and cargo_test).",
+    ),
+    ("- Python: standard library, or libraries installed in build/venv.", "- Python: standard library, or libraries of the offline mirror in build/venv."),
+];
 
-/// The system instruction for a job whose terminal is at `level` ("open" swaps the wall sentence).
+/// The system instruction for a job whose terminal is at `level`: "open" swaps the wall sentence,
+/// "strict" (no registry proxy) the wall and the passages about where libraries come from.
 pub fn instruction_for(instruction: &str, level: &str) -> String {
-    if level == "open" { instruction.replace(TERMINAL_WALL, TERMINAL_OPEN) } else { instruction.to_string() }
+    instruction_with(instruction, level, false)
+}
+
+/// What the web tools reach, said in the opening when they are offered (audit 2026-11-29): in the
+/// protected terminal (registries only), the strict one (no network) and the open one.
+pub const WEB_LINE_CLOSED: &str = "- web_search and read_web_page reach the internet, for documentation and facts; the terminal reaches only the package registries, and your program stays offline.";
+pub const WEB_LINE_STRICT: &str = "- web_search and read_web_page reach the internet, for documentation and facts; the terminal and your program stay offline.";
+pub const WEB_LINE_OPEN: &str = "- web_search and read_web_page reach the internet, for documentation and facts; this terminal does too.";
+
+/// The opening for this job: [`instruction_for`]'s terminal, and `web` when web_search and
+/// read_web_page are offered. In the open terminal the workspace and the libraries are what they are
+/// there (audit 2026-11-29: only the wall sentence changed, and «offline» stayed); the strict one
+/// (no registry proxy) reads the wall and the passages about libraries as before the proxy.
+pub fn instruction_with(instruction: &str, level: &str, web: bool) -> String {
+    let mut text = match level {
+        "open" => {
+            let mut text = instruction.to_string();
+            for (closed, opened) in [
+                (TERMINAL_WALL, TERMINAL_OPEN),
+                ("They download from the official registries;", "They download from the internet (pypi.org, registry.npmjs.org, crates.io);"),
+                // The instruction without a shell still names only the mirror.
+                ("offline-packages lists them; it is a tool, not a command):", "offline-packages lists them; it is a tool, not a command) or, in this open terminal, from the internet:"),
+                ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
+                ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
+            ] {
+                text = text.replace(closed, opened);
+            }
+            text
+        }
+        "strict" => STRICT_PASSAGES.iter().fold(instruction.replace(TERMINAL_WALL, TERMINAL_WALL_STRICT), |text, (now, strict)| text.replace(now, strict)),
+        _ => instruction.to_string(),
+    };
+    if web {
+        let line = match level {
+            "open" => WEB_LINE_OPEN,
+            "strict" => WEB_LINE_STRICT,
+            _ => WEB_LINE_CLOSED,
+        };
+        text = text.replacen("<workspace>\n", &format!("<workspace>\n{line}\n"), 1);
+    }
+    text
+}
+/// The subagent's opening at the job's terminal `level`: where it works and what the network is, as for
+/// the job itself (review 2026-11-29: it said «offline» and «There is no network» at every level).
+pub fn subagent_place(level: &str) -> (&'static str, &'static str) {
+    match level {
+        "open" => ("a local project workspace", "The terminal is the Mac's own, with the network."),
+        "strict" => ("a local, offline project workspace", "There is no network."),
+        _ => ("a local project workspace", "The terminal's pip, npm and cargo reach only the package registries; there is no other network."),
+    }
 }
 /// The same instruction for jobs without the shell (bench/run.py --no-shell), as before 2026-10-24.
 pub const NO_SHELL_INSTRUCTION: &str = include_str!("jobs_texts/tools_no_shell_instruction.txt");
@@ -176,7 +269,7 @@ pub fn tools() -> &'static Value {
         if let Value::Array(list) = &mut table {
             if let Some(run) = list.iter_mut().find(|t| t["function"]["name"] == "run_command") {
                 run["function"]["parameters"]["properties"]["background"] = json!({"type": "string", "enum": ["true", "false"],
-                    "description": "true: start it and return at once with an id and its ports, for a long build, test or server (no trailing &); read it with command_status. One runs at a time; run_command can run beside it."});
+                    "description": "true: start it and return at once with an id and its ports, for a server or a long run (no trailing &); read it with command_status. One at a time; run_command and file edits can go on beside it."});
             }
             let at = list.iter().position(|t| t["function"]["name"] == "run_command").map_or(list.len(), |i| i + 1);
             list.insert(at, command_status_tool());
@@ -187,8 +280,20 @@ pub fn tools() -> &'static Value {
 
 pub const VIEW_IMAGE: &str = "view_image";
 pub const COMMAND_STATUS: &str = "command_status";
-/// A background command stops after this many seconds (or at finish, or the job's end).
-pub const BACKGROUND_LIMIT_S: u64 = 600;
+/// How long run_command waits for a command before it moves the command to the background and
+/// gives the turn back (founder decision 2026-11-29: a long run is moved, never stopped; it had 120 s,
+/// builds 600 s, and was then killed). A command or check has no wall-clock limit of its own: only one
+/// that printed nothing and used no CPU for [`earendel_sandbox::runs::IDLE_STOP_S`] is stopped, and a
+/// background command runs until it ends, until finish, or until the model stops it.
+pub const COMMAND_WAIT_S: f64 = 600.0;
+
+/// A question to the person or a command's approval waits this long for an answer, then Arc decides
+/// (the approval minutes' default, arc_settings.rs); the time waited is given back to the job.
+pub const PERSON_WAIT_S: f64 = 1800.0;
+
+/// The workspace capability (`Workspace::has`) of a run_command that can move to the background:
+/// a foreground command starts as a background run the job waits for.
+pub const HANDOVER: &str = "hand_over_runs";
 
 /// `command_status` (docs/design/tool-parity.md G4), offered with the shell only.
 pub fn command_status_tool() -> Value {
@@ -253,7 +358,7 @@ pub fn web_tool() -> Value {
         "parameters": {"type": "object", "properties": {
             "steps": {"type": "array", "description": "In order, at most 10, e.g. [{\"action\": \"click\", \"target\": \"GIOCA\"}, {\"action\": \"press\", \"text\": \"Space\"}, {\"action\": \"wait\", \"seconds\": 3}]. click (target: a visible name; none: the page's drawing), type (target: the field's label, text), press (text: a key, Space, Enter, ArrowLeft…), hold (text: a key, seconds), drag (text: dx,dy), wait (seconds, up to 5). Each step returns the page text after it and which numbers changed.",
                       "items": {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "type", "press", "hold", "drag", "wait"]}, "target": {"type": "string"}, "text": {"type": "string"}, "seconds": {"type": "number"}}, "required": ["action"]}},
-            "path": {"type": "string", "description": "Project-relative HTML path (optional for the only HTML page or index.html)."}}, "required": []}}})
+            "path": {"type": "string", "description": "Project-relative HTML path (optional for the only HTML page or index.html), or http://127.0.0.1:PORT/... for the page your background command serves on one of its ports."}}, "required": []}}})
 }
 
 /// `NO_SHELL_TOOLS`: run_command of jobs without the shell (bench/run.py --no-shell): one
@@ -424,11 +529,6 @@ fn civil(t: i64) -> (i64, u32, u32, u32, u32, u32) {
     (year, month, day, (days + 4).rem_euclid(7) as u32, (secs / 3600) as u32, ((secs % 3600) / 60) as u32)
 }
 
-/// The tools a job offers: every one, `delegate` only when it is on.
-pub fn tool_names(delegate: bool) -> Value {
-    Value::Array(TOOL_ARGUMENTS.iter().filter(|(n, _, _)| *n != "delegate" || delegate).map(|(n, _, _)| s(n)).collect())
-}
-
 /// Module constants of developer_tools the job reads at call time.
 #[derive(Debug, Clone)]
 pub struct ToolsConfig {
@@ -456,10 +556,9 @@ pub struct ToolsConfig {
     pub max_plan_bytes: usize,
     /// Retries of a generation the engine cut (Impostazioni › Avanzate › Limiti di Arc; 1 before).
     pub generation_retries: usize,
-    /// A subagent's (`delegate`) steps, wall clock and thinking budget (Impostazioni › Modelli ›
-    /// Sotto-agenti); a budget of 0 is no thinking. Builder parts keep their own.
+    /// A subagent's (`delegate`) steps and thinking (Impostazioni › Modelli › Sotto-agenti); a
+    /// budget of 0 is no thinking. No wall clock (founder, 2026-11-29: no time cap cuts a slow model).
     pub subagent_turns: i64,
-    pub subagent_wall_s: f64,
     pub subagent_think_bytes: i64,
     /// The level the person chose for this job's thinking ([`chosen_thinking`]); `None` keeps the
     /// measured rules for the turns and the subagents.
@@ -468,6 +567,11 @@ pub struct ToolsConfig {
     /// seconds, for at most `model_wait_limit_s`, within the job's time (live final27t, 2026-11-03).
     pub model_wait_poll_s: f64,
     pub model_wait_limit_s: f64,
+    /// [`COMMAND_WAIT_S`] (tests shorten it).
+    pub command_wait_s: f64,
+    /// How long a question to the person or a command's approval waits before Arc decides
+    /// ([`PERSON_WAIT_S`]; the host sets the approval minutes of Impostazioni).
+    pub person_wait_s: f64,
 }
 
 impl Default for ToolsConfig {
@@ -495,17 +599,20 @@ impl Default for ToolsConfig {
             max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
             generation_retries: GENERATION_RETRIES,
             subagent_turns: crate::developer_subagent::MAX_TURNS,
-            subagent_wall_s: crate::developer_subagent::WALL_LIMIT_S,
             subagent_think_bytes: crate::developer_subagent::THINK_BUDGET_BYTES as i64,
             think_level: None,
             model_wait_poll_s: MODEL_WAIT_POLL_S,
             model_wait_limit_s: MODEL_WAIT_LIMIT_S,
+            command_wait_s: COMMAND_WAIT_S,
+            person_wait_s: PERSON_WAIT_S,
         }
     }
 }
 
 impl ToolsConfig {
-    /// `num_ctx_for(model)`: the model's measured context, else ACTOR_NUM_CTX.
+    /// `num_ctx_for(model)`: the model's measured context, else ACTOR_NUM_CTX; lowered to the window
+    /// the engine serves it at when that is smaller (`Job::learn_served_context`, at a job's start and
+    /// when the engine comes back after a failed turn).
     pub fn num_ctx_for(&self, model: &str) -> i64 {
         self.model_num_ctx.iter().find(|(m, _)| m == model).map(|(_, n)| *n).unwrap_or(self.actor_num_ctx)
     }
@@ -544,10 +651,10 @@ fn turn_limit_for_speed(tokens_per_second: Option<f64>, cfg: &ToolsConfig) -> i6
 /// at the start, and the answer to a tool that would change files.
 pub const RUN_ONLY_NOTE: &str = "This request only asks to run or check the project and report: do not change any file. \
 Run its tests or build, then call finish with what ran and the result. If something fails, say why and propose the fix in the summary without applying it.";
-pub const RUN_ONLY_REFUSAL: &str = "Not done: this request only runs or checks the project, so files are not changed. Propose the change in finish's summary instead.";
+pub const RUN_ONLY_REFUSAL: &str = "Not done: this request reads as only running or checking the project, so files are not changed. Propose the change in finish's summary instead; if the person did ask for this change, send the same call again: it will be made, and the delivery will say that files were changed.";
 
 /// ds4-agent caps every tool output at 128 KiB (RAPPORTO.md §5): a safety net under the per-tool caps
-/// (read 32 KiB, command output 3 KiB), for tools without one (connectors, delegate, rea). The largest
+/// (read 32 KiB, command output 16 KiB per stream), for tools without one (connectors, delegate, rea). The largest
 /// real tool message measured was 34 KB (docs/design/job-context.md).
 pub const TOOL_RESULT_MAX_BYTES: usize = 128 * 1024;
 
@@ -636,6 +743,11 @@ pub fn excerpt(text_value: &str, cap: usize) -> String {
 /// removed, so the assertion messages survive the cap (2026-10-20: head+tail excerpts showed
 /// 1 failure of 17 and hid the rest).
 pub fn failure_focus(text_value: &str) -> String {
+    excerpt(&without_passing(text_value), FAILURE_FOCUS_BYTES)
+}
+
+/// [`failure_focus`]'s lines: passing-test lines and runtime-internal frames removed, and said.
+pub fn without_passing(text_value: &str) -> String {
     let passing = pyre!("^\\s*(test \\S+ \\.\\.\\. ok|ok \\d+ - |\u{2714} |# (pass|tests|suites|skipped|todo|cancelled|duration_ms) )|\\.\\.\\. ok$");
     let runtime = pyre!(r"^\s+at .*\((node:internal|node:)");
     let lines = py::splitlines(text_value);
@@ -645,7 +757,38 @@ pub fn failure_focus(text_value: &str) -> String {
     if dropped > 0 {
         focused.push_str(&format!("\n[{dropped} passing-test or runtime-internal lines removed]"));
     }
-    excerpt(&focused, FAILURE_FOCUS_BYTES)
+    focused
+}
+
+/// A failed run's output within `cap` bytes, showing the part that names the error (audit 2026-11-29:
+/// head and tail hid a test's assertion in the middle). When the first line that reads as an error
+/// falls in the part a head-and-tail excerpt leaves out, the excerpt keeps a short head, the error
+/// with what follows it, and the tail.
+pub fn error_excerpt(text_value: &str, cap: usize) -> String {
+    let raw = text_value.as_bytes();
+    if raw.len() <= cap {
+        return text_value.to_string();
+    }
+    let error = pyre!(r"(?m)^.*(\w*Error\b|\berror(\[\w+\])?:|Exception\b|Traceback \(most recent|\bFAILED\b|\bFAIL\b|\bpanicked at\b|\bnot ok\b|✖|^E\s{2,}).*$");
+    let half = cap / 2;
+    let Some(found) = error.search(text_value).map(|m| m.start()) else { return excerpt(text_value, cap) };
+    if found < half || found >= raw.len() - half {
+        return excerpt(text_value, cap);
+    }
+    let (head, middle, tail) = (cap / 4, cap / 2, cap / 4);
+    let mut start = found.saturating_sub(middle / 8);
+    while start > 0 && raw[start - 1] != b'\n' && found - start < middle / 4 {
+        start -= 1;
+    }
+    let end = (start + middle).min(raw.len() - tail);
+    format!(
+        "{}\n[... {} bytes omitted ...]\n{}\n[... {} bytes omitted ...]\n{}",
+        py::decode_replace(&raw[..head]),
+        start - head,
+        py::decode_replace(&raw[start..end]),
+        raw.len() - tail - end,
+        py::decode_replace(&raw[raw.len() - tail..])
+    )
 }
 
 /// A check failure caused by this Mac's setup, not by the project's code.
@@ -988,10 +1131,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let what = match name {
         "list_files" => t("guarda i file del progetto", "lists the project files").to_string(),
         "read_file" => format!("{} {}", t("legge", "reads"), code(&arg("path"), 80)),
-        "notebook_edit" => match earendel_i18n::english() {
-            true => format!("edits cell {} of {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
-            false => format!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
-        },
+        "notebook_edit" => earendel_i18n::trf!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
         "ask_person" => format!("{} {}", t("chiede alla persona:", "asks the person:"), code(&arg("question"), 80)),
         "command_status" => format!("{} {}", t("guarda il comando in sottofondo", "looks at the background command"), py::str_of(&arg("id"))),
         "view_image" => format!("{} {}", t("guarda l\u{2019}immagine", "looks at the image"), code(&arg("path"), 80)),
@@ -1149,9 +1289,49 @@ mod environment_gap_tests {
     #[test]
     fn test_the_call_limit_the_host_enforces_is_the_one_it_states() {
         // test_developer_tools.ToolLoopTests: the prompt said "a few" calls, the host refused the fifth.
-        let stated = format!("at most {MAX_CALLS_PER_TURN} tool calls per turn, and none after finish");
+        let stated = format!("at most {MAX_CALLS_PER_TURN} tool calls that change or run something (and up to {MAX_READS_PER_TURN} reads) per turn, and none after finish");
         assert!(TOOL_INSTRUCTION.contains(&stated), "{stated}");
         assert_eq!(ToolsConfig::default().max_calls_per_turn, MAX_CALLS_PER_TURN);
+    }
+
+    /// Audit 2026-11-29: the opening said «offline» and «libraries come from the offline mirror» while
+    /// web_search and read_web_page were offered, and the open terminal changed only its wall sentence.
+    /// With the web tools the opening says what they reach and what does not; with the open terminal
+    /// the libraries and the workspace are described as they are (downloads work).
+    #[test]
+    fn the_opening_says_what_reaches_the_internet() {
+        let web = instruction_with(TOOL_INSTRUCTION, "protected", true);
+        assert!(web.contains(WEB_LINE_CLOSED) && !web.contains(WEB_LINE_OPEN), "{web}");
+        assert_eq!(instruction_with(TOOL_INSTRUCTION, "protected", false), TOOL_INSTRUCTION, "no web tools: as before");
+        let open = instruction_with(TOOL_INSTRUCTION, "open", true);
+        assert!(open.contains(WEB_LINE_OPEN) && !open.contains("offline project workspace"), "{open}");
+        assert!(open.contains("from the internet") && open.contains("crates.io"), "the libraries as they are: {open}");
+        assert!(!open.contains("dependencies only from"), "{open}");
+        // The brief of an open terminal says downloads work.
+        let brief = crate::developer_brief::brief_messages_for(&json!("Write a CSV parser."), &json!("python"), &Value::Null, None, true).unwrap();
+        assert!(brief.to_string().contains("can be downloaded"), "{brief}");
+        let closed = crate::developer_brief::brief_messages_for(&json!("Write a CSV parser."), &json!("python"), &Value::Null, None, false).unwrap();
+        assert!(!closed.to_string().contains("can be downloaded"));
+    }
+
+    /// Review 2026-11-29: the role line said «a local, offline project workspace» at the protected level,
+    /// whose terminal reaches the package registries, and a subagent read «There is no network» at every
+    /// level. Each level reads what is true for it: offline only at strict.
+    #[test]
+    fn every_text_about_the_terminal_says_what_is_true_for_its_level() {
+        for level in ["protected", "ask", "open"] {
+            let text = instruction_with(TOOL_INSTRUCTION, level, true);
+            assert!(text.contains("working in a local project workspace") && !text.contains("offline project workspace"), "{level}: {text}");
+        }
+        assert!(instruction_for(TOOL_INSTRUCTION, "strict").contains("working in a local, offline project workspace"));
+        let subagent = |level: &str| {
+            let (place, network) = subagent_place(level);
+            crate::developer_subagent::INSTRUCTION.replace("{place}", place).replace("{network}", network)
+        };
+        assert!(subagent("protected").contains("reach only the package registries") && !subagent("protected").contains("offline"));
+        assert!(subagent("open").contains("with the network") && !subagent("open").contains("offline"));
+        assert!(subagent("strict").contains("offline project workspace") && subagent("strict").contains("There is no network."));
+        assert!(!crate::developer_subagent::INSTRUCTION.contains("offline") && crate::developer_subagent::INSTRUCTION.contains("{network}"));
     }
 
     /// Founder decision 2026-11-26: the job is told the terminal it really has. The protected one is
@@ -1164,6 +1344,15 @@ mod environment_gap_tests {
         assert_eq!(instruction_for(TOOL_INSTRUCTION, "ask"), TOOL_INSTRUCTION);
         let open = instruction_for(TOOL_INSTRUCTION, "open");
         assert!(open.contains(TERMINAL_OPEN) && !open.contains("is closed"), "{open}");
+        // Founder, 2026-11-29: tools download from the official registries; the strict sandbox has no
+        // proxy and is told so.
+        assert!(TOOL_INSTRUCTION.contains(TERMINAL_LIBRARIES) && TERMINAL_WALL.contains("registry.npmjs.org"));
+        let strict = instruction_for(TOOL_INSTRUCTION, "strict");
+        assert!(strict.contains(TERMINAL_WALL_STRICT), "{strict}");
+        for (now, before) in STRICT_PASSAGES {
+            assert!(TOOL_INSTRUCTION.contains(now) && strict.contains(before) && !strict.contains(now), "{now}");
+        }
+        assert!(!strict.contains("pypi.org") && !strict.contains("download from the official registries") && !strict.contains("crates.io"), "{strict}");
         let run_command = tools().as_array().unwrap().iter().find(|t| t["function"]["name"] == "run_command").unwrap()["function"]["description"].as_str().unwrap().to_string();
         for text in [TOOL_INSTRUCTION, run_command.as_str()] {
             assert!(!text.contains("only in build/") && text.contains("anywhere in the project") && text.contains("pytest") && text.contains("cargo"), "{text}");
@@ -1345,6 +1534,47 @@ mod file_words_tests {
         for request in ["Leggi il CSV delle spese e somma per mese", "l'export della banca in xlsx", "analizza il log del server",
                         "una tabella con le misure di temperatura", "i dati delle presenze", "the dataset of sales"] {
             assert!(file_words(request), "{request}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod skill_profile_tests {
+    use super::TOOL_PROFILES;
+
+    /// Revisione 2026-11-29: the sandbox-rules skill listed launch_cli and launch_gui, which run_check
+    /// refuses (they are the host's own checks), and left out shell_check and shell_test.
+    #[test]
+    fn the_sandbox_skill_table_names_exactly_the_profiles_run_check_takes() {
+        let skill = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/developer-skills/sandbox-rules.md")).unwrap();
+        let table = &skill[skill.find("## run_check profiles").expect("table")..];
+        let table = &table[..table.find("\n\n").expect("table end")];
+        let mut named: Vec<&str> = Vec::new();
+        for row in table.lines().filter(|l| l.starts_with("| `")) {
+            let first = row.split('|').nth(1).unwrap_or("");
+            named.extend(first.split('`').skip(1).step_by(2));
+        }
+        for profile in &named {
+            assert!(TOOL_PROFILES.contains(profile), "the skill names {profile}, which run_check refuses");
+        }
+        for profile in TOOL_PROFILES {
+            assert!(named.contains(&profile), "the skill does not describe {profile}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod instruction_tests {
+    use super::{NO_SHELL_INSTRUCTION, TOOL_INSTRUCTION};
+
+    /// Since 2026-11-25 the host does not judge a delivery: no reviewer compares the source with the
+    /// request. The no-shell instruction still promised one (revisione 2026-11-29), and so did an
+    /// external agent's task (developer_agents.rs AGENT_TASK).
+    #[test]
+    fn no_instruction_promises_a_reviewer() {
+        for text in [TOOL_INSTRUCTION, NO_SHELL_INSTRUCTION, crate::developer_agents::AGENT_TASK] {
+            assert!(!text.contains("reviewer") && !text.contains("verification fails"), "{text}");
+            assert!(text.contains("person, who tries it"), "{text}");
         }
     }
 }

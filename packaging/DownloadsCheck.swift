@@ -26,6 +26,25 @@ enum DownloadsCheck {
         expect(DownloadsStatus(status: nil) == nil && DownloadsStatus(status: ["line": "Arc pronto"]) == nil,
                "no downloads key (Ollama, engine down): no chip")
         guard let d = DownloadsStatus(status: status(engine)) else { return expect(false, "parsed") }
+        // The toolchains the engine downloads for a Mac without them (role «packages», rows as
+        // facade.rs writes them for a piece): in the chip and its list with their per cent, like a
+        // level, and one notice when each is ready.
+        let tools = #"""
+        {"downloads_on": true, "active": "tools-node", "models": [
+         {"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "done_bytes": 1, "total_bytes": 1},
+         {"name": "tools-node", "label": "Node.js (24.19.0)", "role": "packages", "state": "downloading", "usable": false, "done_bytes": 10865023, "total_bytes": 27162556, "percent": 40.0, "speed_bps": 0, "eta_s": null, "error": null, "title": "24.19.0"},
+         {"name": "tools-rust", "label": "Rust (1.97.1)", "role": "packages", "state": "queued", "usable": false, "done_bytes": 0, "total_bytes": 204675456, "percent": null, "speed_bps": 0, "eta_s": null, "error": null, "title": "1.97.1"}]}
+        """#
+        let t = DownloadsStatus(status: status(tools))!
+        expect(t.visible && t.current?.name == "tools-node", "a toolchain download shows the chip")
+        let more = 1
+        expect(t.chipText == "Node.js (24.19.0) · 40%" + L(" · altri \(more)"), "chip: \(t.chipText)")
+        expect(t.details.contains("Rust (1.97.1) · " + L("in coda")), "list: \(t.details)")
+        let nodeReady = DownloadsStatus(status: status(tools.replacingOccurrences(of: #""state": "downloading", "usable": false, "done_bytes": 10865023"#, with: #""state": "downloaded", "usable": true, "done_bytes": 27162556"#)))!
+        expect(nodeReady.newlyUsable(since: t).map(\.name) == ["tools-node"], "Node.js just became usable")
+        let node = "Node.js (24.19.0)"
+        expect(readyNotice(nodeReady.models[1]) == (L("\(node) è pronto"), L("\(node) è pronto all’uso.")), "notice: \(readyNotice(nodeReady.models[1]))")
+
         if L10n.isEnglish {
             // The English app (wiped install, 2026-11-26: «Immagini · 39% · 43,3 MB/s»): the engine's
             // level names and the numbers follow the app's language, not the Mac's region.

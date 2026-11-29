@@ -3,10 +3,12 @@
 //! carries out the decision; `tests/memory_sim.rs` runs the same decisions over recorded memory
 //! timelines and checks the invariants on every step. One rule for every load:
 //!
-//! - it fits: the model (and Light still to load beside it) plus [`AVAILABLE_MARGIN_GB`] within the
+//! - it fits: the model (and Light still to load beside it) plus [`LOAD_HEADROOM_GB`] within the
 //!   reading (macOS's own figure while swap is steady, the strict one alone while it grows) plus what
 //!   idle models that may leave free, within the fixed budget; or it takes the place of idle models at
-//!   least as large. Swap growing stops only what the strict figure cannot hold (final27v);
+//!   least as large. Swap growing stops only what the strict figure cannot hold (final27v). A model
+//!   that does not fit at its planned window loads at the largest smaller measured window of at least
+//!   [`JOB_MIN_CTX`] that fits ([`Policy::window`]), rather than wait;
 //! - only idle models leave: outside the plan always, residents only for the person's explicit
 //!   choice (never Light), and Light for Heavy when the two do not fit together (Heavy first);
 //!   Light's requests then go to the chat model loaded in its place, so roles never go back and
@@ -20,7 +22,7 @@ use earendel_i18n::{tr, trf};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use crate::catalog::{heavy_slots_sized, Role, AVAILABLE_MARGIN_GB};
+use crate::catalog::{heavy_slots_sized, Role, AVAILABLE_MARGIN_GB, JOB_MIN_CTX, LOAD_HEADROOM_GB};
 use crate::plan::{Plan, Wait};
 
 /// A kept model this large (Heavy) never leaves for a smaller one unless the person asks.
@@ -35,9 +37,16 @@ const EPS: f64 = 1e-9;
 pub struct Model {
     /// The router id.
     pub id: String,
+    /// The model's name a person reads («Inkling 2 Mini»): the notes name it beside its level.
+    pub name: String,
     pub role: Role,
     /// GB it takes at the slots it has, or will load with; 0 on the CPU.
     pub gb: f64,
+    /// The window it is planned at (`gb` is its cost there).
+    pub ctx: u32,
+    /// Smaller measured windows it may load at when `gb` does not fit, with their GB at one slot, largest
+    /// first (catalog `costs`). Only measured windows: a cost between two is never guessed.
+    pub windows: Vec<(u32, f64)>,
     /// GB it takes in memory on the CPU (0 on the GPU, where `gb` counts): outside the budget, but
     /// while swap grows it must fit the strict figure (final28b: judged as 0.0 GB, «servono 0,0 GB»).
     pub cpu_gb: f64,
@@ -187,13 +196,14 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
     // must fit the strict figure with the margin, without anything leaving for it. While swap grows a
     // load needs the strict reading: what leaves goes to the apps paging out.
     let cpu = if need <= EPS { v.model(want).map_or(0.0, |m| m.cpu_gb) } else { 0.0 };
+    let margin = load_margin_gb(growth);
     let by_room = |freed: f64| match room {
-        Some(a) => need + AVAILABLE_MARGIN_GB <= a + freed + EPS || (growth.is_none() && need <= freed + EPS),
+        Some(a) => need + margin <= a + freed + EPS || (growth.is_none() && need <= freed + EPS),
         None => growth.is_none(),
     };
     let fits_with = |freed: f64| {
         if need <= EPS {
-            return growth.is_none() || room.is_some_and(|a| cpu + AVAILABLE_MARGIN_GB <= a + EPS);
+            return growth.is_none() || room.is_some_and(|a| cpu + margin <= a + EPS);
         }
         by_room(freed) && v.budget_gb.is_none_or(|b| used - freed + need <= b + EPS)
     };
@@ -209,10 +219,19 @@ pub fn fit(v: &View, want: &str, need: f64, explicit: bool, may_leave: impl Fn(&
     let ok = fits_with(freed);
     let all: f64 = leaving.iter().map(|m| m.gb).sum();
     if need <= EPS {
-        return Fit { ok, need_gb: cpu, left_gb: room.map_or(cpu, |a| (a - AVAILABLE_MARGIN_GB).max(0.0)), unload: Vec::new(), swap_growth_gb: growth };
+        return Fit { ok, need_gb: cpu, left_gb: room.map_or(cpu, |a| (a - margin).max(0.0)), unload: Vec::new(), swap_growth_gb: growth };
     }
-    let left = [v.budget_gb.map(|b| b - used + all), room.map(|a| a + all - AVAILABLE_MARGIN_GB)].into_iter().flatten().fold(f64::INFINITY, f64::min);
+    let left = [v.budget_gb.map(|b| b - used + all), room.map(|a| a + all - margin)].into_iter().flatten().fold(f64::INFINITY, f64::min);
     Fit { ok, need_gb: need, left_gb: if left.is_finite() { left.max(0.0) } else { need }, unload: if ok { unload } else { Vec::new() }, swap_growth_gb: growth }
+}
+
+/// GB a load asks to be free beyond its cost: [`LOAD_HEADROOM_GB`] while swap is steady; while it grows
+/// the planning margin ([`AVAILABLE_MARGIN_GB`]), as before 2026-11-29. The strict figure is floored at
+/// 0 once apps are past the RAM, so what idle models free first goes back to them: with the smaller
+/// figure the memory simulator loaded Medium in place of a two-slot Heavy while swap grew 12 GB, 14.8 GB
+/// free once Heavy left (invariant 1).
+pub fn load_margin_gb(swap_growth_gb: Option<f64>) -> f64 {
+    if swap_growth_gb.is_some() { AVAILABLE_MARGIN_GB } else { LOAD_HEADROOM_GB }
 }
 
 /// Heavy's slots for a load now, at most `cap`: as many as fit in `available_gb` (the settled strict
@@ -238,31 +257,63 @@ pub struct Note {
     pub resident: bool,
     /// It has waited longer than [`Policy::wait_max`]: the note no longer says it waits.
     pub waited_long: bool,
+    /// The model's name a person reads: with it, a resident chat level's wait is told with the model,
+    /// what it waits for and what the person can do ([`Note::why`]).
+    pub model: Option<String>,
+    /// The smallest window it was tried at when smaller than its planned one: `need_gb` is its cost there.
+    pub min_ctx: Option<u32>,
+}
+
+/// A window as a person reads it: 131072 is «128K».
+pub fn window_label(ctx: u32) -> String {
+    format!("{}K", ctx / 1024)
 }
 
 impl Note {
-    fn of(asked: Role, f: &Fit, resident: bool, waited_long: bool) -> Note {
-        Note { asked, need_gb: f.need_gb, left_gb: f.left_gb, swap_growth_gb: f.swap_growth_gb, resident, waited_long }
+    fn of(asked: &Model, f: &Fit, resident: bool, waited_long: bool, min_ctx: Option<u32>) -> Note {
+        let model = Some(asked.name.clone()).filter(|n| !n.is_empty());
+        Note { asked: asked.role, need_gb: f.need_gb, left_gb: f.left_gb, swap_growth_gb: f.swap_growth_gb, resident, waited_long, model, min_ctx }
     }
 
     fn wait(&self) -> Wait {
-        Wait { need_gb: self.need_gb + AVAILABLE_MARGIN_GB, available_gb: self.left_gb + AVAILABLE_MARGIN_GB, swap_growth_gb: self.swap_growth_gb }
+        let margin = load_margin_gb(self.swap_growth_gb);
+        Wait { need_gb: self.need_gb + margin, available_gb: self.left_gb + margin, swap_growth_gb: self.swap_growth_gb }
+    }
+
+    /// A chat level the person uses, named (the planned one or one chosen outside the plan), that fits at
+    /// none of its windows while swap is steady: the wait is told with the model, the GB its smallest
+    /// window needs, and what the person can do (live use 2026-11-29: Arc Light answered for ten minutes
+    /// with only the numbers). «Left» is what the budget or macOS leaves, whichever is smaller.
+    fn waits_for_memory(&self) -> Option<String> {
+        let model = self.model.as_ref().filter(|_| self.asked.chat() && self.swap_growth_gb.is_none())?;
+        let w = self.wait();
+        let (need, free) = crate::plan::need_and_free(w.need_gb, w.available_gb);
+        Some(match self.min_ctx {
+            Some(ctx) => trf!("{} aspetta che il Mac liberi memoria per {}: anche alla finestra più piccola ({}) servono {} GB liberi e ne restano {}. Chiudi un'app o scegli un modello più leggero", self.asked.label(), model, window_label(ctx), need, free),
+            None => trf!("{} aspetta che il Mac liberi memoria per {}: servono {} GB liberi e ne restano {}. Chiudi un'app o scegli un modello più leggero", self.asked.label(), model, need, free),
+        })
     }
 
     /// The same sentence for the chat's note (`by` answers) and engine.log, or for a refusal (`None`).
     pub fn why(&self, budget_gb: f64) -> String {
+        if let Some(text) = self.waits_for_memory() {
+            return text;
+        }
         let p = Plan { budget_gb, resident: Vec::new() };
-        let gb = |v: f64| if earendel_i18n::english() { format!("{v:.1}") } else { format!("{v:.1}").replace('.', ",") };
         if self.resident && !self.waited_long {
             return p.wait_why(self.asked, &self.wait());
         }
         let w = self.wait();
         match (self.resident, self.swap_growth_gb) {
-            (true, None) => trf!("{} non entra in memoria con quello che il Mac ha aperto adesso (servono {} GB compreso il margine, macOS ne ha liberi {})", self.asked.label(), gb(w.need_gb), gb(w.available_gb)),
+            (true, None) => {
+                let (need, free) = crate::plan::need_and_free(w.need_gb, w.available_gb);
+                trf!("{} non entra in memoria con quello che il Mac ha aperto adesso (servono {} GB compreso il margine, macOS ne ha liberi {})", self.asked.label(), need, free)
+            }
             (true, Some(_)) => p.wait_why(self.asked, &w),
             (false, Some(g)) => {
                 let name = if self.asked.chat() { self.asked.label().to_string() } else { trf!("Il modello {}", self.asked.label()) };
-                trf!("{} non entra adesso in memoria: lo swap è cresciuto di {} GB di recente (servono {} GB, ne restano {})", name, gb(g), gb(self.need_gb), gb(self.left_gb))
+                let (need, left) = crate::plan::need_and_free(self.need_gb, self.left_gb);
+                trf!("{} non entra adesso in memoria: lo swap è cresciuto di {} GB di recente (servono {} GB, ne restano {})", name, crate::plan::shown_gb(g, 1), need, left)
             }
             (false, None) => p.why(self.asked, self.need_gb, self.left_gb),
         }
@@ -276,6 +327,9 @@ impl Note {
 
     /// The note that opens an answer given by `by`.
     pub fn text(&self, budget_gb: f64, by: Role) -> String {
+        if let Some(text) = self.waits_for_memory() {
+            return trf!("_{}. Intanto rispondo con {}._\n\n", text, by.label());
+        }
         let tail = if self.resident && self.waited_long { tr(" finché non si libera memoria") } else { "" };
         trf!("_{}: rispondo con {}{}._\n\n", self.why(budget_gb), by.label(), tail)
     }
@@ -288,6 +342,54 @@ impl Note {
             trf!("{}. Non lo carico per non mandare il Mac in swap: aspetto che un modello non residente lasci la memoria. Riprova tra qualche minuto.", self.why(budget_gb))
         }
     }
+}
+
+/// A model loaded at a smaller window than its planned one ([`Policy::window`]), and why.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Window {
+    pub role: Role,
+    pub name: String,
+    /// The window it loads at, and its GB there.
+    pub ctx: u32,
+    pub gb: f64,
+    pub planned_ctx: u32,
+    /// GB free the planned window needed (its cost and [`LOAD_HEADROOM_GB`]), and GB free then.
+    pub planned_need_gb: f64,
+    pub free_gb: f64,
+}
+
+impl Window {
+    /// The sentence that opens the first answer given at this window.
+    pub fn note(&self) -> String {
+        let (need, free) = crate::plan::need_and_free(self.planned_need_gb, self.free_gb);
+        trf!("_{} lavora con {} a una finestra di {} invece di {}, perché macOS ha {} GB liberi e per {} ne servono {}._\n\n", self.role.label(), self.name, window_label(self.ctx), window_label(self.planned_ctx), free, window_label(self.planned_ctx), need)
+    }
+}
+
+/// [`fit`] at `want`'s planned cost plus `extra`, else at its largest smaller measured window of at
+/// least [`JOB_MIN_CTX`] that fits (never a guessed one between two). Returns the fit that decided and
+/// the window it loads at (`None`: the planned one). When none fits, the fit at the smallest window: what
+/// the model waits for.
+fn fit_window(v: &View, want: &Model, extra: f64, may_leave: impl Fn(&Model) -> bool) -> (Fit, Option<Window>) {
+    let planned = fit(v, &want.id, want.gb + extra, false, &may_leave);
+    if planned.ok {
+        return (planned, None);
+    }
+    let mut last = None;
+    for &(ctx, gb) in want.windows.iter().filter(|(ctx, gb)| *ctx >= JOB_MIN_CTX && *ctx < want.ctx && *gb < want.gb) {
+        let f = fit(v, &want.id, gb + extra, false, &may_leave);
+        if f.ok {
+            let w = Window { role: want.role, name: want.name.clone(), ctx, gb, planned_ctx: want.ctx, planned_need_gb: planned.need_gb + load_margin_gb(planned.swap_growth_gb), free_gb: planned.left_gb + load_margin_gb(planned.swap_growth_gb) };
+            return (f, Some(w));
+        }
+        last = Some(f);
+    }
+    (last.unwrap_or(planned), None)
+}
+
+/// The smallest window [`fit_window`] tries for `want`, when smaller than its planned one.
+fn min_window(want: &Model) -> Option<u32> {
+    want.windows.iter().filter(|(ctx, gb)| *ctx >= JOB_MIN_CTX && *ctx < want.ctx && *gb < want.gb).map(|(ctx, _)| *ctx).min()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -324,6 +426,8 @@ pub struct Policy {
     /// (or is not on disk yet), which gives its place back once it fits ([`Policy::tick`]). `None` once
     /// the person chooses the level loaded.
     standing_in: Option<String>,
+    /// Models whose last load was decided at a smaller window than their planned one ([`Policy::window`]).
+    windows: HashMap<String, Window>,
 }
 
 impl Policy {
@@ -334,7 +438,7 @@ impl Policy {
     /// [`Policy::new`]; with `one_model` Light never loads for the classifier and never comes back
     /// beside the working level: its requests go to the level loaded in its place.
     pub fn with_mode(light_return_after: Duration, one_model: bool) -> Policy {
-        Policy { wait_max: WAIT_MAX, light_return_after, yields_since: None, waiting: HashMap::new(), told_long: HashSet::new(), log: Vec::new(), one_model, standing_in: None }
+        Policy { wait_max: WAIT_MAX, light_return_after, yields_since: None, waiting: HashMap::new(), told_long: HashSet::new(), log: Vec::new(), one_model, standing_in: None, windows: HashMap::new() }
     }
 
     /// Whether Light has yielded its room to Heavy: its requests go to Heavy.
@@ -345,6 +449,29 @@ impl Policy {
     /// The level loaded in place of the planned one ([`Policy::tick`]), if any.
     pub fn standing_in(&self) -> Option<&str> {
         self.standing_in.as_deref()
+    }
+
+    /// The smaller window `id`'s last load was decided at; `None` when it loads at its planned one. The
+    /// facade applies it before the load and never under a loaded model: the window goes back to the
+    /// planned one at the next load that fits it.
+    pub fn window(&self, id: &str) -> Option<&Window> {
+        self.windows.get(id)
+    }
+
+    /// Records the window a load of `id` was decided at, with a line for engine.log when it is smaller.
+    fn loads_at(&mut self, id: &str, w: Option<Window>) {
+        match w {
+            Some(w) => {
+                self.log.push(format!(
+                    "{id} loads at {} instead of {}: {:.1} GB free, {} needs {:.1} (the load figure included), {} needs {:.1}",
+                    window_label(w.ctx), window_label(w.planned_ctx), w.free_gb, window_label(w.planned_ctx), w.planned_need_gb, window_label(w.ctx), w.gb + LOAD_HEADROOM_GB
+                ));
+                self.windows.insert(id.to_string(), w);
+            }
+            None => {
+                self.windows.remove(id);
+            }
+        }
     }
 
     pub fn take_log(&mut self) -> Vec<String> {
@@ -359,18 +486,28 @@ impl Policy {
         if l.loaded || h.loaded || !h.resident || !h.kept || v.light_held || v.reading.swap_growth_gb.is_some() {
             return false;
         }
-        let rule = self.leaves_for(h, false);
+        let rule = self.leaves_for(v, h, false);
         let leaves = |m: &Model| !tick && rule(m);
         !fit(v, &h.id, h.gb + l.gb, false, leaves).ok && fit(v, &h.id, h.gb, false, leaves).ok
     }
 
     /// Who may leave for `want` on a request: idle models outside the plan (a big kept one only for a
     /// larger model or the person's choice); with the person's choice, idle residents but Light; and
-    /// Light for Heavy while it yields.
-    fn leaves_for<'a>(&self, want: &'a Model, explicit: bool) -> impl Fn(&Model) -> bool + 'a {
+    /// Light for Heavy while it yields. `v` is the view `want` is asked in.
+    fn leaves_for<'a>(&self, v: &View, want: &'a Model, explicit: bool) -> impl Fn(&Model) -> bool + 'a {
         let yields = self.light_yields();
         let one = self.one_model;
+        let held = v.light_held;
         move |m: &Model| {
+            // One model in memory: the idle level leaves for a photo too, when the images model does
+            // not fit beside it ([`fit`] sends away only what it takes). The level has no projector to
+            // read the photo itself, so before this every photo on the 64 GB default was refused
+            // (audit 2026-11-29: Medium 32.67 + images 26.73 > 45.0). Never while a job is open: its
+            // level looks idle between two turns. The level comes back at the next chat on it, or by
+            // itself once the images model's keep_alive ends ([`Policy::tick`]).
+            if one && want.role == Role::Vision && m.role.chat() && !held {
+                return true;
+            }
             // One model in memory: the level asked replaces an idle level, resident or kept (2026-11-24,
             // the trottola: Qwen3.6 35B answered turns 1-8 of a job that named Qwen3.8 27B).
             if one && want.role.chat() && m.role.chat() {
@@ -399,7 +536,9 @@ impl Policy {
             return Vec::new();
         }
         let explicit = explicit && !want.resident;
-        fit(v, id, want.gb, explicit, self.leaves_for(want, explicit)).unload
+        // At the window its load was decided at ([`Policy::window`]), so the same models leave.
+        let gb = self.windows.get(id).map_or(want.gb, |w| w.gb);
+        fit(v, id, gb, explicit, self.leaves_for(v, want, explicit)).unload
     }
 
     /// Light still to load beside `want`: it always stays beside Heavy unless a job holds it out or
@@ -414,14 +553,16 @@ impl Policy {
     /// A resident `want`, not loaded: it loads now (with who leaves), or it waits with the numbers.
     /// `tick`: no request asks for it, so nothing leaves for it but Light for Heavy.
     fn place(&mut self, v: &View, want: &Model, now: Instant, tick: bool) -> Result<Vec<String>, Note> {
-        let rule = self.leaves_for(want, false);
+        let rule = self.leaves_for(v, want, false);
         let leaves = |m: &Model| !tick && rule(m);
-        let f = fit(v, &want.id, want.gb + self.light_pending(v, want), false, leaves);
+        let pending = self.light_pending(v, want);
+        let f = fit(v, &want.id, want.gb + pending, false, leaves);
         if f.ok {
             if self.waiting.remove(&want.id).is_some() {
-                self.log.push(format!("{} was waiting for memory: it loads now ({:.1} GB compreso il margine, {:.1} GB left)", want.id, f.need_gb + AVAILABLE_MARGIN_GB, f.left_gb + AVAILABLE_MARGIN_GB));
+                self.log.push(format!("{} was waiting for memory: it loads now ({:.1} GB with the load figure, {:.1} GB left)", want.id, f.need_gb + load_margin_gb(f.swap_growth_gb), f.left_gb + load_margin_gb(f.swap_growth_gb)));
             }
             self.told_long.remove(&want.id);
+            self.loads_at(&want.id, None);
             return Ok(f.unload);
         }
         // Heavy first (final27h): Heavy does not fit beside Light but fits once an idle Light yields.
@@ -435,16 +576,25 @@ impl Policy {
                         "roles swapped: {} stays resident and {} yields its room ({:.1} GB with Light, {:.1} left; {:.1} GB alone); Light's requests go to {} until both fit",
                         want.id, light.id, f.need_gb, f.left_gb, want.gb, want.id
                     ));
+                    self.loads_at(&want.id, None);
                     return Ok(alone.unload);
                 }
             }
+        }
+        // A smaller measured window that fits loads now, rather than wait (live use 2026-11-29).
+        let (smallest, window) = fit_window(v, want, pending, leaves);
+        if window.is_some() {
+            self.waiting.remove(&want.id);
+            self.told_long.remove(&want.id);
+            self.loads_at(&want.id, window);
+            return Ok(smallest.unload);
         }
         let since = *self.waiting.entry(want.id.clone()).or_insert(now);
         let long = now.duration_since(since) >= self.wait_max;
         if long && self.told_long.insert(want.id.clone()) {
             self.log.push(format!("{} has waited {:.0} min for memory: it stops waiting, the resident model answers until memory frees", want.id, self.wait_max.as_secs_f64() / 60.0));
         }
-        Err(Note::of(want.role, &f, true, long))
+        Err(Note::of(want, &smallest, true, long, min_window(want)))
     }
 
     /// A chat model already loaded (one that reads images for `asked` Vision), else a resident one
@@ -532,21 +682,31 @@ impl Policy {
         }
         let planned = v.models.iter().find(|m| m.resident && m.kept && m.role.chat() && !m.loaded)?.clone();
         if let Some(s) = self.standing_in.clone() {
-            let f = fit(v, &planned.id, planned.gb, false, |m: &Model| m.id == s);
+            // At its planned window, else at a smaller measured one that fits.
+            let (f, window) = fit_window(v, &planned, 0.0, |m: &Model| m.id == s);
             if !f.ok {
                 return None;
             }
             // `standing_in` stays until the stand-in is gone ([`Policy::tick`]'s first check): if
             // the caller drops this load, the swap is tried again at the next tick.
             self.waiting.remove(&planned.id);
-            self.log.push(format!("{} fits now ({:.1} GB with the margin, {:.1} left once {s} leaves): it takes the place of {s}, which stood in for it", planned.id, planned.gb + AVAILABLE_MARGIN_GB, f.left_gb + AVAILABLE_MARGIN_GB));
+            self.log.push(format!("{} fits now ({:.1} GB with the load figure, {:.1} left once {s} leaves): it takes the place of {s}, which stood in for it", planned.id, f.need_gb + load_margin_gb(f.swap_growth_gb), f.left_gb + load_margin_gb(f.swap_growth_gb)));
+            self.loads_at(&planned.id, window);
             return Some(Action::Load { id: planned.id, unload: vec![s] });
         }
         if v.light_held || v.models.iter().any(|m| m.loaded && m.role.chat()) {
             return None;
         }
-        let wanted = fit(v, &planned.id, planned.gb, false, |_: &Model| false);
+        // It fits, at its planned window or a smaller measured one: [`Policy::tick`] loads it.
+        let (wanted, _) = fit_window(v, &planned, 0.0, |_: &Model| false);
         if wanted.ok {
+            return None;
+        }
+        // A model loaded for a moment outside the plan (the images model after a photo) is in the
+        // planned level's room: the level comes back when that leaves, by its keep_alive or at the
+        // next chat. No other level loads beside it meanwhile, to be sent away a moment later.
+        let visitor = |m: &Model| !m.role.chat() && !m.resident && !m.kept;
+        if v.models.iter().any(|m| m.loaded && visitor(m)) && fit_window(v, &planned, 0.0, visitor).0.ok {
             return None;
         }
         let mut others: Vec<&Model> = v.models.iter().filter(|m| m.role.chat() && m.id != planned.id && !m.loaded && m.gb < planned.gb).collect();
@@ -554,9 +714,11 @@ impl Policy {
         let m = others.into_iter().find(|m| fit(v, &m.id, m.gb, false, |_: &Model| false).ok)?.clone();
         self.standing_in = Some(m.id.clone());
         self.log.push(format!(
-            "{} stands in for {}: {} does not fit in the memory free now ({:.1} GB with the margin, {:.1} free); {} is the largest level that fits, and gives its place back once {} fits",
-            m.id, planned.id, planned.id, wanted.need_gb + AVAILABLE_MARGIN_GB, wanted.left_gb + AVAILABLE_MARGIN_GB, m.id, planned.id
+            "{} stands in for {}: {} does not fit in the memory free now at any window ({:.1} GB with the load figure, {:.1} free); {} is the largest level that fits, and gives its place back once {} fits",
+            m.id, planned.id, planned.id, wanted.need_gb + load_margin_gb(wanted.swap_growth_gb), wanted.left_gb + load_margin_gb(wanted.swap_growth_gb), m.id, planned.id
         ));
+        // A stand-in loads at its own planned window: a smaller one of an earlier load is not kept.
+        self.loads_at(&m.id, None);
         Some(Action::Load { id: m.id, unload: Vec::new() })
     }
 
@@ -577,9 +739,10 @@ impl Policy {
                 return Decision::Defer(None);
             }
             if chosen && self.one_model && !v.light_held {
-                let f = fit(v, &m.id, m.gb, true, self.leaves_for(&m, true));
+                let f = fit(v, &m.id, m.gb, true, self.leaves_for(v, &m, true));
                 if f.ok {
                     self.log.push(format!("{} chosen by the person: it takes the place of the level loaded (one model in memory)", m.id));
+                    self.loads_at(&m.id, None);
                     return Decision::Use { id: m.id, unload: f.unload, note: None };
                 }
             }
@@ -621,11 +784,12 @@ impl Policy {
             };
         }
         let explicit = explicit && m.role.chat() || preload;
-        let f = fit(v, &m.id, m.gb, explicit, self.leaves_for(&m, explicit));
+        let (f, window) = fit_window(v, &m, 0.0, self.leaves_for(v, &m, explicit));
         if f.ok {
+            self.loads_at(&m.id, window);
             return Decision::Use { id: m.id, unload: f.unload, note: None };
         }
-        let note = Note::of(m.role, &f, false, false);
+        let note = Note::of(&m, &f, false, false, min_window(&m));
         if preload {
             return Decision::Refuse(note);
         }
@@ -656,7 +820,8 @@ impl Policy {
                 let f = fit(v, &l.id, l.gb, false, |_: &Model| false);
                 if f.ok {
                     self.yields_since = None;
-                    self.log.push(format!("{} back beside Heavy ({:.1} GB with the margin fit in {:.1} left)", l.id, l.gb + AVAILABLE_MARGIN_GB, f.left_gb + AVAILABLE_MARGIN_GB));
+                    self.log.push(format!("{} back beside Heavy ({:.1} GB with the load figure fit in {:.1} left)", l.id, l.gb + load_margin_gb(f.swap_growth_gb), f.left_gb + load_margin_gb(f.swap_growth_gb)));
+                    self.loads_at(&l.id, None);
                     return Some(Action::Load { id: l.id.clone(), unload: Vec::new() });
                 }
             }

@@ -50,6 +50,22 @@ class Table(unittest.TestCase):
                 for lit in i18n_strings.unwrapped(path)]
         self.assertEqual(left, [], 'write these as L("…"), or end the line with // i18n: keep and say why')
 
+    def test_no_italian_fallback_inside_a_text(self):
+        # L("Non rimosso: \\(value?["error"] as? String ?? "errore \\(code)")"): the outer text is
+        # translated, the fallback inside it reached the English window in Italian.
+        fallback = re.compile(r'\?\?\s*"((?:[^"\\\n]|\\.)*)"')
+        left = [f'{path.name}:{n}: {m.group(1)}' for path in i18n_strings.app_sources()
+                for n, line in enumerate(path.read_text().split('\n'), 1) if i18n_strings.KEEP not in line
+                for m in fallback.finditer(line)
+                if i18n_strings.italianish(re.sub(r'\\\((?:[^()]|\([^()]*\))*\)', 'X', m.group(1)), '')]
+        self.assertEqual(left, [], 'write the fallback as L("…") too')
+
+    def test_a_word_before_a_separator_is_found(self):
+        src = 'let b = SettingsControl.button("Scarica · " + size, self, nil)\nlet c = "v" + "1.0 · "\n'
+        path = Path(tempfile.mkdtemp()) / 'Sample.swift'
+        path.write_text(src)
+        self.assertEqual([lit.text for lit in i18n_strings.unwrapped(path)], ['Scarica · '])
+
     def test_the_chat_page_texts_have_english(self):
         page = i18n_strings.table(i18n_strings.LOADER_TABLE)
         used = set(i18n_strings.loader_keys())
@@ -61,6 +77,16 @@ class Table(unittest.TestCase):
     def test_the_microphone_prompt_is_in_english_too(self):
         info = i18n_strings.table(PACKAGING / 'en.lproj' / 'InfoPlist.strings')
         self.assertIn('microphone', info['NSMicrophoneUsageDescription'])
+
+    def test_a_mac_in_another_language_gets_english_from_macos_too(self):
+        # English is the fallback (L10n.resolve), so macOS's own choice for this bundle must agree:
+        # English as the development region and as the base microphone text, Italian in it.lproj.
+        info = (PACKAGING / 'Info.plist').read_text()
+        self.assertRegex(info, r'<key>CFBundleDevelopmentRegion</key>\s*<string>en</string>')
+        base = re.search(r'<key>NSMicrophoneUsageDescription</key>\s*<string>(.*?)</string>', info, re.S).group(1)
+        self.assertIn('microphone', base)
+        italian = i18n_strings.table(PACKAGING / 'it.lproj' / 'InfoPlist.strings')
+        self.assertIn('microfono', italian['NSMicrophoneUsageDescription'])
 
 
 # A line the setup writes with a value that is itself a sentence of the engine: the whole line as the

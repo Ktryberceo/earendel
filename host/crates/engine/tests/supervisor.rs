@@ -33,7 +33,14 @@ class H(http.server.BaseHTTPRequestHandler):
         code = 503 if mode == "unhealthy" else 200
         body = b'{"status":"ok"}'
         self.send_response(code); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+server = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+if mode == "crash_after_ready":
+    # Healthy for 0.6 s, then a crash: every run.
+    import threading
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    time.sleep(0.6)
+    os._exit(3)
+server.serve_forever()
 "#;
 
 fn python() -> String {
@@ -109,6 +116,30 @@ fn restarts_after_a_crash() {
     let st = sup.status();
     assert!(st.last_exit.as_deref().unwrap_or("").contains('3'), "{:?}", st.last_exit);
     sup.stop();
+}
+
+/// Audit 2026-11-29 (#12): the wait before a restart grew with every crash of the engine's life and
+/// never went back, so a router that crashed once a day waited the longest wait each time. A child
+/// that ran healthy for `stable_after` starts the waits from the first again.
+#[test]
+fn the_wait_before_a_restart_starts_over_after_a_healthy_period() {
+    let starts = |dir: &Path| std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("argv-")).count();
+    let run = |name: &str, stable_after: Duration| {
+        let dir = scratch(name);
+        let mut s = spec(&dir, "crash_after_ready");
+        s.backoff = vec![Duration::from_millis(100), Duration::from_secs(4)];
+        s.stable_after = stable_after;
+        let sup = Supervisor::start(s);
+        std::thread::sleep(Duration::from_millis(3500));
+        sup.stop();
+        starts(&dir)
+    };
+    // Healthy 0.6 s each time, longer than the 0.3 s asked: always the first wait (about 0.8 s a run).
+    let reset = run("sup-backoff-reset", Duration::from_millis(300));
+    assert!(reset >= 3, "the waits start over after a healthy run: {reset} starts in 3.5 s");
+    // Never healthy for long enough: the second crash waits 4 s.
+    let grown = run("sup-backoff-grows", Duration::from_secs(60));
+    assert_eq!(grown, 2, "without a healthy period the waits grow as before");
 }
 
 #[test]

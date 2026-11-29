@@ -169,6 +169,12 @@ pub(crate) fn admin_token_for_jobs(dir: &Path) -> Option<String> {
     admin_token(dir)
 }
 
+/// The engine's admin token for the host's own calls to the engine's controls (job declarations, a
+/// prewarm's cancel), read from Earendel's support folder.
+pub(crate) fn host_admin_token() -> Option<String> {
+    admin_token(&support_dir())
+}
+
 /// The model engine's port (`OLLAMA_URL`), unless test isolation keeps the live one closed.
 fn engine_port() -> Option<u16> {
     let port = earendel_job::job_runner::Endpoint::parse(&crate::chat_agent::ollama_url()).ok()?.port;
@@ -177,8 +183,20 @@ fn engine_port() -> Option<u16> {
 
 /// One request to the engine on loopback: (status, JSON body).
 pub fn engine_call(port: u16, method: &str, path: &str, body: Option<&Value>, admin: Option<&str>) -> Option<(u16, Value)> {
+    engine_call_within(port, method, path, body, admin, Duration::from_secs(10))
+}
+
+/// How long the host waits for the engine's answer on `route`. «Usa per» and reading a GGUF measure
+/// the file with a separate llama-server (engine role_files.rs, up to 120 s): those two wait for it;
+/// every other route (the status bar, a job's hold) stays short so a stalled engine is seen at once.
+pub fn engine_read_timeout(route: &str) -> Duration {
+    if route == USE_FOR || route == INSPECT { Duration::from_secs(150) } else { Duration::from_secs(10) }
+}
+
+/// [`engine_call`] with the read limit given.
+pub fn engine_call_within(port: u16, method: &str, path: &str, body: Option<&Value>, admin: Option<&str>, read_timeout: Duration) -> Option<(u16, Value)> {
     let mut s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(2)).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    s.set_read_timeout(Some(read_timeout)).ok()?;
     let payload = body.map(Value::to_string).unwrap_or_default();
     let mut head = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", payload.len());
     if let Some(token) = admin {
@@ -284,7 +302,7 @@ pub fn answer_in(dir: &Path, port: Option<u16>, account: &str, method: &str, rou
             } else {
                 None
             };
-            match engine_call(port, method, route, (method == "POST").then_some(&parsed), admin.as_deref()) {
+            match engine_call_within(port, method, route, (method == "POST").then_some(&parsed), admin.as_deref(), engine_read_timeout(route)) {
                 Some((status, mut v)) => {
                     if status == 200 && v.is_object() {
                         v["chats"] = json!(load_choices(dir, account));
@@ -347,6 +365,29 @@ pub fn cloud_tool_ids(ids: &Value) -> Value {
     Value::Array(ids.as_array().into_iter().flatten().filter(|id| id.as_str() != Some(SESSIONS_TOOL_ID)).cloned().collect())
 }
 
+/// Open WebUI's built-in tool categories (0.11.4, `utils/tools.py`); a record that leaves one out
+/// has it on.
+pub const BUILTIN_CATEGORIES: [&str; 16] = ["web_search", "memory", "files", "time", "user_input", "knowledge", "chats", "subagents",
+    "image_generation", "code_interpreter", "notes", "channels", "tasks", "automations", "calendar", "notifications"];
+/// The built-in categories a cloud model may have: they read nothing the person keeps on this Mac.
+pub const CLOUD_BUILTINS: [&str; 3] = ["web_search", "time", "user_input"];
+
+/// Arc's built-in tools (`builtinTools`) as a cloud model may have them: web search, time and the
+/// question card keep Arc's values; every category that reads what the person keeps on this Mac
+/// (their uploads, knowledge, past chats, notes, memories…) is off, and every category is named,
+/// since Open WebUI turns on one left out.
+pub fn cloud_builtin_tools(arc: &Value) -> Value {
+    Value::Object(
+        BUILTIN_CATEGORIES
+            .iter()
+            .map(|k| {
+                let on = CLOUD_BUILTINS.contains(k) && arc.get(*k).and_then(Value::as_bool).unwrap_or(*k != "user_input");
+                (k.to_string(), json!(on))
+            })
+            .collect(),
+    )
+}
+
 /// Takes the sessions search out of a request that goes to a cloud model (`tool_ids`, as Open
 /// WebUI's frontend sends them): the record's default is not enough, since a chat whose cloud model
 /// comes from the chip still sends the local model's tools, and a client may send any list. True
@@ -379,6 +420,7 @@ pub fn selector_record(name: &str, label: &str, provider: &str, arc: &Value) -> 
         meta[key] = arc[key].clone();
     }
     meta["toolIds"] = cloud_tool_ids(&arc["toolIds"]);
+    meta["builtinTools"] = cloud_builtin_tools(&arc["builtinTools"]);
     json!({
         "id": name,
         "name": label,
@@ -530,7 +572,7 @@ mod arc_tools_tests {
             let meta = &record["meta"];
             assert_eq!(meta["toolIds"], json!([]), "Arc's tools as this Mac has them, without the sessions search");
             assert_eq!(meta["defaultFeatureIds"], json!(["web_search"]), "web search on from the first message");
-            assert_eq!(meta["builtinTools"], arc["meta"]["builtinTools"], "not every built-in category");
+            assert_eq!(meta["builtinTools"], cloud_builtin_tools(&arc["meta"]["builtinTools"]), "not every built-in category");
             assert_eq!(meta["capabilities"], arc["meta"]["capabilities"]);
             assert_eq!(record["params"]["function_calling"], "native", "tools travel in the request");
         }
@@ -547,6 +589,29 @@ mod arc_tools_tests {
         for existing in [json!([]), json!([arc_record()])] {
             let record = selector_record("cloud/anthropic/claude-haiku-5-5", "Claude Haiku 5.5", "Anthropic", &arc_tools(&existing));
             assert_eq!(record["meta"]["toolIds"], json!([FILE_TOOL_ID]), "{existing}");
+        }
+    }
+
+    /// Open WebUI's built-in tools that read what the person keeps on this Mac (their uploads,
+    /// knowledge, past chats, notes, memories…) are never on in a cloud record, whatever Arc's own
+    /// record says. Every category is named (a missing one counts as on); web search and time keep
+    /// Arc's values.
+    #[test]
+    fn a_cloud_record_offers_no_built_in_tool_that_reads_the_persons_stored_data() {
+        let mut everything = arc_record();
+        for (_, v) in everything["meta"]["builtinTools"].as_object_mut().unwrap() {
+            *v = json!(true);
+        }
+        let mut partial = arc_record();
+        partial["meta"]["builtinTools"] = json!({"web_search": true, "files": true});
+        for existing in [json!([]), json!([arc_record()]), json!([everything]), json!([partial])] {
+            let record = selector_record("cloud/anthropic/claude-haiku-5-5", "Claude Haiku 5.5", "Anthropic", &arc_tools(&existing));
+            let tools = record["meta"]["builtinTools"].as_object().unwrap();
+            assert_eq!(tools.len(), 16, "every category named: {existing}");
+            let on: Vec<&str> = tools.iter().filter(|(_, v)| **v != json!(false)).map(|(k, _)| k.as_str()).collect();
+            assert!(on.iter().all(|k| ["web_search", "time", "user_input"].contains(k)), "{on:?} for {existing}");
+            assert_eq!(tools["files"], json!(false));
+            assert_eq!(tools["web_search"], json!(true), "web search stays as Arc has it");
         }
     }
 
@@ -686,5 +751,33 @@ mod tests {
         let sent = seen.lock().unwrap().clone();
         assert!(sent.starts_with("POST /earendel/cloud/chatgpt/connect ") && sent.contains(&format!("X-Earendel-Admin: {token}")), "{sent}");
         assert!(is_route(CHATGPT_DISCONNECT) && cloud_name_ok("cloud/chatgpt/gpt-6.1-sol"));
+    }
+
+    /// Audit 2026-11-29: «Usa per» and reading an added GGUF start a measuring llama-server in the
+    /// engine (up to 120 s); the 10 s read limit turned a slow measure into «engine_unavailable»
+    /// while the engine went on and saved the choice. Only those two routes wait longer.
+    #[test]
+    fn measuring_routes_wait_for_the_measure_and_the_others_stay_short() {
+        assert!(engine_read_timeout(USE_FOR) >= Duration::from_secs(150));
+        assert!(engine_read_timeout(INSPECT) >= Duration::from_secs(150));
+        for route in [ROUTE, CONFIG, KEY, CONNECT, DOWNLOAD, DOWNLOAD_CANCEL, REMOVE, CHATGPT_CONNECT, "/earendel/cloud/job"] {
+            assert_eq!(engine_read_timeout(route), Duration::from_secs(10), "{route}");
+        }
+        // An engine that answers after 300 ms: a 100 ms read limit gives up, a longer one gets the answer.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                let mut buf = [0u8; 8192];
+                let _ = stream.read(&mut buf);
+                std::thread::sleep(Duration::from_millis(300));
+                let body = r#"{"applied":true}"#;
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            }
+        });
+        assert!(engine_call_within(port, "POST", USE_FOR, Some(&json!({})), None, Duration::from_millis(100)).is_none());
+        let answered = engine_call_within(port, "POST", USE_FOR, Some(&json!({})), None, Duration::from_secs(5));
+        assert_eq!(answered.map(|(s, v)| (s, v["applied"].clone())), Some((200, json!(true))));
     }
 }

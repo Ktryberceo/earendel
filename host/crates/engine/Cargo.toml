@@ -22,12 +22,16 @@ path = "src/bin/earendel-tts.rs"
 
 [dependencies]
 earendel-i18n = { path = "../i18n" }
+# The engine's address: the port bound from the default upward, recorded for every caller.
+earendel-address = { path = "../address" }
 # thinking: what each template reads to change how much a model thinks (shared with the host).
 earendel-core = { path = "../core" }
 # HTTPS model downloads from the pinned registry (rustls, see earendel-setup's http module).
 earendel-setup = { path = "../setup" }
 # log_rotation: the previous runs' llama-server.log is kept (already linked through earendel-setup).
 earendel-host = { path = "../host" }
+# ollama::JOB_MARK: a developer job's requests keep their tools (already linked through earendel-host).
+earendel-job = { path = "../job" }
 serde_json.workspace = true
 # Oscura i segreti (cloud/redact.rs): the same pinned regex engine as pycompat.
 fancy-regex.workspace = true
@@ -39,3 +43,6 @@ security-framework = "=3.7.0"
 # «Continua con ChatGPT» (cloud/chatgpt.rs): PKCE's SHA-256, random state and the ID token's RS256
 # check (Apache-2.0 AND ISC; the same 0.17.14 the workspace already locks through rustls).
 ring = "=0.17.14"
+# mirror::rust_on_mac finds rustc and cargo with the sandbox's own resolver; tests/mirror.rs resolves
+# the downloaded toolchains through its `toolchains::pack_tool` (already linked through earendel-host).
+earendel-sandbox = { path = "../sandbox" }

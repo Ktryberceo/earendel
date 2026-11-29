@@ -8,8 +8,10 @@
 //! - `Protected` (the default): a normal terminal inside the project folder. Commands write
 //!   anywhere in the project, start any program of the Mac (`cargo`, `pytest`, `npx`, `git`…),
 //!   and `python3`, `pip` and `pytest` are the project's one Python (`build/venv`). Outside stays
-//!   closed by the same deny-default sandbox: no network but the leased loopback ports, nothing
-//!   read or written outside the project and the tool folders.
+//!   closed by the same deny-default sandbox: no network but the leased loopback ports and the
+//!   registry proxy's port (pip, npm and cargo reach the official registries through it while the
+//!   Mac is online, [`crate::registry_proxy`]; the offline mirror otherwise), nothing read or
+//!   written outside the project and the tool folders.
 //! - `Open`: the command runs without the sandbox, as the person's own shell would run it.
 //!
 //! «Ask» is `Protected` here; the job asks the person and runs the one command in `Open`.
@@ -62,13 +64,20 @@ pub fn skipped_folder(name: &str) -> bool {
     crate::paths::restricted_piece(name) || matches!(name, "venv" | "env" | "dist-packages" | "site-packages")
 }
 
-/// A file other than a source that the journal still follows, at most this many and this large
-/// (a larger file is listed by size and time, not by content).
-pub const MAX_OTHER_FILES: usize = 512;
+/// The size of one source in a project whose commands may write in it (or ever did): a text file up
+/// to this size is listed, read and written like any source, however many the project holds; a
+/// larger one is followed apart (`other_files`) and reached with commands. There is no count or
+/// total: a project holds what it needs (audit 2026-11-29: 128, then 1024 files hid the rest), and
+/// what is bounded is what one message to the model carries (the job pages its listings). Contents
+/// are hashed once per change of a file's size, times and inode, not at every listing.
+pub const TOLERANT_MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
+
+/// A file other than a source is followed by its content up to this size, by its size and time past it.
 pub const MAX_OTHER_HASH_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Programs that exist only to act on the Mac or to gain rights: refused by name in `Protected`,
-/// though the sandbox would stop what they try (no Apple events, no launch services, no network).
+/// though the sandbox would stop what they try (no Apple events, no launch services, no network but
+/// the registry proxy, which relays only the package registries).
 const CLOSED_PROGRAMS: &[&str] = &[
     "/bin/launchctl", "/usr/bin/osascript", "/usr/bin/open", "/usr/bin/sudo", "/usr/bin/su", "/usr/bin/login",
     "/usr/bin/crontab", "/usr/bin/at", "/usr/bin/batch", "/usr/bin/security", "/usr/bin/pbcopy", "/usr/bin/pbpaste",
@@ -101,6 +110,7 @@ pub fn protected_policy<S: AsRef<str>>(
     programs: &[S],
     roots: &[String],
     test_ports: &[i64],
+    registries: Option<u16>,
 ) -> Result<String, WorkspaceError> {
     let options = Options { children: true, writes: Writes::Project, test_ports: test_ports.to_vec(), ..Options::default() };
     let mut lines = vec![crate::policy::policy(host, private, &options)?];
@@ -127,9 +137,45 @@ pub fn protected_policy<S: AsRef<str>>(
     named.sort_unstable();
     named.dedup();
     lines.push(format!("(allow process-exec {} {})", subpaths(&exec), literals(&named)));
+    lines.extend(PROTECTED_DEVICES.iter().map(|line| (*line).to_owned()));
+    lines.extend(PROTECTED_PROCESSES.iter().map(|line| (*line).to_owned()));
+    lines.extend(PROTECTED_IPC.iter().map(|line| (*line).to_owned()));
+    // The registry proxy's one loopback port, when pip, npm and cargo download from the registries.
+    lines.extend(registries.map(crate::registry_proxy::policy_lines).unwrap_or_default());
     lines.push(format!("(deny process-exec {})", literals(CLOSED_PROGRAMS)));
     Ok(lines.join("\n"))
 }
+
+/// The devices that name what a process already holds (its standard streams, its descriptors, its
+/// terminal if it has one) and the zero device: `tee /dev/stderr`, `cat /dev/stdin`, process
+/// substitution (`<(…)`, /dev/fd/N) and `head -c N /dev/zero` failed with «Operation not
+/// permitted» (audit 2026-11-29). None of them reaches a file of the Mac. /dev/tty fails as on any
+/// Mac when the job has no terminal («Device not configured»).
+const PROTECTED_DEVICES: &[&str] = &[
+    "(allow file-read* file-write* (literal \"/dev/stdin\") (literal \"/dev/stdout\") (literal \"/dev/stderr\") (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (subpath \"/dev/fd\"))",
+    "(allow file-read* (literal \"/dev/zero\"))",
+];
+
+/// Signals and process facts within the run's own sandbox: a script stops a server its subshell
+/// started (only direct children could be signalled), and `lsof -p`, `kill`, `jobs` see the run's
+/// processes (audit 2026-11-29). Each run has its own sandbox, so neither reaches another run (the
+/// background command beside it) or any other process of the Mac. `ps` is setuid, which no
+/// sandboxed process may start, and `pgrep`/`pkill` ask the system for every process of the Mac:
+/// both stay unavailable, and the job's note says so.
+const PROTECTED_PROCESSES: &[&str] = &["(allow signal (target same-sandbox))", "(allow process-info* (target same-sandbox))"];
+
+/// POSIX semaphores by any name, and shared memory by the names Python's multiprocessing (`/psm_`
+/// segments) and joblib's loky (`/loky-`) give it: without them a Lock, Pool, Queue or SharedMemory
+/// failed with PermissionError (audit 2026-11-29). A semaphore carries no data and another app's
+/// could only be waited on by its exact name, so any program's own semaphores work. Shared memory
+/// stays by name: a segment is data, and with an unrestricted rule a command could read another
+/// app's segment (a database's) by its name, which the real-sandbox test shows. A program that
+/// names its own segment otherwise is told why it was refused and what to use instead (the job's
+/// `terminal_limit_note`).
+const PROTECTED_IPC: &[&str] = &[
+    "(allow ipc-posix-sem)",
+    "(allow ipc-posix-shm (ipc-posix-name-prefix \"/psm_\") (ipc-posix-name-prefix \"/loky-\"))",
+];
 
 /// The PATH of a command in `Protected` and `Open`: the project's Python and node programs first,
 /// then `shims` (the host's own python3, node, cargo…), then `rest`.
@@ -145,18 +191,26 @@ pub fn path(root: &str, shims: Option<&str>, rest: &str) -> String {
     dirs.join(":")
 }
 
-/// The PATH of the person's own login shell (asked once: their `~/.zprofile` may add Homebrew or
-/// other folders the app's process does not have), with the usual folders after it.
+/// The PATH of the person's own shell as their Terminal has it (asked once): a login and
+/// interactive zsh, so `~/.zprofile` and `~/.zshrc` both run (audit 2026-11-29: nvm, pyenv and
+/// conda add their folders in ~/.zshrc, which a login shell alone skips), with the usual folders
+/// after it. What the startup files print is ignored: the PATH is read between two markers. If the
+/// interactive shell fails or takes longer than 10 s, the login shell alone is asked.
 pub fn person_path() -> String {
     static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let asked = crate::host::run(&["/bin/zsh", "-l", "-c", "printf %s \"$PATH\""], None, std::time::Duration::from_secs(10))
-            .ok()
-            .filter(|out| out.code == 0)
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .unwrap_or_default();
+        let ask = |flags: &str| {
+            let script = format!("printf '%s' '{PATH_MARK}'\"$PATH\"'{PATH_MARK}'");
+            crate::host::run(&["/bin/zsh", flags, "-c", &script], None, std::time::Duration::from_secs(10))
+                .ok()
+                .filter(|out| out.code == 0)
+                .and_then(|out| String::from_utf8(out.stdout).ok())
+                .and_then(|text| marked_path(&text))
+        };
+        let asked = ask("-li").or_else(|| ask("-l")).unwrap_or_default();
         let home = crate::workspace::home();
         let mut dirs: Vec<String> = asked.split(':').filter(|d| d.starts_with('/')).map(str::to_owned).collect();
+        dirs.dedup();
         for usual in [format!("{home}/.cargo/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into(), "/usr/bin".into(), "/bin".into(), "/usr/sbin".into(), "/sbin".into()] {
             if !dirs.contains(&usual) {
                 dirs.push(usual);
@@ -167,12 +221,73 @@ pub fn person_path() -> String {
     .clone()
 }
 
+const PATH_MARK: &str = "@@earendel-path@@";
+
+/// The PATH a shell printed between two [`PATH_MARK`]s, whatever its startup files printed around it.
+fn marked_path(output: &str) -> Option<String> {
+    let start = output.find(PATH_MARK)? + PATH_MARK.len();
+    let length = output[start..].find(PATH_MARK)?;
+    Some(output[start..start + length].to_owned()).filter(|path| !path.is_empty())
+}
+
 /// The Mac's own folders on a `Protected` PATH, after the project's and the host's. Homebrew's
 /// folder is not among them: what it holds may need a daemon or the home folder, which the wall
 /// refuses (live 2026-11-27: jest found Homebrew's `watchman`, whose warnings hid every test
 /// result and the model looped). A Homebrew program still starts by its full path, and the open
 /// terminal has the person's whole PATH.
 pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/// Where git keeps its `--global` settings for a project's protected commands: in the project's
+/// own temporary folder, which commands may write and every command of the project reads again
+/// (HOME is a private folder made for each command and removed after it, so `git commit` had no
+/// identity and `git config --global` was lost: audit 2026-11-29).
+pub const GIT_CONFIG: &str = ".earendel-tmp/git/config";
+
+/// A real git binary, never the /usr/bin/git shim: on a Mac without the developer tools the shim
+/// opens the dialog that offers to install them.
+const GIT_BINARIES: &[&str] = &[
+    "/Library/Developer/CommandLineTools/usr/bin/git",
+    "/Applications/Xcode.app/Contents/Developer/usr/bin/git",
+    "/opt/homebrew/bin/git",
+    "/usr/local/bin/git",
+];
+
+/// The person's own git name and email (`git config --global` in their real home), asked once
+/// with a real git ([`GIT_BINARIES`]); a neutral identity when they have none or there is no git.
+pub fn git_identity() -> (String, String) {
+    static IDENTITY: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    IDENTITY
+        .get_or_init(|| {
+            let home = crate::workspace::home();
+            let git = GIT_BINARIES.iter().find(|path| crate::workspace::executable_file(path));
+            let ask = |key: &str| {
+                let git = git?;
+                crate::host::run(&[git, "config", "--global", "--get", key], Some(&[("PATH", "/usr/bin:/bin"), ("HOME", home.as_str())]), std::time::Duration::from_secs(5))
+                    .ok()
+                    .filter(|out| out.code == 0)
+                    .and_then(|out| String::from_utf8(out.stdout).ok())
+                    .map(|text| text.trim().to_owned())
+                    .filter(|text| !text.is_empty() && !text.contains('\n'))
+            };
+            (ask("user.name").unwrap_or_else(|| "Earendel".into()), ask("user.email").unwrap_or_else(|| "earendel@localhost".into()))
+        })
+        .clone()
+}
+
+/// The value of `GIT_CONFIG_GLOBAL` for a protected command in `root`: [`GIT_CONFIG`], made with the
+/// person's identity ([`git_identity`]) the first time and kept as commands leave it. None when it
+/// cannot be made (git then behaves as before).
+pub fn git_config(root: &crate::fsops::Root) -> Option<String> {
+    let path = root.path().join(GIT_CONFIG);
+    if !path.is_file() {
+        let (name, email) = git_identity();
+        let quote = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
+        let text = format!("[user]\n\tname = \"{}\"\n\temail = \"{}\"\n", quote(&name), quote(&email));
+        root.mkdir(".earendel-tmp/git").ok()?;
+        root.atomic(GIT_CONFIG, text.as_bytes(), true, 0o600).ok()?;
+    }
+    Some(PyPath::new(&path.to_string_lossy()).as_string())
+}
 
 /// Scripts put among the shims so `pip` and `pytest` are always the project Python's, never
 /// Apple's or Homebrew's (two Pythons: 13 failed commands on 2026-11-26).
@@ -246,7 +361,7 @@ mod tests {
     #[test]
     fn protected_writes_in_the_whole_project_and_stays_closed_outside() {
         let private = "/w/project/.earendel-tmp/run/command";
-        let text = protected_policy(&host(), private, &["/py/bin/python3"], &["/tc/stable".to_string()], &[40001]).unwrap();
+        let text = protected_policy(&host(), private, &["/py/bin/python3"], &["/tc/stable".to_string()], &[40001], None).unwrap();
         assert!(text.contains("(deny default)"));
         assert!(text.contains("(allow file-write* (subpath \"/w/project\") (subpath \"/w/project/.earendel-tmp/run/command\") (literal \"/dev/null\"))"), "{text}");
         // The host's folder and the copies of the person's data stay closed, after the allow.
@@ -269,6 +384,20 @@ mod tests {
         // Nothing of the home folder is read, but the offline libraries when they are on this Mac.
         let additions = crate::policy::read_additions();
         assert!(!text.lines().filter(|l| !additions.iter().any(|a| a == l)).any(|l| l.contains("/Users/")), "{text}");
+        // POSIX semaphores and shared memory: only by the names Python and loky use.
+        let ipc: Vec<&str> = text.lines().filter(|l| l.contains("ipc-posix")).collect();
+        assert_eq!(ipc, PROTECTED_IPC, "{text}");
+    }
+
+    #[test]
+    fn the_persons_path_is_read_between_its_markers() {
+        let printed = format!("Welcome to oh-my-zsh\n{PATH_MARK}/Users/p/.nvm/versions/node/v24/bin:/usr/bin{PATH_MARK}\nbye");
+        assert_eq!(marked_path(&printed).as_deref(), Some("/Users/p/.nvm/versions/node/v24/bin:/usr/bin"));
+        assert_eq!(marked_path("no markers"), None);
+        assert_eq!(marked_path(&format!("{PATH_MARK}{PATH_MARK}")), None);
+        // On this Mac: the usual folders are always there, whatever the startup files do.
+        let path = person_path();
+        assert!(path.split(':').any(|d| d == "/usr/bin") && path.split(':').any(|d| d == "/bin"), "{path}");
     }
 
     #[test]
@@ -284,6 +413,23 @@ mod tests {
         assert!(text.contains("[source.crates-io]\nreplace-with = \"earendel-offline\"\n[source.earendel-offline]\ndirectory = \"/m/cargo/vendor\"\n"));
         assert!(text.contains("[build]\nrustc = \"/tc/bin/rustc\"\n") && text.contains("linker = \"/usr/bin/clang\"\n"));
         assert_eq!(cargo_config(None, None, None), "[net]\noffline = true\n");
+    }
+
+    /// With the registry proxy the protected profile adds exactly one outgoing loopback port (no
+    /// inbound) and the certificate service; without it the network lines are the leased ports only.
+    #[test]
+    fn protected_reaches_the_registry_proxy_port_and_nothing_else() {
+        let private = "/w/project/.earendel-tmp/run/command";
+        let text = protected_policy(&host(), private, &["/py/bin/python3"], &[], &[40001], Some(41234)).unwrap();
+        let network: Vec<&str> = text.lines().filter(|l| l.contains("network")).collect();
+        assert_eq!(network, [
+            "(allow network-inbound (local tcp \"localhost:40001\"))",
+            "(allow network-outbound (remote tcp \"localhost:40001\"))",
+            "(allow network-outbound (remote tcp \"localhost:41234\"))",
+        ]);
+        assert!(text.contains("(global-name \"com.apple.trustd.agent\")"));
+        let without = protected_policy(&host(), private, &["/py/bin/python3"], &[], &[40001], None).unwrap();
+        assert!(!without.contains("41234") && !without.contains("trustd"));
     }
 
     #[test]

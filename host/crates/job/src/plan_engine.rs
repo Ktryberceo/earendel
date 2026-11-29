@@ -100,7 +100,7 @@ impl Job {
             self.remaining(h)?;
             self.close_migration(h)?;
             self.progress_event(h, Some("generation"), true, vec![("round", json!(step))]);
-            self.phase(h, if step == 1 { "Progetto: genero le modifiche." } else { "Progetto: correggo e verifico." }).await?;
+            self.phase(h, if step == 1 { earendel_i18n::tr("Progetto: genero le modifiche.") } else { earendel_i18n::tr("Progetto: correggo e verifico.") }).await?;
             let generated = async {
                 let messages = self.context(h)?;
                 let value = self.generation(h, &CallableGenerator(h.generator), messages).await?;
@@ -112,7 +112,7 @@ impl Job {
             let (plan, metrics) = match generated {
                 Ok(pair) => pair,
                 Err(error) if error.is("ValueError") => {
-                    if error.message() == "project_context_too_large" || error.message() == "host_support_changed" {
+                    if error.message() == "project_context_too_large" || error.message() == "host_support_changed" || error.message() == "source_limit" {
                         return Err(error);
                     }
                     self.retained_with(&error);
@@ -152,7 +152,7 @@ impl Job {
                 dj::apply_plan_changes(
                     h.workspace,
                     &plan,
-                    &Apply { support: &support, require_source_change: require, migration_allowed, source_readonly: readonly },
+                    &Apply { support: &support, require_source_change: require, migration_allowed, source_readonly: readonly, tool_loop: false },
                     &cfg,
                 )?;
                 // Model prose and immutable prepared support are not an
@@ -294,7 +294,7 @@ impl Job {
                     h.workspace.package_app()?;
                 }
                 self.progress_event(h, Some("export"), true, vec![]);
-                self.phase(h, "Progetto: verifico gli artefatti.").await?;
+                self.phase(h, earendel_i18n::tr("Progetto: verifico gli artefatti.")).await?;
                 self.remaining(h)?;
                 if self.current_review(h)?.is_null() {
                     return Err(JobError::value("review_source_changed"));

@@ -1,4 +1,5 @@
 use super::*;
+use std::process::Command;
 use std::time::SystemTime;
 
 struct Temp(PathBuf);
@@ -122,6 +123,8 @@ fn the_chat_downloads_nothing_and_uses_the_local_engine() {
     assert_eq!(get(&env, "RAG_OLLAMA_BASE_URL"), Some("http://127.0.0.1:11434"));
     assert_eq!(get(&env, "RAG_EMBEDDING_MODEL"), Some("qwen3-embedding:4b"));
     assert_eq!(get(&env, "ENABLE_OPENAI_API"), Some("false"));
+    // Browsers reach the chat only from its own page: a page on another loopback port does not.
+    assert_eq!(get(&env, "CORS_ALLOW_ORIGIN"), Some(format!("http://127.0.0.1:{0};http://localhost:{0}", crate::task_loop::LISTEN.1).as_str()));
 }
 
 /// Open WebUI puts an attachment's text into the last user message by default, so at every new
@@ -135,7 +138,7 @@ fn attached_documents_stay_in_the_system_message() {
 }
 
 /// S4 row 43 (2026-10-29): Open WebUI's default of 256 tool calls per answer let a chat loop on
-/// write_file/search_memories until stopped; docker-compose.yml caps it at 6, the native chat too.
+/// write_file/search_memories until stopped; the chat inside the app caps it at 6.
 #[test]
 fn a_chat_answer_makes_at_most_six_tool_calls() {
     let temp = Temp::new();
@@ -431,6 +434,55 @@ fn saved_settings_follow_the_environment_in_an_existing_chat() {
     assert_eq!(ui["voiceInterruption"], true);
 }
 
+/// The engine moved off 11434 (Ollama holds it, earendel-address): a chat created earlier saved the
+/// engine's old address, and a saved value wins over the environment, so the chat would keep asking
+/// Ollama. Earendel's loopback entry follows the engine; a server the person added stays.
+#[test]
+fn the_saved_engine_address_follows_the_engine() {
+    let temp = Temp::new();
+    let cfg = Config { ollama: "http://127.0.0.1:11435".into(), ..config(&temp.0, Search::Off) };
+    std::fs::create_dir_all(&cfg.data).unwrap();
+    let db = chat_db(&cfg.data.join("webui.db"));
+    db.execute("INSERT INTO config (key, value, updated_at) VALUES \
+                ('ollama.base_urls', '[\"http://127.0.0.1:11434\", \"http://10.0.0.5:11434\"]', 1), \
+                ('rag.ollama.base_url', '\"http://localhost:11434\"', 1)", []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11435","http://10.0.0.5:11434"]"#));
+    assert_eq!(saved(&db, "rag.ollama.base_url").as_deref(), Some(r#""http://127.0.0.1:11435""#));
+    // Nothing saved, or no loopback entry: the engine's address is there.
+    db.execute("DELETE FROM config", []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11435"]"#));
+    db.execute("UPDATE config SET value = '[\"http://10.0.0.5:11434\"]' WHERE key = 'ollama.base_urls'", []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://10.0.0.5:11434","http://127.0.0.1:11435"]"#));
+}
+
+/// The person added their own Ollama (127.0.0.1:11434) beside the engine, which moved to 11435
+/// because that Ollama holds 11434: it is a local address too, but not Earendel's, and stays at
+/// every start. When the engine moves again, only Earendel's entry follows; when it is back on
+/// 11434, where the person's entry points, Earendel's entry follows too and keeps its own settings
+/// (Open WebUI merges the same models from two entries; the person's prefix stays off Arc's).
+#[test]
+fn a_local_ollama_the_person_added_stays() {
+    let temp = Temp::new();
+    let at = |port: u16| Config { ollama: format!("http://127.0.0.1:{port}"), ..config(&temp.0, Search::Off) };
+    std::fs::create_dir_all(&at(11435).data).unwrap();
+    let db = chat_db(&at(11435).data.join("webui.db"));
+    db.execute("INSERT INTO config (key, value, updated_at) VALUES \
+                ('ollama.base_urls', '[\"http://127.0.0.1:11435\", \"http://127.0.0.1:11434\"]', 1), \
+                ('ollama.api_configs', '{\"0\": {\"prefix_id\": \"\"}, \"1\": {\"prefix_id\": \"mine\"}}', 1), \
+                ('rag.ollama.base_url', '\"http://127.0.0.1:11435\"', 1)", []).unwrap();
+    assert_eq!(at(11435).pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11435","http://127.0.0.1:11434"]"#));
+    assert_eq!(at(11436).pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11436","http://127.0.0.1:11434"]"#));
+    assert_eq!(saved(&db, "rag.ollama.base_url").as_deref(), Some(r#""http://127.0.0.1:11436""#));
+    assert_eq!(at(11434).pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11434","http://127.0.0.1:11434"]"#));
+    assert_eq!(saved(&db, "ollama.api_configs").as_deref(), Some(r#"{"0": {"prefix_id": ""}, "1": {"prefix_id": "mine"}}"#));
+}
+
 /// Prova guidata 2026-11-27: the app in English read English answers with Sara, the Italian voice
 /// ("voice": "it" in every request). The chat's default voice follows the app's language; a voice
 /// the person picks in Impostazioni › Voce is the app's (VoiceSettings.chatScript) and stays.
@@ -600,7 +652,7 @@ fn the_proxy_answers_503_with_the_message_instead_of_another_programs_chat() {
     assert_eq!(answer.status, 503);
     assert_eq!(answer.headers["x-earendel-chat"], "port-taken");
     assert_eq!(answer.payload, b"occupata");
-    // A host that does not run the chat (Docker) never refuses.
+    // A host that runs no chat never refuses.
     assert_eq!(upstream_refusal(), None);
 }
 
@@ -631,13 +683,15 @@ fn a_large_chat_log_keeps_several_previous_runs_and_never_follows_a_link() {
 /// Open WebUI's fetch_url returns the whole page when `web.fetch.max_content_length` is unset (null
 /// in the live final7 database): one long page fills the Heavy context the answer reasons over. The
 /// chat reads at most what the host's own page tool shows, in the environment and in a database
-/// saved earlier (a saved value wins). Since final26 that is 4000 characters, the chat's own page size
-/// (docs/measurements/2026-11-final26-web-timing.md: one 8000-character page cost about 10 s of prompt).
+/// saved earlier (a saved value wins). Since final26 that was 4000 characters for every model; audit
+/// 2026-11-29: 40,000 (about ten printed pages), and the engine keeps of it what the model's served
+/// context holds (chat_page_chars), saying so in the answer.
 #[test]
 fn a_fetched_page_reaches_the_chat_cut_to_the_page_tool_size() {
     let temp = Temp::new();
     let url = "http://127.0.0.1:47321/earendel/web/search".to_string();
-    let limit = "4000".to_string();
+    let limit = CHAT_PAGE_CHARS.to_string();
+    assert_eq!(CHAT_PAGE_CHARS, 40_000);
     let external = config(&temp.0, Search::External { url, key: "k".into() }).child_env(&[]);
     assert_eq!(get(&external, "WEB_FETCH_MAX_CONTENT_LENGTH"), Some(limit.as_str()));
     let cfg = config(&temp.0, Search::Off);
@@ -649,7 +703,7 @@ fn a_fetched_page_reaches_the_chat_cut_to_the_page_tool_size() {
     let stored: (i64, String) = db
         .query_row("SELECT value, typeof(value) FROM config WHERE key = 'web.fetch.max_content_length'", [], |r| Ok((r.get(0)?, r.get(1)?)))
         .unwrap();
-    assert_eq!(stored, (4000, "integer".to_string()));
+    assert_eq!(stored, (CHAT_PAGE_CHARS as i64, "integer".to_string()));
 }
 
 /// The chat's filter reads the Memoria profiles from the folder the host keeps (personal_memory.rs).

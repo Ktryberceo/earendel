@@ -1,5 +1,5 @@
 //! Host-owned static REA schemas, source references and inert report export
-//! (port of `scripts/rea_contract.py`).
+//! (ported from the removed `scripts/rea_contract.py`; its tests are in `tests/rea_contract_*.rs`).
 //!
 //! This module performs no inference, target execution, filesystem reads or upload.
 //! The caller supplies bytes through its already-authorized no-follow workspace reader.
@@ -2239,6 +2239,8 @@ fn job_id_ok(v: &Value) -> R<bool> {
 }
 
 const NOTICE: &str = "> REA sperimentale: le spiegazioni possono contenere errori o citazioni insufficienti. Verifica le affermazioni sui sorgenti; l\u{2019}integrit\u{e0} di questo rapporto non ne certifica la correttezza.";
+/// [`NOTICE`] and the report's own words in the English app (2026-11-29).
+const NOTICE_EN: &str = "> Experimental REA: the explanations may contain errors or insufficient citations. Check the statements against the sources; this report's integrity does not certify their correctness.";
 
 /// Build an in-memory ZIP; only authenticated upload can publish success.
 ///
@@ -2386,18 +2388,22 @@ pub fn export_report(
         source_members.push(Value::Object(m));
     }
     let mut lines: Vec<String> = vec![
-        "# Rapporto REA statico".into(),
+        earendel_i18n::pick("# Rapporto REA statico", "# Static REA report").into(),
         "".into(),
-        NOTICE.into(),
+        earendel_i18n::pick(NOTICE, NOTICE_EN).into(),
         "".into(),
-        format!("Domanda: {}", inert(get(metadata, "question", &s(""))?)),
+        format!("{} {}", earendel_i18n::pick("Domanda:", "Question:"), inert(get(metadata, "question", &s(""))?)),
         "".into(),
-        "Analisi di sorgenti senza esecuzione del target. Le citazioni descrivono dati statici,".into(),
-        "non provano salvataggio di file o funzionamento runtime.".into(),
+        earendel_i18n::pick("Analisi di sorgenti senza esecuzione del target. Le citazioni descrivono dati statici,", "Analysis of sources without running the target. The citations describe static data,").into(),
+        earendel_i18n::pick("non provano salvataggio di file o funzionamento runtime.", "they do not prove that files are saved or how it works at runtime.").into(),
         "".into(),
     ];
     let model_ranges = truthy(get_none(metadata, "model_source_ranges")?);
-    for (kind, title) in [("observation", "Osservazioni statiche"), ("inference", "Inferenze"), ("unknown", "Incognite")] {
+    for (kind, title) in [
+        ("observation", earendel_i18n::pick("Osservazioni statiche", "Static observations")),
+        ("inference", earendel_i18n::pick("Inferenze", "Inferences")),
+        ("unknown", earendel_i18n::pick("Incognite", "Unknowns")),
+    ] {
         lines.push(format!("## {title}"));
         lines.push("".into());
         for row in validated["claims"].as_array().unwrap() {
@@ -2406,9 +2412,9 @@ pub fn export_report(
                 lines.push(format!("- {} ({})", inert(&row["text"]), ids.join(", ")));
                 for quote in row.get("source_expressions").and_then(Value::as_array).map(Vec::as_slice).unwrap_or(&[]) {
                     let label = if model_ranges {
-                        "Estratto del sorgente materializzato da righe scelte dal modello"
+                        earendel_i18n::pick("Estratto del sorgente materializzato da righe scelte dal modello", "Source excerpt materialised from lines the model chose")
                     } else {
-                        "Estratto letterale del modello"
+                        earendel_i18n::pick("Estratto letterale del modello", "The model's literal excerpt")
                     };
                     lines.push(format!("  {label} ({}): {}", inert(&quote["citation_id"]), inert(&quote["expression"])));
                 }
@@ -2416,12 +2422,12 @@ pub fn export_report(
         }
         lines.push("".into());
     }
-    lines.push("## Limiti".into());
+    lines.push(earendel_i18n::pick("## Limiti", "## Limits").into());
     lines.push("".into());
     for t in validated["limitations"].as_array().unwrap() {
         lines.push(format!("- {}", inert(t)));
     }
-    lines.extend(["".into(), "## Riferimenti".into(), "".into()]);
+    lines.extend(["".into(), earendel_i18n::pick("## Riferimenti", "## References").into(), "".into()]);
     for reference in &selected {
         let cid = reference["citation_id"].as_str().ok_or(Exc::Type)?;
         let sha256 = reference["sha256"].as_str().ok_or(Exc::Type)?;
@@ -2436,10 +2442,18 @@ pub fn export_report(
     }
     lines.extend([
         "".into(),
-        "## Procedura".into(),
+        earendel_i18n::pick("## Procedura", "## Procedure").into(),
         "".into(),
-        "Importazione controllata \u{2192} analisi REA locale \u{2192} selezione seed \u{2192} trace \u{2192} spiegazione verificata.".into(),
-        "Prontezza, confinamento e identificativi del job sono nel manifest; questo ZIP non attesta un Save nativo.".into(),
+        earendel_i18n::pick(
+            "Importazione controllata \u{2192} analisi REA locale \u{2192} selezione seed \u{2192} trace \u{2192} spiegazione verificata.",
+            "Controlled import \u{2192} local REA analysis \u{2192} seed selection \u{2192} trace \u{2192} verified explanation.",
+        )
+        .into(),
+        earendel_i18n::pick(
+            "Prontezza, confinamento e identificativi del job sono nel manifest; questo ZIP non attesta un Save nativo.",
+            "Readiness, confinement and the job's identifiers are in the manifest; this ZIP does not attest a native Save.",
+        )
+        .into(),
         "".into(),
     ]);
     let report = lines.join("\n").into_bytes();

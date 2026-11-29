@@ -29,9 +29,7 @@ class BundleModules(unittest.TestCase):
 
     def test_every_module_a_plugin_source_imports_is_shipped(self):
         for name in self.PLUGIN_SOURCES:
-            # Top-level imports: reasoning.progress_of imports runtime_diagnostics inside the function,
-            # and only the Python host called it.
-            for module in re.findall(r'^(?:import|from) ([a-z_]+)', (ROOT / 'scripts' / name).read_text(), re.M):
+            for module in re.findall(r'^\s*(?:import|from) ([a-z_]+)', (ROOT / 'scripts' / name).read_text(), re.M):
                 if (ROOT / 'scripts' / (module + '.py')).is_file() and module != 'earendel_tabular':
                     # earendel_tabular goes into the chat's site-packages (bundle-open-webui.sh).
                     self.assertIn(module + '.py', self.PLUGIN_SOURCES, f'{name} imports {module}')
@@ -43,12 +41,23 @@ class BundleModules(unittest.TestCase):
         build = (ROOT / 'scripts/build-mac-app.sh').read_text()
         swift = re.findall(r'^\s+(packaging/\S+\.swift)', build, re.M)
         self.assertIn('packaging/EarendelWindow.swift', swift)
-        for path in ['scripts/mac-setup.sh', 'scripts/backup.sh', 'scripts/restore.sh', 'scripts/backup-common.sh', *swift]:
+        for path in ['scripts/mac-setup.sh', *swift]:
             text = (ROOT / path).read_text()
             for name in removed:
                 # A path the shell or the app runs (comments may still name the old scripts).
                 for use in (f'}}/{name}', f'"{name}"', f'appendingPathComponent("{name}")'):
                     self.assertNotIn(use, text, f'{path} names {name}')
+
+    def test_scripts_holds_only_the_python_that_still_runs(self):
+        # 2026-11-29: the frozen Python host left the repository; each file left has its reason in
+        # docs/rust-migration/python-inventory.md. A new .py here needs a reason there first.
+        kept = self.PLUGIN_SOURCES | {
+            'earendel_tabular.py', 'earendel_media.py', 'earendel_project_reply.py', 'open_webui_serve.py',
+            'patch_open_webui.py', 'bundle_bytecode.py', 'bench_shingles.py',
+            'i18n_strings.py', 'provider_logo_layout.py', 'pin_unity_mcp_server.py', 'prepare_toolchains.py',
+            'build-brand.py', 'build-brand-final.py', 'check-model-library.py', 'engine-residency-probe.py',
+            'list-mcp-tools.py', 'measure-connector-tokens.py', 'measure-local.py', 'engine_address.py'}
+        self.assertEqual(sorted(p.name for p in (ROOT / 'scripts').glob('*.py')), sorted(kept))
 
     def test_every_host_support_file_is_required_in_the_bundle(self):
         # Seeded helpers (leggi_dati.py, leggi_dati.js) must reach the app, or projects start without them.

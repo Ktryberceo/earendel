@@ -373,6 +373,26 @@ async fn sleep_for(seconds: f64) {
     }
 }
 
+/// The turn is due: its deadline passed, or, for a turn without one, `budget` seconds since `started`.
+/// The deadline moves while the turn makes progress or the engine works on it (reasoning::extend,
+/// engine_holds), so no budget cuts a turn that has one (founder, 2026-11-29: a slow model is never
+/// cut, only a dead engine is; until then the budget cut every turn ≈ 9 h after it started).
+pub fn turn_due(deadline: Option<f64>, started: f64, now: f64, budget: f64) -> bool {
+    now >= deadline.unwrap_or(started + budget)
+}
+
+/// Open WebUI still runs a task for this chat (its authenticated per-chat task API): the reply's
+/// generation, a tool call included, is alive there. Unreachable or no task: false.
+async fn reply_task_runs(host: &Host, chat_id: &str, headers: &Headers) -> bool {
+    let path = format!("/api/tasks/chat/{}", web::quote(chat_id));
+    let Ok(ex) = host.exchange("GET", &path, headers, None, 3.0).await else { return false };
+    if ex.status != 200 {
+        return false;
+    }
+    let Ok(tasks) = loads_utf8(&ex.payload) else { return false };
+    get(&tasks, "task_ids").as_array().is_some_and(|ids| ids.iter().any(|id| id.as_str().is_some_and(|s| !s.is_empty())))
+}
+
 /// Poll the saved reply until it is settled, the limit passes, or the turn is cancelled.
 pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers: &Headers, previous: Option<&str>, turn: &TurnRef) -> Res<Option<Value>> {
     let mut saw_change = previous.is_none();
@@ -406,6 +426,10 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
             // reasons is not silent.
             turn.set("streamed_chars", json!(view::reasoning_text(&message).chars().count()));
             reasoning::extend(&mut lock(&turn.data), &prose, monotonic());
+            // A tool call not returned while Open WebUI still runs the reply: the tool works, the turn waits.
+            if truthy(get(&view, "pending")) && reply_task_runs(host, chat_id, headers).await {
+                reasoning::tool_holds(&mut lock(&turn.data), monotonic());
+            }
             late = late && monotonic() >= deadline();
             #[allow(clippy::collapsible_if)] // the await stays a separate step, as in Python
             if turn.truthy("file_contract") && get(&message, "done") == &json!(true) && !truthy(get(&view, "pending")) {
@@ -704,8 +728,7 @@ pub async fn recall(host: Arc<Host>, body: Value, headers: Headers, chat_id: Str
                 return Ok(());
             }
             let now = monotonic();
-            let deadline = turn.deadline().unwrap_or(started + host.recall_budget as f64);
-            if now >= deadline || now - started > host.recall_budget as f64 {
+            if turn_due(turn.deadline(), started, now, host.recall_budget as f64) {
                 let decided = decide(&turn, "", false, now.max(turn.deadline().unwrap_or(now)));
                 apply_decision(&host, &turn, &auth, &chat_id, &message_id, None, &decided).await?;
                 line(step);

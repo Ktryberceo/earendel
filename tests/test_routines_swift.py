@@ -45,7 +45,8 @@ class RoutinesWiring(unittest.TestCase):
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('.routines: { [weak self] in self?.showRoutines() }', window)
         self.assertIn('sidebar.onRoutines = ', (PACKAGING / 'WorkspacePages.swift').read_text())
-        self.assertIn('startRoutines(token: session?.token ?? "")', window)
+        # The routines get every sign-in through setToken, not only the launch's (test_chat_sign_in).
+        self.assertIn('startRoutines(token: token)', window)
         # Opening a chat leaves the page: navigating hides the page before the chat moves (other pages are hidden there too).
         self.assertRegex(window, r'private func navigate\(to path: String\) \{\n(?:[ \t]+[^\n]*\n)*?[ \t]+pages\.reveal\(nil\)\n(?:[ \t]+[^\n]*\n)*?[ \t]+let source = ')
 
@@ -61,6 +62,53 @@ class RoutinesWiring(unittest.TestCase):
         self.assertIn('view.navigationDelegate = self', page)
         self.assertIn('routineNavigationAllowed(action.request.url)', page)
         self.assertIn('windowFeatures: WKWindowFeatures) -> WKWebView? { nil }', page)
+
+    def test_the_run_page_reports_its_chat_with_the_completion_request(self):
+        # work-swift-app-2: the address became /c/<id> only after the answer, so the run's chat is read
+        # from the completion request the page sends (its body names chat_id), whatever the model's speed.
+        import json, shutil, subprocess, tempfile
+        window = (PACKAGING / 'EarendelWindow.swift').read_text()
+        self.assertIn('WKUserScript(source: RoutineRunner.chatScript, injectionTime: .atDocumentStart', window)
+        self.assertIn('configuration.userContentController.add(routineRunner, name: RoutineRunner.chatMessage)', window)
+        page = (PACKAGING / 'RoutinesView.swift').read_text()
+        self.assertNotIn('age > 90', page)
+        # Once the run reported its chat a dead page is never reloaded: its address is still /?q=<text>,
+        # and loading it again would send the request a second time.
+        died = page[page.index('func webViewWebContentProcessDidTerminate'):][:300]
+        self.assertNotIn('reload()', died)
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node missing')
+        script = page.split('static let chatScript = """', 1)[1].split('"""', 1)[0]
+        script = script.replace('\\(RoutineRunner.chatMessage)', 'earendelRoutineChat')
+        harness = """
+const posted = [], sent = [];
+global.location = { href: 'http://127.0.0.1:47321/', origin: 'http://127.0.0.1:47321' };
+global.window = { fetch: function(input, init) { sent.push(String(input)); return Promise.resolve('answer'); },
+  webkit: { messageHandlers: { earendelRoutineChat: { postMessage: b => posted.push(b) } } } };
+global.Request = class { constructor(url, init) { this.url = url; this.method = (init && init.method) || 'GET'; this.body = (init && init.body) || ''; }
+  clone() { return this; } text() { return Promise.resolve(this.body); } };
+SCRIPT
+(async () => {
+  const body = JSON.stringify({ chat_id: 'c-1', messages: [] });
+  const answer = await window.fetch('/api/chat/completions', { method: 'POST', body });
+  await window.fetch('/api/v1/chats/', {});
+  await window.fetch('http://other.example/api/chat/completions', { method: 'POST', body });
+  const asked = JSON.stringify({ chat_id: 'c-2' });
+  await window.fetch(new Request('http://127.0.0.1:47321/api/chat/completions', { method: 'POST', body: asked }));
+  await new Promise(done => setTimeout(done, 0));
+  console.log(JSON.stringify({ posted, sent, answer }));
+})();
+""".replace('SCRIPT', script)
+        with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as handle:
+            handle.write(harness)
+        ran = subprocess.run([node, handle.name], capture_output=True, text=True)
+        self.assertEqual(ran.returncode, 0, ran.stderr)
+        seen = json.loads(ran.stdout.strip().splitlines()[-1])
+        self.assertEqual(seen['posted'], [json.dumps({'chat_id': 'c-1', 'messages': []}, separators=(',', ':')),
+                                          json.dumps({'chat_id': 'c-2'}, separators=(',', ':'))], f'a body string or a Request: {seen}')
+        self.assertEqual(len(seen['sent']), 4, 'every request still goes out')
+        self.assertEqual(seen['answer'], 'answer')
 
 
 if __name__ == '__main__':

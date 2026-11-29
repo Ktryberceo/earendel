@@ -288,10 +288,27 @@ fn ms(started: Instant) -> f64 {
     started.elapsed().as_secs_f64() * 1000.0
 }
 
+/// The head of a POST `/api/chat` to the engine on `port`. A cloud model (`cloud/…`) answers only
+/// Earendel's own callers, so its request carries the engine's cloud pass when one is given; a local
+/// model's request never does.
+fn request_head(port: u16, len: usize, model: &str, pass: Option<&str>) -> String {
+    let pass = match pass.filter(|_| model.starts_with("cloud/")) {
+        Some(p) => format!("{}: {p}\r\n", earendel_address::CLOUD_PASS_HEADER),
+        None => String::new(),
+    };
+    format!("POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\n{pass}Connection: close\r\n\r\n")
+}
+
+/// The engine's cloud pass for a request on `model`: read only for a cloud model.
+fn pass_for(model: &str) -> Option<String> {
+    model.starts_with("cloud/").then(earendel_address::cloud_pass).flatten()
+}
+
 /// POST `/api/chat`, read the head and stream the body through `lines`.
 #[allow(clippy::too_many_arguments)]
 async fn exchange(
     port: u16,
+    model: &str,
     request: &[u8],
     reader_limit: usize,
     body_limit: usize,
@@ -299,13 +316,10 @@ async fn exchange(
     lines: &mut dyn Lines,
     sink: &mut dyn Sink,
     started: Instant,
+    silence: Option<Duration>,
 ) -> Result<(), Stop> {
     let mut conn = Conn::open(port).await?;
-    let mut wire = format!(
-        "POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        request.len()
-    )
-    .into_bytes();
+    let mut wire = request_head(port, request.len(), model, pass_for(model).as_deref()).into_bytes();
     wire.extend_from_slice(request);
     conn.send(&wire).await?;
     let head = conn.read_head(reader_limit).await?;
@@ -325,7 +339,13 @@ async fn exchange(
         if body.done() {
             break;
         }
-        input = conn.read_piece().await?;
+        input = match silence {
+            Some(limit) => match tokio::time::timeout(limit, conn.read_piece()).await {
+                Ok(piece) => piece?,
+                Err(_) => return Err(Stop::Fail(code(stream::ENGINE_SILENT))),
+            },
+            None => conn.read_piece().await?,
+        };
         if input.is_empty() {
             body.eof()?;
             break;
@@ -375,6 +395,11 @@ async fn bounded<F: Future<Output = Result<(), Stop>>>(timeout: Option<f64>, can
 
 // ---- chat_turn ---------------------------------------------------------------------------------
 
+/// Top-level mark (`true`) on every request of a job's tool loop. Earendel's engine caps a chat
+/// turn's tool rounds so the model answers before Open WebUI's own stop, and keeps the tools of a
+/// request with this mark: a job is one long turn of tool calls. Other servers ignore it.
+pub const JOB_MARK: &str = "earendel_job";
+
 /// `developer_tools.chat_turn` arguments, with the module constants it reads.
 #[derive(Debug, Clone)]
 pub struct ChatTurn {
@@ -393,7 +418,16 @@ pub struct ChatTurn {
     pub keep_alive: Value,
     pub stream_limit: usize,
     pub max_plan_bytes: usize,
+    /// How long the stream may send nothing at all before the engine is taken for dead
+    /// ([`ENGINE_SILENCE_S`] when None; tests shorten it).
+    pub silence_s: Option<f64>,
 }
+
+/// The embedded engine sends at least an empty frame every few seconds while it works on a turn
+/// (engine facade.rs, the relay's heartbeat): a stream that sends nothing at all for this long is an
+/// engine that stopped working, and that turn is stopped (`engine_silent`). Not a limit on a slow
+/// model, whose every token and every heartbeat keep the turn going (founder decision 2026-11-29).
+pub const ENGINE_SILENCE_S: f64 = 600.0;
 
 impl ChatTurn {
     /// The request body, byte for byte `json.dumps(body, ensure_ascii=False).encode()`.
@@ -412,6 +446,7 @@ impl ChatTurn {
         body.insert("model".into(), Value::String(self.model.clone()));
         body.insert("messages".into(), self.messages.clone());
         body.insert("tools".into(), self.tools.clone());
+        body.insert(JOB_MARK.into(), json!(true));
         body.insert("stream".into(), json!(true));
         body.insert("think".into(), self.think.clone());
         if let Some(tokens) = budget {
@@ -440,10 +475,15 @@ pub(crate) async fn chat_turn_with_budget(
     let request = t.request_with_budget(budget);
     let started = Instant::now();
     let mut lines = ChatStream::new(&t.model, t.think_budget, t.max_plan_bytes);
+    // A turn offered no tool writes its delivery as text (a direct page, a brief's JSON): only its
+    // reasoning is watched for repetition.
+    if !t.tools.as_array().is_some_and(|tools| !tools.is_empty()) {
+        lines = lines.without_content_check();
+    }
     let outcome = bounded(
         t.timeout,
         cancel,
-        exchange(t.port, &request, 2 * t.max_plan_bytes, t.stream_limit, false, &mut lines, sink, started),
+        exchange(t.port, &t.model, &request, 2 * t.max_plan_bytes, t.stream_limit, false, &mut lines, sink, started, Some(Duration::from_secs_f64(t.silence_s.unwrap_or(ENGINE_SILENCE_S).max(0.001)))),
     )
     .await;
     let mut metrics = lines.metrics();
@@ -585,7 +625,7 @@ pub async fn generate_plan(
     let outcome = bounded(
         c.timeout,
         cancel,
-        exchange(c.port, &request, 2 * c.max_plan_bytes, READER_LIMIT, true, &mut lines, sink, started),
+        exchange(c.port, &c.model, &request, 2 * c.max_plan_bytes, READER_LIMIT, true, &mut lines, sink, started, None),
     )
     .await;
     if let Err(stop) = outcome {
@@ -880,6 +920,23 @@ async fn show(port: u16, model: &str) -> Result<Value, Stop> {
     })
 }
 
+/// The context window `/api/show` gives for `model` (`model_info`'s `<arch>.context_length`; the
+/// embedded engine writes the window it serves the model at). `None` on any failure or when absent:
+/// the caller keeps its measured table. Never cached: the person may change the model or the
+/// memory in Settings between two jobs.
+pub async fn served_context(model: &str, port: u16) -> Option<i64> {
+    let reply = show(port, model).await.ok()?;
+    served_context_of(&reply)
+}
+
+/// [`served_context`] on a decoded `/api/show` reply.
+pub fn served_context_of(reply: &Value) -> Option<i64> {
+    reply.get("model_info")?.as_object()?.iter()
+        .find(|(key, _)| key.as_str() == "context_length" || key.ends_with(".context_length"))
+        .and_then(|(_, value)| value.as_i64())
+        .filter(|n| *n > 0)
+}
+
 /// Whether the model reasons (Ollama's declared capabilities); Ollama refuses think=true for a
 /// model that does not (Qwen3-Coder-Next, 2026-10-24). Unknown or unreachable: True, as before.
 pub async fn thinking_supported(model: &str, port: u16, cache: &Map<String, Value>) -> Result<Thinks, Raised> {
@@ -907,6 +964,17 @@ mod tests {
     use earendel_core::ollama_stream::MAX_PLAN_BYTES;
     use earendel_core::ollama_stream::NoSink;
     use tokio::net::TcpListener;
+
+    /// The embedded engine writes the window it serves a model at as `<arch>.context_length`
+    /// (engine facade.rs `show`); a reply without one, or with nonsense, is unknown.
+    #[test]
+    fn the_served_window_is_read_from_show() {
+        assert_eq!(served_context_of(&json!({"model_info": {"general.architecture": "gemma4", "gemma4.context_length": 65536}})), Some(65536));
+        assert_eq!(served_context_of(&json!({"model_info": {".context_length": 131072}})), Some(131072), "no architecture in the file");
+        assert_eq!(served_context_of(&json!({"model_info": {}})), None, "a cloud model");
+        assert_eq!(served_context_of(&json!({"model_info": {"x.context_length": 0}})), None);
+        assert_eq!(served_context_of(&json!({"capabilities": ["tools"]})), None);
+    }
 
     /// A fake Ollama: reads one request, sends `reply` in small pieces, then closes or, with
     /// `stall`, waits for the client to close. Returns the request and whether the client closed.
@@ -962,6 +1030,7 @@ mod tests {
             keep_alive: json!(KEEP_ALIVE),
             stream_limit: stream::STREAM_LIMIT_BYTES,
             max_plan_bytes: MAX_PLAN_BYTES,
+            silence_s: None,
         }
     }
 
@@ -996,6 +1065,20 @@ mod tests {
         });
     }
 
+    /// A job on a cloud model is one of Earendel's own callers: its requests carry the engine's cloud
+    /// pass, which the engine requires for a cloud model. A local model's request never carries it.
+    #[test]
+    fn a_cloud_model_request_carries_the_cloud_pass_and_a_local_one_never() {
+        let pass = "ab".repeat(32);
+        let cloud = request_head(11434, 7, "cloud/anthropic/claude-sonnet-5-5", Some(&pass));
+        assert_eq!(cloud, format!("POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:11434\r\nContent-Type: application/json\r\nContent-Length: 7\r\nX-Earendel-Cloud: {pass}\r\nConnection: close\r\n\r\n"));
+        for model in ["qwen3.6:35b-coding", "m", "cloudy:1b"] {
+            assert!(!request_head(11434, 7, model, Some(&pass)).contains("X-Earendel-Cloud"), "{model}");
+        }
+        assert!(!request_head(11434, 7, "cloud/anthropic/claude-sonnet-5-5", None).contains("X-Earendel-Cloud"));
+        assert_eq!(pass_for("qwen3.6:35b-coding"), None, "the pass is not even read for a local model");
+    }
+
     /// test_developer_tools.ChatTransportTests.test_stream_accumulates_tool_calls_and_metrics,
     /// with a chunked body and the exact request bytes.
     #[test]
@@ -1010,7 +1093,7 @@ mod tests {
             // Python counts json.dumps(tool_calls or []) for every frame: "[]" is 2 bytes.
             assert_eq!(metrics["outputbytes"], json!(3 + 2 + "[{\"function\": {\"name\": \"list_files\", \"arguments\": {}}}]".len() + 2));
             let (request, _) = server.await.unwrap();
-            let body = "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"caffè\"}], \"tools\": [], \"stream\": true, \"think\": false, \"options\": {\"num_ctx\": 262144, \"num_predict\": 8192, \"temperature\": 0}, \"keep_alive\": \"30m\"}";
+            let body = "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"caffè\"}], \"tools\": [], \"earendel_job\": true, \"stream\": true, \"think\": false, \"options\": {\"num_ctx\": 262144, \"num_predict\": 8192, \"temperature\": 0}, \"keep_alive\": \"30m\"}";
             let head = format!("POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             assert_eq!(String::from_utf8(request).unwrap(), head + body);
         });
@@ -1046,6 +1129,62 @@ mod tests {
             let (port, _) = serve(b"HTTP/1.1 200 OK\r\n\r\n{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"x\"}}\n".to_vec(), false).await;
             let Raised(e) = chat_turn(&turn(port, 5.0), &mut NoSink, never()).await.unwrap_err();
             assert_eq!(e["args"], json!(["local_model_incomplete"]));
+        });
+    }
+
+    /// Founder decision 2026-11-29: a turn is stopped when the engine sends nothing at all (no token,
+    /// no heartbeat) for the silence window, not by a clock on a working model: `engine_silent`; a stream
+    /// that keeps sending, however slowly, is read to its end.
+    #[test]
+    fn a_silent_engine_stops_the_turn_and_a_slow_one_does_not() {
+        crate::bridge::block_on(async {
+            let (port, _) = serve(b"HTTP/1.1 200 OK\r\n\r\n{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"x\"}}\n".to_vec(), true).await;
+            let mut quiet = turn(port, 30.0);
+            quiet.silence_s = Some(0.3);
+            let started = Instant::now();
+            let Raised(e) = chat_turn(&quiet, &mut NoSink, never()).await.unwrap_err();
+            assert_eq!(e["args"], json!(["engine_silent"]), "{e:?}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+            // Slow but steady: a frame every 0.2 s for 1.2 s, under a 0.5 s window.
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+                for _ in 0..6 {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    let _ = s.write_all(b"{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"\"}}\n").await;
+                }
+                let _ = s.write_all(b"{\"model\":\"m\",\"done\":true,\"message\":{\"content\":\"ok\"}}\n").await;
+            });
+            let mut slow = turn(port, 30.0);
+            slow.silence_s = Some(0.5);
+            let (reply, _) = chat_turn(&slow, &mut NoSink, never()).await.unwrap();
+            assert_eq!(reply["content"], json!("ok"));
+        });
+    }
+
+    /// Review of 575cedd6: a turn offered no tool writes its page as text, where a line may repeat by
+    /// design (a grid of identical cells): its text is not watched for repetition; a tool turn's is.
+    #[test]
+    fn a_page_written_as_text_may_repeat_a_line() {
+        crate::bridge::block_on(async {
+            let mut body = String::new();
+            for _ in 0..64 {
+                body.push_str(&format!("{}\n", json!({"model": "m", "done": false, "message": {"content": "<div class=\"cell\"></div>\n"}})));
+            }
+            body.push_str(&format!("{}\n", json!({"model": "m", "done": true, "message": {"content": ""}})));
+            let reply = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes();
+            let (port, _) = serve(reply.clone(), false).await;
+            let (page, _) = chat_turn(&turn(port, 5.0), &mut NoSink, never()).await.unwrap();
+            assert_eq!(page["content"].as_str().unwrap().lines().count(), 64);
+            let (port, _) = serve(reply, false).await;
+            let mut tooled = turn(port, 5.0);
+            tooled.tools = json!([{"type": "function", "function": {"name": "write_file"}}]);
+            let Raised(e) = chat_turn(&tooled, &mut NoSink, never()).await.unwrap_err();
+            assert_eq!(e["args"], json!(["model_repeating"]));
         });
     }
 

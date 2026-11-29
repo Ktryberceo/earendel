@@ -120,7 +120,7 @@ pub fn missing_libraries(dir: &Path, runtime: &str) -> Option<String> {
         Some(entry) => format!("still downloading, about {}%", entry.get("percent").and_then(Value::as_f64).unwrap_or(0.0).floor() as i64),
         None => "they are not on this Mac".to_string(),
     };
-    Some(format!("Right now the offline {label} libraries ({examples}) are not available: {why}. Use only {instead}, say so in the delivery, and do not search the disk for them."))
+    Some(format!("Right now the offline {label} libraries ({examples}) are not available: {why}. Unless the job's terminal reaches the official registries (its instructions say so), use only {instead}, say so in the delivery, and do not search the disk for them."))
 }
 
 /// The ecosystem a request names (`pip`, `npm`, `cargo`), or None for «any».
@@ -223,6 +223,38 @@ pub fn environment(packages: &Path, root: &str, python: &str) -> Vec<(String, St
     env
 }
 
+/// The variables of a run whose pip, npm and cargo download from the official registries through
+/// the host's proxy on `port` ([`crate::registry_proxy`]): nothing forces them offline, each names
+/// its registry and the proxy, and the mirror (`packages`) stays beside them where the tool can use
+/// both: pip also looks in the wheelhouse; npm asks the registry for each package's document
+/// (`prefer-online`: the cache clone's documents list only the mirror's versions, and hid every other
+/// one, ETARGET for express@4.21.2) and still takes a tarball it already holds from the cache.
+pub fn registry_environment(packages: Option<&Path>, root: &str, python: &str, port: u16) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = vec![
+        ("PIP_INDEX_URL".into(), "https://pypi.org/simple".into()),
+        ("PIP_DISABLE_PIP_VERSION_CHECK".into(), "1".into()),
+        ("PIP_NO_CACHE_DIR".into(), "1".into()),
+    ];
+    if let Some(wheels) = packages.and_then(|p| wheelhouse(p, python)) {
+        env.push(("PIP_FIND_LINKS".into(), file_url(&wheels)));
+    }
+    let url = crate::registry_proxy::url(port);
+    env.extend([
+        ("npm_config_registry".into(), "https://registry.npmjs.org/".into()),
+        ("npm_config_prefer_online".into(), "true".into()),
+        ("npm_config_cache".into(), format!("{root}/{NPM_CACHE}")),
+        ("npm_config_update_notifier".into(), "false".into()),
+        ("npm_config_audit".into(), "false".into()),
+        ("npm_config_fund".into(), "false".into()),
+        ("npm_config_proxy".into(), url.clone()),
+        ("npm_config_https_proxy".into(), url),
+        ("NODE_PATH".into(), format!("{root}/{NODE_PREFIX}/node_modules")),
+        ("CARGO_HTTP_PROXY".into(), format!("127.0.0.1:{port}")),
+    ]);
+    env.extend(crate::registry_proxy::environment(port));
+    env
+}
+
 /// The folders put first on run_shell's PATH: the venv's and the node packages' programs
 /// (`pip`, `pytest`, `vitest`, `tsc`), once they exist. Both are inside `build/`.
 pub fn shell_path_prefix(root: &str) -> String {
@@ -272,7 +304,7 @@ pub fn ensure_npm_cache(packages: &Path, root: &str) -> std::io::Result<bool> {
     std::fs::create_dir_all(&build)?;
     let _ = std::fs::remove_dir_all(&partial);
     for flags in [&["-cR"][..], &["-R"][..]] {
-        let status = std::process::Command::new("/bin/cp").args(flags).arg(&source).arg(&partial).status()?;
+        let status = earendel_child::command("/bin/cp").args(flags).arg(&source).arg(&partial).status()?;
         if status.success() {
             std::fs::rename(&partial, &target)?;
             return Ok(true);
@@ -370,6 +402,17 @@ pub fn close_names(name: &str, names: &[String]) -> Vec<String> {
     scored.into_iter().take(5).map(|(_, n)| n.clone()).collect()
 }
 
+/// The Python tags (`cp312`, …) whose wheels in the folder's manifest include `name`.
+pub fn python_tags_listing(packages: &Path, name: &str) -> Vec<String> {
+    let Ok(text) = std::fs::read(packages.join("manifest.json")) else { return Vec::new() };
+    let Ok(manifest) = serde_json::from_slice::<Value>(&text) else { return Vec::new() };
+    let Some(tags) = manifest.get("python").and_then(Value::as_object) else { return Vec::new() };
+    tags.iter()
+        .filter(|(tag, rows)| tag.starts_with("cp3") && rows.as_array().is_some_and(|rows| rows.iter().any(|r| r["name"].as_str().is_some_and(|n| same("pip", n, name)))))
+        .map(|(tag, _)| tag.clone())
+        .collect()
+}
+
 /// Which ecosystem a name belongs to when the caller did not say: the first that lists it.
 pub fn find(packages: &Path, python: &str, name: &str, ecosystem: &str) -> Result<(String, String, String), Value> {
     let ecosystems: Vec<&str> = match ecosystem {
@@ -387,6 +430,20 @@ pub fn find(packages: &Path, python: &str, name: &str, ecosystem: &str) -> Resul
         }
         let names: Vec<String> = rows.into_iter().map(|(n, _)| n).collect();
         close.extend(close_names(&bare, &names).into_iter().map(|n| format!("{n} ({eco})")));
+    }
+    // The copy holds the name for another Python only (its wheels are built per interpreter): saying
+    // «not in the offline mirror» sent the model to other libraries for a package that is there
+    // (pyyaml for cp312 while the job ran Homebrew's 3.15).
+    if ecosystems.contains(&"pip") && listed(packages, python, "pip").is_empty() {
+        let others = python_tags_listing(packages, &bare);
+        if !others.is_empty() {
+            let version = |tag: &str| format!("3.{}", &tag[3..]);
+            let mine = python_tag(python).map(|t| version(&t)).unwrap_or_else(|| "this one".to_owned());
+            let theirs: Vec<String> = others.iter().map(|t| version(t)).collect();
+            return Err(json!({"ok": false, "reason": "python_not_in_mirror", "package": pycompat::text::head(&bare, 100),
+                "python": mine, "mirror_pythons": theirs,
+                "detail": format!("The offline copy has {} for Python {} only, and this job's Python is {}: its wheels cannot be installed here without the internet. Use the standard library, or a pure-Python file of your own, and say so in the delivery.", pycompat::text::head(&bare, 100), theirs.join(", "), mine)}));
+        }
     }
     close.truncate(5);
     Err(json!({"ok": false, "reason": "not_available_offline", "package": pycompat::text::head(&bare, 100),
@@ -423,6 +480,24 @@ mod tests {
         // In place: nothing to say.
         std::fs::create_dir_all(dir.join("npm/cache")).unwrap();
         assert_eq!(missing_libraries(&dir, "node"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// install_package_through_the_job_workspace_uses_the_offline_mirror on the founder's Mac: the copy held
+    /// PyYAML for cp312 (the app's Python) and the job ran Homebrew's 3.15; the answer was «not in the
+    /// offline mirror: nothing can be downloaded here». It says the copy has it for another Python only.
+    #[test]
+    fn a_package_the_copy_has_for_another_python_is_named_so() {
+        let dir = std::env::temp_dir().join(format!("earendel-other-python-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("python/cp312")).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"python": {"cp312": [{"name": "PyYAML", "version": "6.0.4"}]}, "npm": [], "crates": []}"#).unwrap();
+        let other = find(&dir, "/opt/homebrew/Cellar/python@3.15/3.15.2/bin/python3.15", "pyyaml", "").unwrap_err();
+        assert_eq!(other["reason"], "python_not_in_mirror", "{other}");
+        let detail = other["detail"].as_str().unwrap();
+        assert!(detail.contains("3.12") && detail.contains("3.15") && detail.contains("pyyaml"), "{detail}");
+        assert_eq!(find(&dir, "/x/bin/python3.12", "pyyaml", "").unwrap().1, "PyYAML", "the copy's own Python finds it");
+        assert_eq!(find(&dir, "/x/bin/python3.15", "nopackage", "pip").unwrap_err()["reason"], "not_available_offline");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

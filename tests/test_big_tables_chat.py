@@ -367,15 +367,29 @@ class TableTurnIsNotACalculation(unittest.TestCase):
 
     def test_a_table_turn_keeps_its_answer_on_a_calculation_question(self):
         question = 'Calcola la somma della colonna importo'
-        self.assertEqual(cb.choose(question).kind, 'calculation')
         answer = f'{cb.UNPREPARED_LINE}: il file non si apre come foglio di calcolo.'
         tabular.table_turn('broken-xlsx', True)
         body = {'chat_id': 'broken-xlsx', 'messages': [{'role': 'user', 'content': question}, {'role': 'assistant', 'content': answer}]}
         asyncio.run(cb.Filter().outlet(body, __user__={'id': 'u1'}))
         self.assertEqual(body['messages'][1]['content'], answer)
-        plain = {'chat_id': 'no-table', 'messages': [{'role': 'user', 'content': question}, {'role': 'assistant', 'content': 'Sono 40.'}]}
-        asyncio.run(cb.Filter().outlet(plain, __user__={'id': 'u1'}))
-        self.assertIn('Non ho un calcolo verificato', plain['messages'][1]['content'], 'without a table the override stays')
+        # A sum the calculator verifies keeps the table's answer too.
+        verified = 'Quanto fa 6 × 7?'
+        self.assertEqual(cb.choose(verified).kind, 'calculation')
+        body = {'chat_id': 'broken-xlsx', 'messages': [{'role': 'user', 'content': verified}, {'role': 'assistant', 'content': answer}]}
+        asyncio.run(cb.Filter().outlet(body, __user__={'id': 'u1'}))
+        self.assertEqual(body['messages'][1]['content'], answer)
+
+    def test_without_a_verified_value_the_models_answer_stands(self):
+        """Audit 2026-11-29: with no table, «Calcola la somma…» (nothing the calculator can work out) had its
+        answer replaced by «Non ho un calcolo verificato…». Only a verified value replaces an answer."""
+        for question in ('Calcola la somma della colonna importo', "Calcola l'area di un cerchio di raggio 5",
+                         'Calculate the monthly payment on a 200,000 loan at 3% over 20 years'):
+            plain = {'chat_id': 'no-table', 'messages': [{'role': 'user', 'content': question}, {'role': 'assistant', 'content': 'Sono 40.'}]}
+            asyncio.run(cb.Filter().outlet(plain, __user__={'id': 'u1'}))
+            self.assertEqual(plain['messages'][1]['content'], 'Sono 40.', question)
+        wrong = {'chat_id': 'no-table', 'messages': [{'role': 'user', 'content': 'Quanto fa 6 × 7?'}, {'role': 'assistant', 'content': 'Fa 41.'}]}
+        asyncio.run(cb.Filter().outlet(wrong, __user__={'id': 'u1'}))
+        self.assertEqual(wrong['messages'][1]['content'], '42')
 
 
 class MeansFromVerifiedFigures(unittest.TestCase):

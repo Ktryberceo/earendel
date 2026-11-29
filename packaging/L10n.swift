@@ -34,7 +34,7 @@ enum L10n {
     }
 
     /// "it" or "en": the choice, or for «Come il Mac» the first of the Mac's languages that is
-    /// Italian or English, Italian when neither is.
+    /// Italian or English, English when neither is (a German or French Mac reads English).
     static func resolve(_ choice: AppLanguage, preferred: [String] = macLanguages()) -> String {
         switch choice {
         case .it: return "it"
@@ -44,7 +44,7 @@ enum L10n {
                 let code = tag.lowercased().prefix(2)
                 if code == "it" || code == "en" { return String(code) }
             }
-            return "it"
+            return "en"
         }
     }
 
@@ -262,4 +262,14 @@ func engineLabel(_ label: String) -> String {
     case "Documenti": return L("Documenti")
     default: return label
     }
+}
+
+/// A text of the engine's catalog (a model's description, a badge) in the app's language: the
+/// catalog writes them in Italian, the app's English table has each one.
+func catalogText(_ italian: String) -> String {
+    if let match = italian.range(of: "^Contesto fino a ([0-9]+)K$", options: .regularExpression) {
+        let number = String(italian[match]).replacingOccurrences(of: "Contesto fino a ", with: "").replacingOccurrences(of: "K", with: "") // i18n: keep (parses the catalog's Italian)
+        return L("Contesto fino a \(number)K")
+    }
+    return L10n.text(LocalText(stringLiteral: italian))
 }

@@ -40,6 +40,8 @@ struct MemWs {
     name: String,
     /// A check passes only when some file holds this text (a builder fixing its part); None: fixed results.
     pass_when: Mutex<Option<String>>,
+    /// The check takes this many seconds when some file holds this text (one part's slow check).
+    slow_check_when: Mutex<Option<(String, f64)>>,
     log: Arc<Mutex<Vec<String>>>,
     /// Files under build/ as read_output_bytes reads them (view_image).
     outputs: Mutex<BTreeMap<String, Vec<u8>>>,
@@ -52,23 +54,45 @@ struct MemWs {
     /// The terminal level (empty: strict, as every fake before the levels), and the lines run open.
     level: Mutex<String>,
     opened: Mutex<Vec<String>>,
+    /// Foreground commands may move to the background (`developer_tools::HANDOVER`).
+    handover: AtomicBool,
+    /// The timeout of each start_shell (None) or start_shell_idle (Some(idle)) and of each run_shell.
+    start_limits: Mutex<Vec<(f64, Option<f64>)>>,
+    shell_timeouts: Mutex<Vec<f64>>,
+    /// What stage_migration answers (None: not here).
+    stage: Mutex<Option<Value>>,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
 #[derive(Default)]
 struct FakeRun {
     printed: Mutex<String>,
+    /// When not empty, the raw bytes printed instead of `printed`, read as the sandbox's `Live` reads
+    /// them: the text is decoded lossily, the offsets count bytes.
+    raw: Mutex<Vec<u8>>,
     result: Mutex<Option<Value>>,
     stopped: AtomicBool,
     ports: Vec<u16>,
+    /// `finished` answers None this many times first (a run that ends while it is asked).
+    unfinished_reads: std::sync::atomic::AtomicUsize,
 }
 
 impl crate::jobs_host::Background for FakeRun {
     fn output_since(&self, from: usize) -> (String, usize, usize) {
+        let (bytes, next, missed) = self.bytes_since(from);
+        (String::from_utf8_lossy(&bytes).into_owned(), next, missed)
+    }
+    fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
+        let raw = self.raw.lock().unwrap();
         let printed = self.printed.lock().unwrap();
-        (printed[from.min(printed.len())..].to_string(), printed.len(), 0)
+        let all: &[u8] = if raw.is_empty() { printed.as_bytes() } else { &raw };
+        (all[from.min(all.len())..].to_vec(), all.len(), 0)
     }
     fn finished(&self) -> Option<Value> {
+        if self.unfinished_reads.load(Ordering::SeqCst) > 0 {
+            self.unfinished_reads.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
         self.result.lock().unwrap().clone()
     }
     fn ports(&self) -> Vec<u16> {
@@ -104,6 +128,7 @@ impl Workspace for MemWs {
             || (name == "diagnose" && self.diagnose.load(Ordering::SeqCst))
             || (name == "check_web" && self.web.lock().unwrap().is_some())
             || name == "delete_file"
+            || (name == crate::developer_tools::HANDOVER && self.handover.load(Ordering::SeqCst))
     }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some("/owned-fixture/project".into()))
@@ -137,8 +162,14 @@ impl Workspace for MemWs {
     fn read_output(&self, _path: &Value, _limit: usize) -> JR<Value> {
         not_here("read_output")
     }
-    fn start_shell(&self, line: &str, _timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+    fn start_shell(&self, line: &str, timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
         self.started.lock().unwrap().push(line.to_string());
+        self.start_limits.lock().unwrap().push((timeout, None));
+        Ok(self.background.lock().unwrap().clone().map(|r| r as Arc<dyn crate::jobs_host::Background>))
+    }
+    fn start_shell_idle(&self, line: &str, timeout: f64, _stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+        self.started.lock().unwrap().push(line.to_string());
+        self.start_limits.lock().unwrap().push((timeout, Some(idle_s)));
         Ok(self.background.lock().unwrap().clone().map(|r| r as Arc<dyn crate::jobs_host::Background>))
     }
     fn read_output_bytes(&self, path: &str, limit: usize) -> JR<Option<Vec<u8>>> {
@@ -168,6 +199,12 @@ impl Workspace for MemWs {
     fn run<'a>(&'a self, profile: Value, path: Value, _cancel: Value, _timeout: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             self.runs.lock().unwrap().push((py::str_of(&profile), py::str_of(&path)));
+            let slow = self.slow_check_when.lock().unwrap().clone();
+            if let Some((text, seconds)) = slow {
+                if self.files.lock().unwrap().values().any(|t| t.contains(&text)) {
+                    tokio::time::sleep(std::time::Duration::from_secs_f64(seconds)).await;
+                }
+            }
             if let Some(needed) = self.pass_when.lock().unwrap().clone() {
                 let fixed = self.files.lock().unwrap().values().any(|t| t.contains(&needed));
                 return Ok(if fixed {
@@ -180,17 +217,19 @@ impl Workspace for MemWs {
             Ok(fixed.unwrap_or_else(|| json!({"ok": true, "exit_code": 0, "stdout": PASSING, "stderr": ""})))
         })
     }
-    fn run_command<'a>(&'a self, argv: Value, _c: Option<Value>, _t: Value, _s: Option<Value>) -> Fut<'a, JR<Value>> {
+    fn run_command<'a>(&'a self, argv: Value, _c: Option<Value>, t: Value, _s: Option<Value>) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             let Some(result) = self.shell.lock().unwrap().clone() else { return not_here("run_command") };
             self.shells.lock().unwrap().push(py::str_of(&argv));
+            self.shell_timeouts.lock().unwrap().push(py::num(&t).unwrap_or(f64::NAN));
             Ok(result)
         })
     }
-    fn run_shell<'a>(&'a self, l: Value, _c: Value, _t: Value, _s: Value) -> Fut<'a, JR<Value>> {
+    fn run_shell<'a>(&'a self, l: Value, _c: Value, t: Value, _s: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             let Some(result) = self.shell.lock().unwrap().clone() else { return not_here("run_shell") };
             self.shells.lock().unwrap().push(py::str_of(&l));
+            self.shell_timeouts.lock().unwrap().push(py::num(&t).unwrap_or(f64::NAN));
             Ok(result)
         })
     }
@@ -220,7 +259,14 @@ impl Workspace for MemWs {
     fn remove_stray_outputs(&self) -> JR<Value> {
         Ok(json!([]))
     }
-    fn install_package(&self, _n: &Value, _e: &Value) -> JR<Value> {
+    fn bring_libraries(&self) -> JR<Value> {
+        self.log.lock().unwrap().push(format!("{}:bring_libraries", self.name));
+        Ok(json!([]))
+    }
+    fn install_package(&self, n: &Value, _e: &Value) -> JR<Value> {
+        if self.level.lock().unwrap().as_str() == "open" {
+            return Ok(json!({"ok": false, "reason": "not_available_offline", "package": py::str_of(n), "close": []}));
+        }
         Ok(json!({"ok": false, "reason": "package_mirror_unavailable"}))
     }
     fn package_app(&self) -> JR<()> {
@@ -279,7 +325,7 @@ impl Workspace for MemWs {
         Err(JobError::raise("DataError", "receipt_publication_failed"))
     }
     fn stage_migration<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move { not_here("stage_migration") })
+        Box::pin(async move { self.stage.lock().unwrap().clone().map_or_else(|| not_here("stage_migration"), Ok) })
     }
     fn open_fresh<'a>(&'a self, root: &'a Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> {
         Box::pin(async move {
@@ -291,6 +337,7 @@ impl Workspace for MemWs {
             *copy.results.lock().unwrap() = self.results.lock().unwrap().clone();
             *copy.prerequisites.lock().unwrap() = self.prerequisites.lock().unwrap().clone();
             *copy.pass_when.lock().unwrap() = self.pass_when.lock().unwrap().clone();
+            *copy.slow_check_when.lock().unwrap() = self.slow_check_when.lock().unwrap().clone();
             Ok(Box::new(copy) as Box<dyn Workspace + 'a>)
         })
     }
@@ -353,7 +400,11 @@ impl Callable for Script {
             if let Some(reason) = reply.get("raise").and_then(Value::as_str) {
                 return Err(JobError::value(reason).with("metrics", reply["metrics"].clone()));
             }
-            Ok(py::tuple(vec![reply, json!({"eval_count": 1})]))
+            if let Some(reason) = reply.get("raise_timeout").and_then(Value::as_str) {
+                return Err(JobError::timeout(reason));
+            }
+            let metrics = reply.get("_metrics").cloned().unwrap_or_else(|| json!({"eval_count": 1}));
+            Ok(py::tuple(vec![reply, metrics]))
         })
     }
     fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
@@ -737,6 +788,112 @@ fn a_model_waiting_for_memory_is_waited_for() {
     assert_eq!(result["ok"], json!(true), "{result}");
     let waits = job.st().history.iter().filter(|r| r["phase"] == "model_wait").count();
     assert_eq!(waits, 3, "{:?}", job.st().history);
+}
+
+/// Audit 2026-11-29 (other fixed caps after «no cap cuts a slow model»): a model waiting for memory was
+/// waited for at most 600 s whatever time the job had. The wait follows the job's remaining time (its
+/// time is given back to the job), and the actor's stream and a failed check's output have no cap
+/// below what a turn or the excerpt can hold.
+#[test]
+fn a_waiting_model_is_waited_for_as_long_as_the_job_has() {
+    let cfg = crate::developer_tools::ToolsConfig::default();
+    assert!(cfg.model_wait_limit_s.is_infinite(), "no fixed 600 s");
+    assert!(crate::developer_tools::TURN_STREAM_BYTES >= 4 * crate::developer_tools::ACTOR_OUTPUT_TOKENS as usize, "a whole context of output fits a turn's stream");
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let waiting = json!({"raise": "local_model_failed", "metrics": {"upstream_status": 503, "upstream_error": "Arc Heavy aspetta che il Mac liberi memoria"}});
+    let chat = Script::new(vec![waiting; 40]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    job.st().tl.cfg.model_wait_poll_s = 1.0;
+    // About two and a half seconds of the job's time are left past the 60 s kept for what follows (and
+    // the 8% reserve of the limit pass): two polls a turn, where 600 s allowed every one of the 40.
+    job.st().deadline = monotonic() + 68.0;
+    let started = std::time::Instant::now();
+    let _ = block(job.run_tool_loop(&h));
+    let waits = job.st().history.iter().filter(|r| r["phase"] == "model_wait").count();
+    assert!((2..=12).contains(&waits), "bounded by the job's time, not by 600 s of polls: {waits}");
+    assert!(started.elapsed().as_secs_f64() < 30.0);
+    // A failed check shows the part that names its error, at the excerpt's size.
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    let mut noise: String = (1..=900).map(|i| format!("collecting fixture {i:04}\n")).collect();
+    noise.push_str("E   AssertionError: expected 42, got 41\n");
+    noise.extend((1..=900).map(|i| format!("teardown {i:04}\n")));
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": noise, "stderr": ""}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": ""}), 1);
+    assert!(py::str_of(&check["stdout"]).contains("AssertionError: expected 42, got 41"), "{}", py::str_of(&check["stdout"]).len());
+}
+
+/// Audit 2026-11-29 (the contract decided by word lists): a request the word lists read as only running
+/// or checking refused every write, for the whole job, also when the person had asked for a change in
+/// words no list holds. The reading is a hint: the first write is refused with the reason, and the model
+/// that sends it again is believed; the job then works and delivers as a project, and the delivery says
+/// files were changed although the request read as a run.
+#[test]
+fn a_run_only_reading_is_a_hint_the_model_can_overrule() {
+    let source = "import re\nWORDS = re.compile(r\"[a-z]+\")\n";
+    let ws = MemWs::with(&[("main.py", source)]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let edit = json!({"path": "main.py", "old": "[a-z]+", "new": "[^\\W\\d_]+"});
+    let chat = Script::new(vec![
+        turn(vec![call("apply_edit", edit.clone())]),
+        turn(vec![call("apply_edit", edit)]),
+        turn(vec![call("finish", json!({"summary": "Words with accents are read too."}))]),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let mut c = contract("python");
+    c["request"] = json!("Le parole accentate non vengono contate, guarda cosa succede");
+    c["run_only"] = json!(true);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let refused = last_result(&seen[1]);
+    assert_eq!(refused["reason"], json!("run_only"), "{refused}");
+    assert!(py::str_of(&refused["detail"]).contains("send the same call again"), "{refused}");
+    assert!(ws.files.lock().unwrap()["main.py"].contains("[^\\W\\d_]+"), "the second try was made");
+    assert_eq!((result["ok"].clone(), result["run_only"].clone()), (json!(true), json!(false)), "{} {:?}", result["reason"], result["history"]);
+    let notes = result["acceptance"]["notes"].to_string();
+    assert!(notes.contains("changed files") || notes.contains("cambiato dei file"), "{notes}");
+}
+
+/// Audit 2026-11-29 (the contract decided by word lists), the static_format half: a request misread as
+/// a page. The model writes the program the person asked for; a second program beside a page is refused
+/// once, the model's second word stands, and the finish delivers what it wrote, not held to an HTML file.
+#[test]
+fn a_misread_page_contract_does_not_hold_the_program_back() {
+    let ws = MemWs::with(&[]);
+    // The host's browser finds no page to open (there is none).
+    *ws.web.lock().unwrap() = Some(json!({"ok": false, "reason": "no_page"}));
+    let cancel = Flag::default();
+    let script = json!({"path": "report.py", "content": "import csv, sys\nprint(sum(1 for _ in csv.reader(open(sys.argv[1]))))\n"});
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", script.clone())]),
+        turn(vec![call("write_file", script)]),
+        turn(vec![call("finish", json!({"summary": "report.py counts the rows of a CSV file."}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let mut c = contract("python");
+    c["request"] = json!("A script that turns a CSV file into an HTML page report");
+    c["static_format"] = json!("html");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert!(ws.files.lock().unwrap().contains_key("report.py"), "the program was written");
+    assert_eq!(result["ok"], json!(true), "delivered: {} {:?}", result["reason"], result["history"]);
+    assert!(result["delivered_files"].to_string().contains("report.py") || result["payload"].is_string() || result["payload"].is_object(), "{result}");
 }
 
 /// The newest tool result the model saw in one request.
@@ -1162,7 +1319,9 @@ fn test_failed_recovery_records_observed_pointer_without_claiming_durability() {
     let h = host(&ws, &cancel, None, None, None);
     let mut terms = contract("rust");
     terms["needs_migration"] = json!(true);
-    let job = tool_job(terms);
+    // The plan engine, as the Python test's DeveloperJob: its promotion is bound by the static review
+    // fingerprint set below (the tool loop binds it by the sources its finish staged).
+    let job = plan_job(terms);
     block(job.init(&h, binding.clone())).unwrap();
     let candidate = json!({"file": "v2.sqlite", "sha256": "2".repeat(64), "user_version": 2});
     let stage = json!({"token": "stage-token", "proof": {"candidate": candidate}});
@@ -1447,6 +1606,73 @@ fn a_job_without_the_web_is_not_offered_it() {
     assert_eq!(refused["reason"], json!("unknown_tool"), "{refused}");
 }
 
+/// Revisione 2026-11-29: every job read "Run the program ... and the page in check_web", though
+/// check_web is offered only where there is a page; and a refusal listed the tools of the whole
+/// table (check_web, the web tools) instead of the ones this job is offered.
+#[test]
+fn check_web_is_named_and_listed_only_where_it_is_offered() {
+    assert!(!crate::developer_tools::TOOL_INSTRUCTION.contains("check_web"), "the shared instruction names a tool most jobs lack");
+    let ws = MemWs::with(&[]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![call("web_search", json!({"query": "anything"}))])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let _ = block(job.run_tool_loop(&h));
+    let offered = tool_names_offered(&chat.tools.lock().unwrap()[0]);
+    assert!(!offered.contains(&"check_web".to_string()), "{offered:?}");
+    let seen = chat.seen.lock().unwrap().clone();
+    let refused = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("unknown_tool"), "{refused}");
+    let listed: Vec<String> = py::list(&refused["tools"]).iter().map(py::str_of).collect();
+    assert_eq!(listed, offered, "the refusal lists exactly what is offered");
+
+    // A project with a page of its own: check_web is offered, whatever the request was routed as.
+    let ws = MemWs::with(&[("report.html", "<!DOCTYPE html><html><body>Totals</body></html>"), ("report.py", "print('ok')\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let chat = Script::new(vec![turn(vec![])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    let offered = tool_names_offered(&chat.tools.lock().unwrap()[0]);
+    assert!(offered.contains(&"check_web".to_string()), "{offered:?}");
+}
+
+/// Review of 5b919a98: the table sits at the head of the prompt, so a tool that joins it partway
+/// through a job drops the engine's prompt cache and the whole conversation is read again (100K
+/// tokens are about 5 minutes on Heavy). Whether check_web is offered is decided once, at the start:
+/// a page written during the job leaves the table as it was, and check_web says what happened.
+#[test]
+fn a_page_written_during_the_job_leaves_the_tool_table_as_it_was() {
+    let ws = MemWs::with(&[("report.py", "print('ok')\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "report.html", "content": "<!DOCTYPE html><html><body>Totals</body></html>"}))]),
+        turn(vec![call("check_web", json!({}))]),
+        turn(vec![]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    let _ = block(job.run_tool_loop(&h));
+    let tables = chat.tools.lock().unwrap().clone();
+    assert!(tables.len() >= 3, "{}", tables.len());
+    assert_eq!(tables[1], tables[0], "the table changed after a page was written");
+    assert_eq!(tables[2], tables[0]);
+    assert!(!tool_names_offered(&tables[0]).contains(&"check_web".to_string()));
+    let seen = chat.seen.lock().unwrap().clone();
+    let refused = tool_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("not_a_web_page"), "{refused}");
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(detail.contains("when the job started") && detail.contains("next request"), "{detail}");
+}
+
 // Today's date (live 2026-10-30: the chat said the current year was 2024, and an acceptance
 // example fixed the output of a program that counts days to a date). The app's jobs are told the
 // local date and time; the bench, the bridge and these defaults are not, so their texts stay as before.
@@ -1526,6 +1752,29 @@ fn read_file_returns_an_attached_document_page_by_page() {
     assert_eq!(missing["reason"], json!("file_missing"));
     // Sources read as before.
     assert_eq!(read(&job, &h, json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
+}
+
+/// Audit 2026-11-29: six attached files reached the job as four, and the other two were named
+/// nowhere. Files past the count are listed as not copied, with what the person can do.
+#[test]
+fn files_past_the_count_are_named_as_not_copied() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let names = ["a.csv", "b.csv", "c.csv", "d.csv", "e.csv", "f.csv"];
+    let mut files: Vec<Value> = names.iter().take(5).map(|n| py::tuple(vec![s(n), py::bytes_value(b"x;y\n1;2\n")])).collect();
+    // The host does not fetch a file it will not copy.
+    files.push(py::tuple(vec![s("f.csv"), Value::Null]));
+    job.add_inputs(&h, &Value::Array(files)).unwrap();
+    assert_eq!(job.copied_inputs().len(), 4);
+    let block = job.person_files_block();
+    for name in ["e.csv", "f.csv"] {
+        assert!(block.contains(&format!("- {name}: not copied (more than 4 files in one request; ask the person to put them in one .zip archive of at most 1 MB and attach it)")), "{block}");
+    }
+    assert!(!block.contains("a.csv: not copied"), "{block}");
 }
 
 /// docs/design/big-tables.md: a table is answered by queries in the host, never read whole.
@@ -1627,6 +1876,471 @@ fn read_file_gives_an_attached_recording_as_its_transcript_with_times() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Audit 2026-11-29: the job refused every new file once the project held 128 text files or 1 MiB
+/// (then 1024 files or 8 MiB), and every edit of a file above 128 KiB, even in the protected
+/// terminal, where a project holds as many sources as it needs. Strict keeps its limits, and the
+/// refusal says why.
+#[test]
+fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
+    let call_on = |level: &str| {
+        let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+        for i in 0..2000 {
+            ws.files.lock().unwrap().insert(format!("data/f{i}.txt"), format!("row {i}\n"));
+        }
+        *ws.level.lock().unwrap() = level.to_string();
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(80);
+        let arguments = job.tool_arguments("write_file", &json!({"path": "new.py", "content": "x = 1\n"})).unwrap();
+        let answer = block(job.call_tool(&h, "write_file", &arguments, 1)).unwrap().0.unwrap();
+        let written = ws.files.lock().unwrap().contains_key("new.py");
+        (answer, written)
+    };
+    let (answer, written) = call_on("protected");
+    assert!(written && answer["ok"] != json!(false), "{answer}");
+    // A 300 KB source is edited in place there; at the strict level it is past one file's size.
+    let edit_on = |level: &str| {
+        let lock = format!("{{\"v\": 3, \"pad\": \"{}\"}}\n", "x".repeat(300 * 1024));
+        let ws = MemWs::with(&[("package-lock.json", lock.as_str())]);
+        *ws.level.lock().unwrap() = level.to_string();
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(80);
+        let arguments = job.tool_arguments("apply_edit", &json!({"path": "package-lock.json", "old": "\"v\": 3", "new": "\"v\": 4"})).unwrap();
+        let answer = block(job.call_tool(&h, "apply_edit", &arguments, 1)).unwrap().0.unwrap();
+        let edited = ws.files.lock().unwrap()["package-lock.json"].starts_with("{\"v\": 4");
+        (answer, edited)
+    };
+    let (answer, edited) = edit_on("protected");
+    assert!(edited && answer["ok"] != json!(false), "{answer}");
+    let (answer, edited) = edit_on("");
+    assert!(!edited && answer["reason"] == json!("file_too_large"), "{answer}");
+    assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 KiB")), "{answer}");
+    let (answer, written) = call_on("");
+    assert!(!written, "{answer}");
+    assert_eq!(answer["reason"], json!("source_limit"), "{answer}");
+    assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 files")), "{answer}");
+}
+
+/// Coordinator, 2026-11-29: the plan engine (loop=plan, needs_migration, source_readonly) stopped with
+/// source_limit on a project past its frame (128 files, 1 MiB), and refused a plan write that took the
+/// project past it, its own migration.sql included. It no longer refuses for size: its frame holds the
+/// files the request names first, then what fits, and names the rest; a write is bounded as the tool
+/// loop's at the same level (strict keeps the workspace's limits).
+#[test]
+fn a_plan_job_on_a_project_past_its_frame_frames_a_selection_and_is_never_refused_for_size() {
+    let run_on = |files: Vec<(String, String)>, readonly: bool| {
+        let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+        for (path, text) in files {
+            ws.files.lock().unwrap().insert(path, text);
+        }
+        *ws.level.lock().unwrap() = "protected".to_string();
+        let cancel = Flag::default();
+        let actor = Script::new(vec![]);
+        let h = host(&ws, &cancel, None, None, Some(&actor));
+        let mut terms = contract("python");
+        terms["request"] = json!("Fix main.py so that it reads data/f499.txt");
+        if readonly {
+            terms["source_readonly"] = json!(true);
+        }
+        let job = plan_job(terms);
+        block(job.init(&h, Value::Null)).unwrap();
+        let context = crate::plan_context::context(&job, &h).unwrap().to_string();
+        let omitted = job.st().frame_omitted.clone();
+        (block(job.run_plan(&h)).unwrap(), context, omitted)
+    };
+    let many: Vec<(String, String)> = (0..500).map(|i| (format!("data/f{i:03}.txt"), format!("row {i}\n"))).collect();
+    let large: Vec<(String, String)> = (0..10).map(|i| (format!("data/big{i}.txt"), "x".repeat(120 * 1024))).collect();
+    for (files, readonly) in [(many.clone(), false), (large, false), (many, true)] {
+        let (result, context, omitted) = run_on(files, readonly);
+        assert_ne!(result["reason"], json!("source_limit"), "{result}");
+        assert!(!omitted.is_empty() && context.contains("sources_not_shown"), "the frame names what it leaves out: {omitted:?}");
+        assert!(context.contains("main.py") && !omitted.iter().any(|p| p == "main.py"), "a file the request names is framed");
+    }
+    let (_, context, omitted) = run_on((0..500).map(|i| (format!("data/f{i:03}.txt"), format!("row {i}\n"))).collect(), false);
+    assert!(!omitted.iter().any(|p| p == "data/f499.txt") && context.contains("data/f499.txt"), "named by the request, framed though deepest and last");
+
+    // Exactly 128 sources plus the migration's own migration.sql, at the protected level: the write is
+    // applied, and the next frame holds migration.sql.
+    let ws = MemWs::with(&[]);
+    for i in 0..128 {
+        ws.files.lock().unwrap().insert(format!("f{i:03}.py"), format!("x = {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let plan = json!({"files": [{"path": "migration.sql", "content": "ALTER TABLE t ADD COLUMN c INTEGER;\n"}], "edits": [], "checks": [], "finish": false, "summary": ""});
+    let apply = dj::Apply { support: &Value::Null, require_source_change: false, migration_allowed: true, source_readonly: false, tool_loop: false };
+    dj::apply_plan_changes(&ws, &plan, &apply, &cfg()).unwrap();
+    let snapshot: Map<String, Value> = ws.files.lock().unwrap().iter().map(|(p, t)| (p.clone(), json!(t))).collect();
+    assert_eq!(snapshot.len(), 129);
+    let (framed, left) = dj::frame_selection(snapshot, &["Add a column c to t"], &cfg());
+    assert!(framed.contains_key("migration.sql") && framed.len() == 128 && left.len() == 1, "{left:?}");
+    // The strict level the person chose keeps the workspace's limits.
+    *ws.level.lock().unwrap() = String::new();
+    let plan = json!({"files": [{"path": "new.py", "content": "x = 1\n"}], "edits": [], "checks": [], "finish": false, "summary": ""});
+    let apply = dj::Apply { support: &Value::Null, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: false };
+    let refused = dj::apply_plan_changes(&ws, &plan, &apply, &cfg()).unwrap_err();
+    assert_eq!(refused.message(), "source_limit");
+    assert!(!ws.files.lock().unwrap().contains_key("new.py"));
+}
+
+/// A tool-loop model that changes the project as a command would, before its reply number `at`.
+struct ChangesFiles<'a> {
+    inner: &'a Script,
+    ws: &'a MemWs,
+    at: usize,
+    files: Vec<(&'static str, &'static str)>,
+}
+
+impl Callable for ChangesFiles<'_> {
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        if self.inner.seen.lock().unwrap().len() == self.at {
+            for (path, text) in &self.files {
+                self.ws.files.lock().unwrap().insert(path.to_string(), text.to_string());
+            }
+        }
+        self.inner.call(args, kwargs, scope)
+    }
+    fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+        self.inner.call_sync(args, kwargs)
+    }
+}
+
+/// An ordinary repository: main.py and 160 more sources, past the plan engine's frame (128 files).
+fn past_the_plan_frame(ws: &MemWs) {
+    for i in 0..160 {
+        ws.files.lock().unwrap().insert(format!("pkg/m{i:03}.py"), format!("X = {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+}
+
+/// Review 2026-11-29: a data migration or a check that must keep every source unchanged ran on the
+/// plan engine, which frames every source in one message, and an imported repository of any ordinary
+/// size stopped with source_limit. Such a project runs on the tool loop, which reads it in parts.
+#[test]
+fn a_project_past_the_plan_frame_is_sent_to_the_tool_loop() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+    past_the_plan_frame(&ws);
+    assert!(!dj::plan_frame_fits(&ws, &cfg()).unwrap(), "past 128 files");
+    let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("data/table.py", &"x".repeat(300 * 1024))]);
+    assert!(!dj::plan_frame_fits(&ws, &cfg()).unwrap(), "past what one message holds");
+    // What is not a source the job reads does not count.
+    let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("build/out.txt", &"x".repeat(2 * 1024 * 1024))]);
+    assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+}
+
+/// The other side of the frame: a project just inside it builds the plan engine's message, with a
+/// migration's selected data and a failed check's output beside its sources, without
+/// project_context_too_large (the reserve beside the sources is enough).
+#[test]
+fn a_project_just_inside_the_plan_frame_fits_the_plan_engines_message() {
+    let ws = MemWs::with(&[("migration.sql", "ALTER TABLE contacts ADD COLUMN note TEXT;\n")]);
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let limit = cfg().ws.max_source_bytes.min(cfg().context_bytes - dj::PLAN_FRAME_RESERVE_BYTES);
+    // 127 more files, each a line of Python repeated, up to the frame's bytes.
+    let each = (limit - 64) / 127;
+    let line = "value = compute(items, limit=10)  # keep\n";
+    for i in 0..127 {
+        let body: String = line.repeat(each / line.len());
+        ws.files.lock().unwrap().insert(format!("pkg/m{i:03}.py"), body);
+    }
+    assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+    let v1 = json!({"file": "v1.sqlite", "sha256": "1".repeat(64), "user_version": 1, "tables": [{"name": "contacts", "sql": "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"}]});
+    let binding = json!({"data_id": "d".repeat(32), "generation": 1, "original_sha256": "0".repeat(64), "current": v1});
+    let mut receipt = binding.clone();
+    receipt["previous"] = Value::Null;
+    *ws.data.lock().unwrap() = Some(receipt);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut terms = contract("python");
+    terms["needs_migration"] = json!(true);
+    let job = plan_job(terms);
+    block(job.init(&h, binding)).unwrap();
+    job.st().feedback = vec![json!({"profile": "python_test", "path": "", "ok": false, "exit_code": 1, "stdout": "", "stderr": "Traceback\n".repeat(2000)})];
+    let messages = job.context(&h);
+    assert!(messages.is_ok(), "{:?}", messages.err());
+}
+
+/// The tool loop keeps a read-only request's promise: no file tool changes a source, and a command
+/// that changed one is named at finish; the checks run and their facts are delivered.
+#[test]
+fn a_read_only_request_on_the_tool_loop_keeps_every_source() {
+    let mut terms = contract("python");
+    terms["source_readonly"] = json!(true);
+    // Runs to the end on a project past the plan frame, and no write reaches a source.
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    past_the_plan_frame(&ws);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print('changed')\n"}))]),
+        turn(vec![call("finish", json!({"summary": "All sources compile."}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let job = tool_job(terms.clone());
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert_eq!(ws.files.lock().unwrap()["main.py"], "print('ok')\n");
+    let seen = script.seen.lock().unwrap();
+    assert!(seen[0].to_string().contains("<source_readonly>"), "the model is told");
+    let refused = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("source_preservation_required"), "{refused}");
+    assert!(py::str_or_empty(&refused["detail"]).contains("unchanged"), "{refused}");
+    assert!(ws.runs.lock().unwrap().iter().any(|(profile, _)| profile == "python_check"), "the checks ran");
+    assert_eq!(result["acceptance"]["state"], json!("facts"), "what ran, not «no change»: {}", result["acceptance"]);
+    drop(seen);
+    // A command changes a source: finish names it once, and the job ends without a delivery if it stays.
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    past_the_plan_frame(&ws);
+    let script = Script::new(vec![
+        turn(vec![call("finish", json!({"summary": "Checked."}))]),
+        turn(vec![call("finish", json!({"summary": "Checked again."}))]),
+    ]);
+    let model = ChangesFiles { inner: &script, ws: &ws, at: 0, files: vec![("pkg/m007.py", "X = 'edited'\n"), ("notes.py", "# new\n")] };
+    let h = host(&ws, &cancel, Some(&model), None, None);
+    let job = tool_job(terms);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    // The change happens after the job's start state is taken: before the first reply.
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = script.seen.lock().unwrap();
+    let named = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(named["reason"], json!("source_preservation_required"), "{named}");
+    let detail = py::str_or_empty(&named["detail"]);
+    assert!(detail.contains("pkg/m007.py") && detail.contains("notes.py"), "{named}");
+    assert_eq!(result["ok"], json!(false), "{result}");
+    assert_eq!(result["reason"], json!("source_preservation_required"), "{result}");
+}
+
+/// The app's class has helpers (delegate) on: on a read-only request the host starts no builder from
+/// the brief's parts and does not offer teamwork, since a builder's part is merged into the sources.
+#[test]
+fn a_read_only_request_starts_no_builders() {
+    let ws = builder_ws(&[("main.py", "print('ok')\n")]);
+    past_the_plan_frame(&ws);
+    let cancel = Flag::default();
+    let script = Script::new(vec![turn(vec![call("finish", json!({"summary": "Checked."}))])]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let mut terms = contract("python");
+    terms["source_readonly"] = json!(true);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() }, cfg(), terms, s("fixture-model"), Value::Null);
+    job.st().tl.parallel = 3;
+    block(job.init(&h, Value::Null)).unwrap();
+    job.st().tl.brief = three_part_brief();
+    job.init_tool_loop(4);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert!(delegate_rows(&job).is_empty());
+    assert!(!job.history().iter().any(|r| r["phase"] == "source_readonly"), "no host part was even tried");
+    let opening = script.seen.lock().unwrap()[0].to_string();
+    assert!(!opening.contains("<teamwork>") && !opening.contains("<parts"), "{opening}");
+    assert!((0..3).all(|i| !ws.files.lock().unwrap().contains_key(&format!("p{i}.py"))));
+}
+
+/// A migration on the tool loop: finish stages migration.sql on the copy, the delivery is promoted
+/// only when that stage ran on the final sources, and a failed stage is never delivered as done.
+#[test]
+fn a_migration_on_the_tool_loop_is_staged_at_finish_and_promoted_on_the_same_sources() {
+    let migration = |stage: Value| {
+        let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("migration.sql", "ALTER TABLE contacts ADD COLUMN note TEXT;\n")]);
+        past_the_plan_frame(&ws);
+        let v1 = json!({"file": "v1.sqlite", "sha256": "1".repeat(64), "user_version": 1, "tables": []});
+        let binding = json!({"data_id": "d".repeat(32), "generation": 1, "original_sha256": "0".repeat(64), "current": v1});
+        let mut receipt = binding.clone();
+        receipt["previous"] = Value::Null;
+        *ws.data.lock().unwrap() = Some(receipt);
+        *ws.stage.lock().unwrap() = Some(stage);
+        let tests = json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": "..\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nOK\n"});
+        ws.results.lock().unwrap().insert("python_test".into(), tests);
+        (ws, binding)
+    };
+    let staged = json!({"ok": true, "execution": {"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}, "proof": {"candidate": {"file": "v2.sqlite", "sha256": "2".repeat(64), "user_version": 2}}});
+    let (ws, binding) = migration(staged.clone());
+    let cancel = Flag::default();
+    let script = Script::new(vec![turn(vec![call("finish", json!({"summary": "Added the note column."}))])]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let mut terms = contract("python");
+    terms["needs_migration"] = json!(true);
+    let job = tool_job(terms.clone());
+    block(job.init(&h, binding.clone())).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert!(script.seen.lock().unwrap()[0].to_string().contains("<sqlite_migration>"), "the model is told");
+    assert!(job.st().migration_ready, "staged at finish");
+    assert_eq!(result["acceptance"]["state"], json!("facts"), "{}", result["acceptance"]);
+    assert!(ws.discarded.lock().unwrap().is_empty(), "the stage is kept for the promotion");
+    // A source changed after the stage: not promoted.
+    ws.files.lock().unwrap().insert("migration.sql".into(), "DROP TABLE contacts;\n".into());
+    let error = block(job.commit_migration(&h)).unwrap_err();
+    assert_eq!(error.message(), "review_source_changed", "{error:?}");
+    ws.files.lock().unwrap().insert("migration.sql".into(), "ALTER TABLE contacts ADD COLUMN note TEXT;\n".into());
+    // On the same sources the promotion is attempted (this fake's store then fails to publish).
+    let error = block(job.commit_migration(&h)).unwrap_err();
+    assert!(error.is("DataError") && error.message() == "receipt_publication_failed", "{error:?}");
+    // A stage left from an earlier run of migration.sql (here: the file changed after it) is never
+    // delivered as this delivery's migration, even with an ok check row.
+    let (ws, binding) = migration(staged.clone());
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let job = tool_job(terms.clone());
+    block(job.init(&h, binding)).unwrap();
+    job.init_tool_loop(8);
+    {
+        let mut st = job.st();
+        st.migration_stage = staged.clone();
+        st.migration_sql = Some(py::sha_text(&s("ALTER TABLE contacts ADD COLUMN note TEXT;\n")).unwrap());
+        st.feedback = vec![json!({"profile": "sqlite_migrate", "path": "migration.sql", "ok": true})];
+    }
+    ws.files.lock().unwrap().insert("migration.sql".into(), "ALTER TABLE contacts ADD COLUMN other TEXT;\n".into());
+    let (_, stopped) = block(job.deliver(&h, 1)).unwrap();
+    assert_eq!(stopped.unwrap()["reason"], json!("migration_not_verified"));
+    assert!(!job.st().migration_ready);
+    // A stage that failed every time ends without a delivery, and nothing is left staged.
+    let failed = json!({"ok": false, "reason": "sqlite_error", "stderr": "near \"ALTR\": syntax error"});
+    let (ws, binding) = migration(failed);
+    let script = Script::new(vec![
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let job = tool_job(terms);
+    block(job.init(&h, binding)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(false), "{result}");
+    assert_eq!(result["reason"], json!("migration_not_verified"), "{result}");
+    assert!(!job.st().migration_ready);
+}
+
+/// With up to 1024 sources in the protected terminal, list_files and a file_missing answer name at
+/// most 256 paths and say how many more there are and how to find them.
+#[test]
+fn a_long_listing_is_cut_with_a_note() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    for i in 0..300 {
+        ws.files.lock().unwrap().insert(format!("data/f{i:03}.txt"), format!("row {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let listed = call("list_files", json!({}));
+    assert_eq!((listed["files"].as_array().map(Vec::len), listed["more"].clone()), (Some(256), json!(45)), "{listed}");
+    assert!(listed["detail"].as_str().is_some_and(|d| d.contains("45 more files") && d.contains("search_files")), "{listed}");
+    let missing = call("read_file", json!({"path": "nope.py"}));
+    let files = missing["files"].as_array().unwrap();
+    assert_eq!(files.len(), 257, "{missing}");
+    assert!(files[256].as_str().is_some_and(|n| n.contains("45 more files")), "{missing}");
+}
+
+/// Review 2026-11-29: the opening message and a try_input_variants file_missing still named every
+/// source (up to 1024). They name at most 256 too, the shallowest first, so a top-level main.py
+/// is not hidden behind a generated data/ folder, and say how to find the rest.
+#[test]
+fn the_opening_and_try_input_variants_cut_a_long_listing_keeping_top_level_files() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    for i in 0..300 {
+        ws.files.lock().unwrap().insert(format!("data/f{i:03}.txt"), format!("row {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let opening = job.opening(&h).unwrap();
+    let text = opening[1]["content"].as_str().unwrap();
+    let start = text.find("<files").unwrap();
+    let block_text = &text[start..text[start..].find("</files>").unwrap() + start];
+    assert_eq!(block_text.matches("\"path\"").count(), 256, "{block_text}");
+    assert!(block_text.contains("\"main.py\""), "{block_text}");
+    assert!(block_text.contains("45 more files") && block_text.contains("search_files"), "{block_text}");
+    let arguments = job.tool_arguments("try_input_variants", &json!({"command": "python3 main.py nope.txt", "input": "nope.txt"})).unwrap();
+    let missing = block(job.call_tool(&h, "try_input_variants", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(missing["reason"], json!("file_missing"), "{missing}");
+    let files = missing["files"].as_array().unwrap();
+    assert_eq!(files.len(), 257, "{missing}");
+    assert!(files.contains(&json!("main.py")), "{missing}");
+    assert!(files[256].as_str().is_some_and(|n| n.contains("45 more files")), "{missing}");
+}
+
+/// Audit 2026-11-29: while a background command (a server, a long build) ran, every edit was
+/// refused (first a bare `workspace_busy`, then `background_running` with how to stop it), so the
+/// model had to stop its server to change a file. The job lets write_file, apply_edit and
+/// delete_file through while it runs; the sandbox's own test shows the program sees the files.
+#[test]
+fn files_are_written_while_a_background_command_runs() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("old.py", "x = 0\n")]);
+    *ws.background.lock().unwrap() = Some(Arc::new(FakeRun::default()));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("run_command", json!({"command": "python3 server.py", "background": "true"}))["id"], json!(1));
+    assert_eq!(job.background_running(), Some(1));
+    for (name, arguments) in [
+        ("write_file", json!({"path": "main.py", "content": "print('fixed')\n"})),
+        ("write_file", json!({"path": "new.py", "content": "x = 1\n"})),
+        ("apply_edit", json!({"path": "main.py", "old": "fixed", "new": "edited"})),
+        ("delete_file", json!({"path": "old.py"})),
+    ] {
+        let done = call(name, arguments);
+        assert_eq!(done["ok"], json!(true), "{name}: {done}");
+    }
+    let files = ws.files.lock().unwrap().clone();
+    assert_eq!(files.get("main.py").map(String::as_str), Some("print('edited')\n"));
+    assert_eq!(files.get("new.py").map(String::as_str), Some("x = 1\n"));
+    assert!(!files.contains_key("old.py"));
+}
+
+/// Review 2026-11-29: every call but run_command was refused while a background command ran, check_web
+/// included, so the page of a server the job started could not be opened. check_web of a loopback address
+/// (its port) goes through beside it, to the workspace; a check_web of a project page still waits, and
+/// its refusal says how to open the served page.
+#[test]
+fn check_web_opens_the_page_a_background_command_serves() {
+    let ws = MemWs::with(&[("index.html", "<!DOCTYPE html><html><body>Hi</body></html>"), ("app.py", "print('ok')\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true, "text": "Clic: 1", "status": 200}));
+    *ws.background.lock().unwrap() = Some(Arc::new(FakeRun { ports: vec![40001, 40002, 40003], ..FakeRun::default() }));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.st().tl.start_files.insert("index.html".into());
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("run_command", json!({"command": "python3 app.py", "background": "true"}))["id"], json!(1));
+    let served = call("check_web", json!({"path": "http://127.0.0.1:40001/", "steps": []}));
+    assert_eq!((served["ok"].clone(), served["text"].clone()), (json!(true), json!("Clic: 1")), "{served}");
+    assert!(ws.log.lock().unwrap().iter().any(|l| l == "web:http://127.0.0.1:40001/"), "the address reached the workspace");
+    let page = call("check_web", json!({"path": "index.html", "steps": []}));
+    assert_eq!(page["reason"], json!("background_running"), "{page}");
+    assert!(page["detail"].as_str().unwrap().contains("http://127.0.0.1:PORT/"), "{page}");
+}
+
 #[test]
 fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
@@ -1649,8 +2363,8 @@ fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     assert_eq!(started["ports"], json!([40001, 40002, 40003]), "{started}");
     assert!(started["detail"].as_str().unwrap().contains("EARENDEL_TEST_PORTS"), "{started}");
 
-    // Reading, writing and one command beside it go on (it may talk to a server the background
-    // command started); a check or a second background command waits for it.
+    // Reading and one command beside it go on (it may talk to a server the background command
+    // started); a check or a second background command waits for it, and so does a write.
     assert_eq!(call("read_file", json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
     let beside = call("run_command", json!({"command": "python3 client.py 40001"}));
     assert_eq!((beside["ok"].clone(), beside["stdout"].clone()), (json!(true), json!("pong\n")), "{beside}");
@@ -1712,6 +2426,53 @@ fn notebook_edit_changes_one_cell_through_the_guarded_writer() {
     assert_eq!(call(json!({"path": "altro.ipynb", "cell": "1", "mode": "delete"}))["reason"], json!("edit_file_missing"));
     assert_eq!(call(json!({"path": "analisi.ipynb", "cell": "9", "mode": "delete"}))["reason"], json!("cell_out_of_range"));
     assert_eq!(crate::journal::effect("notebook_edit"), "files");
+}
+
+/// Review 2026-11-29: notebook_edit sent the whole notebook as one write, and the plan's 128 KiB cap
+/// on one message refused any notebook past it, though notebooks are sources up to 8 MiB past the
+/// strict level; the hint then sent the model to apply_edit on raw notebook JSON. The host builds this
+/// content itself: a notebook of several MiB is edited, and only the per-file size is a bound.
+#[test]
+fn notebook_edit_changes_a_notebook_past_one_messages_size() {
+    let notebook_of = |bytes: usize| {
+        let output = "x".repeat(bytes);
+        json!({"cells": [{"cell_type": "code", "execution_count": 1, "metadata": {}, "outputs": [{"output_type": "stream", "name": "stdout", "text": [output]}], "source": ["print(1)"]},
+                         {"cell_type": "markdown", "metadata": {}, "source": ["# Note"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 4}).to_string()
+    };
+    let edit_on = |level: &str, bytes: usize| {
+        let ws = MemWs::with(&[("big.ipynb", notebook_of(bytes).as_str()), ("main.py", "print('ok')\n")]);
+        *ws.level.lock().unwrap() = level.to_string();
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(80);
+        let arguments = job.tool_arguments("notebook_edit", &json!({"path": "big.ipynb", "cell": "2", "mode": "replace", "source": "# Notes"})).unwrap();
+        let answer = block(job.call_tool(&h, "notebook_edit", &arguments, 1)).unwrap().0.unwrap();
+        let written: Value = serde_json::from_str(&ws.files.lock().unwrap()["big.ipynb"]).unwrap();
+        (answer, written["cells"][1]["source"].clone())
+    };
+    // Just past one message (128 KiB), and near the most a source may hold (8 MiB).
+    for bytes in [130 * 1024, 7 * 1024 * 1024] {
+        let (answer, source) = edit_on("protected", bytes);
+        assert_eq!(answer["ok"], json!(true), "{bytes}: {answer}");
+        assert_eq!(source, json!(["# Notes"]), "{bytes}");
+    }
+    // At the strict level one file holds 128 KiB: refused with words about a notebook, not apply_edit.
+    let (answer, source) = edit_on("", 126 * 1024);
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(source, json!(["# Notes"]));
+    let ws = MemWs::with(&[("big.ipynb", notebook_of(126 * 1024).as_str())]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let arguments = job.tool_arguments("notebook_edit", &json!({"path": "big.ipynb", "cell": "2", "mode": "replace", "source": "y".repeat(8 * 1024)})).unwrap();
+    let answer = block(job.call_tool(&h, "notebook_edit", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(answer["reason"], json!("file_too_large"), "{answer}");
+    let words = answer.to_string();
+    assert!(words.contains("notebook") && words.contains("128 KiB") && !words.contains("apply_edit"), "{answer}");
 }
 
 /// A connected service as a job sees it: writes ask first; `allow` is the person's answer.
@@ -1828,6 +2589,165 @@ fn ask_person_waits_for_a_choice_and_leaves_it_to_arc_otherwise() {
     let refused = block(job.call_tool(&h, "ask_person", &json!({"question": "q", "options": ["a", "b"]}), 1)).unwrap().0.unwrap();
     assert_eq!(refused["reason"], json!("unknown_tool"));
     assert_eq!(crate::journal::effect("ask_person"), "none");
+}
+
+/// Audit 2026-11-29: a normal finish in the job's last minutes (inside the reserve kept for the limit
+/// pass) failed its own deadline check, so the limit pass ran every check again and the delivery said
+/// the job stopped at the time limit. The reserve exists for a finish in flight: the model's own finish
+/// is delivered as a finish.
+#[test]
+fn a_finish_in_the_last_minutes_is_a_finish_not_a_time_limit() {
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    // Inside the reserve (20 s left of a 60 s reserve), the model's finish delivers.
+    let ws = MemWs::with(&[("main.py", "print(2)\n")]);
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    {
+        let mut st = job.st();
+        st.reserve_s = 60.0;
+        st.deadline = monotonic() + 20.0;
+    }
+    let arguments = job.tool_arguments("finish", &json!({"summary": "main.py prints 2."})).unwrap();
+    let (_, delivered) = block(job.call_tool(&h, "finish", &arguments, 3)).unwrap();
+    let delivered = delivered.expect("delivered by the model's own finish");
+    assert_eq!(delivered["ok"], json!(true), "{delivered}");
+    assert!(job.st().tl.limit_reached.is_none(), "not a time-limit delivery");
+    // A finish that sends the work back keeps the reserve for a later limit pass.
+    let ws = MemWs::with(&[("main.py", "print(2)\n")]);
+    let failing = Fixed { value: json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "Traceback (most recent call last):\nNameError: name 'x' is not defined\n"}) };
+    let mut h = host(&ws, &cancel, None, None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &failing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    {
+        let mut st = job.st();
+        st.reserve_s = 60.0;
+        st.deadline = monotonic() + 600.0;
+    }
+    let (back, delivered) = block(job.call_tool(&h, "finish", &arguments, 3)).unwrap();
+    assert!(delivered.is_none(), "sent back for the failing check: {back:?}");
+    assert_eq!(job.st().reserve_s, 60.0, "the reserve is kept for a later limit pass");
+}
+
+/// Audit 2026-11-29: a turn cut by its end (`done_reason: length`) dropped every tool call, kept 512
+/// bytes and blamed a 262,144-token output limit. The calls that arrived complete run, the cut one is
+/// answered as cut off, the note names the real cause (the context full: the host shortens earlier
+/// steps), and three cut turns in a row deliver what exists.
+#[test]
+fn a_cut_turn_runs_its_complete_calls_and_names_the_cause() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "a.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let full = json!({"eval_count": 1200, "prompt_eval_count": 261000});
+    let cut = |calls: Vec<Value>| { let mut r = turn(calls); r["done_reason"] = json!("length"); r["_metrics"] = full.clone(); r };
+    let chat = Script::new(vec![
+        cut(vec![
+            call("write_file", json!({"path": "a.py", "content": "A = 1\n"})),
+            json!({"function": {"name": "write_file", "arguments": "{\"path\": \"b.py\", \"content\": \"B = "}}),
+        ]),
+        cut(vec![]),
+        cut(vec![]),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(ws.files.lock().unwrap().get("a.py").map(String::as_str), Some("A = 1\n"), "the complete call ran");
+    let seen = chat.seen.lock().unwrap();
+    // The host's note follows the last result in its message.
+    let answers: Vec<Value> = py::list(&seen[1]).iter().filter(|m| m["role"] == "tool")
+        .map(|m| serde_json::from_str(m["content"].as_str().unwrap().split("\n[host]").next().unwrap()).unwrap()).collect();
+    assert_eq!(answers[0]["ok"], json!(true), "{answers:?}");
+    assert_eq!(answers[1]["reason"], json!("cut_off"), "{answers:?}");
+    let note = seen[1].to_string();
+    assert!(note.contains("context is full") && !note.contains("262144-token output limit"), "{note}");
+    assert_eq!(result["ok"], json!(true), "three cut turns in a row deliver what exists: {} {:?}", result["reason"], result["history"]);
+    let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
+    assert!(first.contains("cut off"), "{first}");
+}
+
+/// Audit 2026-11-29: texts the model reads no longer matched the code. The opening said to keep each
+/// file under about 400 lines or lose it (the real limit is 128 KB a file), and in the open terminal,
+/// which reaches the internet, install_package still answered «not in the offline mirror: nothing can be
+/// downloaded». Now the opening names the real limit, and in the open terminal a library missing from
+/// the mirror is installed from the internet with the terminal's own pip or npm.
+#[test]
+fn the_texts_say_the_real_limits_and_the_open_terminal_installs_from_the_internet() {
+    for instruction in [crate::developer_tools::TOOL_INSTRUCTION, crate::developer_tools::NO_SHELL_INSTRUCTION] {
+        assert!(!instruction.contains("400 lines") && instruction.contains("128 KB"), "{instruction}");
+    }
+    let ws = MemWs::with(&[("main.py", "import yaml\n")]);
+    *ws.level.lock().unwrap() = "open".into();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let installed = guarded(&job, &h, "install_package", json!({"name": "pyyaml", "ecosystem": "pip"}), 1);
+    assert_eq!(installed["ok"], json!(true), "{installed}");
+    assert_eq!(installed["from"], json!("internet"), "{installed}");
+    let ran = ws.opened.lock().unwrap().clone();
+    assert!(ran.iter().any(|line| line.contains("pip install") && line.contains("pyyaml")), "{ran:?}");
+}
+
+/// A question card the person answers after `delay` seconds (never, when None).
+struct SlowAsk {
+    asked_at: Mutex<Option<std::time::Instant>>,
+    delay: Option<f64>,
+}
+
+impl crate::person_questions::Questions for SlowAsk {
+    fn ask(&self, _question: &str, _options: &[String], _chat: &str) -> String {
+        *self.asked_at.lock().unwrap() = Some(std::time::Instant::now());
+        "ask-1".into()
+    }
+    fn answer(&self, _id: &str) -> Option<crate::person_questions::Answer> {
+        let asked = (*self.asked_at.lock().unwrap())?;
+        self.delay.filter(|d| asked.elapsed().as_secs_f64() >= *d).map(|_| crate::person_questions::Answer::Choice(0))
+    }
+    fn withdraw(&self, _id: &str) {}
+}
+
+/// Audit 2026-11-29: the time a job waited for the person (a question card, a command's approval)
+/// was charged to the job's hour and never given back, and a question could wait the whole job. The
+/// wait is given back to the job's deadline, and a question waits at most the person's wait (the
+/// approval minutes of Impostazioni, 30 by default), after which Arc decides and goes on.
+#[test]
+fn waiting_for_the_person_is_given_back_and_has_its_own_limit() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(job.st().tl.cfg.person_wait_s, 1800.0, "30 minutes by default");
+    let before = job.st().deadline;
+    let gate = SlowAsk { asked_at: Mutex::new(None), delay: Some(1.5) };
+    let arguments = job.tool_arguments("ask_person", &json!({"question": "CSV o JSON?", "options": ["CSV", "JSON"]})).unwrap();
+    let answer = block(job.ask_person_with(&gate, &h, &arguments, 1)).unwrap();
+    assert_eq!(answer["answer"], json!("CSV"));
+    let given = job.st().deadline - before;
+    assert!((1.4..4.0).contains(&given), "the wait is given back: {given}");
+    assert!(job.history().iter().any(|r| r["phase"] == "clock_paused" && r["why"] == "question"));
+    // Nobody answers: after the person's wait, Arc decides.
+    job.st().tl.cfg.person_wait_s = 1.0;
+    let silent = SlowAsk { asked_at: Mutex::new(None), delay: None };
+    let started = std::time::Instant::now();
+    let arguments = job.tool_arguments("ask_person", &json!({"question": "Separatore?", "options": [";", ","]})).unwrap();
+    let left = block(job.ask_person_with(&silent, &h, &arguments, 2)).unwrap();
+    assert!(left["answer"].is_null() && started.elapsed().as_secs_f64() < 5.0, "{left}");
 }
 
 /// The vision model as the job's chat callable sees it: records (model, messages), answers `saw`.
@@ -2151,7 +3071,10 @@ fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
     assert!(page["drawing"].to_string().contains("x 0..1600") && page["drawing"].to_string().contains("not visible"), "{page}");
     assert!(crate::developer_tools::web_tool().to_string().contains("canvas"), "the tool says it reports the drawing");
 
-    // A command-line job on the same workspace: the table the model has always seen.
+    // A command-line job on a project without a page: the table the model has always seen. (On the
+    // same workspace it is offered now: the project has index.html, revisione 2026-11-29.)
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
     let chat = Script::new(vec![turn(vec![call("check_web", json!({}))])]);
     let h = host(&ws, &cancel, Some(&chat), None, None);
     let job = tool_job(contract("python"));
@@ -2381,7 +3304,6 @@ fn delegate_on_offers_the_tool_to_arc_and_off_does_not() {
         let _ = block(job.run_tool_loop(&h));
         let names = tool_names(&chat.tools.lock().unwrap()[0]);
         assert_eq!(names.contains(&"delegate".to_string()), on, "{names:?}");
-        assert_eq!(crate::developer_tools::tool_names(on).as_array().unwrap().contains(&s("delegate")), on);
     }
 }
 
@@ -2492,6 +3414,32 @@ fn run_builders(ws: &MemWs, chat: &Parts, job: &Job, turns: i64) {
     let _ = block(job.run_tool_loop(&h));
 }
 
+/// One build part run as the delegate tool runs it; the result is what Arc reads.
+fn build_directly(ws: &MemWs, chat: &Parts, task: &str, files: &[&str]) -> Value {
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let h = host(ws, &cancel, Some(chat), Some(&reviewer), None);
+    let job = builder_job(1);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    let part = crate::developer_builder::Part { files: files.iter().map(|f| f.to_string()).collect(), check: json!({"profile": "python_test", "path": ""}) };
+    block(crate::developer_builder::build(&job, &h, task.to_string(), part, 1)).unwrap()
+}
+
+/// [`build_directly`] for a model served with a 64K context: the builder's conversation is
+/// BUILD_CONTEXT_BYTES cut to Arc's 144 KiB view, as before the budgets grew with the context.
+fn build_directly_small(ws: &MemWs, chat: &Parts, task: &str, files: &[&str]) -> Value {
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let h = host(ws, &cancel, Some(chat), Some(&reviewer), None);
+    let job = builder_job(1);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    job.st().tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES;
+    let part = crate::developer_builder::Part { files: files.iter().map(|f| f.to_string()).collect(), check: json!({"profile": "python_test", "path": ""}) };
+    block(crate::developer_builder::build(&job, &h, task.to_string(), part, 1)).unwrap()
+}
+
 fn delegate_rows(job: &Job) -> Vec<Value> {
     job.history().into_iter().filter(|r| r["phase"] == "delegate").collect()
 }
@@ -2543,9 +3491,11 @@ fn a_write_outside_the_part_is_refused_and_never_merged() {
     assert_eq!(delegate_rows(&job)[0]["merged"], json!(["parser.py"]));
 }
 
-/// A part whose check fails is not merged; Arc reads the check's output.
+/// A part whose check fails is not merged as passed, and its work is not thrown away either: the
+/// files stay in the project and Arc reads where they are and the check's output (revisione
+/// 2026-11-29: a slow model's helper wrote for half an hour and every file was deleted).
 #[test]
-fn a_part_whose_check_fails_is_not_merged() {
+fn a_part_whose_check_fails_leaves_its_files_in_the_project() {
     let ws = builder_ws(&[]);
     ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "AssertionError: 2 != 3"}));
     let chat = Parts::new(
@@ -2557,10 +3507,128 @@ fn a_part_whose_check_fails_is_not_merged() {
     );
     let job = builder_job(1);
     run_builders(&ws, &chat, &job, 3);
-    assert!(!ws.files.lock().unwrap().contains_key("sums.py"), "never merged");
+    assert_eq!(ws.files.lock().unwrap().get("sums.py").map(String::as_str), Some("def total(x):\n    return 2\n"), "the builder's work is kept");
     let rows = delegate_rows(&job);
     assert_eq!((rows[0]["ok"].clone(), rows[0]["reason"].clone(), rows[0]["check_ok"].clone()), (json!(false), json!("part_check_failed"), json!(false)));
-    assert_eq!(job.board().snapshot(monotonic())["agents"][0]["summary"], "Verifica della parte non superata: non unito");
+    assert_eq!((rows[0]["kept"].clone(), rows[0].get("merged")), (json!(["sums.py"]), None), "kept, never reported as merged: {rows:?}");
+    assert_eq!(job.board().snapshot(monotonic())["agents"][0]["summary"], "Verifica della parte non superata: file lasciati nel progetto");
+}
+
+/// What Arc reads for a part that was not merged: where its files are, what the check said and what
+/// to do next.
+#[test]
+fn a_part_that_is_not_merged_tells_arc_where_its_files_are() {
+    let ws = builder_ws(&[]);
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "AssertionError: 2 != 3"}));
+    let chat = Parts::new(vec![], vec![("Write sums.py", vec![
+        turn(vec![call("write_file", json!({"path": "sums.py", "content": "def total(x):\n    return 2\n"}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Write sums.py.", &["sums.py"]);
+    assert_eq!((result["ok"].clone(), result["reason"].clone(), result["kept"].clone()), (json!(false), json!("part_check_failed"), json!(["sums.py"])), "{result}");
+    assert!(result["output"].as_str().unwrap().contains("AssertionError: 2 != 3"), "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.contains("in the project") && detail.contains("fix") && detail.contains("check"), "{detail}");
+}
+
+/// A part that is not merged and changed a file the project already had: the builder's version is
+/// left in the project, and Arc reads which files replaced an earlier version, apart from the new
+/// ones (review 2026-11-29: a broken edit over a working file was named as if it were new).
+#[test]
+fn a_part_not_merged_names_the_files_it_replaced() {
+    let ws = builder_ws(&[("sums.py", "def total(x):\n    return sum(x)\n")]);
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "AssertionError: 2 != 3"}));
+    let chat = Parts::new(vec![], vec![("Edit sums.py", vec![
+        turn(vec![call("write_file", json!({"path": "sums.py", "content": "def total(x):\n    return 2\n"})),
+                  call("write_file", json!({"path": "tests/test_sums.py", "content": "import sums\n"}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Edit sums.py and test it.", &["sums.py", "tests/"]);
+    assert_eq!((result["reason"].clone(), result["kept"].clone(), result["replaced"].clone()),
+               (json!("part_check_failed"), json!(["sums.py", "tests/test_sums.py"]), json!(["sums.py"])), "{result}");
+    assert_eq!(ws.files.lock().unwrap().get("sums.py").map(String::as_str), Some("def total(x):\n    return 2\n"));
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.contains("sums.py replaced the version the project had before"), "{detail}");
+    assert!(!detail.contains("tests/test_sums.py replaced"), "{detail}");
+}
+
+/// A builder forced to report by its budget (here the conversation's size) gets no second try:
+/// its files stay in the project when the check fails, and are merged when it passes.
+#[test]
+fn a_builder_out_of_budget_keeps_what_it_wrote() {
+    // Under write_file's 128 KB limit; written twice, it fills the conversation of a builder on a
+    // model served with a 64K context (build_directly_small).
+    let long = format!("X = 1\n# {}\n", "x".repeat(crate::developer_builder::BUILD_CONTEXT_BYTES * 2 / 3));
+    let script = || vec![
+        turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
+        turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
+        turn(vec![call("report", json!({"result": "table.py, not finished."}))]),
+    ];
+    let failing = builder_ws(&[]);
+    *failing.pass_when.lock().unwrap() = Some("never written".into());
+    let result = build_directly_small(&failing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
+    assert_eq!((result["reason"].clone(), result["budget_reached"].clone(), result["kept"].clone()), (json!("part_check_failed"), json!("context"), json!(["table.py"])), "{}", result["detail"]);
+    assert_eq!(failing.files.lock().unwrap().get("table.py"), Some(&long));
+    let passing = builder_ws(&[]);
+    let result = build_directly_small(&passing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
+    assert_eq!((result["ok"].clone(), result["merged"].clone(), result["budget_reached"].clone()), (json!(true), json!(["table.py"]), json!("context")), "{}", result["detail"]);
+}
+
+/// A builder that stops without a report (out of budget and still calling tools): the files it wrote
+/// stay in the project, and Arc reads what the part's check says of them.
+#[test]
+fn a_builder_that_never_reports_keeps_what_it_wrote() {
+    // Under write_file's 128 KB limit; written twice, it fills the conversation of a builder on a
+    // model served with a 64K context (build_directly_small).
+    let long = format!("X = 1\n# {}\n", "x".repeat(crate::developer_builder::BUILD_CONTEXT_BYTES * 2 / 3));
+    let ws = builder_ws(&[]);
+    let chat = Parts::new(vec![], vec![("Write table.py", vec![
+        turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
+        turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
+        turn(vec![call("read_file", json!({"path": "table.py"}))]),
+    ])]);
+    let result = build_directly_small(&ws, &chat, "Write table.py.", &["table.py"]);
+    assert_eq!((result["ok"].clone(), result["reason"].clone(), result["kept"].clone()), (json!(false), json!("subagent_no_report"), json!(["table.py"])), "{}", result["detail"]);
+    assert_eq!(result["check"]["ok"], json!(true), "the check ran on what it left: {}", result["check"]);
+    assert!(result["detail"].as_str().unwrap().contains("in the project"), "{}", result["detail"]);
+    assert_eq!(ws.files.lock().unwrap().get("table.py"), Some(&long));
+    assert!(result.get("merged").is_none());
+}
+
+/// The Agenti panel's line for a part, in English first and in Italian: a part stopped early with its
+/// files kept says so in words, never as a raw reason code.
+#[test]
+fn the_panel_says_what_became_of_a_part_in_the_persons_language() {
+    use crate::developer_builder::part_outcome;
+    let kept = json!({"ok": false, "reason": "subagent_no_report", "kept": ["a.py"]});
+    let failed = json!({"ok": false, "reason": "part_check_failed", "kept": []});
+    let merged = json!({"ok": true, "merged": ["a.py", "tests/test_a.py"]});
+    let english = earendel_i18n::in_english(|| [&kept, &failed, &merged].map(part_outcome));
+    assert_eq!(english, ["Not finished: files left in the project", "The part's check failed: not merged", "Merged: a.py, tests/test_a.py \u{b7} check passed"]);
+    // A conflict or a write outside the part with files kept, and a reason with no words of its own
+    // and nothing kept: words, never the raw code (review 2026-11-29).
+    let conflict = json!({"ok": false, "reason": "merge_conflict", "kept": ["a.py"], "conflicts": ["b.py"]});
+    let outside = json!({"ok": false, "reason": "outside_part", "kept": ["a.py"]});
+    let unknown = json!({"ok": false, "reason": "subagent_no_report", "kept": []});
+    let english = earendel_i18n::in_english(|| [&conflict, &outside, &unknown].map(part_outcome));
+    assert_eq!(english, ["Files left in the project; others in conflict with the project", "Also wrote outside its part: files left in the project", "Not finished: not merged"]);
+    let italian = { earendel_i18n::FORCED.with(|f| f.set(Some(false))); let out = part_outcome(&kept); earendel_i18n::FORCED.with(|f| f.set(None)); out };
+    assert_eq!(italian, "Non finita: file lasciati nel progetto");
+}
+
+/// What goes into the project from a part that is not merged: only its own files, and only those
+/// nobody changed in the project meanwhile; a file it deleted stays.
+#[test]
+fn only_a_parts_own_unchanged_files_are_kept() {
+    use crate::developer_builder::{sorted_changes, Part};
+    let part = Part { files: vec!["a.py".into(), "tests/".into(), "old.py".into()], check: json!({"command": "python3 a.py"}) };
+    let map = |rows: &[(&str, &str)]| rows.iter().map(|(p, c)| (p.to_string(), json!(c))).collect::<BTreeMap<String, Value>>();
+    let base = map(&[("a.py", "base"), ("main.py", "main"), ("old.py", "old"), ("tests/test_a.py", "t0")]);
+    let copy = map(&[("a.py", "new"), ("main.py", "touched"), ("tests/test_a.py", "t1"), ("tests/test_b.py", "t2")]);
+    let project = map(&[("a.py", "base"), ("main.py", "main"), ("old.py", "old"), ("tests/test_a.py", "someone else")]);
+    let sorted = sorted_changes(&part, &base, &copy, &project);
+    assert_eq!(sorted.clean, vec!["a.py".to_string(), "tests/test_b.py".to_string()]);
+    assert_eq!(sorted.outside, vec!["main.py".to_string()]);
+    assert_eq!(sorted.conflicts, vec!["tests/test_a.py".to_string()]);
+    assert_eq!(sorted.deleted, vec!["old.py".to_string()]);
 }
 
 /// Two parts that change the same file: one is merged, the other comes back as a conflict with
@@ -2586,6 +3654,38 @@ fn overlapping_parts_merge_once_and_report_the_conflict() {
     assert_eq!(conflicts[0]["conflicts"], json!(["shared.py"]));
     let kept = ws.files.lock().unwrap().get("shared.py").cloned().unwrap();
     assert!(kept == "from A\n" || kept == "from B\n", "{kept}");
+}
+
+/// A part whose check runs after its builder stopped (here a report given as text) sees the project
+/// as it is after that check: a part merged meanwhile is a conflict, never overwritten (review
+/// 2026-11-29: the changes were taken before the awaited check).
+#[test]
+fn a_part_checked_late_never_overwrites_a_part_merged_meanwhile() {
+    let ws = builder_ws(&[("shared.py", "base\n")]);
+    *ws.slow_check_when.lock().unwrap() = Some(("from A".into(), 0.5));
+    let mut chat = Parts::new(
+        vec![turn(vec![build_call("Part A: edit shared.py.", &["shared.py"]), build_call("Part B: edit shared.py.", &["shared.py"])])],
+        vec![
+            ("Part A", vec![
+                turn(vec![call("write_file", json!({"path": "shared.py", "content": "from A\n"}))]),
+                json!({"content": "shared.py is done.", "tool_calls": [], "done_reason": "stop"}),
+            ]),
+            ("Part B", vec![
+                turn(vec![call("write_file", json!({"path": "shared.py", "content": "from B\n"}))]),
+                turn(vec![call("read_file", json!({"path": "shared.py"}))]),
+                turn(vec![call("report", json!({"result": "B"}))]),
+            ]),
+        ],
+    );
+    chat.delay = 0.05;
+    let job = builder_job(2);
+    run_builders(&ws, &chat, &job, 3);
+    let rows = delegate_rows(&job);
+    assert_eq!(ws.files.lock().unwrap().get("shared.py").map(String::as_str), Some("from B\n"), "{rows:?}");
+    let b = rows.iter().find(|r| r["ok"] == json!(true)).expect("B merged");
+    assert_eq!(b["merged"], json!(["shared.py"]), "{rows:?}");
+    let a = rows.iter().find(|r| r["ok"] == json!(false)).expect("A not merged");
+    assert_eq!((a["reason"].clone(), a["conflicts"].clone()), (json!("merge_conflict"), json!(["shared.py"])), "{rows:?}");
 }
 
 /// Parts of one turn run at the same time up to the job's cap, and one at a time with cap 1.
@@ -2701,7 +3801,8 @@ fn a_failed_part_check_goes_back_to_the_builder_which_fixes_its_part() {
     assert!(chat.parts.lock().unwrap()[0].1.is_empty(), "the builder made both reports");
 }
 
-/// A part that still fails after the retries comes back to Arc as part_check_failed, never merged.
+/// A part that still fails after the retries comes back to Arc as part_check_failed, never merged as
+/// passed; its files are left in the project for Arc to fix.
 #[test]
 fn a_part_that_keeps_failing_its_check_is_given_up_after_the_retries() {
     let ws = builder_ws(&[]);
@@ -2712,9 +3813,10 @@ fn a_part_that_keeps_failing_its_check_is_given_up_after_the_retries() {
     let chat = Parts::new(vec![turn(vec![build_call("Write counter.py.", &["counter.py"])])], vec![("Write counter.py", script)]);
     let job = builder_job(1);
     run_builders(&ws, &chat, &job, 3);
-    assert!(!ws.files.lock().unwrap().contains_key("counter.py"));
+    assert_eq!(ws.files.lock().unwrap().get("counter.py").map(String::as_str), Some("X = 0\n"), "left in the project for Arc to fix");
     let rows = delegate_rows(&job);
-    assert_eq!((rows[0]["reason"].clone(), rows[0]["check_ok"].clone()), (json!("part_check_failed"), json!(false)));
+    assert_eq!((rows[0]["reason"].clone(), rows[0]["check_ok"].clone(), rows[0]["kept"].clone()), (json!("part_check_failed"), json!(false), json!(["counter.py"])));
+    assert!(rows[0].get("merged").is_none(), "never reported as merged: {rows:?}");
     assert!(chat.parts.lock().unwrap()[0].1.is_empty(), "the builder reported once more per retry");
 }
 
@@ -2741,6 +3843,40 @@ fn a_builder_out_of_thinking_budget_is_retried_once_on_a_smaller_part() {
                (json!(true), json!(["fiscal.py"]), json!(["fiscal.py"]), json!(true)), "{rows:?}");
     assert!(ws.files.lock().unwrap().contains_key("fiscal.py"));
     assert!(chat.parts.lock().unwrap()[0].1.is_empty(), "the second builder used the rest of the script");
+}
+
+/// The first builder's drafts of the files left to Arc are in the project: Arc reads that it finishes
+/// them, not that it writes them from nothing.
+#[test]
+fn after_a_smaller_retry_arc_reads_where_the_first_builders_drafts_are() {
+    let ws = builder_ws(&[]);
+    let chat = Parts::new(vec![], vec![("Write fiscal.py", vec![
+        turn(vec![call("write_file", json!({"path": "tests/test_fiscal.py", "content": "import unittest\n"}))]),
+        json!({"error": "thinking_budget"}),
+        turn(vec![call("write_file", json!({"path": "fiscal.py", "content": "def valid(code):\n    return len(code) == 16\n"}))]),
+        turn(vec![call("report", json!({"result": "fiscal.py: valid(code)."}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Write fiscal.py with valid(code).", &["fiscal.py", "tests/test_fiscal.py"]);
+    assert_eq!((result["ok"].clone(), result["merged"].clone()), (json!(true), json!(["fiscal.py"])), "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.contains("Write tests/test_fiscal.py yourself. The first builder's drafts are in the project (tests/test_fiscal.py)"), "{detail}");
+    assert_eq!(ws.files.lock().unwrap().get("tests/test_fiscal.py").map(String::as_str), Some("import unittest\n"));
+}
+
+/// A draft of the first builder that took the place of a file the project had: Arc reads so.
+#[test]
+fn after_a_smaller_retry_arc_reads_which_drafts_replaced_a_file() {
+    let ws = builder_ws(&[("tests/test_fiscal.py", "import unittest  # the project's own\n")]);
+    let chat = Parts::new(vec![], vec![("Write fiscal.py", vec![
+        turn(vec![call("write_file", json!({"path": "tests/test_fiscal.py", "content": "import unittest\n"}))]),
+        json!({"error": "thinking_budget"}),
+        turn(vec![call("write_file", json!({"path": "fiscal.py", "content": "def valid(code):\n    return len(code) == 16\n"}))]),
+        turn(vec![call("report", json!({"result": "fiscal.py: valid(code)."}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Write fiscal.py with valid(code).", &["fiscal.py", "tests/test_fiscal.py"]);
+    assert_eq!((result["ok"].clone(), result["merged"].clone(), result["replaced"].clone()), (json!(true), json!(["fiscal.py"]), json!(["tests/test_fiscal.py"])), "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.ends_with("finish from them. tests/test_fiscal.py replaced the version the project had before."), "{detail}");
 }
 
 /// The smaller part: sources without tests, compiled as the check; nothing smaller than one file.
@@ -3048,25 +4184,173 @@ fn a_chosen_zone_gives_its_own_local_time() {
     assert_eq!(today_line_in("Marte/Base"), crate::developer_tools::today_line());
 }
 
-/// Impostazioni › Modelli › Sotto-agenti: a subagent's steps and minutes come from the job's settings,
-/// today's by default; a builder part keeps its own larger budget.
+/// Impostazioni › Modelli › Sotto-agenti: a subagent's steps come from the job's settings, today's by
+/// default. Revisione 2026-11-29: a helper's conversation was a fixed 64 KiB (two file reads) and a
+/// builder's 160 KiB whatever the served context; a builder kept 24 turns that Settings could not
+/// raise. Now both conversations grow with the model's view as Arc's does, a builder never exceeds
+/// Arc's own view and takes at least the helpers' steps. No helper has a wall clock (founder,
+/// 2026-11-29: no time cap cuts a slow model; review of 9dbc0738: explorers and researchers still
+/// had the Settings minutes): its budget is turns and conversation, with the person's Stop.
 #[test]
-fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
+fn a_helper_takes_the_steps_the_person_chose_and_has_no_wall_clock() {
     let ws = builder_ws(&[]);
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
     let job = builder_job(1);
+    let view = job.st().tl.cfg.view_bytes_for("fixture-model");
+    let scaled = |base: usize| base * view / crate::developer_tools::TOOL_CONTEXT_BYTES;
     let helper = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Leggi".into(), "research", 1, job.board().open("research", "Leggi", "m")).budget();
-    assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, crate::developer_subagent::CONTEXT_BYTES, crate::developer_subagent::WALL_LIMIT_S));
-    {
-        let mut st = job.st();
-        st.tl.cfg.subagent_turns = 25;
-        st.tl.cfg.subagent_wall_s = 1800.0;
-    }
-    assert_eq!(helper(&job), (25, crate::developer_subagent::CONTEXT_BYTES, 1800.0));
+    assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, scaled(crate::developer_subagent::CONTEXT_BYTES)));
+    assert!(helper(&job).1 > crate::developer_subagent::CONTEXT_BYTES, "the served context is larger than the 64K the base was set for");
     let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
-    let builder = crate::developer_subagent::Subagent::new(&job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part).budget();
-    assert_eq!(builder.0, crate::developer_builder::BUILD_TURNS, "a builder keeps its budget");
+    let builder = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part.clone()).budget();
+    let (turns, context) = builder(&job);
+    assert_eq!(turns, crate::developer_builder::BUILD_TURNS, "a builder starts from its own budget");
+    assert_eq!(context, scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view), "never more than Arc's own view");
+    job.st().tl.cfg.subagent_turns = 30;
+    assert_eq!(helper(&job), (30, scaled(crate::developer_subagent::CONTEXT_BYTES)));
+    assert_eq!(builder(&job).0, 30, "Settings raise a builder's steps too");
+    // A model served with a 64K context: the bases as they were set.
+    job.st().tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES;
+    assert_eq!(helper(&job).1, crate::developer_subagent::CONTEXT_BYTES);
+    assert_eq!(builder(&job).1, crate::developer_tools::TOOL_CONTEXT_BYTES, "a builder's 160 KiB is cut to Arc's 144 KiB view");
+}
+
+/// Revisione 2026-11-29: a helper learned that its turns were over only when the host forced its
+/// report; the main loop warns at 10 and 3 turns left. Two turns before the cut it is told.
+#[test]
+fn a_helper_is_told_two_turns_before_its_last() {
+    let ws = builder_ws(&[("a.py", "x = 1\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new((0..6).map(|_| turn(vec![call("list_files", json!({}))])).collect());
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = builder_job(1);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    job.st().tl.cfg.subagent_turns = 4;
+    let mut helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
+    let _ = block(helper.work());
+    let seen = chat.seen.lock().unwrap().clone();
+    let warned = |n: usize| seen[n].to_string().contains("2 turns are left");
+    assert!(!warned(1), "{}", seen[1]);
+    assert!(warned(2), "the third turn of four knows: {}", seen[2]);
+}
+
+/// An engine that serves the job's model at `0` tokens (`/api/show`'s `<arch>.context_length`).
+struct ServedAt(i64);
+
+impl Transport for ServedAt {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { Some(self.0) })
+    }
+}
+
+/// Review of 9dbc0738: the view and the helpers' conversations were sized from MODEL_NUM_CTX (262144
+/// for every caller name), and a helper's turn sent `actor_num_ctx`, while the engine may serve the
+/// working model at a smaller window (from JOB_MIN_CTX, 64K, by the Mac's memory). On a model served
+/// at 64K a helper's budget (about 256 KiB) was more than the model holds. The job now reads the
+/// window the engine serves and sizes Arc's view, every helper and every num_ctx from it.
+#[test]
+fn the_view_and_the_helpers_follow_the_window_the_engine_serves() {
+    let ws = builder_ws(&[("a.py", "x = 1\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    let served = ServedAt(65536);
+    h.transport = &served;
+    let job = builder_job(1);
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144, "the fixture starts at the measured 256K");
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    let cfg = job.st().tl.cfg.clone();
+    assert_eq!(cfg.num_ctx_for("fixture-model"), 65536);
+    assert_eq!(cfg.view_bytes_for("fixture-model"), crate::developer_tools::TOOL_CONTEXT_BYTES, "Arc's view at 64K is 144 KiB");
+    assert_eq!(chat.options.lock().unwrap()[0]["num_ctx"], json!(65536), "Arc's turn asks for the served window");
+    let helper_chat = Script::new(vec![turn(vec![call("list_files", json!({}))]), turn(vec![call("report", json!({"result": "done"}))])]);
+    let mut h = host(&ws, &cancel, Some(&helper_chat), None, None);
+    h.transport = &served;
+    let helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
+    assert_eq!(helper.budget().1, crate::developer_subagent::CONTEXT_BYTES, "a helper on a 64K model: 64 KiB");
+    let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
+    let builder = crate::developer_subagent::Subagent::new(&job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part);
+    assert_eq!(builder.budget().1, crate::developer_tools::TOOL_CONTEXT_BYTES, "a builder: never more than Arc's 144 KiB view");
+    let mut helper = helper;
+    let _ = block(helper.work());
+    let options = helper_chat.options.lock().unwrap().clone();
+    assert!(!options.is_empty());
+    assert!(options.iter().all(|o| o["num_ctx"] == json!(65536)), "a helper's turn asks for the served window, not actor_num_ctx: {options:?}");
+
+    // A window larger than the measured one changes nothing; no answer changes nothing.
+    let job = builder_job(1);
+    let wide = ServedAt(1_048_576);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.transport = &wide;
+    block(job.learn_served_context(&h));
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    block(job.learn_served_context(&h));
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144);
+}
+
+/// An engine that does not answer `/api/show` at the job's start and serves the model at 64K once
+/// it is back.
+#[derive(Default)]
+struct ServedLater(std::sync::atomic::AtomicUsize);
+
+impl Transport for ServedLater {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { (self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0).then_some(65536) })
+    }
+}
+
+/// The window is read again when the engine comes back after a failed turn: a job whose engine did
+/// not answer at its start would otherwise keep the 256K sizes on a model served at 64K.
+#[test]
+fn the_served_window_is_read_again_when_the_engine_comes_back() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![json!({"raise": "local_model_failed"}), turn(vec![])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    let later = ServedLater::default();
+    h.transport = &later;
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    assert!(job.history().iter().any(|r| r["phase"] == "engine_retry" && r["engine_back"] == json!(true)), "{:?}", job.history());
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 65536);
+    let options = chat.options.lock().unwrap().clone();
+    assert_eq!(options[1]["num_ctx"], json!(65536), "the turn after the engine came back asks for the served window");
+}
+
+/// Revisione 2026-11-29: a helper's not_allowed refusal listed view_image to a job without vision,
+/// a tool it was never offered. It lists the tools the helper has.
+#[test]
+fn a_helpers_refusal_lists_the_tools_it_is_offered() {
+    let ws = builder_ws(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, vision: false, ..ClassAttrs::default() }, cfg(),
+                       contract("python"), s("fixture-model"), Value::Null);
+    let helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
+    let refused = block(helper.execute(&call("write_file", json!({"path": "a.py", "content": "x"})), true)).unwrap();
+    assert_eq!(refused["reason"], json!("not_allowed_for_subagent"), "{refused}");
+    let listed: Vec<String> = py::list(&refused["tools"]).iter().map(py::str_of).collect();
+    assert!(!listed.contains(&"view_image".to_string()), "{listed:?}");
+    assert!(listed.contains(&"read_file".to_string()) && listed.last().map(String::as_str) == Some("report"), "{listed:?}");
 }
 
 /// Every turn of every model rereads the tool table (AGENTS.md §6: keep prompts short). Before the
@@ -3233,7 +4517,10 @@ fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
     assert_eq!(actor.tools.lock().unwrap()[0], json!([]));
     assert_eq!(actor.options.lock().unwrap()[0]["think"], json!(false));
     assert_eq!(actor.options.lock().unwrap()[0].get("thinking_budget_tokens"), Some(&json!(0)));
-    assert!(actor.seen.lock().unwrap()[0].to_string().contains("earendel:three/r128/three.min.js"));
+    // Live 2026-11-29 (J1): told `earendel:three/…`, the model delivered a page that was black outside
+    // Earendel. It is told the relative path of the project's own copy instead.
+    let seen = actor.seen.lock().unwrap()[0].to_string();
+    assert!(seen.contains("vendor/three-r128/three.min.js") && !seen.contains("earendel:three"), "{seen}");
     assert!(actor.options.lock().unwrap()[1].get("thinking_budget_tokens").is_none());
     assert_eq!(ws.read_file(&json!("clock.html")).unwrap(), json!(page));
     assert!(tool_names(&actor.tools.lock().unwrap()[1]).contains(&"check_web".to_owned()));
@@ -3308,6 +4595,8 @@ fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
         let arguments = job.tool_arguments(name, &arguments).unwrap();
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
     };
+    // app.js and small.js were in the project when the job started.
+    job.st().tl.start_files.extend(["app.js".to_string(), "small.js".to_string()]);
     let rewritten = long.replace("const line7 = 7;", "const line7 = 70;");
     // Final build, football: a long existing file is refused a whole rewrite every time, not once.
     assert_eq!(call("write_file", json!({"path": "app.js", "content": rewritten.clone()}), 1)["reason"], json!("edit_required"));
@@ -3388,6 +4677,25 @@ fn the_models_shell_comments_are_not_facts() {
     assert_eq!(shown, vec!["mkdir -p build/run && bash main.sh build/run"], "{facts:?}");
     assert_eq!(crate::developer_tools::without_comments("echo '# kept' \"a # b\" x#y # gone"), "echo '# kept' \"a # b\" x#y");
     assert_eq!(crate::developer_tools::without_comments("cat > a.py <<EOF\n# kept in the file\nEOF"), "cat > a.py <<EOF\n# kept in the file\nEOF");
+}
+
+/// Live 2026-11-29 (J1): a page naming `earendel:three/…` worked only inside Earendel. finish brings
+/// the library into the project before its checks, so they and the delivery see the page as delivered.
+#[test]
+fn finish_brings_the_page_libraries_in_before_the_checks() {
+    let page = "<!DOCTYPE html><html><title>Planet</title><body>Planet</body></html>";
+    let ws = MemWs::with(&[("index.html", page)]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(earendel_core::developer_intent::routed_contract("Create a single self-contained HTML page named index.html with a 3D planet.", &json!({"runtime":"node"})));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    finish_stage(&job, &h, 1);
+    let log = ws.log.lock().unwrap().clone();
+    let brought = log.iter().position(|l| l.ends_with(":bring_libraries")).unwrap_or_else(|| panic!("not brought: {log:?}"));
+    let checked = log.iter().position(|l| l.starts_with("web:")).unwrap_or_else(|| panic!("not checked: {log:?}"));
+    assert!(brought < checked, "{log:?}");
 }
 
 #[test]
@@ -3574,7 +4882,8 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     let refused = block(job.call_tool(&h, "write_file", &arguments, 1)).unwrap().0.unwrap();
     assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
 
-    // A long file Arc wrote earlier in this same job is not rewritten whole either; a short one may be.
+    // A file Arc wrote earlier in this same job is its own draft: it may be rewritten whole, long or
+    // short (founder decision 2026-11-29; it was refused «you already wrote it» after it was generated).
     let ws = MemWs::with(&[]);
     let h = host(&ws, &cancel, None, None, None);
     let job = tool_job(contract("node"));
@@ -3586,10 +4895,120 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     };
     assert_eq!(call("write_file", json!({"path": "game.js", "content": long.clone()}), 1)["ok"], json!(true));
     let again = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 90;")}), 2);
-    assert_eq!(again["reason"], json!("edit_required"), "{again}");
-    assert!(again["detail"].as_str().unwrap().contains("you already wrote it"), "{again}");
+    assert_eq!(again["ok"], json!(true), "{again}");
+    // Once the work came back for a problem, its own file is changed with apply_edit too.
+    job.st().tl.rework_open = true;
+    let reworked = call("write_file", json!({"path": "game.js", "content": long.replace("= 10;", "= 100;")}), 5);
+    assert_eq!(reworked["reason"], json!("edit_required"), "{reworked}");
+    job.st().tl.rework_open = false;
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 1;\n"}), 3)["ok"], json!(true));
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 4)["ok"], json!(true), "a short file may be rewritten");
+}
+
+/// Audit 2026-11-29: a turn ran at most four tool calls, reads included, so a turn that read six files
+/// got two «not_executed» and cost another slow model turn. Reads (read_file, list_files, search_files,
+/// read_skill, command_status, …) do not count against the four actions; up to 16 reads run per turn.
+#[test]
+fn reads_do_not_count_against_the_actions_of_a_turn() {
+    let files: Vec<(String, String)> = (1..=7).map(|i| (format!("m{i}.py"), format!("X{i} = {i}\n"))).collect();
+    let refs: Vec<(&str, &str)> = files.iter().map(|(p, c)| (p.as_str(), c.as_str())).collect();
+    let ws = MemWs::with(&refs);
+    let cancel = Flag::default();
+    let mut calls: Vec<Value> = (1..=7).map(|i| call("read_file", json!({"path": format!("m{i}.py")}))).collect();
+    calls.extend((1..=5).map(|i| call("write_file", json!({"path": format!("n{i}.py"), "content": format!("Y = {i}\n")}))));
+    let chat = Script::new(vec![turn(calls), turn(vec![])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = chat.seen.lock().unwrap();
+    let results = tool_results(&seen[1]);
+    assert_eq!(results.len(), 12);
+    assert!(results[..7].iter().all(|r| r["ok"] == json!(true)), "all seven reads ran: {results:?}");
+    assert!(results[7..11].iter().all(|r| r["ok"] == json!(true)), "four actions ran: {results:?}");
+    assert_eq!(results[11]["reason"], json!("not_executed"), "the fifth action waits: {}", results[11]);
+    let detail = py::str_of(&results[11]["detail"]);
+    assert!(detail.contains("4") && detail.contains("16"), "{detail}");
+    let instruction = crate::developer_tools::TOOL_INSTRUCTION;
+    assert!(instruction.contains("at most 4 tool calls that change or run something") && instruction.contains("16 reads"), "the opening says the same");
+}
+
+/// A chat whose first turn names a write_file of `path` before its content, as the embedded engine's
+/// `earendel_call` frame does: the job's sink hook decides, and a refusal ends the turn there.
+struct NamesWrite<'a> {
+    job: &'a Job,
+    ws: &'a MemWs,
+    cancel: &'a Flag,
+    path: &'static str,
+    named: AtomicBool,
+    then: Script,
+}
+
+impl Callable for NamesWrite<'_> {
+    fn identity(&self) -> u64 {
+        self as *const _ as *const u8 as u64
+    }
+    fn call<'b>(&'b self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'b, JR<Value>> {
+        Box::pin(async move {
+            if !self.named.swap(true, Ordering::SeqCst) {
+                let h = host(self.ws, self.cancel, None, None, None);
+                if self.job.refuse_rewrite_early(&h, "write_file", self.path) {
+                    self.then.seen.lock().unwrap().push(args.get(1).cloned().unwrap_or(Value::Null));
+                    return Err(JobError::value(crate::tool_loop::EARLY_REFUSAL));
+                }
+            }
+            self.then.call(args, kwargs, scope).await
+        })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(Value::Null)
+    }
+}
+
+/// Audit 2026-11-29 (a whole-file rewrite was refused only after the model had generated it, minutes
+/// of a slow model's time): a write_file the rewrite rule refuses is refused when the engine names it,
+/// before its content; the model reads the refusal as the answer to that call and goes on with
+/// apply_edit. Only Arc's own turns, and only files the rule covers: a file the model created in this
+/// job is never refused (founder decision: the rule that lets a strong model work).
+#[test]
+fn a_rewrite_the_rule_refuses_is_refused_before_its_content() {
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[("app.js", long.as_str())]);
+    let cancel = Flag::default();
+    let job = tool_job(contract("node"));
+    let checks = Fixed { value: json!([{"profile": "node_check", "path": "app.js"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let chat = NamesWrite { job: &job, ws: &ws, cancel: &cancel, path: "app.js", named: AtomicBool::new(false), then: Script::new(vec![
+        turn(vec![call("apply_edit", json!({"path": "app.js", "old": "const line7 = 7;", "new": "const line7 = 70;"}))]),
+        turn(vec![call("finish", json!({"summary": "line7 is 70."}))]),
+    ]) };
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(10);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{} {:?}", result["reason"], result["history"]);
+    assert!(ws.files.lock().unwrap()["app.js"].contains("const line7 = 70;"));
+    let seen = chat.then.seen.lock().unwrap();
+    let answer = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!((answer["reason"].clone(), answer["refused_before_content"].clone()), (json!("edit_required"), json!(true)), "{answer}");
+    assert!(job.history().iter().any(|r| r["reason"] == json!(crate::tool_loop::EARLY_REFUSAL) && r["path"] == json!("app.js")));
+
+    // Outside Arc's own turn (a helper), and for a file the model created, nothing is refused early.
+    let ws = MemWs::with(&[("app.js", long.as_str())]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(10);
+    job.st().tl.start_files.insert("app.js".into());
+    assert!(!job.refuse_rewrite_early(&h, "write_file", "app.js"), "not during a helper's turn");
+    job.st().tl.own_turn = Some(1);
+    assert!(job.refuse_rewrite_early(&h, "write_file", "app.js"), "a file of the project, long");
+    ws.files.lock().unwrap().insert("made.js".into(), long.clone());
+    assert!(!job.refuse_rewrite_early(&h, "write_file", "made.js"), "a file the job made");
+    assert!(!job.refuse_rewrite_early(&h, "apply_edit", "app.js") && !job.refuse_rewrite_early(&h, "write_file", "new.js"));
 }
 
 /// collaudo-app, build 20: after a passing check_web the model called it six more times typing other
@@ -3725,6 +5144,8 @@ fn a_refused_rewrite_is_not_refused_for_ever() {
     let job = tool_job(contract("shell"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
+    // Files of the project from before the job (a file the job made itself may be rewritten).
+    job.st().tl.start_files.extend(["conta.sh".to_string(), "game.js".to_string()]);
     let call = |name: &str, arguments: Value, turn: i64| {
         let arguments = job.tool_arguments(name, &arguments).unwrap();
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
@@ -3743,6 +5164,87 @@ fn a_refused_rewrite_is_not_refused_for_ever() {
     let fourth = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 99;")}), 8);
     assert_eq!(fourth["ok"], json!(true), "after three refusals the rewrite is taken: {fourth}");
     assert!(job.st().history.iter().any(|r| r["phase"] == json!("rewrite_after_refusals") && r["path"] == json!("game.js")), "the history says why");
+}
+
+/// Revisione 2026-11-29: a command-line job read "The host runs it on real input again at finish"
+/// with no file of the person's to run on; the host re-runs the last command only on such a file.
+#[test]
+fn the_opening_promises_a_run_at_finish_only_on_the_persons_file() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let opening = job.opening(&h).unwrap().to_string();
+    assert!(opening.contains("<verification>This is a command-line program"), "{opening}");
+    assert!(!opening.contains("again at finish") && !opening.contains("once more"), "{opening}");
+}
+
+/// Revisione 2026-11-29: the refusal said a whole rewrite "is accepted only when the person asks for
+/// one", while the host takes it after one refusal (a short file) or three (a long one). The model
+/// reads how many more tries it takes, and the tool descriptions and instructions say the same.
+#[test]
+fn an_edit_required_refusal_says_when_a_rewrite_is_taken() {
+    let short: String = (1..=60).map(|i| format!("echo line{i}\n")).collect();
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
+    // The project had both files when the job started: a file the job wrote itself is its own draft
+    // and may be rewritten whole (c33fac16, founder decision 2026-11-29).
+    let ws = MemWs::with(&[("conta.sh", short.as_str()), ("game.js", long.as_str())]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("shell"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    job.st().tl.start_files.extend(["conta.sh".to_string(), "game.js".to_string()]);
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    let detail = |v: &Value| v["detail"].as_str().unwrap_or_default().to_string();
+    let refused = detail(&call("write_file", json!({"path": "conta.sh", "content": short.replace("line7", "riga7")}), 2));
+    assert!(!refused.contains("only when the person asks"), "{refused}");
+    assert!(refused.contains("the next write_file of this file is accepted"), "{refused}");
+    let first = detail(&call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 5;")}), 4));
+    assert!(first.contains("accepted after 2 more refusals"), "{first}");
+    call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 6;")}), 5);
+    let third = detail(&call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 7;")}), 6));
+    assert!(third.contains("the next write_file of this file is accepted"), "{third}");
+    for text in [crate::developer_tools::TOOL_INSTRUCTION, crate::developer_tools::NO_SHELL_INSTRUCTION] {
+        assert!(!text.contains("400 lines") && !text.contains("cut off and lost"), "no output cap since 2026-11-29");
+        assert!(!text.contains("refused unless the person asked"), "a rewrite is refused at first, not for ever");
+    }
+    for table in [crate::developer_tools::tools(), crate::developer_tools::no_shell_tools()] {
+        let write = py::list(table).iter().find(|t| t["function"]["name"] == json!("write_file")).unwrap()["function"]["description"].as_str().unwrap().to_string();
+        assert!(write.contains("first refused unless the person asked"), "{write}");
+    }
+}
+
+/// Revisione 2026-11-29: after a failed turn the model read "keep each write_file under about 400
+/// lines", whatever the failure, and after a cut-off turn a "262144-token output limit" that is no
+/// longer Earendel's (the bound is the served context). The note now says what happened.
+#[test]
+fn a_failed_or_cut_off_turn_note_says_what_happened() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let actor = Script::new(vec![
+        turn(vec![call("list_files", json!({}))]),
+        json!({"raise": "model_output_invalid"}),
+        json!({"content": "", "tool_calls": [call("list_files", json!({}))], "done_reason": "length"}),
+        turn(vec![]),
+    ]);
+    let h = host(&ws, &cancel, Some(&actor), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = actor.seen.lock().unwrap().clone();
+    let after_failure = seen[2].to_string();
+    assert!(after_failure.contains("failed on the host (model_output_invalid)"), "{after_failure}");
+    assert!(!after_failure.contains("400 lines"), "{after_failure}");
+    let after_cut = seen[3].to_string();
+    assert!(after_cut.contains("filled the model's context"), "{after_cut}");
+    assert!(!after_cut.contains("output limit"), "{after_cut}");
 }
 
 /// collaudo b3c3e7b4 i6 (Gemma 4 26B-A4B Q8, a 12 KB page): an apply_edit whose `old` did not occur
@@ -3789,12 +5291,12 @@ fn a_pip_install_typed_as_a_command_is_sent_to_install_package() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
     for command in ["python3 -m pip install --target build/venv pandas matplotlib", "pip install pandas", "build/venv/bin/pip3 install -r requirements.txt", "cd build && pip install requests"] {
-        let refused = block(job.run_command_with(&h, command, 1, &Value::Null, false)).unwrap();
+        let refused = block(job.run_command_with(&h, command, 1, &Value::Null, false, true)).unwrap();
         assert_eq!(refused["reason"], json!("use_install_package"), "{command}: {refused}");
         assert!(py::str_or_empty(&refused["detail"]).contains("install_package"), "{refused}");
     }
     assert!(ws.shells.lock().unwrap().is_empty(), "nothing ran");
-    let listed = block(job.run_command_with(&h, "python3 -m pip list", 2, &Value::Null, false)).unwrap();
+    let listed = block(job.run_command_with(&h, "python3 -m pip list", 2, &Value::Null, false, true)).unwrap();
     assert_ne!(listed["reason"], json!("use_install_package"), "listing is not installing: {listed}");
 }
 
@@ -4081,7 +5583,7 @@ fn a_run_stopped_at_its_limit_says_what_stayed_open() {
     assert!(note.contains("never exited"), "{answer}");
     assert!(note.contains("Notes service running on port 51358"), "names what stayed open: {note}");
     assert!(note.contains("close") && note.contains("background"), "says how to end it: {note}");
-    assert!(crate::tool_loop::still_open_note("✖ adds (1.2ms)\n", false).is_none(), "only for a run stopped at its limit");
+    assert!(crate::tool_loop::still_open_note("✖ adds (1.2ms)\n", false, None).is_none(), "only for a run stopped at its limit");
 }
 
 /// collaudo-02b1e52a n2 and every page job in one-model mode: `view_image` was tried, waited 59 s and
@@ -4165,7 +5667,7 @@ fn bare_refusals_say_what_to_send() {
     let refusals = vec![
         block(job.check_web(&h, &json!([]), &Value::Null)).unwrap(),
         block(job.observe_app(&h, &s("6"), &Value::Null, &Value::Null, &Value::Null, 1)).unwrap(),
-        block(job.run_command_with(&h, "python3 main.py", 1, &json!(3), false)).unwrap(),
+        block(job.run_command_with(&h, "python3 main.py", 1, &json!(3), false, true)).unwrap(),
     ];
     for refusal in refusals {
         assert_eq!(refusal["ok"], json!(false), "{refusal}");
@@ -4230,14 +5732,14 @@ fn in_a_normal_terminal_cargo_and_pip_run_as_typed() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
     for (turn, command) in ["cargo build --release 2>&1", "cargo init --name x", "pip install pandas", "python3 -m pip install -r requirements.txt", "pytest -q"].iter().enumerate() {
-        let out = block(job.run_command(&h, command, turn as i64 + 1, &Value::Null)).unwrap();
+        let out = block(job.run_command(&h, command, turn as i64 + 1, &Value::Null, true)).unwrap();
         assert_eq!(out["ok"], json!(true), "{command}: {out}");
         assert!(out.get("profile").is_none() && out.get("host_note").is_none(), "{command} ran as typed: {out}");
     }
     assert_eq!(ws.shells.lock().unwrap().len(), 5, "{:?}", ws.shells.lock().unwrap());
     assert!(!job.history().iter().any(|r| r["phase"] == "check"), "no check stood in for cargo");
     // Only an install that would miss the project's Python is sent back.
-    let elsewhere = block(job.run_command(&h, "pip install --target libs pandas", 9, &Value::Null)).unwrap();
+    let elsewhere = block(job.run_command(&h, "pip install --target libs pandas", 9, &Value::Null, true)).unwrap();
     assert_eq!(elsewhere["reason"], json!("pip_install_elsewhere"), "{elsewhere}");
     assert!(py::str_or_empty(&elsewhere["detail"]).contains("build/venv"), "{elsewhere}");
     assert_eq!(ws.shells.lock().unwrap().len(), 5, "that one did not run");
@@ -4247,9 +5749,8 @@ fn in_a_normal_terminal_cargo_and_pip_run_as_typed() {
 /// download each say what the terminal is closed to and what works instead.
 #[test]
 fn the_protected_terminal_names_its_wall_when_a_command_hits_it() {
-    use crate::tool_loop::{builds_or_installs, goes_outside, pip_elsewhere, wall_sign};
-    assert!(builds_or_installs("cargo build --release") && builds_or_installs("cd web && npm install") && builds_or_installs("build/venv/bin/pip install pandas"));
-    assert!(!builds_or_installs("python3 main.py") && !builds_or_installs("./cargo-report.sh") && !builds_or_installs("ls go.mod"));
+    // builds_or_installs is gone with the 120/600 s split it chose between (founder decision 2026-11-29).
+    use crate::tool_loop::{goes_outside, pip_elsewhere, wall_sign};
     assert_eq!(wall_sign("touch: /tmp/x: Operation not permitted"), Some("folder"));
     assert_eq!(wall_sign("curl: (6) Could not resolve host: example.com"), Some("network"));
     assert_eq!(wall_sign("getaddrinfo ENOTFOUND registry.npmjs.org"), Some("network"));
@@ -4280,12 +5781,26 @@ fn the_protected_terminal_names_its_wall_when_a_command_hits_it() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
     *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "zsh:1: operation not permitted: /tmp/out.txt", "backend": "protected"}));
-    let out = block(job.run_command(&h, "python3 main.py > /tmp/out.txt", 1, &Value::Null)).unwrap();
+    let out = block(job.run_command(&h, "python3 main.py > /tmp/out.txt", 1, &Value::Null, true)).unwrap();
     let note = py::str_or_empty(&out["host_note"]);
     assert!(note.contains("outside the project folder") && note.contains("$TMPDIR") && !note.contains("only in build/"), "{out}");
     *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 6, "stdout": "", "stderr": "curl: (6) Could not resolve host: example.com", "backend": "protected"}));
-    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null)).unwrap();
-    assert!(py::str_or_empty(&out["host_note"]).contains("no network"), "{out}");
+    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null, true)).unwrap();
+    let note = py::str_or_empty(&out["host_note"]);
+    assert!(note.contains("only the official package registries") && note.contains("any other host stays closed"), "{out}");
+    // The registry proxy's refusal is the same wall, in the words the tools print (captured in the
+    // protected sandbox, 2026-11-29: curl and git, cargo, pip pointed at another index, npm).
+    for (turn, stderr) in [
+        "curl: (56) CONNECT tunnel failed, response 403",
+        "Cloning into 'build/x'...\nfatal: unable to access 'https://github.com/rust-lang/cfg-if/': CONNECT tunnel failed, response 403",
+        "Caused by:\n  [56] Failure when receiving data from the peer (CONNECT tunnel failed, response 403); class=Net (12)",
+        "WARNING: Retrying (Retry(total=0, connect=None, read=None, redirect=None, status=None)) after connection broken by 'OSError(\"Tunnel connection failed: 403 Forbidden by Earendel: a job's terminal reaches only the official package registries (pypi.org, files.pythonhosted.org, registry.npmjs.org, crates.io, nodejs.org)\")': /simple/six/\nERROR: Could not find a version that satisfies the requirement six (from versions: none)\nERROR: No matching distribution found for six",
+        "npm error code E403\nnpm error 403 403 Forbidden by Earendel: a job's terminal reaches only the official package registries (pypi.org, files.pythonhosted.org, registry.npmjs.org, crates.io, nodejs.org) - GET https://example.com/x.tgz",
+    ].into_iter().enumerate() {
+        *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": stderr, "backend": "protected"}));
+        let out = block(job.run_command(&h, "python3 fetch.py", 3 + turn as i64, &Value::Null, true)).unwrap();
+        assert!(py::str_or_empty(&out["host_note"]).contains("only the official package registries"), "{stderr}: {out}");
+    }
     assert!(ws.opened.lock().unwrap().is_empty() && job.st().tl.delivery_notes.is_empty(), "protected never runs open");
 }
 
@@ -4323,12 +5838,12 @@ fn ask_runs_a_command_open_only_after_the_persons_yes() {
         let h = host(&ws, &cancel, None, None, None);
         block(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(12);
-        let inside = block(job.run_command(&h, "python3 main.py", 1, &Value::Null)).unwrap();
+        let inside = block(job.run_command(&h, "python3 main.py", 1, &Value::Null, true)).unwrap();
         assert_eq!(inside["ok"], json!(true));
         assert!(gate.asked.lock().unwrap().is_empty(), "work inside the project is never asked");
-        let named = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null)).unwrap();
+        let named = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null, true)).unwrap();
         *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "ERROR: No matching distribution found for torch", "backend": "protected"}));
-        let hit = block(job.run_command(&h, "pip install torch", 3, &Value::Null)).unwrap();
+        let hit = block(job.run_command(&h, "pip install torch", 3, &Value::Null, true)).unwrap();
         crate::command_approval::TEST_GATE.with(|g| g.set(None));
         let (asked, shells, opened) = (gate.asked.lock().unwrap().clone(), ws.shells.lock().unwrap().clone(), ws.opened.lock().unwrap().clone());
         // Two statements: `job.st()` and `job.history()` lock the same mutex.
@@ -4349,8 +5864,51 @@ fn ask_runs_a_command_open_only_after_the_persons_yes() {
     let (named, hit, asked, protected, opened, notes, _) = run(false);
     assert_eq!(named["reason"], json!("command_denied"), "{named}");
     assert_eq!(hit["ok"], json!(false), "the protected result stands: {hit}");
-    assert!(py::str_or_empty(&hit["host_note"]).contains("«torch» is not in the offline mirror"), "the note names the library: {hit}");
+    assert!(py::str_or_empty(&hit["host_note"]).contains("«torch» was not found"), "the note names the library: {hit}");
     assert_eq!((asked.len(), protected.len(), opened.len(), notes.len()), (2, 2, 0, 0), "a no runs nothing outside");
+}
+
+/// Audit 2026-11-29: at the open level the checks ran in the offline sandbox; they now run open (the
+/// sandbox's terminal_levels test), and a check that ran open puts the same note in the delivery.
+#[test]
+fn a_check_that_ran_open_says_so_in_the_delivery() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n"), ("tests/test_main.py", "import unittest\n")]);
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": "OK\n", "backend": "open"}));
+    let cancel = Flag::default();
+    let job = level_job(&ws, "open", "python");
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let arguments = job.tool_arguments("run_check", &json!({"profile": "python_test", "path": "tests"})).unwrap();
+    let _ = block(job.call_tool(&h, "run_check", &arguments, 1)).unwrap();
+    let notes = job.st().tl.delivery_notes.clone();
+    assert!(notes.len() == 1 && notes[0].contains("terminale aperto"), "{notes:?}");
+}
+
+/// Audit 2026-11-29 (review): a background server that asked for port 3000 is served on a leased
+/// port; a command beside it that requests port 3000 is refused, and its answer names the port that
+/// serves it, read from the server's own output.
+#[test]
+fn a_request_to_a_servers_asked_port_is_told_the_port_that_serves_it() {
+    let ws = MemWs::with(&[("server.js", "require('http').createServer().listen(3000)\n")]);
+    let run = Arc::new(FakeRun { ports: vec![41001, 41002, 41003], ..FakeRun::default() });
+    *run.printed.lock().unwrap() = "earendel: port 3000 is served on 127.0.0.1:41003 in this job (only the ports in $EARENDEL_TEST_PORTS listen here)\n".into();
+    *ws.background.lock().unwrap() = Some(run);
+    let cancel = Flag::default();
+    let job = level_job(&ws, "protected", "node");
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 7, "stdout": "", "stderr": "curl: (7) Failed to connect to localhost port 3000 after 0 ms: Couldn't connect to server", "backend": "protected"}));
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let started = call("run_command", json!({"command": "node server.js", "background": "true"}));
+    assert!(py::str_or_empty(&started["detail"]).contains("prints which"), "{started}");
+    let refused = call("run_command", json!({"command": "curl -s localhost:3000"}));
+    let note = py::str_or_empty(&refused["host_note"]);
+    assert!(note.contains("127.0.0.1:41003") && note.contains("port 3000"), "{refused}");
 }
 
 /// The open terminal asks nothing and the delivery says the job ran there.
@@ -4362,7 +5920,7 @@ fn a_job_in_the_open_terminal_says_so_in_the_delivery() {
     let h = host(&ws, &cancel, None, None, None);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
-    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv && cp data.csv ~/Desktop/", 1, &Value::Null)).unwrap();
+    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv && cp data.csv ~/Desktop/", 1, &Value::Null, true)).unwrap();
     assert_eq!(out["ok"], json!(true), "{out}");
     assert_eq!(ws.shells.lock().unwrap().len(), 1, "it ran through the workspace, whose level is open");
     let notes = job.st().tl.delivery_notes.clone();
@@ -4477,4 +6035,876 @@ fn a_jobs_turn_sends_the_chosen_level_and_none_without_a_choice() {
         assert_eq!(sent["think"], think, "{level:?}: {sent:?}");
         assert!(sent.get("thinking_budget_tokens").is_none(), "{level:?}: {sent:?}");
     }
+}
+
+
+// -- Audit 2026-11-29, group job-loop ------------------------------------------------------
+
+/// One call through the repeat guard, as the loop makes it.
+fn guarded(job: &Job, h: &Host<'_>, name: &str, arguments: Value, turn: i64) -> Value {
+    let arguments = job.tool_arguments(name, &arguments).unwrap();
+    block(job.guarded_call(h, name, &arguments, turn)).unwrap().0
+}
+
+/// Audit 2026-11-29: the second identical `command_status` was answered `repeated_call` («it would
+/// give the same result»), although it returns what was printed since the last read; the check
+/// refused with `background_running` stayed refused after the command ended; and the same `curl`
+/// against a server still starting was refused. A poll always runs, a command that failed beside a
+/// background command runs again, and the end of the background command is a change.
+#[test]
+fn polling_a_background_command_is_never_a_repeated_call() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 7, "stdout": "", "stderr": "curl: (7) connection refused"}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "python3 server.py", "background": "true"}), 1)["id"], json!(1));
+    *run.printed.lock().unwrap() = "starting\n".into();
+    let first = guarded(&job, &h, "command_status", json!({"id": "1"}), 2);
+    assert_eq!((first["ok"].clone(), first["output"].clone()), (json!(true), json!("starting\n")), "{first}");
+    let quiet = guarded(&job, &h, "command_status", json!({"id": "1"}), 3);
+    assert_eq!((quiet["ok"].clone(), quiet["running"].clone()), (json!(true), json!(true)), "a poll with nothing new is still a poll: {quiet}");
+    run.printed.lock().unwrap().push_str("listening\n");
+    assert_eq!(guarded(&job, &h, "command_status", json!({"id": "1"}), 4)["output"], json!("listening\n"));
+
+    // The server is not up yet: the same request is worth sending again.
+    let curl = json!({"command": "curl -s http://127.0.0.1:40001/"});
+    for turn in 5..7 {
+        let tried = guarded(&job, &h, "run_command", curl.clone(), turn);
+        assert_eq!((tried["reason"].clone(), tried["exit_code"].clone()), (Value::Null, json!(7)), "turn {turn}: {tried}");
+    }
+    assert_eq!(ws.shells.lock().unwrap().len(), 2, "both ran");
+
+    // A check waits for the background command, and runs once it has ended.
+    let check = json!({"profile": "python_check", "path": ""});
+    assert_eq!(guarded(&job, &h, "run_check", check.clone(), 7)["reason"], json!("background_running"));
+    assert_eq!(guarded(&job, &h, "run_check", check.clone(), 8)["reason"], json!("background_running"), "still told to wait, not «repeated»");
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let ran = guarded(&job, &h, "run_check", check, 9);
+    assert_eq!(ran["ok"], json!(true), "{ran}");
+
+    // With nothing in the background the bound on identical runs holds (collaudo-f72833bb e4).
+    assert_eq!(guarded(&job, &h, "run_command", curl.clone(), 10)["exit_code"], json!(7), "the background command ended: one more run");
+    assert_eq!(guarded(&job, &h, "run_command", curl, 11)["reason"], json!("repeated_call"));
+}
+
+/// Audit 2026-11-29: three refusals tell the model to send the same call again, and the repeat guard
+/// then answered `repeated_call`: delete_file («To delete it anyway, call delete_file again»),
+/// second_implementation («call write_file again») and the whole rewrite that is taken after its
+/// count of refusals. The second identical call reaches the rule that invited it.
+#[test]
+fn a_call_the_host_asked_to_send_again_is_not_a_repeated_call() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n"), ("sample.txt", "a b\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    job.history_push(json!({"step": 1, "phase": "command", "program": "python3", "ok": true, "exit_code": 0,
+                            "command": "python3 main.py --top 3 sample.txt", "with_stdin": false, "stdout_head": "the 7\n"}));
+    let delete = json!({"path": "sample.txt"});
+    assert_eq!(guarded(&job, &h, "delete_file", delete.clone(), 2)["reason"], json!("file_of_the_shown_run"));
+    let second = guarded(&job, &h, "delete_file", delete, 3);
+    assert_eq!(second["ok"], json!(true), "the model's second word stands: {second}");
+
+    // A short file of the project: its whole rewrite is refused once, then the same call is taken.
+    job.st().tl.start_files.insert("conta.sh".into());
+    let short: String = (1..=60).map(|i| format!("echo line{i}\n")).collect();
+    assert_eq!(guarded(&job, &h, "write_file", json!({"path": "conta.sh", "content": short.clone()}), 4)["ok"], json!(true));
+    let rewrite = json!({"path": "conta.sh", "content": short.replace("line7", "riga7")});
+    assert_eq!(guarded(&job, &h, "write_file", rewrite.clone(), 5)["reason"], json!("edit_required"));
+    let again = guarded(&job, &h, "write_file", rewrite, 6);
+    assert_eq!(again["ok"], json!(true), "the same rewrite sent again is taken, as its rule says: {again}");
+
+    // A page is the delivery: a second program beside it is refused once, «call write_file again».
+    let ws = MemWs::with(&[("index.html", "<!DOCTYPE html><html><body>ok</body></html>")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("javascript");
+    c["static_format"] = json!("html");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let other = json!({"path": "tool.py", "content": "print(1)\n"});
+    assert_eq!(guarded(&job, &h, "write_file", other.clone(), 1)["reason"], json!("second_implementation"));
+    let written = guarded(&job, &h, "write_file", other, 2);
+    assert_eq!(written["ok"], json!(true), "{written}");
+}
+
+/// Audit 2026-11-29: a read sent again on unchanged files was refused `repeated_call` with no content,
+/// although the view shortens earlier results («[earlier result shortened]») and the host itself says
+/// «Read files again for their current content». The repeat gets the content back, marked unchanged,
+/// so it still counts as a turn that changed nothing (the bound in turns_that_change_nothing_…).
+#[test]
+fn a_read_sent_again_gets_the_content_back_marked_unchanged() {
+    let ws = MemWs::with(&[("main.py", "print('hello there')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let first = guarded(&job, &h, "read_file", json!({"path": "main.py"}), 1);
+    assert_eq!(first["ok"], json!(true), "{first}");
+    let again = guarded(&job, &h, "read_file", json!({"path": "main.py"}), 2);
+    assert_eq!((again["ok"].clone(), again["unchanged"].clone()), (json!(true), json!(true)), "{again}");
+    assert!(again.to_string().contains("hello there"), "the content is given again: {again}");
+    assert!(again["detail"].as_str().is_some_and(|d| d.contains("turn 1")), "{again}");
+    let listed = guarded(&job, &h, "list_files", json!({}), 3);
+    let relisted = guarded(&job, &h, "list_files", json!({}), 4);
+    assert_eq!((listed["ok"].clone(), relisted["unchanged"].clone()), (json!(true), json!(true)), "{relisted}");
+    // An attached recording read again (review d5dd01de had refused it as slow, with no content): its
+    // transcript is kept after the first read, so the repeat costs nothing and the content comes back.
+    attach(&job, &h, vec![("talk.mp3", b"ID3 not really audio".to_vec())]);
+    job.cache_media_text(&h, "build/in/talk.mp3", "[00:01] Hello, this is the recording.");
+    let heard = guarded(&job, &h, "read_file", json!({"path": "build/in/talk.mp3"}), 5);
+    assert!(heard.to_string().contains("this is the recording"), "{heard}");
+    let again = guarded(&job, &h, "read_file", json!({"path": "build/in/talk.mp3"}), 6);
+    assert_eq!(again["unchanged"], json!(true), "{again}");
+    assert!(again.to_string().contains("this is the recording"), "the transcript comes back: {again}");
+}
+
+/// Audit 2026-11-29: every check had 120 s, run_command 120 s (builds and tests 600 s) and a background
+/// command 600 s, and a run stopped at its limit was described as a hang. Founder decision 2026-11-29:
+/// no fixed wall clock cuts a command that still prints or computes. A command and a check get the
+/// job's remaining time; only the sandbox's idle stop (nothing printed, no CPU) or the job's end stops
+/// one, and the note says which. A stopped run may be tried once more, not forever. (This replaces the
+/// expectations of 120, 300 and 600 s, which were the defect.)
+#[test]
+fn a_command_has_no_wall_clock_limit_and_an_idle_stop_says_so() {
+    use crate::tool_loop::still_open_note;
+    let idle = still_open_note("collected 3 items\n", true, Some(earendel_sandbox::exec::IDLE_STOPPED)).unwrap();
+    assert!(idle.contains("printed nothing and used no CPU for 300 s") && idle.contains("never stopped") && idle.contains("stdin"), "{idle}");
+    assert!(!idle.contains("120 s") && !idle.contains("600 s"), "{idle}");
+    let server = still_open_note("Notes service running on port 51358\n", true, Some(earendel_sandbox::exec::IDLE_STOPPED)).unwrap();
+    assert!(server.contains("never exited") && server.contains("51358") && server.contains("close"), "{server}");
+    let ended = still_open_note("Compiling app v0.1.0\n", true, None).unwrap();
+    assert!(ended.contains("job's time ran out") && ended.contains("narrow"), "{ended}");
+
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "reason": "idle_stopped", "stdout": "Epoch 3/50\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    job.st().deadline = monotonic() + 3600.0;
+    let train = json!({"command": "python3 main.py"});
+    let first = guarded(&job, &h, "run_command", train.clone(), 1);
+    let given = *ws.shell_timeouts.lock().unwrap().last().unwrap();
+    assert!(given > 3000.0, "the job's remaining time, not 120 s: {given}");
+    assert_eq!((first["reason"].clone(), first["limit_s"].clone()), (json!("idle_stopped"), Value::Null), "{first}");
+    assert!(py::str_of(&first["still_open"]).contains("no CPU"), "{first}");
+    assert_eq!(guarded(&job, &h, "run_command", train.clone(), 2)["timed_out"], json!(true), "one more try runs");
+    assert_eq!(guarded(&job, &h, "run_command", train, 3)["reason"], json!("repeated_call"), "not forever");
+    assert_eq!(ws.shells.lock().unwrap().len(), 2);
+
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": -9, "timed_out": true, "reason": "idle_stopped", "stdout": "", "stderr": ""}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": ""}), 4);
+    assert_eq!((check["timed_out"].clone(), check["limit_s"].clone()), (json!(true), Value::Null), "an idle stop names no limit: {check}");
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "", "stderr": ""}));
+    job.st().deadline = monotonic() + 200.0;
+    let short = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": "tests"}), 5);
+    assert!(short["limit_s"].as_i64().is_some_and(|l| (150..=200).contains(&l)), "the job's time it had: {short}");
+}
+
+/// Founder decision 2026-11-29: a foreground command still running after the wait window is moved to
+/// the background instead of being stopped, and the model is told so in plain words; its output is
+/// read with command_status. A command that ends in time answers as before, a background command has
+/// no 600 s stop (it gets the job's time and no idle stop), and a helper's command, or one beside a
+/// running background command, is never moved.
+#[test]
+fn a_long_command_is_moved_to_the_background_not_stopped() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    ws.handover.store(true, Ordering::SeqCst);
+    *ws.level.lock().unwrap() = "protected".into();
+    let run = Arc::new(FakeRun::default());
+    *run.printed.lock().unwrap() = "Epoch 1/50 loss 0.9\n".into();
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.st().deadline = monotonic() + 3600.0;
+    job.st().tl.cfg.command_wait_s = 0.2;
+    let moved = guarded(&job, &h, "run_command", json!({"command": "python3 train.py"}), 1);
+    assert_eq!((moved["moved_to_background"].clone(), moved["running"].clone(), moved["id"].clone()), (json!(true), json!(true), json!(1)), "{moved}");
+    let detail = py::str_of(&moved["detail"]);
+    assert!(detail.contains("moved it to the background instead of stopping it") && detail.contains("command_status id=\"1\""), "{detail}");
+    assert!(py::str_of(&moved["output"]).contains("Epoch 1/50"), "what it printed so far: {moved}");
+    let (timeout, idle) = *ws.start_limits.lock().unwrap().last().unwrap();
+    assert!(timeout > 3000.0 && idle == Some(earendel_sandbox::runs::IDLE_STOP_S), "{timeout} {idle:?}");
+    assert!(!run.stopped.load(Ordering::SeqCst), "never stopped");
+    assert!(job.history().iter().any(|r| r["phase"] == "background" && r["moved"] == json!(true)));
+    assert!(job.st().tl.ran.is_empty(), "a run still going is no fact yet");
+    // It is a background command now: command_status reads it to its end.
+    *run.printed.lock().unwrap() = "Epoch 1/50 loss 0.9\nEpoch 50/50 loss 0.1\n".into();
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let status = guarded(&job, &h, "command_status", json!({"id": "1"}), 2);
+    assert!(py::str_of(&status["output"]).contains("Epoch 50/50") && status["exit_code"] == json!(0), "{status}");
+    let facts = job.facts();
+    assert!(facts.iter().any(|f| f["what"] == "python3 train.py" && f["exit_code"] == json!(0)), "once ended it is a fact of what ran: {facts:?}");
+    // A moved run the idle rule stopped says why when it is read.
+    let hung = Arc::new(FakeRun::default());
+    *hung.printed.lock().unwrap() = "Notes service running on port 51358\n".into();
+    *ws.background.lock().unwrap() = Some(hung.clone());
+    let moved_test = guarded(&job, &h, "run_command", json!({"command": "node --test"}), 10);
+    *hung.result.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "reason": "idle_stopped", "cancelled": false}));
+    let read = guarded(&job, &h, "command_status", json!({"id": moved_test["id"].to_string()}), 11);
+    assert!(py::str_of(&read["still_open"]).contains("51358") && py::str_of(&read["still_open"]).contains("no CPU"), "{read}");
+
+    // One that ends just as the window closes is a result, not a moved run.
+    let edge = Arc::new(FakeRun::default());
+    *edge.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false, "stdout": "edge\n", "stderr": ""}));
+    edge.unfinished_reads.store(1, Ordering::SeqCst);
+    *ws.background.lock().unwrap() = Some(edge);
+    job.st().tl.cfg.command_wait_s = 0.0;
+    let ended = guarded(&job, &h, "run_command", json!({"command": "python3 edge.py"}), 9);
+    assert_eq!((ended["stdout"].clone(), ended["moved_to_background"].clone()), (json!("edge\n"), Value::Null), "{ended}");
+    job.st().tl.cfg.command_wait_s = 0.2;
+    // A command that ends within the window answers with its result, as before.
+    let quick = Arc::new(FakeRun::default());
+    *quick.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false, "stdout": "ok\n", "stderr": ""}));
+    *ws.background.lock().unwrap() = Some(quick);
+    let done = guarded(&job, &h, "run_command", json!({"command": "python3 main.py"}), 3);
+    assert_eq!((done["ok"].clone(), done["stdout"].clone(), done["moved_to_background"].clone()), (json!(true), json!("ok\n"), Value::Null), "{done}");
+
+    // A background command started by the model: the job's time, no idle stop, no «10 minutes».
+    let server = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(server.clone());
+    let started = guarded(&job, &h, "run_command", json!({"command": "python3 -m http.server", "background": "true"}), 4);
+    let (timeout, idle) = *ws.start_limits.lock().unwrap().last().unwrap();
+    assert!(timeout > 3000.0 && idle.is_none(), "{timeout} {idle:?}");
+    assert!(!py::str_of(&started["detail"]).contains("minutes"), "{started}");
+    // Beside it, a foreground command runs on the job's own path (one background slot).
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "200\n", "stderr": ""}));
+    let starts = ws.start_limits.lock().unwrap().len();
+    let beside = guarded(&job, &h, "run_command", json!({"command": "curl -s localhost:8000"}), 5);
+    assert_eq!(beside["stdout"], json!("200\n"), "{beside}");
+    assert_eq!(ws.start_limits.lock().unwrap().len(), starts, "not started as a run to hand over");
+    guarded(&job, &h, "command_status", json!({"id": started["id"].to_string(), "stop": "true"}), 6);
+
+    // A helper's command never moves (it would outlive the helper's report).
+    let before = ws.start_limits.lock().unwrap().len();
+    let helper = block(job.call_tool_for_helper(&h, "run_command", &json!({"command": "python3 main.py"}), 7)).unwrap().0.unwrap();
+    assert_eq!(helper["stdout"], json!("200\n"), "{helper}");
+    assert_eq!(ws.start_limits.lock().unwrap().len(), before);
+}
+
+/// Audit 2026-11-29: a call with a JSON number or boolean argument (`"background": true`,
+/// `"seconds": 10`, `"limit": 50`) was refused `arguments_must_be_strings` with no argument named.
+/// Scalars become their string form; an object or a list in a scalar slot is still refused, and the
+/// refusal names the argument.
+#[test]
+fn number_and_boolean_arguments_are_taken_as_their_text() {
+    let job = tool_job(contract("python"));
+    let run = job.tool_arguments("run_command", &json!({"command": "python3 server.py", "background": true})).unwrap();
+    assert_eq!(run["background"], json!("true"));
+    let status = job.tool_arguments("command_status", &json!({"id": 1, "stop": false})).unwrap();
+    assert_eq!((status["id"].clone(), status["stop"].clone()), (json!("1"), json!("false")));
+    let observe = job.tool_arguments("observe_app", &json!({"seconds": 10.0})).unwrap();
+    assert_eq!(observe["seconds"], json!("10"), "an integer value is written without .0");
+    let half = job.tool_arguments("observe_app", &json!({"seconds": 2.5})).unwrap();
+    assert_eq!(half["seconds"], json!("2.5"));
+    let table = job.tool_arguments("query_table", &json!({"path": "a.csv", "limit": 50})).unwrap();
+    assert_eq!(table["limit"], json!("50"));
+    // Structured slots stay as they are.
+    let plan = job.tool_arguments("update_plan", &json!({"steps": [{"step": "a", "status": "doing"}]})).unwrap();
+    assert!(plan["steps"].is_array());
+    let error = job.tool_arguments("run_command", &json!({"command": {"line": "ls"}})).unwrap_err();
+    assert_eq!(error.message(), "arguments_must_be_strings");
+    let detail = py::str_of(error.attr("detail").unwrap_or(&Value::Null));
+    assert!(detail.contains("command"), "names the argument: {detail}");
+}
+
+/// Audit 2026-11-29: a shell line over the sandbox's limit came back as a bare `invalid_command`. The
+/// refusal says what the limit is and what to do instead.
+#[test]
+fn a_command_line_too_long_says_the_limit_and_the_way() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": null, "stdout": "", "stderr": "", "reason": "command_too_long"}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let out = guarded(&job, &h, "run_command", json!({"command": "cat > data.txt <<'EOF'\nlong\nEOF"}), 1);
+    assert_eq!(out["reason"], json!("command_too_long"), "{out}");
+    let detail = py::str_of(&out["detail"]);
+    assert!(detail.contains("65536") && detail.contains("write_file"), "{detail}");
+}
+
+/// Audit 2026-11-29: a call with a wrong or missing argument name came back as a bare
+/// `arguments_mismatch`, so the model had to guess which name was wrong. The refusal names the
+/// unknown and the missing arguments and says what to send, in the job and in a helper.
+#[test]
+fn an_arguments_mismatch_names_the_unknown_and_the_missing_arguments() {
+    let job = tool_job(contract("python"));
+    let error = job.tool_arguments("run_command", &json!({"cmd": "ls", "background": "true"})).unwrap_err();
+    assert_eq!(error.message(), "arguments_mismatch");
+    assert_eq!(error.attr("unknown"), Some(&json!(["cmd"])));
+    assert_eq!(error.attr("missing"), Some(&json!(["command"])));
+    let detail = py::str_of(error.attr("detail").unwrap_or(&Value::Null));
+    assert!(detail.contains("`cmd`") && detail.contains("`command`"), "{detail}");
+    let extra = job.tool_arguments("read_file", &json!({"path": "a.py", "range": "1-9"})).unwrap_err();
+    assert_eq!((extra.attr("unknown"), extra.attr("missing")), (Some(&json!(["range"])), Some(&json!([]))));
+    // The result the model reads (the job's turn and a helper's) carries them.
+    let result = job.argument_refusal("run_command", &error);
+    assert_eq!((result["unknown"].clone(), result["missing"].clone()), (json!(["cmd"]), json!(["command"])));
+    assert!(py::str_of(&result["detail"]).contains("`command`"));
+    assert!(result["expected"]["required"].as_array().is_some_and(|r| r.contains(&json!("command"))));
+}
+
+/// Audit 2026-11-29 (collaudo-02b1e52a n3 and n5 journals): write_file build/test_server.js came back
+/// `{"ok":false,"reason":"restricted_file"}` and nothing else, while other tools tell the model to keep
+/// test data under build/; `./src/main.py` and a file over the size limit got bare codes too. Each
+/// refusal now says what happened and what to do, and a leading ./ is simply dropped.
+#[test]
+fn a_refused_write_says_why_and_what_to_do() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let build = guarded(&job, &h, "write_file", json!({"path": "build/test_data.txt", "content": "a,b\n"}), 1);
+    assert_eq!(build["reason"], json!("restricted_file"), "{build}");
+    let detail = py::str_of(&build["detail"]);
+    assert!(detail.contains("build/") && detail.contains("run_command") && detail.contains(".env"), "{detail}");
+    let dotted = guarded(&job, &h, "write_file", json!({"path": "./util.py", "content": "X = 1\n"}), 2);
+    assert_eq!(dotted["ok"], json!(true), "{dotted}");
+    assert!(ws.files.lock().unwrap().contains_key("util.py"));
+    let big = guarded(&job, &h, "write_file", json!({"path": "data.py", "content": "x".repeat(200 * 1024)}), 3);
+    assert_eq!(big["ok"], json!(false), "{big}");
+    assert!(big.to_string().contains("at most 128 KiB") && big.to_string().contains("split"), "{big}");
+    let outside = guarded(&job, &h, "write_file", json!({"path": "../x.py", "content": "1\n"}), 4);
+    assert_eq!(outside["reason"], json!("unsafe_path"), "{outside}");
+    assert!(py::str_of(&outside["detail"]).contains("relative"), "{outside}");
+}
+
+/// Audit 2026-11-29: ps (setuid), pgrep/pkill (the whole Mac's process list) and shared memory by another name cannot work in the
+/// protected terminal; the model reads that and how to reach its own processes instead.
+#[test]
+fn terminal_limits_say_what_to_do_instead() {
+    use crate::tool_loop::{terminal_limit_note, wall_sign_in};
+    for output in ["zsh:1: operation not permitted: ps", "sysmon request failed with error: sysmond service not found\npgrep: Cannot get process list", "pkill: Cannot get process list"] {
+        let note = terminal_limit_note(output).unwrap_or_default();
+        assert!(note.contains("kill <pid>") && note.contains("$!"), "{output}: {note}");
+        assert_eq!(wall_sign_in(output, "/Users/p/app/"), None, "{output}");
+    }
+    assert_eq!(terminal_limit_note("AssertionError: 3 != 4"), None);
+    // A shared-memory segment by a name the terminal does not open: not the folder wall, and why.
+    for output in [
+        "  File \"/opt/homebrew/lib/python3.12/multiprocessing/shared_memory.py\", line 104, in __init__\nPermissionError: [Errno 1] Operation not permitted: '/myseg'",
+        "shm_open: Operation not permitted",
+    ] {
+        let note = terminal_limit_note(output).unwrap_or_default();
+        assert!(note.contains("psm_") && note.contains("another app"), "{output}: {note}");
+        assert_eq!(wall_sign_in(output, "/Users/p/app/"), None, "{output}");
+    }
+}
+
+/// Audit 2026-11-29: every «operation not permitted» was explained as «outside the project folder»,
+/// in «Ask» too (a card saying the command writes outside the project, then a rerun without the
+/// sandbox). Only a message that names a path outside the project is the folder wall; a refused port
+/// is the listen note's alone; a semaphore, a signal or a device file gets no folder note.
+#[test]
+fn only_a_path_outside_the_project_is_the_folder_wall() {
+    use crate::tool_loop::wall_sign_in;
+    let root = "/Users/p/Projects/app/";
+    assert_eq!(wall_sign_in("touch: /tmp/x: Operation not permitted", root), Some("folder"));
+    assert_eq!(wall_sign_in("zsh:1: operation not permitted: /Users/p/notes.txt", root), Some("folder"));
+    assert_eq!(wall_sign_in("PermissionError: [Errno 1] Operation not permitted: '/Users/p/.config/x'", root), Some("folder"));
+    for not_folder in [
+        "touch: build/x: Operation not permitted",
+        "PermissionError: [Errno 1] Operation not permitted: 'data/out.txt'",
+        "Error: listen EPERM: operation not permitted 127.0.0.1:5000",
+        "PermissionError: [Errno 1] Operation not permitted",
+        "OSError: [Errno 1] Operation not permitted: '/dev/stderr'",
+        "kill: 4242: Operation not permitted",
+        "touch: /Users/p/Projects/app/build/x: Operation not permitted",
+    ] {
+        assert_eq!(wall_sign_in(not_folder, root), None, "{not_folder}");
+    }
+    assert_eq!(wall_sign_in("curl: (6) Could not resolve host: example.com", root), Some("network"));
+
+    // Review 2026-11-29 (2e604df3): the default project folder is under «Application Support» (a
+    // space), and the path was cut there and read as outside.
+    let spaced = "/Users/p/Library/Application Support/Earendel/Projects/app/";
+    for inside in [
+        "touch: /Users/p/Library/Application Support/Earendel/Projects/app/build/x: Operation not permitted",
+        "PermissionError: [Errno 1] Operation not permitted: '/Users/p/Library/Application Support/Earendel/Projects/app/data/out.txt'",
+        "cd: /Users/p/Library/Application Support/Earendel/Projects/app: Operation not permitted",
+    ] {
+        assert_eq!(wall_sign_in(inside, spaced), None, "{inside}");
+    }
+    for outside in [
+        "touch: /Users/p/Library/Application Support/Other/x: Operation not permitted",
+        "touch: /Users/p/Library/Application Support/Earendel/Projects/app2/x: Operation not permitted",
+        "touch: /tmp/x: Operation not permitted",
+    ] {
+        assert_eq!(wall_sign_in(outside, spaced), Some("folder"), "{outside}");
+    }
+}
+
+fn prose(text: &str) -> Value {
+    json!({"content": text, "tool_calls": [], "done_reason": "stop"})
+}
+
+/// Audit 2026-11-29: three replies without a tool call ended the job as `no_tool_calls`, failed, with
+/// no checks and no delivery, although the program was written («Done, the program is complete» in
+/// prose instead of a finish call). The files now go out with the facts, as at the turn limit, with the
+/// model's last words as the summary; with no source the job still stops as before.
+#[test]
+fn replies_without_tool_calls_deliver_the_files_with_the_facts() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]),
+        prose("Done: main.py prints 2."),
+        prose("The program is complete."),
+        prose("The program is complete and prints 2."),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "delivered, not failed: {} {:?}", result["reason"], result["history"]);
+    assert_eq!(result["finish_summary"], json!("The program is complete and prints 2."), "{result}");
+    let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
+    assert!(!first.contains("limite dei turni"), "not a turn-limit sentence: {first}");
+    let seen = chat.seen.lock().unwrap();
+    assert!(seen[2].to_string().contains("call finish with"), "the nudge says how to deliver: {}", seen[2]);
+
+    // Nothing written: the job still stops as before.
+    let ws = MemWs::with(&[]);
+    let chat = Script::new(vec![prose("I will write it."), prose("Writing it now."), prose("Here it is.")]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!((result["ok"].clone(), result["reason"].clone()), (json!(false), json!("no_tool_calls")));
+}
+
+/// Audit 2026-11-29 (the parts left by 0a620ed7): a run-only job still stopped `no_tool_calls`, the same
+/// engine error three times in a row and an error that ended the turns still ended the job failed with
+/// the files in the folder, and a job with nothing written lost the model's words. Each now delivers
+/// what exists with the facts (a run-only job: its report with the model's words), and a stop with
+/// nothing to deliver carries the model's last words.
+#[test]
+fn every_stop_with_a_project_delivers_it_with_the_facts() {
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    // Run-only: the streak delivers the report with the model's words.
+    let ws = MemWs::with(&[("main.py", "print(2)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "2\n", "stderr": ""}));
+    let chat = Script::new(vec![
+        turn(vec![call("run_command", json!({"command": "python3 main.py"}))]),
+        prose("It prints 2."),
+        prose("It prints 2, as asked."),
+        prose("The program prints 2."),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let mut c = contract("python");
+    c["request"] = json!("Run main.py and tell me what it prints");
+    c["run_only"] = json!(true);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!((result["ok"].clone(), result["acceptance"]["state"].clone()), (json!(true), json!("run_only")), "{} {:?}", result["reason"], result["history"]);
+    assert_eq!(result["finish_summary"], json!("The program prints 2."));
+
+    // The same engine error three times in a row, with a file written: delivered with the facts.
+    let ws = MemWs::with(&[]);
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]),
+        // Each failed turn is tried again once (GENERATION_RETRIES): six failures, three turns.
+        json!({"raise": "local_model_failed"}),
+        json!({"raise": "local_model_failed"}),
+        json!({"raise": "local_model_failed"}),
+        json!({"raise": "local_model_failed"}),
+        json!({"raise": "local_model_failed"}),
+        json!({"raise": "local_model_failed"}),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{} {:?}", result["reason"], result["history"]);
+    let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
+    assert!(first.contains("failed the same way three times"), "{first}");
+
+    // An error that ends the turns (here the project grew past the context), with a file written.
+    let ws = MemWs::with(&[]);
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]),
+        json!({"raise": "project_context_too_large"}),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{} {:?}", result["reason"], result["history"]);
+    assert!(result["history"].as_array().unwrap().iter().any(|r| r["phase"] == "stopped_on_error" && r["reason"] == "project_context_too_large"));
+    let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
+    assert!(first.contains("stopped on an error"), "{first}");
+
+    // A project from before the job that the job never changed (the engine never answered): no
+    // delivery of the unchanged files, the stop keeps its cause and its next step.
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let failing = json!({"raise": "local_model_failed"});
+    let chat = Script::new(vec![failing; 8]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!((result["ok"].clone(), result["reason"].clone()), (json!(false), json!("local_model_failed")), "{:?}", result["history"]);
+
+    // Nothing written: the stop carries the model's last words.
+    let ws = MemWs::with(&[]);
+    let chat = Script::new(vec![prose("2 + 3 is 5."), prose("The answer is 5."), prose("It is 5.")]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!((result["ok"].clone(), result["reason"].clone(), result["last_words"].clone()), (json!(false), json!("no_tool_calls"), json!("It is 5.")));
+}
+
+/// Founder decision 2026-11-29 (audit: the recovery from a runaway or stuck turn was dead code behind a
+/// clock of hours): a turn the stream stops for repeating itself, or for the engine's silence, ends only
+/// that turn. The model is told what happened and the job goes on, also after three in a row (a
+/// generic engine error three times in a row would end the turns).
+#[test]
+fn a_repeating_or_silent_turn_is_stopped_and_the_job_goes_on() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let chat = Script::new(vec![
+        json!({"raise": "model_repeating"}),
+        json!({"raise": "model_repeating"}),
+        json!({"raise": "engine_silent"}),
+        json!({"raise": "model_repeating"}),
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]),
+        turn(vec![call("finish", json!({"summary": "main.py prints 2."}))]),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{} {:?}", result["reason"], result["history"]);
+    let stopped: Vec<Value> = job.history().into_iter().filter(|r| r["phase"] == "turn" && r["ok"] == json!(false)).map(|r| r["reason"].clone()).collect();
+    assert_eq!(stopped, vec![json!("model_repeating"), json!("model_repeating"), json!("engine_silent"), json!("model_repeating")]);
+    let seen = chat.seen.lock().unwrap();
+    assert!(seen[1].to_string().contains("repeated the same lines over and over"), "{}", seen[1]);
+    assert!(seen[3].to_string().contains("sent nothing at all for 10 minutes"), "{}", seen[3]);
+}
+
+/// Review of 575cedd6: with no clock on a turn, every TimeoutError from a turn was read as the job's
+/// deadline. A turn's own timeout (a socket timing out: local_model_timeout) while the job still has
+/// time is a turn lost, not the end of the job: the model is told and the job goes on.
+#[test]
+fn a_turns_own_timeout_is_not_the_jobs_deadline() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let chat = Script::new(vec![
+        json!({"raise_timeout": "local_model_timeout"}),
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]),
+        turn(vec![call("finish", json!({"summary": "main.py prints 2."}))]),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{} {:?}", result["reason"], result["history"]);
+    assert!(job.st().tl.limit_reached.is_none(), "not a time-limit delivery");
+    assert!(job.history().iter().any(|r| r["reason"] == "turn_timeout"));
+}
+
+/// Audit 2026-11-29 (caps on a job's commands): the host's own run of the program after an edit is a
+/// preview bounded at 60 s, so a slow program is not run to its end after every edit; when the preview
+/// stops, the model is told it was the host's preview and how to run the program fully.
+#[test]
+fn the_hosts_preview_after_an_edit_says_it_is_a_preview() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "reason": "timeout", "stdout": "Epoch 1/50\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    job.st().tl.program_run = Some(json!({"argv": ["python3", "main.py"], "stdin": null}));
+    let edited = guarded(&job, &h, "apply_edit", json!({"path": "main.py", "old": "print(1)", "new": "print(2)"}), 1);
+    let preview = &edited["program_after_edit"];
+    assert_eq!(preview["timed_out"], json!(true), "{edited}");
+    let note = py::str_of(&preview["note"]);
+    assert!(note.contains("preview") && note.contains("run_command"), "{edited}");
+}
+
+/// Audit 2026-11-29: a helper that replied with neither a tool call nor a word went on until its turns
+/// ran out. After the job's streak limit it is asked for its report at once, and its report then says
+/// the streak was its budget.
+#[test]
+fn a_helper_replying_with_nothing_is_asked_for_its_report() {
+    let ws = builder_ws(&[]);
+    let chat = Parts::new(vec![], vec![("Write table.py", vec![
+        turn(vec![call("write_file", json!({"path": "table.py", "content": "X = 1\n"}))]),
+        turn(vec![]),
+        turn(vec![]),
+        turn(vec![]),
+        turn(vec![call("report", json!({"result": "table.py holds X."}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Write table.py.", &["table.py"]);
+    assert_eq!((result["ok"].clone(), result["budget_reached"].clone()), (json!(true), json!("no_tool_calls")), "{result}");
+    assert_eq!(ws.files.lock().unwrap().get("table.py").map(String::as_str), Some("X = 1\n"));
+}
+
+/// Audit 2026-11-29: every Python or Node command-line job was told «do not write unit tests» and its
+/// `_test` check was dropped at finish, also when the request asked for tests. A request that asks for
+/// tests keeps the test check and the «with tests» opening; a plain script keeps the measured default
+/// (tests the project already had are run at finish by the existing-tests check).
+#[test]
+fn a_request_for_tests_keeps_the_test_check_and_drops_the_ban() {
+    use crate::tool_loop::asks_for_tests;
+    for asked in [
+        "Write a Python CLI that converts CSV to JSON, with pytest tests",
+        "A node script that sums a column, with unit tests",
+        "Fammi uno script Python che conta le parole, con i test",
+        "Add tests for the parser",
+        "Use jest to test the module",
+    ] {
+        assert!(asks_for_tests(asked), "{asked}");
+    }
+    for plain in ["A script that reads a URL list and tests whether each is up", "Parse the test cases in cases.txt and print the totals", "A script that tests whether a URL is up", "Convert this file using the test data in data.csv", "Scrivi un testo di prova", "Make a CLI that counts words"] {
+        assert!(!asks_for_tests(plain), "{plain}");
+    }
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let profiles = |request: &str, start: &[&str]| {
+        let mut c = contract("python");
+        c["request"] = json!(request);
+        let job = tool_job(c);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.st().tl.start_files = start.iter().map(|p| p.to_string()).collect();
+        let checks: Vec<String> = job.mandatory_checks(&h).unwrap().iter().map(|c| py::str_of(&c["profile"])).collect();
+        let opening = job.opening(&h).unwrap().to_string();
+        (checks, opening)
+    };
+    let (checks, opening) = profiles("Write a Python CLI that converts CSV to JSON, with pytest tests", &["main.py"]);
+    assert!(checks.contains(&"python_test".to_string()), "{checks:?}");
+    assert!(!opening.contains("do not write unit tests") && opening.contains("with tests"), "{opening}");
+    let (checks, opening) = profiles("Make a CLI that counts words", &["main.py"]);
+    assert!(!checks.contains(&"python_test".to_string()), "the plain script keeps the default: {checks:?}");
+    assert!(opening.contains("do not write unit tests"), "{opening}");
+}
+
+/// Audit 2026-11-29: command_status showed 1.5 KiB from each end of what was printed since the last
+/// read and moved past the middle, which could then never be read; run_command cut the middle of a
+/// long output without saying how to see it. command_status now pages: it shows the next part and
+/// says more follows, so every byte can be read; run_command says how to read what it left out.
+#[test]
+fn long_output_can_be_read_in_full() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let printed: String = (1..=600).map(|i| format!("line {i:04} of the build log\n")).collect();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    // The paging itself, at a small part size (the default is 16 KiB since the audit of 2026-11-29).
+    job.st().tl.cfg.output_excerpt_bytes = 3072;
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
+    *run.printed.lock().unwrap() = printed.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let mut read = String::new();
+    for turn in 2..20 {
+        let part = guarded(&job, &h, "command_status", json!({"id": "1"}), turn);
+        assert_eq!(part["ok"], json!(true), "{part}");
+        assert_eq!((part["running"].clone(), part["exit_code"].clone()), (json!(false), json!(0)), "the end is known from the first part: {part}");
+        let text = py::str_of(&part["output"]);
+        assert!(!text.contains("bytes omitted"), "nothing is skipped: {text}");
+        read.push_str(&text);
+        if part["more"] != json!(true) {
+            break;
+        }
+        assert!(part["remaining_bytes"].as_u64().is_some_and(|n| n > 0), "{part}");
+    }
+    assert_eq!(read, printed, "every line was read");
+
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": printed, "stderr": ""}));
+    let long = guarded(&job, &h, "run_command", json!({"command": "pytest -q"}), 30);
+    assert!(py::str_of(&long["stdout"]).contains("bytes omitted"), "{long}");
+    let hint = py::str_of(&long["omitted"]);
+    assert!(hint.contains("build/out.txt") && hint.contains("grep"), "says how to read the rest: {long}");
+}
+
+/// Audit 2026-11-29: run_command showed 3 KiB of each stream (1.5 KiB from each end), the error of a
+/// failed run sat in the cut middle, and the rest could not be read. The default is 16 KiB, a failed
+/// run's excerpt is centred on the line that names the error, and the whole output of a command that
+/// ran as a run to hand over is read in order with command_status.
+#[test]
+fn a_failed_command_shows_its_error_and_all_its_output_can_be_read() {
+    assert_eq!(crate::developer_tools::ToolsConfig::default().output_excerpt_bytes, 16 * 1024);
+    let mut printed: String = (1..=1500).map(|i| format!("collected item {i:05} passed\n")).collect();
+    printed.push_str("E   AssertionError: total was 41, expected 42\n");
+    printed.extend((1..=1500).map(|i| format!("teardown line {i:05}\n")));
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": printed.clone(), "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(40);
+    let failed = guarded(&job, &h, "run_command", json!({"command": "python3 -m pytest -q"}), 1);
+    let shown = py::str_of(&failed["stdout"]);
+    assert!(shown.contains("AssertionError: total was 41, expected 42"), "the line that names the error: {}", shown.len());
+    assert!(shown.len() <= 16 * 1024 + 200, "{}", shown.len());
+    // A failed program that is not a test run keeps every line it printed (none is a «passing test»).
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "connecting to the device ... ok\nError: the device did not answer\n", "stderr": ""}));
+    let program = guarded(&job, &h, "run_command", json!({"command": "python3 main.py --port 3"}), 3);
+    assert!(py::str_of(&program["stdout"]).contains("connecting to the device ... ok"), "{program}");
+
+    // A run the job could hand over keeps its whole output for command_status.
+    ws.handover.store(true, Ordering::SeqCst);
+    *ws.level.lock().unwrap() = "protected".into();
+    let run = Arc::new(FakeRun::default());
+    *run.printed.lock().unwrap() = printed.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "timed_out": false, "cancelled": false, "stdout": printed.clone(), "stderr": ""}));
+    *ws.background.lock().unwrap() = Some(run);
+    let long = guarded(&job, &h, "run_command", json!({"command": "python3 -m pytest -q tests"}), 2);
+    let hint = py::str_of(&long["omitted"]);
+    let id = long["output_id"].clone();
+    assert!(hint.contains("command_status") && hint.contains(&format!("id=\"{}\"", id.as_u64().unwrap())), "{long}");
+    let mut read = String::new();
+    for turn in 3..40 {
+        let part = guarded(&job, &h, "command_status", json!({"id": id.to_string()}), turn);
+        read.push_str(&py::str_of(&part["output"]));
+        if part["more"] != json!(true) {
+            break;
+        }
+    }
+    assert_eq!(read, printed, "every line can be read");
+    // Only the last three kept outputs stay; a background command's unread end is never dropped for them.
+    let server = Arc::new(FakeRun::default());
+    *server.printed.lock().unwrap() = "served\n".into();
+    *server.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let server_id = {
+        let mut st = job.st();
+        st.tl.background_ids += 1;
+        let id = st.tl.background_ids;
+        st.tl.background.push(crate::tool_loop::BackgroundRun { id, command: "python3 serve.py".into(), handle: server.clone(), read: 0, tail_shown: false, kept: false, moved: false, noted: false });
+        id
+    };
+    let ids: Vec<u64> = (0..4).map(|_| {
+        let run = Arc::new(FakeRun::default());
+        *run.printed.lock().unwrap() = printed.clone();
+        *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0}));
+        job.keep_output("make", run)
+    }).collect();
+    let kept: Vec<u64> = job.st().tl.background.iter().map(|r| r.id).collect();
+    assert!(kept.contains(&server_id) && !kept.contains(&ids[0]) && ids[1..].iter().all(|i| kept.contains(i)), "{kept:?}");
+}
+
+/// Review 2026-11-29 (6e8d8242): with paging, the end of a failed build's log (where its error is)
+/// needed up to about 21 calls, one slow model turn each. Once the command has ended, the first part
+/// comes with the last lines as `tail`, once, and the read still goes on from the part shown.
+#[test]
+fn an_ended_command_shows_its_last_lines_with_the_first_part() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let mut printed: String = (1..=600).map(|i| format!("line {i:04} of the build log\n")).collect();
+    printed.push_str("error[E0425]: cannot find value `x` in this scope\nerror: could not compile `app`\n");
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    // The paging itself, at a small part size (the default is 16 KiB since the audit of 2026-11-29).
+    job.st().tl.cfg.output_excerpt_bytes = 3072;
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
+    *run.printed.lock().unwrap() = printed.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": false, "exit_code": 101, "timed_out": false, "cancelled": false}));
+    let first = guarded(&job, &h, "command_status", json!({"id": "1"}), 2);
+    let tail = py::str_of(&first["tail"]);
+    assert!(tail.contains("error[E0425]") && tail.ends_with("could not compile `app`\n"), "{first}");
+    assert!(tail.starts_with("line ") && tail.len() < 3000, "starts at a line: {tail}");
+    assert!(!py::str_of(&first["output"]).contains("error[E0425]"), "{first}");
+    assert!(py::str_of(&first["detail"]).contains("tail"), "{first}");
+    let second = guarded(&job, &h, "command_status", json!({"id": "1"}), 3);
+    assert!(second["tail"].is_null(), "the tail is shown once: {second}");
+    let read = format!("{}{}", py::str_of(&first["output"]), py::str_of(&second["output"]));
+    assert!(printed.starts_with(&read), "the tail does not move the read");
+}
+
+/// Review 2026-11-29 (6e8d8242): command_status moved its read by the length of the decoded text,
+/// while the offsets count raw bytes; each invalid byte decodes to 3 bytes of text, so output that is
+/// not UTF-8 (binary, Latin-1) sent the read backwards and the same part came back on every call.
+#[test]
+fn output_that_is_not_utf8_is_read_to_its_end() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let mut raw: Vec<u8> = Vec::new();
+    for i in 0..200 {
+        raw.extend_from_slice(format!("row {i:03} caf").as_bytes());
+        raw.extend_from_slice(&[0xE9, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, b'\n']);
+    }
+    raw.extend_from_slice(b"DONE marker\n");
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
+    *run.raw.lock().unwrap() = raw.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let mut read = String::new();
+    let mut left = u64::MAX;
+    let mut ended = false;
+    for turn in 2..30 {
+        let part = guarded(&job, &h, "command_status", json!({"id": "1"}), turn);
+        read.push_str(&py::str_of(&part["output"]));
+        if part["more"] != json!(true) {
+            ended = true;
+            break;
+        }
+        let now = part["remaining_bytes"].as_u64().unwrap();
+        assert!(now < left, "the read moves forward: {now} after {left}");
+        left = now;
+    }
+    assert!(ended && read.ends_with("DONE marker\n"), "the end is reached: {}", &read[read.len().saturating_sub(200)..]);
+    assert_eq!(read, String::from_utf8_lossy(&raw), "every byte was read once");
 }

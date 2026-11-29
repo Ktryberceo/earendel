@@ -75,6 +75,15 @@ pub fn in_english<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
+/// `f` in English (`true`) or Italian on this thread, and the language given back after: for a text
+/// written once in both languages, so a reader can pick the one of the app's language later.
+pub fn in_language<T>(english: bool, f: impl FnOnce() -> T) -> T {
+    let before = FORCED.with(|c| c.replace(Some(english)));
+    let out = f();
+    FORCED.with(|c| c.set(before));
+    out
+}
+
 /// The Italian or the English of one text, by Earendel's language (both written at the call site).
 pub fn pick(italian: &'static str, english: &'static str) -> &'static str {
     if self::english() {
@@ -86,13 +95,10 @@ pub fn pick(italian: &'static str, english: &'static str) -> &'static str {
 
 /// The line Arc's Italian system prompt (`chat_context::ARC_SYSTEM`) gets when Earendel is in
 /// English, the same as `LANGUAGE_LINES` in scripts/context_budget.py: ARC_SYSTEM already answers
-/// in the message's language, this settles the messages that show none. "" in Italian.
+/// in the message's language, this settles the messages that show none. "" in Italian. Written in
+/// English (live test 2026-11-29: an Italian line in an English app pulled a small model to Italian).
 pub fn answer_language_line() -> &'static str {
-    if english() {
-        "Se dalla richiesta la lingua non è chiara, rispondi in inglese."
-    } else {
-        ""
-    }
+    answer_language_line_en()
 }
 
 /// The same for an English system prompt (the chat router's).

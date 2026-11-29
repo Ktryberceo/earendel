@@ -655,14 +655,14 @@ async fn review_steps(generate: &dyn Generate, request: &Value, runtime: &Value,
             let mut summary = answer["summary"].as_str().unwrap_or("").to_owned();
             if outcome == "met" && cli && evidence["state"] != "observed_pass" {
                 outcome = "insufficient";
-                summary = "Il programma è stato eseguito, ma il controllo comportamentale non ha potuto giudicare tutti i risultati.".into();
+                summary = earendel_i18n::tr("Il programma è stato eseguito, ma il controllo comportamentale non ha potuto giudicare tutti i risultati.").into();
             } else if outcome == "met" && !grounded {
                 outcome = "insufficient";
-                summary = "La revisione non ha citato riscontri verificabili nel sorgente e nelle osservazioni delle prove.".into();
+                summary = earendel_i18n::tr("La revisione non ha citato riscontri verificabili nel sorgente e nelle osservazioni delle prove.").into();
             } else if outcome == "material_problem" && ((cli && !grounded) || !quote_found(&answer["source_quote"], source)? || consequence.is_empty()
                 || requirement.is_empty() || !request.as_str().unwrap_or("").contains(requirement)) {
                 outcome = "insufficient";
-                summary = "Il revisore ha segnalato un dubbio senza collegarlo a un requisito esplicito, al codice e a una conseguenza verificabile.".into();
+                summary = earendel_i18n::tr("Il revisore ha segnalato un dubbio senza collegarlo a un requisito esplicito, al codice e a una conseguenza verificabile.").into();
             }
             let finish = outcome == "met";
             return Ok(json!({

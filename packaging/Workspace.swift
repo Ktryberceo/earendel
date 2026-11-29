@@ -473,3 +473,82 @@ func renamedTitle(_ input: String, current: String) -> String? {
     let title = oneLine(input, limit: 200)
     return title.isEmpty || title == current ? nil : title
 }
+
+/// What the window says after `earendel-setup backup native` (host/crates/setup/src/native_backup.rs):
+/// the archive's name, and how many files were not copied when some were (`skipped: N`).
+func backupSummary(status: Int32, output: String) -> (title: String, detail: String) {
+    let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    guard status == 0 else {
+        return (lines.last(where: { !$0.isEmpty }) ?? L("La copia non è riuscita."), "")
+    }
+    let path = lines.first(where: { $0.hasPrefix("backup:") }).map { $0.dropFirst("backup:".count).trimmingCharacters(in: .whitespaces) }
+    let title = path.map { L("Copia fatta: ") + URL(fileURLWithPath: $0).lastPathComponent } ?? L("Copia fatta.")
+    let skipped = lines.first(where: { $0.hasPrefix("skipped:") }).flatMap { Int($0.dropFirst("skipped:".count).trimmingCharacters(in: .whitespaces)) } ?? 0
+    let detail = skipped > 0 ? L("\(skipped) file non copiati: collegamenti, file speciali o file spariti durante la copia.") : ""
+    return (title, detail)
+}
+
+/// What `earendel-setup backup restore` answered (exit 3: the copy needs the key of the Mac that made it).
+enum RestoreOutcome: Equatable {
+    case restored(files: Int, aside: String, keyInstalled: Bool)
+    case needsKey(String)
+    /// `servicesStopped`: the restore had stopped the host and the chat (`services: stopped`), so
+    /// the app starts them again; everything it moved is back.
+    case failed(String, servicesStopped: Bool)
+}
+
+func restoreOutcome(status: Int32, output: String) -> RestoreOutcome {
+    let all = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    let stopped = all.contains("services: stopped")
+    let lines = all.filter { $0 != "services: stopped" }
+    let value = { (prefix: String) in lines.first(where: { $0.hasPrefix(prefix) }).map { $0.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces) } }
+    let reason = lines.last(where: { !$0.isEmpty }) ?? ""
+    switch status {
+    case 0:
+        guard let count = value("restored:").flatMap({ Int($0.split(separator: " ").first ?? "") }), let aside = value("aside:") else {
+            return .failed(L("Il ripristino non è riuscito."), servicesStopped: stopped)
+        }
+        return .restored(files: count, aside: aside, keyInstalled: value("key:") == "installed")
+    case 3:
+        return .needsKey(reason.isEmpty ? L("Scegli il file backup.key del Mac che ha fatto la copia.") : reason)
+    default:
+        return .failed(reason.isEmpty ? L("Il ripristino non è riuscito.") : reason, servicesStopped: stopped)
+    }
+}
+
+/// The chat page's session (`localStorage.token`, what Open WebUI keeps after its own sign-in) for
+/// the native calls, when the app has none: a sign-in refused at launch (the password changed in the
+/// chat, the chat in Docker) leaves the sidebar, Settings and the panels without a token until the
+/// person signs in on the page. Nil when the app has a token or the page holds none.
+func recoveredToken(page: Any?, chat: String) -> String? {
+    guard chat.isEmpty, let token = (page as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !token.isEmpty else { return nil }
+    return token
+}
+
+/// The state in setup's `EARENDEL_DOCKER_CHATS {"state": …}` line (mac-setup.sh import_docker_chats):
+/// the conversations of the chat in Docker wait for Docker; nil for any other line.
+func dockerChatsState(_ line: String) -> String? {
+    guard line.hasPrefix("EARENDEL_DOCKER_CHATS "), let data = line.dropFirst("EARENDEL_DOCKER_CHATS ".count).data(using: .utf8),
+          let event = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+    return event["state"] as? String
+}
+
+/// What `earendel-setup docker-chats` answered (host/crates/setup/src/docker_chats.rs).
+enum DockerChatsAnswer: Equatable {
+    case nothing, dockerMissing, dockerStopped
+    case imported(Int)
+    case failed(String)
+}
+
+func dockerChatsAnswer(status: Int32, output: String) -> DockerChatsAnswer {
+    let last = output.split(whereSeparator: \.isNewline).last.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+    guard status == 0 else { return .failed(last) }
+    switch last {
+    case "docker-chats: nothing": return .nothing
+    case "docker-chats: docker-missing": return .dockerMissing
+    case "docker-chats: docker-stopped": return .dockerStopped
+    default:
+        if last.hasPrefix("docker-chats: imported "), let count = Int(last.dropFirst("docker-chats: imported ".count)) { return .imported(count) }
+        return .failed("")
+    }
+}

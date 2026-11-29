@@ -17,6 +17,10 @@ path = "src/bin/earendel-tables-check.rs"
 # The task module on 127.0.0.1:47321 and everything around it (seam S4): edge proxy, chat agent
 # and commands, project runtime, sessions, preview, API, diagnostics, verification, setup.
 [dependencies]
+# Programs the host process starts inherit no stray descriptor (earendel-child).
+earendel-child = { path = "../child" }
+# The engine's address: one setting, one default (11434), the port the engine recorded.
+earendel-address = { path = "../address" }
 earendel-i18n = { path = "../i18n" }
 earendel-core = { path = "../core" }
 earendel-job = { path = "../job" }
@@ -52,3 +56,5 @@ unicode-normalization.workspace = true
 # on this one); the parity test compares them (a dev-dependency cycle is allowed).
 [dev-dependencies]
 earendel-setup = { path = "../setup" }
+# Reads the diagnostics archive back in the export tests (same pinned version as documents, tables).
+zip = { version = "=8.6.0", default-features = false, features = ["deflate"] }

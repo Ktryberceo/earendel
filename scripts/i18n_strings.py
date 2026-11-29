@@ -168,6 +168,9 @@ def italianish(text: str, before: str) -> bool:
     """A text the person reads: Italian words or letters, or a single word handed to a UI sink."""
     if not re.search(r'[a-zà-ù]', text) or text in NAMES:
         return False
+    core = text.strip(' ·:–—|-')
+    if core and core != text:  # «"Scarica · " + size»: the word before a separator is the text
+        return italianish(core, before)
     if _SINKS.search(before) and text not in NAMES and re.match(r'^[A-ZÀ-Ù][a-zà-ù]+[a-zà-ù…]*$', text):
         return True
     if _CODE.search(text) and not _ITALIAN.search(text):
@@ -249,7 +252,8 @@ SETUP_MODEL = PACKAGING / 'SetupModel.swift'
 # What the first-start window shows (setup-runner forwards these lines; SetupModel.swift `setupText`).
 SETUP_SCRIPT = ROOT / 'scripts' / 'mac-setup.sh'
 SETUP_RUST = [ROOT / 'host' / 'crates' / 'setup' / 'src' / 'prepare_models.rs',
-              ROOT / 'host' / 'crates' / 'engine' / 'src' / 'pull.rs']
+              ROOT / 'host' / 'crates' / 'engine' / 'src' / 'pull.rs',
+              ROOT / 'host' / 'crates' / 'engine' / 'src' / 'downloads.rs']
 _SETUP_ITALIAN = re.compile(r'[àèéìòù«»]|\b(il|la|le|di|che|non|per|un|una|con|questo|questa|premi|scarico|carico|'
                             r'pronto|pronti|preparo|controllo|avvio|aspetto|sistemo|ricerca|chat|scaricato|caricato|installato|aggiorno|'
                             r'memoria|modelli|motore|servizi|pacchetto|manca|richiede)\b', re.I)
@@ -326,15 +330,19 @@ def table(path: Path = TABLE) -> dict[str, str]:
 
 
 OFFERS = Path(__file__).resolve().parents[1] / 'host/crates/engine/src/offers.rs'
+PRICES = Path(__file__).resolve().parents[1] / 'host/crates/engine/src/cloud/prices.rs'
 
 
 def catalog_keys() -> list[str]:
     """The engine catalog's texts the app shows through `catalogText` (Settings › Models): each
-    model's description and the badges, written in Italian in offers.rs."""
+    model's description and the badges, written in Italian in offers.rs; and each cloud model's line
+    in the verified price table, prices.rs (Settings › Cloud, CloudModels.swift)."""
     src = OFFERS.read_text()
     abouts = [json.loads('"' + m + '"') for m in re.findall(r'about: "((?:[^"\\]|\\.)*)"', src)]
     badges = re.findall(r'badges\.push\("([^"]+)"\.into\(\)\)', src) + ['Contesto 256K pieno']
-    return abouts + badges
+    prices = PRICES.read_text().split('#[cfg(test)]')[0]
+    cloud = [json.loads('"' + m + '"') for m in re.findall(r'm\(\w, "[^"]*", "[^"]*", "((?:[^"\\]|\\.)*)"', prices)]
+    return abouts + badges + list(dict.fromkeys(cloud))
 
 
 def used_keys() -> dict[str, list[str]]:

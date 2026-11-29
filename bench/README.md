@@ -111,11 +111,11 @@ turn), or `null` when the engine did not say.
 Since 2026-10-28 runner lines also carry:
 
 - `labelled_verified` (bool): whether the app would have opened the delivery with "Progetto
-  verificato", computed by `developer_checker.labelled_verified(job_result)`, the same function the
-  chat uses (job ok, no open review concern, acceptance state `observed_pass`);
+  verificato", computed by `labelled_verified` in `bench/run.py` (the old chat's rule: job ok, no
+  open review concern, acceptance state `observed_pass`; always false since 2026-11-25);
 - `acceptance`: `{"state": "observed_pass" | "reserved", "reason": <code or null>}` from the job's
   acceptance checker, or `null` when the job carried none;
-- `contract: false` when the run used `--no-contract` (the job without `contract_first`).
+- `contract: false` on older lines run with `--no-contract` (an option of the removed Python job).
 
 A **false accept** is a run labelled verified that the hidden verifier rejected (verdict `fail`,
 or an outcome later corrected to `false_pass`). `bench/report.py` prints, per model and overall,
@@ -132,18 +132,26 @@ instead.
 ## Running
 
 ```bash
-/opt/homebrew/bin/python3 -B bench/run.py --task <id|id,id|quick|all> --model qwen3.8:27b-q4_K_M --loop tool --offline
+/opt/homebrew/bin/python3 -B tests/rust_port/bench/run_rust.py --task <id|id,id|quick|all> --model qwen3.8:27b --loop tool --offline
 /opt/homebrew/bin/python3 bench/report.py            # pass rate + frontier per domain x model x loop
 ```
 
+The job runs in Rust: `run_rust.py` builds `earendel-job-runner` from the checkout (or takes
+`EARENDEL_JOB_RUNNER`) and hands it to `bench/run.py`'s `run_task`, which does everything around
+the job (task loading, locks, verifier, classification, evidence). Lines go to
+`docs/rust-migration/bench/rust-results.jsonl` with `"host": "rust"`, evidence to
+`output/rust-migration/bench-rust/`. Since 2026-11-29 `bench/run.py` runs no job by itself: the
+Python job, its chat-task path, `--docker` and `--no-contract` left the repository with the frozen
+Python host, and `python3 bench/run.py` alone stops with a message naming `run_rust.py`. Chat-kind
+tasks are skipped: the Rust runner runs developer jobs only.
+
 - Use Python ≥ 3.11 (LEARNINGS: `python3` can be Xcode's 3.9). Run in the background with a log
   file: one task costs 20–60 minutes on Medium.
-- The job is the app's own: `developer_runtime.developer_job_class` with the engine setting forced
-  to the loop (`tool` → tool loop + reviewer v2, Heavy reviewing when installed; `plan` → the
-  single-JSON plan actor), the same workspace sandbox, 3600 s limit and prerequisites.
+- The job is the app's own Rust job (`host/crates/job`, `job_runner.rs`) with the engine forced to the
+  loop, the same workspace sandbox, time limit and prerequisites.
 - After the job, the hidden verifier runs on `project/` from outside the model's view — also after
   a failed job when sources exist, for diagnosis; that never turns a failure into a pass.
-- Evidence: `output/bench/<date>/<task>-<model>-<loop>[-N]/` in the primary checkout (`run.json`,
+- Evidence: `output/rust-migration/bench-rust/<date>/<task>-<model>-<loop>[-N]/` in the primary checkout (`run.json`,
   `job.json`, `history.json`, `transcript.json`, `progress.log`, `project/`, `verifier/`,
   `engine-errors.json` with the Ollama `server.log` error lines written during the run).
 - The runner refuses to start while another inference run is active (process check and a lock in
@@ -154,38 +162,11 @@ instead.
   cannot be nested, so the runner cannot wrap itself.)
 - Audited tasks are skipped: without a hidden verifier they cannot produce a bench PASS.
 
-### Claude actor: the environment limit
-
-```bash
-/opt/homebrew/bin/python3 -B bench/tools/claude_actor.py --task <id|id,id|quick> [--model claude-opus-5-5]
-```
-
-The same task, job and hidden verifier, with a capable outside model in the actor's place
-(`docs/research/claude-in-earendel/`). `bench/tools/earendel_bridge.py` runs the app's own developer
-job; every host step (brief, acceptance, review) still runs on the local Heavy model. Only the
-actor's turns come from a headless `claude -p` agent, which:
-
-- has **no built-in tool** (`--tools ""`, `--restricted`, `--strict-mcp-config`, `dontAsk`): its only
-  tools are an MCP server in `claude_actor.py` exposing `show`, `reply` and `write_gaps`. No shell, no
-  file system, no web; it never sees the task folder, verifiers, references or earlier evidence;
-- gets the situation prompt of the manual runs (`PROMPT` in `claude_actor.py`) and Arc's turn budget;
-- is **audited** after every run: if the session was offered any other tool, or used one, the line's
-  outcome is `invalid` (kept, never counted).
-
-The line carries `actor: "claude"`, `model` (the Claude model id), `host_model`, `rounds` (job turns),
-`minutes`, the verifier verdict, `audit`, `agent_turns`, `cost_usd` and `gaps` (the agent's report of
-what Earendel did not give it). Evidence adds `agent-stream.jsonl` (the agent's session),
-`agent-calls.jsonl`, `exchange/`, `audit.json` and `gaps.md`.
-
-**What the numbers mean.** A Claude-actor PASS where Heavy fails means the environment is sufficient
-and the gap is the local model's. A Claude-actor FAIL means the environment (tools, brief, host gates,
-feedback) or the task blocks even a capable model: read its `gaps.md` first. The Claude line is a
-diagnostic, never Arc's score: Earendel stays offline, and `report.py` shows it as its own model row.
-Each run uses the founder's Claude subscription: one run per task unless a run is invalid.
-Matrix: `docs/research/claude-in-earendel/matrix.md`.
-
-`tests/developer_evaluation.py` still runs single legacy cases (U01–U05) with other actors
-(`--actor goose|codex|opencode`).
+The Claude-actor runner (`bench/tools/claude_actor.py` and `earendel_bridge.py`), the chat routing
+evaluator (`bench/routing/evaluate.py`) and the legacy `tests/developer_evaluation.py` drove the
+Python job or chat agent and left with them (2026-11-29). Their past lines and the routing request
+sets in `bench/routing/` stay as data; `bench/tools/claude_matrix.py` still tabulates the recorded
+Claude-actor lines.
 
 ## Versions
 

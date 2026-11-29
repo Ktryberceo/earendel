@@ -184,7 +184,7 @@ fn product_code(src: &str) -> String {
         let start = at + j;
         let after = &src[start + 12..];
         let head = after.trim_start();
-        let is_mod = head.starts_with("mod ") || head.starts_with("pub mod ");
+        let is_mod = head.starts_with("mod ") || head.starts_with("pub mod ") || head.starts_with("pub(crate) mod ");
         let open = after.find(['{', ';']).map(|k| start + 12 + k);
         match open {
             Some(o) if is_mod && src.as_bytes()[o] == b'{' => {
@@ -268,6 +268,8 @@ const TABLES: &[(&str, &str, usize)] = &[
     ("host/src/routines/schedule.rs", "DAY_NAMES", 1),
     ("host/src/capabilities.rs", "GROUPS", 1),
     ("host/src/capabilities.rs", "ENTRIES", 0),
+    ("host/src/connectors.rs", "DESCRIPTIONS", 2),
+    ("host/src/external/acp.rs", "STEPS", 1),
 ];
 
 /// A key handed to `tr` / `trf!` and where.
@@ -408,7 +410,22 @@ fn same_values(key: &str, english: &str, formatted: bool) -> Result<(), String> 
         }) {
             return Err(format!("trf! key uses a named value {{{named}}}: pass it as an argument"));
         }
-        let count = it.len();
+        // The values the Italian takes: `{}` in order, `{N}` by number (`{0}` twice is one value).
+        let indices = |ps: &[String]| -> Result<BTreeSet<usize>, String> {
+            let mut next = 0;
+            let mut out = BTreeSet::new();
+            for p in ps {
+                let index = p.split(':').next().unwrap();
+                out.insert(if index.is_empty() {
+                    next += 1;
+                    next - 1
+                } else {
+                    index.parse::<usize>().map_err(|_| format!("named value {{{p}}}"))?
+                });
+            }
+            Ok(out)
+        };
+        let count = indices(&it)?.len();
         let mut next = 0;
         let mut used = BTreeSet::new();
         for p in &en {
@@ -465,72 +482,94 @@ fn the_table_has_no_duplicate_or_unused_entry() {
     assert!(unused.is_empty(), "entries no code uses any more:\n{}", unused.join("\n"));
 }
 
-/// Files whose person-facing texts are all translated: an Italian-looking literal there must go
-/// through `tr`/`trf!` (or be a `const` handed to `tr`), or be listed in `KEEP` with its reason
-/// (a model prompt, a pattern matched in input, a value another program compares).
-const DONE: &[&str] = &[
-    "core/src/reasoning.rs",
-    "host/src/chat_commands.rs",
-    "host/src/capabilities.rs",
-    "host/src/developer_runtime.rs",
-    "host/src/developer_runtime/owned.rs",
-    "host/src/developer_runtime/live.rs",
-    "host/src/personal_memory.rs",
-    "host/src/routines/schedule.rs",
-    "host/src/cloud_gate.rs",
-    "host/src/heavy_model.rs",
-    "host/src/task_loop/completion.rs",
-    "host/src/task_loop/recall.rs",
-    "host/src/task_loop/artifacts.rs",
-    "job/src/developer_checker.rs",
-    "engine/src/plan.rs",
-    "engine/src/policy.rs",
-    "engine/src/facade.rs",
-    "engine/src/cloud/mod.rs",
-    "engine/src/cloud/chatgpt.rs",
-    "engine/src/cloud/usage.rs",
-    "engine/src/cloud/anthropic.rs",
-    "host/src/cloud_projects.rs",
-    // What the person reads around a job (collaudo 2026-11-26: Italian reached the English app from
-    // files this list did not cover: the Agenti panel's «Nessun agente al lavoro», the reasons an
-    // @file was not read, the connector lines).
-    "host/src/at_references.rs",
-    "host/src/chat_server.rs",
-    "host/src/web_search.rs",
-    "host/src/developer_sessions/control.rs",
-    "host/src/developer_runtime/queue.rs",
-    "host/src/developer_runtime/jobs.rs",
-    "host/src/developer_runtime/learn.rs",
-    "host/src/task_loop/workspace.rs",
-    "host/src/task_loop/handle.rs",
-    "host/src/task_loop/turns.rs",
-    "host/src/task_loop/runtime_env.rs",
-    "host/src/task_loop/rea_env.rs",
-    "host/src/task_loop/view.rs",
-    "host/src/task_loop/web.rs",
-    "host/src/task_loop/state.rs",
-];
-
-/// (file, literal prefix) of Italian literals in DONE files that stay Italian on purpose.
+/// (file, literal prefix) of Italian literals in shipped files that stay Italian on purpose.
 const KEEP: &[(&str, &str)] = &[
-    // Model prompts: what Arc's model reads, not what the person reads.
-    ("engine/src/cloud/anthropic.rs", "Rispondi solo con un oggetto JSON valido"),
-    ("core/src/reasoning.rs", "Calcolo non verificato da Earendel."),
-    ("core/src/reasoning.rs", "La richiesta REA è gestita dal job host"),
-    ("host/src/chat_commands.rs", "\n[Prime righe di {name}"),
-    ("host/src/chat_commands.rs", "[La risposta in chat legge"),
-    ("host/src/chat_commands.rs", " Gli allegati in in/ sono"),
-    ("host/src/chat_commands.rs", "[Versione attuale del programma"),
-    ("host/src/chat_commands.rs", "[Testo esatto di {name}"),
-    ("host/src/personal_memory.rs", "Cosa la persona ha chiesto di ricordare"),
-    ("host/src/personal_memory.rs", "Propone una voce per la Memoria"),
-    ("host/src/personal_memory.rs", "Usalo quando la persona chiede"),
-    ("host/src/personal_memory.rs", "(preferenze, strumenti, come lavora)"),
-    ("host/src/personal_memory.rs", "Non serve quando il sistema dice"),
-    ("host/src/personal_memory.rs", "<memoria>The person asked"),
+    // Code and data another program reads, not text (Python source, «del» is a keyword).
+    ("host/src/connectors/desktop.rs", "import sys\n"),
+    ("host/src/literal_input.rs", "\nfunction earendelLiteralCandidate"),
+    // Words matched in the person's question.
+    ("core/src/calculator.rs", "moltiplicato per"),
+    ("core/src/calculator.rs", "diviso per"),
+    // A thinking level carries its Italian and its English side by side (`it`/`en`, `hint_it`/`hint_en`).
+    ("core/src/thinking.rs", "pensa quanto gli serve"),
+    ("core/src/thinking.rs", "ragiona di più"),
+    ("core/src/thinking.rs", "il suo predefinito"),
+    ("core/src/thinking.rs", "ragiona più a lungo"),
+    // The chat's suggestions for an Italian browser; english_prompts() writes the English ones beside them.
+    ("setup/src/pin_chat_models.rs", "Riassumi in poche frasi"),
+    ("setup/src/pin_chat_models.rs", "e dimmi solo il punto"),
+    ("setup/src/pin_chat_models.rs", "Cerca sul web e dimmi"),
+    ("setup/src/pin_chat_models.rs", "Fammi una nota"),
+    ("setup/src/pin_chat_models.rs", "Crea una nota breve"),
+    // `earendel-setup installer-io` is not run by the app (the offline installer is a design,
+    // docs/offline/installer.md); its port keeps the script's Italian.
+    ("setup/src/installer_io.rs", "Il volume montato"),
+    ("setup/src/installer_io.rs", "File di installazione già scaricato."),
+    ("setup/src/installer_io.rs", "Verifico e apro il pacchetto."),
+    ("setup/src/installer_io.rs", "Il file viene riutilizzato."),
+    ("setup/src/installer_io.rs", "Il server ha restituito"),
+    ("setup/src/installer_io.rs", "Download incompleto."),
+    ("setup/src/installer_io.rs", "Apro il pacchetto di installazione."),
+    ("setup/src/installer_io.rs", "Comando di installazione sconosciuto"),
+    // The delivery check's own probe requests and expected answers (earendel-verify): input data, the
+    // Italian answers are what they check.
+    ("verify/src/delivery.rs", ""),
+    // English with «per»: what a model reads.
+    ("sandbox/src/web.rs", "{} steps, at most"),
+    ("tables/src/lib.rs", " (one row per <{e}>;"),
+    // REA phase lines: keys of rea_job/texts.json `phases`, their English in texts_en.json (t_phase).
+    ("job/src/rea_job.rs", "Analisi statica: "),
+    // English with «per»/«con»: what the job's model reads.
+    ("job/src/developer_builder.rs", "Build them at the same time:"),
+    ("job/src/tool_loop.rs", "{which}: not in its official registry"),
+    ("job/src/tool_loop.rs", "Install libraries with the install_package tool"),
+    ("job/src/tool_loop.rs", "{head}; read_file shows it as text"),
+    // Words matched in a check's or the person's own sentence (Italian and English alike).
+    ("job/src/tool_loop.rs", "(?i)\\bcon\\s+"),
+    // The routine's mark is the same in both languages: «(Routine «name» …)».
+    ("host/src/routines/service.rs", "(Routine «"),
+    // English with «per»: protocol errors another program reads.
+    ("host/src/external/mcp_http.rs", "one JSON-RPC message per request"),
+    // A self-check's own sample answers and request (task_loop/check.rs, earendel-tables-check): input
+    // data the check feeds itself, never shown.
+    ("host/src/task_loop/check.rs", "Il casco"),
+    ("host/src/task_loop/check.rs", "Adesso cerco le informazioni"),
+    ("host/src/task_loop/check.rs", "<think>"),
+    ("host/src/bin/earendel-tables-check.rs", "analizza il file"),
+    // Words and phrases matched in the person's own messages (Italian and English alike).
+    ("host/src/chat_agent.rs", "niente codice"),
+    ("host/src/chat_agent.rs", "nessun programma"),
+    ("host/src/chat_agent.rs", "non scrivere "),
+    ("host/src/chat_agent.rs", "versione più recente"),
+    ("host/src/chat_agent.rs", "uscita più recente"),
+    ("host/src/chat_agent.rs", "non funziona"),
+    ("host/src/chat_agent.rs", "non va"),
+    ("host/src/chat_agent.rs", "non parte"),
+    ("host/src/chat_agent.rs", "non compila"),
+    ("host/src/chat_agent.rs", "non si "),
+    ("host/src/chat_agent.rs", "fai che"),
+    ("host/src/chat_agent.rs", "fa che"),
+    ("host/src/chat_agent.rs", "invece di"),
+    ("host/src/chat_agent.rs", "come lo"),
+    ("host/src/chat_agent.rs", "che ne dici di"),
+    ("host/src/chat_agent.rs", "per favore"),
+    ("host/src/chat_agent.rs", "ho bisogno"),
+    ("host/src/chat_agent.rs", "con calma"),
+    ("host/src/chat_agent.rs", "in una "),
+    ("host/src/chat_agent.rs", "solo il numero"),
+    ("host/src/chat_agent.rs", "che stampa"),
+    ("host/src/chat_agent.rs", "che restituisce"),
+    ("host/src/chat_agent.rs", "che output"),
+    ("host/src/lessons.rs", "ancora niente"),
+    ("host/src/lessons.rs", "non va"),
+    ("host/src/lessons.rs", "non funziona"),
+    ("host/src/lessons.rs", "non c'è "),
+    ("host/src/lessons.rs", "non male"),
+    ("host/src/task_loop/services.rs", "(?:puoi\\s+|per favore"),
+    ("host/src/task_loop/services.rs", "(?:(?:ok|s[iì]|bene)"),
+    // English notes to the model with «» or «per» (no Italian sentence in them).
     ("host/src/task_loop/completion.rs", "<earendel>Arc Heavy is working"),
     ("engine/src/facade.rs", "Not read: this answer already read"),
-    ("engine/src/cloud/chatgpt.rs", "{}[strumento {} con {}]"),
     // Patterns matched in the person's own words (Italian and English alike).
     ("core/src/reasoning.rs", "(?i)(?:nel documento|nel file"),
     ("host/src/developer_runtime.rs", "(?:puoi\\s+|per favore"),
@@ -545,16 +584,16 @@ const KEEP: &[(&str, &str)] = &[
     ("host/src/personal_memory.rs", "tieni a mente che "),
     ("host/src/personal_memory.rs", "per favore"),
     ("host/src/personal_memory.rs", "per piacere"),
+    // Matched in the engine's own download error texts (network_failure), never shown on their own.
+    ("engine/src/facade.rs", " non raggiungibile ("),
     // Logs (engine.log, stderr) and Python-compatible exception texts.
     ("host/src/personal_memory.rs", "[earendel] memoria:"),
     ("host/src/developer_runtime/owned.rs", "cannot unpack non-iterable"),
     ("engine/src/policy.rs", "{} was waiting for memory"),
-    // What Arc's chat model reads about an @file (it tells the person in the person's language).
-    ("host/src/at_references.rs", "[@{path}: non letto"),
-    ("host/src/at_references.rs", "[Testo di @{path}"),
-    ("host/src/at_references.rs", " (solo l'inizio)"),
+    // facade.rs `network_failure`: matches the download error the pull writes (its own text is
+    // translated where it is written); never shown.
+    ("engine/src/facade.rs", " non raggiungibile ("),
     ("host/src/at_references.rs", "checked non-empty"),
-    ("host/src/web_search.rs", "[Sito ufficiale del progetto]"),
     // handle.rs: the job phase's Italian names, matched to their English beside them (`if en`).
     ("host/src/task_loop/handle.rs", "Progetto: preparo gli strumenti"),
     ("host/src/task_loop/handle.rs", "Progetto: genero le modifiche"),
@@ -566,6 +605,36 @@ const KEEP: &[(&str, &str)] = &[
     ("host/src/task_loop/handle.rs", "Arc legge il documento: {} di {} token"),
 ];
 
+/// Whether the literal at `at` is inside `const NAME … ;` and the file also has `const NAME_EN`.
+fn has_english_twin(code: &str, at: usize) -> bool {
+    let Some(start) = code[..at].rfind("const ") else { return false };
+    let name: String = code[start + 6..].chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
+    if name.is_empty() {
+        return false;
+    }
+    // The declaration ends at the first `;` outside a literal after its `=` (a `[T; N]` type has one before).
+    let lits = literals(code);
+    let Some(eq) = code[start..].find('=') else { return false };
+    let mut i = start + eq;
+    while i < code.len() {
+        if let Some(l) = lits.iter().find(|l| l.start == i) {
+            i = l.end;
+            continue;
+        }
+        if code.as_bytes()[i] == b';' {
+            break;
+        }
+        i += 1;
+    }
+    // `NAME_EN` itself is the English twin.
+    at < i && (name.ends_with("_EN") || code.contains(&format!("const {name}_EN:")) || code.contains(&format!("static {name}_EN:")))
+}
+
+/// A regular expression matched in the person's words (Italian and English alike), not a text anyone reads.
+fn pattern(text: &str) -> bool {
+    ["(?:", "(?i)", "(?!", "(?=", "(?P<", "\\b", "\\s", "\\w", "[^"].iter().any(|p| text.contains(p))
+}
+
 fn italian_looking(text: &str) -> bool {
     const WORDS: &[&str] = &[
         "il", "lo", "la", "le", "gli", "non", "di", "per", "che", "una", "uno", "del", "della", "nel", "con", "sono", "ho",
@@ -574,9 +643,51 @@ fn italian_looking(text: &str) -> bool {
     if !text.contains(' ') || text.len() < 4 {
         return false;
     }
-    text.chars().any(|c| "àèéìòùÈ«»".contains(c))
-        || text.split(|c: char| !c.is_alphabetic()).any(|w| WORDS.contains(&w.to_lowercase().as_str()))
+    // Words, `{…}` values left out: a format with no word of three letters («{}. «{}» id: {}») is not a text.
+    let mut bare = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('{') {
+        bare.push_str(&rest[..i]);
+        match rest[i..].find('}') {
+            Some(j) if !rest[i..i + j].contains(char::is_whitespace) => rest = &rest[i + j + 1..],
+            _ => {
+                bare.push('{');
+                rest = &rest[i + 1..];
+            }
+        }
+    }
+    bare.push_str(rest);
+    // «non-empty» is one English word, not «non».
+    let words: Vec<&str> = bare.split(|c: char| !c.is_alphabetic() && c != '-').filter(|w| !w.is_empty()).collect();
+    if !words.iter().any(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 3) {
+        return false;
+    }
+    // Guillemets alone are no sign in an English sentence (the host quotes with «» in both languages).
+    const ENGLISH: &[&str] = &["the", "is", "are", "was", "were", "and", "with", "when", "what", "this", "that", "you", "your", "not"];
+    let english = words.iter().any(|w| ENGLISH.contains(&w.to_lowercase().as_str()));
+    text.chars().any(|c| "àèéìòùÈ".contains(c))
+        || (!english && text.chars().any(|c| "«»".contains(c)))
+        || words.iter().any(|w| WORDS.contains(&w.to_lowercase().as_str()))
 }
+
+/// Files whose Italian the native app translates where it shows it, guarded by tests/test_i18n.py
+/// instead: the setup window's lines (SetupModel.swift `setupText`, i18n_strings.SETUP_RUST) and the
+/// models' catalog and cloud price lines (`catalogText`, i18n_strings.catalog_keys).
+const APP_TRANSLATES: &[&str] = &[
+    "setup/src/prepare_models.rs",
+    "engine/src/pull.rs",
+    "engine/src/downloads.rs",
+    "engine/src/offers.rs",
+    "engine/src/cloud/prices.rs",
+    // earendel-setup backup and docker-chats: SetupModel.swift `setupLine`/`setupPatterns` translate
+    // their lines (the app also reads them to decide what to show, so they stay as written).
+    "setup/src/native_backup.rs",
+    "setup/src/docker_chats.rs",
+    "setup/src/session.rs",
+];
+
+/// Modules compiled only for tests (`#[cfg(test)] mod x;` in their parent): they never ship.
+const TEST_ONLY: &[&str] = &["host/src/chat_agent/routing_corpus.rs", "data/src/hooks.rs", "setup/src/testing.rs"];
 
 #[test]
 fn done_files_have_no_untranslated_italian() {
@@ -584,18 +695,26 @@ fn done_files_have_no_untranslated_italian() {
     let (uses, _) = uses(&sources);
     let keys: HashSet<_> = uses.iter().map(|u| u.key.as_str()).collect();
     let mut problems = Vec::new();
-    for path in DONE {
-        let s = sources.iter().find(|s| s.path == *path).unwrap_or_else(|| panic!("DONE lists a missing file {path}"));
+    let shipped: Vec<&str> = sources.iter().map(|s| s.path.as_str()).filter(|p| !TEST_ONLY.contains(p) && !APP_TRANSLATES.contains(p)).collect();
+    for path in &shipped {
+        let s = sources.iter().find(|s| s.path == *path).unwrap_or_else(|| panic!("missing file {path}"));
         for lit in literals(&s.code) {
-            if !italian_looking(&lit.value) || keys.contains(lit.value.as_str()) {
+            if !italian_looking(&lit.value) || keys.contains(lit.value.as_str()) || pattern(&lit.value) {
                 continue;
             }
             if KEEP.iter().any(|(f, prefix)| f == path && lit.value.starts_with(prefix)) {
                 continue;
             }
+            // `const NAME` with its English twin `const NAME_EN` in the same file (a model prompt
+            // picked by language where it is used).
+            if has_english_twin(&s.code, lit.start) {
+                continue;
+            }
             // `pick("italiano", "English")`: both written at the call site.
             // handle.rs's `say(italian, english)` is the same.
-            if s.code[..lit.start].trim_end().ends_with("pick(") || (*path == "host/src/task_loop/handle.rs" && s.code[..lit.start].trim_end().ends_with("say(")) {
+            // `let t = earendel_i18n::pick;` then `t("italiano", "English")`.
+            let alias = s.code.contains("let t = earendel_i18n::pick;") && s.code[..lit.start].trim_end().ends_with("t(");
+            if alias || s.code[..lit.start].trim_end().ends_with("pick(") || (*path == "host/src/task_loop/handle.rs" && s.code[..lit.start].trim_end().ends_with("say(")) {
                 continue;
             }
             let line = s.code[..lit.start].matches('\n').count() + 1;

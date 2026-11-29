@@ -52,7 +52,12 @@ enum SettingsCheck {
         expect(!settingsMenuEntries.contains { $0.italian.contains("precedente") || $0.english.isEmpty }, "the engine entry says what it does; English titles")
 
         var fixtures: [String: (Int, [String: Any]?)] = [
-            "/earendel/models/catalog": (200, ["verified_on": "2026-11-01", "offers": [
+            "/earendel/models/catalog": (200, ["verified_on": "2026-11-01", "choices": [
+                ["title": "Inkling 2 Mini", "role": "heavy", "quant": "Q8_0", "window": 262_144, "gb": 38.8, "disk_bytes": 27_820_099_264,
+                 "file": "Inkling-2-Mini-Q8_0.gguf", "fits": true, "light_beside": false, "default": true],
+                ["title": "Qwen3.6 35B-A3B", "role": "heavy", "quant": "Q8_0", "window": 262_144, "gb": 42.1, "fits": false, "light_beside": false, "default": false],
+                ["title": "Gemma 4 E4B", "role": "light", "quant": "Q8_0", "window": 32_768, "gb": 6.0, "fits": true, "light_beside": false, "default": false],
+            ], "offers": [
                 ["role": "heavy", "name": "Qwen3.6 35B-A3B", "about": "La base di Arc Heavy.", "file": "Qwen3.6-35B-A3B-Q4_K_M.gguf", "size_bytes": 21_033_759_872,
                  "license": "apache-2.0", "params": "36 miliardi, 3 attivi", "fits": true, "badges": ["Ci sta sul tuo Mac", "Contesto 256K pieno", "Consigliato"], "source": "https://huggingface.co/x"],
                 ["role": "light", "name": "Granite 4.2 8B", "file": "granite-4.2-8b-Q4_K_M.gguf", "size_bytes": 5_347_917_952, "license": "apache-2.0", "fits": false,
@@ -60,11 +65,11 @@ enum SettingsCheck {
             ]]),
             "/earendel/machine": (200, ["memory_gb": 68.72, "budget_gb": 41.23, "available_gb": 30.0, "used_gb": 11.09,
                                         "loaded": [["name": "qwen3.5:9b", "label": "Arc Light", "gb": 11.09]], "roles": []]),
-            "/earendel/status": (200, ["downloads": ["downloads_on": true, "models": [
-                ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "quant": "Q4_K_M", "ctx": 262_144,
+            "/earendel/status": (200, ["downloads": ["downloads_on": true, "working": "qwen3.6:35b-coding", "models": [
+                ["name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "state": "loaded", "usable": true, "model": "qwen3.5:9b", "title": "Qwen3.5 9B", "quant": "Q4_K_M", "ctx": 262_144,
                  "slots": 1, "path": "/Users/x/Library/Application Support/Earendel/engine/models/qwen3.5-9b.gguf", "size_bytes": 5_680_000_000],
                 ["name": "qwen3.8:27b", "label": "Arc Medium", "role": "medium", "state": "downloaded", "usable": true],
-                ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "paused", "usable": false, "quant": "Q4_K_M", "ctx": 262_144, "slots": 2],
+                ["name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "state": "paused", "usable": false, "model": "qwen3.6:35b-coding", "title": "Inkling 2 Mini", "quant": "Q4_K_M", "ctx": 262_144, "slots": 2],
             ]]]),
         ]
         var asked: [String] = []
@@ -122,22 +127,34 @@ enum SettingsCheck {
         expect(asked == ["/earendel/status", "/earendel/machine", "/earendel/models/catalog"], "asked: \(asked)")
         expect(settings.offers.map(\.name) == ["Qwen3.6 35B-A3B", "Granite 4.2 8B"] && settings.offers[0].detail.contains("Ci sta sul tuo Mac · Contesto 256K pieno")
                && settings.offers[0].detail.contains("Apache 2.0") && settings.row("offer-granite-4.2-8b-Q4_K_M.gguf") != nil, "catalog: \(settings.offers.map(\.detail))")
+        // «Modelli per questo Mac» (founder, 2026-11-29): the models that fit first, most capable first, then
+        // those that need a larger Mac; each with its facts here.
+        expect(settings.choices.map(\.title) == ["Inkling 2 Mini", "Qwen3.6 35B-A3B", "Gemma 4 E4B"], "choices: \(settings.choices.map(\.title))")
+        expect(settings.choices[0].facts == "Q8_0 · contesto 256K · 38,8 GB di memoria · 27,8 GB su disco · da solo, senza Arc Light", "facts: \(settings.choices[0].facts)")
+        let choiceIds = all(settings.pages[.models]!.first { all($0).contains { $0.identifier?.rawValue == "choices" } } ?? NSView()).compactMap { $0.identifier?.rawValue }.filter { $0.hasPrefix("choice-") }
+        expect(choiceIds == ["choice-Inkling 2 Mini", "choice-Gemma 4 E4B", "choice-Qwen3.6 35B-A3B"], "fitting first, then a larger Mac's: \(choiceIds)")
         expect(settings.localRows.map(\.title) == ["Arc Light", "Arc Medium", "Arc Heavy"], "rows: \(settings.localRows.map(\.title))")
         expect(settings.localRows[0].status == "in memoria, pronto" && settings.localRows[2].status.hasPrefix("in pausa"), "states: \(settings.localRows.map(\.status))")
-        expect(settings.localRows[0].facts.hasPrefix("qwen3.5:9b · Q4_K_M · 5") && settings.localRows[0].facts.hasSuffix("contesto 256K · 1 richiesta alla volta")
+        expect(settings.localRows[0].facts.hasPrefix("Qwen3.5 9B · Q4_K_M · 5") && settings.localRows[0].facts.hasSuffix("contesto 256K · 1 richiesta alla volta")
                && settings.localRows[0].path?.hasSuffix("qwen3.5-9b.gguf") == true, "facts: \(settings.localRows[0].facts)")
-        expect(settings.localRows[2].facts == "qwen3.6:35b-coding · Q4_K_M · contesto 256K · 2 richieste insieme" && settings.localRows[2].canDownload, "Heavy stopped: download here")
+        expect(settings.localRows[2].facts == "Inkling 2 Mini · Q4_K_M · contesto 256K · 2 richieste insieme" && settings.localRows[2].canDownload, "Heavy stopped: download here")
         // «Arc oggi usa» (approved mockup, 2026-11-04): a card per level with the model's name, size
         // and context, its state and «Cambia». final26 point 7 holds: no path, tag or quantization in
         // sight; they are a hover away.
         let card = { (role: String) in all(settings.pages[.models]![0]).first { $0.identifier?.rawValue == "model-" + role } }
         let cardTexts = { (role: String) in card(role).map { all($0).compactMap { ($0 as? NSTextField)?.stringValue ?? ($0 as? NSButton)?.title } } ?? [] }
-        expect(cardTexts("light") == ["Arc Light", "veloce, smista le richieste", "qwen3.5:9b", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
+        expect(cardTexts("light") == ["Arc Light", "veloce, smista le richieste", "Qwen3.5 9B", "5,7 GB · 256K", "in memoria", "Cambia"], "Arc Light's card: \(cardTexts("light"))")
         expect(cardTexts("medium").contains("scaricato") && cardTexts("heavy").contains("da scaricare") && cardTexts("heavy").contains("Scarica e configura")
-               && cardTexts("heavy").contains("il più grande, lavori difficili") && cardTexts("medium").contains("livello di lavoro su 64 GB"), "states and the stopped download: \(cardTexts("medium")) \(cardTexts("heavy"))")
+               && cardTexts("medium").contains("lavori e chat lunghe"), "states and the stopped download: \(cardTexts("medium")) \(cardTexts("heavy"))")
+        // Live test 2026-11-29: Medium said «working level on 64 GB» while the engine worked on Heavy. The
+        // label follows the engine's `working` model (`/earendel/downloads`).
+        expect(cardTexts("heavy").contains("livello di lavoro su questo Mac") && !cardTexts("medium").contains { $0.contains("livello di lavoro") }
+               && settings.localRows.filter(\.working).map(\.role) == ["heavy"], "the working level: \(cardTexts("medium")) \(cardTexts("heavy"))")
+        let heavyNote = all(settings.pages[.models]!.flatMap(all).first { $0.identifier?.rawValue == "offers-heavy" } ?? NSView()).compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: "\n")
+        expect(heavyNote.contains("Arc lavora su questo livello su questo Mac.") && !heavyNote.contains("Mac con più memoria"), "Heavy's block says it is the working level: \(heavyNote)")
         expect(!cardTexts("light").contains { $0.contains("/") || $0.contains("Q4_K_M") }, "the card speaks of the model, not its file")
-        expect(card("light")?.toolTip?.contains("qwen3.5:9b · Q4_K_M") == true && card("light")?.toolTip?.contains("qwen3.5-9b.gguf") == true,
-               "the tag and the file on hover: \(card("light")?.toolTip ?? "none")")
+        expect(card("light")?.toolTip?.contains("Qwen3.5 9B · Q4_K_M") == true && card("light")?.toolTip?.contains("qwen3.5:9b") == false && card("light")?.toolTip?.contains("qwen3.5-9b.gguf") == true,
+               "the model, its quantization and the file on hover, never the caller name: \(card("light")?.toolTip ?? "none")")
         // The engine's name for the model when it gives one (`title`).
         var titled = fixtures["/earendel/status"]!.1!
         var titledModels = (titled["downloads"] as! [String: Any])["models"] as! [[String: Any]]
@@ -505,9 +522,10 @@ enum SettingsCheck {
         expect(WorkspaceSettings.env(defaults) == ["LANGUAGE": "it"] && arc.terminalEnvRow.detailLabel.stringValue.contains("segreto"), "env saved, secret refused")
 
         // Modelli › Riserva: the engine's cloud configuration.
-        // Modelli › Sotto-agenti: steps, minutes and thinking in arc-settings.json, today's shown first.
+        // Modelli › Sotto-agenti: steps and thinking in arc-settings.json, today's shown first; no minutes
+        // (founder, 2026-11-29: no time cap cuts a slow model).
         settings.show(.models, pane: 2)
-        expect(arc.limitPopups["helper_turns"]?.titleOfSelectedItem == "10 (predefinito)" && arc.limitPopups["helper_minutes"]?.titleOfSelectedItem == "15 (predefinito)"
+        expect(arc.limitPopups["helper_turns"]?.titleOfSelectedItem == "10 (predefinito)" && arc.limitPopups["helper_minutes"] == nil
                && arc.helperEffort.indexOfSelectedItem == 0, "helpers as today")
         let helperTurns = arc.limitPopups["helper_turns"]!
         helperTurns.selectItem(at: helperTurns.itemArray.firstIndex { $0.representedObject as? Int == 20 }!)
@@ -550,6 +568,16 @@ enum SettingsCheck {
         let heavyDownload = all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }
         heavyDownload?.performClick(nil)
         expect(sent.contains { $0.0 == "POST" && $0.1 == "/earendel/models/download" && $0.2?["role"] as? String == "heavy" }, "Heavy's download asked: \(sent.map { ($0.1, $0.2 ?? [:]) })")
+        expect(settings.footerStatus.isHidden || !settings.footerStatus.stringValue.contains("Non scaricato"), "a started download says nothing wrong: \(settings.footerStatus.stringValue)")
+        // The engine refuses, or does not answer: the person reads why, not a card that stays the same.
+        answers["/earendel/models/download"] = (400, ["error": "unknown level"])
+        all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }?.performClick(nil)
+        expect(settings.footerStatus.stringValue == "Non scaricato: unknown level" && !settings.footerStatus.isHidden, "a refused download said: \(settings.footerStatus.stringValue)")
+        answers["/earendel/models/download"] = nil
+        answers["/earendel/downloads/resume"] = (0, nil)
+        all(settings.pages[.models]![0]).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "download-heavy" }?.performClick(nil)
+        expect(settings.footerStatus.stringValue.contains("non ha risposto") && !settings.footerStatus.isHidden, "an engine that does not answer said: \(settings.footerStatus.stringValue)")
+        answers["/earendel/downloads/resume"] = nil
         sent.removeAll()
 
         // Nel cloud (final26 point 25): key, then «Collega», the provider's models with the table's
@@ -752,8 +780,24 @@ enum SettingsCheck {
         settings.refreshModels()
         button("glm.gguf")?.performClick(nil)
         expect(sent.contains { $0.1 == "/earendel/models/download/cancel" }, "Annulla")
-        answers["/earendel/models/use"] = (200, ["applied": true])
+        // Audit 2026-11-29: «Usa per» measures the file in the engine for longer than the old 8 s; a
+        // reply that never came said «Non scelto: errore 0» while the engine went on and saved the
+        // choice. Now the measuring routes wait for it, and a missing reply reads the models again.
+        expect(WorkspaceClient.timeout(for: "/earendel/models/use") >= 150 && WorkspaceClient.timeout(for: "/earendel/models/inspect") >= 150
+               && WorkspaceClient.timeout(for: "/earendel/status") == 8 && WorkspaceClient.timeout(for: "/earendel/models/catalog") == 8,
+               "only the measuring routes wait longer")
+        answers["/earendel/models/use"] = (0, nil)
         var readsBefore = catalogReads
+        settings.useOffer("q27.gguf", role: "light")
+        let unanswered = settings.row("offer-q27.gguf")?.detailLabel.stringValue ?? ""
+        expect(catalogReads == readsBefore + 1 && !unanswered.contains("errore 0") && unanswered.contains("rileggo"),
+               "no reply: the page reads the engine again instead of declaring failure: reads \(catalogReads - readsBefore), «\(unanswered)»")
+        answers["/earendel/models/use"] = (502, ["reason": "engine_unavailable"])
+        settings.useOffer("q27.gguf", role: "light")
+        expect(settings.row("offer-q27.gguf")?.detailLabel.stringValue.contains("engine_unavailable") == true,
+               "a host refusal names its reason: \(settings.row("offer-q27.gguf")?.detailLabel.stringValue ?? "")")
+        answers["/earendel/models/use"] = (200, ["applied": true])
+        readsBefore = catalogReads
         settings.useOffer("q27.gguf", role: "medium")
         let used = sent.last { $0.1 == "/earendel/models/use" }?.2
         expect(used?["role"] as? String == "medium" && used?["gguf"] as? String == "/m/q27.gguf" && used?["mmproj"] as? String == "/m/p.gguf", "Usa per: \(used ?? [:])")
@@ -894,6 +938,29 @@ enum SettingsCheck {
         expect(SettingsConfirm.lastText.contains("il file resta sul Mac") && defaults.stringArray(forKey: ModelSearchSection.addedKey) == []
                && !searchSent.dropFirst(sentBefore).contains { $0.0 == "/earendel/models/remove" }, "an added file is only forgotten: \(SettingsConfirm.lastText)")
         SettingsConfirm.answer = nil
+        // Audit 2026-11-29: every found file was measured at once, each with its own llama-server in the
+        // engine. Now one at a time, the next after the previous answer; a missing reply to «Usa per»
+        // reads the models again (the engine may have saved the choice after all).
+        let serial = ModelSearchSection(defaults: UserDefaults(suiteName: "earendel-serial-\(UUID().uuidString)")!)
+        var held: [(String, (Int, [String: Any]?) -> Void)] = []
+        var serialReads = 0
+        serial.onLevelChanged = { serialReads += 1 }
+        serial.request = { _, path, _, done in
+            if path == "/earendel/models/found" { return done(200, ["found": [["path": "/m/a.gguf", "file": "a.gguf"], ["path": "/m/b.gguf", "file": "b.gguf"]]]) }
+            if path == "/earendel/models/inspect" { return held.append((path, done)) }
+            if path == "/earendel/models/use" { return done(0, nil) }
+            done(200, [:])
+        }
+        serial.refresh()
+        expect(held.count == 1, "one measure at a time: \(held.count) in flight")
+        let fit: [String: Any] = ["architecture": "llama", "gb": 9.5, "ctx": 131_072, "fits": ["light": true, "medium": false, "heavy": false]]
+        held.removeFirst().1(200, fit)
+        expect(held.count == 1 && serial.mine.first?["inspect"] != nil && serial.mine.last?["inspect"] == nil, "the second after the first: \(held.count)")
+        held.removeFirst().1(200, fit)
+        expect(held.isEmpty && serial.mine.allSatisfy { $0["inspect"] != nil }, "both measured")
+        all(serial.view).compactMap { $0 as? NSButton }.first { $0.identifier?.rawValue == "light|/m/a.gguf" }?.performClick(nil)
+        expect(serialReads == 1 && serial.searchRow.detailLabel.stringValue.contains("rileggo"),
+               "Usa per without a reply reads the models again: \(serialReads), «\(serial.searchRow.detailLabel.stringValue)»")
 
         // Fornitori › Endpoint personalizzati: the address first, then Collega; no budget group here.
         let custom = settings.customCloud

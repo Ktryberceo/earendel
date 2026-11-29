@@ -19,7 +19,7 @@ class WebConsole(unittest.TestCase):
         sources = [str(PACKAGING / name) for name in
                    ('WindowChrome.swift', 'Palette.swift', 'SetupModel.swift', 'SetupBackdrop.swift', 'SetupControls.swift', 'SetupView.swift',
                     'Workspace.swift', 'Downloads.swift', 'SidebarControls.swift', 'Avatars.swift', 'CloudModels.swift', 'WorkspaceViews.swift', 'DeveloperWindow.swift', 'ArcSettings.swift', 'UndoJob.swift',
-                    'VerificationWindow.swift', 'L10n.swift', 'WebConsoleCheck.swift')]
+                    'VerificationWindow.swift', 'EngineAddress.swift', 'L10n.swift', 'WebConsoleCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'web-console-check'
             built = subprocess.run(['swiftc', '-parse-as-library', '-target', 'arm64-apple-macosx13.0', '-o', str(binary), *sources,

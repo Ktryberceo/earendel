@@ -78,6 +78,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// The engine's verified catalog of equivalents, one group per level.
     private let offersSlot = NSStackView()
     private(set) var offers: [ModelOffer] = []
+    /// Every catalog model for this Mac, most capable first (`choices`, catalog.rs).
+    private(set) var choices: [ModelChoice] = []
     /// «Trova altri modelli» and «I tuoi modelli» (ModelSearch.swift).
     private(set) lazy var modelSearch = ModelSearchSection(defaults: defaults)
     private(set) var localRows: [LocalModelRow] = []
@@ -94,6 +96,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let memory = MemoryPresenter()
     let backup = SettingsControl.button(L("Fai una copia ora…"), role: .primary)
     private(set) var backupRow: SettingsRow!
+    let restore = SettingsControl.button(L("Ripristina…"))
+    private(set) var restoreRow: SettingsRow!
     private let memorySlot = NSView()
 
     // Diagnostica
@@ -132,6 +136,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var onVerify: ((NSWindow) -> Void)?
     var onExportDiagnostics: ((NSWindow) -> Void)?
     var onBackup: (() -> Void)?
+    var onRestore: (() -> Void)?
     var latestBackup: () -> String? = { nil }
     /// One GET to the host (the work window's client); tests replace it.
     var fetch: (String, @escaping (Int, [String: Any]?) -> Void) -> Void = { _, done in done(0, nil) }
@@ -732,8 +737,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func backupPage() -> NSView {
         wire(backup, #selector(backupPressed(_:)))
         backupRow = SettingsRow("backup", control: backup)
+        wire(restore, #selector(restorePressed(_:)))
+        restoreRow = SettingsRow("restore", control: restore)
         return SettingsPageView(title: L("Copia di sicurezza"), summary: L("In Application Support/Earendel/backups. La chat resta aperta; i modelli restano dove sono."), groups: [
-            SettingsGroup(L("Copia di sicurezza"), [backupRow]),
+            SettingsGroup(L("Copia di sicurezza"), footnote: L("La copia si apre solo con la sua chiave, Application Support/Earendel/backup.key, che non è nell’archivio: se porti la copia fuori dal Mac, porta anche la chiave."), [backupRow, restoreRow]),
         ])
     }
 
@@ -1021,25 +1028,40 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                                  footnote: L("Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac."),
                                  style: .list(symbol: "arrow.down.circle", tag: offers.isEmpty ? nil : "\(offers.count)", accessory: nil),
                                  offers.isEmpty ? [settingsState(L("Il catalogo arriva dal motore appena è pronto."))] : [])
-        let column = NSStackView(views: [head])
+        let column = NSStackView(views: [])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = SettingsStyle.groupSpacing
         column.identifier = NSUserInterfaceItemIdentifier("offers")
+        // Founder, 2026-11-29: every catalog model this Mac can run, the most capable first (the rank the
+        // engine's plan uses), and below those that need a larger Mac; the default is the first.
+        if !choices.isEmpty {
+            let fit = choices.filter { $0.fits }, larger = choices.filter { !$0.fits }
+            let rows = fit.map(choiceRow) + larger.map(choiceRow)
+            let group = SettingsGroup(L("Modelli per questo Mac"),
+                                      footnote: L("Dal più capace. Il primo è quello predefinito; puoi sceglierne un altro che entra. Memoria e contesto vengono dalle misure del motore su questo Mac."),
+                                      style: .list(symbol: "cpu", tag: "\(fit.count)", accessory: nil), rows)
+            group.identifier = NSUserInterfaceItemIdentifier("choices")
+            column.addArrangedSubview(group)
+            group.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        }
+        column.addArrangedSubview(head)
         head.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         // Prova guidata 2026-11-27 (defect 9): «dividere meglio Arc Light, Medium e Heavy». Each level
         // is a block of its own: a heading larger than its models' names, what the level is for (the
         // founder's slots, AGENTS.md §9), the model it uses now, then its models with that one first.
         let notes = ["light": L("Il livello veloce: risponde in chat e smista le richieste."),
-                     "medium": L("Il livello di lavoro su un Mac da 64 GB: lavori e chat lunghe."),
-                     "heavy": L("Il livello più grande: per i Mac con più memoria e i lavori più difficili.")]
+                     "medium": L("Il livello di mezzo: lavori e chat lunghe."),
+                     "heavy": L("Il livello più grande: i lavori più difficili.")]
         let symbols = ["light": "hare", "medium": "gauge.with.dots.needle.50percent", "heavy": "cpu"]
         for role in ["light", "medium", "heavy"] {
             let usesIt = { (offer: ModelOffer) in offer.usedBy == role }
             let members = offers.filter { $0.tier == role && usesIt($0) } + offers.filter { $0.tier == role && !usesIt($0) }
             guard !members.isEmpty else { continue }
             let current = offers.first(where: usesIt)?.name ?? localRows.first { $0.role == role }?.model ?? ""
-            let note = [notes[role] ?? "", current.isEmpty ? "" : L("In uso: \(current)")].filter { !$0.isEmpty }.joined(separator: "\n")
+            // The level the engine works on says so (live test 2026-11-29), never by a fixed Mac size.
+            let working = localRows.first { $0.role == role }?.working == true ? L("Arc lavora su questo livello su questo Mac.") : ""
+            let note = [notes[role] ?? "", working, current.isEmpty ? "" : L("In uso: \(current)")].filter { !$0.isEmpty }.joined(separator: "\n")
             let group = SettingsGroup(L("Arc \(levelName(role))"), footnote: note,
                                       style: .list(symbol: symbols[role], tag: tierSizeRange(members), accessory: nil), members.map(offerRow))
             group.header.font = .systemFont(ofSize: 19, weight: .bold)
@@ -1051,6 +1073,29 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             group.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
         fill(offersSlot, column)
+    }
+
+    /// One model of «Modelli per questo Mac»: its facts here, «Predefinito» or «Serve un Mac più grande», and the
+    /// same action as its catalog row (`offerRow`), found by its file.
+    private func choiceRow(_ choice: ModelChoice) -> NSView {
+        var badges: [SettingsBadge] = [SettingsBadge(L("Arc \(levelName(choice.role))"))]
+        if choice.isDefault { badges.append(SettingsBadge(L("Predefinito"), tone: .accent)) }
+        if !choice.fits { badges.append(SettingsBadge(L("Serve un Mac più grande"), tone: .neutral)) }
+        var control: NSView = NSView()
+        if choice.fits, let offer = offers.first(where: { $0.file == choice.file }) {
+            if let title = offer.actionTitle {
+                let ready = offer.installed || offer.arcLevel != nil
+                let action = offer.downloading ? #selector(cancelOfferPressed(_:)) : ready ? #selector(useOfferPressed(_:)) : #selector(downloadOfferPressed(_:))
+                let button = SettingsControl.button(title, role: ready ? .primary : .normal, self, action) as! SettingsButton
+                button.identifier = NSUserInterfaceItemIdentifier(offer.file)
+                control = button
+            } else {
+                control = SettingsBadge(offer.stateText, tone: .good, symbol: "checkmark")
+            }
+        }
+        let row = SettingsRow(title: choice.title, detail: choice.facts, control: control, below: SettingsBadge.row(badges), accessory: nil)
+        row.identifier = NSUserInterfaceItemIdentifier("choice-" + choice.title)
+        return row
     }
 
     /// One catalog model: its name («Consigliato» beside it), what it is, its size and badges, and
@@ -1134,7 +1179,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 guard let self else { return }
                 if code != 200 {
                     self.useAfterDownload[offer.file] = nil
-                    return self.sayOffer(offer.file, L("Non partito: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                    return self.sayOffer(offer.file, L("Non partito: \(engineReason(code, value))"), problem: true)
                 }
                 self.followDownloads()
             }
@@ -1166,7 +1211,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             self?.arc.request("POST", "/earendel/models/remove", ["gguf": path]) { code, value in
                 guard let self else { return }
                 if code != 200 {
-                    self.sayOffer(file, L("Non rimosso: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                    self.sayOffer(file, L("Non rimosso: \(engineReason(code, value))"), problem: true)
                 } else if value?["waiting"] as? Bool == true {
                     self.sayOffer(file, L("Si rimuove appena finisce il lavoro in corso; intanto Arc \(level ?? "") torna al modello di Arc."))
                 } else {
@@ -1208,7 +1253,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 self.sayOffer(offer.file, levelChangeText(value, level: level, model: offer.name))
                 self.refreshModels()
             } else {
-                self.sayOffer(offer.file, L("Non scelto: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                self.sayOffer(offer.file, levelUseFailure(code, value), problem: true)
+                // No reply at all: the engine may still have saved the choice, so the page reads it again.
+                if code == 0 { self.refreshModels() }
             }
         }
     }
@@ -1296,6 +1343,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             self?.showMachine(code == 200 ? MachineInfo(value) : nil)
         }
         fetch("/earendel/models/catalog") { [weak self] code, value in
+            self?.choices = code == 200 ? ModelChoice.list(value) : []
             self?.showOffers(code == 200 ? ModelOffer.list(value) : [])
         }
         modelSearch.refresh()
@@ -1354,14 +1402,30 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// when it is downloaded only when chosen (Heavy on a 64 GB Mac); the row shows the new state.
     @objc func downloadModelPressed(_ sender: Any?) {
         let role = (sender as? NSView)?.identifier?.rawValue.replacingOccurrences(of: "download-", with: "") ?? ""
-        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] _, _ in
+        arc.request("POST", "/earendel/downloads/resume", [:]) { [weak self] resumed, resumeAnswer in
             guard let self else { return }
-            guard !role.isEmpty else { return self.refreshModels() }
-            self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] _, _ in self?.refreshModels() }
+            // The level's download is asked even when the resume was refused, as before (the two
+            // routes are gated apart); the person reads the download's refusal, else the resume's.
+            guard !role.isEmpty else {
+                if resumed != 200 { self.sayDownloadFailure(resumed, resumeAnswer) }
+                return self.refreshModels()
+            }
+            self.arc.request("POST", "/earendel/models/download", ["role": role]) { [weak self] code, value in
+                if code != 200 { self?.sayDownloadFailure(code, value) } else if resumed != 200 { self?.sayDownloadFailure(resumed, resumeAnswer) }
+                self?.refreshModels()
+            }
         }
+    }
+
+    /// A download the engine refused or did not answer: why, where the person reads it (a 200 with
+    /// `started: false` is a level already downloading or downloaded, not a failure).
+    private func sayDownloadFailure(_ code: Int, _ value: [String: Any]?) {
+        if code == 0 { return say(L("Il motore non ha risposto: il download non è partito. Riprova tra poco."), problem: true) }
+        say(L("Non scaricato: \(engineReason(code, value))"), problem: true)
     }
     @objc func openProjectsPressed(_ sender: Any?) { onOpenProjects?() }
     @objc func backupPressed(_ sender: Any?) { onBackup?() }
+    @objc func restorePressed(_ sender: Any?) { onRestore?() }
     @objc func verifyPressed(_ sender: Any?) { if let window { onVerify?(window) } }
     @objc func exportDiagnosticsPressed(_ sender: Any?) { if let window { onExportDiagnostics?(window) } }
 

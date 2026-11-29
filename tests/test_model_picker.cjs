@@ -41,6 +41,8 @@ class El {
   get id() { return this.attributes.id; }
   set id(v) { this.attributes.id = v; }
   appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  insertBefore(c, ref) { c.parentNode = this; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; }
+  removeAttribute(k) { delete this.attributes[k]; }
   remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((x) => x !== this); this.parentNode = null; }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
   set textContent(v) { this._text = v; this.children = []; }
@@ -72,7 +74,7 @@ function selector(ids) {
     new El('div', { class: 'flex flex-1 flex-col gap-1.5 overflow-hidden' }, [
       new El('div', { class: 'flex items-center gap-2 overflow-hidden' }, [
         new El('div', { class: 'flex items-center min-w-fit' }, [new El('img', { class: 'flex size-4 items-center rounded-full' })]),
-        new El('div', { class: 'flex min-w-0 items-center' }, [new El('div', { class: 'line-clamp-1' })]),
+        new El('div', { class: 'flex min-w-0 items-center' }, [new El('div', { class: 'flex' }, [new El('div', { class: 'line-clamp-1' })])]),
       ]),
     ]),
   ]));
@@ -87,16 +89,22 @@ function selector(ids) {
 
 const MODELS = ['qwen3.5:9b', 'qwen3.8:27b', 'qwen3.6:35b-coding', 'cloud/anthropic/claude-opus-5-5', 'cloud/chatgpt/gpt-6.1-terra'];
 
-function load() {
+function load(extra = {}) {
   const body = new El('body');
   const head = new El('head');
   const ui = selector(MODELS);
   body.appendChild(ui.portal);
   const window = new El('window');
   const chosen = [];
-  // Open WebUI's own handlers: the search filters (Fuse), Enter picks the first match.
+  // Open WebUI's own handlers: the search filters (Fuse) and Enter picks the highlighted row, which
+  // is the ranking's first row and, before the filter has run, still the old first row; a click on a
+  // row picks that row.
   ui.input.addEventListener('input', () => { ui.searched = ui.input.value; });
-  ui.input.addEventListener('keydown', (e) => { if (e.code === 'Enter') chosen.push(ui.input.value); });
+  ui.input.addEventListener('keydown', (e) => { if (e.code === 'Enter') chosen.push(ui.rows[0].getAttribute('data-value')); });
+  for (const row of ui.rows) {
+    row.addEventListener('click', () => chosen.push(row.getAttribute('data-value')));
+    row.click = function () { this.dispatchEvent(new Event('click', { bubbles: true })); };
+  }
   const document = {
     documentElement: body, head, body,
     getElementById: (id) => body.all().find((e) => e.id === id) || head.all().find((e) => e.id === id) || null,
@@ -113,6 +121,7 @@ function load() {
   const context = {
     window, document, fetch, Event, KeyboardEvent: Event, setTimeout, Date, Math, Number, Object, Array,
     localStorage: { getItem: () => 'token' }, MutationObserver: class { observe() {} },
+    ...extra,
   };
   vm.runInNewContext(section, context);
   return { ui, window, document, chosen, Event, picker: window.__earendelPicker };
@@ -151,7 +160,7 @@ test('a provider in the rail searches the menu, so its own list and keys stay in
   assert.ok(ui.box.querySelector('[role=listbox]') === ui.list && ui.rows.every((r) => r.parentNode === ui.list && r.style.display !== 'none'));
 });
 
-test('⌘1…⌘9 show beside the first nine and choose through the menu’s own Enter', async () => {
+test('⌘1…⌘9 show beside the first nine and choose that model’s own row', async () => {
   const { ui, picker, window, chosen, Event } = load();
   picker.ensure();
   await settle();
@@ -160,13 +169,25 @@ test('⌘1…⌘9 show beside the first nine and choose through the menu’s own
   window.dispatchEvent(key);
   assert.ok(key.defaultPrevented, 'the app does not also get it');
   await settle();
-  assert.deepEqual(chosen, ['cloud/anthropic/claude-opus-5-5'], 'searched by id, picked with Enter');
+  assert.deepEqual(chosen, ['cloud/anthropic/claude-opus-5-5'], 'searched by id, then that exact row is picked, whatever row is highlighted');
+  assert.equal(ui.input.value, 'cloud/anthropic/claude-opus-5-5', 'through the menu’s own search');
   // The menu's own keys pass untouched; a digit without ⌘ is typing.
   for (const init of [{ key: 'ArrowDown' }, { key: 'Enter' }, { key: '4' }, { key: '9', metaKey: true }]) {
     const e = new Event('keydown', init);
     window.dispatchEvent(e);
     assert.equal(e.defaultPrevented, false, JSON.stringify(init) + ': ⌘9 has no model here, the rest are the menu’s');
   }
+});
+
+test('⌘digit whose row never appears picks nothing and leaves the search for the person', async () => {
+  const { ui, picker, window, chosen, Event } = load();
+  picker.ensure();
+  await settle();
+  ui.rows[3].remove();  // the filter left the row out, or the menu drew it elsewhere
+  window.dispatchEvent(new Event('keydown', { key: '4', metaKey: true }));
+  await new Promise((r) => setTimeout(r, 700));
+  assert.deepEqual(chosen, [], 'no other row is pressed in its place');
+  assert.equal(ui.input.value, 'cloud/anthropic/claude-opus-5-5');
 });
 
 test('with the menu closed, ⌘digits are left to the app', async () => {
@@ -201,4 +222,52 @@ test('an unchanged selector row causes no further child-list mutation', async ()
   // Replacing even identical text creates a fresh text child and wakes the observer.
   picker.ensure();
   assert.equal(replacements, 1, 'the observer must reach a stable DOM');
+});
+
+// Audit 2026-11-29: a menu box Open WebUI no longer marks «z-40» still gets the rail, and the
+// console names the control once instead of failing in silence.
+test('a menu box without its class name still gets the rail, said once in the console', async () => {
+  const warnings = [];
+  const { ui, picker } = load({ console: { warn: (...a) => warnings.push(a.join(' ')), error() {}, log() {} } });
+  ui.box.className = ui.box.className.replace('z-40 ', '');
+  picker.ensure();
+  await settle();
+  picker.ensure();
+  assert.ok(ui.box.querySelector('.earendel-rail'), 'the rail is in the box around the search field');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Model menu rail.*div\.z-40/);
+});
+
+// 2026-11-29 (commit 9e04fcd6 named each Arc row «Arc Heavy · Inkling 2 Mini Q8_0»): the text was cut,
+// its end wrapped onto a clipped second line and the ⌘ badge wrapped («⌘» above «3»). An Arc row
+// shows the level, then the model on a smaller, dimmer line; the badge keeps one line.
+test('an Arc row reads on two lines and its ⌘ badge stays on one', async () => {
+  const { ui, picker, window, document } = load();
+  const PARTS = { 'qwen3.6:35b-coding': { level: 'Arc Heavy', model: 'Inkling 2 Mini · Q8' } };
+  window.__earendelArcNames = { parts: (id) => PARTS[id] || null };
+  picker.ensure();
+  await settle();
+  const row = ui.rows[2];
+  const lines = row.querySelector('.earendel-arc-name');
+  assert.ok(lines, 'the Arc row has its two lines');
+  assert.deepEqual(lines.children.map((c) => c.textContent), ['Arc Heavy', 'Inkling 2 Mini · Q8']);
+  assert.ok(row.hasAttribute('data-earendel-arc'), "the menu's own one-line name is hidden by the style");
+  const name = row.querySelector('.line-clamp-1');
+  assert.equal(lines.parentNode, name.parentNode, 'inside the same tooltip target as the name');
+  assert.ok(lines.parentNode.children.indexOf(lines) < lines.parentNode.children.indexOf(row.querySelector('.earendel-jump')), 'before the badge');
+  assert.equal(ui.rows[3].querySelector('.earendel-arc-name'), null, 'other rows keep their one line');
+  const css = document.getElementById('earendel-picker-style').textContent;
+  assert.match(css, /\.earendel-jump\{[^}]*white-space:nowrap/, 'the badge never wraps');
+  assert.match(css, /\.earendel-jump\{[^}]*flex:none/, 'and keeps its size');
+  assert.match(css, /\.earendel-jump\{[^}]*align-self:center/, 'not stretched to the two lines');
+  assert.match(css, /\[data-earendel-arc\] \.min-w-0 \.line-clamp-1\{display:none\}/, 'only the name, not the size beside it');
+  assert.match(css, /\.earendel-arc-name>span\{[^}]*white-space:nowrap[^}]*text-overflow:ellipsis/, 'each line on one line, an ellipsis only when too long');
+  assert.match(css, /\.earendel-arc-name>span\+span\{[^}]*font-size:11px[^}]*opacity:/, 'the model line smaller and dimmer, in both themes');
+  // Stable: a second pass changes nothing; a row given another model loses the two lines.
+  picker.ensure();
+  assert.equal(row.querySelectorAll('.earendel-arc-name').length, 1);
+  row.setAttribute('data-value', MODELS[3]);
+  picker.ensure();
+  assert.equal(row.querySelector('.earendel-arc-name'), null);
+  assert.equal(row.hasAttribute('data-earendel-arc'), false);
 });

@@ -58,6 +58,8 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
         let name: String
         let files: Int
         let excluded: Int
+        /// What the import left out, each path with its reason (only in the import reply).
+        let leftOut: [(path: String, reason: String)]
         /// "web", "node", "python", "rust" or "other", from the copy's files (host project_kind).
         let kind: String
         var selectedData: SelectedData?
@@ -69,6 +71,10 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                   let files = SelectedData.integer(value["file_count"]),
                   let excluded = SelectedData.integer(value["excluded_count"]) else { return nil }
             self.id = id; self.name = name; self.files = files; self.excluded = excluded
+            leftOut = (value["excluded"] as? [Any] ?? []).compactMap { row in
+                guard let row = row as? [String: Any], let path = row["path"] as? String, let reason = row["reason"] as? String else { return nil }
+                return (path, reason)
+            }
             kind = value["kind"] as? String ?? "other"
             if let raw = value["selected_data"], !(raw is NSNull) {
                 guard let data = raw as? [String: Any], let selected = SelectedData(data) else { return nil }
@@ -389,9 +395,51 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                 var list = self.projects.filter { $0.id != project.id }; list.append(project)
                 self.replaceProjects(list, selectedID: project.id)
                 self.status.stringValue = L("Copia pronta: \(project.files) file, \(project.excluded) esclusi. Originale preservato.")
+                let (summary, full) = self.leftOutText(project.leftOut)
+                if !summary.isEmpty { self.status.stringValue += " " + L("Lasciati fuori: \(summary).") }
+                // Every path by name, for the person who wants the whole list.
+                self.status.toolTip = full.isEmpty ? nil : full
             } else { self.status.stringValue = self.failure(code, value) }
             self.endAction()
             if thenRefresh && (200...201).contains(code) { self.refreshProjects() }
+        }
+    }
+
+    /// What an import left out, grouped by reason: a line for the status (the first names of each
+    /// reason, then how many more) and every path by name for its tooltip.
+    private func leftOutText(_ rows: [(path: String, reason: String)]) -> (String, String) {
+        let order = ["secret", "binary", "too_large", "link", "hard_link", "not_a_file", "name_clash", "unsupported_name",
+                     "hidden", "reserved_name", "dependencies", "build_output", "version_control"]
+        var groups: [String: [String]] = [:]
+        for row in rows { groups[row.reason, default: []].append(row.path) }
+        var short: [String] = []
+        var long: [String] = []
+        for reason in order + groups.keys.filter({ !order.contains($0) }).sorted() {
+            guard let paths = groups[reason], !paths.isEmpty else { continue }
+            let label = leftOutReason(reason)
+            let first = paths.prefix(5).joined(separator: ", ")
+            short.append(label + ": " + first + (paths.count > 5 ? " " + L("e altri \(paths.count - 5)") : ""))
+            long.append(label + ":\n" + paths.map { "  " + $0 }.joined(separator: "\n"))
+        }
+        return (short.joined(separator: "; "), long.joined(separator: "\n"))
+    }
+
+    private func leftOutReason(_ reason: String) -> String {
+        switch reason {
+        case "secret": return L("file riservati (.env, chiavi, credenziali)")
+        case "binary": return L("file non di testo")
+        case "too_large": return L("testo oltre 8 MB")
+        case "link": return L("collegamenti")
+        case "hard_link": return L("file con un secondo nome altrove")
+        case "not_a_file": return L("file speciali")
+        case "name_clash": return L("nomi che differiscono solo per le maiuscole")
+        case "unsupported_name": return L("nomi che un progetto non può avere")
+        case "hidden": return L("file nascosti")
+        case "reserved_name": return L("nomi riservati a Earendel")
+        case "dependencies": return L("dipendenze installate")
+        case "build_output": return L("file generati dalla build")
+        case "version_control": return L("cronologia di versione")
+        default: return reason
         }
     }
 
@@ -743,8 +791,12 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                        "api_stop_pending": L("Arresto dell’API ancora da confermare. Riprova Stop."),
                        "project_not_found": L("La copia del progetto non è disponibile. Aggiorna l’elenco."),
                        "preview_prerequisite": L("Anteprima non avviata: verifica nel progetto i comandi frontend/API e le dipendenze locali."),
-                       "unsafe_project": L("Cartella non ammessa. Scegli un progetto Frontend o Backend senza collegamenti o file sensibili."),
-                       "project_too_large": L("Progetto oltre i limiti di importazione. Scegli una cartella sorgente più piccola."),
+                       "unsafe_project": L("Il percorso della cartella passa per un collegamento (symlink), o una sua cartella è diventata un collegamento durante la copia: Earendel non li segue. Scegli la cartella vera e riprova."),
+                       "file_too_large": L("Un file è cresciuto oltre 8 MB durante la copia. Riprova quando il progetto non cambia."),
+                       "no_sources": L("In questa cartella non ci sono file sorgente di testo da importare."),
+                       "not_a_project_folder": L("Questa cartella contiene molto più di un progetto (la cartella Inizio, un disco o una cartella principale del Mac). Scegli la cartella del progetto."),
+                       "source_changed": L("Il progetto è cambiato durante la copia. Riprova quando non lo stai modificando."),
+                       "project_operation_failed": L("Operazione sul progetto non completata. Seleziona un progetto locale valido e riprova."),
                        "workspace_busy": L("Il progetto è in lavorazione o ha un’anteprima attiva. Arrestala e attendi prima di modificare la copia dati."),
                        "data_busy": L("La copia SQLite è in lavorazione. Attendi la fine della migrazione prima di riprovare."),
                        "closed_source_required": L("Chiudi tutte le app e i processi che usano il database, poi conferma la copia del file chiuso."),
@@ -771,7 +823,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func validPreviewURL(_ url: URL) -> Bool {
         guard url.scheme == "http", url.host == "127.0.0.1", url.user == nil, url.password == nil,
               let port = url.port, (1024...65535).contains(port),
-              ![47321, 47322, 11434].contains(port) else { return false }
+              ![47321, 47322, EngineAddress.defaultPort, EngineAddress.port].contains(port) else { return false }
         return true
     }
 

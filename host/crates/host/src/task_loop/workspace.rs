@@ -468,11 +468,21 @@ pub fn connector_lines(job_calls: &[Value], chat_calls: &[Value], title: impl Fn
 // ---------------------------------------------------------------------------------------------
 // Agenti panel
 
+/// The model a level serves now as a person reads it, from the engine's `GET /earendel/downloads`
+/// («Arc Heavy · Inkling 2 Mini Q8_0»); without the engine's answer, the level («Heavy»).
+pub fn model_text(model: &str, downloads: Option<&Value>) -> String {
+    let row = downloads.and_then(|d| d["models"].as_array()).and_then(|rows| rows.iter().find(|m| m["name"] == model));
+    match row.and_then(|m| Some((m["label"].as_str()?, m["title"].as_str().filter(|t| !t.is_empty())?, m["quant"].as_str().unwrap_or("")))) {
+        Some((label, title, quant)) => format!("{label} \u{b7} {title}{}", if quant.is_empty() { String::new() } else { format!(" {quant}") }),
+        None => model_role(model).0.to_string(),
+    }
+}
+
 /// The trees the panel draws, newest job first: each row with the model's name a person reads.
-pub fn agents_payload(trees: Vec<Value>) -> Value {
+pub fn agents_payload(trees: Vec<Value>, downloads: Option<&Value>) -> Value {
     let named = |row: &mut Value| {
         let model = row["model"].as_str().unwrap_or("").to_string();
-        row["model_text"] = json!(model_role(&model).0);
+        row["model_text"] = json!(model_text(&model, downloads));
     };
     let trees: Vec<Value> = trees
         .into_iter()
@@ -565,7 +575,7 @@ fn status_turns(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
 
 /// The caller's live turns without a job board (a job's turn is its tree), as rows the panel
 /// draws in «IN CORSO»: the same turns the bar counts, so the two never disagree.
-fn chat_rows(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
+fn chat_rows(host: &Host, auth: &Headers, now: f64, downloads: Option<&Value>) -> Vec<Value> {
     caller_turns(host, auth)
         .into_iter()
         .filter(|(turn, _)| host.services.runtime.board(turn).is_none())
@@ -578,7 +588,7 @@ fn chat_rows(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
                 "role_text": "Arc",
                 "goal": pick("Risponde in chat", "Answering in chat"),
                 "model": model,
-                "model_text": model_role(&model).0,
+                "model_text": model_text(&model, downloads),
                 "status": "working",
                 "status_text": pick("Al lavoro", "Working"),
                 "elapsed_ms": get(&live, "elapsed_ms"),
@@ -660,10 +670,17 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         return writer.write(&reply(if saved { 200 } else { 500 }, json!({"seen": saved}))).await;
     }
     if method == "GET" && action == "stack" {
-        // Only a chat Open WebUI shows to this caller: turns of another account stay private.
-        let own = host.exchange("GET", &format!("/api/v1/chats/{chat_id}"), &auth, None, 3.0).await?;
-        if own.status != 200 {
-            return writer.write(&reply(404, json!({}))).await;
+        // Only a chat Open WebUI shows to this caller: turns of another account stay private. The
+        // page asks every second; Open WebUI's yes is kept a minute (audit 2026-11-29: the whole
+        // chat was fetched on every poll, with a 3 s limit). A slow or unreachable Open WebUI is a
+        // 503, not «not your chat».
+        let key = stack_owner_key(&account, &auth, chat_id);
+        if !stack_owner_known(&key) {
+            match host.exchange("GET", &format!("/api/v1/chats/{chat_id}"), &auth, None, 3.0).await {
+                Ok(own) if own.status == 200 => stack_owner_remember(key),
+                Ok(_) => return writer.write(&reply(404, json!({}))).await,
+                Err(_) => return writer.write(&reply(503, json!({"reason": "open_webui_unavailable"}))).await,
+            }
         }
         let now = monotonic();
         let turn = host.active_values().into_iter().find(|t| {
@@ -687,6 +704,30 @@ pub async fn handle_in(host: &Arc<Host>, projects: &Path, method: &str, route: &
         return writer.write(&reply(200, payload)).await;
     }
     writer.write(&reply(404, json!({}))).await
+}
+
+/// How long Open WebUI's answer «this chat is the caller's» holds for the status stack's polls.
+const STACK_OWNER_TTL: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn stack_owners() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>> {
+    static OWNERS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>> = std::sync::OnceLock::new();
+    OWNERS.get_or_init(Default::default)
+}
+
+/// The account, the caller's credentials and the chat: another token or account asks Open WebUI again.
+fn stack_owner_key(account: &Path, auth: &Headers, chat_id: &str) -> String {
+    let token = ["authorization", "cookie"].map(|name| auth.get(name).and_then(Value::as_str).unwrap_or("")).join("\n");
+    format!("{}\n{}\n{}", account.display(), pycompat::text::sha256_hex(token.as_bytes()), chat_id)
+}
+
+fn stack_owner_known(key: &str) -> bool {
+    let mut owners = lock(stack_owners());
+    owners.retain(|_, at| at.elapsed() < STACK_OWNER_TTL);
+    owners.contains_key(key)
+}
+
+fn stack_owner_remember(key: String) {
+    lock(stack_owners()).insert(key, std::time::Instant::now());
 }
 
 /// The account's boards; a running one names its chat and, once briefed, its goal.
@@ -715,8 +756,10 @@ async fn agents_route(host: &Arc<Host>, account: &Path, auth: &Headers, method: 
                 tree
             })
             .collect();
-        let mut payload = agents_payload(trees);
-        payload["chat"] = json!(chat_rows(host, auth, monotonic()));
+        let h = host.clone();
+        let downloads = tokio::task::spawn_blocking(move || h.services.heavy.downloads()).await.unwrap_or(None);
+        let mut payload = agents_payload(trees, downloads.as_ref());
+        payload["chat"] = json!(chat_rows(host, auth, monotonic(), downloads.as_ref()));
         return writer.write(&reply(200, payload)).await;
     }
     let id = route.strip_prefix("/earendel/agents/").and_then(|r| r.strip_suffix("/stop")).unwrap_or("");
@@ -760,6 +803,21 @@ mod tests {
         out["active"] = json!(1);
         let got = with_cloud(base, Some(&out));
         assert!(got["activity"].as_str().unwrap().starts_with("Dati in uscita dal Mac"));
+    }
+
+    /// Founder, 2026-11-29: a level names the model it serves now, never its caller's name. The
+    /// Agenti panel's rows read the engine's title and quantisation (`GET /earendel/downloads`).
+    #[test]
+    fn the_agents_rows_name_the_model_the_engine_serves() {
+        let downloads = json!({"models": [
+            {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "title": "Inkling 2 Mini", "quant": "Q8_0"},
+            {"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "title": "Gemma 4 E4B", "quant": "Q8_0"}]});
+        let tree = json!({"model": "qwen3.6:35b-coding", "status": "working", "agents": [{"model": "qwen3.5:9b"}]});
+        let got = agents_payload(vec![tree.clone()], Some(&downloads));
+        assert_eq!(got["jobs"][0]["model_text"], "Arc Heavy \u{b7} Inkling 2 Mini Q8_0");
+        assert_eq!(got["jobs"][0]["agents"][0]["model_text"], "Arc Light \u{b7} Gemma 4 E4B Q8_0");
+        // The engine does not answer: the level, never the caller's name.
+        assert_eq!(agents_payload(vec![tree], None)["jobs"][0]["model_text"], "Heavy");
     }
 
     #[test]
@@ -1055,12 +1113,37 @@ mod tests {
         assert_eq!(ask(&host, &projects, "GET", "/earendel/sessions/c2/stack"), (200, json!({"active": false})));
         assert_eq!(ask(&host, &projects, "GET", "/earendel/sessions/..%2Fx/stack").0, 404);
         assert_eq!(ask(&host, &projects, "GET", "/earendel/sessions/c9/stack").0, 404, "a chat Open WebUI does not show the caller");
+        // Open WebUI's yes is kept for the next polls: the page asks every second.
+        let asked = |calls: &std::sync::Arc<std::sync::Mutex<Vec<super::super::testing::Call>>>| calls.lock().unwrap().iter().filter(|c| c.path == "/api/v1/chats/c1").count();
+        let before = asked(&_calls);
+        for _ in 0..5 {
+            assert_eq!(ask(&host, &projects, "GET", "/earendel/sessions/c1/stack").0, 200);
+        }
+        assert_eq!(asked(&_calls) - before, 0, "no full chat fetched on every poll");
         let (code, status) = ask(&host, &projects, "GET", STATUS);
         assert_eq!((code, status["line"].clone()), (200, json!("Motore non raggiungibile")), "quiet services: no engine");
         assert_eq!(status["busy"][0]["chat_id"], json!("c1"));
 
         signed_in.store(false, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(ask(&host, &projects, "GET", SESSIONS).0, 403, "only the local account sees its chats");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Open WebUI slow or down while the stack is asked: a 503 the page counts as a failed poll,
+    /// never «not your chat» (audit 2026-11-29).
+    #[test]
+    fn the_stack_answers_503_when_open_webui_does_not_answer() {
+        use super::super::testing::{host_with, ok, quiet_services, scratch};
+        let dir = scratch("workspace-stack-503");
+        let (host, _calls) = host_with(&dir, quiet_services(), Box::new(move |call| match call.path.as_str() {
+            "/api/v1/auths/" => ok(200, br#"{"id": "user-1"}"#),
+            "/api/v1/chats/c5" => Err(super::super::Fail::new("TimeoutError", "timed out")),
+            _ => ok(404, b"{}"),
+        }));
+        let projects = dir.join("Projects");
+        std::fs::create_dir_all(projects.join(&pycompat::text::sha256_hex(b"user-1")[..24])).unwrap();
+        let (code, body) = ask(&host, &projects, "GET", "/earendel/sessions/c5/stack");
+        assert_eq!((code, body["reason"].clone()), (503, json!("open_webui_unavailable")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

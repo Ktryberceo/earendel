@@ -6,18 +6,18 @@ A map for orientation. When this file and the code disagree, the code wins: fix 
 
 ```
 Earendel.app (Swift: packaging/EarendelWindow.swift, Workspace*.swift, DeveloperWindow.swift, Setup*.swift)
-  └─ WKWebView ──► task module  127.0.0.1:47321   scripts/task_loop.py   (bundled Python)
-                     ├─ proxies the chat UI ──► Open WebUI 127.0.0.1:47322 (Docker) ──► Ollama
-                     ├─ intercepts /api/chat/completions: routing (reasoning.py), file
-                     │  actions (file_contract.py), developer and REA jobs
-                     └─ /earendel/* endpoints: projects, Heavy model, diagnostics, verification
-Ollama  127.0.0.1:11434  native (GPU)   models prepared by scripts/prepare_models.py
-Docker: Open WebUI, Postgres, Qdrant, SearXNG   (docker-compose.yml; real user data)
+  └─ WKWebView ──► earendel-host 127.0.0.1:47321   (Rust, host/)
+                     ├─ supervises and proxies the chat ──► Open WebUI 127.0.0.1:47322 (bundled) ──► engine
+                     ├─ intercepts /api/chat/completions: routing, file actions, developer and REA jobs
+                     └─ /earendel/* endpoints: projects, models, web search, diagnostics, verification
+earendel-engine 127.0.0.1:11434 (or the next free port)   bundled llama.cpp, models in Application Support
 ```
 
-Without Docker (default when Docker's chat container is not running, docs/chat-without-docker.md):
-`earendel-host` supervises the bundled Open WebUI (`Resources/open-webui`, `chat_server.rs`) on
-47322 with SQLite and Chroma in `~/Library/Application Support/Earendel/open-webui/`.
+No Docker. The chat (Open WebUI) runs from the app bundle (`Resources/open-webui`, `chat_server.rs`)
+with SQLite and Chroma in `~/Library/Application Support/Earendel/open-webui/`; web search is the
+host's own (`host/crates/web`). How the chat runs, its web search, its license and the one-time
+upgrade of an install whose chat ran in Docker (before 0.3.1): [chat.md](chat.md).
+
 - **Embedded engine** (opt-in, `model-engine.json` `{"engine": "embedded"}`; Ollama is the default):
   `Resources/earendel-engine` (`host/crates/engine`) takes Ollama's place on 11434 with the same API
   and supervises the bundled llama.cpp `llama-server` (router mode, loopback 47323). Models are the
@@ -242,8 +242,8 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    `DeveloperJob.run()` (one constrained JSON plan per round, review v1), stays behind the menu
    item "Usa il motore di sviluppo precedente" and always runs migrations and read-only
    verification (`developer_runtime.developer_job_class`).
-5. **Workspace** — `developer_workspace.py`: per-project directory, sandboxed execution
-   (`sandbox-exec` policies, no network, no paths outside the project), check profiles
+5. **Workspace** — `host/crates/sandbox` (`Workspace`): per-project directory, sandboxed execution
+   (`sandbox-exec` policies, no paths outside the project, no network except, in a job's protected terminal, pip, npm and cargo reaching the official package registries through the host's allow-listing proxy on loopback, `registry_proxy.rs`), check profiles
    (`rust_build`, `rust_test`, `python_test`, `node_test`, …), `package_app` (ad-hoc signed
    `.app`), `export_zip`, `copy_app_to`.
    `run_command` runs one allowlisted program (python3, node, rustc, ffmpeg, ffprobe) writing only
@@ -264,8 +264,10 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    `EARENDEL_WRITE_DIAGNOSTICS=off`; the Python host has no such profile and adds nothing.
    **Toolchain pack** (M2, 2026-10-29) — node, rustc, cargo, ffmpeg and ffprobe come first from
    `~/Library/Application Support/Earendel/toolchains/manifest.json` (`host/crates/sandbox/src/toolchains.rs`,
-   prepared by `scripts/prepare_toolchains.py` from pinned archives), then from `PATH` (Homebrew, rustup);
-   clang, the SDK and swiftc always come from Apple's tools. Inventory: `docs/offline/dependencies.md`.
+   prepared by `scripts/prepare_toolchains.py` from pinned archives, or filled by the engine on a Mac
+   without Node or Rust: the pinned nodejs.org and static.rust-lang.org builds, `engine/src/mirror.rs`),
+   then from `PATH` (Homebrew, rustup); clang, the SDK and swiftc always come from Apple's tools, which
+   only the person can install (`xcode-select --install`). Inventory: `docs/offline/dependencies.md`.
    **Offline libraries** (2026-11-25) — `<support>/offline-packages` (or `EARENDEL_OFFLINE_PACKAGES`),
    filled by `scripts/offline-packages.sh`, is read-only in every policy (`policy::read_additions`).
    Cargo replaces crates-io with its vendor folder; pip gets `PIP_NO_INDEX` and `PIP_FIND_LINKS` (the
@@ -273,20 +275,14 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    in `build/.npm-cache` and installs into `build/node_modules` (`NODE_PATH`). Both `bin` folders come first
    on run_shell's PATH, and npm/npx are shell programs. `install_package` (`Workspace::install_offline`,
    `host/crates/sandbox/src/offline.rs`) runs the same commands in the job's sandbox. Details: `docs/offline/packages.md`.
-   **Docker backend** (2026-10-26, off by default) — `developer_docker.py`: when
-   `developer-settings.json` has `"docker": {"enabled": true}` (or bench `--docker`) and the job's
-   runtime is listed (default python, node) or the contract sets `needs_linux`, `run_command`/`run_shell`
-   lines run in a fresh Linux container from the local `earendel-toolchain:1` image, pinned by image ID,
-   `--pull never`, `--network none`, sources read-only at `/work`, only `build/` writable, no
-   capabilities, CPU/memory/process limits; same result shape plus `backend: docker`. `build/app`
-   (a macOS binary from the host's `rust_build`) and `run_check` stay in the sandbox. One-time setup:
-   `scripts/setup-docker-toolchain.sh` (Debian 13: Python 3.13, Node 20, GCC 14, make, binutils).
    **Subagents** (2026-10-26; on by default in the Rust host's developer jobs since 2026-10-30, off in
    the bench and the Python host) — `developer_subagent.py` / `.rs`: with `delegate` on (bench `--delegate`;
    the app: Capacità → Sotto-agenti, `"delegate": false` in developer-settings.json turns it off) Arc may call `delegate(task, kind)`; a subagent on the same model gets a fresh short
    context (its own instruction, the task, the file list), a restricted tool set (explore: read only;
    diagnose: plus checks and commands; experiment: plus writes, every changed source restored
-   afterwards), at most 10 turns, a 64 KB context and 15 minutes, and returns at most 2000 characters.
+   afterwards), 10 turns by default (Settings › Models › Helpers, 4-40), a conversation of 64 KiB on a
+   model served at 64K that grows with the served context as Arc's view does, no wall clock (founder,
+   2026-11-29: no time cap cuts a slow model), and returns at most 8,000 characters.
    It cannot finish, ask or delegate; at most 6 delegations per job.
 6. **Review** — only the previous engine (`DeveloperJob`: migrations, read-only verification) still
    reads its code once with `developer_review_v2`; its concerns are written as a note, never a label.

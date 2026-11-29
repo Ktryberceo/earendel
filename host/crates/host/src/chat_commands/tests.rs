@@ -29,6 +29,23 @@ fn chat_commands_attachments_get_plain_unique_names_in_order() {
     assert_eq!(safe_name(&json!("a\"b\r\nX-Evil: 1.txt"), &[]), "a_b_X-Evil_1.txt");
 }
 
+/// Audit 2026-11-29: an image was known by its URL's first 64 characters, which for a PNG cover the
+/// signature and the size header: two screenshots of the same size were one attachment, and the
+/// second never reached the job or the command. The same image sent in both lists is still one.
+#[test]
+fn chat_commands_two_images_of_the_same_size_are_two_attachments() {
+    let head = format!("data:image/png;base64,{}", "iVBORw0KGgoAAAANSUhEUgAAB4AAAAQ4CAIAAABnsVYUAAAA".repeat(2));
+    let (first, second) = (format!("{head}AAAAfirst"), format!("{head}BBBBsecond"));
+    assert_eq!(first[..64], second[..64]);
+    let body = json!({"files": [{"type": "image", "url": first}, {"type": "image", "url": second}],
+                      "user_message": {"files": [{"type": "image", "url": first}]}});
+    let found = attachments(&body).unwrap();
+    let data: Vec<&str> = found.iter().map(|f| f["data"].as_str().unwrap()).collect();
+    assert_eq!(data, vec![first.as_str(), second.as_str()]);
+    let names: Vec<&str> = found.iter().map(|f| f["sandbox_name"].as_str().unwrap()).collect();
+    assert_eq!(names, vec!["immagine1.png", "immagine2.png"]);
+}
+
 #[test]
 fn chat_commands_reply_is_written_from_facts() {
     let ok = describe("ffprobe -v error in/a.mp4", &json!({"ok": true, "exit_code": 0, "stdout": "7.400000\n"}), &[], 0.4).unwrap();
@@ -513,6 +530,48 @@ fn csv_turn(base: &Path) -> (FakeTurn, Value) {
     let _ = base;
     let body = json!({"user_message": {"content": "fammi i conti di questi scontrini", "files": [{"type": "file", "id": "upload-in", "name": "scontrini-ottobre.csv"}]}});
     (turn, body)
+}
+
+/// Audit 2026-11-29 (review of 273b4b57): inputs the command did not get were not mentioned. An input
+/// named like an attachment is not written (the person's file is kept): the command runs and the reply,
+/// which the person reads and the model sees in the history, says so.
+#[test]
+fn the_reply_names_the_input_an_attachment_replaced() {
+    let base = scratch("shadowed-inputs");
+    let lp = FakeLoop::default();
+    let turn = FakeTurn::default();
+    turn.update(fields(vec![("chat_id", json!("chat-drop")), ("message_id", json!("reply-1")), ("auth", json!({"authorization": "Bearer t"}))])).unwrap();
+    let body = json!({"user_message": {"files": [{"type": "file", "id": "upload-in", "name": "dati.csv"}]},
+        crate::chat_agent::ROUTE_KEY: {"route": "command", "inputs": [{"name": "dati.csv", "text": "x"}, {"name": "ok.txt", "text": "1"}]}});
+    let open = |root: &str| open_rooted(root);
+    run_turn(&lp, &turn, &body, "python3 count.py", base.to_str().unwrap(), &open, Limits::default(), &|| false).unwrap();
+    let (text, _) = lp.declared.borrow().last().cloned().unwrap();
+    assert!(text.contains("dati.csv") && text.contains("allegato"), "{text}");
+    let sandbox = base.join(&text::sha256_hex(b"chat-drop")[..24]).join("build/in");
+    assert_eq!(std::fs::read(sandbox.join("dati.csv")).unwrap(), b"a,b\n1,2\n", "the attachment, not the typed text");
+    assert_eq!(std::fs::read(sandbox.join("ok.txt")).unwrap(), b"1");
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
+/// Audit 2026-11-29: an input the command could not get was dropped and the command ran without it and
+/// failed. Now a typed input that cannot be written stops the command before it runs, and the reply names
+/// it, why, and what to do; nothing is written in in/ and no command runs.
+#[test]
+fn a_command_with_an_input_it_cannot_get_does_not_run() {
+    let base = scratch("dropped-inputs");
+    let lp = FakeLoop::default();
+    let turn = FakeTurn::default();
+    turn.update(fields(vec![("chat_id", json!("chat-refuse")), ("message_id", json!("reply-1")), ("auth", json!({"authorization": "Bearer t"}))])).unwrap();
+    let body = json!({crate::chat_agent::ROUTE_KEY: {"route": "command", "inputs": [{"name": "ok.txt", "text": "1"}, {"name": "../e.txt", "text": "2"}],
+                                                     "inputs_dropped": [{"name": "f.txt", "why": "twice"}]}});
+    let open = |root: &str| open_rooted(root);
+    run_turn(&lp, &turn, &body, "python3 count.py", base.to_str().unwrap(), &open, Limits::default(), &|| false).unwrap();
+    let (text, _) = lp.declared.borrow().last().cloned().unwrap();
+    assert!(text.starts_with("Non ho eseguito il comando") && text.contains("../e.txt") && text.contains("f.txt"), "{text}");
+    assert_eq!(turn.get("outcome").unwrap(), json!("fallita"));
+    let sandbox = base.join(&text::sha256_hex(b"chat-refuse")[..24]).join("build/in");
+    assert!(!sandbox.join("ok.txt").exists(), "nothing written for a command that does not run");
+    std::fs::remove_dir_all(&base).unwrap();
 }
 
 #[test]

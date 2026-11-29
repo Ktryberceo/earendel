@@ -21,7 +21,7 @@ Code: `host/crates/job/src/tool_loop.rs` (`view`, `render_state`, `run_turns`),
 - **Failure.** Still over budget: the job ends with `project_context_too_large`.
 - **Per-tool caps.** `read_file` 32 KiB (`READ_LIMIT_BYTES`, setting `read_limit_kb`) with
   `truncated`; documents in pages (`READ_CHARS`); web pages in parts with `next_from`; command and
-  check output as head + tail excerpts of 3,072 bytes (`OUTPUT_EXCERPT_BYTES`), failures focused
+  check output as head + tail excerpts of 16,384 bytes per stream (`OUTPUT_EXCERPT_BYTES`; a failed run centred on its error), failures focused
   (`FAILURE_FOCUS_BYTES` 6,144); step diffs 3,000 bytes. **No cap on the tool message as a whole**:
   a tool without its own cap (connector, delegate, rea, observe_app, check_web) goes into the
   transcript at any size.

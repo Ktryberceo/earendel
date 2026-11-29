@@ -555,7 +555,7 @@ fn step_label(step: &str) -> &'static str {
     match step {
         "build" => "Build",
         "test" => "Test",
-        _ => "Avvio",
+        _ => earendel_i18n::tr("Avvio"),
     }
 }
 
@@ -597,42 +597,43 @@ fn with_uncached(project: &dyn Project, mut item: Value) -> Value {
 }
 
 pub fn render(recipe: &Value) -> String {
-    let mut out = String::from("# Ricetta del progetto\n\n");
+    let mut out = String::from(earendel_i18n::tr("# Ricetta del progetto\n\n"));
     out.push_str(if recipe["edited"] == json!(true) {
-        "Comandi modificati dalla persona. Earendel li usa per costruire e controllare il progetto.\n"
+        earendel_i18n::tr("Comandi modificati dalla persona. Earendel li usa per costruire e controllare il progetto.\n")
     } else {
-        "Earendel ha ricavato questi comandi dai file del progetto, senza modello, e li usa per costruirlo e controllarlo. Puoi modificarli da Progetti → Ricetta.\n"
+        earendel_i18n::tr("Earendel ha ricavato questi comandi dai file del progetto, senza modello, e li usa per costruirlo e controllarlo. Puoi modificarli da Progetti → Ricetta.\n")
     });
     let commands = recipe["commands"].as_object().cloned().unwrap_or_default();
     if commands.is_empty() {
-        out.push_str("\nNessun comando di build, test o avvio riconosciuto.\n");
+        out.push_str(earendel_i18n::tr("\nNessun comando di build, test o avvio riconosciuto.\n"));
     } else {
         out.push('\n');
         for step in STEPS {
             if let Some(command) = commands.get(step) {
                 let mark = if command["available"] == json!(false) {
-                    " — non eseguibile qui"
+                    earendel_i18n::tr(" — non eseguibile qui")
                 } else {
                     ""
                 };
-                out.push_str(&format!(
-                    "- **{}**: `{}` (da {}){mark}\n",
+                out.push_str(&earendel_i18n::trf!(
+                    "- **{}**: `{}` (da {}){}\n",
                     step_label(step),
                     command["line"].as_str().unwrap_or(""),
-                    command["source"].as_str().unwrap_or("?")
+                    command["source"].as_str().unwrap_or("?"),
+                    mark
                 ));
             }
         }
     }
     let missing = recipe["missing"].as_array().cloned().unwrap_or_default();
     if !missing.is_empty() {
-        out.push_str("\n## Strumenti mancanti\n\n");
+        out.push_str(earendel_i18n::tr("\n## Strumenti mancanti\n\n"));
         for item in missing {
             let steps: Vec<&str> = strings(&item["steps"])
                 .iter()
                 .map(|s| step_label(s))
                 .collect();
-            out.push_str(&format!(
+            out.push_str(&earendel_i18n::trf!(
                 "- `{}` non è installato su questo Mac e offline non si può installare: {} non verificabile.\n",
                 item["tool"].as_str().unwrap_or("?"),
                 steps.join(", ").to_lowercase()
@@ -644,7 +645,7 @@ pub fn render(recipe: &Value) -> String {
         .cloned()
         .unwrap_or_default();
     if !dependencies.is_empty() {
-        out.push_str("\n## Dipendenze dichiarate\n\nOffline non si scaricano: devono essere già installate o nella cache locale.\n\n");
+        out.push_str(earendel_i18n::tr("\n## Dipendenze dichiarate\n\nOffline non si scaricano: devono essere già installate o nella cache locale.\n\n"));
         for item in dependencies {
             out.push_str(&format!(
                 "- {}: {}\n",
@@ -653,7 +654,7 @@ pub fn render(recipe: &Value) -> String {
             ));
             let uncached = strings(&item["uncached"]);
             if !uncached.is_empty() {
-                out.push_str(&format!(
+                out.push_str(&earendel_i18n::trf!(
                     "  Non sono nella cache locale, quindi build e test offline non possono riuscire: {}.\n",
                     uncached.join(", ")
                 ));
@@ -662,14 +663,14 @@ pub fn render(recipe: &Value) -> String {
     }
     let instructions = strings(&recipe["instructions"]);
     if !instructions.is_empty() {
-        out.push_str(&format!(
+        out.push_str(&earendel_i18n::trf!(
             "\n## Istruzioni del progetto\n\n{}\n",
             instructions.join(", ")
         ));
     }
     let documented = strings(&recipe["documented"]);
     if !documented.is_empty() {
-        out.push_str("\n## Comandi citati nella documentazione\n\n");
+        out.push_str(earendel_i18n::tr("\n## Comandi citati nella documentazione\n\n"));
         for line in documented {
             out.push_str(&format!("- `{line}`\n"));
         }
@@ -1110,6 +1111,13 @@ impl Workspace {
                 })
                 .filter(|p| executable_file(p)),
             "sh" => Some(SHELL_COMMAND[0].to_owned()),
+            // npm beside the job's own node (the toolchain pack's on a Mac without Node), as run_shell
+            // and the terminals take it; else a search of the usual folders.
+            "npm" | "npx" => self
+                .tool_path("node")
+                .and_then(|node| crate::offline::npm_scripts(&node).into_iter().find(|(n, _)| *n == name))
+                .map(|(_, script)| script)
+                .or_else(|| program_dirs().into_iter().map(|dir| format!("{dir}/{name}")).find(|p| executable_file(p))),
             _ if name.is_empty() || name.contains('/') => None,
             _ => program_dirs()
                 .into_iter()
@@ -1194,7 +1202,7 @@ impl Workspace {
                 .collect::<Vec<_>>()
                 .join(", ");
             return Ok(Report {
-                stderr: format!("{names}: non installato su questo Mac; offline non si può installare. `{line}` non è eseguibile."),
+                stderr: earendel_i18n::trf!("{}: non installato su questo Mac; offline non si può installare. `{}` non è eseguibile.", names, line),
                 ..base.with_reason("recipe_tool_missing")
             });
         }
@@ -1229,7 +1237,7 @@ impl Workspace {
     fn copy_sources(&mut self) -> Result<()> {
         self.remove_output(COPY)?;
         for row in self.list_files()? {
-            let payload = self.root.read(&row.path, false)?;
+            let payload = self.source_bytes(&row.path)?;
             self.root.atomic(
                 &format!("{COPY}/{}", row.path),
                 &payload,

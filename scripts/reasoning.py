@@ -11,6 +11,7 @@ import re
 
 from calculator import answer_matches, extract
 from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export
+from file_contract import earendel_english
 from developer_intent import developer_request, developer_instruction, route_of, DEVELOPER_LIMIT_S
 from rea_intent import rea_request
 
@@ -59,6 +60,12 @@ UNVERIFIED = "Non ho un calcolo verificato per questa richiesta. Non invento il 
 FAILED = "La richiesta non è riuscita."
 MARKER = "Calcolo verificato da Earendel:"
 UNVERIFIED_MARK = "Calcolo non verificato da Earendel."
+# What the model is told in the English app (the host's reasoning.rs MARKER_EN, UNVERIFIED_MARK_EN).
+MARKER_EN = "Calculation verified by Earendel:"
+UNVERIFIED_MARK_EN = "Calculation not verified by Earendel."
+UNVERIFIED_EN = "I have no verified calculation for this request. I do not make up the number."
+REA_SYSTEM = 'La richiesta REA è gestita dal job host: analisi statica, nessuna esecuzione o modifica del target.'
+REA_SYSTEM_EN = 'The REA request is handled by the host job: static analysis, no run or change of the target.'
 
 PHASE_LABEL = {
     "inoltro": "Invio la richiesta.",
@@ -170,12 +177,16 @@ def choose(text, has_files=False, routed=False):
         return Decision(TOOL, verified, expression)
     if found and found.ok:
         return Decision(CALCULATION, found.text, found.expression, found.shown)
+    # A calculation is a value the calculator produced. A request to compute that it cannot work out
+    # (an area, a loan instalment, a price, a division by zero) is the model's to answer, with its tools
+    # and thinking: as a calculation its answer was replaced by «Non ho un calcolo verificato» (audit
+    # 2026-11-29).
     if found and not found.ok:
-        return Decision(CALCULATION, "", found.expression)
+        return Decision(ANALYSIS)
     if embedded and embedded.ok and CALC_WORDS.search(body) and not DATE.search(body):
         return Decision(CALCULATION, embedded.text, embedded.expression, embedded.shown)
     if CALC_INTENT.search(body) and not NAMES_CODE.search(body):
-        return Decision(CALCULATION)
+        return Decision(ANALYSIS)
     if ANALYSIS_REQUEST.search(body):
         return Decision(ANALYSIS)
     if COPY_REQUEST.search(body):
@@ -254,7 +265,7 @@ def _ensure_system(body, text):
     for message in messages:
         content = message.get("content") if isinstance(message, dict) else None
         if message.get("role") == "system" and isinstance(content, str):
-            if MARKER in content or UNVERIFIED_MARK in content:
+            if any(mark in content for mark in (MARKER, UNVERIFIED_MARK, MARKER_EN, UNVERIFIED_MARK_EN)):
                 return
             message["content"] = content.rstrip() + "\n" + text
             return
@@ -280,8 +291,8 @@ def apply_request(body):
         body['features'] = {**(body.get('features') or {}), 'web_search': False, 'memory': False}
         for key in ('tools', 'functions', 'tool_choice', 'function_call', 'tool_servers'):
             body.pop(key, None)
-        _ensure_system(body, ('La richiesta REA è gestita dal job host: analisi statica, nessuna esecuzione o modifica del target.'
-                              if developer.get('skill_id') == 'rea.static.feature' else developer_instruction(developer)))
+        rea_system = REA_SYSTEM_EN if earendel_english() else REA_SYSTEM
+        _ensure_system(body, rea_system if developer.get('skill_id') == 'rea.static.feature' else developer_instruction(developer, earendel_english()))
     elif contract:
         if contract.get('skill_id'):
             restrict_text_export(body, contract)
@@ -296,13 +307,12 @@ def apply_request(body):
         if isinstance(features, dict):
             body["features"] = {**features, "web_search": False, "memory": False}
         body["tool_ids"] = []
+    english = earendel_english()
     if decision.verified:
-        _ensure_system(
-            body,
-            f"{MARKER} {decision.verified}. Scrivi soltanto quel valore, senza ricalcolarlo.",
-        )
+        only = "Write only that value, without calculating it again." if english else "Scrivi soltanto quel valore, senza ricalcolarlo."
+        _ensure_system(body, f"{MARKER_EN if english else MARKER} {decision.verified}. {only}")
     elif decision.kind == CALCULATION:
-        _ensure_system(body, f"{UNVERIFIED_MARK} {UNVERIFIED}")
+        _ensure_system(body, f"{UNVERIFIED_MARK_EN} {UNVERIFIED_EN}" if english else f"{UNVERIFIED_MARK} {UNVERIFIED}")
     return decision
 
 
@@ -477,7 +487,7 @@ def _clock(ms):
 
 
 def status_line(live):
-    """One line saying what a turn is doing, from progress_of's values, shown inside the answer
+    """One line saying what a turn is doing, from a turn's progress values, shown inside the answer
     (S4, 2026-10-28: it was a floating box over the sidebar). Clocks alone never imply finished
     work; job counts appear only when they are consistent; no model text, path or id is read."""
     elapsed = _count(live.get("elapsed_ms"), 3600000)
@@ -513,28 +523,6 @@ def status_line(live):
     return " · ".join([text] + detail) if text else ""
 
 
-def progress_of(turn, now):
-    from runtime_diagnostics import clean_job_progress
-    started = turn.get("started_at") or now
-    phase = turn.get("phase") or ""
-    notice = turn.get("notice") or ""
-    job = turn.get('developer_job')
-    snapshot = getattr(job, 'progress_snapshot', None)
-    progress = clean_job_progress(snapshot(now=now)) if callable(snapshot) else {}
-    return {
-        **({'developer_progress': progress} if progress else {}),
-        "kind": turn.get("kind") or "",
-        "phase": phase,
-        "outcome": turn.get("outcome") or "",
-        "label": "" if notice else (turn.get("file_contract") and FILE_PHASE_LABEL.get(phase)) or PHASE_LABEL.get(phase, ""),
-        "route": turn.get("route") or "",
-        "route_source": turn.get("route_source") or "",
-        "notice": notice,
-        "elapsed_ms": max(0, int((now - started) * 1000)),
-        "limit_s": int(turn.get("limit_s") or 0),
-    }
-
-
 # Requests of each kind. The choice is the kind, not one measured sentence.
 CASES = [
     ("Rispondi soltanto con 7.", False, EXTRACTION, False),
@@ -562,8 +550,9 @@ CASES = [
     ("2 più 3 più 4", False, CALCULATION, False),
     ("(2 * 3) + (4 * 5)", False, CALCULATION, False),
     ("9 times 8", False, CALCULATION, False),
-    ("1 / 0", False, CALCULATION, False),
-    ("Calcola il totale.", False, CALCULATION, False),
+    # Nothing the calculator can work out: the model answers (audit 2026-11-29).
+    ("1 / 0", False, ANALYSIS, True),
+    ("Calcola il totale.", False, ANALYSIS, True),
     ("Crea una nota breve, con un titolo e tre righe.", False, TOOL, False),
     ("Search the web and give me only the point, in one sentence.", False, ANALYSIS, True),
     ("Esporta un PDF con il verbale di oggi.", False, TOOL, False),
