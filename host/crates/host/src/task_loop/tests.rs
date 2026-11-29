@@ -397,6 +397,67 @@ fn test_a_stalled_answer_is_shown_as_it_was_and_declared_incomplete() {
     assert!(!turn.str("notice").contains("Ecco lo script"));
 }
 
+/// Open WebUI with one tool call of the reply still running for the first `running` fetches, then its
+/// output and `answer`; `/api/tasks/chat/chat` lists the reply's task while `alive` says so.
+fn slow_tool(running: usize, answer: &'static str, alive: bool) -> impl Fn(&Call) -> Res<Exchanged> + Send + Sync + 'static {
+    let fetch = Mutex::new(0usize);
+    move |call: &Call| {
+        if call.method == "GET" && call.path == "/api/tasks/chat/chat" {
+            return ok(200, if alive { br#"{"task_ids": ["task-1"]}"# } else { br#"{"task_ids": []}"# });
+        }
+        if call.method == "GET" && call.path.starts_with("/api/v1/chats/") {
+            let mut n = lock(&fetch);
+            *n += 1;
+            let call_item = json!({"type": "function_call", "call_id": "c1", "name": "fetch_url", "status": "in_progress"});
+            let message = if *n <= running {
+                json!({"role": "assistant", "content": "", "done": false, "output": [call_item]})
+            } else {
+                json!({"role": "assistant", "content": answer, "done": true, "output": [
+                    {"type": "function_call", "call_id": "c1", "name": "fetch_url", "status": "completed"},
+                    {"type": "function_call_output", "call_id": "c1", "status": "completed", "output": "page"},
+                    {"type": "message", "content": [{"type": "output_text", "text": answer}]}]})
+            };
+            return ok(200, &super::view::dumps(&json!({"chat": {"history": {"messages": {"asst": message}}}})));
+        }
+        if call.path.ends_with("/event") {
+            return ok(200, b"true");
+        }
+        ok(200, br#"{"status": true}"#)
+    }
+}
+
+/// Review of 3799c06a: while an Open WebUI tool ran (a slow fetch_url, a search) the engine held no
+/// request, so the turn expired at its silence limit and a slow tool cut the answer. A tool call that has
+/// not returned, while Open WebUI still runs the reply's task, is work in progress: the turn waits.
+#[test]
+fn test_a_slow_tool_that_open_webui_still_runs_does_not_cut_the_answer() {
+    let (host, calls, _dir) = fixture(slow_tool(40, "La pagina dice 42.", true));
+    fast(&host);
+    let turn = chat_turn("analysis", 0.3, monotonic());
+    let started = monotonic();
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert!(monotonic() - started > 0.6, "the tool ran past the limit: {}", monotonic() - started);
+    assert_eq!(turn.get("outcome"), json!("risposta"), "{}", turn.str("notice"));
+    assert!(paths(&calls).iter().any(|p| p == "/api/tasks/chat/chat"), "Open WebUI was asked whether it still runs the reply");
+}
+
+/// The same tool call when Open WebUI no longer runs the reply (its task is gone): nothing holds the
+/// turn, it expires at its limit and says the tool was no longer running, with what to do.
+#[test]
+fn test_a_tool_open_webui_no_longer_runs_expires_and_says_so() {
+    let (host, calls, _dir) = fixture(slow_tool(usize::MAX, "", false));
+    fast(&host);
+    let turn = chat_turn("analysis", 0.3, monotonic());
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert_eq!(turn.get("outcome"), json!("scaduta"));
+    let saved = saved_text(&calls).unwrap();
+    assert!(saved.contains("1 strumento") && saved.contains("non era più in corso") && saved.contains("Invia di nuovo"), "{saved}");
+}
+
 #[test]
 fn test_reasoning_that_never_answers_expires_with_what_happened() {
     let (host, calls, _dir) = fixture(streamed(vec![("<details type=\"reasoning\" done=\"false\">\n<summary>Thinking…</summary>\n&gt; Devo scrivere il programma...\n</details>", false)]));

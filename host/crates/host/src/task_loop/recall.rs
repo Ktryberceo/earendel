@@ -381,6 +381,18 @@ pub fn turn_due(deadline: Option<f64>, started: f64, now: f64, budget: f64) -> b
     now >= deadline.unwrap_or(started + budget)
 }
 
+/// Open WebUI still runs a task for this chat (its authenticated per-chat task API): the reply's
+/// generation, a tool call included, is alive there. Unreachable or no task: false.
+async fn reply_task_runs(host: &Host, chat_id: &str, headers: &Headers) -> bool {
+    let path = format!("/api/tasks/chat/{}", web::quote(chat_id));
+    let Ok(ex) = host.exchange("GET", &path, headers, None, 3.0).await else { return false };
+    if ex.status != 200 {
+        return false;
+    }
+    let Ok(tasks) = loads_utf8(&ex.payload) else { return false };
+    get(&tasks, "task_ids").as_array().is_some_and(|ids| ids.iter().any(|id| id.as_str().is_some_and(|s| !s.is_empty())))
+}
+
 /// Poll the saved reply until it is settled, the limit passes, or the turn is cancelled.
 pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers: &Headers, previous: Option<&str>, turn: &TurnRef) -> Res<Option<Value>> {
     let mut saw_change = previous.is_none();
@@ -414,6 +426,10 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
             // reasons is not silent.
             turn.set("streamed_chars", json!(view::reasoning_text(&message).chars().count()));
             reasoning::extend(&mut lock(&turn.data), &prose, monotonic());
+            // A tool call not returned while Open WebUI still runs the reply: the tool works, the turn waits.
+            if truthy(get(&view, "pending")) && reply_task_runs(host, chat_id, headers).await {
+                reasoning::tool_holds(&mut lock(&turn.data), monotonic());
+            }
             late = late && monotonic() >= deadline();
             #[allow(clippy::collapsible_if)] // the await stays a separate step, as in Python
             if turn.truthy("file_contract") && get(&message, "done") == &json!(true) && !truthy(get(&view, "pending")) {

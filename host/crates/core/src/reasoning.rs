@@ -64,13 +64,16 @@ messaggio; se si ferma ancora, riavvia Earendel.";
 pub const THOUGHT_EXPIRED: &str = "Questa richiesta si è fermata dopo {seconds} s: Arc stava ragionando e non aveva scritto \
 una risposta, poi per {silence} s non è arrivato niente e il motore dei modelli non stava lavorando su di essa. Non uso \
 un ragionamento interrotto come risposta. Invia di nuovo il messaggio; se si ferma ancora, riavvia Earendel.";
-// After a tool call the silence may be the tool's (an Open WebUI tool still running) as well as the engine's.
+// After a tool call the turn waits while Open WebUI still runs the tool ([`tool_holds`]); it stops only
+// when the tool was no longer running there and the engine was not working on the answer.
 pub const TOOLS_EXPIRED: &str = "Questa richiesta si è fermata dopo {seconds} s: Arc aveva usato {tools} strumenti ma non \
-aveva ancora scritto una risposta, poi per {silence} s non è arrivato niente: uno strumento non ha risposto, o il motore \
-dei modelli si è fermato. Non uso una risposta parziale. Invia di nuovo il messaggio; se si ferma ancora, riavvia Earendel.";
+aveva ancora scritto una risposta, poi per {silence} s non è arrivato niente: nessuno strumento era più in corso nella chat \
+e il motore dei modelli non stava lavorando sulla risposta. Non uso una risposta parziale. Invia di nuovo il messaggio; se \
+si ferma ancora, riavvia Earendel.";
 pub const TOOL_EXPIRED: &str = "Questa richiesta si è fermata dopo {seconds} s: Arc aveva usato 1 strumento ma non aveva \
-ancora scritto una risposta, poi per {silence} s non è arrivato niente: lo strumento non ha risposto, o il motore dei \
-modelli si è fermato. Non uso una risposta parziale. Invia di nuovo il messaggio; se si ferma ancora, riavvia Earendel.";
+ancora scritto una risposta, poi per {silence} s non è arrivato niente: lo strumento non era più in corso nella chat e il \
+motore dei modelli non stava lavorando sulla risposta. Non uso una risposta parziale. Invia di nuovo il messaggio; se si \
+ferma ancora, riavvia Earendel.";
 pub const ENDED_EMPTY: &str = "Arc ha terminato senza scrivere una risposta{after}. Non invento un risultato: \
 riprova la domanda.";
 pub const CANCELLED: &str = "Richiesta annullata.";
@@ -605,6 +608,15 @@ pub fn engine_holds(turn: &mut Value, reading: &Value, queued: bool, working: bo
     if !working && (started_streaming || !(queued || reads)) {
         return;
     }
+    renew(turn, &kind, now);
+}
+
+/// A tool call of this turn has not returned and Open WebUI still runs the turn's reply (its task for the
+/// chat is listed): the silence is the tool's work (a slow fetch_url or search), not a dead engine, so the
+/// turn gets its whole limit again (review of 2026-11-29: a slow tool cut the answer at its silence limit
+/// while the engine held no request). Once Open WebUI runs it no more, nothing moves and the turn expires.
+pub fn tool_holds(turn: &mut Value, now: f64) {
+    let Some(kind) = kind_of(turn).map(str::to_string) else { return };
     renew(turn, &kind, now);
 }
 
