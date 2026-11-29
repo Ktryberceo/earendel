@@ -1,4 +1,4 @@
-//! Ollama's HTTP API on 127.0.0.1:11434, served from llama-server's router.
+//! Ollama's HTTP API on 127.0.0.1 at the engine's port (earendel-address), served from llama-server's router.
 //!
 //! Every caller (the Rust host, the frozen Python host, Open WebUI and its image filter, the
 //! setup) keeps using Ollama's endpoints. Names are the catalog's (or an alias made with
@@ -36,7 +36,10 @@ pub struct FacadeConfig {
     /// How long a request waits for a router that refuses connections (starting, or restarted
     /// by the supervisor after a crash) before it fails.
     pub router_wait: Duration,
+    /// The first port tried for the API (0: any free one).
     pub listen_port: u16,
+    /// How many ports from `listen_port` upward are tried when it is taken (earendel-address).
+    pub listen_tries: u16,
     /// For requests that set no `keep_alive`; `None` keeps the model loaded until evicted.
     pub keep_alive_default: Option<Duration>,
     pub reaper_interval: Duration,
@@ -171,7 +174,8 @@ impl FacadeConfig {
             store,
             router_port,
             router_wait: Duration::from_secs(90),
-            listen_port: crate::OLLAMA_PORT,
+            listen_port: earendel_address::DEFAULT_PORT,
+            listen_tries: earendel_address::SCAN,
             keep_alive_default: Some(Duration::from_secs(300)),
             reaper_interval: Duration::from_secs(5),
             registry: crate::REGISTRY.into(),
@@ -332,7 +336,11 @@ pub struct Facade {
 
 impl Facade {
     pub fn start(cfg: FacadeConfig) -> std::io::Result<Facade> {
-        let listener = TcpListener::bind(("127.0.0.1", cfg.listen_port))?;
+        // Another program on the default port (Ollama, most often): the next free one upward.
+        let listener = match cfg.listen_port {
+            0 => TcpListener::bind(("127.0.0.1", 0))?,
+            first => earendel_address::bind_from(first, cfg.listen_tries)?,
+        };
         let port = listener.local_addr()?.port();
         let interval = cfg.reaper_interval;
         let light_return_after = cfg.light_return_after;

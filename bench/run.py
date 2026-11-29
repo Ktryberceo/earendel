@@ -137,7 +137,10 @@ def run_lock(directory):
 
 def ollama_url():
     """The inference endpoint, read the way the Rust runner reads it (OLLAMA_URL)."""
-    return os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434').rstrip('/')
+    if str(ROOT / 'scripts') not in sys.path:
+        sys.path.insert(0, str(ROOT / 'scripts'))
+    import engine_address
+    return os.environ.get('OLLAMA_URL', engine_address.url()).rstrip('/')
 
 
 def model_digest(model, url):

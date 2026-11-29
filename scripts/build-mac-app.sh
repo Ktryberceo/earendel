@@ -97,6 +97,7 @@ rm -rf "$(dirname "$ICONSET")"
 swiftc -O -parse-as-library -target arm64-apple-macosx13.0 \
   -o "${APP}/Contents/MacOS/Earendel" \
   packaging/L10n.swift \
+  packaging/EngineAddress.swift \
   packaging/ChatTyping.swift \
   packaging/Relaunch.swift \
   packaging/ChatPolicy.swift \

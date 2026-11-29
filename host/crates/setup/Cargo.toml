@@ -17,6 +17,8 @@ name = "earendel-setup"
 path = "src/main.rs"
 
 [dependencies]
+# The engine's address: one setting, one default (11434), the port the engine recorded.
+earendel-address = { path = "../address" }
 earendel-i18n = { path = "../i18n" }
 earendel-host = { path = "../host" }
 earendel-core = { path = "../core" }

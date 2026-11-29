@@ -39,9 +39,9 @@ use std::path::{Path, PathBuf};
 pub use support::Raise;
 use support::{monotonic, py_path, py_str, truthy};
 
-/// Ollama's address: `OLLAMA_URL` (default `http://127.0.0.1:11434`) without trailing slashes.
+/// Ollama's address: `OLLAMA_URL`, else the engine's (earendel-address), without trailing slashes.
 pub fn ollama_url() -> String {
-    std::env::var("OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into()).trim_end_matches('/').to_string()
+    std::env::var("OLLAMA_URL").unwrap_or_else(|_| earendel_address::url()).trim_end_matches('/').to_string()
 }
 
 pub const DEFAULT_MODEL: &str = "qwen3.5:9b";

@@ -1029,16 +1029,14 @@ fn handle(p: &Value, name: &str) -> Option<PyObject> {
     PyObject::from_value(&p[name])
 }
 
-/// Ollama's own port. The bridge is test tooling: a test that falls through to the default port
+/// The engine's live ports (earendel-address). The bridge is test tooling: a test that falls through to the default port
 /// (the tool-loop tests call `thinking_supported(model)`) must not reach the Ollama that other
 /// sessions' model jobs use, so the bridge sends it nowhere (port 1: connection refused)
 /// unless `EARENDEL_BRIDGE_ALLOW_OLLAMA=1`. For those tests the outcome is the same as an
 /// unknown model on a live Ollama (HTTP 404, an OSError).
-const OLLAMA_PORT: u16 = 11434;
-
 fn port_of(p: &Value) -> Result<u16, String> {
     let port = p["port"].as_u64().and_then(|n| u16::try_from(n).ok()).ok_or("port must be an int in 0..65535")?;
-    if port == OLLAMA_PORT && std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() != Ok("1") {
+    if earendel_address::is_live(port) && std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() != Ok("1") {
         return Ok(1);
     }
     Ok(port)

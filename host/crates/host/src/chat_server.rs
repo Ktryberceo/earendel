@@ -165,7 +165,7 @@ impl Config {
             bundle,
             data,
             port,
-            ollama: var("EARENDEL_OLLAMA_URL").unwrap_or_else(|| "http://127.0.0.1:11434".into()),
+            ollama: var("EARENDEL_OLLAMA_URL").unwrap_or_else(earendel_address::url),
             search: match Search::from_vars(&var) {
                 Search::Off => {
                     let port = var("EARENDEL_TEST_TASK_LOOP_PORT").and_then(|p| p.parse().ok()).unwrap_or(crate::task_loop::LISTEN.1);
@@ -376,6 +376,27 @@ impl Config {
             ("web.fetch.max_content_length", serde_json::json!(CHAT_PAGE_CHARS)),
         ];
         let audio = format!("{}/v1", self.ollama.trim_end_matches('/'));
+        // The engine's address (earendel-address): it moves off 11434 when another program holds
+        // that port, and a saved address would keep the chat on the old one. Only Earendel's entry
+        // follows the engine (earendel_address::follow): the one on the port the chat was last given
+        // (the saved embedding address, which only Earendel writes); with none known, the one on
+        // 11434, else the first local one. A server the person added stays, a local Ollama on
+        // 127.0.0.1:11434 included.
+        let engine = self.ollama.trim_end_matches('/').to_string();
+        let saved_json = |key: &str| -> Option<serde_json::Value> {
+            db.query_row("SELECT value FROM config WHERE key = ?1", [key], |r| r.get::<_, String>(0)).ok().and_then(|t| serde_json::from_str(&t).ok())
+        };
+        let previous = saved_json("rag.ollama.base_url").and_then(|u| u.as_str().and_then(earendel_address::local_port));
+        let mut urls: Vec<serde_json::Value> = saved_json("ollama.base_urls").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let texts: Vec<&str> = urls.iter().map(|u| u.as_str().unwrap_or("")).collect();
+        let port = earendel_address::local_port(&engine).unwrap_or_else(earendel_address::port);
+        match earendel_address::follow(&texts, port, previous) {
+            earendel_address::Follow::Keep => {}
+            earendel_address::Follow::Replace(i) => urls[i] = serde_json::json!(engine),
+            earendel_address::Follow::Add => urls.push(serde_json::json!(engine)),
+        }
+        values.push(("ollama.base_urls", serde_json::Value::Array(urls)));
+        values.push(("rag.ollama.base_url", serde_json::json!(engine)));
         if self.reads_media() {
             // Saved as `[]` at a chat's first start, it hid every video from the reader (live H-022).
             values.push(("audio.stt.supported_content_types", serde_json::json!(UPLOAD_MEDIA_TYPES)));

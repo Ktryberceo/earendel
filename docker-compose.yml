@@ -72,14 +72,14 @@ services:
     ports:
       - "127.0.0.1:47322:8080"
     environment:
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_BASE_URL: http://host.docker.internal:${EARENDEL_ENGINE_PORT:-11434}
       DATABASE_URL: postgresql://earendel:${POSTGRES_PASSWORD}@postgres:5432/earendel
       VECTOR_DB: qdrant
       QDRANT_URI: http://qdrant:6333
       QDRANT_TIMEOUT: 30
       RAG_EMBEDDING_ENGINE: ollama
       RAG_EMBEDDING_MODEL: qwen3-embedding:4b
-      RAG_OLLAMA_BASE_URL: http://host.docker.internal:11434
+      RAG_OLLAMA_BASE_URL: http://host.docker.internal:${EARENDEL_ENGINE_PORT:-11434}
       RAG_EMBEDDING_MODEL_AUTO_UPDATE: "false"
       # Attachments in the system message: the same prompt prefix at every turn (chat_server.rs).
       RAG_SYSTEM_CONTEXT: "true"

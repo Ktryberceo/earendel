@@ -248,7 +248,7 @@ pub fn skill_instructions() -> (String, String) {
 
 /// `model_identity(model)`: the model's digest from the local engine's `/api/tags`.
 pub fn model_identity(model: &Value) -> JR<Value> {
-    model_identity_at("127.0.0.1:11434", model)
+    model_identity_at(&format!("127.0.0.1:{}", earendel_address::port()), model)
 }
 
 /// `model_identity` against the engine at `address`.

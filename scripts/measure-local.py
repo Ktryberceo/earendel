@@ -7,7 +7,9 @@ import statistics
 import time
 import urllib.request
 
-OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+import engine_address
+
+OLLAMA_URL = os.environ.get("OLLAMA_URL", engine_address.url()).rstrip("/")
 
 
 def host_of(url):

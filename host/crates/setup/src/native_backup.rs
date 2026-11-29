@@ -93,7 +93,7 @@ pub enum LeftOut {
 
 /// What the host keeps in the support folder and the backup leaves out on purpose, with why. A
 /// test fails when the code (the crates, the Swift app, mac-setup.sh) names one that is in neither list.
-pub const NOT_COPIED: [(&str, LeftOut, &str); 44] = [
+pub const NOT_COPIED: [(&str, LeftOut, &str); 45] = [
     ("backup.key", LeftOut::Backup, "the archive's own key: it never travels inside the archive"),
     ("backup.lock", LeftOut::Backup, "the running backup's lock"),
     ("backups", LeftOut::Backup, "the archives themselves"),
@@ -105,6 +105,7 @@ pub const NOT_COPIED: [(&str, LeftOut, &str); 44] = [
     ("Tools", LeftOut::Downloads, "downloaded tools: installed again"),
     ("heavy-download.lock", LeftOut::Downloads, "a running download's lock"),
     ("engine", LeftOut::MadeAgain, "the engine's running state"),
+    ("engine-port", LeftOut::MadeAgain, "the port the engine bound (earendel-address): written again at every start"),
     ("media", LeftOut::MadeAgain, "the media engine's running state and models"),
     ("web-cache.sqlite3", LeftOut::MadeAgain, "a cache of web pages"),
     ("tables", LeftOut::MadeAgain, "a cache of the app's tables"),

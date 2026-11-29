@@ -823,7 +823,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
     private func validPreviewURL(_ url: URL) -> Bool {
         guard url.scheme == "http", url.host == "127.0.0.1", url.user == nil, url.password == nil,
               let port = url.port, (1024...65535).contains(port),
-              ![47321, 47322, 11434].contains(port) else { return false }
+              ![47321, 47322, EngineAddress.defaultPort, EngineAddress.port].contains(port) else { return false }
         return true
     }
 

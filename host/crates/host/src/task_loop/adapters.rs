@@ -170,7 +170,7 @@ impl cc::TaskLoop for CommandLoop {
         use crate::resident_model::io::{self as rio, HttpRequest, Overrides};
         let model = crate::chat_agent::chat_model(body).to_string();
         let request = cc::answer_request(&model, question, files, &crate::arc_settings::ArcSettings::current().today_line());
-        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
         let http = HttpRequest {
             url: format!("{url}/api/chat"),
             method: Some("POST".into()),

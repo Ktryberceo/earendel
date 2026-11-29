@@ -618,7 +618,7 @@ pub struct OllamaEmbed {
 
 impl OllamaEmbed {
     pub fn from_env() -> OllamaEmbed {
-        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
         OllamaEmbed { url, timeout_s: 4.0 }
     }
 }
@@ -887,7 +887,7 @@ pub fn spawn_writer(path: PathBuf, idle: Box<dyn Fn() -> bool + Send>, lease: Op
     }
     let idle = move || !YIELD.load(Ordering::SeqCst) && idle();
     std::thread::spawn(move || {
-        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+        let url = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
         let writer = LoadedModel { url };
         let embed = OllamaEmbed::from_env();
         let start = std::time::Instant::now();

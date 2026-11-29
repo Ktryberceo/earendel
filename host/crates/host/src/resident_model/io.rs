@@ -259,17 +259,16 @@ pub fn bridge_mode() -> bool {
     pycompat::isolation::bridge_mode()
 }
 
-/// Ollama's own port; the bridge never opens it (other sessions' model jobs use it) unless
+/// The bridge never opens the engine's live ports: the default and the one the person's engine
+/// recorded (other sessions' model jobs use them, earendel-address `live_ports`), unless
 /// `EARENDEL_BRIDGE_ALLOW_OLLAMA=1`, the same rule as `earendel_job::ollama`.
-pub const OLLAMA_PORT: u16 = 11434;
-
 fn bridge_refuses(host: &str, port: u16, scheme: &str) -> bool {
     if !bridge_mode() {
         return false;
     }
     let loopback = matches!(host, "127.0.0.1" | "localhost" | "::1" | "[::1]");
     let allowed = std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() == Ok("1");
-    scheme != "http" || !loopback || (port == OLLAMA_PORT && !allowed)
+    scheme != "http" || !loopback || (earendel_address::is_live(port) && !allowed)
 }
 
 /// Test isolation: this process is test tooling (the bridge, a Rust unit test of this crate, or
@@ -290,7 +289,7 @@ pub fn in_real_support(path: &Path) -> bool {
 /// Under test isolation the live Ollama port is never opened (other sessions' model jobs use it),
 /// unless `EARENDEL_BRIDGE_ALLOW_OLLAMA=1`.
 pub fn refuse_live_ollama(port: u16) -> bool {
-    port == OLLAMA_PORT && test_isolation() && std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() != Ok("1")
+    earendel_address::is_live(port) && test_isolation() && std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() != Ok("1")
 }
 
 /// Whether `path` is the account's real Desktop or inside it.
@@ -1232,7 +1231,7 @@ mod tests {
     #[test]
     fn bridge_guard_refuses_ollama_port_and_remote_hosts() {
         set_bridge_mode();
-        assert!(bridge_refuses("127.0.0.1", OLLAMA_PORT, "http"));
+        assert!(bridge_refuses("127.0.0.1", earendel_address::DEFAULT_PORT, "http"));
         assert!(bridge_refuses("registry.ollama.ai", 443, "https"));
         assert!(!bridge_refuses("127.0.0.1", 8080, "http"));
         let e = native_urlopen(&HttpRequest::get("http://127.0.0.1:11434/api/ps", 1.0)).unwrap_err();

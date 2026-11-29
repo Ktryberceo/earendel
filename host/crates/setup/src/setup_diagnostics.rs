@@ -244,13 +244,14 @@ pub fn service_snapshot() -> Val {
         return Val::Dict(vec![]);
     }
     let mut result = Val::Dict(vec![]);
+    let engine = earendel_address::url();
     for (name, url) in [
-        ("ollama", "http://127.0.0.1:11434/api/version"),
-        ("resident_models", "http://127.0.0.1:11434/api/ps"),
-        ("chat", "http://127.0.0.1:47321/earendel/task-loop"),
+        ("ollama", format!("{engine}/api/version")),
+        ("resident_models", format!("{engine}/api/ps")),
+        ("chat", "http://127.0.0.1:47321/earendel/task-loop".to_string()),
     ] {
         let outcome = (|| -> PyResult<Val> {
-            let mut response = http::urlopen(&Request::get(url, 0.7))?;
+            let mut response = http::urlopen(&Request::get(&url, 0.7))?;
             let body = pyjson::loads_bytes(&response.read_all()?)?;
             if name == "chat" {
                 let Val::Dict(_) = body else {

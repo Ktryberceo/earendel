@@ -30,6 +30,8 @@ name = "earendel-verify-bridge"
 path = "src/bin/earendel-verify-bridge.rs"
 
 [dependencies]
+# The engine's address: one setting, one default (11434), the port the engine recorded.
+earendel-address = { path = "../address" }
 earendel-i18n = { path = "../i18n" }
 earendel-core = { path = "../core" }
 earendel-job = { path = "../job" }

@@ -431,6 +431,55 @@ fn saved_settings_follow_the_environment_in_an_existing_chat() {
     assert_eq!(ui["voiceInterruption"], true);
 }
 
+/// The engine moved off 11434 (Ollama holds it, earendel-address): a chat created earlier saved the
+/// engine's old address, and a saved value wins over the environment, so the chat would keep asking
+/// Ollama. Earendel's loopback entry follows the engine; a server the person added stays.
+#[test]
+fn the_saved_engine_address_follows_the_engine() {
+    let temp = Temp::new();
+    let cfg = Config { ollama: "http://127.0.0.1:11435".into(), ..config(&temp.0, Search::Off) };
+    std::fs::create_dir_all(&cfg.data).unwrap();
+    let db = chat_db(&cfg.data.join("webui.db"));
+    db.execute("INSERT INTO config (key, value, updated_at) VALUES \
+                ('ollama.base_urls', '[\"http://127.0.0.1:11434\", \"http://10.0.0.5:11434\"]', 1), \
+                ('rag.ollama.base_url', '\"http://localhost:11434\"', 1)", []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11435","http://10.0.0.5:11434"]"#));
+    assert_eq!(saved(&db, "rag.ollama.base_url").as_deref(), Some(r#""http://127.0.0.1:11435""#));
+    // Nothing saved, or no loopback entry: the engine's address is there.
+    db.execute("DELETE FROM config", []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11435"]"#));
+    db.execute("UPDATE config SET value = '[\"http://10.0.0.5:11434\"]' WHERE key = 'ollama.base_urls'", []).unwrap();
+    assert_eq!(cfg.pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://10.0.0.5:11434","http://127.0.0.1:11435"]"#));
+}
+
+/// The person added their own Ollama (127.0.0.1:11434) beside the engine, which moved to 11435
+/// because that Ollama holds 11434: it is a local address too, but not Earendel's, and stays at
+/// every start. When the engine moves again, only Earendel's entry follows; when it is back on
+/// 11434, where the person's entry points, Earendel's entry follows too and keeps its own settings
+/// (Open WebUI merges the same models from two entries; the person's prefix stays off Arc's).
+#[test]
+fn a_local_ollama_the_person_added_stays() {
+    let temp = Temp::new();
+    let at = |port: u16| Config { ollama: format!("http://127.0.0.1:{port}"), ..config(&temp.0, Search::Off) };
+    std::fs::create_dir_all(&at(11435).data).unwrap();
+    let db = chat_db(&at(11435).data.join("webui.db"));
+    db.execute("INSERT INTO config (key, value, updated_at) VALUES \
+                ('ollama.base_urls', '[\"http://127.0.0.1:11435\", \"http://127.0.0.1:11434\"]', 1), \
+                ('ollama.api_configs', '{\"0\": {\"prefix_id\": \"\"}, \"1\": {\"prefix_id\": \"mine\"}}', 1), \
+                ('rag.ollama.base_url', '\"http://127.0.0.1:11435\"', 1)", []).unwrap();
+    assert_eq!(at(11435).pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11435","http://127.0.0.1:11434"]"#));
+    assert_eq!(at(11436).pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11436","http://127.0.0.1:11434"]"#));
+    assert_eq!(saved(&db, "rag.ollama.base_url").as_deref(), Some(r#""http://127.0.0.1:11436""#));
+    assert_eq!(at(11434).pin_saved_settings(), Ok(true));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11434","http://127.0.0.1:11434"]"#));
+    assert_eq!(saved(&db, "ollama.api_configs").as_deref(), Some(r#"{"0": {"prefix_id": ""}, "1": {"prefix_id": "mine"}}"#));
+}
+
 /// Prova guidata 2026-11-27: the app in English read English answers with Sara, the Italian voice
 /// ("voice": "it" in every request). The chat's default voice follows the app's language; a voice
 /// the person picks in Impostazioni › Voce is the app's (VoiceSettings.chatScript) and stays.

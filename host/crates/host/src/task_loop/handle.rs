@@ -285,7 +285,7 @@ async fn engine_reading() -> Value {
     if cfg!(test) {
         return json!({});
     }
-    let url = format!("{}/earendel/reading", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into()));
+    let url = format!("{}/earendel/reading", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url()));
     tokio::task::spawn_blocking(move || {
         let request = crate::resident_model::io::HttpRequest::get(url, 0.5);
         crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
@@ -961,7 +961,7 @@ async fn route(host: &Arc<Host>, shared: &Reader, writer: &Writer) -> Res<()> {
             return Ok(());
         }
         // The query goes as it came (search words, a repository), only for these read-only routes.
-        let url = format!("{}{}", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into()), path);
+        let url = format!("{}{}", crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url()), path);
         let value = tokio::task::spawn_blocking(move || {
             let request = crate::resident_model::io::HttpRequest::get(url, 25.0);
             crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()

@@ -69,6 +69,7 @@ and why each stays (`tests/test_bundle_modules.py` fixes this list):
 | earendel_tabular, earendel_media, earendel_project_reply, open_webui_serve, patch_open_webui | the chat bundle (`bundle-open-webui.sh`) |
 | bundle_bytecode, bench_shingles | build steps: the bundle's bytecode; `bench_shingles.json` (the same hashes the old `developer_skill_learning.py bench-shingles` printed) |
 | i18n_strings, provider_logo_layout, pin_unity_mcp_server, prepare_toolchains, build-brand, build-brand-final, check-model-library, engine-residency-probe, list-mcp-tools, measure-connector-tokens, measure-local | developer tools (localisation check, logo layout, pins, toolchain pack, brand, measurements) |
+| engine_address | the engine's address for the developer tools above, bench tools and tests (one setting with one default, the same rule as host/crates/address) |
 | offline-packages/*.py, developer-support/leggi_dati.py | the offline mirror's build and the projects' helper |
 
 Later the same day (branch `claude/python-ultimi-fa9231`) the last nine frozen-host modules left:

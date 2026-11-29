@@ -256,7 +256,7 @@ fn ws_rt(e: earendel_sandbox::workspace::Error) -> RtErr {
 impl NativeEnv {
     pub fn new(host: Arc<Host>, handle: tokio::runtime::Handle, sessions: &'static ds::ProjectSessions, resources: &'static NativeResources,
                config: earendel_sandbox::HostConfig, migrate: Option<PathBuf>) -> NativeEnv {
-        let port = earendel_job::job_runner::Endpoint::parse(&crate::chat_agent::ollama_url()).map(|e| e.port).unwrap_or(11434);
+        let port = earendel_job::job_runner::Endpoint::parse(&crate::chat_agent::ollama_url()).map(|e| e.port).unwrap_or_else(|_| earendel_address::port());
         // Test isolation: never the live Ollama (port 1 refuses every connection).
         let port = if crate::resident_model::io::refuse_live_ollama(port) { 1 } else { port };
         let mut table = Table { next: FIRST_ID, ..Table::default() };
@@ -775,7 +775,7 @@ impl NativeEnv {
         if job.kind.tool_loop {
             // view_image is offered only with the vision model installed (final2, 2026-11-25) and
             // room for it beside the job's model (job n2, 2026-11-26: memory «one»).
-            let ollama = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+            let ollama = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
             let vision = crate::capabilities::job_vision(crate::capabilities::ollama_models(&ollama).as_deref(), crate::capabilities::ollama_ps(&ollama).as_deref());
             job.attrs.lock().unwrap_or_else(|e| e.into_inner()).vision = vision;
         }
@@ -1692,7 +1692,7 @@ fn configure_job(job: &Job, settings: &std::path::Path) {
 /// port), and whether the engine gave it fewer because the Mac's memory is taken; 1 when it does
 /// not say (Ollama, an older engine, no answer within a second).
 fn engine_slots(model: &str) -> (usize, bool) {
-    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
     let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/slots"), 1.0);
     let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok();
     (slots_in(reply.as_deref(), model), memory_limited_in(reply.as_deref(), model))
@@ -1705,16 +1705,16 @@ fn engine_job_default(model: &str) -> Option<String> {
     if cfg!(test) {
         return None;
     }
-    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
+    let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url());
     let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/reasoning"), 5.0);
     let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()?;
     let table: Value = serde_json::from_slice(&reply).ok()?;
     table["models"][model]["job_default"].as_str().map(str::to_string)
 }
 
-/// The model port's address (the engine's, or Ollama's).
+/// The model port's address (the engine's wherever it bound, or Ollama's).
 fn engine_base() -> String {
-    crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into())
+    crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| earendel_address::url())
 }
 
 /// `POST {base}{path}` with a JSON body: the engine's reply, or None when it does not serve it

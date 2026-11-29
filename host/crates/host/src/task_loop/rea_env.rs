@@ -136,7 +136,8 @@ fn no_attribute<T>(kind: &str, name: &str) -> JR<T> {
 // ---------------------------------------------------------------------------------------------
 // the model address
 
-/// `127.0.0.1:11434`, or its test redirection; refused (port 1) under test isolation.
+/// The engine's address (earendel-address), or its test redirection; refused (port 1) under test
+/// isolation.
 fn model_address() -> String {
     if let Ok(base) = std::env::var("EARENDEL_TEST_DIAGNOSTICS_OLLAMA") {
         let rest = base.trim_end_matches('/').rsplit("//").next().unwrap_or("").to_string();
@@ -144,10 +145,11 @@ fn model_address() -> String {
             return rest;
         }
     }
-    if crate::resident_model::io::refuse_live_ollama(11434) {
+    let port = earendel_address::port();
+    if crate::resident_model::io::refuse_live_ollama(port) {
         return "127.0.0.1:1".into();
     }
-    "127.0.0.1:11434".into()
+    format!("127.0.0.1:{port}")
 }
 
 fn model_port() -> u16 {
@@ -790,7 +792,7 @@ mod tests {
 
     #[test]
     fn the_model_address_is_fixed_and_refused_under_isolation() {
-        // cfg(test) is test isolation: without the differential's redirection nothing reaches 11434.
+        // cfg(test) is test isolation: without the differential's redirection nothing reaches the engine.
         if std::env::var_os("EARENDEL_TEST_DIAGNOSTICS_OLLAMA").is_none() {
             assert_eq!(model_address(), "127.0.0.1:1");
             assert_eq!(model_port(), 1);

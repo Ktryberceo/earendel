@@ -20,7 +20,7 @@ TARGET = ['-target', 'arm64-apple-macosx13.0']
 class UndoJob(unittest.TestCase):
     def test_review_texts_refusals_and_the_sheet(self):
         sources = [str(PACKAGING / name) for name in
-                   ('WindowChrome.swift', 'Palette.swift', 'DeveloperWindow.swift', 'ArcSettings.swift', 'UndoJob.swift', 'L10n.swift', 'UndoJobCheck.swift')]
+                   ('WindowChrome.swift', 'Palette.swift', 'DeveloperWindow.swift', 'ArcSettings.swift', 'UndoJob.swift', 'EngineAddress.swift', 'L10n.swift', 'UndoJobCheck.swift')]
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'undo-check'
             built = subprocess.run(['swiftc', '-parse-as-library', *TARGET, '-o', str(binary), *sources,

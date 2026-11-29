@@ -13,6 +13,10 @@ import urllib.request
 from pathlib import Path
 
 import scenarios as sc
+from livekit import ROOT as _ROOT
+import sys as _sys
+_sys.path.insert(0, str(_ROOT / 'scripts'))
+import engine_address  # noqa: E402
 from inventory_parts.common_cf import close_shell, open_shell, project_on, project_session, shell_type
 from inventory_parts.common_cf import screen as cf_screen
 from livekit import KEY_A, KEY_DELETE, KEY_ESCAPE, KEY_RETURN, SUPPORT, TEST_PREFIX, Blocked, defaults_read
@@ -181,9 +185,9 @@ def g_json(name: str) -> dict:
 
 
 def g_engine(path: str):
-    """The engine's own API on 127.0.0.1:11434 (`/api/ps`, `/api/tags`), None when it does not answer."""
+    """The engine's own API (`/api/ps`, `/api/tags`) at its address, None when it does not answer."""
     try:
-        with urllib.request.urlopen("http://127.0.0.1:11434" + path, timeout=3) as r:
+        with urllib.request.urlopen(engine_address.url() + path, timeout=3) as r:
             return json.loads(r.read().decode())
     except Exception:
         return None

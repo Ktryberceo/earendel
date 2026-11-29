@@ -404,7 +404,7 @@ pub fn sample(model: &Val, seams: &dyn Seams) -> PyResult<Vec<(String, Val)>> {
     ];
     let chat_model = matches!(model, Val::Str(m) if CHAT_MODELS.contains(&m.as_str()));
     for (endpoint, field) in [("version", "service_available"), ("tags", "model_downloaded"), ("ps", "model_resident")] {
-        let mut request = HttpRequest::get(format!("http://127.0.0.1:11434/api/{endpoint}"), 0.7);
+        let mut request = HttpRequest::get(format!("{}/api/{endpoint}", earendel_address::url()), 0.7);
         request.read_limit = Some(1024 * 1024);
         let outcome = (|| -> PyResult<()> {
             let payload = io::loads_bytes(&seams.urlopen(&request)?)?;

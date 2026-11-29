@@ -24,18 +24,16 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-/// Ollama's own port.
-pub const OLLAMA_PORT: u16 = 11434;
 /// asyncio's `StreamReader` default limit.
 const LIMIT: usize = 64 * 1024;
 const INFERENCE: [&str; 3] = ["/v1/chat/completions", "/v1/responses", "/api/chat"];
 
-/// Test tooling sets this: the bridge never opens Ollama's port (other sessions' model jobs use
-/// it) unless `EARENDEL_BRIDGE_ALLOW_OLLAMA=1`.
+/// Test tooling sets this: the bridge never opens the engine's live ports (other sessions' model
+/// jobs use them, earendel-address `live_ports`) unless `EARENDEL_BRIDGE_ALLOW_OLLAMA=1`.
 pub static BRIDGE: AtomicBool = AtomicBool::new(false);
 
 fn upstream_refused(port: u16) -> bool {
-    BRIDGE.load(Ordering::Relaxed) && port == OLLAMA_PORT && std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() != Ok("1")
+    BRIDGE.load(Ordering::Relaxed) && earendel_address::is_live(port) && std::env::var("EARENDEL_BRIDGE_ALLOW_OLLAMA").as_deref() != Ok("1")
 }
 
 #[derive(Default)]

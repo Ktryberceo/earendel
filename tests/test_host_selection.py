@@ -26,7 +26,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SETUP = (ROOT / 'scripts/mac-setup.sh').read_text()
-LIVE_PORTS = (47321, 47322, 11434)
+sys.path.insert(0, str(ROOT / 'scripts'))
+import engine_address  # noqa: E402
+
+# The task module, the chat and the engine's live ports (the default and the one it recorded).
+LIVE_PORTS = (47321, 47322, *engine_address.live_ports())
 
 FAKE = '''#!{python} -B
 """A fake task module: answers /earendel/task-loop with the revision the test wrote."""
@@ -137,7 +141,7 @@ class HostSelection(unittest.TestCase):
         harness = ['set -euo pipefail', f'SCRIPT_DIR={self.scripts}', f'ROOT={self.tmp}/root',
                    f'PYTHON_VERSION={platform.python_version()}', line('PYTHON_BIN'),
                    line('TASK_PORT'), line('CHAT_URL'), line('CHAT_BUNDLE'), line('SUPPORT'), line('HOST_BIN'), line('SETUP_BIN')]
-        for name in ('note', 'failure', 'again', 'module_is_up', 'task_host', 'chat_mode', 'ensure_task_loop'):
+        for name in ('note', 'failure', 'again', 'module_is_up', 'task_host', 'chat_mode', 'engine_port', 'ensure_task_loop'):
             harness.append(function(name))
         # Any helper chat_mode may call (an earlier version probed Docker here).
         for name in re.findall(r'^([a-z_]+)\(\) \{', SETUP, re.M):
@@ -223,6 +227,23 @@ class HostSelection(unittest.TestCase):
         self.assertEqual(again['kind'], 'rust')
         self.assertNotEqual(again['pid'], rust['pid'])
         self.wait_listener(again['pid'])
+
+    def test_a_host_whose_chat_was_given_another_engine_address_is_replaced(self):
+        # The chat the host runs got the engine's address at its start (chat_server.rs): when the
+        # engine moved (Ollama opened or quit since), the same revision is not enough to keep it.
+        self.run_setup()
+        [first] = self.starts()
+        self.wait_listener(first['pid'])
+        support = self.home / 'Library/Application Support/Earendel'
+        self.assertEqual((support / 'task-loop.engine-port').read_text(), '11434\n')
+        self.run_setup()  # same engine: kept
+        self.assertEqual(len(self.starts()), 1)
+        (support / 'engine-port').write_text('11435\n')
+        self.run_setup()
+        again = self.starts()[-1]
+        self.assertNotEqual(again['pid'], first['pid'])
+        self.wait_listener(again['pid'])
+        self.assertEqual((support / 'task-loop.engine-port').read_text(), '11435\n')
 
     def test_an_older_releases_python_host_is_replaced(self):
         env = {**os.environ, 'EARENDEL_TEST_TASK_LOOP_PORT': str(self.port), 'HOME': str(self.home)}
@@ -406,8 +427,8 @@ class EngineStart(unittest.TestCase):
             for path in (bin_dir / 'curl', scripts / 'earendel-engine', scripts / 'earendel-setup'):
                 path.chmod(0o755)
             script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', 'EARENDEL_MODEL_SLOTS=2',
-                                 function('note'), function('phase'), function('failure'), function('engine_is_up'),
-                                 function('ensure_engine'), 'ensure_engine'])
+                                 function('note'), function('phase'), function('failure'), function('engine_port'),
+                                 function('engine_url'), function('engine_is_up'), function('ensure_engine'), 'ensure_engine'])
             env = {'PATH': f'{bin_dir}:/usr/bin:/bin', 'HOME': str(temp)}
             result = subprocess.run(['/bin/bash', '-c', script], env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
@@ -420,63 +441,67 @@ class EngineStart(unittest.TestCase):
 
 
 class ModelPortTaken(unittest.TestCase):
-    """The embedded engine serves on 11434, the port Ollama uses. When another program holds it the
-    setup says which one, what to do and how to try again, at once: it does not start an engine that
-    cannot bind and wait a minute for it. curl, lsof and ps are fakes: the live 11434 is never asked."""
+    """The embedded engine's address is one setting (host/crates/address): when another program
+    (Ollama) holds 11434 the engine binds the next free port and records it, and the setup waits for
+    the engine at the recorded port instead of stopping. Until 2026-11-29 the setup refused to start
+    with Ollama open («Ollama è aperto e usa la porta 11434…»): that refusal was the defect.
+    curl, lsof and ps are fakes: the live 11434 is never asked."""
 
-    def ensure_engine(self, version, pid, command, window=True):
+    def ensure_engine(self, binds, stale=None, window=True):
+        """`binds`: the port the fake engine records (None: it never answers). curl answers as Ollama
+        on 11434, as the engine on the recorded port once written, and fails elsewhere."""
         with tempfile.TemporaryDirectory() as temp:
             temp = Path(temp)
             scripts, bin_dir = temp / 'Resources', temp / 'bin'
             scripts.mkdir()
             bin_dir.mkdir()
-            answer = f"printf '%s' '{version}'" if version else 'exit 7'
-            (bin_dir / 'curl').write_text(f'#!/bin/sh\n{answer}\n')
-            (bin_dir / 'lsof').write_text('#!/bin/sh\n' + (f'echo {pid}\n' if pid else 'exit 1\n'))
-            (bin_dir / 'ps').write_text(f'#!/bin/sh\necho "{command}"\n')
-            (bin_dir / 'sleep').write_text('#!/bin/sh\nexit 0\n')
-            (scripts / 'earendel-engine').write_text('#!/bin/sh\nexit 0\n')
+            support = temp / 'Library/Application Support/Earendel'
+            support.mkdir(parents=True)
+            if stale:
+                (support / 'engine-port').write_text(f'{stale}\n')
+            (bin_dir / 'curl').write_text(
+                '#!/bin/sh\nfor a; do url="$a"; done\n'
+                'case "$url" in *:11434/*) printf \'{"version":"0.12.6"}\'; exit 0 ;; esac\n'
+                f'[ -f "{support}/engine-up" ] || exit 7\n'
+                f'case "$url" in *:{binds}/*) printf \'{{"version":"0.0.0","engine":"llama.cpp"}}\'; exit 0 ;; esac\n'
+                'exit 7\n')
+            (bin_dir / 'lsof').write_text('#!/bin/sh\necho 4242\n')
+            (bin_dir / 'ps').write_text('#!/bin/sh\necho /Applications/Ollama.app/Contents/Resources/ollama\n')
+            (bin_dir / 'sleep').write_text('#!/bin/sh\nexec /bin/sleep 0.1\n')
+            engine = '#!/bin/sh\n[ "$1" = serve ] || exit 9\n'
+            if binds:
+                engine += f'printf "{binds}\\n" > "{support}/engine-port"\ntouch "{support}/engine-up"\n'
+            (scripts / 'earendel-engine').write_text(engine)
             (scripts / 'earendel-setup').write_text(FAKE_SETUP.format(python=sys.executable))
             for path in (*bin_dir.iterdir(), scripts / 'earendel-engine', scripts / 'earendel-setup'):
                 path.chmod(0o755)
             script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', 'EARENDEL_MODEL_SLOTS=2',
                                  function('note'), function('phase'), function('failure'), function('again'),
-                                 function('engine_is_up'), function('ensure_engine'), 'ensure_engine'])
+                                 function('engine_port'), function('engine_url'),
+                                 function('engine_is_up'), function('ensure_engine'), 'ensure_engine', 'engine_url'])
             env = {'PATH': f'{bin_dir}:/usr/bin:/bin', 'HOME': str(temp)}
             if window:
                 env['EARENDEL_WINDOW'] = '1'
             result = subprocess.run(['/bin/bash', '-c', script], env=env, capture_output=True, text=True, timeout=60)
             failures = [row.split('\t', 1)[1] for row in result.stderr.splitlines() if row.startswith('EARENDEL_FAILURE\t')]
-            return result.returncode, failures, (temp / 'setup-calls.jsonl').exists()
+            return result.returncode, failures, (temp / 'setup-calls.jsonl').exists(), result.stdout.strip()
 
-    def test_ollama_on_the_port_is_named_with_what_to_do(self):
-        code, failures, started = self.ensure_engine('{"version":"0.12.6"}', 4242, '/Applications/Ollama.app/Contents/Resources/ollama')
-        self.assertEqual(code, 1)
-        self.assertEqual(failures, ['Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. '
-                                    'Esci da Ollama dalla sua icona nella barra dei menu e premi Riprova.'])
-        self.assertFalse(started)
+    def test_ollama_on_the_default_port_does_not_stop_the_setup(self):
+        code, failures, started, url = self.ensure_engine(11435)
+        self.assertEqual((code, failures), (0, []))
+        self.assertTrue(started)
+        self.assertEqual(url, 'http://127.0.0.1:11435')
 
-    def test_ollama_is_recognised_by_its_answer_when_the_port_owner_cannot_be_read(self):
-        code, failures, _ = self.ensure_engine('{"version":"0.12.6"}', None, '')
-        self.assertEqual(code, 1)
-        self.assertIn('Ollama è aperto e usa la porta 11434', failures[0])
+    def test_a_port_recorded_by_an_earlier_engine_is_read_again_after_the_start(self):
+        # The record still names 11434 (an earlier start, before Ollama was opened): Ollama answers
+        # there, but not as the engine, so the engine is started and found at its new port.
+        code, failures, started, url = self.ensure_engine(11436, stale=11434)
+        self.assertEqual((code, failures), (0, []))
+        self.assertTrue(started)
+        self.assertEqual(url, 'http://127.0.0.1:11436')
 
-    def test_another_program_on_the_port_is_named_and_no_engine_is_started(self):
-        # It does not answer Ollama's API: before, the engine was started, could not bind, and a
-        # minute later the failure blamed the engine («Il motore integrato non risponde»).
-        code, failures, started = self.ensure_engine('', 777, '/usr/local/bin/python3')
-        self.assertEqual(code, 1)
-        self.assertEqual(failures, ['La porta 11434, che serve al motore di Earendel, è usata da python3 (pid 777). '
-                                    'Chiudi quel programma e premi Riprova.'])
-        self.assertFalse(started)
-
-    def test_without_the_window_there_is_no_button_to_name(self):
-        code, failures, _ = self.ensure_engine('{"version":"0.12.6"}', 4242, 'ollama', window=False)
-        self.assertEqual(code, 1)
-        self.assertTrue(failures[0].endswith('barra dei menu e avvia di nuovo Earendel.'), failures)
-
-    def test_an_engine_of_earendel_still_starting_is_not_another_program(self):
-        code, failures, started = self.ensure_engine('', 4242, '/Applications/Earendel.app/Contents/Resources/earendel-engine')
+    def test_an_engine_that_never_answers_is_named_with_its_log(self):
+        code, failures, started, _ = self.ensure_engine(None)
         self.assertEqual(code, 1)
         self.assertEqual(failures, ['Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log.'])
         self.assertTrue(started)

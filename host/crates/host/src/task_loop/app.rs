@@ -9,7 +9,7 @@
 //! Two variables exist for differential runs only, never set by the app:
 //! `EARENDEL_TEST_TASK_LOOP_PORT` (listen elsewhere than 47321) and
 //! `EARENDEL_TEST_DIAGNOSTICS_OLLAMA` (where `diagnostics.sample` reads Ollama, instead of the
-//! fixed `127.0.0.1:11434`).
+//! engine's address, earendel-address).
 
 use super::adapters::{NativeCommands, NativeSessions};
 use super::pins::NativePins;
@@ -22,19 +22,20 @@ use earendel_data::pyjson::Val;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// `diagnostics` I/O with the test redirection of Ollama's fixed address.
+/// `diagnostics` I/O with the test redirection of the engine's address.
 pub struct HostSeams;
 
 impl rd::Seams for HostSeams {
     fn urlopen(&self, request: &HttpRequest) -> PyResult<Vec<u8>> {
-        if let Some(rest) = request.url.strip_prefix("http://127.0.0.1:11434") {
+        let engine = earendel_address::url();
+        if let Some(rest) = request.url.strip_prefix(engine.as_str()) {
             if let Ok(base) = std::env::var("EARENDEL_TEST_DIAGNOSTICS_OLLAMA") {
                 let mut moved = request.clone();
                 moved.url = format!("{}{rest}", base.trim_end_matches('/'));
                 return io::native_urlopen(&moved);
             }
-            if io::refuse_live_ollama(11434) {
-                return Err(io::PyExc::new("URLError", "test isolation: 127.0.0.1:11434 is the live Ollama"));
+            if io::refuse_live_ollama(earendel_address::port()) {
+                return Err(io::PyExc::new("URLError", format!("test isolation: {engine} is the live engine")));
             }
         }
         io::native_urlopen(request)
