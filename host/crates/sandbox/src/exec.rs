@@ -185,10 +185,15 @@ impl Live {
 
     /// What arrived after the first `from` bytes: (text, the next `from`, bytes no longer kept).
     pub fn since(&self, from: usize) -> (String, usize, usize) {
+        let (bytes, next, missed) = self.bytes_since(from);
+        (String::from_utf8_lossy(&bytes).into_owned(), next, missed)
+    }
+
+    /// [`Live::since`] as raw bytes, so a reader that shows only part of them can count what it showed.
+    pub fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
         let kept_from = self.seen - self.tail.len();
         let start = from.clamp(kept_from, self.seen);
-        let text = String::from_utf8_lossy(&self.tail[start - kept_from..]).into_owned();
-        (text, self.seen, start.saturating_sub(from.min(self.seen)))
+        (self.tail[start - kept_from..].to_vec(), self.seen, start.saturating_sub(from.min(self.seen)))
     }
 }
 

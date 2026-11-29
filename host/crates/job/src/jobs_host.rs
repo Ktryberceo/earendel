@@ -166,6 +166,12 @@ pub trait Callable {
 pub trait Background: Send + Sync {
     /// What it printed after the first `from` bytes: (text, the next `from`, bytes no longer kept).
     fn output_since(&self, from: usize) -> (String, usize, usize);
+    /// The same as raw bytes: the offsets count bytes, and text decoded lossily is longer than the
+    /// bytes it came from when they are not UTF-8. A handle that holds raw bytes overrides it.
+    fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
+        let (text, next, missed) = self.output_since(from);
+        (text.into_bytes(), next, missed)
+    }
     /// Its result, as `run_shell` returns it, once it has ended.
     fn finished(&self) -> Option<Value>;
     /// Stop it (its process group is killed); `finished` follows shortly.

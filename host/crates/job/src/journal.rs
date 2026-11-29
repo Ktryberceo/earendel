@@ -654,6 +654,9 @@ impl crate::jobs_host::Background for JournaledRun {
     fn output_since(&self, from: usize) -> (String, usize, usize) {
         self.inner.output_since(from)
     }
+    fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
+        self.inner.bytes_since(from)
+    }
     fn finished(&self) -> Option<Value> {
         let result = self.inner.finished()?;
         if !self.recorded.swap(true, std::sync::atomic::Ordering::SeqCst) {

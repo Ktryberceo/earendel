@@ -27,6 +27,8 @@ pub struct BackgroundRun {
     pub handle: std::sync::Arc<dyn crate::jobs_host::Background>,
     /// Output bytes already shown to the model.
     pub read: usize,
+    /// The last lines of an ended command were shown as `tail` (once per run).
+    pub tail_shown: bool,
 }
 
 impl std::fmt::Debug for BackgroundRun {
@@ -151,18 +153,29 @@ pub fn listen_note(output: &str) -> Option<&'static str> {
 /// A run the sandbox killed at its time limit: it never exited. Collaudo-02b1e52a n3: three `node_test`
 /// runs killed at 120 s whose tests had all failed within 8 s, because the server the test file started
 /// was still listening; the answer said only `exit_code: -9`. Names the line of what stayed open, when
-/// the output shows one, and how to end it.
-pub fn still_open_note(output: &str, timed_out: bool) -> Option<String> {
+/// the output shows one, and how to end it. Without such a line the run may simply be slow (a build, a
+/// test suite, a training run): audit 2026-11-29, the note asserted a hang and the model changed correct
+/// code. `limit_s`: the limit the run met, said in the note when known.
+pub fn still_open_note(output: &str, timed_out: bool, limit_s: Option<f64>) -> Option<String> {
     if !timed_out {
         return None;
     }
+    let at = limit_s.map(|l| format!("its {} s time limit", l.round() as i64)).unwrap_or_else(|| "its time limit".to_string());
     let server = pycompat::pyre!(r"(?i)(listening|running|started|serving|server).{0,60}(port\b|:\d{2,5}\b)|https?://(localhost|127\.0\.0\.1)(:\d+)?");
     let line = output.lines().map(str::trim).find(|l| server.is_search(l)).map(|l| text::head(l, 160).to_string());
     Some(match line {
         Some(line) => format!(
-            "The run never exited, so the sandbox stopped it at its time limit; the output above is all it printed. A server it started was still open («{line}»): a test must close what it starts when it is done (for example server.close() in an after or teardown hook), and a program meant to keep running is started with run_command background=\"true\", read and ended with command_status (stop=\"true\")."
+            "The run never exited, so the sandbox stopped it at {at}; the output above is all it printed. A server it started was still open («{line}»): a test must close what it starts when it is done (for example server.close() in an after or teardown hook), and a program meant to keep running is started with run_command background=\"true\", read and ended with command_status (stop=\"true\")."
         ),
-        None => "The run never exited, so the sandbox stopped it at its time limit; the output above is all it printed. Something kept it open: a server or timer it started and never closed, a wait for input (pass input with stdin), or a loop that does not end. Close what the program or test starts when it is done; a program meant to keep running is started with run_command background=\"true\" and ended with command_status (stop=\"true\").".to_string(),
+        // Review 2026-11-29: the background stops at BACKGROUND_LIMIT_S too, so a run that already had
+        // that long is told to do less, not to repeat the same minutes in the background.
+        None if limit_s.is_some_and(|l| l.round() as u64 >= dt::BACKGROUND_LIMIT_S) => format!(
+            "The sandbox stopped the run at {at} before it exited; the output above is all it printed. That is the longest a run may take, in the background too: if it was still working, narrow it (one test file or one test, an incremental build of one target) or split the work. Otherwise something kept it open: a server or timer it started and never closed, a wait for input (pass input with stdin), or a loop that does not end; close what the program or test starts when it is done."
+        ),
+        None => format!(
+            "The sandbox stopped the run at {at} before it exited; the output above is all it printed. If it was still working (a build, a test suite, a training run), it needs longer: run it with run_command background=\"true\" (up to {} minutes) and read it with command_status. Otherwise something kept it open: a server or timer it started and never closed, a wait for input (pass input with stdin), or a loop that does not end; close what the program or test starts when it is done.",
+            dt::BACKGROUND_LIMIT_S / 60
+        ),
     })
 }
 
@@ -216,6 +229,12 @@ pub const SOURCE_REFUSALS: usize = 3;
 /// What to use when no vision model can look at an image (view_image is then no longer offered).
 const VISION_INSTEAD: &str = "No vision model can look at images in this job: do not call view_image again. For a page, check_web returns the text it shows, its controls and `drawing` (what each canvas really shows). For an image the program wrote (a chart), check the data that made it by running the program or reading its output; the text in the image, when there is some, is in `text`.";
 
+/// Refusals after which the same call is expected again: three say «call it again» or wait for a
+/// background command to end, and `edit_required` ends only by its own count of refusals. The repeat
+/// guard does not keep such a call as seen (audit 2026-11-29: the retry the host asked for was
+/// answered `repeated_call`).
+pub const RETRY_INVITED: [&str; 4] = ["second_implementation", "file_of_the_shown_run", "background_running", "edit_required"];
+
 /// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).
 pub const NO_PROGRESS_TURNS: usize = 8;
 
@@ -252,14 +271,18 @@ pub fn pip_install(command: &str) -> bool {
     }) || words.windows(3).any(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3") && w[2] == "install")
 }
 
-/// A command line that builds or installs (cargo, npm, pip, make…): in a normal terminal these
-/// run for real and a first build with dependencies takes minutes, so they get the checks' time
-/// limit instead of the 120 s of a program run.
+/// A command line that builds, installs or runs a test suite (cargo, npm, pip, make, pytest,
+/// `python3 -m unittest`, `node --test`, jest…): in a normal terminal these run for real and a first
+/// build with dependencies or a whole suite takes minutes, so they get the long time limit instead of
+/// the 120 s of a program run (audit 2026-11-29: test runners had 120 s).
 pub fn builds_or_installs(command: &str) -> bool {
-    command
+    let words: Vec<&str> = command
         .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')'))
+        .filter(|w| !w.is_empty())
         .map(|w| w.rsplit('/').next().unwrap_or(w))
-        .any(|w| matches!(w, "cargo" | "npm" | "npx" | "pip" | "pip3" | "make" | "cmake" | "swift" | "go" | "rustc"))
+        .collect();
+    words.iter().any(|w| matches!(*w, "cargo" | "npm" | "npx" | "pip" | "pip3" | "make" | "cmake" | "swift" | "go" | "rustc" | "pytest" | "jest" | "vitest" | "mocha"))
+        || words.windows(2).any(|w| (w[0] == "-m" && matches!(w[1], "pytest" | "unittest")) || (w[0] == "node" && w[1] == "--test"))
 }
 
 /// A pip install that would put the library somewhere the project's Python does not look.
@@ -305,6 +328,14 @@ pub fn goes_outside(command: &str, root: &str) -> Option<&'static str> {
 /// write refused), "network" (no host reached) or "install" (a library that is not in the offline
 /// mirror). None when the failure is the program's own.
 pub fn wall_sign(output: &str) -> Option<&'static str> {
+    wall_sign_in(output, "")
+}
+
+/// [`wall_sign`] for the project at `root` (with its final /). «Operation not permitted» is the folder
+/// wall only when the message names an absolute path outside the project (not a device file): the
+/// sandbox answers EPERM for a refused port, a semaphore, a signal or a device too (audit 2026-11-29),
+/// and those are not solved by leaving the project. A refused port is [`listen_note`]'s alone.
+pub fn wall_sign_in(output: &str, root: &str) -> Option<&'static str> {
     let lower = output.to_lowercase();
     let any = |signs: &[&str]| signs.iter().any(|s| lower.contains(s));
     if any(&["no matching distribution found", "could not find a version that satisfies", "enotcached", "no matching package named", "failed to select a version for the requirement"]) {
@@ -315,7 +346,45 @@ pub fn wall_sign(output: &str) -> Option<&'static str> {
              "network is unreachable", "failed to connect to", "urlopen error"]) || output.contains("ENOTFOUND") || output.contains("EAI_AGAIN") {
         return Some("network");
     }
-    any(&["operation not permitted"]).then_some("folder")
+    if listen_note(output).is_some() {
+        return None;
+    }
+    // An absolute path that starts a word: «build/x» or «data/out.txt» is inside the project. The
+    // project folder is taken out of each line first, since it may hold a space (review 2026-11-29: the
+    // default «~/Library/Application Support/Earendel/Projects/…» was cut at the space).
+    let path = pycompat::pyre!(r"(?:^|[\s'\x22(=])(/[^\s'\x22:,)]+)");
+    let outside = output
+        .lines()
+        .filter(|line| line.to_lowercase().contains("operation not permitted"))
+        .map(|line| without_project(line, root))
+        .flat_map(|line| path.finditer(&line).into_iter().filter_map(|m| m.group(1).map(str::to_string)).collect::<Vec<_>>())
+        .any(|p| !p.starts_with("/dev/"));
+    outside.then_some("folder")
+}
+
+/// `line` with the project folder `root` (with its final /) taken out: «root/x» becomes «x», and the
+/// folder itself, where nothing continues its name (not «…/app2»), becomes «.». An empty root or «/»
+/// takes nothing out.
+fn without_project(line: &str, root: &str) -> String {
+    if root.is_empty() || root == "/" {
+        return line.to_string();
+    }
+    let line = line.replace(root, "");
+    let bare = root.trim_end_matches('/');
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line.as_str();
+    while let Some(at) = rest.find(bare) {
+        let after = &rest[at + bare.len()..];
+        out.push_str(&rest[..at]);
+        if after.chars().next().is_none_or(|c| matches!(c, ':' | '\'' | '"' | ',' | ')')) {
+            out.push('.');
+        } else {
+            out.push_str(bare);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The library a failed install names as missing (npm's registry request, pip's and cargo's own words).
@@ -439,6 +508,8 @@ pub struct ToolState {
     pub failing_checks: i64,
     /// (tool, arguments) -> (source state, turn, short result).
     pub calls_seen: HashMap<(String, String), (String, i64, String)>,
+    /// (tool, arguments) of runs stopped at their time limit and already let through once more.
+    pub timed_out_retried: BTreeSet<(String, String)>,
     /// Commands and installs that succeeded so far: they change what a later call meets (a library
     /// installed, a folder made under build/) without changing a project file.
     pub outside_changes: u64,
@@ -471,6 +542,9 @@ pub struct ToolState {
     /// The job reached a limit («turn_limit», «time_limit», «no_progress») and its final pass runs:
     /// nothing is sent back for rework, what is there is delivered with its facts.
     pub limit_reached: Option<String>,
+    /// The last reply the model wrote without a tool call (cut to the summary's size): the summary of
+    /// a delivery made at the no-tool-call limit.
+    pub last_prose: Option<String>,
     /// `finish` calls refused because no source had content ([`SOURCE_REFUSALS`] end the job).
     pub source_refusals: usize,
     /// Turns in a row that changed nothing (every call refused or repeated, files unchanged).
@@ -586,6 +660,16 @@ pub fn is_existing_test(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let hidden = path.split('/').any(|p| p.starts_with('.') || p == "build" || p == "__pycache__");
     !hidden && name.ends_with(".py") && (name.starts_with("test_") || name.ends_with("_test.py"))
+}
+
+/// Whether a request asks for tests as part of the delivery (audit 2026-11-29): a named test framework,
+/// tests as a thing to write («with unit tests», «add tests for», «con i test», «test unitari»). The
+/// word «test» as part of the domain («a script that tests whether…», «test data», «testo») is not.
+pub fn asks_for_tests(request: &str) -> bool {
+    let named = pycompat::pyre!(r"(?i)\b(pytest|unittest|jest|vitest|mocha|node:test|node --test)\b");
+    let english = pycompat::pyre!(r"(?i)\b(with|plus|add|write|include|including)\s+(some\s+|unit\s+|automated\s+|integration\s+)?tests\b|\bunit[- ]tests?\b|\btest suite\b");
+    let italian = pycompat::pyre!(r"(?i)\bcon\s+(i\s+|dei\s+|gli\s+)?test\b(?!\s+data)|\btest\s+(unitari|automatici|di unità)\b|\b(scrivi|scrivere|aggiungi|aggiungere)\s+(anche\s+)?(i\s+|dei\s+)?test\b");
+    named.is_search(request) || english.is_search(request) || italian.is_search(request)
 }
 
 /// The time the existing tests get at finish: three times what they took at the start, plus 10 s,
@@ -1592,7 +1676,7 @@ impl Job {
             };
             let verification = if check["profile"] == "check_web" { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
             parts.push(format!("<delivery>{destination} Keep the filename the user requested. Paths start at the project root. build/in/ holds read-only attachments. {verification} Call finish when the file is ready.</delivery>"));
-        } else if self.script_only() {
+        } else if self.script_only() && !self.tests_wanted() {
             parts.push("<verification>This is a command-line program: do not write unit tests. Verify it by running it with run_command the way the person will, on every example the request gives and on realistic input (the person's files when attached), and compare what it prints with what the request asks. The host runs it on real input again at finish.</verification>".to_string());
             parts.push("Start now: inspect what you need, implement the request, run it on real input, and call finish when it is complete.".to_string());
         } else {
@@ -1707,17 +1791,51 @@ impl Job {
                 arguments = dict(vec![("steps", parsed)]);
             }
         }
-        if name == "read_file" {
-            for key in ["page", "from_line", "lines"] {
-                if let Some(n) = arguments.get(key).and_then(Value::as_u64) {
-                    py::set(&mut arguments, key, s(&n.to_string()));
-                }
-            }
-        }
         // A build part's files (a list) and check (an object) are structured (developer_builder.rs).
         let structured = |k: &str| k == "steps" || (name == "delegate" && (k == "files" || k == "check")) || (name == crate::person_questions::NAME && k == "options");
-        if !py::plain_dict(&arguments).expect("dict").iter().all(|(k, v)| structured(k) || py::is_str(v)) {
-            return Err(JobError::value("arguments_must_be_strings"));
+        // A number or a boolean in a text slot is taken as its text (audit 2026-11-29: `"background":
+        // true`, `"seconds": 10` were refused): booleans as "true"/"false", whole numbers without ".0".
+        let scalars: Vec<(String, String)> = py::plain_dict(&arguments)
+            .expect("dict")
+            .iter()
+            .filter(|(k, _)| !structured(k))
+            .filter_map(|(k, v)| {
+                let text = match v {
+                    Value::Bool(b) => b.to_string(),
+                    Value::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+                        (Some(i), _, _) => i.to_string(),
+                        (_, Some(u), _) => u.to_string(),
+                        (_, _, Some(f)) if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", f as i64),
+                        (_, _, Some(f)) => f.to_string(),
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                Some((k.clone(), text))
+            })
+            .collect();
+        for (key, text) in scalars {
+            py::set(&mut arguments, &key, s(&text));
+        }
+        if let Some((key, _)) = py::plain_dict(&arguments).expect("dict").iter().find(|(k, v)| !structured(k) && !py::is_str(v)) {
+            return Err(JobError::value("arguments_must_be_strings").with(
+                "detail",
+                s(&format!("The argument `{key}` must be one text value (not an object, a list or null). Send the same call with `{key}` as a string, or leave it out when it is optional.")),
+            ));
+        }
+        // «./src/main.py» names the same file as «src/main.py»: the leading ./ is dropped, not refused
+        // as unsafe_path (audit 2026-11-29), before the repeat guard and the writer see the path.
+        if matches!(name, "write_file" | "apply_edit" | "read_file" | "delete_file" | "notebook_edit") {
+            if let Some(path) = arguments.get("path").and_then(Value::as_str) {
+                let mut trimmed = path;
+                while let Some(rest) = trimmed.strip_prefix("./") {
+                    trimmed = rest.trim_start_matches('/');
+                }
+                if trimmed.len() != path.len() && !trimmed.is_empty() {
+                    let trimmed = trimmed.to_string();
+                    py::set(&mut arguments, "path", s(&trimmed));
+                }
+            }
         }
         Ok(arguments)
     }
@@ -1732,6 +1850,12 @@ impl Job {
             ("exit_code", get(result, "exit_code").clone()),
             ("timed_out", json!(py::truthy(get(result, "timed_out")))),
         ]);
+        let profile = py::str_of(get(check, "profile"));
+        if py::truthy(get(result, "timed_out")) && !matches!(profile.as_str(), "check_web" | "check_static_file" | "sqlite_migrate") {
+            // The limit the check had (check() stamps it: the job's remaining time may have cut it).
+            let had = get(result, "limit_s").as_f64().unwrap_or_else(|| dt::check_limit_s(&profile));
+            py::set(&mut feedback, "limit_s", json!(had.round() as i64));
+        }
         if py::truthy(get(result, "host_note")) {
             py::set(&mut feedback, "host_note", get(result, "host_note").clone());
         }
@@ -1856,6 +1980,37 @@ impl Job {
         Ok(row)
     }
 
+    /// What a writer's refusal code means and what to do next, in plain words (audit 2026-11-29: the
+    /// model read `restricted_file` alone and tried other names for several slow turns). None for a
+    /// code that needs no sentence.
+    pub fn write_refusal_detail(&self, reason: &str) -> Option<String> {
+        let cfg = self.cfg();
+        Some(match reason {
+            "restricted_file" => {
+                let build = if self.a().shell {
+                    "a file under build/ (test data, scratch output) is made with run_command, for example mkdir -p build/data && printf 'a,b\\n' > build/data/sample.csv"
+                } else {
+                    "files under build/ are written by your program when it runs"
+                };
+                format!("write_file does not write there: build/, hidden or secret-looking names (.env, keys, tokens), node_modules, target, __pycache__ and .earendel are kept for commands and for the host. Keep sources elsewhere in the project; {build}.")
+            }
+            "unsafe_path" => "Give a path relative to the project folder, such as src/main.py: no leading /, no .., no ':'.".to_string(),
+            "file_too_large" => format!("One file may hold at most {} KiB: split it into smaller files.", cfg.ws.max_file_bytes / 1024),
+            "source_limit" => format!(
+                "The project would pass its limits ({} files, {} KiB of sources in all): delete files you no longer need, or keep this one smaller.",
+                cfg.ws.max_files,
+                cfg.ws.max_source_bytes / 1024
+            ),
+            "edit_version_mismatch" => "The file changed since this edit was prepared: read it again, then send the edit on its current text.".to_string(),
+            "edit_file_missing" => "That file does not exist yet: create it with write_file.".to_string(),
+            "project_path_alias" | "project_path_conflict" => {
+                "Another file or folder already has this name in different capitals, or a file stands where this path needs a folder: use the path exactly as list_files shows it.".to_string()
+            }
+            "workspace_busy" => "A command is still using the project: wait for it (command_status) or stop it, then try again.".to_string(),
+            _ => return None,
+        })
+    }
+
     pub fn write(&self, h: &Host<'_>, plan: &Value) -> JR<Option<Value>> {
         let support = self.st().support.clone();
         let cfg = self.cfg();
@@ -1866,6 +2021,14 @@ impl Job {
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
                 if let Some(detail) = error.attr("plan_error") {
                     py::set(&mut failure, "detail", detail.clone());
+                    // A content over the size of one file is caught by the plan's own limits.
+                    if get(detail, "reason").as_str() == Some("limit_exceeded") && py::str_of(get(detail, "field")).ends_with(".content") {
+                        if let Some(hint) = self.write_refusal_detail("file_too_large") {
+                            py::set(&mut failure, "hint", s(&hint));
+                        }
+                    }
+                } else if let Some(detail) = self.write_refusal_detail(error.message()) {
+                    py::set(&mut failure, "detail", s(&detail));
                 }
                 return Ok(Some(failure));
             }
@@ -2040,10 +2203,22 @@ impl Job {
         }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
-        let met = |files: &str, outside: u64| format!("{files}:{outside}");
-        let state_met = met(&state, self.st().tl.outside_changes);
+        // A background command that started, stopped or ended changes what a call meets, like a
+        // command that succeeded: the check refused beside it runs once it is over.
+        // (Two separate locks: `st()` is not reentrant.)
+        let background = |job: &Job| {
+            let running = if job.background_running().is_some() { "+" } else { "" };
+            let ids = job.st().tl.background_ids;
+            format!("{ids}{running}")
+        };
+        let met = |files: &str, outside: u64, background: &str| format!("{files}:{outside}:{background}");
+        let background_before = background(self);
+        let outside_before = self.st().tl.outside_changes;
+        let state_met = met(&state, outside_before, &background_before);
         let seen = self.st().tl.calls_seen.get(&key).cloned();
-        if name != "finish" {
+        // command_status answers with what was printed since the last read: the same call is a new
+        // question every time, never a repeat.
+        if name != "finish" && name != dt::COMMAND_STATUS {
             if let Some((seen_state, seen_turn, short)) = &seen {
                 if *seen_state == state_met {
                     self.history_push(dict(vec![("step", json!(turn)), ("phase", s("repeat")), ("tool", s(name)), ("of_turn", json!(seen_turn))]));
@@ -2066,6 +2241,19 @@ impl Job {
                             ("reason", s("repeated_call")),
                             ("detail", s(&format!("Already done in turn {seen_turn}: {path} contains this change now. Do not send it again. Go on to the next step: run the program to see the change, or finish."))),
                         ]), None));
+                    }
+                    // A read sent again (audit 2026-11-29): the view shortens earlier results and the
+                    // host says «read files again», so the content comes back, marked unchanged; the
+                    // turn still counts as one that changed nothing.
+                    let media = name == "read_file" && earendel_media::Kind::of(&py::str_of(get(arguments, "path"))).is_some();
+                    if !media && (matches!(name, "read_file" | "list_files" | "read_skill") || name == crate::search_files::NAME) {
+                        if let (Some(mut again), _) = self.call_tool(h, name, arguments, turn).await? {
+                            if py::truthy(get(&again, "ok")) {
+                                py::set(&mut again, "unchanged", json!(true));
+                                py::set(&mut again, "detail", s(&format!("Same as your call in turn {seen_turn}: nothing changed since. Here it is again; go on with the next step.")));
+                                return Ok((again, None));
+                            }
+                        }
                     }
                     // Collaudo 2026-11-25: the refusal carried only {ok, exit_code}; two of its three
                     // refusals in the server job came after 44-51 s of generation each.
@@ -2140,18 +2328,33 @@ impl Job {
             if let Some(note) = listen_note(&output) {
                 result = py::merge(&result, &dict(vec![("sandbox", s(note))]));
             }
-            if let Some(note) = still_open_note(&output, py::truthy(get(&result, "timed_out"))) {
+            if let Some(note) = still_open_note(&output, py::truthy(get(&result, "timed_out")), get(&result, "limit_s").as_f64()) {
                 result = py::merge(&result, &dict(vec![("still_open", s(&note))]));
             }
         }
         let earlier = earlier_of(&result);
         let changed_outside = matches!(name, "run_command" | "install_package") && py::truthy(get(&result, "ok"));
+        let background_now = background(self);
+        // Not kept as «seen», so the same call runs when it comes again: a refusal that asks for the
+        // call again or that only a count ends (the model's second word stands), a poll, and a command
+        // that failed beside a background command (a server still starting answers the next try).
+        let invited = get(&result, "reason").as_str().is_some_and(|r| RETRY_INVITED.contains(&r));
+        let beside = name == "run_command" && !py::truthy(get(&result, "ok")) && get(&result, "reason").is_null() && self.background_running().is_some();
+        // A run stopped at its time limit may be tried once more (an incremental build goes on from
+        // where it stopped); a second stop is kept, so a real hang is not run forever.
+        let timed_out = py::truthy(get(&result, "timed_out")) && self.tl(|t| t.timed_out_retried.insert(key.clone()));
+        let forget = name == dt::COMMAND_STATUS || invited || beside || timed_out;
         self.tl(|t| {
             if changed_outside {
                 t.outside_changes += 1;
             }
-            t.earlier_results.insert(key.clone(), earlier);
-            t.calls_seen.insert(key, (met(&after, t.outside_changes), turn, short));
+            if forget {
+                t.calls_seen.remove(&key);
+                t.earlier_results.remove(&key);
+            } else {
+                t.earlier_results.insert(key.clone(), earlier);
+                t.calls_seen.insert(key, (met(&after, t.outside_changes, &background_now), turn, short));
+            }
         });
         if name == "run_check" {
             if py::truthy(get(&result, "ok")) {
@@ -2985,7 +3188,11 @@ impl Job {
             Err(error) if error.is("OSError") || error.is("ValueError") => {
                 let reason = error.message().to_string();
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
-                return Ok(dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]));
+                let mut failure = dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]);
+                if let Some(detail) = self.write_refusal_detail(&reason) {
+                    py::set(&mut failure, "detail", s(&detail));
+                }
+                return Ok(failure);
             }
             Err(error) => return Err(error),
         }
@@ -3388,7 +3595,7 @@ impl Job {
         let id = self.tl(|t| {
             t.background_ids += 1;
             let id = t.background_ids;
-            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0 });
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: false });
             id
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
@@ -3420,22 +3627,68 @@ impl Job {
             }
         }
         let ended = run.handle.finished();
-        let (text, next, missed) = run.handle.output_since(run.read);
+        let (raw, next, missed) = run.handle.bytes_since(run.read);
         let root = self.root_prefix(h).unwrap_or_default();
+        let cap = self.tcfg().output_excerpt_bytes.max(1);
+        // Audit 2026-11-29: the middle of a long output was cut and the read moved past it, so it could
+        // never be read. Now one part at a time (ending at a line when one ends in the second half),
+        // and the read moves only past what was shown. The cut is made in the raw bytes the offsets
+        // count (review 2026-11-29: text decoded lossily is longer than non-UTF-8 bytes, and the read
+        // went backwards).
+        let shown = if raw.len() > cap {
+            match raw[..cap].iter().rposition(|&b| b == b'\n') {
+                Some(line) if line + 1 > cap / 2 => line + 1,
+                _ => {
+                    // Do not split a UTF-8 character: back off over at most 3 continuation bytes.
+                    let mut end = cap;
+                    while end > cap.saturating_sub(3).max(1) && raw[end] & 0xC0 == 0x80 {
+                        end -= 1;
+                    }
+                    end
+                }
+            }
+        } else {
+            raw.len()
+        };
+        let more = shown < raw.len();
+        let read = next - raw.len() + shown;
         let mut out = dict(vec![("ok", json!(true)), ("id", json!(run.id)), ("running", json!(ended.is_none()))]);
-        let cap = self.tcfg().output_excerpt_bytes;
-        py::set(&mut out, "output", s(&dt::excerpt(&without_root(&s(&text), &root), cap)));
+        py::set(&mut out, "output", s(&without_root(&s(&String::from_utf8_lossy(&raw[..shown])), &root)));
+        // Review 2026-11-29: a failed build's error is at the end of its log, many parts away. Once the
+        // command has ended, its last lines come with the first part, once; the read does not move.
+        let tail = (more && ended.is_some() && !run.tail_shown).then(|| {
+            let rest = &raw[shown..];
+            let want = (cap / 2).max(1).min(rest.len());
+            let from = rest.len() - want;
+            let from = match rest[from..].iter().position(|&b| b == b'\n') {
+                Some(line) if from > 0 && line + 1 < want / 2 => from + line + 1,
+                _ => from,
+            };
+            String::from_utf8_lossy(&rest[from..]).into_owned()
+        });
+        if more {
+            py::set(&mut out, "more", json!(true));
+            py::set(&mut out, "detail", s("More output follows: call command_status again to read the next part."));
+        }
+        if let Some(tail) = &tail {
+            py::set(&mut out, "tail", s(&without_root(&s(tail), &root)));
+            py::set(&mut out, "detail", s("The command has ended: `tail` holds the last lines of its output. More output follows the part shown; call command_status again to read it in order if you need it."));
+        }
         if missed > 0 {
             py::set(&mut out, "missed_bytes", json!(missed));
         }
         self.tl(|t| {
             if let Some(r) = t.background.iter_mut().find(|r| r.id == run.id) {
-                r.read = next;
+                r.read = read;
+                r.tail_shown |= tail.is_some();
             }
-            if ended.is_some() {
+            if ended.is_some() && !more {
                 t.background.retain(|r| r.id != run.id);
             }
         });
+        if more {
+            py::set(&mut out, "remaining_bytes", json!(raw.len() - shown));
+        }
         if let Some(result) = ended {
             for key in ["exit_code", "timed_out", "cancelled", "reason"] {
                 if !get(&result, key).is_null() {
@@ -3540,8 +3793,12 @@ impl Job {
             return Ok(denied);
         }
         let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(stdin)?) };
-        let limit = if level != "strict" && builds_or_installs(command) { 600 } else { 120 };
+        // Builds, installs and test runners get the long limit in every terminal (review 2026-11-29: the
+        // strict terminal kept 120 s while run_command's description promised 600 s). `had` is the limit
+        // the run that produced the result really had, said back as limit_s.
+        let limit = if builds_or_installs(command) { 600 } else { 120 };
         let timeout = py_min(json!(limit), py::float(self.remaining(h)?));
+        let mut had = timeout.as_f64().unwrap_or(limit as f64);
         // «Chiedi»: a command that names the network or a folder outside the project is asked
         // before it runs; one that stops at the wall is asked afterwards. A yes runs that one
         // command in the open terminal; a no leaves it where the protected terminal left it.
@@ -3560,11 +3817,12 @@ impl Job {
                 None => {
                     let first = self.run_argv(h, &argv, timeout.clone(), stdin_bytes.clone()).await?;
                     let output = format!("{}\n{}", py::str_or_empty(get(&first, "stdout")), py::str_or_empty(get(&first, "stderr")));
-                    let sign = if py::truthy(get(&first, "ok")) || py::truthy(get(&first, "cancelled")) || h.cancel.is_set() { None } else { wall_sign(&output) };
+                    let sign = if py::truthy(get(&first, "ok")) || py::truthy(get(&first, "cancelled")) || h.cancel.is_set() { None } else { wall_sign_in(&output, &root) };
                     match sign {
                         Some(kind) if self.approve_outside(h, &argv, command, turn, &outside_why(kind, true)).await? => {
                             opened = true;
                             let left = py_min(json!(limit), py::float(self.remaining(h)?));
+                            had = left.as_f64().unwrap_or(had);
                             self.run_argv_open(h, &argv, left, stdin_bytes).await?
                         }
                         _ => first,
@@ -3614,13 +3872,16 @@ impl Job {
             ("exit_code", get(&result, "exit_code").clone()),
             ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
         ]);
+        if py::truthy(get(&result, "timed_out")) {
+            py::set(&mut feedback, "limit_s", json!(had.round() as i64));
+        }
         if let Some(rebuilt) = &rebuilt {
             py::set(&mut feedback, "rebuilt_first", s(rebuilt));
         }
         let wall = if level == "strict" || opened || py::truthy(get(&result, "ok")) {
             None
         } else {
-            wall_sign(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr"))))
+            wall_sign_in(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr"))), &self.root_prefix(h)?)
         };
         if let Some(note) = self.stray_note(h)? {
             py::set(&mut feedback, "host_note", s(&note));
@@ -3630,6 +3891,7 @@ impl Job {
         } else if level == "strict"
             && get(&result, "reason").as_str() != Some("command_not_allowed")
             && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
+            && listen_note(&py::str_or_empty(get(&result, "stderr"))).is_none()
         {
             // A plain command too (final28r H-046: `mkdir -p x` alone), and the way for a binary
             // file, which write_file cannot hold: the job had base64-encoded a picture for 29 minutes.
@@ -3641,10 +3903,17 @@ impl Job {
             }
         }
         let cap = self.tcfg().output_excerpt_bytes;
+        let mut cut = false;
         for stream in ["stdout", "stderr"] {
             if py::truthy(get(&result, stream)) {
-                py::set(&mut feedback, stream, s(&dt::excerpt(&without_root(get(&result, stream), &root), cap)));
+                let text = without_root(get(&result, stream), &root);
+                cut |= text.len() > cap;
+                py::set(&mut feedback, stream, s(&dt::excerpt(&text, cap)));
             }
+        }
+        if cut && self.a().shell {
+            // Audit 2026-11-29: a failing test run's first error sat in the cut middle, with no way named.
+            py::set(&mut feedback, "omitted", s("The middle of the output was left out. To read it, run the command again with its output in a file (for example: pytest -q > build/out.txt 2>&1), then read the part you need with run_command: grep -n error build/out.txt, sed -n '100,200p' build/out.txt or tail -n 100 build/out.txt."));
         }
         Ok(feedback)
     }
@@ -4183,6 +4452,13 @@ impl Job {
             && st.migration_binding.is_null()
     }
 
+    /// A command-line job whose request asks for tests: its test check stays at finish and it is not
+    /// told to skip tests (audit 2026-11-29). Tests the project already had are run again at finish by
+    /// their own check ([`is_existing_test`], existing_tests_problem), not by this.
+    pub fn tests_wanted(&self) -> bool {
+        asks_for_tests(get(&self.st().contract, "request").as_str().unwrap_or_default())
+    }
+
     /// A Stop (final2, 2026-11-25: a stopped job was neither built nor checked). The host's own checks
     /// run once on what was written so far, with no rework and no model, and their facts are returned
     /// (`stopped: true`; `written: false` when there is no source). `h` carries a cancel nobody set:
@@ -4238,7 +4514,8 @@ impl Job {
     /// Collaudo-02b1e52a n1 (2026-11-26): a script right from minute 4 ended «failed» at the turn limit
     /// because the final checks sent it back for rework. At a limit nothing is sent back (founder rule
     /// 2026-11-25: the host delivers the facts, the person decides): the files go out with what ran and a
-    /// note that the job stopped at the limit. `limit`: «turn_limit», «time_limit» or «no_progress».
+    /// note that the job stopped at the limit. `limit`: «turn_limit», «time_limit», «no_progress» or
+    /// «no_tool_calls» (replies without a tool call, audit 2026-11-29).
     pub async fn finish_at_limit(&self, h: &Host<'_>, turn: i64, limit: &str) -> JR<Option<Value>> {
         if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
             return Ok(None);
@@ -5067,13 +5344,39 @@ impl Job {
                 no_tool_streak += 1;
                 let t = dt::excerpt(&content, 2048);
                 self.add_exchange(vec![(json!({"role": "assistant", "content": t}), Some(json!({"role": "assistant", "content": text::head(&t, 160)})))]);
+                let said = text::strip(&content).to_string();
+                if !said.is_empty() {
+                    // The model's own words for the person, kept for a delivery made at the streak limit.
+                    let units: usize = said.chars().map(char::len_utf16).sum();
+                    let cut = if units > dt::SUMMARY_MAX_CHARS { cut_summary(&said, dt::SUMMARY_MAX_CHARS) } else { said.clone() };
+                    self.tl(|t| t.last_prose = Some(cut));
+                } else {
+                    // Reasoning and no word, no call: the next turn acts without thinking, as the
+                    // constant's rule says (developer_tools.rs, NO_TOOL_STREAK_LIMIT).
+                    self.tl(|t| t.act_now = true);
+                }
                 if no_tool_streak >= self.tcfg().no_tool_streak_limit {
+                    // Audit 2026-11-29: «Done, the program is complete» in prose three times ended the
+                    // job failed with the files in the folder. They go out with the facts, as at the
+                    // turn limit, with the model's last words as the summary.
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("no_tool_calls")), ("turns", json!(no_tool_streak))]));
+                    if !run_only {
+                        self.tl(|t| {
+                            if let Some(words) = t.last_prose.clone() {
+                                t.finish_summary = s(&words);
+                            }
+                        });
+                        if let Some(final_) = self.finish_at_limit(h, turn + 1, "no_tool_calls").await? {
+                            return Ok(self.with_summary(final_));
+                        }
+                    }
                     return Ok(self.with_summary(self.stop_result("no_tool_calls")));
                 }
-                self.host_note("No tool was called. Continue with tool calls; call finish when the complete request is implemented and verified by your checks.");
+                self.host_note("No tool was called. Continue with tool calls. If the work is complete, call finish with this text as its summary.");
                 continue;
             }
             no_tool_streak = 0;
+            self.tl(|t| t.last_prose = None);
             let assistant = dict(vec![("role", s("assistant")), ("content", s(&content)), ("tool_calls", Value::Array(calls.clone()))]);
             // Ollama's Qwen renderers read earlier reasoning only from this field: without it the
             // model sees itself acting without thinking (Qwen3.8 preserves thinking by default).
@@ -5111,6 +5414,9 @@ impl Job {
                         Err(error) if error.is("ValueError") => {
                             let delegate = self.a().delegate;
                             let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names(delegate))]);
+                            if let Some(detail) = error.attr("detail") {
+                                py::set(&mut result, "detail", detail.clone());
+                            }
                             if let Some((required, optional)) = dt::tool_contract(&name).filter(|_| name != "delegate" || delegate) {
                                 py::set(&mut result, "expected", json!({"required": required, "optional": optional}));
                             }

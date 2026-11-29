@@ -60,6 +60,9 @@ struct MemWs {
 #[derive(Default)]
 struct FakeRun {
     printed: Mutex<String>,
+    /// When not empty, the raw bytes printed instead of `printed`, read as the sandbox's `Live` reads
+    /// them: the text is decoded lossily, the offsets count bytes.
+    raw: Mutex<Vec<u8>>,
     result: Mutex<Option<Value>>,
     stopped: AtomicBool,
     ports: Vec<u16>,
@@ -67,8 +70,14 @@ struct FakeRun {
 
 impl crate::jobs_host::Background for FakeRun {
     fn output_since(&self, from: usize) -> (String, usize, usize) {
+        let (bytes, next, missed) = self.bytes_since(from);
+        (String::from_utf8_lossy(&bytes).into_owned(), next, missed)
+    }
+    fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
+        let raw = self.raw.lock().unwrap();
         let printed = self.printed.lock().unwrap();
-        (printed[from.min(printed.len())..].to_string(), printed.len(), 0)
+        let all: &[u8] = if raw.is_empty() { printed.as_bytes() } else { &raw };
+        (all[from.min(all.len())..].to_vec(), all.len(), 0)
     }
     fn finished(&self) -> Option<Value> {
         self.result.lock().unwrap().clone()
@@ -4291,7 +4300,7 @@ fn a_run_stopped_at_its_limit_says_what_stayed_open() {
     assert!(note.contains("never exited"), "{answer}");
     assert!(note.contains("Notes service running on port 51358"), "names what stayed open: {note}");
     assert!(note.contains("close") && note.contains("background"), "says how to end it: {note}");
-    assert!(crate::tool_loop::still_open_note("✖ adds (1.2ms)\n", false).is_none(), "only for a run stopped at its limit");
+    assert!(crate::tool_loop::still_open_note("✖ adds (1.2ms)\n", false, None).is_none(), "only for a run stopped at its limit");
 }
 
 /// collaudo-02b1e52a n2 and every page job in one-model mode: `view_image` was tried, waited 59 s and
@@ -4687,4 +4696,484 @@ fn a_jobs_turn_sends_the_chosen_level_and_none_without_a_choice() {
         assert_eq!(sent["think"], think, "{level:?}: {sent:?}");
         assert!(sent.get("thinking_budget_tokens").is_none(), "{level:?}: {sent:?}");
     }
+}
+
+
+// -- Audit 2026-11-29, group job-loop ------------------------------------------------------
+
+/// One call through the repeat guard, as the loop makes it.
+fn guarded(job: &Job, h: &Host<'_>, name: &str, arguments: Value, turn: i64) -> Value {
+    let arguments = job.tool_arguments(name, &arguments).unwrap();
+    block(job.guarded_call(h, name, &arguments, turn)).unwrap().0
+}
+
+/// Audit 2026-11-29: the second identical `command_status` was answered `repeated_call` («it would
+/// give the same result»), although it returns what was printed since the last read; the check
+/// refused with `background_running` stayed refused after the command ended; and the same `curl`
+/// against a server still starting was refused. A poll always runs, a command that failed beside a
+/// background command runs again, and the end of the background command is a change.
+#[test]
+fn polling_a_background_command_is_never_a_repeated_call() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 7, "stdout": "", "stderr": "curl: (7) connection refused"}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "python3 server.py", "background": "true"}), 1)["id"], json!(1));
+    *run.printed.lock().unwrap() = "starting\n".into();
+    let first = guarded(&job, &h, "command_status", json!({"id": "1"}), 2);
+    assert_eq!((first["ok"].clone(), first["output"].clone()), (json!(true), json!("starting\n")), "{first}");
+    let quiet = guarded(&job, &h, "command_status", json!({"id": "1"}), 3);
+    assert_eq!((quiet["ok"].clone(), quiet["running"].clone()), (json!(true), json!(true)), "a poll with nothing new is still a poll: {quiet}");
+    run.printed.lock().unwrap().push_str("listening\n");
+    assert_eq!(guarded(&job, &h, "command_status", json!({"id": "1"}), 4)["output"], json!("listening\n"));
+
+    // The server is not up yet: the same request is worth sending again.
+    let curl = json!({"command": "curl -s http://127.0.0.1:40001/"});
+    for turn in 5..7 {
+        let tried = guarded(&job, &h, "run_command", curl.clone(), turn);
+        assert_eq!((tried["reason"].clone(), tried["exit_code"].clone()), (Value::Null, json!(7)), "turn {turn}: {tried}");
+    }
+    assert_eq!(ws.shells.lock().unwrap().len(), 2, "both ran");
+
+    // A check waits for the background command, and runs once it has ended.
+    let check = json!({"profile": "python_check", "path": ""});
+    assert_eq!(guarded(&job, &h, "run_check", check.clone(), 7)["reason"], json!("background_running"));
+    assert_eq!(guarded(&job, &h, "run_check", check.clone(), 8)["reason"], json!("background_running"), "still told to wait, not «repeated»");
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let ran = guarded(&job, &h, "run_check", check, 9);
+    assert_eq!(ran["ok"], json!(true), "{ran}");
+
+    // With nothing in the background the bound on identical runs holds (collaudo-f72833bb e4).
+    assert_eq!(guarded(&job, &h, "run_command", curl.clone(), 10)["exit_code"], json!(7), "the background command ended: one more run");
+    assert_eq!(guarded(&job, &h, "run_command", curl, 11)["reason"], json!("repeated_call"));
+}
+
+/// Audit 2026-11-29: three refusals tell the model to send the same call again, and the repeat guard
+/// then answered `repeated_call`: delete_file («To delete it anyway, call delete_file again»),
+/// second_implementation («call write_file again») and the whole rewrite that is taken after its
+/// count of refusals. The second identical call reaches the rule that invited it.
+#[test]
+fn a_call_the_host_asked_to_send_again_is_not_a_repeated_call() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n"), ("sample.txt", "a b\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    job.history_push(json!({"step": 1, "phase": "command", "program": "python3", "ok": true, "exit_code": 0,
+                            "command": "python3 main.py --top 3 sample.txt", "with_stdin": false, "stdout_head": "the 7\n"}));
+    let delete = json!({"path": "sample.txt"});
+    assert_eq!(guarded(&job, &h, "delete_file", delete.clone(), 2)["reason"], json!("file_of_the_shown_run"));
+    let second = guarded(&job, &h, "delete_file", delete, 3);
+    assert_eq!(second["ok"], json!(true), "the model's second word stands: {second}");
+
+    // A short file the job wrote: its whole rewrite is refused once, then the same call is taken.
+    let short: String = (1..=60).map(|i| format!("echo line{i}\n")).collect();
+    assert_eq!(guarded(&job, &h, "write_file", json!({"path": "conta.sh", "content": short.clone()}), 4)["ok"], json!(true));
+    let rewrite = json!({"path": "conta.sh", "content": short.replace("line7", "riga7")});
+    assert_eq!(guarded(&job, &h, "write_file", rewrite.clone(), 5)["reason"], json!("edit_required"));
+    let again = guarded(&job, &h, "write_file", rewrite, 6);
+    assert_eq!(again["ok"], json!(true), "the same rewrite sent again is taken, as its rule says: {again}");
+
+    // A page is the delivery: a second program beside it is refused once, «call write_file again».
+    let ws = MemWs::with(&[("index.html", "<!DOCTYPE html><html><body>ok</body></html>")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("javascript");
+    c["static_format"] = json!("html");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let other = json!({"path": "tool.py", "content": "print(1)\n"});
+    assert_eq!(guarded(&job, &h, "write_file", other.clone(), 1)["reason"], json!("second_implementation"));
+    let written = guarded(&job, &h, "write_file", other, 2);
+    assert_eq!(written["ok"], json!(true), "{written}");
+}
+
+/// Audit 2026-11-29: a read sent again on unchanged files was refused `repeated_call` with no content,
+/// although the view shortens earlier results («[earlier result shortened]») and the host itself says
+/// «Read files again for their current content». The repeat gets the content back, marked unchanged,
+/// so it still counts as a turn that changed nothing (the bound in turns_that_change_nothing_…).
+#[test]
+fn a_read_sent_again_gets_the_content_back_marked_unchanged() {
+    let ws = MemWs::with(&[("main.py", "print('hello there')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let first = guarded(&job, &h, "read_file", json!({"path": "main.py"}), 1);
+    assert_eq!(first["ok"], json!(true), "{first}");
+    let again = guarded(&job, &h, "read_file", json!({"path": "main.py"}), 2);
+    assert_eq!((again["ok"].clone(), again["unchanged"].clone()), (json!(true), json!(true)), "{again}");
+    assert!(again.to_string().contains("hello there"), "the content is given again: {again}");
+    assert!(again["detail"].as_str().is_some_and(|d| d.contains("turn 1")), "{again}");
+    let listed = guarded(&job, &h, "list_files", json!({}), 3);
+    let relisted = guarded(&job, &h, "list_files", json!({}), 4);
+    assert_eq!((listed["ok"].clone(), relisted["unchanged"].clone()), (json!(true), json!(true)), "{relisted}");
+}
+
+/// Audit 2026-11-29: every check had 120 s (cargo, first builds and test suites included), test runners
+/// run with run_command had 120 s too, and a run stopped at its limit was described as a hang («Something
+/// kept it open») without the limit; the identical retry was refused as `repeated_call`. The note now
+/// names the limit and the slow-but-working reading, builds and tests get longer, one retry is allowed.
+#[test]
+fn a_run_stopped_at_its_limit_names_the_limit_and_may_be_tried_once_more() {
+    use crate::tool_loop::{builds_or_installs, still_open_note};
+    let note = still_open_note("Epoch 3/50 loss 0.41\n", true, Some(120.0)).unwrap();
+    assert!(note.contains("120 s") && note.contains("background=\"true\"") && note.contains("longer"), "{note}");
+    let server = still_open_note("Notes service running on port 51358\n", true, Some(300.0)).unwrap();
+    assert!(server.contains("300 s") && server.contains("never exited") && server.contains("51358"), "{server}");
+    for line in ["pytest -q", "python3 -m pytest tests", "python3 -m unittest discover -s tests", "node --test tests/", "npx jest", "build/venv/bin/pytest"] {
+        assert!(builds_or_installs(line), "{line}");
+    }
+    assert!(!builds_or_installs("python3 tests.py") && !builds_or_installs("node test.js") && !builds_or_installs("python3 main.py --test"));
+    assert_eq!(
+        ["cargo_test", "rust_build", "recipe", "python_test", "node_test", "python_check"].map(crate::developer_tools::check_limit_s),
+        [600.0, 600.0, 600.0, 300.0, 300.0, 120.0]
+    );
+
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "Epoch 3/50\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let train = json!({"command": "python3 main.py"});
+    let first = guarded(&job, &h, "run_command", train.clone(), 1);
+    assert_eq!(first["limit_s"], json!(120), "{first}");
+    assert!(py::str_of(&first["still_open"]).contains("120 s"), "{first}");
+    assert_eq!(guarded(&job, &h, "run_command", train.clone(), 2)["timed_out"], json!(true), "one more try runs");
+    assert_eq!(guarded(&job, &h, "run_command", train, 3)["reason"], json!("repeated_call"), "not forever");
+    assert_eq!(ws.shells.lock().unwrap().len(), 2);
+}
+
+/// Audit 2026-11-29: a call with a JSON number or boolean argument (`"background": true`,
+/// `"seconds": 10`, `"limit": 50`) was refused `arguments_must_be_strings` with no argument named.
+/// Scalars become their string form; an object or a list in a scalar slot is still refused, and the
+/// refusal names the argument.
+#[test]
+fn number_and_boolean_arguments_are_taken_as_their_text() {
+    let job = tool_job(contract("python"));
+    let run = job.tool_arguments("run_command", &json!({"command": "python3 server.py", "background": true})).unwrap();
+    assert_eq!(run["background"], json!("true"));
+    let status = job.tool_arguments("command_status", &json!({"id": 1, "stop": false})).unwrap();
+    assert_eq!((status["id"].clone(), status["stop"].clone()), (json!("1"), json!("false")));
+    let observe = job.tool_arguments("observe_app", &json!({"seconds": 10.0})).unwrap();
+    assert_eq!(observe["seconds"], json!("10"), "an integer value is written without .0");
+    let half = job.tool_arguments("observe_app", &json!({"seconds": 2.5})).unwrap();
+    assert_eq!(half["seconds"], json!("2.5"));
+    let table = job.tool_arguments("query_table", &json!({"path": "a.csv", "limit": 50})).unwrap();
+    assert_eq!(table["limit"], json!("50"));
+    // Structured slots stay as they are.
+    let plan = job.tool_arguments("update_plan", &json!({"steps": [{"step": "a", "status": "doing"}]})).unwrap();
+    assert!(plan["steps"].is_array());
+    let error = job.tool_arguments("run_command", &json!({"command": {"line": "ls"}})).unwrap_err();
+    assert_eq!(error.message(), "arguments_must_be_strings");
+    let detail = py::str_of(error.attr("detail").unwrap_or(&Value::Null));
+    assert!(detail.contains("command"), "names the argument: {detail}");
+}
+
+/// Audit 2026-11-29 (collaudo-02b1e52a n3 and n5 journals): write_file build/test_server.js came back
+/// `{"ok":false,"reason":"restricted_file"}` and nothing else, while other tools tell the model to keep
+/// test data under build/; `./src/main.py` and a file over the size limit got bare codes too. Each
+/// refusal now says what happened and what to do, and a leading ./ is simply dropped.
+#[test]
+fn a_refused_write_says_why_and_what_to_do() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let build = guarded(&job, &h, "write_file", json!({"path": "build/test_data.txt", "content": "a,b\n"}), 1);
+    assert_eq!(build["reason"], json!("restricted_file"), "{build}");
+    let detail = py::str_of(&build["detail"]);
+    assert!(detail.contains("build/") && detail.contains("run_command") && detail.contains(".env"), "{detail}");
+    let dotted = guarded(&job, &h, "write_file", json!({"path": "./util.py", "content": "X = 1\n"}), 2);
+    assert_eq!(dotted["ok"], json!(true), "{dotted}");
+    assert!(ws.files.lock().unwrap().contains_key("util.py"));
+    let big = guarded(&job, &h, "write_file", json!({"path": "data.py", "content": "x".repeat(200 * 1024)}), 3);
+    assert_eq!(big["ok"], json!(false), "{big}");
+    assert!(big.to_string().contains("at most 128 KiB") && big.to_string().contains("split"), "{big}");
+    let outside = guarded(&job, &h, "write_file", json!({"path": "../x.py", "content": "1\n"}), 4);
+    assert_eq!(outside["reason"], json!("unsafe_path"), "{outside}");
+    assert!(py::str_of(&outside["detail"]).contains("relative"), "{outside}");
+}
+
+/// Audit 2026-11-29: every «operation not permitted» was explained as «outside the project folder»,
+/// in «Ask» too (a card saying the command writes outside the project, then a rerun without the
+/// sandbox). Only a message that names a path outside the project is the folder wall; a refused port
+/// is the listen note's alone; a semaphore, a signal or a device file gets no folder note.
+#[test]
+fn only_a_path_outside_the_project_is_the_folder_wall() {
+    use crate::tool_loop::wall_sign_in;
+    let root = "/Users/p/Projects/app/";
+    assert_eq!(wall_sign_in("touch: /tmp/x: Operation not permitted", root), Some("folder"));
+    assert_eq!(wall_sign_in("zsh:1: operation not permitted: /Users/p/notes.txt", root), Some("folder"));
+    assert_eq!(wall_sign_in("PermissionError: [Errno 1] Operation not permitted: '/Users/p/.config/x'", root), Some("folder"));
+    for not_folder in [
+        "touch: build/x: Operation not permitted",
+        "PermissionError: [Errno 1] Operation not permitted: 'data/out.txt'",
+        "Error: listen EPERM: operation not permitted 127.0.0.1:5000",
+        "PermissionError: [Errno 1] Operation not permitted",
+        "OSError: [Errno 1] Operation not permitted: '/dev/stderr'",
+        "kill: 4242: Operation not permitted",
+        "touch: /Users/p/Projects/app/build/x: Operation not permitted",
+    ] {
+        assert_eq!(wall_sign_in(not_folder, root), None, "{not_folder}");
+    }
+    assert_eq!(wall_sign_in("curl: (6) Could not resolve host: example.com", root), Some("network"));
+
+    // Review 2026-11-29 (2e604df3): the default project folder is under «Application Support» (a
+    // space), and the path was cut there and read as outside.
+    let spaced = "/Users/p/Library/Application Support/Earendel/Projects/app/";
+    for inside in [
+        "touch: /Users/p/Library/Application Support/Earendel/Projects/app/build/x: Operation not permitted",
+        "PermissionError: [Errno 1] Operation not permitted: '/Users/p/Library/Application Support/Earendel/Projects/app/data/out.txt'",
+        "cd: /Users/p/Library/Application Support/Earendel/Projects/app: Operation not permitted",
+    ] {
+        assert_eq!(wall_sign_in(inside, spaced), None, "{inside}");
+    }
+    for outside in [
+        "touch: /Users/p/Library/Application Support/Other/x: Operation not permitted",
+        "touch: /Users/p/Library/Application Support/Earendel/Projects/app2/x: Operation not permitted",
+        "touch: /tmp/x: Operation not permitted",
+    ] {
+        assert_eq!(wall_sign_in(outside, spaced), Some("folder"), "{outside}");
+    }
+}
+
+fn prose(text: &str) -> Value {
+    json!({"content": text, "tool_calls": [], "done_reason": "stop"})
+}
+
+/// Audit 2026-11-29: three replies without a tool call ended the job as `no_tool_calls`, failed, with
+/// no checks and no delivery, although the program was written («Done, the program is complete» in
+/// prose instead of a finish call). The files now go out with the facts, as at the turn limit, with the
+/// model's last words as the summary; with no source the job still stops as before.
+#[test]
+fn replies_without_tool_calls_deliver_the_files_with_the_facts() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]),
+        prose("Done: main.py prints 2."),
+        prose("The program is complete."),
+        prose("The program is complete and prints 2."),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "delivered, not failed: {} {:?}", result["reason"], result["history"]);
+    assert_eq!(result["finish_summary"], json!("The program is complete and prints 2."), "{result}");
+    let first = crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap();
+    assert!(!first.contains("limite dei turni"), "not a turn-limit sentence: {first}");
+    let seen = chat.seen.lock().unwrap();
+    assert!(seen[2].to_string().contains("call finish with"), "the nudge says how to deliver: {}", seen[2]);
+
+    // Nothing written: the job still stops as before.
+    let ws = MemWs::with(&[]);
+    let chat = Script::new(vec![prose("I will write it."), prose("Writing it now."), prose("Here it is.")]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!((result["ok"].clone(), result["reason"].clone()), (json!(false), json!("no_tool_calls")));
+}
+
+/// Audit 2026-11-29: every Python or Node command-line job was told «do not write unit tests» and its
+/// `_test` check was dropped at finish, also when the request asked for tests. A request that asks for
+/// tests keeps the test check and the «with tests» opening; a plain script keeps the measured default
+/// (tests the project already had are run at finish by the existing-tests check).
+#[test]
+fn a_request_for_tests_keeps_the_test_check_and_drops_the_ban() {
+    use crate::tool_loop::asks_for_tests;
+    for asked in [
+        "Write a Python CLI that converts CSV to JSON, with pytest tests",
+        "A node script that sums a column, with unit tests",
+        "Fammi uno script Python che conta le parole, con i test",
+        "Add tests for the parser",
+        "Use jest to test the module",
+    ] {
+        assert!(asks_for_tests(asked), "{asked}");
+    }
+    for plain in ["A script that reads a URL list and tests whether each is up", "Parse the test cases in cases.txt and print the totals", "A script that tests whether a URL is up", "Convert this file using the test data in data.csv", "Scrivi un testo di prova", "Make a CLI that counts words"] {
+        assert!(!asks_for_tests(plain), "{plain}");
+    }
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let profiles = |request: &str, start: &[&str]| {
+        let mut c = contract("python");
+        c["request"] = json!(request);
+        let job = tool_job(c);
+        block(job.init(&h, Value::Null)).unwrap();
+        job.st().tl.start_files = start.iter().map(|p| p.to_string()).collect();
+        let checks: Vec<String> = job.mandatory_checks(&h).unwrap().iter().map(|c| py::str_of(&c["profile"])).collect();
+        let opening = job.opening(&h).unwrap().to_string();
+        (checks, opening)
+    };
+    let (checks, opening) = profiles("Write a Python CLI that converts CSV to JSON, with pytest tests", &["main.py"]);
+    assert!(checks.contains(&"python_test".to_string()), "{checks:?}");
+    assert!(!opening.contains("do not write unit tests") && opening.contains("with tests"), "{opening}");
+    let (checks, opening) = profiles("Make a CLI that counts words", &["main.py"]);
+    assert!(!checks.contains(&"python_test".to_string()), "the plain script keeps the default: {checks:?}");
+    assert!(opening.contains("do not write unit tests"), "{opening}");
+}
+
+/// Audit 2026-11-29: command_status showed 1.5 KiB from each end of what was printed since the last
+/// read and moved past the middle, which could then never be read; run_command cut the middle of a
+/// long output without saying how to see it. command_status now pages: it shows the next part and
+/// says more follows, so every byte can be read; run_command says how to read what it left out.
+#[test]
+fn long_output_can_be_read_in_full() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let printed: String = (1..=600).map(|i| format!("line {i:04} of the build log\n")).collect();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
+    *run.printed.lock().unwrap() = printed.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let mut read = String::new();
+    for turn in 2..20 {
+        let part = guarded(&job, &h, "command_status", json!({"id": "1"}), turn);
+        assert_eq!(part["ok"], json!(true), "{part}");
+        assert_eq!((part["running"].clone(), part["exit_code"].clone()), (json!(false), json!(0)), "the end is known from the first part: {part}");
+        let text = py::str_of(&part["output"]);
+        assert!(!text.contains("bytes omitted"), "nothing is skipped: {text}");
+        read.push_str(&text);
+        if part["more"] != json!(true) {
+            break;
+        }
+        assert!(part["remaining_bytes"].as_u64().is_some_and(|n| n > 0), "{part}");
+    }
+    assert_eq!(read, printed, "every line was read");
+
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": printed, "stderr": ""}));
+    let long = guarded(&job, &h, "run_command", json!({"command": "pytest -q"}), 30);
+    assert!(py::str_of(&long["stdout"]).contains("bytes omitted"), "{long}");
+    let hint = py::str_of(&long["omitted"]);
+    assert!(hint.contains("build/out.txt") && hint.contains("grep"), "says how to read the rest: {long}");
+}
+
+/// Review 2026-11-29 (79755cd8): a run stopped at 600 s was sent to the background, which stops at
+/// 600 s too; limit_s named the nominal limit (120/300/600) even when the job's remaining time made the
+/// run shorter; and in the strict terminal a test runner still had 120 s while run_command's
+/// description promised 600 s. Now 600 s says it is the longest run and to narrow it, limit_s is the
+/// limit the run had, and a test runner has 600 s in every terminal.
+#[test]
+fn a_timed_out_run_names_the_limit_it_had_and_a_way_that_can_work() {
+    use crate::tool_loop::still_open_note;
+    let longest = still_open_note("Compiling app v0.1.0\n", true, Some(600.0)).unwrap();
+    assert!(longest.contains("600 s") && longest.contains("longest") && !longest.contains("background=\"true\""), "{longest}");
+    let shorter = still_open_note("Compiling app v0.1.0\n", true, Some(200.0)).unwrap();
+    assert!(shorter.contains("background=\"true\""), "{shorter}");
+
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "collected 900 items\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.st().deadline = monotonic() + 3600.0;
+    let strict = guarded(&job, &h, "run_command", json!({"command": "pytest -q"}), 1);
+    assert_eq!(strict["limit_s"], json!(600), "a test runner has 600 s in the strict terminal too: {strict}");
+    assert!(py::str_of(&strict["still_open"]).contains("longest"), "{strict}");
+    job.st().deadline = monotonic() + 200.0;
+    let short = guarded(&job, &h, "run_command", json!({"command": "pytest -q tests/test_a.py"}), 2);
+    assert!(short["limit_s"].as_i64().is_some_and(|l| (190..=200).contains(&l)), "the limit the run had: {short}");
+
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "", "stderr": ""}));
+    job.st().deadline = monotonic() + 200.0;
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": ""}), 3);
+    assert!(check["limit_s"].as_i64().is_some_and(|l| (190..=200).contains(&l)), "the limit the check had: {check}");
+}
+
+/// Review 2026-11-29 (6e8d8242): with paging, the end of a failed build's log (where its error is)
+/// needed up to about 21 calls, one slow model turn each. Once the command has ended, the first part
+/// comes with the last lines as `tail`, once, and the read still goes on from the part shown.
+#[test]
+fn an_ended_command_shows_its_last_lines_with_the_first_part() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let mut printed: String = (1..=600).map(|i| format!("line {i:04} of the build log\n")).collect();
+    printed.push_str("error[E0425]: cannot find value `x` in this scope\nerror: could not compile `app`\n");
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
+    *run.printed.lock().unwrap() = printed.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": false, "exit_code": 101, "timed_out": false, "cancelled": false}));
+    let first = guarded(&job, &h, "command_status", json!({"id": "1"}), 2);
+    let tail = py::str_of(&first["tail"]);
+    assert!(tail.contains("error[E0425]") && tail.ends_with("could not compile `app`\n"), "{first}");
+    assert!(tail.starts_with("line ") && tail.len() < 3000, "starts at a line: {tail}");
+    assert!(!py::str_of(&first["output"]).contains("error[E0425]"), "{first}");
+    assert!(py::str_of(&first["detail"]).contains("tail"), "{first}");
+    let second = guarded(&job, &h, "command_status", json!({"id": "1"}), 3);
+    assert!(second["tail"].is_null(), "the tail is shown once: {second}");
+    let read = format!("{}{}", py::str_of(&first["output"]), py::str_of(&second["output"]));
+    assert!(printed.starts_with(&read), "the tail does not move the read");
+}
+
+/// Review 2026-11-29 (6e8d8242): command_status moved its read by the length of the decoded text,
+/// while the offsets count raw bytes; each invalid byte decodes to 3 bytes of text, so output that is
+/// not UTF-8 (binary, Latin-1) sent the read backwards and the same part came back on every call.
+#[test]
+fn output_that_is_not_utf8_is_read_to_its_end() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let mut raw: Vec<u8> = Vec::new();
+    for i in 0..200 {
+        raw.extend_from_slice(format!("row {i:03} caf").as_bytes());
+        raw.extend_from_slice(&[0xE9, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, 0xFF, 0xFE, b'\n']);
+    }
+    raw.extend_from_slice(b"DONE marker\n");
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
+    *run.raw.lock().unwrap() = raw.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let mut read = String::new();
+    let mut left = u64::MAX;
+    let mut ended = false;
+    for turn in 2..30 {
+        let part = guarded(&job, &h, "command_status", json!({"id": "1"}), turn);
+        read.push_str(&py::str_of(&part["output"]));
+        if part["more"] != json!(true) {
+            ended = true;
+            break;
+        }
+        let now = part["remaining_bytes"].as_u64().unwrap();
+        assert!(now < left, "the read moves forward: {now} after {left}");
+        left = now;
+    }
+    assert!(ended && read.ends_with("DONE marker\n"), "the end is reached: {}", &read[read.len().saturating_sub(200)..]);
+    assert_eq!(read, String::from_utf8_lossy(&raw), "every byte was read once");
 }

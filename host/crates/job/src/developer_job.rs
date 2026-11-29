@@ -229,6 +229,17 @@ pub fn py_min(a: Value, b: Value) -> Value {
     }
 }
 
+/// A check stopped at its time limit carries the limit it had (`limit_s`): the job's remaining time
+/// may have made it shorter than the profile's (review 2026-11-29).
+fn with_limit_had(mut result: Value, timeout: &Value) -> Value {
+    if py::truthy(get(&result, "timed_out")) && get(&result, "limit_s").is_null() {
+        if let (Some(m), Some(limit)) = (result.as_object_mut(), py::num(timeout)) {
+            m.insert("limit_s".into(), json!(limit));
+        }
+    }
+    result
+}
+
 /// `max(a, b)` as Python returns it.
 pub fn py_max(a: Value, b: Value) -> Value {
     match (py::num(&a), py::num(&b)) {
@@ -1091,7 +1102,7 @@ impl Job {
         if !self.st().migration_binding.is_null() {
             checks.push(json!({"profile": "sqlite_migrate", "path": "migration.sql"}));
         }
-        if self.kind.tool_loop && self.script_only() {
+        if self.kind.tool_loop && self.script_only() && !self.tests_wanted() {
             checks.retain(|c| !py::str_of(&c["profile"]).ends_with("_test"));
         }
         Ok(checks)
@@ -1122,12 +1133,15 @@ impl Job {
         }
         if get(check, "profile").as_str() == Some(RECIPE_PROFILE) {
             // Real builds of imported projects take longer than a single-file check.
-            let timeout = py_min(json!(600), py::float(remaining));
-            return h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout).await;
+            let timeout = py_min(py::float(crate::developer_tools::check_limit_s(RECIPE_PROFILE)), py::float(remaining));
+            let result = h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
+            return Ok(with_limit_had(result, &timeout));
         }
         if get(check, "profile").as_str() != Some("sqlite_migrate") {
-            let timeout = py_min(json!(120), py::float(remaining));
-            return h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout).await;
+            let profile = py::str_of(get(check, "profile"));
+            let timeout = py_min(py::float(crate::developer_tools::check_limit_s(&profile)), py::float(remaining));
+            let result = h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
+            return Ok(with_limit_had(result, &timeout));
         }
         let binding = self.st().migration_binding.clone();
         if binding.is_null() {
