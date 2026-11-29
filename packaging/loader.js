@@ -1369,8 +1369,20 @@
   window.fetch = function (input, init) {
     var id = newSession(input, init);
     if (id) pending[id] = { sent: Date.now(), line: null, chatAt: 0 };
-    return original.apply(this, arguments);
+    var answer = original.apply(this, arguments);
+    // A request that fails stops the line: it must not count on as if Arc were still reading.
+    if (id && answer && typeof answer.then === "function") {
+      answer.then(function (response) { if (response && response.ok === false) drop(id); }, function () { drop(id); });
+    }
+    return answer;
   };
+
+  function drop(id) {
+    var item = pending[id];
+    if (!item) return;
+    if (item.line) item.line.remove();
+    delete pending[id];
+  }
 
   function tick() {
     Object.keys(pending).forEach(function (id) {
