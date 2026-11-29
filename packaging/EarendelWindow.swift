@@ -571,7 +571,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
         arcActivity.onConfirmations = { [weak self] cards in self?.chatCards.update(cards) }
-        chatCards.onAnswer = { [weak self] card, answer, done in self?.arcActivity.send(card, answer, done) }
+        chatCards.onAnswer = { [weak self] card, answer, key, done in self?.arcActivity.send(card, answer, key: key, done) }
         chatCards.onOpen = { [weak self] chat in self?.openChat(chat) }
         UNUserNotificationCenter.current().delegate = arcActivity
         ArcActivityWatcher.registerCategories()
@@ -1435,19 +1435,23 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// The person's answer from a chat card, sent with the app's token; `done` gets the host's
-    /// status (0 when it did not answer).
-    func send(_ card: Confirmation, _ answer: CommandAnswer, _ done: @escaping (Int) -> Void) {
-        let (path, body) = card.answer(answer)
+    /// The person's answer from a chat card, sent with the app's token and the card's answer id
+    /// (`key`, the same on every send of that card, so the host knows a repeat); `done` gets the
+    /// host's status (0 when it did not answer) and its reply.
+    func send(_ card: Confirmation, _ answer: CommandAnswer, key: String, _ done: @escaping (Int, [String: Any]?) -> Void) {
+        var (path, body) = card.answer(answer)
+        body["answer_id"] = key
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321" + path)!)
         request.httpMethod = "POST"
-        request.timeoutInterval = 6
+        // A busy host (a model loading) answers late; past this the card says the reply did not come.
+        request.timeoutInterval = 20
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        URLSession.shared.dataTask(with: request) { _, response, _ in
+        URLSession.shared.dataTask(with: request) { data, response, _ in
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            DispatchQueue.main.async { done(status) }
+            let reply = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            DispatchQueue.main.async { done(status, reply) }
         }.resume()
     }
 

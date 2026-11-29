@@ -38,7 +38,24 @@
     return button < (card.buttons || []).length ? button : null;
   }
 
-  window.__earendelCardsModel = {model: model, elsewhereText: elsewhereText, keyChoice: keyChoice};
+  // How a card's controls stand (audit 2026-11-29: no dead card, no blind timer). The app says the
+  // truth in the payload: `state` "sending" while the answer travels, "failed" with `error` when the
+  // host did not settle it, and `ack`, the number of the click it took. A click the app has not
+  // acknowledged yet keeps the controls off for at most CLICK_MS; past that the message never
+  // reached the app, and the card says so and can be answered again.
+  var CLICK_MS = 5000;
+  function controls(card, click, now, words) {
+    words = words || {};
+    if (card.state === 'sending') return {disabled: true, text: words.sending || '', tone: ''};
+    if (click && click.seq && card.ack !== click.seq) {
+      if (now - click.at < CLICK_MS) return {disabled: true, text: words.sending || '', tone: ''};
+      return {disabled: false, text: words.notTaken || '', tone: 'bad'};
+    }
+    if (card.state === 'failed') return {disabled: false, text: card.error || '', tone: 'bad'};
+    return {disabled: false, text: '', tone: ''};
+  }
+
+  window.__earendelCardsModel = {model: model, elsewhereText: elsewhereText, keyChoice: keyChoice, controls: controls, CLICK_MS: CLICK_MS};
   if (typeof document === 'undefined' || !document.createElement) return;
 
   var CSS = [
@@ -71,6 +88,7 @@
     '.foot{display:flex;align-items:center;gap:8px;margin-top:12px;color:var(--muted);font-size:12.5px}.sp{flex:1}',
     '.actions{display:flex;gap:8px;flex-wrap:wrap}',
     'button:disabled,input:disabled{opacity:.55;cursor:default}',
+    '.status{margin-top:10px;font-size:12.5px;color:var(--muted);white-space:pre-wrap}.status:empty{display:none}.status.bad{color:var(--bad)}',
     '.line{display:flex;align-items:center;gap:8px;padding:8px 14px;font-size:13px;border:1px solid var(--line);border-radius:12px;background:var(--card);margin-bottom:8px}',
     '.line .text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}',
     '.pill{font-size:12px;padding:2px 8px;border-radius:999px;white-space:nowrap}',
@@ -83,7 +101,8 @@
   var payload = {cards: [], closed: [], titles: {}, words: {}};
   var box = null;      // the cards under the last message: {host, root, list, lines}
   var banner = null;   // the line above the composer: {host, root, text, chat}
-  var drawn = {};      // card id → {element, left, card, sentAt}
+  var drawn = {};      // card id → {element, left, status, card, click: {seq, at}}
+  var clicks = 0;      // the number of the last click sent to the app
   var linesKey = '';
   var shownChat = null;
 
@@ -117,19 +136,29 @@
     else host.removeAttribute('data-dark');
   }
 
-  // Disables the card's controls while its answer travels; the app's next payload closes it, or
-  // keeps it when the send failed, and then the controls come back.
+  // The controls follow controls(): off while the answer travels, back with the app's word on what
+  // went wrong; the app's payload closes the card when the host took the answer.
+  function paintControls(entry) {
+    var now = controls(entry.card, entry.click, Date.now(), payload.words);
+    entry.element.querySelectorAll('button,input').forEach(function (c) { c.disabled = now.disabled; });
+    entry.status.textContent = now.text;
+    entry.status.className = 'status' + (now.tone ? ' ' + now.tone : '');
+  }
+
   function answer(entry, message) {
-    entry.sentAt = Date.now();
-    entry.element.querySelectorAll('button,input').forEach(function (c) { c.disabled = true; });
+    if (controls(entry.card, entry.click, Date.now(), payload.words).disabled) return;
+    clicks += 1;
+    entry.click = {seq: clicks, at: Date.now()};
     message.id = entry.card.id;
+    message.seq = clicks;
+    paintControls(entry);
     post(message);
   }
 
   function trusted(event) { return event && event.isTrusted === true; }
 
   function build(card) {
-    var entry = {card: card, sentAt: 0};
+    var entry = {card: card, click: null};
     var element = node('div', 'card');
     element.setAttribute('role', 'group');
     element.setAttribute('aria-label', card.title);
@@ -201,6 +230,9 @@
       });
       body.appendChild(actions);
     }
+    entry.status = node('div', 'status');
+    entry.status.setAttribute('role', 'status');
+    body.appendChild(entry.status);
     element.appendChild(body);
     entry.element = element;
     return entry;
@@ -270,11 +302,8 @@
         fresh.push(entry);
       }
       entry.left.textContent = card.left || '';
-      // Still pending some seconds after its answer was sent: the send failed, so it can be answered again.
-      if (entry.sentAt && Date.now() - entry.sentAt > 6000) {
-        entry.sentAt = 0;
-        entry.element.querySelectorAll('button,input').forEach(function (c) { c.disabled = false; });
-      }
+      entry.card = card;
+      paintControls(entry);
       if (entry.element.parentNode !== box.list) box.list.appendChild(entry.element);
     });
     Object.keys(drawn).forEach(function (id) {

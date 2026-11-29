@@ -5,7 +5,8 @@
 //! that can run). A command in `allow_commands` (the person's «Consenti sempre») runs without
 //! asking. A request waits at most the chosen approval wait (2 to 30 minutes, the connectors'
 //! own); unanswered, it is a no. The app lists the requests (`GET /earendel/commands`) and answers
-//! them (`POST /earendel/commands/<id>` with `{"allow", "always"}`), the signed-in person only.
+//! them (`POST /earendel/commands/<id>` with `{"allow", "always"}` and the card's `answer_id`,
+//! person_questions::answer_id), the signed-in person only.
 
 use crate::arc_settings::ArcSettings;
 use earendel_job::command_approval::{Ask, CommandApprovals};
@@ -32,6 +33,8 @@ struct Pending {
     answer: Option<bool>,
     /// «Chiedi»: the command would run without the sandbox. Asked one at a time: never «Consenti sempre».
     outside: bool,
+    /// The person's answer as it was taken: the card's answer id and the reply sent then.
+    taken: Option<(String, Value)>,
 }
 
 pub struct Approvals {
@@ -104,19 +107,35 @@ impl Approvals {
 
     /// The person's answer; «Consenti sempre» also keeps the command in arc-settings.json.
     pub fn answer_request(&self, id: &str, allow: bool, always: bool) -> Result<Value, (i64, &'static str)> {
+        self.answer_keyed(id, allow, always, None)
+    }
+
+    /// The same, with the card's answer id: a repeat of an answer already taken with that id gets
+    /// its reply again (`"repeat": true`), not a 404.
+    pub fn answer_keyed(&self, id: &str, allow: bool, always: bool, key: Option<&str>) -> Result<Value, (i64, &'static str)> {
         let mut list = self.lock();
         self.expire(&mut list);
+        if let Some(row) = list.iter().find(|p| p.id == id && p.answer.is_some()).and_then(|p| crate::person_questions::repeat(&p.taken, key)) {
+            return Ok(row);
+        }
         let Some(p) = list.iter_mut().find(|p| p.id == id && p.answer.is_none()) else { return Err((404, "not_found")) };
         p.answer = Some(allow);
         let command = p.command.clone();
-        let always = always && !p.outside;
+        let always = allow && always && !p.outside && can_always(&command);
+        // Taken now, «sempre» not yet kept: a failed write below still allowed it once.
+        p.taken = key.map(|key| (key.to_string(), json!({"id": id, "allowed": allow, "always": false})));
         drop(list);
-        if allow && always && can_always(&command) {
+        if always {
             if let Some(file) = &self.file {
                 remember(file, &command).map_err(|_| (500, "write_failed"))?;
             }
+            if let Some(p) = self.lock().iter_mut().find(|p| p.id == id) {
+                if let Some((_, row)) = p.taken.as_mut() {
+                    row["always"] = json!(true);
+                }
+            }
         }
-        Ok(json!({"id": id, "allowed": allow, "always": allow && always && can_always(&command)}))
+        Ok(json!({"id": id, "allowed": allow, "always": always}))
     }
 
     /// `GET /earendel/commands` and `POST /earendel/commands/<id>`.
@@ -127,7 +146,8 @@ impl Approvals {
                 let v = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
                 let Some(allow) = v.get("allow").and_then(Value::as_bool) else { return (400, json!({"reason": "allow_required"})) };
                 let always = v.get("always").and_then(Value::as_bool).unwrap_or(false);
-                match self.answer_request(&rest[1..], allow, always) {
+                let key = crate::person_questions::answer_id(&v);
+                match self.answer_keyed(&rest[1..], allow, always, key.as_deref()) {
                     Ok(row) => (200, row),
                     Err((code, reason)) => (code, json!({"reason": reason})),
                 }
@@ -174,9 +194,9 @@ impl CommandApprovals for Approvals {
         list.retain(|p| p.answer.is_none() || p.at.elapsed() < Duration::from_secs(settings.approval_minutes * 60 + 60));
         let id = format!("cmd-{}", &crate::resident_model::io::uuid4_hex()[..12]);
         if list.iter().filter(|p| p.answer.is_none()).count() >= MAX_PENDING {
-            list.push(Pending { id: id.clone(), command, reason, origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: Some(false), outside: false });
+            list.push(Pending { id: id.clone(), command, reason, origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: Some(false), outside: false, taken: None });
         } else {
-            list.push(Pending { id: id.clone(), command, reason, origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: None, outside: false });
+            list.push(Pending { id: id.clone(), command, reason, origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: None, outside: false, taken: None });
         }
         Ask::Pending(id)
     }
@@ -192,7 +212,7 @@ impl CommandApprovals for Approvals {
         list.retain(|p| p.answer.is_none() || p.at.elapsed() < Duration::from_secs(settings.approval_minutes * 60 + 60));
         let id = format!("cmd-{}", &crate::resident_model::io::uuid4_hex()[..12]);
         let full = list.iter().filter(|p| p.answer.is_none()).count() >= MAX_PENDING;
-        list.push(Pending { id: id.clone(), command, reason: why.to_string(), origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: full.then_some(false), outside: true });
+        list.push(Pending { id: id.clone(), command, reason: why.to_string(), origin: origin.into(), chat: chat.into(), at: Instant::now(), answer: full.then_some(false), outside: true, taken: None });
         Ask::Pending(id)
     }
 
@@ -311,6 +331,27 @@ mod tests {
         let Ask::Pending(id) = gate.ask(&shell("echo x > main.rs"), "lavoro", "") else { panic!("asks") };
         assert_eq!(gate.answer("POST", &format!("{ROUTE}/{id}"), br#"{"allow": true, "always": true}"#).1["always"], false);
         assert_eq!(gate.answer("POST", &format!("{ROUTE}/x"), b"{}").0, 400);
+    }
+
+    /// A card's answer whose reply was lost: the app sends it again with the card's answer id and
+    /// gets the answer taken, never «too late» (audit 2026-11-29, chat cards).
+    #[test]
+    fn a_repeat_with_the_cards_answer_id_gets_the_answer_taken() {
+        let shell = |s: &str| argv(&["/bin/zsh", "--emulate", "sh", "--no-rcs", "-c", s]);
+        let (gate, _) = store(r#"{"approval_mode": "risky"}"#);
+        let Ask::Pending(id) = gate.ask(&shell("rm -rf build"), "lavoro", "") else { panic!("asks") };
+        let post = |body: &str| gate.answer("POST", &format!("{ROUTE}/{id}"), body.as_bytes());
+        let (code, first) = post(r#"{"allow": true, "always": true, "answer_id": "k-1"}"#);
+        assert_eq!((code, first["always"].clone(), first.get("repeat")), (200, json!(true), None));
+        let (code, again) = post(r#"{"allow": false, "answer_id": "k-1"}"#);
+        assert_eq!((code, again["allowed"].clone(), again["always"].clone(), again["repeat"].clone()), (200, json!(true), json!(true), json!(true)), "the answer taken counts");
+        assert_eq!(CommandApprovals::answer(&gate, &id), Some(true));
+        assert_eq!(post(r#"{"allow": true, "answer_id": "k-2"}"#).0, 404, "another answer id");
+        assert_eq!(post(r#"{"allow": true}"#).0, 404, "no answer id");
+        // Expired before any answer: nobody's answer was taken, so the card's id gets a 404.
+        let Ask::Pending(late) = gate.ask(&shell("rm -rf dist"), "lavoro", "") else { panic!("asks") };
+        gate.lock().iter_mut().filter(|p| p.id == late).for_each(|p| p.at -= Duration::from_secs(31 * 60));
+        assert_eq!(gate.answer("POST", &format!("{ROUTE}/{late}"), br#"{"allow": true, "answer_id": "k-3"}"#).0, 404);
     }
 
     /// final25, register 183: the card never appeared; the app shows it on the chat that asked

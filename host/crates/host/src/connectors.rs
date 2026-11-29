@@ -295,6 +295,9 @@ struct State {
     /// Answers to pending writes (id → allowed, when), kept for [`PENDING_TTL`] so a waiting job
     /// reads them.
     answered: HashMap<String, (bool, Instant)>,
+    /// The card's answer id and the reply of each answer taken with one (id → …), for a repeat
+    /// (person_questions::answer_id); kept as long as `answered`.
+    taken: HashMap<String, (String, Value)>,
     /// Writes the person allowed, each for one call within [`PENDING_TTL`]:
     /// (connector, tool, arguments hash, when).
     grants: Vec<(String, String, String, Instant)>,
@@ -798,17 +801,32 @@ impl Service {
     /// The person's answer to a pending write. A yes allows exactly that call (same service, tool
     /// and arguments) once; writes without asking stay a separate switch (`writes`).
     pub fn answer_pending(&self, pending: &str, allow: bool) -> Result<Value, Refusal> {
+        self.answer_pending_keyed(pending, allow, None)
+    }
+
+    /// The same, with the card's answer id: a repeat of an answer already taken with that id gets
+    /// its reply again (`"repeat": true`), not «not found».
+    pub fn answer_pending_keyed(&self, pending: &str, allow: bool, key: Option<&str>) -> Result<Value, Refusal> {
         let mut state = self.lock();
         let now = Instant::now();
         state.pending.retain(|p| now.duration_since(p.at) < pending_ttl());
+        state.answered.retain(|_, (_, at)| now.duration_since(*at) < PENDING_TTL);
+        let State { answered, taken, .. } = &mut *state;
+        taken.retain(|id, _| answered.contains_key(id));
+        if let Some(row) = crate::person_questions::repeat(&state.taken.get(pending).cloned(), key) {
+            return Ok(row);
+        }
         let index = state.pending.iter().position(|p| p.id == pending).ok_or_else(|| Refusal::new("not_found", "La richiesta non c'è più."))?;
         let found = state.pending.remove(index);
         if allow {
             state.grants.push((found.connector.clone(), found.tool.clone(), found.arguments_hash.clone(), now));
         }
-        state.answered.retain(|_, (_, at)| now.duration_since(*at) < PENDING_TTL);
         state.answered.insert(found.id.clone(), (allow, now));
-        Ok(json!({"id": found.id, "connector": found.connector, "allowed": allow}))
+        let row = json!({"id": found.id, "connector": found.connector, "allowed": allow});
+        if let Some(key) = key {
+            state.taken.insert(found.id.clone(), (key.to_string(), row.clone()));
+        }
+        Ok(row)
     }
 
     // -----------------------------------------------------------------------------------------

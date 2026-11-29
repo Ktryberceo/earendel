@@ -3,7 +3,8 @@
 //!
 //! - `GET /earendel/questions` → `{"pending": [{id, question, options, chat_id, seconds_left}]}`
 //! - `POST /earendel/questions/<id>` with `{"choice": n}` (0-based option), `{"choice": null}`
-//!   («Decidi tu») or `{"text": "…"}` (the card's free field, at most [`ANSWER_CHARS`])
+//!   («Decidi tu») or `{"text": "…"}` (the card's free field, at most [`ANSWER_CHARS`]), and the
+//!   card's `answer_id` (see [`answer_id`])
 //!
 //! A question waits at most the approval wait (Impostazioni › Sicurezza, 2 to 30 minutes); then it
 //! counts as «Decidi tu». The signed-in person only, as the command route.
@@ -28,6 +29,28 @@ struct Pending {
     at: Instant,
     /// None waiting, then the answer (Arc for «Decidi tu», expired or withdrawn).
     answer: Option<Answer>,
+    /// The person's answer as it was taken: the card's answer id and the reply sent then.
+    taken: Option<(String, Value)>,
+}
+
+/// The card's own answer id (`answer_id`: 1 to 64 letters, digits, `-` or `_`). The app sends the
+/// same one on every send of one card, so a repeat (the first reply was lost or late) is told apart
+/// from a second answer: the repeat gets the reply of the answer taken, with `"repeat": true`;
+/// anything else on a closed request is a 404 as before.
+pub fn answer_id(body: &Value) -> Option<String> {
+    let id = body.get("answer_id")?.as_str()?;
+    let ok = !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    ok.then(|| id.to_string())
+}
+
+/// The reply of an answer already taken with this `answer_id`, marked as a repeat.
+pub fn repeat(taken: &Option<(String, Value)>, answer_id: Option<&str>) -> Option<Value> {
+    let (id, row) = taken.as_ref()?;
+    (Some(id.as_str()) == answer_id).then(|| {
+        let mut row = row.clone();
+        row["repeat"] = json!(true);
+        row
+    })
 }
 
 pub struct Store {
@@ -75,6 +98,14 @@ impl Store {
             ("GET", "") => (200, self.listing()),
             ("POST", rest) if rest.len() > 1 && rest.starts_with('/') => {
                 let v = serde_json::from_slice::<Value>(body).unwrap_or(Value::Null);
+                let key = answer_id(&v);
+                {
+                    let mut list = self.lock();
+                    self.expire(&mut list);
+                    if let Some(row) = list.iter().find(|p| p.id == rest[1..] && p.answer.is_some()).and_then(|p| repeat(&p.taken, key.as_deref())) {
+                        return (200, row);
+                    }
+                }
                 let answer = match (v.get("choice"), v.get("text")) {
                     (_, Some(text)) => match text.as_str().map(str::trim) {
                         Some("") | None => return (400, json!({"reason": "text_required"})),
@@ -100,6 +131,7 @@ impl Store {
                     Answer::Arc => json!({"id": p.id, "choice": null}),
                 };
                 p.answer = Some(answer);
+                p.taken = key.map(|key| (key, row.clone()));
                 (200, row)
             }
             _ => (404, json!({})),
@@ -123,6 +155,7 @@ impl Questions for Store {
             chat: chat.to_string(),
             at: Instant::now(),
             answer: if full { Some(Answer::Arc) } else { None },
+            taken: None,
         });
         id
     }
@@ -188,6 +221,31 @@ mod tests {
         assert_eq!((code, row["text"].clone()), (200, json!("Kelvin, poi Celsius")));
         assert_eq!(Questions::answer(&store, &id), Some(Answer::Text("Kelvin, poi Celsius".into())));
         assert_eq!(post(r#"{"choice": 0}"#).0, 404, "answered once");
+    }
+
+    #[test]
+    fn a_repeat_with_the_cards_answer_id_gets_the_answer_taken_not_a_404() {
+        let store = Store::new(None);
+        let id = store.ask("Che scala?", &options(&["Celsius", "Fahrenheit"]), "chat-3");
+        let post = |body: &str| store.answer_route("POST", &format!("{ROUTE}/{id}"), body.as_bytes());
+        let (code, first) = post(r#"{"choice": 1, "answer_id": "a-1"}"#);
+        assert_eq!((code, first["choice"].clone(), first.get("repeat")), (200, json!(1), None));
+        // The app's reply was lost; it sends again with the card's id: the answer taken, not «too late».
+        let (code, again) = post(r#"{"choice": 1, "answer_id": "a-1"}"#);
+        assert_eq!((code, again["choice"].clone(), again["repeat"].clone()), (200, json!(1), json!(true)));
+        // A different button with the same id: still the first answer, which is the one that counts.
+        let (code, other) = post(r#"{"choice": 0, "answer_id": "a-1"}"#);
+        assert_eq!((code, other["choice"].clone()), (200, json!(1)));
+        assert_eq!(Questions::answer(&store, &id), Some(Answer::Choice(1)));
+        // Another id, or none, on an answered question is a 404 as before.
+        assert_eq!(post(r#"{"choice": 1, "answer_id": "a-2"}"#).0, 404);
+        assert_eq!(post(r#"{"choice": 1}"#).0, 404);
+        // An expired question was answered by nobody here: the card's id gets a 404.
+        let late = store.ask("q", &options(&["a", "b"]), "");
+        store.lock().iter_mut().filter(|p| p.id == late).for_each(|p| p.at -= Duration::from_secs(31 * 60));
+        assert_eq!(store.answer_route("POST", &format!("{ROUTE}/{late}"), br#"{"choice": 0, "answer_id": "a-3"}"#).0, 404);
+        assert_eq!(answer_id(&json!({"answer_id": "../x"})), None);
+        assert_eq!(answer_id(&json!({"answer_id": "x".repeat(65)})), None);
     }
 
     #[test]

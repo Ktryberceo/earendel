@@ -78,6 +78,69 @@ enum ChatCardsCheck {
         retry.sent(tried.card, tried.answer, status: 0, now: Date(timeIntervalSince1970: 1))
         expect(retry.take(["id": "cmd-1", "button": 0]) != nil, "kept after a failed send")
 
+        // Audit 2026-11-29: a slow or failed answer never leaves a dead card or a false «non è arrivata».
+        // The card shows it is sending, then what went wrong, with the click's number echoed back.
+        var slow = ChatCardBoard()
+        slow.update(cards, now: Date(timeIntervalSince1970: 0))
+        let first = slow.take(["id": "cmd-1", "button": 1])!
+        let key = slow.begin(first.card, first.answer, ack: 7)
+        let row = { (board: ChatCardBoard, id: String) in (board.payload(titles: [:], now: Date(timeIntervalSince1970: 1))["cards"] as? [[String: Any]] ?? []).first { $0["id"] as? String == id } ?? [:] }
+        expect(row(slow, "cmd-1")["state"] as? String == "sending" && row(slow, "cmd-1")["ack"] as? Int == 7, "sending: \(row(slow, "cmd-1"))")
+        slow.sent(first.card, first.answer, status: 0, now: Date(timeIntervalSince1970: 21))
+        let failedRow = row(slow, "cmd-1")
+        expect(failedRow["state"] as? String == "failed" && (failedRow["error"] as? String ?? "").contains("forse non è arrivata"), "timeout said: \(failedRow)")
+        // Answered again (another button): the same answer id, and the host's repeat reply wins.
+        let second = slow.take(["id": "cmd-1", "button": 0])!
+        expect(slow.begin(second.card, second.answer, ack: 8) == key, "one answer id per card")
+        slow.sent(second.card, second.answer, status: 200, reply: ["id": "cmd-1", "allowed": true, "always": false, "repeat": true], now: Date(timeIntervalSince1970: 22))
+        let settled = (slow.payload(titles: [:], now: Date(timeIntervalSince1970: 22))["closed"] as? [[String: Any]] ?? []).first { $0["id"] as? String == "cmd-1" } ?? [:]
+        expect(settled["badge"] as? String == "Consentito una volta", "the answer the host took, not the second click: \(settled)")
+        expect(ChatCardBoard.taken(question, ["choice": NSNull(), "repeat": true]) == .choice(nil) && ChatCardBoard.taken(question, ["text": "K", "repeat": true]) == .text("K")
+               && ChatCardBoard.taken(question, ["choice": 1]) == nil && ChatCardBoard.taken(write, ["allowed": false, "repeat": true]) == .deny, "replies read")
+        // The card leaves the host's list while our answer travels: not «risposta data altrove».
+        var gone2 = ChatCardBoard()
+        gone2.update(cards, now: Date(timeIntervalSince1970: 0))
+        let travelling = gone2.take(["id": "ask-1", "button": 1])!
+        let askKey = gone2.begin(travelling.card, travelling.answer, ack: 1)
+        gone2.update(cards.filter { $0.id != "ask-1" }, now: Date(timeIntervalSince1970: 2))
+        expect(row(gone2, "ask-1")["state"] as? String == "sending", "still shown while it travels")
+        expect(((gone2.payload(titles: [:], now: Date(timeIntervalSince1970: 2))["closed"] as? [[String: Any]]) ?? []).isEmpty, "no line yet")
+        gone2.sent(travelling.card, travelling.answer, status: 0, now: Date(timeIntervalSince1970: 22))
+        let again = gone2.toConfirm()
+        expect(again.count == 1 && again[0].key == askKey && again[0].answer == .choice(0), "asked again with the same id: \(again.map { $0.key })")
+        expect(gone2.toConfirm().isEmpty, "never two in flight")
+        gone2.sent(again[0].card, again[0].answer, status: 200, reply: ["id": "ask-1", "choice": 0, "repeat": true], now: Date(timeIntervalSince1970: 23))
+        let askLine = (gone2.payload(titles: [:], now: Date(timeIntervalSince1970: 23))["closed"] as? [[String: Any]] ?? []).first { $0["id"] as? String == "ask-1" } ?? [:]
+        expect(askLine["badge"] as? String == "Hai scelto" && askLine["text"] as? String == "C a F", "the truth once the host says it: \(askLine)")
+        // A host that never answers again: after a few sends the line says the answer is not confirmed.
+        var silent = ChatCardBoard()
+        silent.update(cards, now: Date(timeIntervalSince1970: 0))
+        let lost = silent.take(["id": "cmd-1", "button": 0])!
+        _ = silent.begin(lost.card, lost.answer, ack: nil)
+        silent.update([], now: Date(timeIntervalSince1970: 1))
+        silent.sent(lost.card, lost.answer, status: 0, now: Date(timeIntervalSince1970: 2))
+        for _ in 1..<ChatCardBoard.vanishedTries {
+            guard let next = silent.toConfirm().first else { break }
+            silent.sent(next.card, next.answer, status: 502, now: Date(timeIntervalSince1970: 3))
+        }
+        let unknown = (silent.payload(titles: [:], now: Date(timeIntervalSince1970: 3))["closed"] as? [[String: Any]] ?? []).first { $0["id"] as? String == "cmd-1" } ?? [:]
+        expect(unknown["badge"] as? String == "Non confermata" && (unknown["text"] as? String ?? "").contains("non so se"), "unknown said as unknown: \(unknown)")
+        expect((silent.payload(titles: [:], now: Date(timeIntervalSince1970: 3))["cards"] as? [[String: Any]] ?? []).isEmpty, "and the card is gone")
+        // A click the app cannot take: the card says so and stays answerable.
+        var odd = ChatCardBoard()
+        odd.update(cards, now: Date(timeIntervalSince1970: 0))
+        odd.refuse(["id": "cmd-1", "button": 9, "seq": 3])
+        expect(row(odd, "cmd-1")["state"] as? String == "failed" && row(odd, "cmd-1")["ack"] as? Int == 3, "refused click: \(row(odd, "cmd-1"))")
+        // A 400 is the host's no: a card that then goes is closed as any other, never sent again.
+        let no = odd.take(["id": "cmd-1", "button": 1])!
+        _ = odd.begin(no.card, no.answer, ack: 4)
+        odd.sent(no.card, no.answer, status: 400, now: Date(timeIntervalSince1970: 1))
+        expect((row(odd, "cmd-1")["error"] as? String ?? "").contains("400"), "400 said")
+        odd.update(cards.filter { $0.id != "cmd-1" }, now: Date(timeIntervalSince1970: 2))
+        expect(odd.toConfirm().isEmpty, "nothing to confirm after a 400")
+        let closedAfter400 = (odd.payload(titles: [:], now: Date(timeIntervalSince1970: 2))["closed"] as? [[String: Any]] ?? []).first { $0["id"] as? String == "cmd-1" } ?? [:]
+        expect(closedAfter400["badge"] as? String == "Chiusa", "closed as any other: \(closedAfter400)")
+
         // A card that goes without an answer from here: expired near its end, else closed elsewhere.
         var gone = ChatCardBoard()
         let near: [String: Any] = ["pending": [["id": "ask-9", "question": "q?", "options": ["a", "b"], "chat_id": "c-1", "seconds_left": 2]]]
