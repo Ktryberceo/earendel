@@ -104,9 +104,6 @@ pub enum Follow {
     Keep,
     /// Entry `i` is Earendel's, on an old port: give it the engine's port.
     Replace(usize),
-    /// An entry already names the engine's port, and entry `i` is Earendel's old one, now on a port
-    /// nothing of Earendel's serves: remove it (its per-connection settings go with it).
-    Drop(usize),
     /// No local entry at all: the engine's address is added.
     Add,
 }
@@ -123,8 +120,12 @@ pub enum Follow {
 pub fn follow(urls: &[&str], port: u16, previous: Option<u16>) -> Follow {
     let on = |p: u16| urls.iter().position(|u| local_port(u) == Some(p));
     if let Some(here) = on(port) {
+        // The person's entry names the engine's port (their Ollama closed, the engine is back on
+        // 11434): Earendel's entry, on the port the chat was given, still follows. It is not removed,
+        // because the person's per-connection settings (a prefix on model names, a disabled switch)
+        // would then apply to Arc's models; Open WebUI merges the same models from two entries.
         return match previous.filter(|p| *p != port).and_then(|p| urls.iter().enumerate().position(|(i, u)| i != here && local_port(u) == Some(p))) {
-            Some(old) => Follow::Drop(old),
+            Some(old) => Follow::Replace(old),
             None => Follow::Keep,
         };
     }
@@ -134,18 +135,6 @@ pub fn follow(urls: &[&str], port: u16, previous: Option<u16>) -> Follow {
         None => on(DEFAULT_PORT).or_else(|| urls.iter().position(|u| local_port(u).is_some())),
     };
     ours.map_or(Follow::Add, Follow::Replace)
-}
-
-/// A per-connection settings key (Open WebUI's `ollama.api_configs`, keyed by the entry's index, or
-/// by its URL in older chats) after entry `dropped` (`dropped_url`) was removed: None for the removed
-/// entry's own settings, the index moved down by one for the entries after it.
-pub fn key_after_drop(key: &str, dropped: usize, dropped_url: &str) -> Option<String> {
-    match key.parse::<usize>() {
-        Ok(i) if i == dropped => None,
-        Ok(i) if i > dropped => Some((i - 1).to_string()),
-        _ if key == dropped_url => None,
-        _ => Some(key.to_string()),
-    }
 }
 
 /// The ports a test must never reach: the default and the one the engine recorded in the account's
@@ -413,20 +402,11 @@ mod tests {
         assert_eq!(follow(&["http://10.0.0.5:11434"], 11435, None), Follow::Add);
         assert_eq!(follow(&[], 11435, None), Follow::Add);
         // Ollama closed, the engine is back on 11434, where the person's entry points: Earendel's
-        // old entry (11435) is removed instead of becoming a second copy of the same server.
-        assert_eq!(follow(&["http://127.0.0.1:11435", user], 11434, Some(11435)), Follow::Drop(0));
+        // entry (11435) follows too, and keeps its own settings.
+        assert_eq!(follow(&["http://127.0.0.1:11435", user], 11434, Some(11435)), Follow::Replace(0));
         // With 11434 free nothing changes.
         assert_eq!(follow(&[user], 11434, Some(11434)), Follow::Keep);
         assert_eq!(follow(&[user], 11434, None), Follow::Keep);
-    }
-
-    #[test]
-    fn settings_keys_move_down_after_a_drop() {
-        assert_eq!(key_after_drop("0", 0, "u"), None);
-        assert_eq!(key_after_drop("1", 0, "u").as_deref(), Some("0"));
-        assert_eq!(key_after_drop("0", 1, "u").as_deref(), Some("0"));
-        assert_eq!(key_after_drop("http://127.0.0.1:11435", 0, "http://127.0.0.1:11435"), None);
-        assert_eq!(key_after_drop("http://10.0.0.5:11434", 0, "http://127.0.0.1:11435").as_deref(), Some("http://10.0.0.5:11434"));
     }
 
     #[test]

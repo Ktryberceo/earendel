@@ -385,17 +385,6 @@ impl Config {
             earendel_address::Follow::Keep => {}
             earendel_address::Follow::Replace(i) => urls[i] = serde_json::json!(engine),
             earendel_address::Follow::Add => urls.push(serde_json::json!(engine)),
-            earendel_address::Follow::Drop(i) => {
-                // Its per-connection settings go with it; the ones after it keep up with their index.
-                let gone = urls.remove(i);
-                if let Some(serde_json::Value::Object(configs)) = saved_json("ollama.api_configs") {
-                    let moved: serde_json::Map<String, serde_json::Value> = configs
-                        .into_iter()
-                        .filter_map(|(k, v)| earendel_address::key_after_drop(&k, i, gone.as_str().unwrap_or("")).map(|k| (k, v)))
-                        .collect();
-                    values.push(("ollama.api_configs", serde_json::Value::Object(moved)));
-                }
-            }
         }
         values.push(("ollama.base_urls", serde_json::Value::Array(urls)));
         values.push(("rag.ollama.base_url", serde_json::json!(engine)));

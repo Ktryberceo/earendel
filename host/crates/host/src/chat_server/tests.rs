@@ -458,8 +458,8 @@ fn the_saved_engine_address_follows_the_engine() {
 /// The person added their own Ollama (127.0.0.1:11434) beside the engine, which moved to 11435
 /// because that Ollama holds 11434: it is a local address too, but not Earendel's, and stays at
 /// every start. When the engine moves again, only Earendel's entry follows; when it is back on
-/// 11434, where the person's entry points, Earendel's old entry goes instead of showing every model
-/// twice, and the settings of the entry after it keep up with its new index.
+/// 11434, where the person's entry points, Earendel's entry follows too and keeps its own settings
+/// (Open WebUI merges the same models from two entries; the person's prefix stays off Arc's).
 #[test]
 fn a_local_ollama_the_person_added_stays() {
     let temp = Temp::new();
@@ -476,8 +476,8 @@ fn a_local_ollama_the_person_added_stays() {
     assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11436","http://127.0.0.1:11434"]"#));
     assert_eq!(saved(&db, "rag.ollama.base_url").as_deref(), Some(r#""http://127.0.0.1:11436""#));
     assert_eq!(at(11434).pin_saved_settings(), Ok(true));
-    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11434"]"#));
-    assert_eq!(saved(&db, "ollama.api_configs").as_deref(), Some(r#"{"0":{"prefix_id":"mine"}}"#));
+    assert_eq!(saved(&db, "ollama.base_urls").as_deref(), Some(r#"["http://127.0.0.1:11434","http://127.0.0.1:11434"]"#));
+    assert_eq!(saved(&db, "ollama.api_configs").as_deref(), Some(r#"{"0": {"prefix_id": ""}, "1": {"prefix_id": "mine"}}"#));
 }
 
 /// Prova guidata 2026-11-27: the app in English read English answers with Sara, the Italian voice

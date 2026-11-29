@@ -712,7 +712,7 @@ impl Pins<'_> {
         if let Some(Val::List(urls)) = cfg.get("OLLAMA_BASE_URLS") {
             let texts: Vec<&str> = urls.iter().map(|u| u.as_str().unwrap_or("")).collect();
             let mut moved = urls.clone();
-            let mut configs = cfg.get("OLLAMA_API_CONFIGS").cloned().unwrap_or(Val::Dict(vec![]));
+            let configs = cfg.get("OLLAMA_API_CONFIGS").cloned().unwrap_or(Val::Dict(vec![]));
             let changed = match earendel_address::follow(&texts, port, previous) {
                 earendel_address::Follow::Keep | earendel_address::Follow::Add => false,
                 earendel_address::Follow::Replace(i) => match earendel_address::with_port(texts[i], port) {
@@ -722,15 +722,6 @@ impl Pins<'_> {
                     }
                     None => false,
                 },
-                earendel_address::Follow::Drop(i) => {
-                    // Its per-connection settings go with it; the ones after it keep up with their index.
-                    let gone = texts[i].to_string();
-                    moved.remove(i);
-                    if let Val::Dict(pairs) = &configs {
-                        configs = Val::Dict(pairs.iter().filter_map(|(k, v)| earendel_address::key_after_drop(k, i, &gone).map(|k| (k, v.clone()))).collect());
-                    }
-                    true
-                }
             };
             if changed {
                 let body = dict(vec![
@@ -1497,8 +1488,8 @@ mod tests {
     /// The person added their own Ollama (127.0.0.1:11434) as a second connection of a chat in
     /// Docker, beside the engine (host.docker.internal:11435) that moved because that Ollama holds
     /// 11434: it is local too, but not Earendel's, and is never rewritten. When the engine moves
-    /// again only Earendel's entry follows; back on 11434, Earendel's old entry is removed instead of
-    /// listing the same server twice, and the settings after it keep up with their index.
+    /// again only Earendel's entry follows; back on 11434 it follows too and keeps its own settings
+    /// (Open WebUI merges the same models from two entries; the person's prefix stays off Arc's).
     #[test]
     fn a_local_ollama_the_person_added_stays() {
         use crate::testing::{respond, FakeServer};
@@ -1506,7 +1497,7 @@ mod tests {
         for (engine, saved_engine, urls, configs) in [
             (11435, 11435, None, None),
             (11436, 11435, Some(serde_json::json!(["http://host.docker.internal:11436", user])), None),
-            (11434, 11435, Some(serde_json::json!([user])), Some(serde_json::json!({"0": {"prefix_id": "mine"}}))),
+            (11434, 11435, Some(serde_json::json!(["http://host.docker.internal:11434", user])), Some(serde_json::json!({"0": {"prefix_id": ""}, "1": {"prefix_id": "mine"}}))),
         ] {
             let server = FakeServer::start(move |seen, stream| {
                 let body = match seen.path.as_str() {
