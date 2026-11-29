@@ -242,7 +242,7 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    `DeveloperJob.run()` (one constrained JSON plan per round, review v1), stays behind the menu
    item "Usa il motore di sviluppo precedente" and always runs migrations and read-only
    verification (`developer_runtime.developer_job_class`).
-5. **Workspace** — `developer_workspace.py`: per-project directory, sandboxed execution
+5. **Workspace** — `host/crates/sandbox` (`Workspace`): per-project directory, sandboxed execution
    (`sandbox-exec` policies, no network, no paths outside the project), check profiles
    (`rust_build`, `rust_test`, `python_test`, `node_test`, …), `package_app` (ad-hoc signed
    `.app`), `export_zip`, `copy_app_to`.
