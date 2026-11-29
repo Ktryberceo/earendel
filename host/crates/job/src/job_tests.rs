@@ -2728,6 +2728,20 @@ fn build_directly(ws: &MemWs, chat: &Parts, task: &str, files: &[&str]) -> Value
     block(crate::developer_builder::build(&job, &h, task.to_string(), part, 1)).unwrap()
 }
 
+/// [`build_directly`] for a model served with a 64K context: the builder's conversation is
+/// BUILD_CONTEXT_BYTES cut to Arc's 144 KiB view, as before the budgets grew with the context.
+fn build_directly_small(ws: &MemWs, chat: &Parts, task: &str, files: &[&str]) -> Value {
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let h = host(ws, &cancel, Some(chat), Some(&reviewer), None);
+    let job = builder_job(1);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    job.st().tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES;
+    let part = crate::developer_builder::Part { files: files.iter().map(|f| f.to_string()).collect(), check: json!({"profile": "python_test", "path": ""}) };
+    block(crate::developer_builder::build(&job, &h, task.to_string(), part, 1)).unwrap()
+}
+
 fn delegate_rows(job: &Job) -> Vec<Value> {
     job.history().into_iter().filter(|r| r["phase"] == "delegate").collect()
 }
@@ -2842,7 +2856,8 @@ fn a_part_not_merged_names_the_files_it_replaced() {
 /// its files stay in the project when the check fails, and are merged when it passes.
 #[test]
 fn a_builder_out_of_budget_keeps_what_it_wrote() {
-    // Under write_file's 128 KB limit; written twice, it fills the builder's conversation.
+    // Under write_file's 128 KB limit; written twice, it fills the conversation of a builder on a
+    // model served with a 64K context (build_directly_small).
     let long = format!("X = 1\n# {}\n", "x".repeat(crate::developer_builder::BUILD_CONTEXT_BYTES * 2 / 3));
     let script = || vec![
         turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
@@ -2851,11 +2866,11 @@ fn a_builder_out_of_budget_keeps_what_it_wrote() {
     ];
     let failing = builder_ws(&[]);
     *failing.pass_when.lock().unwrap() = Some("never written".into());
-    let result = build_directly(&failing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
+    let result = build_directly_small(&failing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
     assert_eq!((result["reason"].clone(), result["budget_reached"].clone(), result["kept"].clone()), (json!("part_check_failed"), json!("context"), json!(["table.py"])), "{}", result["detail"]);
     assert_eq!(failing.files.lock().unwrap().get("table.py"), Some(&long));
     let passing = builder_ws(&[]);
-    let result = build_directly(&passing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
+    let result = build_directly_small(&passing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
     assert_eq!((result["ok"].clone(), result["merged"].clone(), result["budget_reached"].clone()), (json!(true), json!(["table.py"]), json!("context")), "{}", result["detail"]);
 }
 
@@ -2863,7 +2878,8 @@ fn a_builder_out_of_budget_keeps_what_it_wrote() {
 /// stay in the project, and Arc reads what the part's check says of them.
 #[test]
 fn a_builder_that_never_reports_keeps_what_it_wrote() {
-    // Under write_file's 128 KB limit; written twice, it fills the builder's conversation.
+    // Under write_file's 128 KB limit; written twice, it fills the conversation of a builder on a
+    // model served with a 64K context (build_directly_small).
     let long = format!("X = 1\n# {}\n", "x".repeat(crate::developer_builder::BUILD_CONTEXT_BYTES * 2 / 3));
     let ws = builder_ws(&[]);
     let chat = Parts::new(vec![], vec![("Write table.py", vec![
@@ -2871,7 +2887,7 @@ fn a_builder_that_never_reports_keeps_what_it_wrote() {
         turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
         turn(vec![call("read_file", json!({"path": "table.py"}))]),
     ])]);
-    let result = build_directly(&ws, &chat, "Write table.py.", &["table.py"]);
+    let result = build_directly_small(&ws, &chat, "Write table.py.", &["table.py"]);
     assert_eq!((result["ok"].clone(), result["reason"].clone(), result["kept"].clone()), (json!(false), json!("subagent_no_report"), json!(["table.py"])), "{}", result["detail"]);
     assert_eq!(result["check"]["ok"], json!(true), "the check ran on what it left: {}", result["check"]);
     assert!(result["detail"].as_str().unwrap().contains("in the project"), "{}", result["detail"]);
@@ -3471,29 +3487,59 @@ fn a_chosen_zone_gives_its_own_local_time() {
 }
 
 /// Impostazioni › Modelli › Sotto-agenti: a subagent's steps and minutes come from the job's settings,
-/// today's by default. Revisione 2026-11-29: a builder part kept 24 turns that Settings could not
-/// raise, and a wall clock (founder, 2026-11-29: no time cap cuts a slow model). Now it takes at least
-/// the helpers' steps and has no wall clock: turns, its conversation and Stop bound it.
+/// today's by default. Revisione 2026-11-29: a helper's conversation was a fixed 64 KiB (two file
+/// reads) and a builder's 160 KiB whatever the served context; a builder kept 24 turns that Settings
+/// could not raise and a wall clock (founder, 2026-11-29: no time cap cuts a slow model). Now both
+/// conversations grow with the model's view as Arc's does, a builder never exceeds Arc's own view,
+/// takes at least the helpers' steps, and has no wall clock: turns, its conversation and Stop bound it.
 #[test]
 fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
     let ws = builder_ws(&[]);
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
     let job = builder_job(1);
+    let view = job.st().tl.cfg.view_bytes_for("fixture-model");
+    let scaled = |base: usize| base * view / crate::developer_tools::TOOL_CONTEXT_BYTES;
     let helper = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Leggi".into(), "research", 1, job.board().open("research", "Leggi", "m")).budget();
-    assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, crate::developer_subagent::CONTEXT_BYTES, crate::developer_subagent::WALL_LIMIT_S));
+    assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, scaled(crate::developer_subagent::CONTEXT_BYTES), crate::developer_subagent::WALL_LIMIT_S));
+    assert!(helper(&job).1 > crate::developer_subagent::CONTEXT_BYTES, "the served context is larger than the 64K the base was set for");
     let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
     let builder = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part.clone()).budget();
-    let (turns, _, wall) = builder(&job);
+    let (turns, context, wall) = builder(&job);
     assert_eq!(turns, crate::developer_builder::BUILD_TURNS, "a builder starts from its own budget");
+    assert_eq!(context, scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view), "never more than Arc's own view");
     assert!(wall.is_infinite(), "no wall clock cuts a builder: {wall}");
     {
         let mut st = job.st();
         st.tl.cfg.subagent_turns = 30;
         st.tl.cfg.subagent_wall_s = 1800.0;
     }
-    assert_eq!(helper(&job), (30, crate::developer_subagent::CONTEXT_BYTES, 1800.0));
+    assert_eq!(helper(&job), (30, scaled(crate::developer_subagent::CONTEXT_BYTES), 1800.0));
     assert_eq!(builder(&job).0, 30, "Settings raise a builder's steps too");
+    // A model served with a 64K context: the bases as they were set.
+    job.st().tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES;
+    assert_eq!(helper(&job).1, crate::developer_subagent::CONTEXT_BYTES);
+    assert_eq!(builder(&job).1, crate::developer_tools::TOOL_CONTEXT_BYTES, "a builder's 160 KiB is cut to Arc's 144 KiB view");
+}
+
+/// Revisione 2026-11-29: a helper learned that its turns were over only when the host forced its
+/// report; the main loop warns at 10 and 3 turns left. Two turns before the cut it is told.
+#[test]
+fn a_helper_is_told_two_turns_before_its_last() {
+    let ws = builder_ws(&[("a.py", "x = 1\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new((0..6).map(|_| turn(vec![call("list_files", json!({}))])).collect());
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = builder_job(1);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    job.st().tl.cfg.subagent_turns = 4;
+    let mut helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
+    let _ = block(helper.work());
+    let seen = chat.seen.lock().unwrap().clone();
+    let warned = |n: usize| seen[n].to_string().contains("2 turns are left");
+    assert!(!warned(1), "{}", seen[1]);
+    assert!(warned(2), "the third turn of four knows: {}", seen[2]);
 }
 
 /// Revisione 2026-11-29: a helper's not_allowed refusal listed view_image to a job without vision,

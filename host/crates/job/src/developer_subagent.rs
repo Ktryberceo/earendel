@@ -29,8 +29,12 @@ pub const MAX_TURNS: i64 = 10;
 pub const MAX_CALLS_PER_TURN: usize = 4;
 pub const DELEGATIONS_PER_JOB: i64 = 6;
 pub const TASK_CHARS: usize = 2000;
-pub const RESULT_CHARS: usize = 2000;
-/// The subagent's whole conversation; past it, one last turn may only report (Arc's own view is 144 KB).
+/// A report's length: about 2,000 tokens, still a small share of Arc's context (a tool result may be
+/// 128 KiB); 2,000 characters until 2026-11-29 cut a builder's account of its part.
+pub const RESULT_CHARS: usize = 8000;
+/// The subagent's whole conversation for a model served with a 64K context, where Arc's own view is
+/// 144 KiB; it grows with the served context as Arc's view does ([`Subagent::budget`]). Past it, one
+/// last turn may only report.
 pub const CONTEXT_BYTES: usize = 64 * 1024;
 /// History: a subagent turn wrote at most 8,192 tokens; since 2026-11-29 (founder) it writes up to its
 /// model's maximum, the served context. Kept for the frozen bridge's state table.
@@ -312,19 +316,19 @@ impl<'a> Subagent<'a> {
         allowed(&self.kind)
     }
 
-    /// Turns, conversation bytes and wall clock: a builder writes a part, so it gets more.
+    /// Turns, conversation bytes and wall clock: a builder writes a part, so it gets more. The
+    /// conversation grows with the model's view as Arc's does (the bases are set for a 64K context);
+    /// a builder's never exceeds Arc's own view.
     pub(crate) fn budget(&self) -> (i64, usize, f64) {
+        let st = self.job.st();
+        let cfg = &st.tl.cfg;
+        let view = cfg.view_bytes_for(st.model.as_str().unwrap_or(""));
+        let scaled = |base: usize| (base as u128 * view as u128 / dt::TOOL_CONTEXT_BYTES as u128) as usize;
         match self.part {
             // Settings › Helpers raise a builder's steps too; no wall clock (founder, 2026-11-29).
-            Some(_) => {
-                let cfg = &self.job.st().tl.cfg;
-                (crate::developer_builder::BUILD_TURNS.max(cfg.subagent_turns), crate::developer_builder::BUILD_CONTEXT_BYTES, crate::developer_builder::BUILD_WALL_S)
-            }
+            Some(_) => (crate::developer_builder::BUILD_TURNS.max(cfg.subagent_turns), scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view), crate::developer_builder::BUILD_WALL_S),
             // Impostazioni › Modelli › Sotto-agenti: steps and minutes the person chose (today's by default).
-            None => {
-                let cfg = &self.job.st().tl.cfg;
-                (cfg.subagent_turns, CONTEXT_BYTES, cfg.subagent_wall_s)
-            }
+            None => (cfg.subagent_turns, scaled(CONTEXT_BYTES), cfg.subagent_wall_s),
         }
     }
 
@@ -407,6 +411,12 @@ impl<'a> Subagent<'a> {
                     messages.push(dict(vec![
                         ("role", s("user")),
                         ("content", s(&format!("Your {label} budget is used up. Call report now with what you found and what you could not establish."))),
+                    ]));
+                } else if max_turns - self.turns == 2 && self.turns > 0 {
+                    // As the main loop warns at 10 and 3 turns left: the helper plans its last steps.
+                    messages.push(dict(vec![
+                        ("role", s("user")),
+                        ("content", s("2 turns are left, this one included: finish the most important step now, and call report by your last turn with what you found and what you could not establish.")),
                     ]));
                 }
             }
@@ -578,6 +588,8 @@ mod tests {
 
     #[test]
     fn test_a_report_given_as_text_or_json_is_bounded() {
+        // Revisione 2026-11-29: a builder's account of its part fits (it was cut at 2,000 characters).
+        assert!(answer(&json!({ "result": "y".repeat(5000) }), None).get("truncated").is_none());
         let long = "x".repeat(RESULT_CHARS + 5);
         let out = answer(&json!({ "result": long }), Some("turns"));
         assert_eq!(out["result"].as_str().unwrap().len(), RESULT_CHARS);
