@@ -390,7 +390,8 @@ impl Callable for Script {
             if let Some(reason) = reply.get("raise").and_then(Value::as_str) {
                 return Err(JobError::value(reason).with("metrics", reply["metrics"].clone()));
             }
-            Ok(py::tuple(vec![reply, json!({"eval_count": 1})]))
+            let metrics = reply.get("_metrics").cloned().unwrap_or_else(|| json!({"eval_count": 1}));
+            Ok(py::tuple(vec![reply, metrics]))
         })
     }
     fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
@@ -2074,6 +2075,47 @@ fn a_finish_in_the_last_minutes_is_a_finish_not_a_time_limit() {
     let (back, delivered) = block(job.call_tool(&h, "finish", &arguments, 3)).unwrap();
     assert!(delivered.is_none(), "sent back for the failing check: {back:?}");
     assert_eq!(job.st().reserve_s, 60.0, "the reserve is kept for a later limit pass");
+}
+
+/// Audit 2026-11-29: a turn cut by its end (`done_reason: length`) dropped every tool call, kept 512
+/// bytes and blamed a 262,144-token output limit. The calls that arrived complete run, the cut one is
+/// answered as cut off, the note names the real cause (the context full: the host shortens earlier
+/// steps), and three cut turns in a row deliver what exists.
+#[test]
+fn a_cut_turn_runs_its_complete_calls_and_names_the_cause() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "a.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let full = json!({"eval_count": 1200, "prompt_eval_count": 261000});
+    let cut = |calls: Vec<Value>| { let mut r = turn(calls); r["done_reason"] = json!("length"); r["_metrics"] = full.clone(); r };
+    let chat = Script::new(vec![
+        cut(vec![
+            call("write_file", json!({"path": "a.py", "content": "A = 1\n"})),
+            json!({"function": {"name": "write_file", "arguments": "{\"path\": \"b.py\", \"content\": \"B = "}}),
+        ]),
+        cut(vec![]),
+        cut(vec![]),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(ws.files.lock().unwrap().get("a.py").map(String::as_str), Some("A = 1\n"), "the complete call ran");
+    let seen = chat.seen.lock().unwrap();
+    // The host's note follows the last result in its message.
+    let answers: Vec<Value> = py::list(&seen[1]).iter().filter(|m| m["role"] == "tool")
+        .map(|m| serde_json::from_str(m["content"].as_str().unwrap().split("\n[host]").next().unwrap()).unwrap()).collect();
+    assert_eq!(answers[0]["ok"], json!(true), "{answers:?}");
+    assert_eq!(answers[1]["reason"], json!("cut_off"), "{answers:?}");
+    let note = seen[1].to_string();
+    assert!(note.contains("context is full") && !note.contains("262144-token output limit"), "{note}");
+    assert_eq!(result["ok"], json!(true), "three cut turns in a row deliver what exists: {} {:?}", result["reason"], result["history"]);
+    let first = earendel_i18n::in_english(|| crate::developer_checker::headline("", &Value::Null, &result["acceptance"]).unwrap());
+    assert!(first.contains("cut off"), "{first}");
 }
 
 /// A question card the person answers after `delay` seconds (never, when None).

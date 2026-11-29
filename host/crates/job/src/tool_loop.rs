@@ -587,6 +587,9 @@ pub struct ToolState {
     /// The last reply the model wrote without a tool call (cut to the summary's size): the summary of
     /// a delivery made at the no-tool-call limit.
     pub last_prose: Option<String>,
+    /// The share of the view's budget the next views may use (1 = all): a turn cut because the
+    /// engine's context was full lowers it, so earlier steps give way (audit 2026-11-29).
+    pub squeeze: f64,
     /// Arc's own turn is being generated (the engine may name a tool call before it ends).
     pub own_turn: Option<i64>,
     /// A write_file refused when the engine named it, before its content ([`Job::refuse_rewrite_early`]):
@@ -1800,7 +1803,8 @@ impl Job {
         let mut st = self.st();
         // The view grows with this model's context (MODEL_NUM_CTX), the rest of the config as set.
         let mut cfg = st.tl.cfg.clone();
-        cfg.tool_context_bytes = cfg.view_bytes_for(st.model.as_str().unwrap_or(""));
+        let squeeze = if st.tl.squeeze > 0.0 { st.tl.squeeze.min(1.0) } else { 1.0 };
+        cfg.tool_context_bytes = (cfg.view_bytes_for(st.model.as_str().unwrap_or("")) as f64 * squeeze) as usize;
         let t = &mut st.tl;
         let view = Value::Array(render_state(t));
         if dt::size(&view)? <= cfg.tool_context_bytes {
@@ -5516,6 +5520,7 @@ impl Job {
         let mut next_html = if run_only || !self.st().tl.host_parts.is_empty() { None } else { missing_html_delivery(self, h) };
         let mut tried_html = false;
         let mut no_tool_streak = 0;
+        let mut cut_streak = 0;
         let max_turns = self.st().tl.max_turns;
         {
             // Room for the final pass at the time limit ([`Self::finish_at_limit`]).
@@ -5732,23 +5737,50 @@ impl Job {
                 ("tools", Value::Array(names)),
             ]));
             let content = py::str_of(py::idx(&reply, "content")?);
+            // Audit 2026-11-29: a cut turn dropped every call and blamed the output limit. Its cause is
+            // read from the counts (the context full, or the output limit), its complete calls run,
+            // and three cut turns in a row deliver what exists.
+            let mut cut_note: Option<String> = None;
             if truncated {
-                let t = dt::excerpt(&content, 512);
-                self.add_exchange(vec![(json!({"role": "assistant", "content": t}), Some(json!({"role": "assistant", "content": text::head(&t, 160)})))]);
-                if calls.is_empty() && text::strip(&content).is_empty() {
-                    // Reasoning ran to the cap without acting: the next turn acts without thinking,
-                    // and a missing page is written directly (what the old thinking stop triggered).
-                    self.tl(|t| t.act_now = true);
-                    if !run_only && !tried_html {
-                        next_html = missing_html_delivery(self, h);
-                        tried_html = next_html.is_some();
-                    }
-                    self.host_note("Your reasoning reached the output limit before any tool call. Act now: make the single most useful tool call for the next step.");
-                } else {
-                    let tokens = self.tcfg().actor_output_tokens;
-                    self.host_note(&format!("Your previous turn hit the {tokens}-token output limit and was cut off, so none of its tool calls ran. Write smaller files or use apply_edit."));
+                cut_streak += 1;
+                let model = py::str_of(&self.st().model);
+                let cfg = self.tcfg();
+                let num_ctx = cfg.num_ctx_for(&model) as f64;
+                let used = py::num(get(&metrics, "prompt_eval_count")).unwrap_or(0.0) + py::num(get(&metrics, "eval_count")).unwrap_or(0.0);
+                let context_full = used >= num_ctx * 0.97;
+                if context_full {
+                    // The next view is shorter: earlier steps give way first.
+                    self.tl(|t| t.squeeze = (if t.squeeze > 0.0 { t.squeeze } else { 1.0 } * 0.75).max(0.3));
                 }
-                continue;
+                let cause = if context_full {
+                    format!("the context is full ({} of {} tokens): the host has shortened earlier steps, so read again what you need", used as i64, num_ctx as i64)
+                } else {
+                    format!("it reached the output limit of {} tokens", cfg.actor_output_tokens)
+                };
+                if cut_streak >= 3 && !run_only {
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("cut_off")), ("turns", json!(cut_streak))]));
+                    if let Some(final_) = self.finish_at_limit(h, turn + 1, "cut_off").await? {
+                        return Ok(self.with_summary(final_));
+                    }
+                }
+                if calls.is_empty() {
+                    let t = dt::excerpt(&content, 2048);
+                    self.add_exchange(vec![(json!({"role": "assistant", "content": t}), Some(json!({"role": "assistant", "content": text::head(&t, 160)})))]);
+                    if text::strip(&content).is_empty() {
+                        // Reasoning ran to the end without acting: the next turn acts without thinking,
+                        // and a missing page is written directly (what the old thinking stop triggered).
+                        self.tl(|t| t.act_now = true);
+                        if !run_only && !tried_html {
+                            next_html = missing_html_delivery(self, h);
+                            tried_html = next_html.is_some();
+                        }
+                    }
+                    self.host_note(&format!("Your previous turn was cut off before any complete tool call: {cause}. Act now: make the single most useful tool call for the next step, small (apply_edit, or a long file in parts)."));
+                    continue;
+                }
+                cut_note = Some(format!("Your previous turn was cut off: {cause}. The calls that arrived complete ran; one cut off did not (`cut_off`): send it again, smaller (apply_edit, or a long file in parts)."));
+            } else {
+                cut_streak = 0;
             }
             if calls.is_empty() {
                 no_tool_streak += 1;
@@ -5831,6 +5863,12 @@ impl Job {
                     }
                     let raw_arguments = if py::has(&function, "arguments") { get(&function, "arguments").clone() } else { json!({}) };
                     match self.tool_arguments(&name, &raw_arguments) {
+                        // The call the turn's end cut in the middle (audit 2026-11-29).
+                        Err(error) if error.is("ValueError") && truncated && index + 1 == calls.len() => dict(vec![
+                            ("ok", json!(false)),
+                            ("reason", s("cut_off")),
+                            ("detail", s("This call was cut off by the end of your turn, so it did not run. Send it again, smaller: apply_edit for a change, or a long file in parts.")),
+                        ]),
                         Err(error) if error.is("ValueError") => self.argument_refusal(&name, &error),
                         Err(error) => return Err(error),
                         Ok(arguments) => {
@@ -5870,6 +5908,9 @@ impl Job {
                 ));
             }
             self.add_exchange(pairs);
+            if let Some(note) = cut_note {
+                self.host_note(&note);
+            }
             if let Some(final_) = final_ {
                 return Ok(self.with_summary(final_));
             }
