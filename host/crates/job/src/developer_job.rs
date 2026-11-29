@@ -1126,7 +1126,8 @@ impl Job {
             return h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout).await;
         }
         if get(check, "profile").as_str() != Some("sqlite_migrate") {
-            let timeout = py_min(json!(120), py::float(remaining));
+            let profile = py::str_of(get(check, "profile"));
+            let timeout = py_min(py::float(crate::developer_tools::check_limit_s(&profile)), py::float(remaining));
             return h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout).await;
         }
         let binding = self.st().migration_binding.clone();

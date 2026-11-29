@@ -4081,7 +4081,7 @@ fn a_run_stopped_at_its_limit_says_what_stayed_open() {
     assert!(note.contains("never exited"), "{answer}");
     assert!(note.contains("Notes service running on port 51358"), "names what stayed open: {note}");
     assert!(note.contains("close") && note.contains("background"), "says how to end it: {note}");
-    assert!(crate::tool_loop::still_open_note("✖ adds (1.2ms)\n", false).is_none(), "only for a run stopped at its limit");
+    assert!(crate::tool_loop::still_open_note("✖ adds (1.2ms)\n", false, None).is_none(), "only for a run stopped at its limit");
 }
 
 /// collaudo-02b1e52a n2 and every page job in one-model mode: `view_image` was tried, waited 59 s and
@@ -4596,4 +4596,40 @@ fn a_read_sent_again_gets_the_content_back_marked_unchanged() {
     let listed = guarded(&job, &h, "list_files", json!({}), 3);
     let relisted = guarded(&job, &h, "list_files", json!({}), 4);
     assert_eq!((listed["ok"].clone(), relisted["unchanged"].clone()), (json!(true), json!(true)), "{relisted}");
+}
+
+/// Audit 2026-11-29: every check had 120 s (cargo, first builds and test suites included), test runners
+/// run with run_command had 120 s too, and a run stopped at its limit was described as a hang («Something
+/// kept it open») without the limit; the identical retry was refused as `repeated_call`. The note now
+/// names the limit and the slow-but-working reading, builds and tests get longer, one retry is allowed.
+#[test]
+fn a_run_stopped_at_its_limit_names_the_limit_and_may_be_tried_once_more() {
+    use crate::tool_loop::{builds_or_installs, still_open_note};
+    let note = still_open_note("Epoch 3/50 loss 0.41\n", true, Some(120.0)).unwrap();
+    assert!(note.contains("120 s") && note.contains("background=\"true\"") && note.contains("longer"), "{note}");
+    let server = still_open_note("Notes service running on port 51358\n", true, Some(300.0)).unwrap();
+    assert!(server.contains("300 s") && server.contains("never exited") && server.contains("51358"), "{server}");
+    for line in ["pytest -q", "python3 -m pytest tests", "python3 -m unittest discover -s tests", "node --test tests/", "npx jest", "build/venv/bin/pytest"] {
+        assert!(builds_or_installs(line), "{line}");
+    }
+    assert!(!builds_or_installs("python3 tests.py") && !builds_or_installs("node test.js") && !builds_or_installs("python3 main.py --test"));
+    assert_eq!(
+        ["cargo_test", "rust_build", "python_test", "node_test", "python_check"].map(crate::developer_tools::check_limit_s),
+        [600.0, 600.0, 300.0, 300.0, 120.0]
+    );
+
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "Epoch 3/50\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let train = json!({"command": "python3 main.py"});
+    let first = guarded(&job, &h, "run_command", train.clone(), 1);
+    assert_eq!(first["limit_s"], json!(120), "{first}");
+    assert!(py::str_of(&first["still_open"]).contains("120 s"), "{first}");
+    assert_eq!(guarded(&job, &h, "run_command", train.clone(), 2)["timed_out"], json!(true), "one more try runs");
+    assert_eq!(guarded(&job, &h, "run_command", train, 3)["reason"], json!("repeated_call"), "not forever");
+    assert_eq!(ws.shells.lock().unwrap().len(), 2);
 }

@@ -151,18 +151,24 @@ pub fn listen_note(output: &str) -> Option<&'static str> {
 /// A run the sandbox killed at its time limit: it never exited. Collaudo-02b1e52a n3: three `node_test`
 /// runs killed at 120 s whose tests had all failed within 8 s, because the server the test file started
 /// was still listening; the answer said only `exit_code: -9`. Names the line of what stayed open, when
-/// the output shows one, and how to end it.
-pub fn still_open_note(output: &str, timed_out: bool) -> Option<String> {
+/// the output shows one, and how to end it. Without such a line the run may simply be slow (a build, a
+/// test suite, a training run): audit 2026-11-29, the note asserted a hang and the model changed correct
+/// code. `limit_s`: the limit the run met, said in the note when known.
+pub fn still_open_note(output: &str, timed_out: bool, limit_s: Option<f64>) -> Option<String> {
     if !timed_out {
         return None;
     }
+    let at = limit_s.map(|l| format!("its {} s time limit", l.round() as i64)).unwrap_or_else(|| "its time limit".to_string());
     let server = pycompat::pyre!(r"(?i)(listening|running|started|serving|server).{0,60}(port\b|:\d{2,5}\b)|https?://(localhost|127\.0\.0\.1)(:\d+)?");
     let line = output.lines().map(str::trim).find(|l| server.is_search(l)).map(|l| text::head(l, 160).to_string());
     Some(match line {
         Some(line) => format!(
-            "The run never exited, so the sandbox stopped it at its time limit; the output above is all it printed. A server it started was still open («{line}»): a test must close what it starts when it is done (for example server.close() in an after or teardown hook), and a program meant to keep running is started with run_command background=\"true\", read and ended with command_status (stop=\"true\")."
+            "The run never exited, so the sandbox stopped it at {at}; the output above is all it printed. A server it started was still open («{line}»): a test must close what it starts when it is done (for example server.close() in an after or teardown hook), and a program meant to keep running is started with run_command background=\"true\", read and ended with command_status (stop=\"true\")."
         ),
-        None => "The run never exited, so the sandbox stopped it at its time limit; the output above is all it printed. Something kept it open: a server or timer it started and never closed, a wait for input (pass input with stdin), or a loop that does not end. Close what the program or test starts when it is done; a program meant to keep running is started with run_command background=\"true\" and ended with command_status (stop=\"true\").".to_string(),
+        None => format!(
+            "The sandbox stopped the run at {at} before it exited; the output above is all it printed. If it was still working (a build, a test suite, a training run), it needs longer: run it with run_command background=\"true\" (up to {} minutes) and read it with command_status. Otherwise something kept it open: a server or timer it started and never closed, a wait for input (pass input with stdin), or a loop that does not end; close what the program or test starts when it is done.",
+            dt::BACKGROUND_LIMIT_S / 60
+        ),
     })
 }
 
@@ -258,14 +264,18 @@ pub fn pip_install(command: &str) -> bool {
     }) || words.windows(3).any(|w| w[0] == "-m" && (w[1] == "pip" || w[1] == "pip3") && w[2] == "install")
 }
 
-/// A command line that builds or installs (cargo, npm, pip, make…): in a normal terminal these
-/// run for real and a first build with dependencies takes minutes, so they get the checks' time
-/// limit instead of the 120 s of a program run.
+/// A command line that builds, installs or runs a test suite (cargo, npm, pip, make, pytest,
+/// `python3 -m unittest`, `node --test`, jest…): in a normal terminal these run for real and a first
+/// build with dependencies or a whole suite takes minutes, so they get the long time limit instead of
+/// the 120 s of a program run (audit 2026-11-29: test runners had 120 s).
 pub fn builds_or_installs(command: &str) -> bool {
-    command
+    let words: Vec<&str> = command
         .split(|c: char| c.is_whitespace() || matches!(c, ';' | '|' | '&' | '(' | ')'))
+        .filter(|w| !w.is_empty())
         .map(|w| w.rsplit('/').next().unwrap_or(w))
-        .any(|w| matches!(w, "cargo" | "npm" | "npx" | "pip" | "pip3" | "make" | "cmake" | "swift" | "go" | "rustc"))
+        .collect();
+    words.iter().any(|w| matches!(*w, "cargo" | "npm" | "npx" | "pip" | "pip3" | "make" | "cmake" | "swift" | "go" | "rustc" | "pytest" | "jest" | "vitest" | "mocha"))
+        || words.windows(2).any(|w| (w[0] == "-m" && matches!(w[1], "pytest" | "unittest")) || (w[0] == "node" && w[1] == "--test"))
 }
 
 /// A pip install that would put the library somewhere the project's Python does not look.
@@ -445,6 +455,8 @@ pub struct ToolState {
     pub failing_checks: i64,
     /// (tool, arguments) -> (source state, turn, short result).
     pub calls_seen: HashMap<(String, String), (String, i64, String)>,
+    /// (tool, arguments) of runs stopped at their time limit and already let through once more.
+    pub timed_out_retried: BTreeSet<(String, String)>,
     /// Commands and installs that succeeded so far: they change what a later call meets (a library
     /// installed, a folder made under build/) without changing a project file.
     pub outside_changes: u64,
@@ -1738,6 +1750,9 @@ impl Job {
             ("exit_code", get(result, "exit_code").clone()),
             ("timed_out", json!(py::truthy(get(result, "timed_out")))),
         ]);
+        if py::truthy(get(result, "timed_out")) {
+            py::set(&mut feedback, "limit_s", json!(dt::check_limit_s(&py::str_of(get(check, "profile"))) as i64));
+        }
         if py::truthy(get(result, "host_note")) {
             py::set(&mut feedback, "host_note", get(result, "host_note").clone());
         }
@@ -2170,7 +2185,7 @@ impl Job {
             if let Some(note) = listen_note(&output) {
                 result = py::merge(&result, &dict(vec![("sandbox", s(note))]));
             }
-            if let Some(note) = still_open_note(&output, py::truthy(get(&result, "timed_out"))) {
+            if let Some(note) = still_open_note(&output, py::truthy(get(&result, "timed_out")), get(&result, "limit_s").as_f64()) {
                 result = py::merge(&result, &dict(vec![("still_open", s(&note))]));
             }
         }
@@ -2182,7 +2197,10 @@ impl Job {
         // that failed beside a background command (a server still starting answers the next try).
         let invited = get(&result, "reason").as_str().is_some_and(|r| RETRY_INVITED.contains(&r));
         let beside = name == "run_command" && !py::truthy(get(&result, "ok")) && get(&result, "reason").is_null() && self.background_running().is_some();
-        let forget = name == dt::COMMAND_STATUS || invited || beside;
+        // A run stopped at its time limit may be tried once more (an incremental build goes on from
+        // where it stopped); a second stop is kept, so a real hang is not run forever.
+        let timed_out = py::truthy(get(&result, "timed_out")) && self.tl(|t| t.timed_out_retried.insert(key.clone()));
+        let forget = name == dt::COMMAND_STATUS || invited || beside || timed_out;
         self.tl(|t| {
             if changed_outside {
                 t.outside_changes += 1;
@@ -3656,6 +3674,9 @@ impl Job {
             ("exit_code", get(&result, "exit_code").clone()),
             ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
         ]);
+        if py::truthy(get(&result, "timed_out")) {
+            py::set(&mut feedback, "limit_s", json!(limit));
+        }
         if let Some(rebuilt) = &rebuilt {
             py::set(&mut feedback, "rebuilt_first", s(rebuilt));
         }

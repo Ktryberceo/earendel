@@ -205,6 +205,18 @@ pub const COMMAND_STATUS: &str = "command_status";
 /// A background command stops after this many seconds (or at finish, or the job's end).
 pub const BACKGROUND_LIMIT_S: u64 = 600;
 
+/// The time limit of one check, by profile (audit 2026-11-29: 120 s for every profile failed cold
+/// Cargo builds and suites that needed a few minutes, the mandatory checks at finish included). Cargo
+/// and Rust builds and tests 600 s, other test suites 300 s, single-file checks 120 s; always bounded
+/// by the job's remaining time and the sandbox's 600 s ceiling.
+pub fn check_limit_s(profile: &str) -> f64 {
+    match profile {
+        "cargo_build" | "cargo_test" | "rust_build" | "rust_test" => 600.0,
+        p if p.ends_with("_test") => 300.0,
+        _ => 120.0,
+    }
+}
+
 /// `command_status` (docs/design/tool-parity.md G4), offered with the shell only.
 pub fn command_status_tool() -> Value {
     json!({"type": "function", "function": {"name": COMMAND_STATUS,
