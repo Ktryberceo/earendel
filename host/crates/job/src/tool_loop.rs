@@ -167,6 +167,11 @@ pub fn still_open_note(output: &str, timed_out: bool, limit_s: Option<f64>) -> O
         Some(line) => format!(
             "The run never exited, so the sandbox stopped it at {at}; the output above is all it printed. A server it started was still open («{line}»): a test must close what it starts when it is done (for example server.close() in an after or teardown hook), and a program meant to keep running is started with run_command background=\"true\", read and ended with command_status (stop=\"true\")."
         ),
+        // Review 2026-11-29: the background stops at BACKGROUND_LIMIT_S too, so a run that already had
+        // that long is told to do less, not to repeat the same minutes in the background.
+        None if limit_s.is_some_and(|l| l.round() as u64 >= dt::BACKGROUND_LIMIT_S) => format!(
+            "The sandbox stopped the run at {at} before it exited; the output above is all it printed. That is the longest a run may take, in the background too: if it was still working, narrow it (one test file or one test, an incremental build of one target) or split the work. Otherwise something kept it open: a server or timer it started and never closed, a wait for input (pass input with stdin), or a loop that does not end; close what the program or test starts when it is done."
+        ),
         None => format!(
             "The sandbox stopped the run at {at} before it exited; the output above is all it printed. If it was still working (a build, a test suite, a training run), it needs longer: run it with run_command background=\"true\" (up to {} minutes) and read it with command_status. Otherwise something kept it open: a server or timer it started and never closed, a wait for input (pass input with stdin), or a loop that does not end; close what the program or test starts when it is done.",
             dt::BACKGROUND_LIMIT_S / 60
@@ -1819,7 +1824,9 @@ impl Job {
         ]);
         let profile = py::str_of(get(check, "profile"));
         if py::truthy(get(result, "timed_out")) && !matches!(profile.as_str(), "check_web" | "check_static_file" | "sqlite_migrate") {
-            py::set(&mut feedback, "limit_s", json!(dt::check_limit_s(&profile) as i64));
+            // The limit the check had (check() stamps it: the job's remaining time may have cut it).
+            let had = get(result, "limit_s").as_f64().unwrap_or_else(|| dt::check_limit_s(&profile));
+            py::set(&mut feedback, "limit_s", json!(had.round() as i64));
         }
         if py::truthy(get(result, "host_note")) {
             py::set(&mut feedback, "host_note", get(result, "host_note").clone());
@@ -3758,8 +3765,12 @@ impl Job {
             return Ok(denied);
         }
         let stdin_bytes = if stdin.is_null() { Value::Null } else { py::bytes_value(&py::encode(stdin)?) };
-        let limit = if level != "strict" && builds_or_installs(command) { 600 } else { 120 };
+        // Builds, installs and test runners get the long limit in every terminal (review 2026-11-29: the
+        // strict terminal kept 120 s while run_command's description promised 600 s). `had` is the limit
+        // the run that produced the result really had, said back as limit_s.
+        let limit = if builds_or_installs(command) { 600 } else { 120 };
         let timeout = py_min(json!(limit), py::float(self.remaining(h)?));
+        let mut had = timeout.as_f64().unwrap_or(limit as f64);
         // «Chiedi»: a command that names the network or a folder outside the project is asked
         // before it runs; one that stops at the wall is asked afterwards. A yes runs that one
         // command in the open terminal; a no leaves it where the protected terminal left it.
@@ -3783,6 +3794,7 @@ impl Job {
                         Some(kind) if self.approve_outside(h, &argv, command, turn, &outside_why(kind, true)).await? => {
                             opened = true;
                             let left = py_min(json!(limit), py::float(self.remaining(h)?));
+                            had = left.as_f64().unwrap_or(had);
                             self.run_argv_open(h, &argv, left, stdin_bytes).await?
                         }
                         _ => first,
@@ -3833,7 +3845,7 @@ impl Job {
             ("timed_out", json!(py::truthy(get(&result, "timed_out")))),
         ]);
         if py::truthy(get(&result, "timed_out")) {
-            py::set(&mut feedback, "limit_s", json!(limit));
+            py::set(&mut feedback, "limit_s", json!(had.round() as i64));
         }
         if let Some(rebuilt) = &rebuilt {
             py::set(&mut feedback, "rebuilt_first", s(rebuilt));

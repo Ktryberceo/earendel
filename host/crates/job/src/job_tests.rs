@@ -4846,6 +4846,40 @@ fn long_output_can_be_read_in_full() {
     assert!(hint.contains("build/out.txt") && hint.contains("grep"), "says how to read the rest: {long}");
 }
 
+/// Review 2026-11-29 (79755cd8): a run stopped at 600 s was sent to the background, which stops at
+/// 600 s too; limit_s named the nominal limit (120/300/600) even when the job's remaining time made the
+/// run shorter; and in the strict terminal a test runner still had 120 s while run_command's
+/// description promised 600 s. Now 600 s says it is the longest run and to narrow it, limit_s is the
+/// limit the run had, and a test runner has 600 s in every terminal.
+#[test]
+fn a_timed_out_run_names_the_limit_it_had_and_a_way_that_can_work() {
+    use crate::tool_loop::still_open_note;
+    let longest = still_open_note("Compiling app v0.1.0\n", true, Some(600.0)).unwrap();
+    assert!(longest.contains("600 s") && longest.contains("longest") && !longest.contains("background=\"true\""), "{longest}");
+    let shorter = still_open_note("Compiling app v0.1.0\n", true, Some(200.0)).unwrap();
+    assert!(shorter.contains("background=\"true\""), "{shorter}");
+
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "collected 900 items\n", "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.st().deadline = monotonic() + 3600.0;
+    let strict = guarded(&job, &h, "run_command", json!({"command": "pytest -q"}), 1);
+    assert_eq!(strict["limit_s"], json!(600), "a test runner has 600 s in the strict terminal too: {strict}");
+    assert!(py::str_of(&strict["still_open"]).contains("longest"), "{strict}");
+    job.st().deadline = monotonic() + 200.0;
+    let short = guarded(&job, &h, "run_command", json!({"command": "pytest -q tests/test_a.py"}), 2);
+    assert!(short["limit_s"].as_i64().is_some_and(|l| (190..=200).contains(&l)), "the limit the run had: {short}");
+
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "", "stderr": ""}));
+    job.st().deadline = monotonic() + 200.0;
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": ""}), 3);
+    assert!(check["limit_s"].as_i64().is_some_and(|l| (190..=200).contains(&l)), "the limit the check had: {check}");
+}
+
 /// Review 2026-11-29 (6e8d8242): with paging, the end of a failed build's log (where its error is)
 /// needed up to about 21 calls, one slow model turn each. Once the command has ended, the first part
 /// comes with the last lines as `tail`, once, and the read still goes on from the part shown.
