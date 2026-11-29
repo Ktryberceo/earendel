@@ -589,3 +589,26 @@ fn a_large_project_is_exported_and_detected_with_its_large_source() {
     assert!(export.sources.iter().any(|(path, bytes, _)| path == "src/big.js" && *bytes == big.len() as u64), "the large source is in the ZIP");
     assert!(export.payload.windows(b"sources/src/big.js".len()).any(|w| w == b"sources/src/big.js"));
 }
+
+/// Review 2026-11-29: a shell or PHP file named after a secret (secrets.sh, credentials.php) holds the
+/// values themselves. Left in the project by the person or a command, it is in no listing the model
+/// reads and not in the download; deploy.sh and index.php are ordinary sources and are in both.
+#[test]
+fn a_secret_named_shell_or_php_file_is_neither_listed_nor_downloaded() {
+    let (_temp, top, workspace) = project(Terminal::Protected);
+    for (name, text) in [("secrets.sh", "export TOKEN=abc123\n"), ("deploy/credentials.php", "<?php $password = 'abc123';\n"),
+                         ("deploy.sh", "echo deploy\n"), ("index.php", "<?php echo 1;\n")] {
+        let path = top.join("project").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
+    let others: Vec<String> = workspace.other_files().unwrap().into_iter().map(|r| r.path).collect();
+    let listed: Vec<&String> = sources.iter().chain(others.iter()).collect();
+    assert!(sources.contains(&"deploy.sh".to_string()) && sources.contains(&"index.php".to_string()), "{sources:?}");
+    assert!(listed.iter().all(|p| !p.ends_with("secrets.sh") && !p.ends_with("credentials.php")), "{listed:?}");
+    let zip = workspace.export_zip().unwrap();
+    let names = |needle: &str| zip.windows(needle.len()).any(|w| w == needle.as_bytes());
+    assert!(names("deploy.sh") && names("index.php"), "the ordinary sources are downloaded");
+    assert!(!names("secrets.sh") && !names("credentials.php") && !names("abc123"), "the secret-named files are not");
+}
