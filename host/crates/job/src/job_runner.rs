@@ -480,7 +480,58 @@ impl RustWs {
     }
 }
 
-/// A background `run_shell` on a [`earendel_sandbox::Workspace::command_runner`] twin, on a
+impl RustWs {
+    /// A `run_shell` on a [`earendel_sandbox::Workspace::command_runner`] twin, on a thread of its own
+    /// ([`ShellRun`]); `idle_s`: the twin's idle stop (infinite: none). The twin keeps no verified
+    /// artifacts of its own: when the run changed the project's sources, the job's workspace forgets
+    /// what it built from the old ones, as a run on it does (review 2026-11-29: foreground commands
+    /// now run on the twin too).
+    fn start_run(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+        let live = earendel_sandbox::exec::LiveOutput::default();
+        let (mut runner, state, before) = {
+            let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+            (ws.command_runner(live.clone()), ws.state(), source_hashes(&ws))
+        };
+        runner.idle_stop_s = idle_s;
+        let mut run = ShellRun { live, stop: earendel_sandbox::exec::Event::new(), result: Arc::new(Mutex::new(None)), ports: Vec::new() };
+        let (stop, result, line, main) = (run.stop.clone(), run.result.clone(), line.to_string(), self.ws.clone());
+        let input = stdin.map(Input::Bytes).unwrap_or(Input::None);
+        std::thread::Builder::new()
+            .name("earendel-background".into())
+            .spawn(move || {
+                let report = match runner.run_shell(Some(&line), Some(&stop), timeout, &input) {
+                    Ok(report) => tags_to_py(report.to_json()),
+                    Err(_) => serde_json::json!({"ok": false, "reason": "workspace_io_error", "exit_code": null, "stdout": "", "stderr": ""}),
+                };
+                *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
+                let mut ws = main.lock().unwrap_or_else(|e| e.into_inner());
+                if source_hashes(&ws) != before {
+                    ws.forget_built();
+                }
+            })
+            .map_err(|e| JobError::raise("OSError", e.to_string()))?;
+        // Its ports are leased on its thread right before it starts: the model needs them now.
+        let asked = std::time::Instant::now();
+        while asked.elapsed() < std::time::Duration::from_secs(5) {
+            if let Some(ports) = state.background_ports() {
+                run.ports = ports;
+                break;
+            }
+            if run.result.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Ok(Some(Arc::new(run)))
+    }
+}
+
+/// The project's sources and their hashes, to tell whether a run on the twin changed them.
+fn source_hashes(ws: &earendel_sandbox::Workspace) -> Option<Vec<(String, String)>> {
+    ws.sources().ok().map(|rows| rows.into_iter().map(|r| (r.path, r.sha256)).collect())
+}
+
+/// A `run_shell` on a [`earendel_sandbox::Workspace::command_runner`] twin, on a
 /// thread of its own: the job's workspace lock is free while it runs.
 struct ShellRun {
     live: earendel_sandbox::exec::LiveOutput,
@@ -512,37 +563,11 @@ impl Workspace for RustWs {
         true
     }
     fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
-        let live = earendel_sandbox::exec::LiveOutput::default();
-        let (mut runner, state) = {
-            let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
-            (ws.command_runner(live.clone()), ws.state())
-        };
-        let mut run = ShellRun { live, stop: earendel_sandbox::exec::Event::new(), result: Arc::new(Mutex::new(None)), ports: Vec::new() };
-        let (stop, result, line) = (run.stop.clone(), run.result.clone(), line.to_string());
-        let input = stdin.map(Input::Bytes).unwrap_or(Input::None);
-        std::thread::Builder::new()
-            .name("earendel-background".into())
-            .spawn(move || {
-                let report = match runner.run_shell(Some(&line), Some(&stop), timeout, &input) {
-                    Ok(report) => tags_to_py(report.to_json()),
-                    Err(_) => serde_json::json!({"ok": false, "reason": "workspace_io_error", "exit_code": null, "stdout": "", "stderr": ""}),
-                };
-                *result.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
-            })
-            .map_err(|e| JobError::raise("OSError", e.to_string()))?;
-        // Its ports are leased on its thread right before it starts: the model needs them now.
-        let asked = std::time::Instant::now();
-        while asked.elapsed() < std::time::Duration::from_secs(5) {
-            if let Some(ports) = state.background_ports() {
-                run.ports = ports;
-                break;
-            }
-            if run.result.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        Ok(Some(Arc::new(run)))
+        // A background command: no idle stop (a server waits for requests by design).
+        self.start_run(line, timeout, stdin, f64::INFINITY)
+    }
+    fn start_shell_idle(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+        self.start_run(line, timeout, stdin, idle_s)
     }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some(self.root.clone()))
@@ -755,6 +780,9 @@ impl Workspace for Traced<'_> {
     }
     fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
         self.inner.start_shell(line, timeout, stdin)
+    }
+    fn start_shell_idle(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
+        self.inner.start_shell_idle(line, timeout, stdin, idle_s)
     }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()
@@ -1390,6 +1418,30 @@ mod tests {
         let missing = ws.install_package(&json!("pyyml"), &json!("pip")).unwrap();
         assert_eq!(missing["reason"], json!("not_available_offline"), "{missing}");
         assert!(missing["close"].as_array().unwrap().iter().any(|n| n == "PyYAML (pip)"), "{missing}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Founder decision 2026-11-29, in the real sandbox: a foreground run the job may hand over has the
+    /// idle stop (nothing printed, no CPU), a background command started by the model has none (a
+    /// server waits by design), and neither has a wall clock of its own.
+    #[test]
+    fn a_run_to_hand_over_has_the_idle_stop_and_a_background_command_none() {
+        let root = std::env::temp_dir().join(format!("earendel-job-idle-{}", std::process::id()));
+        let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).unwrap();
+        let ws = RustWs::open(&root, &HostConfig { python: python.into(), support_dir: None }, None, Event::default()).unwrap();
+        let wait = |run: &Arc<dyn crate::jobs_host::Background>, seconds: u64| {
+            let started = std::time::Instant::now();
+            while run.finished().is_none() && started.elapsed() < std::time::Duration::from_secs(seconds) {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            run.finished()
+        };
+        let idle = ws.start_shell_idle("echo waiting; sleep 30", f64::INFINITY, None, 1.0).unwrap().unwrap();
+        let stopped = wait(&idle, 20).expect("stopped by the idle rule");
+        assert_eq!((stopped["timed_out"].clone(), stopped["reason"].clone()), (json!(true), json!("idle_stopped")), "{stopped}");
+        let background = ws.start_shell("sleep 2; echo done", f64::INFINITY, None).unwrap().unwrap();
+        let ended = wait(&background, 20).expect("ends on its own");
+        assert_eq!((ended["ok"].clone(), ended["stdout"].clone()), (json!(true), json!("done\n")), "silent for 2 s and not stopped: {ended}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

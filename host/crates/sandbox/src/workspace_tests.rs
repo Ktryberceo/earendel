@@ -445,7 +445,9 @@ fn test_unknown_profile_arguments_platform_and_missing_tools_fail_closed() {
         ("", 1.0),
         ("rust_build", f64::NAN),
         ("rust_build", 0.0),
-        ("rust_build", 601.0),
+        // A limit over 600 s is valid since the founder decision of 2026-11-29 (no wall-clock ceiling;
+        // the idle stop ends a dead run): the old 601 s case pinned that ceiling. A negative one is not.
+        ("rust_build", -1.0),
     ] {
         let value = workspace.run(profile, "", None, timeout).unwrap();
         assert!(!value.ok);
@@ -2000,4 +2002,30 @@ fn installing_an_npm_package_without_node_says_node_is_missing() {
     let answer = workspace.install_offline("express", "npm", None, 60.0).unwrap();
     assert_eq!(answer["reason"], "missing_node", "{answer}");
     assert!(answer["detail"].as_str().unwrap().contains("nodejs.org"), "{answer}");
+}
+
+/// Founder decision 2026-11-29: no fixed wall-clock ceiling cuts a command that still prints or
+/// computes (commands had 120 s, builds and background runs 600 s, and the sandbox refused any
+/// longer limit). With no wall limit at all, a run that keeps printing or keeps computing runs to its
+/// end; one that printed nothing and used no CPU for the idle window is stopped with the reason
+/// `idle_stopped`, and its CPU limit is not one of cores + 2 seconds.
+#[test]
+fn only_a_silent_and_idle_run_is_stopped() {
+    let temp = Temp::new();
+    let mut workspace = open(&temp.0.join("idle"));
+    workspace.idle_stop_s = 1.0;
+    let run = |workspace: &mut Workspace, line: &str| workspace.run_shell(Some(line), None, f64::INFINITY, &crate::runs::Input::None).unwrap();
+    let printing = run(&mut workspace, "for i in 1 2 3 4 5 6 7 8 9 10; do echo tick $i; sleep 0.4; done");
+    assert!(printing.ok && printing.stdout.contains("tick 10"), "a run that prints runs to its end: {printing:?}");
+    let computing = run(&mut workspace, "end=$(( $(date +%s) + 3 )); while [ $(date +%s) -lt $end ]; do :; done; echo computed");
+    assert!(computing.ok && computing.stdout.contains("computed"), "a silent run that computes runs to its end: {computing:?}");
+    let started = Instant::now();
+    let waiting = run(&mut workspace, "echo waiting; sleep 60; echo never");
+    assert!(!waiting.ok && waiting.timed_out && waiting.reason.as_deref() == Some(crate::exec::IDLE_STOPPED), "{waiting:?}");
+    assert!(waiting.stdout.contains("waiting") && !waiting.stdout.contains("never"), "{waiting:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "stopped after the idle window, not after a minute: {:?}", started.elapsed());
+    assert!(crate::exec::cpu_limit(f64::INFINITY) == libc::RLIM_INFINITY);
+    let long = run(&mut workspace, "echo 1");
+    assert!(long.ok, "an infinite limit is a valid one: {long:?}");
+    assert!(workspace.run_shell(Some("echo 1"), None, 3600.0, &crate::runs::Input::None).unwrap().ok, "so is an hour");
 }

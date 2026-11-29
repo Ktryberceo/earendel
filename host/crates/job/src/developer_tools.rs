@@ -194,7 +194,7 @@ pub fn tools() -> &'static Value {
         if let Value::Array(list) = &mut table {
             if let Some(run) = list.iter_mut().find(|t| t["function"]["name"] == "run_command") {
                 run["function"]["parameters"]["properties"]["background"] = json!({"type": "string", "enum": ["true", "false"],
-                    "description": "true: start it and return at once with an id and its ports, for a long build, test or server (no trailing &); read it with command_status. One runs at a time; run_command can run beside it, but project files cannot change until it ends or is stopped."});
+                    "description": "true: start it and return at once with an id and its ports, for a server or a long run (no trailing &); read it with command_status. One at a time; run_command can run beside it, but project files cannot change until it ends or is stopped."});
             }
             let at = list.iter().position(|t| t["function"]["name"] == "run_command").map_or(list.len(), |i| i + 1);
             list.insert(at, command_status_tool());
@@ -205,21 +205,16 @@ pub fn tools() -> &'static Value {
 
 pub const VIEW_IMAGE: &str = "view_image";
 pub const COMMAND_STATUS: &str = "command_status";
-/// A background command stops after this many seconds (or at finish, or the job's end).
-pub const BACKGROUND_LIMIT_S: u64 = 600;
+/// How long run_command waits for a command before it moves the command to the background and
+/// gives the turn back (founder decision 2026-11-29: a long run is moved, never stopped; it had 120 s,
+/// builds 600 s, and was then killed). A command or check has no wall-clock limit of its own: only one
+/// that printed nothing and used no CPU for [`earendel_sandbox::runs::IDLE_STOP_S`] is stopped, and a
+/// background command runs until it ends, until finish, or until the model stops it.
+pub const COMMAND_WAIT_S: f64 = 600.0;
 
-/// The time limit of one check, by profile (audit 2026-11-29: 120 s for every profile failed cold
-/// Cargo builds and suites that needed a few minutes, the mandatory checks at finish included). Cargo
-/// and Rust builds and tests and an imported project's recipe 600 s, other test suites 300 s,
-/// single-file checks 120 s; always bounded
-/// by the job's remaining time and the sandbox's 600 s ceiling.
-pub fn check_limit_s(profile: &str) -> f64 {
-    match profile {
-        "cargo_build" | "cargo_test" | "rust_build" | "rust_test" | "recipe" => 600.0,
-        p if p.ends_with("_test") => 300.0,
-        _ => 120.0,
-    }
-}
+/// The workspace capability (`Workspace::has`) of a run_command that can move to the background:
+/// a foreground command starts as a background run the job waits for.
+pub const HANDOVER: &str = "hand_over_runs";
 
 /// `command_status` (docs/design/tool-parity.md G4), offered with the shell only.
 pub fn command_status_tool() -> Value {
@@ -499,6 +494,8 @@ pub struct ToolsConfig {
     /// seconds, for at most `model_wait_limit_s`, within the job's time (live final27t, 2026-11-03).
     pub model_wait_poll_s: f64,
     pub model_wait_limit_s: f64,
+    /// [`COMMAND_WAIT_S`] (tests shorten it).
+    pub command_wait_s: f64,
 }
 
 impl Default for ToolsConfig {
@@ -531,6 +528,7 @@ impl Default for ToolsConfig {
             think_level: None,
             model_wait_poll_s: MODEL_WAIT_POLL_S,
             model_wait_limit_s: MODEL_WAIT_LIMIT_S,
+            command_wait_s: COMMAND_WAIT_S,
         }
     }
 }

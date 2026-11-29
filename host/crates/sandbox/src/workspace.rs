@@ -382,6 +382,9 @@ pub struct Workspace {
     /// Listings skip what they cannot hold instead of failing: once commands may write in the
     /// project (or ever did: [`TOLERANT_MARK`]), a picture, a node_modules/ or a link is expected.
     pub(crate) tolerant: bool,
+    /// Seconds without output and without CPU time after which a run is stopped
+    /// ([`crate::runs::IDLE_STOP_S`]; tests shorten it).
+    pub idle_stop_s: f64,
     /// What Python tests reach with `patch.object` (crate unit tests only).
     #[cfg(test)]
     pub(crate) hooks: Mutex<Hooks>,
@@ -700,6 +703,7 @@ impl Workspace {
             live: None,
             terminal: crate::terminal::Terminal::Strict,
             tolerant: false,
+            idle_stop_s: crate::runs::IDLE_STOP_S,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -751,6 +755,7 @@ impl Workspace {
             live: Some(live),
             terminal: self.terminal,
             tolerant: self.tolerant,
+            idle_stop_s: self.idle_stop_s,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),

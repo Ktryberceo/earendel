@@ -56,6 +56,11 @@ struct MemWs {
     opened: Mutex<Vec<String>>,
     /// A run holds the project, as the sandbox's `busy()`: writes and deletes are refused.
     busy: AtomicBool,
+    /// Foreground commands may move to the background (`developer_tools::HANDOVER`).
+    handover: AtomicBool,
+    /// The timeout of each start_shell (None) or start_shell_idle (Some(idle)) and of each run_shell.
+    start_limits: Mutex<Vec<(f64, Option<f64>)>>,
+    shell_timeouts: Mutex<Vec<f64>>,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
@@ -117,6 +122,7 @@ impl Workspace for MemWs {
             || (name == "diagnose" && self.diagnose.load(Ordering::SeqCst))
             || (name == "check_web" && self.web.lock().unwrap().is_some())
             || name == "delete_file"
+            || (name == crate::developer_tools::HANDOVER && self.handover.load(Ordering::SeqCst))
     }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some("/owned-fixture/project".into()))
@@ -153,8 +159,14 @@ impl Workspace for MemWs {
     fn read_output(&self, _path: &Value, _limit: usize) -> JR<Value> {
         not_here("read_output")
     }
-    fn start_shell(&self, line: &str, _timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+    fn start_shell(&self, line: &str, timeout: f64, _stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
         self.started.lock().unwrap().push(line.to_string());
+        self.start_limits.lock().unwrap().push((timeout, None));
+        Ok(self.background.lock().unwrap().clone().map(|r| r as Arc<dyn crate::jobs_host::Background>))
+    }
+    fn start_shell_idle(&self, line: &str, timeout: f64, _stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
+        self.started.lock().unwrap().push(line.to_string());
+        self.start_limits.lock().unwrap().push((timeout, Some(idle_s)));
         Ok(self.background.lock().unwrap().clone().map(|r| r as Arc<dyn crate::jobs_host::Background>))
     }
     fn read_output_bytes(&self, path: &str, limit: usize) -> JR<Option<Vec<u8>>> {
@@ -202,17 +214,19 @@ impl Workspace for MemWs {
             Ok(fixed.unwrap_or_else(|| json!({"ok": true, "exit_code": 0, "stdout": PASSING, "stderr": ""})))
         })
     }
-    fn run_command<'a>(&'a self, argv: Value, _c: Option<Value>, _t: Value, _s: Option<Value>) -> Fut<'a, JR<Value>> {
+    fn run_command<'a>(&'a self, argv: Value, _c: Option<Value>, t: Value, _s: Option<Value>) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             let Some(result) = self.shell.lock().unwrap().clone() else { return not_here("run_command") };
             self.shells.lock().unwrap().push(py::str_of(&argv));
+            self.shell_timeouts.lock().unwrap().push(py::num(&t).unwrap_or(f64::NAN));
             Ok(result)
         })
     }
-    fn run_shell<'a>(&'a self, l: Value, _c: Value, _t: Value, _s: Value) -> Fut<'a, JR<Value>> {
+    fn run_shell<'a>(&'a self, l: Value, _c: Value, t: Value, _s: Value) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
             let Some(result) = self.shell.lock().unwrap().clone() else { return not_here("run_shell") };
             self.shells.lock().unwrap().push(py::str_of(&l));
+            self.shell_timeouts.lock().unwrap().push(py::num(&t).unwrap_or(f64::NAN));
             Ok(result)
         })
     }
@@ -4176,12 +4190,12 @@ fn a_pip_install_typed_as_a_command_is_sent_to_install_package() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
     for command in ["python3 -m pip install --target build/venv pandas matplotlib", "pip install pandas", "build/venv/bin/pip3 install -r requirements.txt", "cd build && pip install requests"] {
-        let refused = block(job.run_command_with(&h, command, 1, &Value::Null, false)).unwrap();
+        let refused = block(job.run_command_with(&h, command, 1, &Value::Null, false, true)).unwrap();
         assert_eq!(refused["reason"], json!("use_install_package"), "{command}: {refused}");
         assert!(py::str_or_empty(&refused["detail"]).contains("install_package"), "{refused}");
     }
     assert!(ws.shells.lock().unwrap().is_empty(), "nothing ran");
-    let listed = block(job.run_command_with(&h, "python3 -m pip list", 2, &Value::Null, false)).unwrap();
+    let listed = block(job.run_command_with(&h, "python3 -m pip list", 2, &Value::Null, false, true)).unwrap();
     assert_ne!(listed["reason"], json!("use_install_package"), "listing is not installing: {listed}");
 }
 
@@ -4552,7 +4566,7 @@ fn bare_refusals_say_what_to_send() {
     let refusals = vec![
         block(job.check_web(&h, &json!([]), &Value::Null)).unwrap(),
         block(job.observe_app(&h, &s("6"), &Value::Null, &Value::Null, &Value::Null, 1)).unwrap(),
-        block(job.run_command_with(&h, "python3 main.py", 1, &json!(3), false)).unwrap(),
+        block(job.run_command_with(&h, "python3 main.py", 1, &json!(3), false, true)).unwrap(),
     ];
     for refusal in refusals {
         assert_eq!(refusal["ok"], json!(false), "{refusal}");
@@ -4617,14 +4631,14 @@ fn in_a_normal_terminal_cargo_and_pip_run_as_typed() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
     for (turn, command) in ["cargo build --release 2>&1", "cargo init --name x", "pip install pandas", "python3 -m pip install -r requirements.txt", "pytest -q"].iter().enumerate() {
-        let out = block(job.run_command(&h, command, turn as i64 + 1, &Value::Null)).unwrap();
+        let out = block(job.run_command(&h, command, turn as i64 + 1, &Value::Null, true)).unwrap();
         assert_eq!(out["ok"], json!(true), "{command}: {out}");
         assert!(out.get("profile").is_none() && out.get("host_note").is_none(), "{command} ran as typed: {out}");
     }
     assert_eq!(ws.shells.lock().unwrap().len(), 5, "{:?}", ws.shells.lock().unwrap());
     assert!(!job.history().iter().any(|r| r["phase"] == "check"), "no check stood in for cargo");
     // Only an install that would miss the project's Python is sent back.
-    let elsewhere = block(job.run_command(&h, "pip install --target libs pandas", 9, &Value::Null)).unwrap();
+    let elsewhere = block(job.run_command(&h, "pip install --target libs pandas", 9, &Value::Null, true)).unwrap();
     assert_eq!(elsewhere["reason"], json!("pip_install_elsewhere"), "{elsewhere}");
     assert!(py::str_or_empty(&elsewhere["detail"]).contains("build/venv"), "{elsewhere}");
     assert_eq!(ws.shells.lock().unwrap().len(), 5, "that one did not run");
@@ -4634,9 +4648,8 @@ fn in_a_normal_terminal_cargo_and_pip_run_as_typed() {
 /// download each say what the terminal is closed to and what works instead.
 #[test]
 fn the_protected_terminal_names_its_wall_when_a_command_hits_it() {
-    use crate::tool_loop::{builds_or_installs, goes_outside, pip_elsewhere, wall_sign};
-    assert!(builds_or_installs("cargo build --release") && builds_or_installs("cd web && npm install") && builds_or_installs("build/venv/bin/pip install pandas"));
-    assert!(!builds_or_installs("python3 main.py") && !builds_or_installs("./cargo-report.sh") && !builds_or_installs("ls go.mod"));
+    // builds_or_installs is gone with the 120/600 s split it chose between (founder decision 2026-11-29).
+    use crate::tool_loop::{goes_outside, pip_elsewhere, wall_sign};
     assert_eq!(wall_sign("touch: /tmp/x: Operation not permitted"), Some("folder"));
     assert_eq!(wall_sign("curl: (6) Could not resolve host: example.com"), Some("network"));
     assert_eq!(wall_sign("getaddrinfo ENOTFOUND registry.npmjs.org"), Some("network"));
@@ -4667,11 +4680,11 @@ fn the_protected_terminal_names_its_wall_when_a_command_hits_it() {
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
     *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "zsh:1: operation not permitted: /tmp/out.txt", "backend": "protected"}));
-    let out = block(job.run_command(&h, "python3 main.py > /tmp/out.txt", 1, &Value::Null)).unwrap();
+    let out = block(job.run_command(&h, "python3 main.py > /tmp/out.txt", 1, &Value::Null, true)).unwrap();
     let note = py::str_or_empty(&out["host_note"]);
     assert!(note.contains("outside the project folder") && note.contains("$TMPDIR") && !note.contains("only in build/"), "{out}");
     *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 6, "stdout": "", "stderr": "curl: (6) Could not resolve host: example.com", "backend": "protected"}));
-    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null)).unwrap();
+    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null, true)).unwrap();
     assert!(py::str_or_empty(&out["host_note"]).contains("no network"), "{out}");
     assert!(ws.opened.lock().unwrap().is_empty() && job.st().tl.delivery_notes.is_empty(), "protected never runs open");
 }
@@ -4710,12 +4723,12 @@ fn ask_runs_a_command_open_only_after_the_persons_yes() {
         let h = host(&ws, &cancel, None, None, None);
         block(job.init(&h, Value::Null)).unwrap();
         job.init_tool_loop(12);
-        let inside = block(job.run_command(&h, "python3 main.py", 1, &Value::Null)).unwrap();
+        let inside = block(job.run_command(&h, "python3 main.py", 1, &Value::Null, true)).unwrap();
         assert_eq!(inside["ok"], json!(true));
         assert!(gate.asked.lock().unwrap().is_empty(), "work inside the project is never asked");
-        let named = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null)).unwrap();
+        let named = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null, true)).unwrap();
         *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": "ERROR: No matching distribution found for torch", "backend": "protected"}));
-        let hit = block(job.run_command(&h, "pip install torch", 3, &Value::Null)).unwrap();
+        let hit = block(job.run_command(&h, "pip install torch", 3, &Value::Null, true)).unwrap();
         crate::command_approval::TEST_GATE.with(|g| g.set(None));
         let (asked, shells, opened) = (gate.asked.lock().unwrap().clone(), ws.shells.lock().unwrap().clone(), ws.opened.lock().unwrap().clone());
         // Two statements: `job.st()` and `job.history()` lock the same mutex.
@@ -4749,7 +4762,7 @@ fn a_job_in_the_open_terminal_says_so_in_the_delivery() {
     let h = host(&ws, &cancel, None, None, None);
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
-    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv && cp data.csv ~/Desktop/", 1, &Value::Null)).unwrap();
+    let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv && cp data.csv ~/Desktop/", 1, &Value::Null, true)).unwrap();
     assert_eq!(out["ok"], json!(true), "{out}");
     assert_eq!(ws.shells.lock().unwrap().len(), 1, "it ran through the workspace, whose level is open");
     let notes = job.st().tl.delivery_notes.clone();
@@ -4985,40 +4998,121 @@ fn a_read_sent_again_gets_the_content_back_marked_unchanged() {
     assert_eq!((listed["ok"].clone(), relisted["unchanged"].clone()), (json!(true), json!(true)), "{relisted}");
 }
 
-/// Audit 2026-11-29: every check had 120 s (cargo, first builds and test suites included), test runners
-/// run with run_command had 120 s too, and a run stopped at its limit was described as a hang («Something
-/// kept it open») without the limit; the identical retry was refused as `repeated_call`. The note now
-/// names the limit and the slow-but-working reading, builds and tests get longer, one retry is allowed.
+/// Audit 2026-11-29: every check had 120 s, run_command 120 s (builds and tests 600 s) and a background
+/// command 600 s, and a run stopped at its limit was described as a hang. Founder decision 2026-11-29:
+/// no fixed wall clock cuts a command that still prints or computes. A command and a check get the
+/// job's remaining time; only the sandbox's idle stop (nothing printed, no CPU) or the job's end stops
+/// one, and the note says which. A stopped run may be tried once more, not forever. (This replaces the
+/// expectations of 120, 300 and 600 s, which were the defect.)
 #[test]
-fn a_run_stopped_at_its_limit_names_the_limit_and_may_be_tried_once_more() {
-    use crate::tool_loop::{builds_or_installs, still_open_note};
-    let note = still_open_note("Epoch 3/50 loss 0.41\n", true, Some(120.0)).unwrap();
-    assert!(note.contains("120 s") && note.contains("background=\"true\"") && note.contains("longer"), "{note}");
-    let server = still_open_note("Notes service running on port 51358\n", true, Some(300.0)).unwrap();
-    assert!(server.contains("300 s") && server.contains("never exited") && server.contains("51358"), "{server}");
-    for line in ["pytest -q", "python3 -m pytest tests", "python3 -m unittest discover -s tests", "node --test tests/", "npx jest", "build/venv/bin/pytest"] {
-        assert!(builds_or_installs(line), "{line}");
-    }
-    assert!(!builds_or_installs("python3 tests.py") && !builds_or_installs("node test.js") && !builds_or_installs("python3 main.py --test"));
-    assert_eq!(
-        ["cargo_test", "rust_build", "recipe", "python_test", "node_test", "python_check"].map(crate::developer_tools::check_limit_s),
-        [600.0, 600.0, 600.0, 300.0, 300.0, 120.0]
-    );
+fn a_command_has_no_wall_clock_limit_and_an_idle_stop_says_so() {
+    use crate::tool_loop::still_open_note;
+    let idle = still_open_note("collected 3 items\n", true, Some(earendel_sandbox::exec::IDLE_STOPPED)).unwrap();
+    assert!(idle.contains("printed nothing and used no CPU for 300 s") && idle.contains("never stopped") && idle.contains("stdin"), "{idle}");
+    assert!(!idle.contains("120 s") && !idle.contains("600 s"), "{idle}");
+    let server = still_open_note("Notes service running on port 51358\n", true, Some(earendel_sandbox::exec::IDLE_STOPPED)).unwrap();
+    assert!(server.contains("never exited") && server.contains("51358") && server.contains("close"), "{server}");
+    let ended = still_open_note("Compiling app v0.1.0\n", true, None).unwrap();
+    assert!(ended.contains("job's time ran out") && ended.contains("narrow"), "{ended}");
 
     let ws = MemWs::with(&[("main.py", "print(1)\n")]);
-    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "Epoch 3/50\n", "stderr": ""}));
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "reason": "idle_stopped", "stdout": "Epoch 3/50\n", "stderr": ""}));
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(20);
+    job.st().deadline = monotonic() + 3600.0;
     let train = json!({"command": "python3 main.py"});
     let first = guarded(&job, &h, "run_command", train.clone(), 1);
-    assert_eq!(first["limit_s"], json!(120), "{first}");
-    assert!(py::str_of(&first["still_open"]).contains("120 s"), "{first}");
+    let given = *ws.shell_timeouts.lock().unwrap().last().unwrap();
+    assert!(given > 3000.0, "the job's remaining time, not 120 s: {given}");
+    assert_eq!((first["reason"].clone(), first["limit_s"].clone()), (json!("idle_stopped"), Value::Null), "{first}");
+    assert!(py::str_of(&first["still_open"]).contains("no CPU"), "{first}");
     assert_eq!(guarded(&job, &h, "run_command", train.clone(), 2)["timed_out"], json!(true), "one more try runs");
     assert_eq!(guarded(&job, &h, "run_command", train, 3)["reason"], json!("repeated_call"), "not forever");
     assert_eq!(ws.shells.lock().unwrap().len(), 2);
+
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": -9, "timed_out": true, "reason": "idle_stopped", "stdout": "", "stderr": ""}));
+    let check = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": ""}), 4);
+    assert_eq!((check["timed_out"].clone(), check["limit_s"].clone()), (json!(true), Value::Null), "an idle stop names no limit: {check}");
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "", "stderr": ""}));
+    job.st().deadline = monotonic() + 200.0;
+    let short = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": "tests"}), 5);
+    assert!(short["limit_s"].as_i64().is_some_and(|l| (150..=200).contains(&l)), "the job's time it had: {short}");
+}
+
+/// Founder decision 2026-11-29: a foreground command still running after the wait window is moved to
+/// the background instead of being stopped, and the model is told so in plain words; its output is
+/// read with command_status. A command that ends in time answers as before, a background command has
+/// no 600 s stop (it gets the job's time and no idle stop), and a helper's command, or one beside a
+/// running background command, is never moved.
+#[test]
+fn a_long_command_is_moved_to_the_background_not_stopped() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    ws.handover.store(true, Ordering::SeqCst);
+    *ws.level.lock().unwrap() = "protected".into();
+    let run = Arc::new(FakeRun::default());
+    *run.printed.lock().unwrap() = "Epoch 1/50 loss 0.9\n".into();
+    *ws.background.lock().unwrap() = Some(run.clone());
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.st().deadline = monotonic() + 3600.0;
+    job.st().tl.cfg.command_wait_s = 0.2;
+    let moved = guarded(&job, &h, "run_command", json!({"command": "python3 train.py"}), 1);
+    assert_eq!((moved["moved_to_background"].clone(), moved["running"].clone(), moved["id"].clone()), (json!(true), json!(true), json!(1)), "{moved}");
+    let detail = py::str_of(&moved["detail"]);
+    assert!(detail.contains("moved it to the background instead of stopping it") && detail.contains("command_status id=\"1\""), "{detail}");
+    assert!(py::str_of(&moved["output"]).contains("Epoch 1/50"), "what it printed so far: {moved}");
+    let (timeout, idle) = *ws.start_limits.lock().unwrap().last().unwrap();
+    assert!(timeout > 3000.0 && idle == Some(earendel_sandbox::runs::IDLE_STOP_S), "{timeout} {idle:?}");
+    assert!(!run.stopped.load(Ordering::SeqCst), "never stopped");
+    assert!(job.history().iter().any(|r| r["phase"] == "background" && r["moved"] == json!(true)));
+    assert!(job.st().tl.ran.is_empty(), "a run still going is no fact yet");
+    // It is a background command now: command_status reads it to its end.
+    *run.printed.lock().unwrap() = "Epoch 1/50 loss 0.9\nEpoch 50/50 loss 0.1\n".into();
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let status = guarded(&job, &h, "command_status", json!({"id": "1"}), 2);
+    assert!(py::str_of(&status["output"]).contains("Epoch 50/50") && status["exit_code"] == json!(0), "{status}");
+    // A moved run the idle rule stopped says why when it is read.
+    let hung = Arc::new(FakeRun::default());
+    *hung.printed.lock().unwrap() = "Notes service running on port 51358\n".into();
+    *ws.background.lock().unwrap() = Some(hung.clone());
+    let moved_test = guarded(&job, &h, "run_command", json!({"command": "node --test"}), 10);
+    *hung.result.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "reason": "idle_stopped", "cancelled": false}));
+    let read = guarded(&job, &h, "command_status", json!({"id": moved_test["id"].to_string()}), 11);
+    assert!(py::str_of(&read["still_open"]).contains("51358") && py::str_of(&read["still_open"]).contains("no CPU"), "{read}");
+
+    // A command that ends within the window answers with its result, as before.
+    let quick = Arc::new(FakeRun::default());
+    *quick.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false, "stdout": "ok\n", "stderr": ""}));
+    *ws.background.lock().unwrap() = Some(quick);
+    let done = guarded(&job, &h, "run_command", json!({"command": "python3 main.py"}), 3);
+    assert_eq!((done["ok"].clone(), done["stdout"].clone(), done["moved_to_background"].clone()), (json!(true), json!("ok\n"), Value::Null), "{done}");
+
+    // A background command started by the model: the job's time, no idle stop, no «10 minutes».
+    let server = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(server.clone());
+    let started = guarded(&job, &h, "run_command", json!({"command": "python3 -m http.server", "background": "true"}), 4);
+    let (timeout, idle) = *ws.start_limits.lock().unwrap().last().unwrap();
+    assert!(timeout > 3000.0 && idle.is_none(), "{timeout} {idle:?}");
+    assert!(!py::str_of(&started["detail"]).contains("minutes"), "{started}");
+    // Beside it, a foreground command runs on the job's own path (one background slot).
+    *ws.shell.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "stdout": "200\n", "stderr": ""}));
+    let starts = ws.start_limits.lock().unwrap().len();
+    let beside = guarded(&job, &h, "run_command", json!({"command": "curl -s localhost:8000"}), 5);
+    assert_eq!(beside["stdout"], json!("200\n"), "{beside}");
+    assert_eq!(ws.start_limits.lock().unwrap().len(), starts, "not started as a run to hand over");
+    guarded(&job, &h, "command_status", json!({"id": started["id"].to_string(), "stop": "true"}), 6);
+
+    // A helper's command never moves (it would outlive the helper's report).
+    let before = ws.start_limits.lock().unwrap().len();
+    let helper = block(job.call_tool_for_helper(&h, "run_command", &json!({"command": "python3 main.py"}), 7)).unwrap().0.unwrap();
+    assert_eq!(helper["stdout"], json!("200\n"), "{helper}");
+    assert_eq!(ws.start_limits.lock().unwrap().len(), before);
 }
 
 /// Audit 2026-11-29: a call with a JSON number or boolean argument (`"background": true`,
@@ -5261,40 +5355,6 @@ fn long_output_can_be_read_in_full() {
     assert!(py::str_of(&long["stdout"]).contains("bytes omitted"), "{long}");
     let hint = py::str_of(&long["omitted"]);
     assert!(hint.contains("build/out.txt") && hint.contains("grep"), "says how to read the rest: {long}");
-}
-
-/// Review 2026-11-29 (79755cd8): a run stopped at 600 s was sent to the background, which stops at
-/// 600 s too; limit_s named the nominal limit (120/300/600) even when the job's remaining time made the
-/// run shorter; and in the strict terminal a test runner still had 120 s while run_command's
-/// description promised 600 s. Now 600 s says it is the longest run and to narrow it, limit_s is the
-/// limit the run had, and a test runner has 600 s in every terminal.
-#[test]
-fn a_timed_out_run_names_the_limit_it_had_and_a_way_that_can_work() {
-    use crate::tool_loop::still_open_note;
-    let longest = still_open_note("Compiling app v0.1.0\n", true, Some(600.0)).unwrap();
-    assert!(longest.contains("600 s") && longest.contains("longest") && !longest.contains("background=\"true\""), "{longest}");
-    let shorter = still_open_note("Compiling app v0.1.0\n", true, Some(200.0)).unwrap();
-    assert!(shorter.contains("background=\"true\""), "{shorter}");
-
-    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
-    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "collected 900 items\n", "stderr": ""}));
-    let cancel = Flag::default();
-    let h = host(&ws, &cancel, None, None, None);
-    let job = tool_job(contract("python"));
-    block(job.init(&h, Value::Null)).unwrap();
-    job.init_tool_loop(80);
-    job.st().deadline = monotonic() + 3600.0;
-    let strict = guarded(&job, &h, "run_command", json!({"command": "pytest -q"}), 1);
-    assert_eq!(strict["limit_s"], json!(600), "a test runner has 600 s in the strict terminal too: {strict}");
-    assert!(py::str_of(&strict["still_open"]).contains("longest"), "{strict}");
-    job.st().deadline = monotonic() + 200.0;
-    let short = guarded(&job, &h, "run_command", json!({"command": "pytest -q tests/test_a.py"}), 2);
-    assert!(short["limit_s"].as_i64().is_some_and(|l| (190..=200).contains(&l)), "the limit the run had: {short}");
-
-    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": false, "exit_code": -9, "timed_out": true, "stdout": "", "stderr": ""}));
-    job.st().deadline = monotonic() + 200.0;
-    let check = guarded(&job, &h, "run_check", json!({"profile": "python_test", "path": ""}), 3);
-    assert!(check["limit_s"].as_i64().is_some_and(|l| (190..=200).contains(&l)), "the limit the check had: {check}");
 }
 
 /// Review 2026-11-29 (6e8d8242): with paging, the end of a failed build's log (where its error is)

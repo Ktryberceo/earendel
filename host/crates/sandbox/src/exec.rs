@@ -314,7 +314,15 @@ pub struct Request<'a> {
     pub cargo_config: Option<String>,
     /// The open terminal: no sandbox, the host's own environment with `env_set` on top.
     pub open: bool,
+    /// Stop the run once it has printed nothing and its processes have used no CPU time for this
+    /// many seconds (founder decision 2026-11-29: only a dead or silent and idle process is
+    /// stopped, never one still printing or computing). None: no such stop. The result's reason is
+    /// then [`IDLE_STOPPED`].
+    pub idle_limit: Option<f64>,
 }
+
+/// The reason of a run stopped by [`Request::idle_limit`].
+pub const IDLE_STOPPED: &str = "idle_stopped";
 
 impl<'a> Request<'a> {
     pub fn new(
@@ -345,6 +353,7 @@ impl<'a> Request<'a> {
             env_set: Vec::new(),
             cargo_config: None,
             open: false,
+            idle_limit: None,
         }
     }
 }
@@ -651,6 +660,14 @@ impl Sandbox {
         let deadline = Instant::now().checked_add(
             Duration::try_from_secs_f64(request.timeout.max(0.0)).unwrap_or(Duration::MAX),
         );
+        // The idle stop: activity is a byte of output, a change in the CPU time of the run's
+        // process group, or a process that joined or left it (a build starting compilers).
+        let idle = request.idle_limit.filter(|l| l.is_finite() && *l > 0.0).map(Duration::from_secs_f64);
+        let poll = idle.map(|l| (l / 4).clamp(Duration::from_millis(20), Duration::from_secs(5)));
+        let raw_pid = pid.as_raw_nonzero().get();
+        let mut last_activity = (drains.seen(), ffi::group_activity(raw_pid));
+        let mut active_at = Instant::now();
+        let mut idle_stopped = false;
         let (exited, cancelled, aborted) = {
             let mut state = wake.state.lock().unwrap_or_else(|e| e.into_inner());
             loop {
@@ -660,11 +677,22 @@ impl Sandbox {
                     break (state.exited.is_some(), cancelled, aborted);
                 }
                 let now = Instant::now();
+                if let Some(limit) = idle {
+                    let activity = (drains.seen(), ffi::group_activity(raw_pid));
+                    if activity != last_activity {
+                        last_activity = activity;
+                        active_at = now;
+                    } else if now.duration_since(active_at) >= limit {
+                        idle_stopped = true;
+                        break (false, false, false);
+                    }
+                }
                 let remaining = match deadline {
                     Some(deadline) if deadline <= now => break (false, false, false),
                     Some(deadline) => deadline - now,
                     None => Duration::from_secs(3600),
                 };
+                let remaining = poll.map_or(remaining, |p| remaining.min(p));
                 state = wake
                     .signal
                     .wait_timeout(state, remaining)
@@ -723,6 +751,9 @@ impl Sandbox {
         }
         result.stdout = stdout.unwrap_or_default();
         result.stderr = stderr.unwrap_or_default();
+        if idle_stopped {
+            result.reason = Some(IDLE_STOPPED);
+        }
         if let Some(note) = (!request.open).then(|| limit_note(code, cpu_limit(request.timeout), request.file_limit, shell_line(&request.argv))).flatten() {
             if !result.stderr.is_empty() && !result.stderr.ends_with('\n') {
                 result.stderr.push('\n');
@@ -808,10 +839,15 @@ fn kill_group(pid: Pid) {
 /// thread, so it is the wall limit times the cores, plus 2 s; the wall timer and the group kill
 /// end a run at its time limit (audit 2026-11-29: at the wall limit + 2 s, a correct program on
 /// eight cores died with -24 in a few seconds).
+/// A run with no wall limit (an infinite timeout) has no CPU limit either: it is unlimited
+/// (review 2026-11-29: an infinite timeout gave cores + 2 seconds, which killed a working program).
 pub fn cpu_limit(timeout: f64) -> u64 {
+    if timeout.is_infinite() && timeout > 0.0 {
+        return libc::RLIM_INFINITY;
+    }
     let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as u64;
     let seconds = if timeout.is_finite() { (timeout.ceil() as i64).max(1) as u64 } else { 1 };
-    seconds.saturating_mul(cores).saturating_add(2)
+    seconds.saturating_mul(cores).saturating_add(2).min(libc::RLIM_INFINITY)
 }
 
 /// One line for the model when a limit of ours ended the program: SIGXCPU and SIGXFSZ otherwise
@@ -988,6 +1024,8 @@ struct Drains {
     thread: std::thread::JoinHandle<(Option<String>, Option<String>)>,
     done: mpsc::Receiver<()>,
     wake: OwnedFd,
+    /// Every byte read from stdout and stderr so far (the idle stop's output activity).
+    seen: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Drains {
@@ -1000,10 +1038,12 @@ impl Drains {
         live: Option<LiveOutput>,
     ) -> io::Result<Drains> {
         let (sender, done) = mpsc::channel();
+        let seen = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = seen.clone();
         let thread = std::thread::Builder::new()
             .name("earendel-exec-io".into())
             .spawn(move || {
-                let result = pump(out_r, err_r, input, wake_r, live);
+                let result = pump(out_r, err_r, input, wake_r, live, &counter);
                 let _ = sender.send(());
                 result
             })?;
@@ -1011,7 +1051,13 @@ impl Drains {
             thread,
             done,
             wake: wake_w,
+            seen,
         })
+    }
+
+    /// The bytes of output read so far.
+    fn seen(&self) -> usize {
+        self.seen.load(Ordering::SeqCst)
     }
 
     /// `asyncio.wait(drains, timeout)`: each stream's text when it reached EOF in time.
@@ -1029,6 +1075,7 @@ fn pump(
     input: Option<(OwnedFd, Vec<u8>)>,
     wake_r: OwnedFd,
     live: Option<LiveOutput>,
+    seen: &std::sync::atomic::AtomicUsize,
 ) -> (Option<String>, Option<String>) {
     let mut outputs = [
         (Some(out_r), Capture::default()),
@@ -1081,6 +1128,7 @@ fn pump(
                     match rustix::io::read(open, &mut buffer) {
                         Ok(0) => *fd = None,
                         Ok(n) => {
+                            seen.fetch_add(n, Ordering::SeqCst);
                             capture.push(&buffer[..n]);
                             if let Some(live) = &live {
                                 live.lock().unwrap_or_else(|e| e.into_inner()).push(&buffer[..n]);

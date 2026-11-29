@@ -1166,7 +1166,7 @@ impl JobObject {
             }
             "run_command" => {
                 let rebuild = !py::has(&p["args"], "rebuild") || py::truthy(arg(p, "rebuild"));
-                job.run_command_with(h, &py::str_of(arg(p, "command")), int_of(arg(p, "turn"), 0), arg(p, "stdin"), rebuild).await?
+                job.run_command_with(h, &py::str_of(arg(p, "command")), int_of(arg(p, "turn"), 0), arg(p, "stdin"), rebuild, false).await?
             }
             "try_input_variants" => {
                 job.try_input_variants(h, &py::str_of(arg(p, "command")), arg(p, "path"), &py::str_of(arg(p, "how")), int_of(arg(p, "turn"), 0)).await?

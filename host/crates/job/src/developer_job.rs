@@ -1161,14 +1161,14 @@ impl Job {
             _ => {}
         }
         if get(check, "profile").as_str() == Some(RECIPE_PROFILE) {
-            // Real builds of imported projects take longer than a single-file check.
-            let timeout = py_min(py::float(crate::developer_tools::check_limit_s(RECIPE_PROFILE)), py::float(remaining));
+            // No wall-clock limit of its own (founder decision 2026-11-29): the job's remaining time;
+            // the sandbox stops a run only when it printed nothing and used no CPU for a while.
+            let timeout = py::float(remaining);
             let result = h.workspace.run_recipe(py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
             return Ok(with_limit_had(result, &timeout));
         }
         if get(check, "profile").as_str() != Some("sqlite_migrate") {
-            let profile = py::str_of(get(check, "profile"));
-            let timeout = py_min(py::float(crate::developer_tools::check_limit_s(&profile)), py::float(remaining));
+            let timeout = py::float(remaining);
             let result = h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
             return Ok(with_limit_had(result, &timeout));
         }

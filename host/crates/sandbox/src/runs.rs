@@ -204,11 +204,18 @@ pub enum Input {
     Invalid,
 }
 
-/// `isinstance(timeout, (int, float)) and not isinstance(timeout, bool) and 0 < timeout <= 600`;
-/// the JSON boundary passes NaN for a non-number or a bool.
+/// A positive number of seconds, infinity included (no wall limit); the JSON boundary passes NaN
+/// for a non-number or a bool. Founder decision 2026-11-29: no fixed wall-clock ceiling cuts a run
+/// that still prints or computes (the old ceiling was 600 s); a dead or silent and idle run is
+/// stopped by [`IDLE_STOP_S`] instead.
 fn valid_timeout(timeout: f64) -> bool {
-    timeout > 0.0 && timeout <= 600.0
+    timeout > 0.0
 }
+
+/// A command or check that printed nothing and whose processes used no CPU time for this long is
+/// stopped (`exec::IDLE_STOPPED`): it is waiting for something that does not come (input, a
+/// server or a timer it started and never closed). One that prints or computes is never stopped.
+pub const IDLE_STOP_S: f64 = 300.0;
 
 /// An owned temporary directory (`tempfile.TemporaryDirectory(prefix=...)`), removed on drop.
 struct TemporaryDirectory(PathBuf);
@@ -1053,6 +1060,7 @@ except (SyntaxError, ValueError) as e:
                 policy.push_str(&format!("\n(allow file-read* file-write* (subpath {}))", policy::quote(cache)));
             }
             let mut request = Request::new(command, policy, &step_private, remaining);
+            request.idle_limit = Some(self.idle_stop_s);
             request.cancel = self.stop_events(cancel);
             request.sweep = if children { Sweep::Homes } else { Sweep::No };
             request.test_ports = ports.as_mut();
@@ -1565,6 +1573,7 @@ except (SyntaxError, ValueError) as e:
         request.cargo_config = cargo_config;
         request.open = open;
         request.leased_listen = !open;
+        request.idle_limit = Some(self.idle_stop_s);
         let outcome = self.execute(request)?;
         let mut result = Report {
             artifacts: Some(Vec::new()),

@@ -37,8 +37,11 @@ project: that limit is not a bug in your code, so work with it instead of retryi
 - A program that serves requests is verified only by starting it and sending it real
   requests: a test starts it on a leased port, as the user would, and stops it at the end
   (see "Testing a server" below and the node-http-server skill).
-- `run_command` has a time limit of at most 120 s (600 s for a build or an install: cargo, npm, pip, make); `stdin` at most 1 MB. A program that waits
-  for input that never comes is killed at the limit: pass `stdin` or a file.
+- `run_command` has no time limit: a run still going after 10 minutes moves to the background
+  (read it with `command_status`), and a run that prints nothing and uses no CPU for 5 minutes is
+  stopped, such as a program waiting for input that never comes: pass `stdin` (at most 1 MB) or a
+  file. A command started with `background="true"` runs until it ends, until finish, or until you
+  stop it.
 - Feedback is shortened: about 3 KB of stdout/stderr per run, 32 KB per `read_file`. Print
   summaries, not megabytes.
 
