@@ -121,8 +121,8 @@ pub struct FacadeConfig {
     /// GB free on the models' disk; `None` reads it with `statvfs` (the tests set it).
     pub disk_free_gb: Option<Arc<dyn Fn() -> Option<f64> + Send + Sync>>,
     /// A developer job opened without an id that made no model request for this long counts as
-    /// gone (a host that never closed it). A job declared with its id is never timed out: the host
-    /// re-declares its jobs when it starts ([`JobOpen`]).
+    /// gone (a host that never closed it). A job opened with its id is never timed out: the host
+    /// declares its open jobs when it starts and while it runs (`POST /earendel/jobs/declare`).
     pub job_hold_max: Duration,
     /// Pressure in this long after a model's load is the load's own and does not count.
     pub pressure_settle: Duration,
@@ -2252,6 +2252,8 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             if !stand_in_for_pending {
                 inner.keep.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
                 if let Err(why) = unload(inner, &id) {
+                    // Still loaded, its keep gone: the reaper tries again a little later.
+                    retry_unload_later(inner, &id);
                     return Response::error(502, &trf!("{} non è stato tolto dalla memoria: {}. Riprova tra poco; se succede ancora, riavvia Earendel.", name, why));
                 }
             }

@@ -1399,8 +1399,8 @@ fn after_four_tool_rounds_in_a_turn_the_model_answers_without_tools() {
 
 /// Collaudo-finale g4 and h1, LEARNINGS final27y: a chat turn whose rounds were document or file
 /// tools (not web searches) reached Open WebUI's stop at six and answered «Tool-call limit reached»
-/// with no text. On the chat page (Open WebUI's web tools offered or called) every tool round
-/// counts, a mixed round too; a job (no chat web tool) keeps its tools (the test below).
+/// with no text. Every tool round of a request that is not a job's counts, a mixed round too; a
+/// job (the job crate's mark) keeps its tools (the test below).
 #[test]
 fn on_the_chat_page_every_tool_round_counts_toward_the_answer() {
     let w = world(vec!["qwen3.5-9b"]);
