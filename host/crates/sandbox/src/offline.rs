@@ -403,7 +403,7 @@ pub fn close_names(name: &str, names: &[String]) -> Vec<String> {
 }
 
 /// The Python tags (`cp312`, …) whose wheels in the folder's manifest include `name`.
-fn python_tags_listing(packages: &Path, name: &str) -> Vec<String> {
+pub fn python_tags_listing(packages: &Path, name: &str) -> Vec<String> {
     let Ok(text) = std::fs::read(packages.join("manifest.json")) else { return Vec::new() };
     let Ok(manifest) = serde_json::from_slice::<Value>(&text) else { return Vec::new() };
     let Some(tags) = manifest.get("python").and_then(Value::as_object) else { return Vec::new() };

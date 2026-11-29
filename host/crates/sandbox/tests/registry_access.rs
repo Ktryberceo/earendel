@@ -69,9 +69,12 @@ fn mirror() -> &'static PathBuf {
         let dir = scratch("mirror");
         let real = earendel_sandbox::sweep::py_realpath(&python());
         let tag = earendel_sandbox::offline::python_tag(&real).expect("python tag");
-        let wheels = dir.join("python").join(tag);
+        let wheels = dir.join("python").join(&tag);
         std::fs::create_dir_all(&wheels).unwrap();
         wheel(&wheels, "tinymirror", "from the mirror");
+        // The copy's manifest: tinymirror for this Python, tinyregistry for another one only (the copy
+        // is filled per interpreter; the job's may be another).
+        std::fs::write(dir.join("manifest.json"), serde_json::json!({"python": {tag.clone(): [{"name": "tinymirror", "version": "1.0"}], "cp399": [{"name": "tinyregistry", "version": "1.0"}]}, "npm": [], "crates": []}).to_string()).unwrap();
         // Read by every workspace of this binary, set before the first one exists.
         std::env::set_var("EARENDEL_OFFLINE_PACKAGES", &dir);
         dir
@@ -111,7 +114,7 @@ fn fake_registry() -> FakeRegistry {
     std::fs::create_dir_all(&files).unwrap();
     wheel(&files, "tinyregistry", "from the registry");
     let made = Command::new("/usr/bin/openssl")
-        .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=fake.test", "-addext", "subjectAltName=DNS:fake.test", "-keyout"])
+        .args(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=fake.test", "-addext", "subjectAltName=DNS:fake.test,DNS:pypi.org", "-keyout"])
         .arg(dir.join("key.pem")).arg("-out").arg(dir.join("cert.pem"))
         .stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap();
     assert!(made.success(), "openssl");
@@ -181,6 +184,29 @@ fn a_package_installs_from_a_registry_through_the_proxy() {
     assert!(report.ok && report.stdout.trim_end().ends_with("from the registry"), "{report:?}");
     let asked = std::fs::read_to_string(&registry.log).unwrap_or_default();
     assert!(asked.contains("/simple/tinyregistry") && asked.contains("/files/tinyregistry-1.0-py3-none-any.whl"), "the registry was reached through the proxy: {asked}");
+}
+
+/// Item 8 of 2026-11-29: the local copy holds tinyregistry for another Python only (cp399 here). At the
+/// default protected level, with the registry gate, install_package named without an ecosystem asked
+/// which registry («ecosystem_needed») instead of installing; it comes from PyPI through the gate (the
+/// fake registry stands in for pypi.org, its certificate trusted through the venv's pip.conf).
+#[test]
+fn install_package_falls_through_to_the_registry_when_the_copy_has_no_wheel_for_this_python() {
+    let registry = fake_registry();
+    let addr: SocketAddr = format!("127.0.0.1:{}", registry.port).parse().unwrap();
+    let proxy = Proxy::start(Rules { allow: vec![("pypi.org".into(), 443)], resolve: HashMap::from([("pypi.org".into(), addr)]), private_targets: true }).unwrap().port();
+    let (top, mut workspace) = project("other-python", Terminal::Protected, Reach::Through(proxy));
+    let made = sh(&mut workspace, "python3 -m venv build/venv");
+    assert!(made.ok, "{made:?}");
+    let ca = top.0.join("project/build/venv/registry-ca.pem");
+    std::fs::copy(&registry.cert, &ca).unwrap();
+    std::fs::write(top.0.join("project/build/venv/pip.conf"), format!("[global]\ncert = {}\nuse-deprecated = legacy-certs\n", ca.display())).unwrap();
+    let installed = workspace.install_offline("tinyregistry", "", None, 300.0).unwrap();
+    assert_eq!((installed["ok"].clone(), installed["ecosystem"].clone(), installed["source"].clone()), (serde_json::json!(true), serde_json::json!("pip"), serde_json::json!("registry")), "{installed}");
+    let report = sh(&mut workspace, "python3 -c 'import tinyregistry; print(tinyregistry.VALUE)'");
+    assert!(report.ok && report.stdout.contains("from the registry"), "{report:?}");
+    let asked = std::fs::read_to_string(&registry.log).unwrap_or_default();
+    assert!(asked.contains("/simple/tinyregistry"), "PyPI (the fake) was asked through the gate: {asked}");
 }
 
 #[test]
