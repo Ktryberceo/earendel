@@ -5940,6 +5940,10 @@ fn a_failed_command_shows_its_error_and_all_its_output_can_be_read() {
     let shown = py::str_of(&failed["stdout"]);
     assert!(shown.contains("AssertionError: total was 41, expected 42"), "the line that names the error: {}", shown.len());
     assert!(shown.len() <= 16 * 1024 + 200, "{}", shown.len());
+    // A failed program that is not a test run keeps every line it printed (none is a «passing test»).
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "connecting to the device ... ok\nError: the device did not answer\n", "stderr": ""}));
+    let program = guarded(&job, &h, "run_command", json!({"command": "python3 main.py --port 3"}), 3);
+    assert!(py::str_of(&program["stdout"]).contains("connecting to the device ... ok"), "{program}");
 
     // A run the job could hand over keeps its whole output for command_status.
     ws.handover.store(true, Ordering::SeqCst);

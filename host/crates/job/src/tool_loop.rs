@@ -4278,7 +4278,7 @@ impl Job {
                 let text = without_root(get(&result, stream), &root);
                 cut |= text.len() > cap;
                 // A failed run shows the part that names its error (audit 2026-11-29).
-                let shown = if failed { dt::error_excerpt(&dt::without_passing(&text), cap) } else { dt::excerpt(&text, cap) };
+                let shown = if failed { dt::error_excerpt(&text, cap) } else { dt::excerpt(&text, cap) };
                 py::set(&mut feedback, stream, s(&shown));
             }
         }
