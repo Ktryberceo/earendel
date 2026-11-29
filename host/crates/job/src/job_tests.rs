@@ -1551,6 +1551,29 @@ fn read_file_returns_an_attached_document_page_by_page() {
     assert_eq!(read(&job, &h, json!({"path": "main.py"}))["content"], json!("print('ok')\n"));
 }
 
+/// Audit 2026-11-29: six attached files reached the job as four, and the other two were named
+/// nowhere. Files past the count are listed as not copied, with what the person can do.
+#[test]
+fn files_past_the_count_are_named_as_not_copied() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let names = ["a.csv", "b.csv", "c.csv", "d.csv", "e.csv", "f.csv"];
+    let mut files: Vec<Value> = names.iter().take(5).map(|n| py::tuple(vec![s(n), py::bytes_value(b"x;y\n1;2\n")])).collect();
+    // The host does not fetch a file it will not copy.
+    files.push(py::tuple(vec![s("f.csv"), Value::Null]));
+    job.add_inputs(&h, &Value::Array(files)).unwrap();
+    assert_eq!(job.copied_inputs().len(), 4);
+    let block = job.person_files_block();
+    for name in ["e.csv", "f.csv"] {
+        assert!(block.contains(&format!("- {name}: not copied (more than 4 files in one request; ask the person to put them in one .zip archive of at most 1 MB and attach it)")), "{block}");
+    }
+    assert!(!block.contains("a.csv: not copied"), "{block}");
+}
+
 /// docs/design/big-tables.md: a table is answered by queries in the host, never read whole.
 #[test]
 fn query_table_gives_a_card_and_exact_totals_of_an_attached_table() {

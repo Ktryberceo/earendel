@@ -1019,9 +1019,10 @@ impl Job {
 
     /// Copy the files attached to the request into build/in/ before the job runs.
     ///
-    /// files: [(name, bytes or None when unreadable)]. Names are made safe, a link a program left
-    /// in build/ is removed and never followed (Workspace.write_output / remove_output), files over
-    /// the size limit or past the count limit are named in the opening but not copied.
+    /// files: [(name, bytes or None when unreadable or past the count)]. Names are made safe, a link
+    /// a program left in build/ is removed and never followed (Workspace.write_output /
+    /// remove_output), files over the size limit or past the count limit are named in the opening
+    /// but not copied.
     pub fn add_inputs(&self, h: &Host<'_>, files: &Value) -> JR<()> {
         let a = &self.a();
         let mut inputs = Vec::new();
@@ -1033,7 +1034,7 @@ impl Job {
             Err(e) => return Err(e),
         };
         let entries = if py::truthy(files) { py::items(files).cloned().unwrap_or_default() } else { Vec::new() };
-        for entry in entries.into_iter().take(a.max_input_files) {
+        for (index, entry) in entries.into_iter().enumerate() {
             let (name, data) = match py::items(&entry) {
                 Some(pair) if pair.len() == 2 => (pair[0].clone(), pair[1].clone()),
                 _ => return Err(JobError::value("not enough values to unpack (expected 2)")),
@@ -1041,6 +1042,14 @@ impl Job {
             let safe = dj::safe_name(&name, &taken);
             taken.push(safe.clone());
             let path = format!("{}/{}", a.input_dir, safe);
+            if index >= a.max_input_files {
+                // Named, never copied (audit 2026-11-29: the files past the count were named nowhere).
+                // A .zip up to max_input_bytes is copied into build/in/ like any file.
+                let reason = format!("more than {} files in one request; ask the person to put them in one .zip archive of at most {} MB and attach it",
+                    a.max_input_files, a.max_input_bytes / (1024 * 1024));
+                inputs.push(dict(vec![("name", s(&safe)), ("path", s(&path)), ("bytes", json!(0)), ("skipped", s(&reason))]));
+                continue;
+            }
             let bytes = py::bytes_of(&data);
             let size = if data.is_null() { 0 } else { bytes.as_ref().map(|b| b.len()).unwrap_or_else(|| py::str_of(&data).chars().count()) };
             let mut item = dict(vec![("name", s(&safe)), ("path", s(&path)), ("bytes", json!(size))]);
@@ -1125,7 +1134,8 @@ impl Job {
             .collect();
         entries.sort();
         let mut found = Vec::new();
-        for entry in entries.into_iter().take(self.a().max_input_files) {
+        // Every file is handed on: add_inputs names the ones past the count instead of losing them.
+        for entry in entries {
             if let Some(data) = read_regular(&entry, self.a().max_input_bytes) {
                 let name = entry.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 found.push(py::tuple(vec![s(&name), py::bytes_value(&data)]));

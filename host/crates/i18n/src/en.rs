@@ -507,6 +507,10 @@ pub static EN: &[(&str, &str)] = &[
     (" La copia SQLite è già aggiornata alla versione {}; l’originale e la versione precedente sono conservati. Usa Stato dati o Ripristina versione precedente in Progetti locali.",
      " The SQLite copy is already at version {}; the original and the previous version are kept. Use Data state or Restore previous version in Local projects."),
     ("Copio nel progetto i file allegati.", "Copying the attached files into the project."),
+    ("Non copio nel progetto 1 file: {}. Un progetto riceve al massimo {} file per richiesta: mettili in un solo archivio .zip (fino a 1 MB) e allegalo.",
+     "Not copying 1 file into the project: {}. A project takes at most {} files per request: put them in one .zip archive (up to 1 MB) and attach it."),
+    ("Non copio nel progetto {} file: {}. Un progetto riceve al massimo {} file per richiesta: mettili in un solo archivio .zip (fino a 1 MB) e allegalo.",
+     "Not copying {} files into the project: {}. A project takes at most {} files per request: put them in one .zip archive (up to 1 MB) and attach it."),
     // host/developer_runtime/owned.rs
     ("Il lavoro non è partito: su questo Mac manca lo strumento che serve a questo tipo di progetto (rustc e clang per Rust, python3 per Python, node per Node).",
      "The work did not start: this Mac lacks the tool this kind of project needs (rustc and clang for Rust, python3 for Python, node for Node)."),

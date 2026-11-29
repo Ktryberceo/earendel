@@ -2361,19 +2361,32 @@ impl<'e> Rt<'e> {
         let Some(limit) = pyobj::int_i128(&limit) else {
             return Err(RtErr::raise("TypeError", "slice indices must be integers or None or have an __index__ method"));
         };
-        let count = if limit < 0 { (files.len() as i128 + limit).max(0) as usize } else { (limit as usize).min(files.len()) };
+        // Every file reaches the job, which copies the first `limit` and names the rest as not copied;
+        // a file past the count is not fetched (audit 2026-11-29: the fifth and later were dropped
+        // with no word, for the model and for the person).
+        let limit = limit.max(0) as usize;
         let mut inputs = Vec::new();
-        for item in &files[..count] {
-            let data = match self.fetch_input(lp, turn, item) {
-                Ok(bytes) => py::bytes_value(&bytes),
-                Err(e) if e.caught() => Value::Null,
-                Err(e) => return Err(e),
+        let mut names = Vec::new();
+        for (index, item) in files.iter().enumerate() {
+            let name = py::ditem(item, "sandbox_name")?;
+            let data = if index >= limit {
+                Value::Null
+            } else {
+                match self.fetch_input(lp, turn, item) {
+                    Ok(bytes) => py::bytes_value(&bytes),
+                    Err(e) if e.caught() => Value::Null,
+                    Err(e) => return Err(e),
+                }
             };
-            inputs.push(py::tuple(vec![py::ditem(item, "sandbox_name")?, data]));
+            names.push(py::str_of(&name));
+            inputs.push(py::tuple(vec![name, data]));
         }
-        let left = (limit.max(0) as usize).saturating_sub(inputs.len());
-        for (name, bytes) in referenced.into_iter().take(left) {
+        for (name, bytes) in referenced {
+            names.push(name.clone());
             inputs.push(py::tuple(vec![json!(name), py::bytes_value(&bytes)]));
+        }
+        if let Some(line) = not_copied_line(&names, limit) {
+            self.event(lp, turn, &s(&line))?;
         }
         let add = self.attr(job, "add_inputs")?;
         self.in_thread(&add, None, vec![Value::Array(inputs)]).map(|_| ())
@@ -2515,3 +2528,15 @@ pub fn ancestor_project(
 }
 
 mod owned;
+
+/// What the person reads when a project request carries more files than a job takes (`limit`): which
+/// ones are not copied, and how to send them. `None` when every file fits.
+/// A .zip up to 1 MB is copied into the project like any file (the job's `max_input_bytes`).
+pub fn not_copied_line(names: &[String], limit: usize) -> Option<String> {
+    let past = names.get(limit..).filter(|past| !past.is_empty())?;
+    Some(match past {
+        [one] => trf!("Non copio nel progetto 1 file: {}. Un progetto riceve al massimo {} file per richiesta: mettili in un solo archivio .zip (fino a 1 MB) e allegalo.", one, limit),
+        _ => trf!("Non copio nel progetto {} file: {}. Un progetto riceve al massimo {} file per richiesta: mettili in un solo archivio .zip (fino a 1 MB) e allegalo.",
+            past.len(), past.join(", "), limit),
+    })
+}
