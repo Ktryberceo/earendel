@@ -37,7 +37,7 @@ cp docs/skills/rea-static/SKILL.md "${APP}/Contents/Resources/skills/rea-static/
 mkdir -p "${APP}/Contents/Resources/licenses"
 cp scripts/licenses/*.txt "${APP}/Contents/Resources/licenses/"
 # Learned skills refuse bench task text; the app carries only hashes of it (M1.24).
-"${PYTHON:-python3}" scripts/developer_skill_learning.py bench-shingles > "${APP}/Contents/Resources/bench_shingles.json"
+"${PYTHON:-python3}" -I -B scripts/bench_shingles.py > "${APP}/Contents/Resources/bench_shingles.json"
 cp -R scripts/developer-skills "${APP}/Contents/Resources/developer-skills"
 cp -R scripts/developer-support "${APP}/Contents/Resources/developer-support"
 # Page and screen checks without Apple's command line tools: the Swift helpers, precompiled for
