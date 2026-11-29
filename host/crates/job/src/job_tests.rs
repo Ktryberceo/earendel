@@ -4719,6 +4719,24 @@ fn only_a_path_outside_the_project_is_the_folder_wall() {
         assert_eq!(wall_sign_in(not_folder, root), None, "{not_folder}");
     }
     assert_eq!(wall_sign_in("curl: (6) Could not resolve host: example.com", root), Some("network"));
+
+    // Review 2026-11-29 (2e604df3): the default project folder is under «Application Support» (a
+    // space), and the path was cut there and read as outside.
+    let spaced = "/Users/p/Library/Application Support/Earendel/Projects/app/";
+    for inside in [
+        "touch: /Users/p/Library/Application Support/Earendel/Projects/app/build/x: Operation not permitted",
+        "PermissionError: [Errno 1] Operation not permitted: '/Users/p/Library/Application Support/Earendel/Projects/app/data/out.txt'",
+        "cd: /Users/p/Library/Application Support/Earendel/Projects/app: Operation not permitted",
+    ] {
+        assert_eq!(wall_sign_in(inside, spaced), None, "{inside}");
+    }
+    for outside in [
+        "touch: /Users/p/Library/Application Support/Other/x: Operation not permitted",
+        "touch: /Users/p/Library/Application Support/Earendel/Projects/app2/x: Operation not permitted",
+        "touch: /tmp/x: Operation not permitted",
+    ] {
+        assert_eq!(wall_sign_in(outside, spaced), Some("folder"), "{outside}");
+    }
 }
 
 fn prose(text: &str) -> Value {

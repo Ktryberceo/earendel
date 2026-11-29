@@ -349,14 +349,42 @@ pub fn wall_sign_in(output: &str, root: &str) -> Option<&'static str> {
     if listen_note(output).is_some() {
         return None;
     }
-    // An absolute path that starts a word: «build/x» or «data/out.txt» is inside the project.
+    // An absolute path that starts a word: «build/x» or «data/out.txt» is inside the project. The
+    // project folder is taken out of each line first, since it may hold a space (review 2026-11-29: the
+    // default «~/Library/Application Support/Earendel/Projects/…» was cut at the space).
     let path = pycompat::pyre!(r"(?:^|[\s'\x22(=])(/[^\s'\x22:,)]+)");
     let outside = output
         .lines()
         .filter(|line| line.to_lowercase().contains("operation not permitted"))
-        .flat_map(|line| path.finditer(line).into_iter().filter_map(|m| m.group(1).map(str::to_string)).collect::<Vec<_>>())
-        .any(|p| !p.starts_with("/dev/") && (root.is_empty() || root == "/" || !(p.starts_with(root) || p == root.trim_end_matches('/'))));
+        .map(|line| without_project(line, root))
+        .flat_map(|line| path.finditer(&line).into_iter().filter_map(|m| m.group(1).map(str::to_string)).collect::<Vec<_>>())
+        .any(|p| !p.starts_with("/dev/"));
     outside.then_some("folder")
+}
+
+/// `line` with the project folder `root` (with its final /) taken out: «root/x» becomes «x», and the
+/// folder itself, where nothing continues its name (not «…/app2»), becomes «.». An empty root or «/»
+/// takes nothing out.
+fn without_project(line: &str, root: &str) -> String {
+    if root.is_empty() || root == "/" {
+        return line.to_string();
+    }
+    let line = line.replace(root, "");
+    let bare = root.trim_end_matches('/');
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line.as_str();
+    while let Some(at) = rest.find(bare) {
+        let after = &rest[at + bare.len()..];
+        out.push_str(&rest[..at]);
+        if after.chars().next().is_none_or(|c| matches!(c, ':' | '\'' | '"' | ',' | ')')) {
+            out.push('.');
+        } else {
+            out.push_str(bare);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The library a failed install names as missing (npm's registry request, pip's and cargo's own words).
