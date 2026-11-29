@@ -314,6 +314,16 @@ fn outcome(helper: &Map<String, Value>, page_faults: bool) -> (bool, Value) {
     (ok, reason)
 }
 
+/// The port of a `http://127.0.0.1:PORT/…` or `http://localhost:PORT/…` address (`check_web`'s path for
+/// a page the job's background command serves); `None` for a project path.
+pub fn loopback_port(path: &str) -> Option<u16> {
+    let rest = path.strip_prefix("http://")?;
+    let host_port = rest.split('/').next()?;
+    let (host, port) = host_port.rsplit_once(':')?;
+    matches!(host, "127.0.0.1" | "localhost").then_some(())?;
+    port.parse::<u16>().ok().filter(|p| *p > 0)
+}
+
 fn head(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
@@ -338,18 +348,37 @@ impl Workspace {
                 return Ok(refused);
             }
         };
-        let page = if path.is_empty() { "index.html".to_owned() } else { path.trim_start_matches('/').to_owned() };
         if cancel.is_some_and(Event::is_set) {
             return Ok(base("cancelled"));
         }
-        if self.begin(true).is_none() {
-            return Ok(base("workspace_busy"));
-        }
         let name = uuid4_hex();
         let private = PathBuf::from(self.path_of(&format!(".earendel-tmp/{name}")));
-        let result = self.browse(&name, &private, &page, &steps);
+        let result = if let Some(port) = loopback_port(path) {
+            // A page the job's own background command serves on one of its leased ports: opened where
+            // it is, while that command runs (review 2026-11-29: check_web served only the project's
+            // files and was refused beside a background command). Any other port is not this job's.
+            let leased = self.state().background_ports().unwrap_or_default();
+            if !leased.contains(&port) {
+                let mut refused = base("not_a_leased_port");
+                refused["detail"] = json!(if leased.is_empty() {
+                    "check_web opens a http://127.0.0.1:PORT/ address only while your background command (run_command background=\"true\") runs and listens on one of its ports; none runs now.".to_owned()
+                } else {
+                    format!("check_web opens a http://127.0.0.1:PORT/ address only on the ports of your background command: {}.", leased.iter().map(u16::to_string).collect::<Vec<_>>().join(", "))
+                });
+                return Ok(refused);
+            }
+            let rest = path.splitn(4, '/').nth(3).unwrap_or("");
+            self.drive(&name, &private, &format!("http://127.0.0.1:{port}/{rest}"), path, &steps, Vec::new(), || Log::default())
+        } else {
+            let page = if path.is_empty() { "index.html".to_owned() } else { path.trim_start_matches('/').to_owned() };
+            if self.begin(true).is_none() {
+                return Ok(base("workspace_busy"));
+            }
+            let browsed = self.browse(&name, &private, &page, &steps);
+            self.end();
+            browsed
+        };
         let _ = std::fs::remove_dir_all(&private);
-        self.end();
         let (mut answer, shot) = match result {
             Ok(pair) => pair,
             Err(Error::Workspace(error)) => return Ok(base(error.code())),
@@ -358,8 +387,17 @@ impl Workspace {
         };
         let relative = format!("{WEB_CHECK_DIR}/screenshot.png");
         let _ = self.remove_output(&relative);
+        // Beside a background command (a page it serves) the workspace is running but its files are
+        // not held ([`Workspace::writes_held`]): the screenshot, a host output under build/, is written.
+        let written = |ws: &mut Workspace, png: &[u8]| {
+            if ws.busy() && !ws.writes_held() && png.len() <= 1024 * 1024 {
+                ws.root.atomic(&relative, png, true, 0o600).is_ok()
+            } else {
+                ws.write_output(&relative, Some(png)).is_ok()
+            }
+        };
         answer["screenshot"] = match shot {
-            Some(png) if self.write_output(&relative, Some(&png)).is_ok() => json!(relative),
+            Some(png) if written(self, &png) => json!(relative),
             _ => Value::Null,
         };
         Ok(answer)
@@ -380,13 +418,22 @@ impl Workspace {
         }
         // What the page would fetch from the internet: blocked here as for the person offline.
         let internet = files.get(page).map(|html| crate::offline_html::internet_resources(html)).unwrap_or_default();
+        let server = Server::start(files)?;
+        let url = format!("http://127.0.0.1:{}/{page}", server.port);
+        self.drive(name, private, &url, page, steps, internet, move || server.finish())
+    }
+
+    /// Opens `url` (http://127.0.0.1:PORT/…) in the host's browser, runs `steps` and reports; `page`
+    /// names it in the answer, `finish` gives what the snapshot server served and missed (nothing for
+    /// a page the job's own program serves).
+    #[allow(clippy::too_many_arguments)]
+    fn drive(&mut self, name: &str, private: &std::path::Path, url: &str, page: &str, steps: &[Value], internet: Vec<String>, finish: impl FnOnce() -> Log) -> Result<(Value, Option<Vec<u8>>)> {
         let tool = self.web_check_tool()?;
         self.root.mkdir(&format!(".earendel-tmp/{name}"))?;
-        let server = Server::start(files)?;
         let held: f64 = steps.iter().filter_map(|s| s["seconds"].as_f64()).sum();
         let seconds = BASE_SECONDS + STEP_SECONDS * steps.len() as u64 + held.ceil() as u64;
         let shot_path = private.join("screenshot.png");
-        let mut request = json!({"url": format!("http://127.0.0.1:{}/{page}", server.port), "steps": steps,
+        let mut request = json!({"url": url, "steps": steps,
                              "screenshot": shot_path.to_string_lossy(), "width": 1024, "height": 768, "timeout": seconds});
         // Tests only: the window is not shown, as with the display off or the screen locked.
         if std::env::var("EARENDEL_WEB_CHECK_HIDDEN").as_deref() == Ok("1") {
@@ -395,7 +442,7 @@ impl Workspace {
         let request_path = private.join("request.json");
         std::fs::write(&request_path, request.to_string())?;
         let ran = host::run(&[&tool.to_string_lossy(), &request_path.to_string_lossy()], None, Duration::from_secs(seconds + 15));
-        let log = server.finish();
+        let log = finish();
         let output = match ran {
             Ok(output) => output,
             Err(HostError::Timeout) => return Ok((base("timeout"), None)),

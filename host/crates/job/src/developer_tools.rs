@@ -373,7 +373,7 @@ pub fn web_tool() -> Value {
         "parameters": {"type": "object", "properties": {
             "steps": {"type": "array", "description": "In order, at most 10, e.g. [{\"action\": \"click\", \"target\": \"GIOCA\"}, {\"action\": \"press\", \"text\": \"Space\"}, {\"action\": \"wait\", \"seconds\": 3}]. click (target: a visible name; none: the page's drawing), type (target: the field's label, text), press (text: a key, Space, Enter, ArrowLeft…), hold (text: a key, seconds), drag (text: dx,dy), wait (seconds, up to 5). Each step returns the page text after it and which numbers changed.",
                       "items": {"type": "object", "properties": {"action": {"type": "string", "enum": ["click", "type", "press", "hold", "drag", "wait"]}, "target": {"type": "string"}, "text": {"type": "string"}, "seconds": {"type": "number"}}, "required": ["action"]}},
-            "path": {"type": "string", "description": "Project-relative HTML path (optional for the only HTML page or index.html)."}}, "required": []}}})
+            "path": {"type": "string", "description": "Project-relative HTML path (optional for the only HTML page or index.html), or http://127.0.0.1:PORT/... for the page your background command serves on one of its ports."}}, "required": []}}})
 }
 
 /// `NO_SHELL_TOOLS`: run_command of jobs without the shell (bench/run.py --no-shell): one

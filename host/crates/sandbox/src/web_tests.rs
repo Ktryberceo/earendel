@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::exec::uuid4_hex;
-use crate::web::{refusal_for_test, resolve, valid_steps_for_test, MAX_STEPS, MAX_STEP_SECONDS, WEB_CHECK_DIR};
+use crate::web::{loopback_port, refusal_for_test, resolve, valid_steps_for_test, MAX_STEPS, MAX_STEP_SECONDS, WEB_CHECK_DIR};
 use crate::workspace::{which, HostConfig, Workspace};
 
 struct Temp(PathBuf);
@@ -545,4 +545,56 @@ fn a_canvas_whose_pixels_cannot_be_read_is_not_called_blank() {
     }
     assert!(row["blank"].is_null(), "a WebGL buffer read after its frame says nothing: {row}");
     assert!(drawing_words(&result).contains("could not be read"), "{result}");
+}
+
+/// Review 2026-11-29: check_web served only the project's files, and the job refused it while a
+/// background command ran, so the page of a server the job itself started (Flask, Express, http.server)
+/// could not be checked. With a http://127.0.0.1:PORT/ path on one of the background command's leased
+/// ports the host's browser opens that page where it is, while the command runs, and drives it; a port
+/// that is not the background command's is refused, and so is any while no background command runs.
+#[test]
+fn a_page_served_by_the_background_command_is_checked_on_its_leased_port() {
+    let temp = Temp::new();
+    let Some(mut ws) = open(&temp.0) else { return };
+    std::fs::write(
+        temp.0.join("serve.py"),
+        "import http.server, os\nport = int(os.environ['EARENDEL_TEST_PORTS'].split(',')[0])\n\
+         PAGE = b'<!doctype html><title>Server</title><p id=o>Clic: 0</p><button onclick=\"o.textContent=\\'Clic: 1\\'\">Aggiungi</button>'\n\
+         class H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers(); self.wfile.write(PAGE)\n    def log_message(self, *a):\n        pass\n\
+         server = http.server.HTTPServer(('127.0.0.1', port), H)\nprint('listening', port, flush=True)\nserver.serve_forever()\n",
+    )
+    .unwrap();
+    let before = ws.check_web("http://127.0.0.1:8000/", &json!([]), None).unwrap();
+    assert_eq!(before["reason"], json!("not_a_leased_port"), "no background command: {before}");
+    let live = std::sync::Arc::new(std::sync::Mutex::new(crate::exec::Live::default()));
+    let cancel = crate::exec::Event::new();
+    let mut runner = ws.command_runner(live.clone());
+    let stop = cancel.clone();
+    let thread = std::thread::spawn(move || runner.run_shell(Some("python3 serve.py"), Some(&stop), 120.0, &crate::runs::Input::None).unwrap());
+    let started = std::time::Instant::now();
+    while !live.lock().unwrap().since(0).0.contains("listening") && started.elapsed() < std::time::Duration::from_secs(30) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let port = ws.state().background_ports().expect("the background command's ports")[0];
+    let result = ws.check_web(&format!("http://127.0.0.1:{port}/"), &json!([step("click", "Aggiungi", "")]), None).unwrap();
+    let foreign = ws.check_web("http://127.0.0.1:9/", &json!([]), None).unwrap();
+    cancel.set();
+    let _ = thread.join();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert!(page_text(&result).contains("Clic: 1"), "{result}");
+    assert_eq!(result["status"], json!(200), "{result}");
+    assert_eq!(result["screenshot"], json!(format!("{WEB_CHECK_DIR}/screenshot.png")), "{result}");
+    assert_eq!(foreign["reason"], json!("not_a_leased_port"), "{foreign}");
+    assert!(foreign["detail"].as_str().unwrap().contains(&port.to_string()), "{foreign}");
+}
+
+#[test]
+fn only_a_loopback_address_with_a_port_is_a_served_page() {
+    assert_eq!(loopback_port("http://127.0.0.1:40001/"), Some(40001));
+    assert_eq!(loopback_port("http://localhost:3000/app?x=1"), Some(3000));
+    assert_eq!(loopback_port("http://127.0.0.1:40001"), Some(40001));
+    assert_eq!(loopback_port("index.html"), None);
+    assert_eq!(loopback_port("http://example.com:80/"), None);
+    assert_eq!(loopback_port("https://127.0.0.1:443/"), None);
+    assert_eq!(loopback_port("http://127.0.0.1/"), None);
 }

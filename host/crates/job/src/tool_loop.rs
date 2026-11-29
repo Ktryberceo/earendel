@@ -2891,14 +2891,18 @@ impl Job {
                 Ok((Some(self.start_background(h, &py::str_of(&arg("command")), turn, &stdin).await?), None))
             }
             "run_check" | "run_command" | "try_input_variants" | "observe_app" | "check_web"
-                if self.background_running().is_some() && !(name == "run_command" && self.a().shell && !dt::runs_app(&py::str_of(&arg("command")))) =>
+                if self.background_running().is_some()
+                    && !(name == "run_command" && self.a().shell && !dt::runs_app(&py::str_of(&arg("command"))))
+                    // The page the background command serves, on its own port (review 2026-11-29).
+                    && !(name == "check_web" && earendel_sandbox::web::loopback_port(&py::str_or_empty(&arg("path"))).is_some()) =>
             {
                 let id = self.background_running().unwrap_or(0);
+                let web = if name == "check_web" { " check_web can open the page it serves: path http://127.0.0.1:PORT/ on one of its ports." } else { "" };
                 Ok((Some(dict(vec![
                     ("ok", json!(false)),
                     ("reason", s("background_running")),
                     ("id", json!(id)),
-                    ("detail", s(&format!("Background command {id} is still running; only run_command can run beside it: read it with command_status, or stop it with command_status stop=\"true\"."))),
+                    ("detail", s(&format!("Background command {id} is still running; only run_command can run beside it: read it with command_status, or stop it with command_status stop=\"true\".{web}"))),
                 ])), None))
             }
             dt::COMMAND_STATUS => {

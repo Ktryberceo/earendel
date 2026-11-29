@@ -1508,6 +1508,41 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Review 2026-11-29, through the app's own workspace (RustWs, as runtime_env uses it): a server the
+    /// job started with start_shell (the background command) serves a page on its leased port, and
+    /// check_web of that address opens it while the command runs. Skipped without the host's browser
+    /// (no swiftc) or with the screen asleep (no frames), as the sandbox's web tests are.
+    #[test]
+    fn check_web_through_the_job_workspace_opens_the_background_servers_page() {
+        let root = std::env::temp_dir().join(format!("earendel-job-served-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| Path::new(p).exists()).unwrap();
+        let support = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/developer-support");
+        let ws = RustWs::open_at(&root, &HostConfig { python: python.into(), support_dir: Some(support) }, None, Event::default(), "protected").unwrap();
+        std::fs::write(root.join("serve.py"), "import http.server, os\nport = int(os.environ['EARENDEL_TEST_PORTS'].split(',')[0])\n\
+            class H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers(); self.wfile.write(b'<!doctype html><title>S</title><p>Served by the job</p>')\n    def log_message(self, *a):\n        pass\n\
+            http.server.HTTPServer(('127.0.0.1', port), H).serve_forever()\n").unwrap();
+        let run = ws.start_shell("python3 serve.py", f64::INFINITY, None).unwrap().expect("a background run");
+        let started = std::time::Instant::now();
+        let port = loop {
+            if let Some(port) = run.ports().first().copied() {
+                break port;
+            }
+            assert!(started.elapsed() < std::time::Duration::from_secs(30), "no ports");
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        };
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let result = crate::bridge::block_on(ws.check_web(json!(format!("http://127.0.0.1:{port}/")), json!([]), Value::Null)).unwrap();
+        run.stop();
+        let _ = std::fs::remove_dir_all(&root);
+        if matches!(result["reason"].as_str(), Some("no_frames" | "web_check_unavailable")) {
+            eprintln!("SKIPPED: {result}");
+            return;
+        }
+        assert_eq!(result["ok"], json!(true), "{result}");
+        assert!(result["text"].as_str().unwrap_or("").contains("Served by the job"), "{result}");
+    }
+
     /// Python's `_THINKS` is a module global: a second job of the same host does not ask
     /// `/api/show` again (the cache used to live in each job's transport).
     #[test]

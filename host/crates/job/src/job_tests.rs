@@ -2295,6 +2295,34 @@ fn files_are_written_while_a_background_command_runs() {
     assert!(!files.contains_key("old.py"));
 }
 
+/// Review 2026-11-29: every call but run_command was refused while a background command ran, check_web
+/// included, so the page of a server the job started could not be opened. check_web of a loopback address
+/// (its port) goes through beside it, to the workspace; a check_web of a project page still waits, and
+/// its refusal says how to open the served page.
+#[test]
+fn check_web_opens_the_page_a_background_command_serves() {
+    let ws = MemWs::with(&[("index.html", "<!DOCTYPE html><html><body>Hi</body></html>"), ("app.py", "print('ok')\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true, "text": "Clic: 1", "status": 200}));
+    *ws.background.lock().unwrap() = Some(Arc::new(FakeRun { ports: vec![40001, 40002, 40003], ..FakeRun::default() }));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    job.st().tl.start_files.insert("index.html".into());
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    assert_eq!(call("run_command", json!({"command": "python3 app.py", "background": "true"}))["id"], json!(1));
+    let served = call("check_web", json!({"path": "http://127.0.0.1:40001/", "steps": []}));
+    assert_eq!((served["ok"].clone(), served["text"].clone()), (json!(true), json!("Clic: 1")), "{served}");
+    assert!(ws.log.lock().unwrap().iter().any(|l| l == "web:http://127.0.0.1:40001/"), "the address reached the workspace");
+    let page = call("check_web", json!({"path": "index.html", "steps": []}));
+    assert_eq!(page["reason"], json!("background_running"), "{page}");
+    assert!(page["detail"].as_str().unwrap().contains("http://127.0.0.1:PORT/"), "{page}");
+}
+
 #[test]
 fn a_background_command_runs_while_the_job_works_and_is_read_in_parts() {
     let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
