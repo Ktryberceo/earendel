@@ -431,33 +431,73 @@
   function level(id) {
     return LEVELS.filter(function (l) { return l.id === id; })[0] || AUTO;
   }
-  function header() {
+  // What a request for `model` carries, checked at the moment it is sent (audit 2026-11-29: a level
+  // the model does not have went out between a change of model and the next repair, and a stored
+  // effort before the table loaded). With the table known it is always one of the model's own levels
+  // or Automatico: a level it lacks becomes its nearest, Off on a model that cannot stop thinking is
+  // On. Without the table (the engine never answered) only the rows the menu shows can be chosen:
+  // Automatico, On and Off, which the engine maps for every model (thinking.rs `apply`).
+  function header(model) {
     var value = current();
-    if (!value.on) return "spento";
-    if (value.level === "auto" || value.level === "acceso") return value.level;
-    return "effort:" + value.level;
+    var row = table && table[model];
+    var levels = row && Array.isArray(row.levels) ? row.levels.map(function (l) { return l && l.id; }) : null;
+    if (!value.on) return !levels || levels.indexOf("spento") >= 0 ? "spento" : "acceso";
+    var id = value.level;
+    if (levels) {
+      var own = levelsOf(model);
+      if (!own.some(function (l) { return l.id === id; })) id = nearest(own, LEVELS, id);
+    }
+    if (id === "auto" || id === "acceso") return id;
+    return "effort:" + id;
   }
 
   // The engine's table, once and then every minute (a model downloaded or chosen with «Usa per»).
   var tableAt = 0;
-  function loadTable() {
-    if (Date.now() - tableAt < 60000) return;
+  var failedAt = 0;
+  var loading = null;
+  function loadTable(force) {
+    if (loading) return loading;
+    if (!force && Date.now() - tableAt < 60000) return Promise.resolve();
     tableAt = Date.now();
     var token = "";
     try { token = localStorage.getItem("token") || ""; } catch (e) { /* none */ }
     try {
-      Promise.resolve(original.call(window, "/earendel/reasoning", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" }))
+      loading = Promise.resolve(original.call(window, "/earendel/reasoning", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" }))
         .then(function (r) { return r && r.ok && typeof r.json === "function" ? r.json() : null; })
         .then(function (body) {
           if (body && body.models && typeof body.models === "object") { table = body.models; follow(true); }
           else retrySoon();
         })
-        .catch(retrySoon);
-    } catch (e) { retrySoon(); }
+        .catch(retrySoon)
+        .then(function () { loading = null; });
+      return loading;
+    } catch (e) { retrySoon(); return Promise.resolve(); }
   }
   // Not known yet: asked again in 5 s, not a minute later (and not every second where it never answers).
   function retrySoon() {
     tableAt = Date.now() - 55000;
+    failedAt = Date.now();
+  }
+  // Before a chat request: the table, asked now if it is not known (unless it failed in the last
+  // 5 s), waited for at most READY_MS. A status call to the host, never the model's answer.
+  var READY_MS = 3000;
+  function ready() {
+    if (table) return Promise.resolve();
+    if (!loading && failedAt && Date.now() - failedAt < 5000) return Promise.resolve();
+    var asked = loading || loadTable(true);
+    if (typeof setTimeout !== "function") return asked;
+    return Promise.race([asked, new Promise(function (resolve) { setTimeout(resolve, READY_MS); })]);
+  }
+  // The model the request is for: its body's own (Open WebUI writes it), else the selector's.
+  function modelOf(request) {
+    try {
+      return request.clone().text().then(function (text) {
+        var body = JSON.parse(text || "{}");
+        return body && typeof body.model === "string" && body.model ? body.model : selectedModel();
+      }).catch(function () { return selectedModel(); });
+    } catch (e) {
+      return Promise.resolve(selectedModel());
+    }
   }
 
   // The menu follows the selected model; a level it does not have becomes its nearest. That repair
@@ -488,10 +528,13 @@
     var url = new URL(input instanceof Request ? input.url : input, location.href);
     var method = String((init && init.method) || (input instanceof Request ? input.method : "GET")).toUpperCase();
     if (url.origin === location.origin && method === "POST" && /\/chat\/completions$/.test(url.pathname)) {
+      var self = this;
       var request = new Request(input, init);
-      var headers = new Headers(request.headers);
-      headers.set("X-Earendel-Thinking", header());
-      return original.call(this, new Request(request, { headers: headers }));
+      return Promise.all([ready(), modelOf(request)]).then(function (got) {
+        var headers = new Headers(request.headers);
+        headers.set("X-Earendel-Thinking", header(got[1]));
+        return original.call(self, new Request(request, { headers: headers }));
+      });
     }
     return original.apply(this, arguments);
   };
