@@ -546,6 +546,8 @@ const KEEP: &[(&str, &str)] = &[
     ("host/src/personal_memory.rs", "tieni a mente che "),
     ("host/src/personal_memory.rs", "per favore"),
     ("host/src/personal_memory.rs", "per piacere"),
+    // Matched in the engine's own download error texts (network_failure), never shown on their own.
+    ("engine/src/facade.rs", " non raggiungibile ("),
     // Logs (engine.log, stderr) and Python-compatible exception texts.
     ("host/src/personal_memory.rs", "[earendel] memoria:"),
     ("host/src/developer_runtime/owned.rs", "cannot unpack non-iterable"),
