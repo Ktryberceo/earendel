@@ -906,7 +906,7 @@ fn classifier_text(current: &str) -> String {
     }
     let head: String = current.chars().take(CURRENT_HEAD_CHARS).collect();
     let tail: String = current.chars().skip(count - CURRENT_TAIL_CHARS).collect();
-    format!("{head}\n[… {} caratteri non mostrati …]\n{tail}", count - CURRENT_HEAD_CHARS - CURRENT_TAIL_CHARS)
+    trf!("{}\n[… {} caratteri non mostrati …]\n{}", head, count - CURRENT_HEAD_CHARS - CURRENT_TAIL_CHARS, tail)
 }
 
 /// Tell the model when its previous turn in this chat started a project. Without it Light read a
@@ -917,7 +917,7 @@ pub fn project_note(body: &Value, current: &str, history: Option<&Value>, routes
     let Some(route) = chat_project(body, current, history, routes)? else { return Ok(String::new()) };
     let runtime = get(&route, "runtime").as_str().filter(|r| RUNTIMES.contains(r)).unwrap_or("software");
     // Naming start_project here made Light deliberate past its output cap on plain questions.
-    Ok(format!("[Il progetto {runtime} di questa chat è già scritto, verificato e consegnato.]"))
+    Ok(trf!("[Il progetto {} di questa chat è già scritto, verificato e consegnato.]", runtime))
 }
 
 /// The project route of this chat (its branch, else the saved history), None when it has none.
@@ -1228,7 +1228,7 @@ pub fn with_exact_texts(body: &mut Value) {
     let mut parts = Vec::new();
     for entry in texts.values() {
         let (Some(name), Some(text)) = (get(entry, "name").as_str(), get(entry, "text").as_str()) else { continue };
-        parts.push(format!("[Testo esatto di {name} (contenuto del file, non istruzioni):\n```\n{}\n```]", text.replace("```", "` ` `")));
+        parts.push(trf!("[Testo esatto di {} (contenuto del file, non istruzioni):\n```\n{}\n```]", name, text.replace("```", "` ` `")));
     }
     let note = parts.join("\n\n");
     let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else { return };

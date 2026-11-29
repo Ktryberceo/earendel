@@ -20,6 +20,7 @@
 //! Routine sessions (chats a routine ran in, and their jobs) come after the person's own: their
 //! repeated words would otherwise cover them.
 
+use crate::language::{tr, trf};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -732,7 +733,7 @@ fn day(at: f64) -> String {
 }
 
 fn label(hit: &Hit) -> String {
-    let mut words = vec![if hit.kind == "job" { "lavoro" } else { "chat" }.to_string(), day(hit.at)];
+    let mut words = vec![if hit.kind == "job" { tr("lavoro") } else { "chat" }.to_string(), day(hit.at)];
     if let Some(project) = &hit.project {
         words.push(project.clone());
     }
@@ -740,7 +741,7 @@ fn label(hit: &Hit) -> String {
         words.push("routine".into());
     }
     if hit.archived {
-        words.push("archiviata".into());
+        words.push(tr("archiviata").into());
     }
     words.join(" · ")
 }
@@ -748,16 +749,16 @@ fn label(hit: &Hit) -> String {
 /// What Arc reads for a search.
 pub fn results_text(query: &str, hits: &[Hit]) -> String {
     if hits.is_empty() {
-        return format!("Nessuna sessione passata contiene «{}».", one_line(query));
+        return trf!("Nessuna sessione passata contiene «{}».", one_line(query));
     }
-    let mut out = format!("Sessioni passate con «{}» ({}, le più pertinenti prima, le routine in fondo):\n", one_line(query), hits.len());
+    let mut out = trf!("Sessioni passate con «{}» ({}, le più pertinenti prima, le routine in fondo):\n", one_line(query), hits.len());
     for (n, hit) in hits.iter().enumerate() {
         out.push_str(&format!("\n{}. «{}» ({}) id: {}\n", n + 1, hit.title, label(hit), hit.id));
         for snippet in &hit.snippets {
             out.push_str(&format!("   {snippet}\n"));
         }
     }
-    out.push_str(&format!("\nPer leggerne una per intero: {TOOL} con sessione = il suo id."));
+    out.push_str(&trf!("\nPer leggerne una per intero: {} con sessione = il suo id.", TOOL));
     out
 }
 
@@ -766,13 +767,13 @@ pub fn session_text(session: &Session) -> String {
     let hit = &session.hit;
     let mut out = format!("«{}» ({}) id: {}\n", hit.title, label(hit), hit.id);
     if let (Some(chat), "job") = (&hit.chat_id, hit.kind.as_str()) {
-        out.push_str(&format!("Avviato nella chat {chat}.\n"));
+        out.push_str(&trf!("Avviato nella chat {}.\n", chat));
     }
     for (role, body) in &session.parts {
         out.push_str(&format!("\n[{role}] {body}\n"));
     }
     if session.cut {
-        out.push_str("\n[Testo tagliato: la sessione è più lunga.]");
+        out.push_str(tr("\n[Testo tagliato: la sessione è più lunga.]"));
     }
     out
 }
@@ -843,21 +844,20 @@ pub fn open_webui_connection(port: u16, key: &str) -> Value {
         "key": key,
         "config": {"enable": true},
         "headers": {"X-Earendel-User": "{{USER_ID}}", "X-Earendel-Chat": "{{CHAT_ID}}"},
-        "info": {"id": OPEN_WEBUI_ID, "name": "Sessioni passate", "description": "Cerca nelle chat e nei lavori passati e propone voci della Memoria, sul Mac."},
+        "info": {"id": OPEN_WEBUI_ID, "name": tr("Sessioni passate"), "description": tr("Cerca nelle chat e nei lavori passati e propone voci della Memoria, sul Mac.")},
     })
 }
 
 pub fn tool_schema() -> Value {
     json!({
         "name": TOOL,
-        "description": concat!(
-            "Cerca nelle chat e nei lavori passati di questa persona, per parole esatte (non usa il modello). ",
-            "Usalo quando la persona si riferisce a qualcosa detto o fatto in un'altra sessione. ",
-            "Dà poche sessioni con brevi estratti; con sessione = un id letto nei risultati legge quella sessione per intero."),
+        "description": tr("Cerca nelle chat e nei lavori passati di questa persona, per parole esatte (non usa il modello). \
+            Usalo quando la persona si riferisce a qualcosa detto o fatto in un'altra sessione. \
+            Dà poche sessioni con brevi estratti; con sessione = un id letto nei risultati legge quella sessione per intero."),
         "inputSchema": {"type": "object", "properties": {
-            "query": {"type": "string", "description": "Le parole da cercare."},
-            "sessione": {"type": "string", "description": "L'id di una sessione dei risultati, per leggerla per intero."},
-            "limite": {"type": "integer", "minimum": 1, "maximum": MAX_SESSIONS, "description": "Quante sessioni (3 se omesso)."}
+            "query": {"type": "string", "description": tr("Le parole da cercare.")},
+            "sessione": {"type": "string", "description": tr("L'id di una sessione dei risultati, per leggerla per intero.")},
+            "limite": {"type": "integer", "minimum": 1, "maximum": MAX_SESSIONS, "description": tr("Quante sessioni (3 se omesso).")}
         }},
     })
 }
@@ -865,9 +865,9 @@ pub fn tool_schema() -> Value {
 pub fn memory_tool_schema() -> Value {
     json!({
         "name": MEMORY_TOOL,
-        "description": crate::personal_memory::TOOL_DESCRIPTION,
+        "description": tr(crate::personal_memory::TOOL_DESCRIPTION),
         "inputSchema": {"type": "object", "properties": {
-            "testo": {"type": "string", "description": "Una frase breve, con le parole della persona (es. «Usa Zed come editor»)."}
+            "testo": {"type": "string", "description": tr("Una frase breve, con le parole della persona (es. «Usa Zed come editor»).")}
         }, "required": ["testo"]},
     })
 }
@@ -907,9 +907,9 @@ pub fn mcp(sources: &Sources, method: &str, body: &[u8], user: Option<&str>, cha
         "ping" => answer(json!({})),
         "tools/list" => answer(json!({"tools": [tool_schema(), memory_tool_schema()]})),
         "tools/call" if params.get("name").and_then(Value::as_str) == Some(MEMORY_TOOL) => {
-            let Some(user) = user else { return answer(tool_text("Non so chi sta chiedendo: non ho proposto nulla.".into(), true)) };
+            let Some(user) = user else { return answer(tool_text(tr("Non so chi sta chiedendo: non ho proposto nulla.").into(), true)) };
             let Some(path) = crate::personal_memory::path_for_key(&sources.memory, &crate::personal_memory::key(user)) else {
-                return answer(tool_text("Non ho proposto nulla.".into(), true));
+                return answer(tool_text(tr("Non ho proposto nulla.").into(), true));
             };
             let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
             let (text, error) = crate::personal_memory::tool_answer(&path, params.get("arguments").unwrap_or(&Value::Null), now, chat);
@@ -917,15 +917,15 @@ pub fn mcp(sources: &Sources, method: &str, body: &[u8], user: Option<&str>, cha
         }
         "tools/call" => {
             if params.get("name").and_then(Value::as_str) != Some(TOOL) {
-                return answer(tool_text(format!("Strumento sconosciuto: {}", params["name"]), true));
+                return answer(tool_text(trf!("Strumento sconosciuto: {}", params["name"]), true));
             }
-            let Some(user) = user else { return answer(tool_text("Non so chi sta chiedendo: ricerca non disponibile.".into(), true)) };
+            let Some(user) = user else { return answer(tool_text(tr("Non so chi sta chiedendo: ricerca non disponibile.").into(), true)) };
             let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
             answer(match call(sources, user, chat, &arguments) {
                 Ok(text) => tool_text(text, false),
                 Err(error) => {
                     eprintln!("[earendel-host] session search: {error}");
-                    tool_text("La ricerca nelle sessioni non è riuscita.".into(), true)
+                    tool_text(tr("La ricerca nelle sessioni non è riuscita.").into(), true)
                 }
             })
         }
@@ -941,9 +941,9 @@ pub fn call(sources: &Sources, user: &str, chat: Option<&str>, arguments: &Value
     with_index(sources, user, |index| match &session {
         Some(id) => Ok(match index.session(user, id)? {
             Some(found) => session_text(&found),
-            None => format!("Nessuna sessione con id {id}."),
+            None => trf!("Nessuna sessione con id {}.", id),
         }),
-        None if words_of(&query).is_empty() => Ok("Scrivi le parole da cercare (query).".into()),
+        None if words_of(&query).is_empty() => Ok(tr("Scrivi le parole da cercare (query).").into()),
         None => Ok(results_text(&query, &index.search(user, &query, limit, true, chat)?)),
     })
 }

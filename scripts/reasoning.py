@@ -11,6 +11,7 @@ import re
 
 from calculator import answer_matches, extract
 from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export
+from file_contract import earendel_english
 from developer_intent import developer_request, developer_instruction, route_of, DEVELOPER_LIMIT_S
 from rea_intent import rea_request
 
@@ -59,6 +60,12 @@ UNVERIFIED = "Non ho un calcolo verificato per questa richiesta. Non invento il 
 FAILED = "La richiesta non è riuscita."
 MARKER = "Calcolo verificato da Earendel:"
 UNVERIFIED_MARK = "Calcolo non verificato da Earendel."
+# What the model is told in the English app (the host's reasoning.rs MARKER_EN, UNVERIFIED_MARK_EN).
+MARKER_EN = "Calculation verified by Earendel:"
+UNVERIFIED_MARK_EN = "Calculation not verified by Earendel."
+UNVERIFIED_EN = "I have no verified calculation for this request. I do not make up the number."
+REA_SYSTEM = 'La richiesta REA è gestita dal job host: analisi statica, nessuna esecuzione o modifica del target.'
+REA_SYSTEM_EN = 'The REA request is handled by the host job: static analysis, no run or change of the target.'
 
 PHASE_LABEL = {
     "inoltro": "Invio la richiesta.",
@@ -258,7 +265,7 @@ def _ensure_system(body, text):
     for message in messages:
         content = message.get("content") if isinstance(message, dict) else None
         if message.get("role") == "system" and isinstance(content, str):
-            if MARKER in content or UNVERIFIED_MARK in content:
+            if any(mark in content for mark in (MARKER, UNVERIFIED_MARK, MARKER_EN, UNVERIFIED_MARK_EN)):
                 return
             message["content"] = content.rstrip() + "\n" + text
             return
@@ -284,8 +291,8 @@ def apply_request(body):
         body['features'] = {**(body.get('features') or {}), 'web_search': False, 'memory': False}
         for key in ('tools', 'functions', 'tool_choice', 'function_call', 'tool_servers'):
             body.pop(key, None)
-        _ensure_system(body, ('La richiesta REA è gestita dal job host: analisi statica, nessuna esecuzione o modifica del target.'
-                              if developer.get('skill_id') == 'rea.static.feature' else developer_instruction(developer)))
+        rea_system = REA_SYSTEM_EN if earendel_english() else REA_SYSTEM
+        _ensure_system(body, rea_system if developer.get('skill_id') == 'rea.static.feature' else developer_instruction(developer, earendel_english()))
     elif contract:
         if contract.get('skill_id'):
             restrict_text_export(body, contract)
@@ -300,13 +307,12 @@ def apply_request(body):
         if isinstance(features, dict):
             body["features"] = {**features, "web_search": False, "memory": False}
         body["tool_ids"] = []
+    english = earendel_english()
     if decision.verified:
-        _ensure_system(
-            body,
-            f"{MARKER} {decision.verified}. Scrivi soltanto quel valore, senza ricalcolarlo.",
-        )
+        only = "Write only that value, without calculating it again." if english else "Scrivi soltanto quel valore, senza ricalcolarlo."
+        _ensure_system(body, f"{MARKER_EN if english else MARKER} {decision.verified}. {only}")
     elif decision.kind == CALCULATION:
-        _ensure_system(body, f"{UNVERIFIED_MARK} {UNVERIFIED}")
+        _ensure_system(body, f"{UNVERIFIED_MARK_EN} {UNVERIFIED_EN}" if english else f"{UNVERIFIED_MARK} {UNVERIFIED}")
     return decision
 
 

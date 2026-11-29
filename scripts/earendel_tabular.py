@@ -171,7 +171,7 @@ def conditions(where, columns, rows, today=None):
         match = CONDITION.match(part)
         name = by_name.get(match.group(1).strip().strip('"\'').casefold()) if match else None
         if not match or name is None:
-            return f'Condizione non valida: "{part.strip()}". Scrivi colonna operatore valore (= != > >= < <=), separate da ";". Colonne: {", ".join(columns)}.'
+            return say(BAD_CONDITION).format(part.strip(), ", ".join(columns))
         op, raw = ('!=' if match.group(2) == '<>' else match.group(2)), match.group(3).strip().strip('"\'')
         when = today if raw.casefold() in ('oggi', 'today') else _date(raw)
         if when is not None:
@@ -183,7 +183,7 @@ def conditions(where, columns, rows, today=None):
             tests.append((name, op, 'number', (number, comma)))
             continue
         if op not in ('=', '!='):
-            return f'Condizione non valida: "{part.strip()}": {op} vuole un numero o una data.'
+            return say(BAD_OPERATOR).format(part.strip(), op)
         tests.append((name, op, 'text', raw.casefold()))
 
     def keep(row):
@@ -384,6 +384,10 @@ REFUSAL = ('Non sono riuscito a interrogare la tabella allegata, quindi non do c
 UNVERIFIED_NOTE = 'Attenzione: queste cifre non vengono da una query sulla tabella e vanno verificate: {}.'
 
 
+BAD_CONDITION = 'Condizione non valida: "{}". Scrivi colonna operatore valore (= != > >= < <=), separate da ";". Colonne: {}.'
+BAD_OPERATOR = 'Condizione non valida: "{}": {} vuole un numero o una data.'
+
+
 def app_english():
     """Earendel in English: EARENDEL_LANGUAGE, else the app's `language` file beside arc-settings.json;
     Italian without either (as the host's earendel_i18n and context_budget.app_language)."""
@@ -410,6 +414,8 @@ ENGLISH = {
     '{} è {}, non {}': '{} is a {}, not {}',
     '_Attenzione: {}._': '_Careful: {}._',
     'Query su {}: {}': 'Query on {}: {}',
+    BAD_CONDITION: 'Invalid condition: "{}". Write column operator value (= != > >= < <=), separated by ";". Columns: {}.',
+    BAD_OPERATOR: 'Invalid condition: "{}": {} needs a number or a date.',
 }
 
 

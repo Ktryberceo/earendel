@@ -393,9 +393,9 @@ impl Resident<'_> {
         let lower = pycompat::text::lower(&text);
         if !lower.contains("paris") && !lower.contains("parigi") {
             let message = if text.is_empty() {
-                "nessuna risposta".to_string()
+                crate::language::tr("nessuna risposta").to_string()
             } else {
-                format!("risposta inattesa {}", py_repr_text(pycompat::text::head(&text, 80)))
+                crate::language::trf!("risposta inattesa {}", py_repr_text(pycompat::text::head(&text, 80)))
             };
             return Err(PyExc::new("RuntimeError", message));
         }

@@ -109,14 +109,15 @@ impl Role {
         }
     }
 
-    /// The name a person reads (the setup window's labels).
+    /// The name a person reads (the setup window's labels), in Earendel's language: «Immagini» and
+    /// «Documenti» sat inside the engine's English notes in the English app (2026-11-29).
     pub fn label(self) -> &'static str {
         match self {
             Role::Light => "Arc Light",
             Role::Medium => "Arc Medium",
             Role::Heavy => "Arc Heavy",
-            Role::Vision => "Immagini",
-            Role::Embedding => "Documenti",
+            Role::Vision => earendel_i18n::tr("Immagini"),
+            Role::Embedding => earendel_i18n::tr("Documenti"),
         }
     }
 

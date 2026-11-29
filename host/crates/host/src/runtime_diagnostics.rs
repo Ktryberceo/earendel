@@ -14,6 +14,7 @@
 
 mod zip;
 
+use crate::language::{tr, trf};
 use crate::resident_model::io::{self, HttpRequest, Overrides, PyExc, PyResult, Val};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -831,11 +832,11 @@ impl Store {
                 str_val("Size/age rotation or interrupted sessions can omit starts/ends. Partial is not success. Empty is not a passed test. Legacy/setup logs excluded."),
             ),
         ]);
-        let readable = format!(
+        let readable = trf!(
             "Earendel — diagnostica runtime locale, ultime 24 ore\n\n\
-             Eventi: {}; richieste: {}; campioni: {sample_count}\n\
+             Eventi: {}; richieste: {}; campioni: {}\n\
              Esiti osservati: {}\n\
-             Record invalidi/scartati: {invalid}\n\n\
+             Record invalidi/scartati: {}\n\n\
              events.json e events.csv: campi ammessi, senza conversazioni, documenti, percorsi, account o credenziali.\n\
              requests.json: richieste correlate, incluse parziali e annullate.\n\
              summary.json: configurazione, conteggi e limiti. Nessun invio automatico.\n\
@@ -849,7 +850,9 @@ impl Store {
              La rotazione (24 ore, massimo 4 MiB) può troncare una richiesta; partial non significa riuscita.\n",
             events.len(),
             requests.len(),
+            sample_count,
             dumps(&sorted_counts, true, None, ", ", ": "),
+            invalid,
         );
         let mut columns: Vec<String> = if events.is_empty() {
             vec!["event".into(), "timestamp".into()]
@@ -1108,7 +1111,7 @@ pub fn main(destination: &Path, validation_run_id: Option<&str>, build: &Build) 
     match store.export(destination, &id, build, &NativeSeams) {
         Ok(_) => 0,
         Err(e) if e.is("OSError") || e.is("ValueError") => {
-            eprintln!("Impossibile esportare la diagnostica locale. Scegli una cartella scrivibile e riprova.");
+            eprintln!("{}", tr("Impossibile esportare la diagnostica locale. Scegli una cartella scrivibile e riprova."));
             1
         }
         Err(e) => {

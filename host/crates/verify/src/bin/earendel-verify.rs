@@ -25,6 +25,8 @@ fn resources() -> PathBuf {
 }
 
 fn main() {
+    // The report the person opens (LEGGIMI.txt) follows the app's language (2026-11-29).
+    earendel_i18n::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
     std::process::exit(earendel_verify::export::main(&args, resources()));
 }

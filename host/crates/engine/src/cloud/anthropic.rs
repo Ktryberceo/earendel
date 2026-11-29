@@ -161,7 +161,7 @@ pub fn request(body: &Value, model: &str) -> Result<Value, String> {
             if !system_text.is_empty() {
                 system_text.push_str("\n\n");
             }
-            system_text.push_str("Rispondi solo con un oggetto JSON valido, senza altro testo.");
+            system_text.push_str(earendel_i18n::pick("Rispondi solo con un oggetto JSON valido, senza altro testo.", "Answer only with a valid JSON object, with no other text."));
         }
         _ => {}
     }

@@ -9,6 +9,7 @@ publish.workspace = true
 # DuckDB (MIT) is compiled from the crate's bundled sources: nothing is downloaded at run time and
 # no extension is loaded. calamine (MIT) reads .xlsx/.xls/.ods. Pinned here and in Cargo.lock.
 [dependencies]
+earendel-i18n = { path = "../i18n" }
 serde_json.workspace = true
 sha2.workspace = true
 # `parquet` compiles DuckDB's Parquet reader in (no extension is loaded at run time).

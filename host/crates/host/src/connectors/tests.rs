@@ -904,6 +904,8 @@ fn the_chat_learns_which_connectors_are_not_usable_yet_and_how_to_turn_them_on()
     assert_eq!(github["state"], "off");
     assert_eq!(github["words"], json!(["github"]));
     assert!(github["how"].as_str().unwrap().contains("accendilo in Impostazioni › Connessioni › Connettori"), "{github}");
+    // English app, 2026-11-29: the chat's filter reads `how_en` when the app is English.
+    assert_eq!(github["how_en"], "GitHub has a connector in Earendel, now off: turn it on in Settings › Connections › Connectors and I can read from GitHub in this chat.");
     let atlassian = rows.iter().find(|r| r["id"] == "atlassian").unwrap();
     assert_eq!(atlassian["words"], json!(["atlassian", "jira", "confluence"]));
 

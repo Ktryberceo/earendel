@@ -75,6 +75,15 @@ pub fn in_english<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
+/// `f` in English (`true`) or Italian on this thread, and the language given back after: for a text
+/// written once in both languages, so a reader can pick the one of the app's language later.
+pub fn in_language<T>(english: bool, f: impl FnOnce() -> T) -> T {
+    let before = FORCED.with(|c| c.replace(Some(english)));
+    let out = f();
+    FORCED.with(|c| c.set(before));
+    out
+}
+
 /// The Italian or the English of one text, by Earendel's language (both written at the call site).
 pub fn pick(italian: &'static str, english: &'static str) -> &'static str {
     if self::english() {

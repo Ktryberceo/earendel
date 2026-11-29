@@ -350,7 +350,7 @@ impl<W: CommandWorkspace> ChatSandbox<W> {
         if let Some(gate) = earendel_job::command_approval::installed() {
             let wait = crate::arc_settings::ArcSettings::current().approval_minutes as f64 * 60.0;
             if !earendel_job::command_approval::approved_blocking(gate, &argv, "chat", &self.chat, wait, &|| false) {
-                let detail = earendel_job::command_approval::DENIED_DETAIL;
+                let detail = earendel_i18n::tr(earendel_job::command_approval::DENIED_DETAIL);
                 return Ok((json!({"ok": false, "reason": earendel_job::command_approval::DENIED, "detail": detail, "exit_code": null, "stdout": "", "stderr": ""}), Vec::new()));
             }
         }

@@ -17,6 +17,7 @@
 //! buffers and its undo stay right. Nothing is written into the editor's folder otherwise.
 //! One job at a time on this Mac; a second prompt meanwhile is refused.
 
+use crate::language::{tr, trf};
 use crate::mcp::{Progress, Runner};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -225,7 +226,7 @@ pub fn prompt_text(blocks: &[Value]) -> String {
                 let r = block.get("resource").cloned().unwrap_or(Value::Null);
                 if let Some(text) = r.get("text").and_then(Value::as_str) {
                     let uri = r.get("uri").and_then(Value::as_str).unwrap_or("file");
-                    parts.push(format!("Contenuto di {uri}:\n{text}"));
+                    parts.push(trf!("Contenuto di {}:\n{}", uri, text));
                 }
             }
             Some("resource_link") => {
@@ -277,7 +278,7 @@ fn steps(done: usize, active: Option<usize>) -> Value {
     let rows: Vec<(&str, &str)> = STEPS
         .iter()
         .enumerate()
-        .map(|(i, s)| (*s, if i < done { "completed" } else if Some(i) == active { "in_progress" } else { "pending" }))
+        .map(|(i, s)| (tr(*s), if i < done { "completed" } else if Some(i) == active { "in_progress" } else { "pending" }))
         .collect();
     plan(&rows)
 }
@@ -388,7 +389,7 @@ impl Agent {
         std::fs::create_dir_all(&staging).map_err(internal)?;
         stage(&staging, &before).map_err(internal)?;
         self.peer.update(session, steps(0, Some(0)));
-        self.peer.update(session, json!({"sessionUpdate": "tool_call", "toolCallId": "earendel-job", "title": "Arc lavora sul progetto (offline, su questo Mac)",
+        self.peer.update(session, json!({"sessionUpdate": "tool_call", "toolCallId": "earendel-job", "title": tr("Arc lavora sul progetto (offline, su questo Mac)"),
                                          "kind": "execute", "status": "in_progress", "locations": [{"path": cwd.to_string_lossy()}]}));
         let lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let progress: Progress = {
@@ -415,14 +416,15 @@ impl Agent {
         };
         self.peer.update(session, json!({"sessionUpdate": "tool_call_update", "toolCallId": "earendel-job", "status": if ok { "completed" } else { "failed" }}));
         if cancelled.load(Ordering::SeqCst) {
-            self.peer.update(session, text_update("Fermato: Arc ha interrotto il lavoro e non propone modifiche."));
+            self.peer.update(session, text_update(tr("Fermato: Arc ha interrotto il lavoro e non propone modifiche.")));
             return Ok("cancelled");
         }
         if !ok {
             self.peer.update(session, steps(1, None));
             let why = if reason.is_empty() { "not accepted".to_string() } else { reason };
-            self.peer.update(session, text_update(&format!(
-                "Earendel non ha accettato il risultato ({why}), quindi non propongo modifiche: le verifiche di Earendel (build, esecuzione, test, revisione) decidono, non il testo del modello. La copia di lavoro resta in {}.",
+            self.peer.update(session, text_update(&trf!(
+                "Earendel non ha accettato il risultato ({}), quindi non propongo modifiche: le verifiche di Earendel (build, esecuzione, test, revisione) decidono, non il testo del modello. La copia di lavoro resta in {}.",
+                why,
                 staging.display()
             )));
             return Ok("end_turn");
@@ -447,11 +449,11 @@ impl Agent {
                 Ok(path) => path,
                 Err(why) => {
                     skipped.push(change.rel.clone());
-                    self.peer.update(session, text_update(&format!("Non propongo {why}.")));
+                    self.peer.update(session, text_update(&trf!("Non propongo {}.", why)));
                     continue;
                 }
             };
-            let title = if change.old.is_some() { format!("Modifica {}", change.rel) } else { format!("Crea {}", change.rel) };
+            let title = if change.old.is_some() { trf!("Modifica {}", change.rel) } else { trf!("Crea {}", change.rel) };
             self.peer.update(session, json!({"sessionUpdate": "tool_call", "toolCallId": call, "title": title, "kind": "edit", "status": "pending",
                                              "locations": [{"path": path.to_string_lossy()}],
                                              "content": [{"type": "diff", "path": path.to_string_lossy(), "oldText": change.old, "newText": change.new}]}));
@@ -461,10 +463,10 @@ impl Agent {
                 false
             } else {
                 let options = json!([
-                    {"optionId": "allow_once", "name": "Applica", "kind": "allow_once"},
-                    {"optionId": "allow_always", "name": "Applica tutte", "kind": "allow_always"},
-                    {"optionId": "reject_once", "name": "Salta", "kind": "reject_once"},
-                    {"optionId": "reject_always", "name": "Salta tutte", "kind": "reject_always"}
+                    {"optionId": "allow_once", "name": tr("Applica"), "kind": "allow_once"},
+                    {"optionId": "allow_always", "name": tr("Applica tutte"), "kind": "allow_always"},
+                    {"optionId": "reject_once", "name": tr("Salta"), "kind": "reject_once"},
+                    {"optionId": "reject_always", "name": tr("Salta tutte"), "kind": "reject_always"}
                 ]);
                 let answer = self.peer.request("session/request_permission", json!({"sessionId": session, "toolCall": {"toolCallId": call}, "options": options}));
                 let outcome = answer.as_ref().ok().and_then(|a| a.get("outcome").cloned()).unwrap_or(Value::Null);
@@ -488,7 +490,7 @@ impl Agent {
             if !allow {
                 skipped.push(change.rel.clone());
                 self.peer.update(session, json!({"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "failed",
-                                                 "content": [{"type": "content", "content": {"type": "text", "text": "Saltata"}}]}));
+                                                 "content": [{"type": "content", "content": {"type": "text", "text": tr("Saltata")}}]}));
                 continue;
             }
             let written = if self.writes_through_editor.load(Ordering::SeqCst) {
@@ -509,11 +511,11 @@ impl Agent {
             }
         }
         let summary = if proposed.is_empty() {
-            "Earendel ha verificato il risultato; non serviva cambiare file.".to_string()
+            tr("Earendel ha verificato il risultato; non serviva cambiare file.").to_string()
         } else {
-            let mut s = format!("Earendel ha verificato il risultato. Applicate: {}.", if applied.is_empty() { "nessuna".into() } else { applied.join(", ") });
+            let mut s = trf!("Earendel ha verificato il risultato. Applicate: {}.", if applied.is_empty() { tr("nessuna").into() } else { applied.join(", ") });
             if !skipped.is_empty() {
-                s.push_str(&format!(" Saltate: {}.", skipped.join(", ")));
+                s.push_str(&trf!(" Saltate: {}.", skipped.join(", ")));
             }
             s
         };

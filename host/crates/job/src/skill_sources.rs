@@ -17,6 +17,7 @@
 //! - `/dimentica NOME` (`/forget`): deletes one learned skill.
 
 use earendel_core::developer_skill_learning::sources::{Approval, Learned, SHOWN};
+use earendel_i18n::{tr, trf};
 use std::path::{Path, PathBuf};
 
 pub const MAX_FILES: usize = 40;
@@ -278,76 +279,88 @@ pub fn gather(path: &Path, budget: usize) -> Result<Source, Refusal> {
 
 // What the host answers in the chat ------------------------------------------------
 
-pub const USAGE: &str = "Scrivi /learn seguito da una cartella o da un file di questo Mac, per esempio /learn ~/Documenti/manuale-sensore. Con /guide vedi le guide imparate, con /dimentica NOME ne cancelli una.";
-pub const OFF: &str = "L'apprendimento delle guide è spento. Si riaccende in Capacità, alla voce «Imparare dai lavori riusciti».";
+pub const LEARN_USAGE: &str = "Scrivi /learn seguito da una cartella o da un file di questo Mac, per esempio /learn ~/Documenti/manuale-sensore. Con /guide vedi le guide imparate, con /dimentica NOME ne cancelli una.";
+pub const LEARN_OFF: &str = "L'apprendimento delle guide è spento. Si riaccende in Capacità, alla voce «Imparare dai lavori riusciti».";
+
+/// A skill's status word (SHOWN's) in Earendel's language.
+fn word(status: &str) -> &str {
+    match SHOWN.iter().find(|(folder, _)| *folder == status).map(|(folder, _)| *folder) {
+        Some("promoted") => tr("in uso"),
+        Some("candidates") => tr("bozza"),
+        Some("archived") => tr("archiviata"),
+        _ => status,
+    }
+}
 
 pub fn refused(refusal: &Refusal, typed: &str) -> String {
     match refusal {
-        Refusal::Missing => format!("Non trovo «{}» su questo Mac.", typed.trim()),
-        Refusal::Empty => format!(
+        Refusal::Missing => trf!("Non trovo «{}» su questo Mac.", typed.trim()),
+        Refusal::Empty => trf!(
             "In «{}» non c'è testo che so leggere: Markdown, testo, HTML, PDF, Word, PowerPoint, Excel o notebook.",
             typed.trim()
         ),
-        Refusal::Bench => "Qui c'è il banco di prova di Earendel: le sue prove non diventano guide.".to_string(),
+        Refusal::Bench => tr("Qui c'è il banco di prova di Earendel: le sue prove non diventano guide.").to_string(),
     }
 }
 
 pub fn queued(source: &Source) -> String {
-    let files = if source.files == 1 { "1 file".to_string() } else { format!("{} file", source.files) };
+    let files = if source.files == 1 { "1 file".to_string() } else { trf!("{} file", source.files) };
     let skipped = match source.skipped {
         0 => String::new(),
-        1 => " (1 file non letto)".to_string(),
-        n => format!(" ({n} file non letti)"),
+        1 => tr(" (1 file non letto)").to_string(),
+        n => trf!(" ({} file non letti)", n),
     };
-    format!(
-        "Ho letto {files} da «{}»{skipped}. Scrivo la bozza della guida appena Earendel è libero, con il modello di questa chat. La vedi con /guide; Arc la userà solo dopo che l'avrai letta e approvata con /approva e dopo la verifica sul banco di prova.",
-        source.label
+    trf!(
+        "Ho letto {} da «{}»{}. Scrivo la bozza della guida appena Earendel è libero, con il modello di questa chat. La vedi con /guide; Arc la userà solo dopo che l'avrai letta e approvata con /approva e dopo la verifica sul banco di prova.",
+        files,
+        source.label,
+        skipped
     )
 }
 
 pub fn listing(skills: &[Learned]) -> String {
     if skills.is_empty() {
-        return "Nessuna guida imparata. Con /learn e una cartella o un file Arc ne scrive una.".to_string();
+        return tr("Nessuna guida imparata. Con /learn e una cartella o un file Arc ne scrive una.").to_string();
     }
-    let mut lines = vec!["Guide imparate:".to_string()];
+    let mut lines = vec![tr("Guide imparate:").to_string()];
     for skill in skills {
-        let status = SHOWN.iter().find(|(folder, _)| *folder == skill.status).map(|(_, word)| *word).unwrap_or(skill.status);
-        let status = if skill.approved { status.to_string() } else { format!("{status} da approvare") };
-        let from = skill.source.as_ref().map(|s| format!(", da «{s}»")).unwrap_or_else(|| ", da un lavoro verificato".to_string());
+        let status = word(&skill.status);
+        let status = if skill.approved { status.to_string() } else { trf!("{} da approvare", status) };
+        let from = skill.source.as_ref().map(|s| trf!(", da «{}»", s)).unwrap_or_else(|| tr(", da un lavoro verificato").to_string());
         lines.push(format!("- {} ({status}{from}): {}", skill.name, skill.description));
     }
-    lines.push("Con /dimentica NOME ne cancelli una.".to_string());
+    lines.push(tr("Con /dimentica NOME ne cancelli una.").to_string());
     lines.join("\n")
 }
 
 pub fn shown(name: &str, found: Option<(&str, String)>, awaiting_approval: bool) -> String {
     match found {
-        None => format!("Non c'è una guida imparata che si chiama «{}». Con /guide vedi i nomi.", name.trim()),
+        None => trf!("Non c'è una guida imparata che si chiama «{}». Con /guide vedi i nomi.", name.trim()),
         Some((status, text)) => {
-            let word = SHOWN.iter().find(|(folder, _)| *folder == status).map(|(_, word)| *word).unwrap_or(status);
+            let word = word(status);
             let ask = if awaiting_approval {
-                format!("\n\nViene da un documento: se il testo è giusto, scrivi /approva {} perché Arc possa usarla dopo la verifica sul banco di prova.", name.trim())
+                trf!("\n\nViene da un documento: se il testo è giusto, scrivi /approva {} perché Arc possa usarla dopo la verifica sul banco di prova.", name.trim())
             } else {
                 String::new()
             };
-            format!("Guida «{}» ({word}):\n\n{}{ask}", name.trim(), text.trim())
+            trf!("Guida «{}» ({}):\n\n{}{}", name.trim(), word, text.trim(), ask)
         }
     }
 }
 
 pub fn approved(name: &str, approval: Approval) -> String {
     match approval {
-        Approval::Approved => format!("Ho approvato la guida «{}». Arc la userà dopo la verifica sul banco di prova.", name.trim()),
-        Approval::Already => format!("La guida «{}» era già approvata.", name.trim()),
-        Approval::NoSourceDraft => format!("Non c'è una bozza da un documento che si chiama «{}». Con /guide vedi i nomi.", name.trim()),
+        Approval::Approved => trf!("Ho approvato la guida «{}». Arc la userà dopo la verifica sul banco di prova.", name.trim()),
+        Approval::Already => trf!("La guida «{}» era già approvata.", name.trim()),
+        Approval::NoSourceDraft => trf!("Non c'è una bozza da un documento che si chiama «{}». Con /guide vedi i nomi.", name.trim()),
     }
 }
 
 pub fn forgotten(name: &str, removed: &[&str]) -> String {
     if removed.is_empty() {
-        format!("Non c'è una guida imparata che si chiama «{}». Con /guide vedi i nomi.", name.trim())
+        trf!("Non c'è una guida imparata che si chiama «{}». Con /guide vedi i nomi.", name.trim())
     } else {
-        format!("Ho cancellato la guida «{}».", name.trim())
+        trf!("Ho cancellato la guida «{}».", name.trim())
     }
 }
 

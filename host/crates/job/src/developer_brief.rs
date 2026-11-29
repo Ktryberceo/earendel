@@ -841,12 +841,12 @@ pub fn target_notes(brief: &Value) -> Vec<String> {
             continue;
         }
         let text_of = |key: &str| target.get(key).and_then(Value::as_str).unwrap_or("").to_string();
-        let mut line = format!("Obiettivo «{}»: non si può garantire.", text_of("asked"));
+        let mut line = earendel_i18n::trf!("Obiettivo «{}»: non si può garantire.", text_of("asked"));
         if !text_of("why").is_empty() {
             line.push_str(&format!(" {}", text_of("why")));
         }
         if !text_of("measure").is_empty() {
-            line.push_str(&format!(" Lo verifico così: {}", text_of("measure")));
+            line.push_str(&earendel_i18n::trf!(" Lo verifico così: {}", text_of("measure")));
         }
         notes.push(line);
     }

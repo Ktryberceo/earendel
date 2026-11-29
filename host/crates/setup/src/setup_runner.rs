@@ -263,6 +263,8 @@ pub fn main(args: &[String], diagnostics: Diagnostics) -> i32 {
 
 /// `python3 setup-runner.py <script> [args]`
 pub fn cli(args: &[String]) -> i32 {
+    // The diagnostics it may export (LEGGIMI.txt) follow the app's language (2026-11-29).
+    earendel_i18n::install();
     let root = std::env::var_os("EARENDEL_DIAGNOSTIC_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from);
     match Diagnostics::new(root.as_deref()) {
         Ok(d) => main(args, d),

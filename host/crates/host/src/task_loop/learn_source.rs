@@ -126,11 +126,11 @@ fn failed(reason: &str) -> String {
 /// The host's answer to `command`, and whether a source was queued.
 pub fn answer(ctx: &dsl::Ctx, home: &Path, command: Command, request: &str, model: &Value) -> (String, bool) {
     match command {
-        Command::Learn(typed) if typed.trim().is_empty() => (ss::USAGE.to_string(), false),
+        Command::Learn(typed) if typed.trim().is_empty() => (earendel_i18n::tr(ss::LEARN_USAGE).to_string(), false),
         Command::Learn(typed) => {
             match dsl::enabled(ctx) {
                 Ok(true) => {}
-                Ok(false) => return (ss::OFF.to_string(), false),
+                Ok(false) => return (earendel_i18n::tr(ss::LEARN_OFF).to_string(), false),
                 Err(e) => return (failed(&e.msg), false),
             }
             let source = match ss::gather(&ss::expand(&typed, home), sources::SOURCE_DIGEST_CHARS) {
@@ -139,7 +139,7 @@ pub fn answer(ctx: &dsl::Ctx, home: &Path, command: Command, request: &str, mode
             };
             match sources::queue_source(ctx, &source.label, &source.digest, request, model) {
                 Ok(Some(_)) => (ss::queued(&source), true),
-                Ok(None) => (ss::OFF.to_string(), false),
+                Ok(None) => (earendel_i18n::tr(ss::LEARN_OFF).to_string(), false),
                 Err(e) => (failed(&e.msg), false),
             }
         }
@@ -265,12 +265,12 @@ mod tests {
         assert!(dir.join("learned/pending/source-manuale.json").is_file());
         let (text, queued) = answer(&c, &home, Command::Learn("~/Documenti/altro".into()), "/learn ~/Documenti/altro", &json!("medium"));
         assert_eq!((text.as_str(), queued), ("Non trovo «~/Documenti/altro» su questo Mac.", false));
-        assert_eq!(answer(&c, &home, Command::Learn(" ".into()), "/learn", &json!("m")).0, ss::USAGE);
+        assert_eq!(answer(&c, &home, Command::Learn(" ".into()), "/learn", &json!("m")).0, ss::LEARN_USAGE);
         assert!(answer(&c, &home, Command::List, "/guide", &json!("m")).0.starts_with("Nessuna guida imparata."));
         assert!(answer(&c, &home, Command::Forget("sensor-registers".into()), "/dimentica sensor-registers", &json!("m")).0.starts_with("Non c'è"));
         let mut off = ctx(&dir);
         off.switch = "0".into();
-        assert_eq!(answer(&off, &home, Command::Learn("~/Documenti/manuale".into()), "/learn ~/Documenti/manuale", &json!("m")), (ss::OFF.to_string(), false));
+        assert_eq!(answer(&off, &home, Command::Learn("~/Documenti/manuale".into()), "/learn ~/Documenti/manuale", &json!("m")), (ss::LEARN_OFF.to_string(), false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

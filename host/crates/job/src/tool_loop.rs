@@ -65,10 +65,7 @@ pub const SHORT_REWRITE_REFUSALS: usize = 1;
 /// with a redo verb («rifai», «ricomincia», «riparti», «ricrea»). Generic words, Italian and English;
 /// a reason the model writes itself never counts.
 pub fn person_asked_rewrite(request: &str) -> bool {
-    let latest = match request.rfind(earendel_core::developer_intent::FOLLOW_LABEL) {
-        Some(at) => &request[at + earendel_core::developer_intent::FOLLOW_LABEL.len()..],
-        None => request,
-    };
+    let latest = earendel_core::developer_intent::after_follow(request);
     let text = latest.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
     has(&["riscriv", "rewrite", "re-write", "start over", "start again", "from scratch"])
@@ -803,7 +800,7 @@ pub const QUEUED_FOR_MEMORY: &str = "sotto-agenti in coda: memoria del Mac occup
 
 /// [`QUEUED_FOR_MEMORY`] when `parts` build parts run `cap` at a time for lack of memory.
 pub fn queued_note(parts: usize, cap: usize, memory_limited: bool) -> Option<&'static str> {
-    (memory_limited && parts > cap.max(1)).then_some(QUEUED_FOR_MEMORY)
+    (memory_limited && parts > cap.max(1)).then(|| earendel_i18n::tr(QUEUED_FOR_MEMORY))
 }
 
 /// `json.dumps(arguments, sort_keys=True, ensure_ascii=False)`.
@@ -1584,7 +1581,7 @@ impl Job {
             return Ok(None);
         }
         let run = run.expect("input run");
-        self.phase(h, "Progetto: provo il programma sul file della persona.").await?;
+        self.phase(h, earendel_i18n::tr("Progetto: provo il programma sul file della persona.")).await?;
         // The person's copy is somewhere else: the host runs on a copy at another path, so a
         // program that opens build/in/ itself fails here (0.2.10 native chat: "file non trovato"
         // for the person).
@@ -4165,7 +4162,7 @@ impl Job {
         if h.cancel.is_set() {
             return Err(JobError::cancelled());
         }
-        Ok(Some(dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(crate::command_approval::DENIED_DETAIL))])))
+        Ok(Some(dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(earendel_i18n::tr(crate::command_approval::DENIED_DETAIL)))])))
     }
 
     /// «Chiedi» (Impostazioni › Sicurezza › Terminale di Arc): the person's yes for one command that
@@ -5004,7 +5001,7 @@ impl Job {
             h.workspace.package_app()?;
         }
         self.progress_event(h, Some("export"), true, vec![]);
-        self.phase(h, "Progetto: verifico gli artefatti.").await?;
+        self.phase(h, earendel_i18n::tr("Progetto: verifico gli artefatti.")).await?;
         let payload = h.workspace.export_zip()?;
         self.save_memory(h, turn)?;
         if migrating {
@@ -5334,7 +5331,7 @@ impl Job {
     /// Spec first: a brief from the request before any code; never blocks on its own failure.
     pub async fn make_brief(&self, h: &Host<'_>) -> JR<Option<Value>> {
         self.progress_event(h, Some("preparing"), true, vec![]);
-        self.phase(h, "Progetto: preparo il brief della richiesta.").await?;
+        self.phase(h, earendel_i18n::tr("Progetto: preparo il brief della richiesta.")).await?;
         let generator = BriefGenerator { job: self, h };
         let briefing = monotonic();
         let outcome = async { py::unpack2(self.generation(h, &generator, json!([])).await?) }.await;
@@ -5907,7 +5904,7 @@ impl Job {
         for turn in 1..=max_turns {
             self.remaining(h)?;
             self.progress_event(h, Some("generation"), true, vec![("round", json!(turn))]);
-            self.phase(h, if turn == 1 { "Progetto: genero le modifiche." } else { "Progetto: correggo e verifico." }).await?;
+            self.phase(h, if turn == 1 { earendel_i18n::tr("Progetto: genero le modifiche.") } else { earendel_i18n::tr("Progetto: correggo e verifico.") }).await?;
             self.take_corrections();
             let mut view = self.view()?;
             self.live(h, "turn", &turn.to_string());

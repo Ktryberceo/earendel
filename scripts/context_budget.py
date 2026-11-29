@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 
 from reasoning import _text_of, apply_request, choose
 from file_contract import requested_file, SKILL_INPUT_ERROR, SKILL_UNAVAILABLE, skill_input_error, skill_unavailable
-from frontend_prototype import FRONTEND_ID, FRONTEND_INSTRUCTION
+from frontend_prototype import FRONTEND_ID, FRONTEND_INSTRUCTION, FRONTEND_INSTRUCTION_EN
 from developer_intent import developer_request
 
 try:  # next to Open WebUI in the chat bundle (scripts/earendel_tabular.py)
@@ -467,11 +467,16 @@ def add_system_note(body, note):
         messages.insert(0, {"role": "system", "content": note})
 
 
-# Arc's instructions; pin-chat-models writes FILE_SYSTEM here.
+# Arc's instructions; pin-chat-models writes FILE_SYSTEM here, and FILE_SYSTEM_EN (the same rules in
+# English, chat_context::ARC_SYSTEM_EN) in ARC_SYSTEM_EN: the filter picks one by Earendel's language.
 ARC_SYSTEM = ""
+ARC_SYSTEM_EN = ""
 DAYS = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
 MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto",
           "settembre", "ottobre", "novembre", "dicembre")
+DAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+MONTHS_EN = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
+             "October", "November", "December")
 
 
 # Impostazioni › Chat (host/crates/host/src/arc_settings.rs writes the file's path here): the
@@ -484,6 +489,13 @@ PERSONALITIES = {
     "calorosa": "Personalità scelta dalla persona: calorosa. Apri con una frase di incoraggiamento rivolta alla persona, resta preciso e chiudi offrendo un aiuto in più.",
     "didattica": "Personalità scelta dalla persona: didattica. Spiega in passi numerati, ognuno con il suo perché, e chiudi con un esempio concreto.",
     "tecnica": "Personalità scelta dalla persona: tecnica. Usa i termini tecnici esatti e i nomi propri delle cose, senza analogie né frasi di cortesia.",
+}
+# The same lines when Earendel is in English (the host's PERSONALITIES_EN).
+PERSONALITIES_EN = {
+    "concisa": "Personality the person chose: concise. Answer in at most 40 words in all, with no introduction, lists or summary: only the answer.",
+    "calorosa": "Personality the person chose: warm. Open with a sentence of encouragement addressed to the person, stay precise and close by offering further help.",
+    "didattica": "Personality the person chose: teaching. Explain in numbered steps, each with its reason, and close with a concrete example.",
+    "tecnica": "Personality the person chose: technical. Use the exact technical terms and the proper names of things, without analogies or courtesy phrases.",
 }
 
 
@@ -503,7 +515,8 @@ def arc_choices():
 def personality_line(choices=None):
     """The personality the person chose, "" for Arc as it is."""
     choices = arc_choices() if choices is None else choices
-    return PERSONALITIES.get(choices.get("personality"), "")
+    lines = PERSONALITIES_EN if app_language() == "en" else PERSONALITIES
+    return lines.get(choices.get("personality"), "")
 
 
 def remind_personality(body, choices=None):
@@ -613,7 +626,19 @@ ENGLISH = {
     "Prototipo frontend non disponibile: verifica modello locale e strumenti Earendel aggiornati.":
         "Frontend prototype not available: check the local model and that Earendel's tools are up to date.",
     "motivo sconosciuto": "unknown reason",
+    # What the model is told (2026-11-29: Italian notes and reminders reached the model in the English app).
+    OPEN_REMINDER: " [For an open question: one query for every figure you will cite, grouped as the sentence "
+                   "presents it (a total per client: GROUP BY client; a single invoice: say so), and the row's currency.]",
+    TABLE_REMINDER: "\n\n[Earendel: the rows of the attached table are not here. For every figure call query_table "
+                    "with a SELECT and answer only from its result; if there is a currency column, filter or group by currency.]",
+    UNPREPARED_NOTE: UNPREPARED_NOTE.replace("<motivo>", "<reason>"),
+    NO_TOOLS_NOTE: "[In this chat you have no tools that change or run files. Do not write steps, plans, diffs or "
+                   "command results, and do not say you changed, created or ran something. If the person asks to "
+                   "change the program, tell them I do it in the project.]",
+    "Crea il file TXT esatto già acquisito da questo turno. Chiama write_file senza argomenti; nome e contenuto sono già validati.":
+        "Create the exact TXT file already acquired in this turn. Call write_file with no arguments; name and content are already validated.",
 }
+EXACT_TXT_TURN = "Crea il file TXT esatto già acquisito da questo turno. Chiama write_file senza argomenti; nome e contenuto sono già validati."
 
 
 def say(text):
@@ -654,6 +679,10 @@ def today_line(now=None, zone=None):
         except Exception:
             now = datetime.now()
     # The coming days with their weekday (live final28k: «scade lunedì 3 novembre», a Tuesday).
+    if app_language() == "en":
+        coming = ", ".join(f"{DAYS_EN[(now + timedelta(days=d)).weekday()]} {(now + timedelta(days=d)).day}" for d in range(1, 8))
+        return (f"Today is {DAYS_EN[now.weekday()]} {now.day} {MONTHS_EN[now.month - 1]} {now.year}, "
+                f"time zone {zone}. Coming days: {coming}. For the exact time call get_current_timestamp.")
     coming = ", ".join(f"{DAYS[(now + timedelta(days=d)).weekday()]} {(now + timedelta(days=d)).day}" for d in range(1, 8))
     return (f"Oggi è {DAYS[now.weekday()]} {now.day} {MONTHS[now.month - 1]} {now.year}, "
             f"fuso orario {zone}. Prossimi giorni: {coming}. Per l'ora esatta chiama get_current_timestamp.")
@@ -682,7 +711,10 @@ def person_line(user=None, model=None):
         return ""
     if not isinstance(saved, dict) or not (model in LOCAL_MODELS or saved.get("cloud") is True):
         return ""
-    prompt = saved.get("prompt")
+    # The host writes the profile in both languages (personal_memory.rs `prompt`, `prompt_en`); a file
+    # an older host wrote has only the Italian one.
+    prompt = saved.get("prompt_en") if app_language() == "en" else None
+    prompt = prompt if isinstance(prompt, str) and prompt else saved.get("prompt")
     return prompt[:PERSON_MAX_CHARS] if isinstance(prompt, str) else ""
 
 
@@ -764,30 +796,41 @@ def connector_notes(question, path=None):
         return []
     said = set(re.findall(r"[^\W_]+", question.lower()))
     notes = []
+    # The host writes each sentence in both languages (`how`, `how_en`); a file an older host wrote has `how`.
+    english = app_language() == "en"
     for row in state.get("connectors", []) if isinstance(state, dict) else []:
         if not isinstance(row, dict) or not isinstance(row.get("how"), str):
             continue
+        how = row["how_en"] if english and isinstance(row.get("how_en"), str) and row["how_en"] else row["how"]
         named = [w for w in row.get("words", []) if isinstance(w, str)]
-        if any(w in said for w in named) and row["how"] not in notes:
-            notes.append(row["how"])
+        if any(w in said for w in named) and how not in notes:
+            notes.append(how)
     return notes
 
 
 # The first sentence of ARC_SYSTEM, and the provider of each cloud family (`cloud/<family>/<model>`).
 ON_THE_MAC = "Sei Arc su questo Mac."
+ON_THE_MAC_EN = "You are Arc on this Mac."
 CLOUD_PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "xai": "xAI", "chatgpt": "OpenAI (piano ChatGPT)"}
+CLOUD_PROVIDERS_EN = {**CLOUD_PROVIDERS, "chatgpt": "OpenAI (ChatGPT plan)"}
 
 
 def identity(system, model, record=None):
     """ARC_SYSTEM with a true first sentence: with a cloud model it names the model and its provider
     (live final27: Grok answered «Sono Arc, non Grok.» to an Arc said to run on this Mac). The label is
     the selector's own («Grok 4.7 · xAI · esce dal Mac»), else the model's id."""
-    if not isinstance(model, str) or not model.startswith("cloud/") or not system.startswith(ON_THE_MAC):
+    english = system.startswith(ON_THE_MAC_EN)
+    opening = ON_THE_MAC_EN if english else ON_THE_MAC
+    if not isinstance(model, str) or not model.startswith("cloud/") or not system.startswith(opening):
         return system
     parts = model.split("/", 2)
     family, slug = (parts[1], parts[2]) if len(parts) == 3 else ("", model)
     name = record.get("name") if isinstance(record, dict) else None
     label = name.split(" \u00b7 ")[0].strip() if isinstance(name, str) and name.strip() else slug
+    if english:
+        provider = CLOUD_PROVIDERS_EN.get(family, family)
+        said = f"You are Arc, using {label} by {provider} in this chat." if provider else f"You are Arc, using {label} in this chat."
+        return said + system[len(ON_THE_MAC_EN):]
     provider = CLOUD_PROVIDERS.get(family, family)
     said = f"Sei Arc, che in questa chat usa {label} di {provider}." if provider else f"Sei Arc, che in questa chat usa {label}."
     return said + system[len(ON_THE_MAC):]
@@ -804,7 +847,8 @@ def arc_system(body, now=None, zone=None, user=None, model_record=None):
     messages = body.get("messages")
     if not isinstance(messages, list):
         return False
-    head = "\n".join(part for part in (identity(ARC_SYSTEM, body.get("model"), model_record), language_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
+    system = ARC_SYSTEM_EN if app_language() == "en" and ARC_SYSTEM_EN else ARC_SYSTEM
+    head = "\n".join(part for part in (identity(system, body.get("model"), model_record), language_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
     first = messages[0] if messages else None
     if isinstance(first, dict) and first.get("role") == "system":
         content = first.get("content")
@@ -1035,7 +1079,7 @@ class Filter:
             raise ValueError(say(skill_unavailable(contract)))
         if contract['skill_id'] == FRONTEND_ID:
             body['tools'] = [{'type': 'function', 'function': {
-                **tools[0]['function'], 'description': FRONTEND_INSTRUCTION,
+                **tools[0]['function'], 'description': FRONTEND_INSTRUCTION_EN if app_language() == 'en' else FRONTEND_INSTRUCTION,
                 'parameters': {'type': 'object', 'properties': {'content': {
                     'type': 'string', 'description': 'Complete design JSON matching the required schema; no Markdown fences.'}},
                     'required': ['content'], 'additionalProperties': False},
@@ -1097,7 +1141,7 @@ class Filter:
         if isinstance(__metadata__, dict):
             __metadata__['earendel_file_contract'] = contract
         if drop_job_views(body):
-            add_system_note(body, NO_TOOLS_NOTE)
+            add_system_note(body, say(NO_TOOLS_NOTE))
         question = next((_text_of(m.get("content")) for m in reversed(messages) if isinstance(m, dict) and m.get("role") == "user"), "")
         tables = []
         found = await choose_file_context(body, question=question, tables=tables, user=__user__)
@@ -1111,9 +1155,9 @@ class Filter:
             add_system_note(body, figures)
         if found.get("cards"):
             add_system_note(body, QUERY_NOTE)
-            remind_last_user(body, TABLE_REMINDER + (OPEN_REMINDER if OPEN_QUESTION.search(question or "") else ""))
+            remind_last_user(body, say(TABLE_REMINDER) + (say(OPEN_REMINDER) if OPEN_QUESTION.search(question or "") else ""))
         if found.get("unprepared"):
-            add_system_note(body, UNPREPARED_NOTE.format(line=say(UNPREPARED_LINE)))
+            add_system_note(body, say(UNPREPARED_NOTE).format(line=say(UNPREPARED_LINE)))
         if earendel_tabular is not None:
             # The outlet keeps this turn's answer to figures from queries, the card or the exact figures.
             chat_id = (__metadata__ or {}).get("chat_id") if isinstance(__metadata__, dict) else None
@@ -1157,8 +1201,7 @@ class Filter:
             if contract['skill_id'] == FRONTEND_ID:
                 return body
             body['messages'] = [m for m in body['messages'] if m.get('role') == 'system'] + [
-                {'role': 'user', 'content': 'Crea il file TXT esatto già acquisito da questo turno. '
-                 'Chiama write_file senza argomenti; nome e contenuto sono già validati.'}]
+                {'role': 'user', 'content': say(EXACT_TXT_TURN)}]
         return body
 
     async def outlet(self, body, __event_emitter__=None, __user__=None):

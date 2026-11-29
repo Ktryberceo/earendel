@@ -93,6 +93,46 @@ FAILURES = {
     "risposta": "La foto non si è potuta leggere: risposta non valida.",
     "vuota": "La foto non si è potuta leggere: il modello visivo non ha descritto nulla.",
 }
+MARKER_EN = "Photo attached, read on the Mac:"
+DESCRIBE = "Descrivi con precisione ciò che si vede, incluso ogni testo. Solo i fatti visibili."
+QUESTION = "Domanda a cui rispondere con quei fatti:"
+# What this filter tells the model and the person in the English app (2026-11-29), keyed by its Italian.
+ENGLISH = {
+    MARKER: MARKER_EN,
+    FAILURES["tempo"]: "The photo could not be read: time ran out.",
+    FAILURES["ollama"]: "The photo could not be read: the vision model does not answer.",
+    FAILURES["risposta"]: "The photo could not be read: invalid answer.",
+    FAILURES["vuota"]: "The photo could not be read: the vision model described nothing.",
+    DESCRIBE: "Describe precisely what can be seen, every text included. Only the visible facts.",
+    QUESTION: "Question to answer with those facts:",
+}
+
+
+def see_english():
+    """Earendel in English: EARENDEL_LANGUAGE, else the app's `language` file beside arc-settings.json;
+    Italian without either (as the host's earendel_i18n)."""
+    forced = os.environ.get("EARENDEL_LANGUAGE", "").strip()
+    if forced in ("en", "it"):
+        return forced == "en"
+    settings = os.environ.get("EARENDEL_ARC_SETTINGS")
+    if not settings:
+        return False
+    try:
+        with open(os.path.join(os.path.dirname(settings), "language"), encoding="utf-8") as handle:
+            return handle.read(16).strip() == "en"
+    except OSError:
+        return False
+
+
+def say(text):
+    """`text` in Earendel's language."""
+    return ENGLISH.get(text, text) if see_english() else text
+
+
+def read_already(message):
+    """The message already carries a reading (either language's marker)."""
+    said = text_of(message)
+    return MARKER in said or MARKER_EN in said
 
 
 class VisionError(Exception):
@@ -116,8 +156,8 @@ class Filter:
             return body
         message = messages[index]
         images = collect_images(message)
-        if not images or MARKER in text_of(message):
-            if images and MARKER in text_of(message):
+        if not images or read_already(message):
+            if images and read_already(message):
                 strip_images(message)
             return body
         question = text_of(message).strip()
@@ -140,7 +180,7 @@ class Filter:
             description = await asyncio.to_thread(describe, images, question)
             path = "fallback"
         except VisionError as error:
-            description = FAILURES.get(error.kind, FAILURES["ollama"])
+            description = say(FAILURES.get(error.kind, FAILURES["ollama"]))
             path = "errore"
         attach(message, description)
         for item in messages:
@@ -242,9 +282,9 @@ def payload_of(url: str) -> str:
 
 
 def describe(images: list[str], question: str) -> str:
-    prompt = "Descrivi con precisione ciò che si vede, incluso ogni testo. Solo i fatti visibili."
+    prompt = say(DESCRIBE)
     if question:
-        prompt = f"{prompt}\nDomanda a cui rispondere con quei fatti: {question}"
+        prompt = f"{prompt}\n{say(QUESTION)} {question}"
     body = {
         "model": VISION_MODEL,
         "stream": False,
@@ -287,7 +327,7 @@ def describe(images: list[str], question: str) -> str:
 
 
 def attach(message: dict, description: str) -> None:
-    note = f"{MARKER}\n{description}"
+    note = f"{say(MARKER)}\n{description}"
     question = text_of(message).strip()
     message["content"] = f"{question}\n\n{note}".strip() if question else note
     if "files" in message:

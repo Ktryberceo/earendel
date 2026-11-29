@@ -21,6 +21,13 @@ pub const PERSONALITIES: [(&str, &str); 4] = [
     ("didattica", "Personalità scelta dalla persona: didattica. Spiega in passi numerati, ognuno con il suo perché, e chiudi con un esempio concreto."),
     ("tecnica", "Personalità scelta dalla persona: tecnica. Usa i termini tecnici esatti e i nomi propri delle cose, senza analogie né frasi di cortesia."),
 ];
+/// [`PERSONALITIES`] when Earendel is in English (`PERSONALITIES_EN` in context_budget.py).
+pub const PERSONALITIES_EN: [(&str, &str); 4] = [
+    ("concisa", "Personality the person chose: concise. Answer in at most 40 words in all, with no introduction, lists or summary: only the answer."),
+    ("calorosa", "Personality the person chose: warm. Open with a sentence of encouragement addressed to the person, stay precise and close by offering further help."),
+    ("didattica", "Personality the person chose: teaching. Explain in numbered steps, each with its reason, and close with a concrete example."),
+    ("tecnica", "Personality the person chose: technical. Use the exact technical terms and the proper names of things, without analogies or courtesy phrases."),
+];
 
 /// (key, lowest, highest, today's value).
 pub const LIMITS: [(&str, i64, i64, i64); 6] = [
@@ -141,7 +148,8 @@ impl ArcSettings {
 
     /// The tone line, or None for Arc as it is.
     pub fn personality_line(&self) -> Option<&'static str> {
-        PERSONALITIES.iter().find(|(id, _)| *id == self.personality).map(|(_, line)| *line)
+        let lines = if earendel_i18n::english() { &PERSONALITIES_EN } else { &PERSONALITIES };
+        lines.iter().find(|(id, _)| *id == self.personality).map(|(_, line)| *line)
     }
 
     /// Today's line for a job or a chat answer, in the chosen zone (the Mac's when "").
@@ -240,10 +248,24 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The English app tells the model its personality in English (2026-11-29: Italian lines reached
+    /// the model in the English app).
+    #[test]
+    fn the_tone_line_follows_the_language() {
+        let s = ArcSettings::from_value(&json!({"personality": "concisa"}));
+        earendel_i18n::FORCED.with(|f| f.set(Some(true)));
+        let english = s.personality_line();
+        earendel_i18n::FORCED.with(|f| f.set(Some(false)));
+        let italian = s.personality_line();
+        earendel_i18n::FORCED.with(|f| f.set(None));
+        assert_eq!(english, Some(PERSONALITIES_EN[0].1));
+        assert_eq!(italian, Some(PERSONALITIES[0].1));
+    }
+
     #[test]
     fn the_chat_filter_has_the_same_tone_lines() {
         let filter = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/context_budget.py")).unwrap();
-        for (id, line) in PERSONALITIES {
+        for (id, line) in PERSONALITIES.iter().chain(PERSONALITIES_EN.iter()) {
             assert!(filter.contains(&format!("\"{id}\": \"{line}\"")), "{id}");
         }
         assert!(filter.contains(&format!("\"{ENV}\"")));

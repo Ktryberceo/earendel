@@ -165,7 +165,7 @@ impl Piece {
         let _ = std::fs::remove_file(dir.join(".verified"));
         for f in &self.files {
             if f.name.contains('/') || f.name.starts_with('.') {
-                return Err(format!("nome non valido nel pin: {}", f.name));
+                return Err(earendel_i18n::trf!("nome non valido nel pin: {}", f.name));
             }
             // A plain file already in place under its pin (an interrupted run got that far) stays.
             if f.unpack == Unpack::Plain && file_sha256(&dir.join(&f.name)).is_some_and(|h| h == f.sha256) {
@@ -213,7 +213,7 @@ impl Piece {
                     run("/usr/bin/unzip", &["-q".as_ref(), "-o".as_ref(), file.as_os_str(), "-x".as_ref(), "__MACOSX/*".as_ref(), "-d".as_ref(), tmp.as_os_str()])?;
                     let folder = tmp.join(&f.name);
                     if !folder.exists() {
-                        return Err(format!("{}: l'archivio non contiene {}", f.name, f.name));
+                        return Err(earendel_i18n::trf!("{}: l'archivio non contiene {}", f.name, f.name));
                     }
                     out(&f.name, &folder)?;
                 }
@@ -224,7 +224,7 @@ impl Piece {
                     run("/usr/bin/tar", &["-xzf".as_ref(), file.as_os_str(), "-C".as_ref(), tmp.as_os_str()])?;
                     let from = tmp.join(&folder);
                     if !from.is_dir() {
-                        return Err(format!("{}: l'archivio non contiene {folder}", f.name));
+                        return Err(earendel_i18n::trf!("{}: l'archivio non contiene {}", f.name, folder));
                     }
                     write_crate_checksums(&from, &f.sha256)?;
                     out(&folder, &from)?;
@@ -241,7 +241,7 @@ impl Piece {
                     for entry in take {
                         let from = tmp.join(root).join(entry);
                         if !from.exists() {
-                            return Err(format!("{}: l'archivio non contiene {root}/{entry}", f.name));
+                            return Err(earendel_i18n::trf!("{}: l'archivio non contiene {}/{}", f.name, root, entry));
                         }
                         out(entry, &from)?;
                     }
@@ -270,7 +270,7 @@ impl Piece {
             crate::mirror::write_packuments(&dir, &self.meta)?;
         }
         if !self.has(&dir) {
-            return Err(format!("{}: dopo il download manca qualcosa di {:?}", self.id, self.needs));
+            return Err(earendel_i18n::trf!("{}: dopo il download manca qualcosa di {}", self.id, format!("{:?}", self.needs)));
         }
         std::fs::write(dir.join(".verified"), self.fingerprint()).map_err(|e| e.to_string())?;
         if dir != place {

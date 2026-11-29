@@ -4,7 +4,7 @@
 //!
 //! The route memo (`_ROUTES` in Python) is explicit state: [`Routes`].
 
-use earendel_i18n::tr;
+use earendel_i18n::{tr, trf};
 use crate::py::{self, get, list, truthy};
 use pycompat::pyre;
 use pycompat::re::{escape, Re, I, S};
@@ -23,6 +23,36 @@ Earendel sceglie una workspace locale controllata.";
 
 pub const CLARIFIED_LABEL: &str = "\n\nRisposte dell’utente alle domande:\n";
 pub const FOLLOW_LABEL: &str = "\n\nRichiesta successiva dell’utente:\n";
+/// [`CLARIFIED_LABEL`] and [`FOLLOW_LABEL`] in the English app: the job's model reads the labels in
+/// Earendel's language; a request joined in either language is read back (a chat keeps both).
+pub const CLARIFIED_LABEL_EN: &str = "\n\nThe person's answers to the questions:\n";
+pub const FOLLOW_LABEL_EN: &str = "\n\nThe person's next request:\n";
+
+/// The follow-up label to join requests with, in Earendel's language.
+pub fn follow_label() -> &'static str {
+    earendel_i18n::pick(FOLLOW_LABEL, FOLLOW_LABEL_EN)
+}
+
+/// The answers label to join a request with, in Earendel's language.
+pub fn clarified_label() -> &'static str {
+    earendel_i18n::pick(CLARIFIED_LABEL, CLARIFIED_LABEL_EN)
+}
+
+/// The last follow-up label in `request`, either language: (where, its length).
+pub fn last_follow(request: &str) -> Option<(usize, usize)> {
+    [FOLLOW_LABEL, FOLLOW_LABEL_EN].iter().filter_map(|l| request.rfind(l).map(|at| (at, l.len()))).max_by_key(|(at, _)| *at)
+}
+
+/// `request` before its first follow-up label (either language), or all of it.
+pub fn before_follow(request: &str) -> &str {
+    let first = [FOLLOW_LABEL, FOLLOW_LABEL_EN].iter().filter_map(|l| request.find(l)).min();
+    first.map_or(request, |at| &request[..at])
+}
+
+/// `request` after its last follow-up label (either language), or all of it.
+pub fn after_follow(request: &str) -> &str {
+    last_follow(request).map_or(request, |(at, len)| &request[at + len..])
+}
 
 fn dev_action() -> &'static Re {
     pyre!(concat!(r"\b(?:costruisc\w*|costruire|realizz\w*|implement\w*|svilupp\w*|",
@@ -409,10 +439,10 @@ pub fn inspection_requested(text: &str) -> bool {
 
 /// The message the person wrote last: a follow-up's own text; never answers to a project's questions.
 fn last_request(request: &str) -> Option<&str> {
-    if request.contains(CLARIFIED_LABEL) {
+    if request.contains(CLARIFIED_LABEL) || request.contains(CLARIFIED_LABEL_EN) {
         return None;
     }
-    request.rsplit(FOLLOW_LABEL).next()
+    Some(after_follow(request))
 }
 
 /// Keep narrow secondary source-preservation constraints out of selection.
@@ -680,7 +710,7 @@ pub fn contract(request: &str) -> Value {
     let request_value = py::s(request);
     result.insert("needs_migration".into(), Value::Bool(migration_requested(&request_value)));
     result.insert("source_readonly".into(), Value::Bool(source_verification_requested(&request_value)));
-    let continues = request.contains(FOLLOW_LABEL);
+    let continues = last_follow(request).is_some();
     result.insert("run_only".into(), Value::Bool(last_request(request).is_some_and(|r| run_only_in(r, continues) || inspection_requested(r))));
     result.insert("limit_s".into(), json!(DEVELOPER_LIMIT_S));
     result.insert("prerequisites".into(), prerequisites(runtime));
@@ -872,7 +902,7 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
     // What the person wrote decides, not a runtime the router guessed (wiped install, build a04c2a1c: a
     // space shooter routed with `runtime: python` became a tkinter program). In a follow-up the first
     // request decides, so a delivered script never turns into a page because a later message draws.
-    let first = request.split(FOLLOW_LABEL).next().unwrap_or(request);
+    let first = before_follow(request);
     let named_nothing = named_runtimes(&selection_str(request)).is_empty() && !unsupported().is_search(&selection_str(request));
     let runtime = if named_nothing && !result.contains_key("static_format") && visual_without_technology(first, route) {
         result.insert("static_format".into(), py::s("html"));
@@ -921,7 +951,7 @@ pub fn routed_contract(request: &str, route: &Value) -> Value {
         set_invalid(&mut result);
     } else if host_path().is_search(request) {
         let replaced = pyre!(concat!(r"(?:(?<!\w)/(?:Users|tmp|private|home|var|etc)(?:/|\b)|\b[A-Za-z]:[\\/])", r"\S*"))
-            .sub("una cartella della persona", request, 0);
+            .sub(earendel_i18n::pick("una cartella della persona", "a folder of the person's"), request, 0);
         result.insert("request_sha256".into(), py::s(&sha256_hex(replaced.as_bytes())));
         result.insert("request".into(), py::s(&replaced));
     }
@@ -1008,7 +1038,7 @@ pub fn continued_project(body: &Value, current: &str, route: &Value, routes: &Ro
     merged.insert("desktop".into(), Value::Bool(truthy(get(first, "desktop")) || truthy(get(route, "desktop"))));
     let mut texts: Vec<&str> = priors.iter().rev().map(|(t, _)| t.as_str()).collect();
     texts.push(current);
-    let mut result = routed_contract(&texts.join(FOLLOW_LABEL), &Value::Object(merged));
+    let mut result = routed_contract(&texts.join(follow_label()), &Value::Object(merged));
     if truthy(get(&result, "skill_error")) {
         return None;
     }
@@ -1022,7 +1052,7 @@ pub fn routed_request(body: &Value, current: &str, route: &Route, routes: &Route
     if let Some(original) = original {
         // Answers to a project's open questions (M1.8): the host's receipt supplied the original
         // request; the job continues from it plus the answers, and does not ask again.
-        let mut selected = routed_contract(&format!("{original}{CLARIFIED_LABEL}{current}"), &route.value);
+        let mut selected = routed_contract(&format!("{original}{}{current}", clarified_label()), &route.value);
         insert(&mut selected, "clarified", Value::Bool(true));
         return Some(selected);
     }
@@ -1055,11 +1085,11 @@ pub fn routed_request(body: &Value, current: &str, route: &Route, routes: &Route
                     "desktop".into(),
                     Value::Bool(truthy(get(&prior_route.value, "desktop")) || truthy(get(&route.value, "desktop"))),
                 );
-                routed_contract(&format!("{prior}{FOLLOW_LABEL}{current}"), &Value::Object(merged))
+                routed_contract(&format!("{prior}{}{current}", follow_label()), &Value::Object(merged))
             } else if excluded(&selection_str(&prior)) {
                 break;
             } else if explicit(&prior_value) {
-                contract(&format!("{prior}{FOLLOW_LABEL}{current}"))
+                contract(&format!("{prior}{}{current}", follow_label()))
             } else if follow().is_search(&selection_str(&prior)) {
                 continue;
             } else {
@@ -1116,7 +1146,7 @@ pub fn developer_request(body: &Value, use_routes: bool, routes: &Routes) -> Opt
                 break;
             }
             if explicit(&py::s(&prior)) {
-                let mut result = contract(&format!("{prior}{FOLLOW_LABEL}{current}"));
+                let mut result = contract(&format!("{prior}{}{current}", follow_label()));
                 // Never repeat a durable data migration from an ancestor or a
                 // bare continuation. The current request must ask for SQLite.
                 insert(&mut result, "needs_migration", Value::Bool(migration_requested(&current_value)));
@@ -1139,7 +1169,7 @@ pub fn developer_instruction(contract: &Value) -> String {
             _ => tr(DEVELOPER_INPUT_HELP).to_string(),
         };
     }
-    format!(
+    trf!(
         "Lavora sul progetto locale richiesto nella workspace controllata da Earendel. \
 Verifica prima i prerequisiti del runtime {}. \
 Non dichiarare sorgenti, build o avvio riusciti senza risultati verificati. \
@@ -1154,6 +1184,20 @@ Se manca un prerequisito, riporta il limite concreto e conserva il progetto disp
 mod tests {
     use super::*;
 
+    /// The English app joins a project's requests with English labels, and requests joined in either
+    /// language are read back (2026-11-29: «Richiesta successiva dell’utente» in the English job).
+    #[test]
+    fn follow_up_labels_are_english_in_the_english_app_and_read_in_both() {
+        earendel_i18n::FORCED.with(|f| f.set(Some(true)));
+        let (follow, clarified) = (follow_label(), clarified_label());
+        earendel_i18n::FORCED.with(|f| f.set(None));
+        assert_eq!((follow, clarified), (FOLLOW_LABEL_EN, CLARIFIED_LABEL_EN));
+        let mixed = format!("Crea uno script{FOLLOW_LABEL}add a flag{FOLLOW_LABEL_EN}run the tests");
+        assert_eq!(after_follow(&mixed), "run the tests");
+        assert_eq!(before_follow(&mixed), "Crea uno script");
+        assert_eq!(last_request(&format!("a{FOLLOW_LABEL_EN}b")), Some("b"));
+        assert_eq!(last_request(&format!("a{CLARIFIED_LABEL_EN}b")), None);
+    }
     fn develop(runtime: Value, graphical: bool) -> Value {
         json!({"route": "develop", "runtime": runtime, "graphical": graphical, "desktop": false, "source": "model"})
     }

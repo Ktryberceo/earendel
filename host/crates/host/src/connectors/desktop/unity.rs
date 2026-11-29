@@ -19,6 +19,7 @@
 //!   files are read from the person's `~/.unity-mcp` through a link.
 
 use super::{sha256_hex, Found, Plan, MAX_DOWNLOAD};
+use crate::language::{tr, trf};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -141,20 +142,20 @@ impl Project {
 /// `path` as a Unity project: a real folder (not a link) with Assets, ProjectSettings/ProjectVersion.txt
 /// and Packages/manifest.json; the package needs Unity 2021.3 or later.
 pub fn project(path: &Path) -> Result<Project, String> {
-    let path = std::fs::canonicalize(path).map_err(|_| "La cartella non esiste.".to_string())?;
-    let version = std::fs::read_to_string(path.join("ProjectSettings/ProjectVersion.txt")).map_err(|_| "Non è un progetto Unity: manca ProjectSettings/ProjectVersion.txt.".to_string())?;
+    let path = std::fs::canonicalize(path).map_err(|_| tr("La cartella non esiste.").to_string())?;
+    let version = std::fs::read_to_string(path.join("ProjectSettings/ProjectVersion.txt")).map_err(|_| tr("Non è un progetto Unity: manca ProjectSettings/ProjectVersion.txt.").to_string())?;
     if !path.join("Assets").is_dir() {
-        return Err("Non è un progetto Unity: manca la cartella Assets.".into());
+        return Err(tr("Non è un progetto Unity: manca la cartella Assets.").into());
     }
     let manifest = path.join("Packages/manifest.json");
     let packages_real = std::fs::symlink_metadata(path.join("Packages")).map(|m| m.file_type().is_dir()).unwrap_or(false);
     if !packages_real || !std::fs::symlink_metadata(&manifest).map(|m| m.file_type().is_file()).unwrap_or(false) {
-        return Err("Il progetto non ha Packages/manifest.json come file normale.".into());
+        return Err(tr("Il progetto non ha Packages/manifest.json come file normale.").into());
     }
     let editor = version.lines().find_map(|l| l.strip_prefix("m_EditorVersion:")).map(|v| v.trim().to_string()).unwrap_or_default();
     let numbers: Vec<u32> = editor.split(|c: char| !c.is_ascii_digit()).filter_map(|p| p.parse().ok()).take(2).collect();
     if numbers.len() == 2 && (numbers[0], numbers[1]) < (2021, 3) {
-        return Err(format!("Il progetto usa Unity {editor}: il connettore chiede Unity 2021.3 o successivo."));
+        return Err(trf!("Il progetto usa Unity {}: il connettore chiede Unity 2021.3 o successivo.", editor));
     }
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(Project { path, name, editor })
@@ -193,28 +194,30 @@ pub fn plan(app: &Found, project: &Project, root: &Path, home: &Path, installed:
     let pins = pins();
     let mut steps = Vec::new();
     if !installed {
-        steps.push(format!(
-            "Scarica MCP for Unity {VERSION} (CoplayDev, licenza MIT): il pacchetto per Unity da github.com e il server con i suoi {} pacchetti Python da PyPI, tutti alla versione fissata; controlla l'impronta SHA-256 di ogni file e si ferma se non corrisponde.",
+        steps.push(trf!(
+            "Scarica MCP for Unity {} (CoplayDev, licenza MIT): il pacchetto per Unity da github.com e il server con i suoi {} pacchetti Python da PyPI, tutti alla versione fissata; controlla l'impronta SHA-256 di ogni file e si ferma se non corrisponde.",
+            VERSION,
             pins.packages.len()
         ));
-        steps.push(format!(
+        steps.push(trf!(
             "Scrive pacchetto e server in {}. Il server gira in un recinto: legge solo i suoi file e il Python di Earendel, scrive solo nella sua cartella e si collega solo a Unity su 127.0.0.1 (porte 6400–6499). La telemetria di MCP for Unity è spenta.",
             tilde(root)
         ));
     }
-    steps.push(format!(
-        "Aggiunge una riga a {}: «{PACKAGE_ID}» dalla cartella di Earendel. Prima ne mette una copia in {}. Nient'altro del progetto viene toccato; Unity aggiornerà da sé packages-lock.json.",
+    steps.push(trf!(
+        "Aggiunge una riga a {}: «{}» dalla cartella di Earendel. Prima ne mette una copia in {}. Nient'altro del progetto viene toccato; Unity aggiornerà da sé packages-lock.json.",
         tilde(&project.manifest()),
+        PACKAGE_ID,
         tilde(&root.join("backups"))
     ));
-    steps.push("Arc potrà cercare oggetti e leggere la console da solo; ogni modifica alla scena, agli asset e agli script, e ogni codice C# o voce di menu da eseguire, ti verrà mostrata prima e partirà solo con il tuo sì. Gli strumenti che generano asset con servizi cloud non sono offerti.".into());
-    steps.push("«Disinstalla» toglie la riga dal manifest di ogni progetto e cancella la cartella del connettore.".into());
+    steps.push(tr("Arc potrà cercare oggetti e leggere la console da solo; ogni modifica alla scena, agli asset e agli script, e ogni codice C# o voce di menu da eseguire, ti verrà mostrata prima e partirà solo con il tuo sì. Gli strumenti che generano asset con servizi cloud non sono offerti.").into());
+    steps.push(tr("«Disinstalla» toglie la riga dal manifest di ogni progetto e cancella la cartella del connettore.").into());
     Plan {
         steps,
         then: vec![
-            format!("Apri «{}» in Unity {} e aspetta che importi il pacchetto.", project.name, app.version),
-            "Poi Window › MCP for Unity: scegli il trasporto «Stdio» e avvia il bridge.".into(),
-            "Se Unity propone di configurare altri client (Claude, Cursor…) o di installare uv o Roslyn, non serve per Earendel.".into(),
+            trf!("Apri «{}» in Unity {} e aspetta che importi il pacchetto.", project.name, app.version),
+            tr("Poi Window › MCP for Unity: scegli il trasporto «Stdio» e avvia il bridge.").into(),
+            tr("Se Unity propone di configurare altri client (Claude, Cursor…) o di installare uv o Roslyn, non serve per Earendel.").into(),
         ],
     }
 }
@@ -228,11 +231,11 @@ pub fn download(fetch: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Result<Vec<(
     for (name, url, sha256) in wanted {
         let body = fetch(url)?;
         if body.len() > MAX_DOWNLOAD {
-            return Err(format!("{name}: archivio troppo grande"));
+            return Err(trf!("{}: archivio troppo grande", name));
         }
         let digest = sha256_hex(&body);
         if digest != sha256 {
-            return Err(format!("{name} scaricato non corrisponde alla versione fissata (SHA-256 {digest})"));
+            return Err(trf!("{} scaricato non corrisponde alla versione fissata (SHA-256 {})", name, digest));
         }
         out.push((url.to_string(), body));
     }
@@ -246,17 +249,17 @@ pub fn lay_out(layout: &Layout, downloads: &[(String, Vec<u8>)], home: &Path) ->
     let work = layout.root.join(format!(".install-{}", super::super::oauth::random_token(8)));
     std::fs::create_dir(&work).map_err(|e| e.to_string())?;
     let outcome = (|| {
-        let (source, wheels) = downloads.split_first().ok_or("niente da installare")?;
+        let (source, wheels) = downloads.split_first().ok_or(tr("niente da installare"))?;
         let archive = work.join("source.tar.gz");
         std::fs::write(&archive, &source.1).map_err(|e| e.to_string())?;
         let ran = earendel_child::command("/usr/bin/tar").arg("-xzf").arg(&archive).arg("-C").arg(&work).arg("--no-same-owner").arg(SOURCE_PACKAGE).output().map_err(|e| e.to_string())?;
         if !ran.status.success() {
-            return Err(format!("archivio del pacchetto non leggibile: {}", String::from_utf8_lossy(&ran.stderr).trim()));
+            return Err(trf!("archivio del pacchetto non leggibile: {}", String::from_utf8_lossy(&ran.stderr).trim()));
         }
         let package = work.join(SOURCE_PACKAGE);
         super::no_links(&package)?;
         if !package.join("package.json").is_file() {
-            return Err("il pacchetto non ha package.json".into());
+            return Err(tr("il pacchetto non ha package.json").into());
         }
         let deps = work.join("deps");
         for (index, (url, bytes)) in wheels.iter().enumerate() {
@@ -287,13 +290,13 @@ pub fn lay_out(layout: &Layout, downloads: &[(String, Vec<u8>)], home: &Path) ->
 pub fn add_to_project(layout: &Layout, project: &Project) -> Result<(), String> {
     let manifest = project.manifest();
     let text = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
-    let mut value: Value = serde_json::from_str(&text).map_err(|_| "Packages/manifest.json non è JSON valido.".to_string())?;
+    let mut value: Value = serde_json::from_str(&text).map_err(|_| tr("Packages/manifest.json non è JSON valido.").to_string())?;
     let ours = format!("file:{}", layout.package().display());
-    let dependencies = value.as_object_mut().ok_or("manifest.json non è un oggetto")?.entry("dependencies").or_insert_with(|| json!({}));
-    let dependencies = dependencies.as_object_mut().ok_or("dependencies non è un oggetto")?;
+    let dependencies = value.as_object_mut().ok_or(tr("manifest.json non è un oggetto"))?.entry("dependencies").or_insert_with(|| json!({}));
+    let dependencies = dependencies.as_object_mut().ok_or(tr("dependencies non è un oggetto"))?;
     match dependencies.get(PACKAGE_ID).and_then(Value::as_str) {
         Some(existing) if existing == ours => return Ok(()),
-        Some(existing) => return Err(format!("Il progetto ha già {PACKAGE_ID} ({existing}): Earendel non lo sostituisce.")),
+        Some(existing) => return Err(trf!("Il progetto ha già {} ({}): Earendel non lo sostituisce.", PACKAGE_ID, existing)),
         None => {}
     }
     dependencies.insert(PACKAGE_ID.into(), json!(ours));
@@ -317,7 +320,7 @@ pub fn add_to_project(layout: &Layout, project: &Project) -> Result<(), String> 
 pub fn remove_from_project(layout: &Layout, project: &Path) -> Result<(), String> {
     let manifest = project.join("Packages/manifest.json");
     let Ok(text) = std::fs::read_to_string(&manifest) else { return Ok(()) };
-    let mut value: Value = serde_json::from_str(&text).map_err(|_| format!("{} non è JSON valido: togli a mano la riga {PACKAGE_ID}.", manifest.display()))?;
+    let mut value: Value = serde_json::from_str(&text).map_err(|_| trf!("{} non è JSON valido: togli a mano la riga {}.", manifest.display(), PACKAGE_ID))?;
     let ours = format!("file:{}", layout.package().display());
     let Some(dependencies) = value.get_mut("dependencies").and_then(Value::as_object_mut) else { return Ok(()) };
     if dependencies.get(PACKAGE_ID).and_then(Value::as_str) != Some(ours.as_str()) {
@@ -334,9 +337,9 @@ fn write_manifest(path: &Path, value: &Value) -> Result<(), String> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let real = |p: &Path, dir: bool| std::fs::symlink_metadata(p).map(|m| if dir { m.file_type().is_dir() } else { m.file_type().is_file() }).unwrap_or(false);
-    let packages = path.parent().ok_or("manifest senza cartella")?;
+    let packages = path.parent().ok_or(tr("manifest senza cartella"))?;
     if !real(packages, true) || !real(path, false) {
-        return Err(format!("{} non è un file normale in una cartella normale: Earendel non lo modifica.", path.display()));
+        return Err(trf!("{} non è un file normale in una cartella normale: Earendel non lo modifica.", path.display()));
     }
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())? + "\n";
     let temp = packages.join(format!(".manifest.json.earendel-{}", super::super::oauth::random_token(8)));
@@ -348,7 +351,7 @@ fn write_manifest(path: &Path, value: &Value) -> Result<(), String> {
     }
     if !real(packages, true) || !real(path, false) {
         let _ = std::fs::remove_file(&temp);
-        return Err(format!("{} è cambiato durante la scrittura: Earendel non lo modifica.", path.display()));
+        return Err(trf!("{} è cambiato durante la scrittura: Earendel non lo modifica.", path.display()));
     }
     std::fs::rename(&temp, path).map_err(|e| {
         let _ = std::fs::remove_file(&temp);

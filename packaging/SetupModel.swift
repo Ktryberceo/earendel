@@ -226,6 +226,7 @@ private func setupLine(_ line: String) -> String? {
     case "Questo file non è una copia di Earendel: scegli un file .earendel-backup.": return L("Questo file non è una copia di Earendel: scegli un file .earendel-backup.")
     case "Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.": return L("Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.")
     case "Una copia è già in corso.": return L("Una copia è già in corso.")
+    case "la chat non ha ancora un account": return L("la chat non ha ancora un account")
     // mac-setup.sh import_docker_chats: the conversations of the earlier install.
     case "Le conversazioni della versione precedente non sono ancora qui.": return L("Le conversazioni della versione precedente non sono ancora qui.")
     case "Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.":
@@ -357,6 +358,9 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("il file scaricato per \($0[0]) non corrisponde al checksum sha256 fissato (\($0[1]) di \($0[2]) byte, sha256:\($0[3]) invece di \($0[4])); l'ho scartato. Premi Riprova.") }),
     ("il manifest di %@ nel registro è sha256:%@, non quello fissato sha256:%@: non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.",  // i18n: keep, matched, not shown
      { L("il manifest di \($0[0]) nel registro è sha256:\($0[1]), non quello fissato sha256:\($0[2]): non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.") }),
+    // The reason inside «… non raggiungibile (…)» when the connection closed early (pull.rs `layer`).
+    ("connessione chiusa dopo %@ di %@ byte",  // i18n: keep, matched, not shown
+     { L("connessione chiusa dopo \($0[0]) di \($0[1]) byte") }),
     // 2026-11-26: the level that stands in while the planned one does not fit (prepare-models
     // `wait_for_level`), each level named with its model.
     ("Carico il livello più grande che entra adesso nella memoria libera…", { _ in L("Carico il livello più grande che entra adesso nella memoria libera…") }),  // i18n: keep, matched, not shown
@@ -387,6 +391,9 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
     ("Non sono riuscito a portarle nella chat: %@. Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente.",  // i18n: keep, matched, not shown
      { L("Non sono riuscito a portarle nella chat: \($0[0]). Riprovo al prossimo avvio; intanto la vecchia chat resta ferma e non si perde niente.") }),
     ("la chat non ha preso le conversazioni (%@)", { L("la chat non ha preso le conversazioni (\($0[0]))") }),  // i18n: keep, matched, not shown
+    // docker-chats' other reasons (docker_chats.rs, session.rs), inside «Non sono riuscito a portarle nella chat: …».
+    ("non riesco a spegnere la vecchia chat in Docker (%@): %@", { L("non riesco a spegnere la vecchia chat in Docker (\($0[0])): \($0[1])") }),  // i18n: keep, matched, not shown
+    ("non riesco a entrare nella chat (%@)", { L("non riesco a entrare nella chat (\($0[0]))") }),  // i18n: keep, matched, not shown
     // prepare-models watch: a load or an answer still pending, how long and what the engine says.
     ("Da %@: il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.",  // i18n: keep, matched, not shown
      { L("Da \($0[0]): il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.") }),

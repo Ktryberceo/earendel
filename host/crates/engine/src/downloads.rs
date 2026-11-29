@@ -237,7 +237,8 @@ pub fn disk_short(who: &str, need_gb: f64, free_gb: Option<f64>, floor_gb: f64) 
 /// a network failure or a stall is the registry's sentence (where, why, what to do, nothing lost),
 /// which the window translates; anything else names the file.
 pub fn hf_failure(file: &str, err: &str) -> String {
-    for lead in ["Hugging Face non ha risposto: ", "download interrotto: "] {
+    // Either language: the fetch errors follow Earendel's language (offer_downloads.rs, model_search.rs).
+    for lead in ["Hugging Face non ha risposto: ", "download interrotto: ", "Hugging Face did not answer: ", "download cut off: "] {
         if let Some(why) = err.strip_prefix(lead) {
             return format!("huggingface.co non raggiungibile ({}). Controlla la connessione a internet e premi Riprova: i dati già scaricati vengono riutilizzati.", why.trim());
         }

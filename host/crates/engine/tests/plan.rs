@@ -196,7 +196,7 @@ fn the_note_s_engine_log_line_is_english_in_either_language() {
     let log = note.log_line(41.23);
     earendel_i18n::FORCED.with(|c| c.set(None));
     assert!(chat.starts_with("Il modello Documenti non entra adesso in memoria"), "{chat}");
-    assert_eq!(log, "The model Documenti does not fit in memory right now: swap grew by 1.3 GB recently (it needs 3.8 GB, 0.0 are left)");
+    assert_eq!(log, "The model Documents does not fit in memory right now: swap grew by 1.3 GB recently (it needs 3.8 GB, 0.0 are left)");
     assert!(earendel_i18n::FORCED.with(|c| c.get()).is_none(), "the language is given back");
 }
 

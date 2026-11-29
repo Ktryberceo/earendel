@@ -57,20 +57,20 @@ fn not_a_head(gguf: &Path) -> Result<(), String> {
 /// Reads `file` as GGUF and works out its context and memory for `slots` at most `max_ctx`.
 pub fn check(file: &RoleFile, kv_cache: &str, slots: u32, max_ctx: u32) -> Result<Checked, String> {
     not_a_head(&file.gguf)?;
-    let meta = crate::gguf::metadata(&file.gguf).map_err(|e| format!("{}: non si legge come GGUF ({e})", file.gguf.display()))?;
-    let architecture = meta.get("general.architecture").and_then(Value::as_str).ok_or("il file GGUF non dice la sua architettura")?.to_string();
+    let meta = crate::gguf::metadata(&file.gguf).map_err(|e| earendel_i18n::trf!("{}: non si legge come GGUF ({})", file.gguf.display(), e))?;
+    let architecture = meta.get("general.architecture").and_then(Value::as_str).ok_or(earendel_i18n::tr("il file GGUF non dice la sua architettura"))?.to_string();
     let trained = meta.get(&format!("{architecture}.context_length")).and_then(Value::as_u64).unwrap_or(u64::from(max_ctx));
     let ctx = u32::try_from(trained.min(u64::from(max_ctx))).unwrap_or(max_ctx);
     let mut bytes = std::fs::metadata(&file.gguf).map_err(|e| e.to_string())?.len();
     if let Some(p) = &file.mmproj {
-        let projector = crate::gguf::metadata(p).map_err(|e| format!("{}: il proiettore delle immagini non si legge ({e})", p.display()))?;
+        let projector = crate::gguf::metadata(p).map_err(|e| earendel_i18n::trf!("{}: il proiettore delle immagini non si legge ({})", p.display(), e))?;
         if projector.get("general.architecture").and_then(Value::as_str) != Some("clip") {
-            return Err("il file delle immagini non è un proiettore (mmproj)".into());
+            return Err(earendel_i18n::tr("il file delle immagini non è un proiettore (mmproj)").into());
         }
         bytes += std::fs::metadata(p).map_err(|e| e.to_string())?.len();
     }
     bytes += check_draft(file, &architecture)?;
-    let kv = crate::gguf::kv_bytes(&meta, ctx, kv_cache).ok_or("il file GGUF non dice la forma della sua attenzione")?;
+    let kv = crate::gguf::kv_bytes(&meta, ctx, kv_cache).ok_or(earendel_i18n::tr("il file GGUF non dice la forma della sua attenzione"))?;
     let _ = slots;
     let gb_per_slot = kv as f64 / 1e9;
     let gb = bytes as f64 / 1e9 + gb_per_slot + BUFFERS_GB;
@@ -82,15 +82,15 @@ pub fn check(file: &RoleFile, kv_cache: &str, slots: u32, max_ctx: u32) -> Resul
 /// `<architecture>-assistant`) that declares its MTP layers (`<its arch>.nextn_predict_layers`). Its size, 0 without a head.
 pub fn check_draft(file: &RoleFile, architecture: &str) -> Result<u64, String> {
     let Some(head) = &file.draft else { return Ok(0) };
-    let meta = crate::gguf::metadata(head).map_err(|e| format!("{}: la testa MTP non si legge come GGUF ({e})", head.display()))?;
+    let meta = crate::gguf::metadata(head).map_err(|e| earendel_i18n::trf!("{}: la testa MTP non si legge come GGUF ({})", head.display(), e))?;
     let own = meta.get("general.architecture").and_then(Value::as_str).unwrap_or("");
     // ggml-org's heads: Qwen3.5's say the model's own architecture (`qwen35`), Gemma 4's say
     // `gemma4-assistant` for a `gemma4` model (both ran with accepted drafts, MTP-AB 2026-11-24).
     if own != architecture && own != format!("{architecture}-assistant") {
-        return Err(format!("la testa MTP è per l'architettura «{own}», il modello è «{architecture}»"));
+        return Err(earendel_i18n::trf!("la testa MTP è per l'architettura «{}», il modello è «{}»", own, architecture));
     }
     if meta.get(&format!("{own}.nextn_predict_layers")).and_then(Value::as_u64).unwrap_or(0) == 0 {
-        return Err(format!("{}: il file non dichiara uno strato MTP (nextn_predict_layers)", head.display()));
+        return Err(earendel_i18n::trf!("{}: il file non dichiara uno strato MTP (nextn_predict_layers)", head.display()));
     }
     std::fs::metadata(head).map(|m| m.len()).map_err(|e| e.to_string())
 }
@@ -157,8 +157,8 @@ pub const UBATCHES: [u32; 3] = [512, 256, 128];
 pub fn check_measured(file: &RoleFile, kv_cache: &str, max_ctx: u32, room_gb: Option<f64>, measure: Option<&Measure>) -> Result<Checked, String> {
     not_a_head(&file.gguf)?;
     let Some(measure) = measure else { return check(file, kv_cache, 1, max_ctx) };
-    let meta = crate::gguf::metadata(&file.gguf).map_err(|e| format!("{}: non si legge come GGUF ({e})", file.gguf.display()))?;
-    let architecture = meta.get("general.architecture").and_then(Value::as_str).ok_or("il file GGUF non dice la sua architettura")?.to_string();
+    let meta = crate::gguf::metadata(&file.gguf).map_err(|e| earendel_i18n::trf!("{}: non si legge come GGUF ({})", file.gguf.display(), e))?;
+    let architecture = meta.get("general.architecture").and_then(Value::as_str).ok_or(earendel_i18n::tr("il file GGUF non dice la sua architettura"))?.to_string();
     let trained = meta.get(&format!("{architecture}.context_length")).and_then(Value::as_u64).unwrap_or(u64::from(max_ctx));
     let top = u32::try_from(trained.min(u64::from(max_ctx))).unwrap_or(max_ctx);
     let mtp_layers = meta.get(&format!("{architecture}.nextn_predict_layers")).and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
@@ -180,7 +180,7 @@ pub fn check_measured(file: &RoleFile, kv_cache: &str, max_ctx: u32, room_gb: Op
         }
         smallest = measured.iter().min_by(|a, b| a.gb.total_cmp(&b.gb)).copied().or(smallest);
     }
-    let m = smallest.ok_or("llama-server non ha misurato il file")?;
+    let m = smallest.ok_or(earendel_i18n::tr("llama-server non ha misurato il file"))?;
     Ok(Checked { architecture, ctx: m.ctx, bytes, gb: m.gb, gb_per_slot: m.context_gb, ubatch: (m.ubatch != 512).then_some(m.ubatch), mtp_layers })
 }
 
@@ -194,7 +194,7 @@ pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, conte
         let s = p.display().to_string();
         (!s.contains('\n') && !s.contains(" ;") && !s.contains(" #")).then_some(s)
     };
-    let model = path_ok(&file.gguf).ok_or("percorso non utilizzabile")?;
+    let model = path_ok(&file.gguf).ok_or(earendel_i18n::tr("percorso non utilizzabile"))?;
     let dir = std::env::temp_dir().join(format!("earendel-measure-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let mut ini = String::from("version = 1\n\n[*]\nparallel = 1\nbatch-size = 512\nubatch-size = 512\nflash-attn = auto\nload-on-startup = false\n");
@@ -225,7 +225,7 @@ pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, conte
             .stderr(std::process::Stdio::null())
             .process_group(0)
             .spawn()
-            .map_err(|e| format!("llama-server non parte: {e}"))?
+            .map_err(|e| earendel_i18n::trf!("llama-server non parte: {}", e))?
     };
     let started = std::time::Instant::now();
     let mut out: Vec<Measured> = Vec::new();
@@ -262,7 +262,7 @@ pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, conte
             }
         }
         if child.try_wait().ok().flatten().is_some() {
-            failed.get_or_insert_with(|| "llama-server si è fermato durante la misura".into());
+            failed.get_or_insert_with(|| earendel_i18n::tr("llama-server si è fermato durante la misura").into());
         }
     }
     let pgid = child.id() as i32;
@@ -278,7 +278,7 @@ pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, conte
         return Err(why);
     }
     if out.len() < contexts.len() {
-        return Err("llama-server non ha misurato il file in tempo".into());
+        return Err(earendel_i18n::tr("llama-server non ha misurato il file in tempo").into());
     }
     out.sort_by_key(|m| (std::cmp::Reverse(m.ctx), std::cmp::Reverse(m.ubatch)));
     Ok(out)

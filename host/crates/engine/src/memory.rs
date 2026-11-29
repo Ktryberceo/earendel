@@ -127,8 +127,8 @@ pub fn room_for(need_gb: f64, free_gb: Option<f64>, macos_gb: Option<f64>, swap:
         (a, b) => a.or(b),
     };
     let (allowed, reason) = match (free, swap_growth_gb) {
-        (None, _) => (false, "macOS non ha detto quanta memoria è libera".to_string()),
-        (_, Some(g)) => (false, format!("lo swap è cresciuto di {} GB nell'ultimo minuto: il Mac sta già spostando memoria su disco", gb(g))),
+        (None, _) => (false, earendel_i18n::tr("macOS non ha detto quanta memoria è libera").to_string()),
+        (_, Some(g)) => (false, earendel_i18n::trf!("lo swap è cresciuto di {} GB nell'ultimo minuto: il Mac sta già spostando memoria su disco", gb(g))),
         (Some(f), None) if f < need_gb => (false, format!("libera adesso {} GB, ne servono {}", gb(f), gb(need_gb))),
         _ => (true, String::new()),
     };

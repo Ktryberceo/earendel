@@ -61,7 +61,7 @@ impl OpenWebUi {
         };
         let host = if host.is_empty() { "127.0.0.1".to_string() } else { host.to_ascii_lowercase() };
         if !LOCAL_HOSTS.contains(&host.as_str()) {
-            return Err("Il modulo parla solo con la chat su questo Mac.".into());
+            return Err(crate::language::tr("Il modulo parla solo con la chat su questo Mac.").into());
         }
         let port = if port.is_empty() { 47322 } else { port.parse::<u16>().map_err(|_| format!("Port could not be cast to integer value as {port:?}"))? };
         Ok(OpenWebUi { host, port })
@@ -259,7 +259,7 @@ fn read_chunked(stream: &mut TcpStream, mut data: Vec<u8>, deadline: Instant) ->
         out.extend_from_slice(&data[..size]);
         data.drain(..size + 2);
         if out.len() > 32 * 1024 * 1024 {
-            return Err(Io::Error(RtErr::value("risposta troppo lunga")));
+            return Err(Io::Error(RtErr::value(crate::language::tr("risposta troppo lunga"))));
         }
     }
 }

@@ -72,7 +72,7 @@ impl Host for HostApi {
             }
         };
         let res = http::request(self.addr, method, path, &headers, payload.as_deref(), timeout).map_err(|e| match e.kind() {
-            std::io::ErrorKind::ConnectionRefused => "Earendel non è aperto su questo Mac: aprilo e riprova.".to_string(),
+            std::io::ErrorKind::ConnectionRefused => crate::language::tr("Earendel non è aperto su questo Mac: aprilo e riprova.").to_string(),
             _ => format!("host unreachable: {e}"),
         })?;
         let content_type = res.headers.iter().find(|(k, _)| k == "content-type").map(|(_, v)| v.clone()).unwrap_or_default();
