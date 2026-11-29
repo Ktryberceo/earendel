@@ -1918,6 +1918,53 @@ fn notebook_edit_changes_one_cell_through_the_guarded_writer() {
     assert_eq!(crate::journal::effect("notebook_edit"), "files");
 }
 
+/// Review 2026-11-29: notebook_edit sent the whole notebook as one write, and the plan's 128 KiB cap
+/// on one message refused any notebook past it, though notebooks are sources up to 8 MiB past the
+/// strict level; the hint then sent the model to apply_edit on raw notebook JSON. The host builds this
+/// content itself: a notebook of several MiB is edited, and only the per-file size is a bound.
+#[test]
+fn notebook_edit_changes_a_notebook_past_one_messages_size() {
+    let notebook_of = |bytes: usize| {
+        let output = "x".repeat(bytes);
+        json!({"cells": [{"cell_type": "code", "execution_count": 1, "metadata": {}, "outputs": [{"output_type": "stream", "name": "stdout", "text": [output]}], "source": ["print(1)"]},
+                         {"cell_type": "markdown", "metadata": {}, "source": ["# Note"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 4}).to_string()
+    };
+    let edit_on = |level: &str, bytes: usize| {
+        let ws = MemWs::with(&[("big.ipynb", notebook_of(bytes).as_str()), ("main.py", "print('ok')\n")]);
+        *ws.level.lock().unwrap() = level.to_string();
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(80);
+        let arguments = job.tool_arguments("notebook_edit", &json!({"path": "big.ipynb", "cell": "2", "mode": "replace", "source": "# Notes"})).unwrap();
+        let answer = block(job.call_tool(&h, "notebook_edit", &arguments, 1)).unwrap().0.unwrap();
+        let written: Value = serde_json::from_str(&ws.files.lock().unwrap()["big.ipynb"]).unwrap();
+        (answer, written["cells"][1]["source"].clone())
+    };
+    // Just past one message (128 KiB), and near the most a source may hold (8 MiB).
+    for bytes in [130 * 1024, 7 * 1024 * 1024] {
+        let (answer, source) = edit_on("protected", bytes);
+        assert_eq!(answer["ok"], json!(true), "{bytes}: {answer}");
+        assert_eq!(source, json!(["# Notes"]), "{bytes}");
+    }
+    // At the strict level one file holds 128 KiB: refused with words about a notebook, not apply_edit.
+    let (answer, source) = edit_on("", 126 * 1024);
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(source, json!(["# Notes"]));
+    let ws = MemWs::with(&[("big.ipynb", notebook_of(126 * 1024).as_str())]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let arguments = job.tool_arguments("notebook_edit", &json!({"path": "big.ipynb", "cell": "2", "mode": "replace", "source": "y".repeat(8 * 1024)})).unwrap();
+    let answer = block(job.call_tool(&h, "notebook_edit", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(answer["reason"], json!("file_too_large"), "{answer}");
+    let words = answer.to_string();
+    assert!(words.contains("notebook") && words.contains("128 KiB") && !words.contains("apply_edit"), "{answer}");
+}
+
 /// A connected service as a job sees it: writes ask first; `allow` is the person's answer.
 struct WriteService {
     calls: Mutex<Vec<String>>,

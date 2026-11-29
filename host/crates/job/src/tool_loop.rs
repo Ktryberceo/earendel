@@ -2080,10 +2080,17 @@ impl Job {
     }
 
     pub fn write(&self, h: &Host<'_>, plan: &Value) -> JR<Option<Value>> {
+        self.write_plan(h, plan, false)
+    }
+
+    /// `host_built`: the host made the plan's content itself (notebook_edit), so one message's
+    /// bounds do not apply to it ([`dj::apply_host_built_changes`]).
+    fn write_plan(&self, h: &Host<'_>, plan: &Value, host_built: bool) -> JR<Option<Value>> {
         let support = self.st().support.clone();
         let cfg = self.cfg();
         let apply = Apply { support: &support, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: true };
-        match dj::apply_plan_changes(h.workspace, plan, &apply, &cfg) {
+        let applied = if host_built { dj::apply_host_built_changes(h.workspace, plan, &apply, &cfg) } else { dj::apply_plan_changes(h.workspace, plan, &apply, &cfg) };
+        match applied {
             Ok(()) => {}
             Err(error) if error.is("OSError") || error.is("ValueError") => {
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
@@ -2727,7 +2734,16 @@ impl Job {
                     return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("placeholder_content")), ("path", path)])), None));
                 }
                 let plan = dict(vec![("files", json!([{"path": path.clone(), "content": changed.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
-                if let Some(failure) = self.write(h, &plan)? {
+                if let Some(mut failure) = self.write_plan(h, &plan, true)? {
+                    if failure["reason"] == "file_too_large" {
+                        // Only the strict level's per-file size reaches here; the general words
+                        // (split the file, grow it with apply_edit) do not fit a notebook.
+                        let detail = format!(
+                            "With this change the notebook would pass the {} KiB one file may hold at the strict terminal level: keep the cell smaller, clear large outputs, or split the notebook in two.",
+                            self.cfg().ws.max_file_bytes / 1024
+                        );
+                        py::set(&mut failure, "detail", s(&detail));
+                    }
                     return Ok((Some(failure), None));
                 }
                 let notebook: Value = serde_json::from_str(&changed).unwrap_or(Value::Null);

@@ -253,6 +253,17 @@ fn str_len(v: &Value) -> usize {
 
 /// `validate_plan(value, *, migration_allowed=False)`.
 pub fn validate_plan(value: &Value, migration_allowed: bool, max_plan_bytes: usize) -> JR<Value> {
+    validate_plan_bounded(value, migration_allowed, Some(max_plan_bytes))
+}
+
+/// What one model message may carry: a file's whole content, or one side of an edit.
+const MAX_MESSAGE_CONTENT_BYTES: usize = 128 * 1024;
+
+/// [`validate_plan`]; with `max_plan_bytes` None the plan is the host's own (notebook_edit builds
+/// the whole notebook from one cell): neither the plan's size nor one content's is bounded by a
+/// message, only each file's size by the writer.
+fn validate_plan_bounded(value: &Value, migration_allowed: bool, max_plan_bytes: Option<usize>) -> JR<Value> {
+    let max_content = max_plan_bytes.map(|_| MAX_MESSAGE_CONTENT_BYTES).unwrap_or(usize::MAX);
     let required = ["files", "checks", "finish", "summary"];
     if !py::is_dict(value) {
         return Err(invalid_plan("$", "type_mismatch", vec![("allowed", json!(["object"]))]));
@@ -301,8 +312,8 @@ pub fn validate_plan(value: &Value, migration_allowed: bool, max_plan_bytes: usi
         if seen.contains(&path_key_v(item(entry, "path"))) {
             return Err(invalid_plan(&format!("{field}.path"), "duplicate_path", vec![]));
         }
-        if plan_bytes(item(entry, "content"), &format!("{field}.content"))? > 128 * 1024 {
-            return Err(invalid_plan(&format!("{field}.content"), "limit_exceeded", vec![("limits", json!({"max_bytes": 128 * 1024}))]));
+        if plan_bytes(item(entry, "content"), &format!("{field}.content"))? > max_content {
+            return Err(invalid_plan(&format!("{field}.content"), "limit_exceeded", vec![("limits", json!({"max_bytes": MAX_MESSAGE_CONTENT_BYTES}))]));
         }
         seen.insert(path_key_v(item(entry, "path")));
     }
@@ -359,8 +370,8 @@ pub fn validate_plan(value: &Value, migration_allowed: bool, max_plan_bytes: usi
             return Err(invalid_plan(&format!("{field}.new"), "type_mismatch", vec![("allowed", json!(["string"]))]));
         }
         for key in ["old", "new"] {
-            if plan_bytes(item(entry, key), &format!("{field}.{key}"))? > 128 * 1024 {
-                return Err(invalid_plan(&format!("{field}.{key}"), "limit_exceeded", vec![("limits", json!({"max_bytes": 128 * 1024}))]));
+            if plan_bytes(item(entry, key), &format!("{field}.{key}"))? > max_content {
+                return Err(invalid_plan(&format!("{field}.{key}"), "limit_exceeded", vec![("limits", json!({"max_bytes": MAX_MESSAGE_CONTENT_BYTES}))]));
             }
         }
         edit_paths.insert(key, (path.clone(), before.clone()));
@@ -395,7 +406,7 @@ pub fn validate_plan(value: &Value, migration_allowed: bool, max_plan_bytes: usi
         Err(error) if error.is("UnicodeEncodeError") => return Err(invalid_plan("$", "invalid_utf8", vec![])),
         Err(error) => return Err(error),
     };
-    if size > max_plan_bytes {
+    if let Some(max_plan_bytes) = max_plan_bytes.filter(|max| size > *max) {
         return Err(invalid_plan("$", "limit_exceeded", vec![("limits", json!({"max_bytes": max_plan_bytes}))]));
     }
     Ok(value.clone())
@@ -415,6 +426,19 @@ pub struct Apply<'a> {
 /// Preflight exact replacements, then commit using the existing guarded writer.
 pub fn apply_plan_changes(workspace: &dyn Workspace, plan: &Value, a: &Apply, cfg: &JobsConfig) -> JR<()> {
     validate_plan(plan, a.migration_allowed, cfg.max_plan_bytes)?;
+    apply_validated(workspace, plan, a, cfg)
+}
+
+/// [`apply_plan_changes`] for a plan the host built itself from a smaller request (notebook_edit:
+/// the whole notebook from one cell). What bounds a model's message does not apply (review
+/// 2026-11-29: a notebook past 128 KiB could not be edited); every other check does, the size of
+/// each file included.
+pub fn apply_host_built_changes(workspace: &dyn Workspace, plan: &Value, a: &Apply, cfg: &JobsConfig) -> JR<()> {
+    validate_plan_bounded(plan, a.migration_allowed, None)?;
+    apply_validated(workspace, plan, a, cfg)
+}
+
+fn apply_validated(workspace: &dyn Workspace, plan: &Value, a: &Apply, cfg: &JobsConfig) -> JR<()> {
     let files = py::list(item(plan, "files")).to_vec();
     let edits = py::list(item(plan, "edits")).to_vec();
     if a.source_readonly && (!files.is_empty() || !edits.is_empty()) {
