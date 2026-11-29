@@ -235,4 +235,73 @@ class FileTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result['file']['id'], 'existing')
         self.assertEqual(result['file']['name'], 'a.pdf')
 
+def conversation(*turns):
+    """A chat as the model reads it: the person's turns and Arc's answers in between."""
+    messages = []
+    for index, text in enumerate(turns):
+        messages.append({'role': 'user', 'content': text})
+        if index < len(turns) - 1:
+            messages.append({'role': 'assistant', 'content': 'Ecco una bozza della presentazione.'})
+    return messages
+
+
+SITE_TEXT = 'EARENDEL\nLa stella più lontana. La mente più vicina.\nArc sul tuo Mac — un assistente locale.\n\n1. Cos\'è Earendel\nArc scrive codice.'
+
+
+class OrdinaryFileRequestTests(unittest.IsolatedAsyncioTestCase):
+    """Live 2026-11-29 (chat 37c30017): asked in ordinary words for a PDF built from earendel.io, the
+    model fetched the page and called write_file three times; each call was refused («this turn does
+    not ask for an explicit creation») because the router was unavailable and the keyword rules did not
+    know «scrivi», «scrivermi» or «farlo»."""
+
+    async def asyncSetUp(self):
+        writer.WRITTEN.clear()
+        writer.IN_FLIGHT.clear()
+
+    # The person's own words that night, then the same kind of request in English and for other formats.
+    CASES = [
+        (conversation('mi scrivi un pdf con una presentazione carina di questo progetto earendel? cercalo sul web se non riesci a sapere in che contesto sei',
+                      'earendel.io dovresti consultare e scrivermi ora il pdf'), 'Earendel-presentazione.pdf'),
+        (conversation('mi scrivi un pdf con una presentazione carina di questo progetto earendel?',
+                      'earendel.io dovresti consultare e scrivermi ora il pdf', 'hey puoi scrivermelo tu il pdf?',
+                      'ce la fai o no a farlo un pdf?'), 'Earendel-presentazione.pdf'),
+        (conversation('Could you put together a nice PDF presentation of earendel.io for me?'), 'earendel.pdf'),
+        (conversation('Read earendel.io and turn it into a Word document'), 'earendel.docx'),
+        (conversation('mi metti in un foglio Excel i modelli che trovi su earendel.io?'), 'modelli.xlsx'),
+        (conversation('Summarise what we said in a text file'), 'summary.txt'),
+        (conversation('Riassumi quello che ci siamo detti.', 'ok, adesso me lo dai come documento da scaricare?'), 'riassunto.md'),
+    ]
+
+    async def test_a_file_asked_in_ordinary_words_is_created_whatever_the_inlet_decided(self):
+        stored = []
+        async def store(name, data, user):
+            stored.append(name)
+            return 'file-' + str(len(stored))
+        for messages, name in self.CASES:
+            for contract_value in (None, False):
+                with self.subTest(request=messages[-1]['content'], contract=contract_value):
+                    writer.WRITTEN.clear()
+                    meta = {'message_id': 'reply-' + name, 'chat_id': 'chat', 'earendel_file_contract': contract_value}
+                    with patch.object(writer, 'store', store):
+                        result = await writer.Tools().write_file(name, SITE_TEXT, __user__={'id': 'user'},
+                                                                 __metadata__=meta, __messages__=messages)
+                    self.assertTrue(json.loads(result)['ok'], result)
+                    self.assertEqual(stored[-1], name)
+
+    def test_the_inlet_reads_these_requests_as_no_file_when_the_router_said_chat_or_was_silent(self):
+        """Why the refusal came: the contract the inlet stores is None for these wordings. The writer
+        must not depend on it for an ordinary file."""
+        for messages, _name in self.CASES[:2]:
+            current = messages[-1]['content']
+            routed = {'messages': messages, 'earendel_route': {'route': 'chat',
+                      'text_sha256': hashlib.sha256(current.encode()).hexdigest()}}
+            with self.subTest(request=current):
+                self.assertIsNone(contract.requested_file(routed))
+
+    async def test_no_refusal_tells_the_person_to_ask_again_in_a_new_turn(self):
+        source = Path(writer.__file__).read_text(encoding='utf-8')
+        for words in ('nuovo turno', 'new turn', 'explicit creation', 'creazione esplicita'):
+            self.assertNotIn(words, source)
+
+
 if __name__ == '__main__': unittest.main()

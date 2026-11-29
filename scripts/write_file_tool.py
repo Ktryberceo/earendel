@@ -221,7 +221,6 @@ ENGLISH = {
     NO_ENGINE: "Earendel's table engine is not answering now. Give no figures: tell the person the table could not be queried.",
     UNPREPARED: 'I cannot prepare the table: {}. Tell the person in these words and give no figures.',
     'Non ho creato il file: manca il contenuto completo.': 'I did not create the file: the complete content is missing.',
-    'Non ho creato il file: questo turno non richiede una creazione esplicita.': 'I did not create the file: this turn does not ask for an explicit creation.',
     "Non ho creato il file: manca l'utente della chat.": "I did not create the file: the chat's user is missing.",
     NOT_SAVED: 'I did not create the file: saving in the chat failed.',
     'Non ho creato niente: serve un nome di file, per esempio nota.txt.': 'I created nothing: a file name is needed, for example note.txt.',
@@ -391,8 +390,9 @@ class Tools:
                 return denied('input_mismatch')
         if not isinstance(path, str) or not isinstance(content, str):
             return denied('input_mismatch') if guarded else say('Non ho creato il file: manca il contenuto completo.')
-        if isinstance(__metadata__, dict) and 'earendel_file_contract' in __metadata__ and not __metadata__['earendel_file_contract']:
-            return say('Non ho creato il file: questo turno non richiede una creazione esplicita.')
+        # No refusal from the wording of the person's message: the model's call is the request in a
+        # generic turn (live 2026-11-29: «scrivermi ora il pdf» was refused three times while the router
+        # was unavailable, and the model told the person to ask again). Skill turns stay bound above.
         try:
             if guarded and skill['skill_id'] == FRONTEND_ID:
                 name, payload = skill['name'], render_prototype(content, skill)
