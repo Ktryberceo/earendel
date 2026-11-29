@@ -1452,6 +1452,8 @@ except (SyntaxError, ValueError) as e:
                 } else {
                     let rest = beside.iter().cloned().chain([crate::terminal::SYSTEM_PATH.to_owned()]).collect::<Vec<_>>().join(":");
                     env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, Some(&shims), &rest)));
+                    // git's --global settings and identity last from one command to the next.
+                    env_set.extend(crate::terminal::git_config(&self.root).map(|config| ("GIT_CONFIG_GLOBAL".to_owned(), config)));
                     let vendor = crate::toolchains::offline_packages()
                         .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
                         .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());

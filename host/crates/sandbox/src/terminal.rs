@@ -212,6 +212,47 @@ pub fn person_path() -> String {
 /// terminal has the person's whole PATH.
 pub const SYSTEM_PATH: &str = "/usr/bin:/bin:/usr/sbin:/sbin";
 
+/// Where git keeps its `--global` settings for a project's protected commands: in the project's
+/// own temporary folder, which commands may write and every command of the project reads again
+/// (HOME is a private folder made for each command and removed after it, so `git commit` had no
+/// identity and `git config --global` was lost: audit 2026-11-29).
+pub const GIT_CONFIG: &str = ".earendel-tmp/git/config";
+
+/// The person's own git name and email (`git config --global` in their real home), asked once;
+/// a neutral identity when they have none.
+pub fn git_identity() -> (String, String) {
+    static IDENTITY: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+    IDENTITY
+        .get_or_init(|| {
+            let home = crate::workspace::home();
+            let ask = |key: &str| {
+                crate::host::run(&["/usr/bin/git", "config", "--global", "--get", key], Some(&[("PATH", "/usr/bin:/bin"), ("HOME", home.as_str())]), std::time::Duration::from_secs(5))
+                    .ok()
+                    .filter(|out| out.code == 0)
+                    .and_then(|out| String::from_utf8(out.stdout).ok())
+                    .map(|text| text.trim().to_owned())
+                    .filter(|text| !text.is_empty() && !text.contains('\n'))
+            };
+            (ask("user.name").unwrap_or_else(|| "Earendel".into()), ask("user.email").unwrap_or_else(|| "earendel@localhost".into()))
+        })
+        .clone()
+}
+
+/// The value of `GIT_CONFIG_GLOBAL` for a protected command in `root`: [`GIT_CONFIG`], made with the
+/// person's identity ([`git_identity`]) the first time and kept as commands leave it. None when it
+/// cannot be made (git then behaves as before).
+pub fn git_config(root: &crate::fsops::Root) -> Option<String> {
+    let path = root.path().join(GIT_CONFIG);
+    if !path.is_file() {
+        let (name, email) = git_identity();
+        let quote = |text: &str| text.replace('\\', "\\\\").replace('"', "\\\"");
+        let text = format!("[user]\n\tname = \"{}\"\n\temail = \"{}\"\n", quote(&name), quote(&email));
+        root.mkdir(".earendel-tmp/git").ok()?;
+        root.atomic(GIT_CONFIG, text.as_bytes(), true, 0o600).ok()?;
+    }
+    Some(PyPath::new(&path.to_string_lossy()).as_string())
+}
+
 /// Scripts put among the shims so `pip` and `pytest` are always the project Python's, never
 /// Apple's or Homebrew's (two Pythons: 13 failed commands on 2026-11-26).
 pub fn python_shims() -> BTreeMap<&'static str, &'static str> {

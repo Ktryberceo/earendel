@@ -413,3 +413,16 @@ fn protected_commands_see_and_stop_their_own_processes_only() {
     assert!(alive, "a process of another sandbox was stopped: {report:?}");
     assert_eq!(report.stdout, "1\n", "{report:?}");
 }
+
+/// Audit 2026-11-29: `git commit` failed in the protected terminal ("Please tell me who you are"):
+/// HOME is a private folder made for each command and removed after it, so no identity could be
+/// set once. A commit works, and the history is there for the next command.
+#[test]
+fn protected_commands_commit_with_git_across_commands() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    workspace.write_file("main.py", "print(1)\n").unwrap();
+    let report = sh(&mut workspace, "git init -q && git add main.py && git commit -q -m first && echo committed");
+    assert_eq!(report.stdout, "committed\n", "{report:?}");
+    let report = sh(&mut workspace, "git log --format=%s && git config user.name >/dev/null && echo named");
+    assert_eq!(report.stdout, "first\nnamed\n", "{report:?}");
+}
