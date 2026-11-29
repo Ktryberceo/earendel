@@ -72,7 +72,7 @@ pub struct FacadeConfig {
     /// How long the model's server may send nothing once it has sent a piece of an answer ([`SILENCE_BETWEEN`]);
     /// before the first piece it may stay silent for a model load too (`load_timeout` + this). Past it
     /// the server is stuck, never slow: the request is stopped ([`http::Silence`]), whoever bounds it.
-    /// A slot that llama-server reports decoding counts as a piece ([`slot_working`]).
+    /// A slot that llama-server reports decoding counts as a piece ([`slot_work`]: only a decoded count that moved).
     pub silence_between: Duration,
     /// How long a streamed answer may send nothing before the relay looks whether llama-server still
     /// works on it ([`HEARTBEAT`]; tests shorten it).
@@ -2855,14 +2855,25 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                             }
                             http::Ended::Running => {}
                         }
-                        if slot_working(&inner, &id, &mut decoded) {
-                            // A slot still decoding is a server at work, not a stuck one: its silence
-                            // starts again (a long tool call's arguments may arrive in one piece).
-                            if let Some(w) = &watch {
-                                w.touch();
+                        match slot_work(&inner, &id, &mut decoded) {
+                            SlotWork::Decoding => {
+                                // A slot still decoding is a server at work, not a stuck one: its silence
+                                // starts again (a long tool call's arguments may arrive in one piece).
+                                if let Some(w) = &watch {
+                                    w.touch();
+                                }
+                                out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                                last_sent = Instant::now();
                             }
-                            out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
-                            last_sent = Instant::now();
+                            SlotWork::Unreadable => {
+                                // Slots the relay cannot read show no work: the caller is not cut for
+                                // that, but the server's silence keeps counting, so a server that sends
+                                // nothing and shows no work is stopped at its silence limit (review
+                                // 2026-11-29: these heartbeats reset it and a stuck server ran forever).
+                                out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                                last_sent = Instant::now();
+                            }
+                            SlotWork::Idle => {}
                         }
                         continue;
                     }
@@ -2940,27 +2951,36 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
 /// frame ([`FacadeConfig::heartbeat`]; see the relay loop).
 pub const HEARTBEAT: Duration = Duration::from_secs(5);
 
-/// Whether llama-server's slot for `router_id` is decoding now: some slot is processing and the slots'
-/// decoded count changed since the last look (`last`). A tool call's arguments may come in one piece
-/// at the end; this is the sign that the model is still writing them.
-///
-/// Only a router that does not answer at all, or slots that say nothing is decoding, read as stopped.
-/// A /slots that answers in a shape the relay does not know (an HTTP error, no `is_processing`, a busy
-/// slot without `n_decoded`) leaves the relay unable to tell, and then it counts as working: a slow
-/// model is never cut because the engine's report could not be read (founder decision 2026-11-29;
-/// review 2026-11-29: the router's /slots?model= had not been seen on a running model).
-fn slot_working(inner: &Inner, router_id: &str, last: &mut Option<i64>) -> bool {
-    let Ok(answer) = router_call(inner, "GET", &format!("/slots?model={router_id}"), None, Some(Duration::from_secs(10))) else { return false };
+/// What llama-server's slots show for `router_id` while its answer sends nothing ([`slot_work`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SlotWork {
+    /// Some slot is processing and the slots' decoded count changed since the last look: the server
+    /// works (a tool call's arguments may come in one piece at the end).
+    Decoding,
+    /// The router does not answer, or the slots say nothing is decoding or nothing moved.
+    Idle,
+    /// /slots answered in a shape the relay does not know (an HTTP error, no JSON, no `is_processing`,
+    /// a busy slot without `n_decoded`): no sign of work, and none of a stop either.
+    Unreadable,
+}
+
+/// Whether llama-server's slot for `router_id` is decoding now (`last`: the decoded count of the last
+/// look). Only [`SlotWork::Decoding`] is work in progress and starts the server's silence again; a
+/// server that sends nothing and shows no work (stuck, or slots that cannot be read) is stopped at its
+/// silence limit like any other (founder decision 2026-11-29: a slow model is never cut, only a dead
+/// process is; review 2026-11-29: unreadable slots counted as work and a stuck server was never stopped).
+fn slot_work(inner: &Inner, router_id: &str, last: &mut Option<i64>) -> SlotWork {
+    let Ok(answer) = router_call(inner, "GET", &format!("/slots?model={router_id}"), None, Some(Duration::from_secs(10))) else { return SlotWork::Idle };
     let status = answer.status;
-    let Ok(body) = answer.read_all() else { return false };
+    let Ok(body) = answer.read_all() else { return SlotWork::Idle };
     if status != 200 {
-        return true;
+        return SlotWork::Unreadable;
     }
-    let Ok(slots) = serde_json::from_slice::<Value>(&body) else { return true };
-    let Some(all) = slots.as_array().filter(|all| all.iter().any(|s| s["is_processing"].is_boolean())) else { return true };
+    let Ok(slots) = serde_json::from_slice::<Value>(&body) else { return SlotWork::Unreadable };
+    let Some(all) = slots.as_array().filter(|all| all.iter().any(|s| s["is_processing"].is_boolean())) else { return SlotWork::Unreadable };
     let busy: Vec<&Value> = all.iter().filter(|s| s["is_processing"] == true).collect();
     if busy.is_empty() {
-        return false;
+        return SlotWork::Idle;
     }
     let decoded = |slot: &Value| -> Option<i64> {
         let next = &slot["next_token"];
@@ -2970,10 +2990,10 @@ fn slot_working(inner: &Inner, router_id: &str, last: &mut Option<i64>) -> bool 
             None => one(next),
         }
     };
-    let Some(now) = busy.iter().map(|s| decoded(s)).sum::<Option<i64>>() else { return true };
+    let Some(now) = busy.iter().map(|s| decoded(s)).sum::<Option<i64>>() else { return SlotWork::Unreadable };
     let moved = *last != Some(now);
     *last = Some(now);
-    moved
+    if moved { SlotWork::Decoding } else { SlotWork::Idle }
 }
 
 /// How long a question waits for the prewarm of its start (≤160 KB of text: ≈55K tokens at ≈400
