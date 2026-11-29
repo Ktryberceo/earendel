@@ -537,6 +537,11 @@ fn models_in(v: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// The catalog names of the models the router lists as loading now.
+fn loading_in(entries: &[Entry], router: &[(String, String)]) -> Vec<String> {
+    entries.iter().filter(|e| router.iter().any(|(id, status)| *id == e.router_id() && status == "loading")).map(|e| e.name.clone()).collect()
+}
+
 fn unload(inner: &Inner, id: &str) {
     if let Some(c) = &inner.cfg.slots {
         // Its chats are saved now, so a later question restores them.
@@ -3685,7 +3690,10 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             let cat = catalog_now(inner);
             let limited: Vec<&str> = cat.entries.iter().filter(|e| slots_of(inner, e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
             // Light yielded its room to Heavy (memory plan): Heavy routes and answers until both fit.
-            Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner)}))
+            // `loading`: the models the router is loading now, so setup follows a slow load (and
+            // knows the engine is still at work) instead of a clock of its own.
+            let loading = loading_in(&cat.entries, &router_models(inner).unwrap_or_default());
+            Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner), "loading": loading}))
         }
         ("POST", "/earendel/job/open") => {
             job_open(inner);
@@ -3774,6 +3782,23 @@ mod load_watch_tests {
         let mut w = LoadWatch { failed_before: false, loading_seen: false };
         assert!(w.step("m", listed(json!({"value": "loading"}))).is_none());
         assert!(w.step("m", listed(json!({"value": "unloaded"}))).is_some_and(|r| r.is_err()));
+    }
+}
+
+#[cfg(test)]
+mod loading_tests {
+    use super::loading_in;
+    use crate::catalog::{Catalog, Role};
+
+    /// `GET /earendel/slots` lists what the router is loading, by the names setup asks for.
+    #[test]
+    fn the_slots_answer_names_the_models_loading_now() {
+        let c = Catalog::pinned();
+        let light = c.entries.iter().find(|e| e.role == Role::Light).unwrap();
+        let heavy = c.entries.iter().find(|e| e.role == Role::Heavy).unwrap();
+        let router = vec![(light.router_id(), "loading".to_string()), (heavy.router_id(), "loaded".to_string()), ("other".to_string(), "loading".to_string())];
+        assert_eq!(loading_in(&c.entries, &router), vec![light.name.clone()]);
+        assert!(loading_in(&c.entries, &[]).is_empty());
     }
 }
 

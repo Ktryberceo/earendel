@@ -1909,6 +1909,10 @@
 "Nessun livello di Arc entra adesso nella memoria libera del Mac: %@. Chiudi le app che usano più memoria e premi Riprova." = "No level of Arc fits in the Mac's free memory now: %@. Quit the apps that use the most memory and click Try again.";
 "%@ ha bisogno di %@ GB, più dei %@ che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per %@ un modello più piccolo, poi premi Riprova." = "%@ needs %@ GB, more than the %@ this Mac gives Arc’s models: quitting apps is not enough. In Settings › Models choose a smaller model for %@, then click Try again.";
 "%@. Chiudi le app che usano più memoria e premi Riprova." = "%@. Quit the apps using the most memory and click Try again.";
+"Da %@: il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo." = "For %@: the engine is still loading it. I wait as long as the engine works, with no time limit.";
+"Da %@: il motore ci sta lavorando. Aspetto la sua risposta, senza limite di tempo." = "For %@: the engine is working on it. I wait for its answer, with no time limit.";
+"Da %@: il motore non risponde adesso. Aspetto la sua risposta." = "For %@: the engine is not answering right now. I am waiting for its answer.";
+"il motore dei modelli si è fermato mentre caricava %@ (il registro è in Application Support/Earendel/engine.log)" = "the model engine stopped while it was loading %@ (its log is in Application Support/Earendel/engine.log)";
 "%@ pronto." = "%@ ready.";
 "troppo grande per la memoria di questo Mac: non lo scarico" = "too large for this Mac's memory: not downloaded";
 "si scarica quando lo scegli" = "downloaded when you choose it";

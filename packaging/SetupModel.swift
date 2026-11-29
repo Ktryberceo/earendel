@@ -373,6 +373,16 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
     ("%@ si scarica in background: intanto rispondo con %@, poi %@ prende il suo posto da solo.",  // i18n: keep, matched, not shown
      { L("\($0[0]) si scarica in background: intanto rispondo con \($0[1]), poi \($0[2]) prende il suo posto da solo.") }),
     ("%@ pronto.", { L("\($0[0]) pronto.") }),  // i18n: keep, matched, not shown
+    // prepare-models watch: a load or an answer still pending, how long and what the engine says.
+    ("Da %@: il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.",  // i18n: keep, matched, not shown
+     { L("Da \($0[0]): il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.") }),
+    ("Da %@: il motore ci sta lavorando. Aspetto la sua risposta, senza limite di tempo.",  // i18n: keep, matched, not shown
+     { L("Da \($0[0]): il motore ci sta lavorando. Aspetto la sua risposta, senza limite di tempo.") }),
+    ("Da %@: il motore non risponde adesso. Aspetto la sua risposta.",  // i18n: keep, matched, not shown
+     { L("Da \($0[0]): il motore non risponde adesso. Aspetto la sua risposta.") }),
+    // prepare-models ready: the engine died while it loaded a model.
+    ("il motore dei modelli si è fermato mentre caricava %@ (il registro è in Application Support/Earendel/engine.log)",  // i18n: keep, matched, not shown
+     { L("il motore dei modelli si è fermato mentre caricava \($0[0]) (il registro è in Application Support/Earendel/engine.log)") }),
     // prepare-models too_big: a level larger than all the memory this Mac gives the models.
     ("%@ ha bisogno di %@ GB, più dei %@ che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per %@ un modello più piccolo, poi premi Riprova.",  // i18n: keep, matched, not shown
      { L("\($0[0]) ha bisogno di \($0[1]) GB, più dei \($0[2]) che questo Mac dà ai modelli di Arc: chiudere le app non basta. In Impostazioni › Modelli scegli per \($0[3]) un modello più piccolo, poi premi Riprova.") }),
