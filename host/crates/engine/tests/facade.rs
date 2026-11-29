@@ -1390,55 +1390,94 @@ fn on_the_chat_page_every_tool_round_counts_toward_the_answer() {
 }
 
 /// Live test final26 (docs/measurements/2026-11-final26-web-timing.md): one fetched page added about
-/// 2.5k tokens and 10 s of prompt, and nothing limited the pages of one answer. The engine keeps two
-/// pages of 4000 characters per turn; a third page is replaced by a note, and after two pages
-/// fetch_url is no longer offered (search_web still is). Earlier turns do not count.
+/// 2.5k tokens and 10 s of prompt, and nothing limited the pages of one answer. Audit 2026-11-29: the
+/// fix kept two pages of 4,000 characters for every model and cut the rest with nothing said (that
+/// old expectation was the defect). Now the pages of one answer take a quarter of the served context
+/// (Light at 32K: about 5,000 characters each; a level at 256K: Open WebUI's 40,000), at most five;
+/// a sixth is replaced by a note and fetch_url is no longer offered; earlier turns do not count; and
+/// the answer opens by saying which pages of the latest round were cut or not read.
 #[test]
-fn a_chat_answer_reads_at_most_two_pages_of_four_thousand_characters() {
-    let w = world(vec!["qwen3.5-9b"]);
+fn a_chat_answer_reads_its_pages_by_the_served_context_and_says_what_it_cut() {
+    use earendel_host::chat_server::{chat_page_chars, CHAT_PAGE_CHARS};
+    let w = world_with(vec!["qwen3.5-9b", "qwen3.6-35b-coding"], |c| {
+        for e in c.catalog.entries.iter_mut().filter(|e| e.name == "qwen3.5:9b") {
+            e.ctx = earendel_engine::catalog::LIGHT_CTX;
+        }
+    });
+    // The shipped Light is served at LIGHT_CTX (32K).
+    let pinned = earendel_engine::catalog::Catalog::pinned();
+    assert_eq!(pinned.entries.iter().find(|e| e.name == "qwen3.5:9b").map(|e| e.ctx), Some(earendel_engine::catalog::LIGHT_CTX));
+    let light = chat_page_chars(earendel_engine::catalog::LIGHT_CTX);
+    assert!((4_000..6_000).contains(&light) && chat_page_chars(262_144) == CHAT_PAGE_CHARS, "{light}");
     let tools = json!([
         {"type": "function", "function": {"name": "search_web", "parameters": {"type": "object", "properties": {}}}},
         {"type": "function", "function": {"name": "fetch_url", "parameters": {"type": "object", "properties": {}}}}
     ]);
-    let page = |c: char| c.to_string().repeat(10_000);
+    let page = |c: char, n: usize| c.to_string().repeat(n);
     let fetch = |id: &str| json!({"id": id, "function": {"name": "fetch_url", "arguments": {"url": "https://example.org"}}});
     let earlier = vec![
         json!({"role": "user", "content": "domanda di prima"}),
         json!({"role": "assistant", "content": "", "tool_calls": [fetch("old1"), fetch("old2")]}),
-        json!({"role": "tool", "tool_call_id": "old1", "content": page('o')}),
-        json!({"role": "tool", "tool_call_id": "old2", "content": page('o')}),
+        json!({"role": "tool", "tool_call_id": "old1", "content": page('o', 10_000)}),
+        json!({"role": "tool", "tool_call_id": "old2", "content": page('o', 10_000)}),
         json!({"role": "assistant", "content": "risposta di prima"}),
         json!({"role": "user", "content": "e adesso?"}),
     ];
     let sent = |w: &World| w.seen.lock().unwrap().iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").map(|(_, _, b)| b.clone()).unwrap();
     let names = |b: &Value| b["tools"].as_array().map(|t| t.iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()).unwrap_or_default();
     let tool_texts = |b: &Value| b["messages"].as_array().unwrap().iter().filter(|m| m["role"] == "tool").map(|m| m["content"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    let ask = |model: &str, messages: &Vec<Value>| {
+        let (_, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": model, "stream": false, "messages": messages, "tools": tools})));
+        serde_json::from_slice::<Value>(&body).unwrap()["message"]["content"].as_str().unwrap_or("").to_string()
+    };
 
-    // One page in this turn: cut to 4000 characters, fetch_url still offered.
+    // Light, one page: cut to Light's page size, fetch_url still offered, and the answer says so.
     let mut one = earlier.clone();
     one.push(json!({"role": "assistant", "content": "", "tool_calls": [fetch("a")]}));
-    one.push(json!({"role": "tool", "tool_call_id": "a", "content": page('a')}));
-    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": one, "tools": tools})));
+    one.push(json!({"role": "tool", "tool_call_id": "a", "content": page('a', 10_000)}));
+    let answer = ask("qwen3.5:9b", &one);
     let b = sent(&w);
     assert_eq!(names(&b), ["search_web", "fetch_url"], "{b}");
     let texts = tool_texts(&b);
     assert_eq!(texts[0].chars().count(), 10_000, "an earlier turn's page is left as it was");
-    assert!(texts[2].starts_with(&"a".repeat(4000)) && !texts[2].contains(&"a".repeat(4001)), "{}", texts[2].len());
+    assert!(texts[2].starts_with(&page('a', light)) && !texts[2].contains(&page('a', light + 1)), "{}", texts[2].len());
+    assert!(answer.starts_with("_Di 1 pagina web ho letto solo l'inizio") && answer.contains("chiedi della parte"), "{answer}");
 
-    // Three pages in one round: two kept (cut), the third replaced, fetch_url no longer offered.
-    let mut three = earlier.clone();
-    three.push(json!({"role": "assistant", "content": "", "tool_calls": [fetch("a"), fetch("b"), fetch("c")]}));
-    for (id, c) in [("a", 'a'), ("b", 'b'), ("c", 'c')] {
-        three.push(json!({"role": "tool", "tool_call_id": id, "content": page(c)}));
+    // Six pages in one round: five kept (cut), the sixth replaced, fetch_url no longer offered.
+    let mut six = earlier.clone();
+    let ids = ["a", "b", "c", "d", "e", "f"];
+    six.push(json!({"role": "assistant", "content": "", "tool_calls": ids.iter().map(|i| fetch(i)).collect::<Vec<_>>()}));
+    for id in ids {
+        six.push(json!({"role": "tool", "tool_call_id": id, "content": page(id.chars().next().unwrap(), 10_000)}));
     }
-    request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.5:9b", "stream": false, "messages": three, "tools": tools})));
+    let answer = ask("qwen3.5:9b", &six);
     let b = sent(&w);
     assert_eq!(names(&b), ["search_web"], "{b}");
     let texts = tool_texts(&b);
-    assert!(texts[2].starts_with(&"a".repeat(4000)) && texts[2].chars().count() < 4100);
-    assert!(texts[3].starts_with(&"b".repeat(4000)) && texts[3].chars().count() < 4100);
-    assert!(!texts[4].contains("ccc") && texts[4].chars().count() < 300, "the third page does not reach the model: {}", texts[4].len());
-    assert!(texts[4].contains("2 pages"), "{}", texts[4]);
+    for t in &texts[2..7] {
+        assert!(t.chars().count() < light + 40, "{}", t.len());
+    }
+    assert!(!texts[7].contains("fff") && texts[7].contains("5 pages"), "{}", texts[7]);
+    assert!(answer.contains("Di 5 pagine web") && answer.contains("1 pagina web non è stata letta: una risposta ne legge al massimo 5."), "{answer}");
+
+    // Heavy at 256K: a 30,000-character page is read whole, with no note; a page Open WebUI already
+    // cut at its own size is kept as it is and named.
+    let mut whole = earlier.clone();
+    whole.push(json!({"role": "assistant", "content": "", "tool_calls": [fetch("a"), fetch("b")]}));
+    whole.push(json!({"role": "tool", "tool_call_id": "a", "content": page('a', 30_000)}));
+    whole.push(json!({"role": "tool", "tool_call_id": "b", "content": format!("{}\n\n[Content truncated...]", page('b', CHAT_PAGE_CHARS))}));
+    let answer = ask("qwen3.6:35b-coding", &whole);
+    let texts = tool_texts(&sent(&w));
+    assert_eq!(texts[2].chars().count(), 30_000);
+    assert!(texts[3].ends_with("[Content truncated...]") && texts[3].starts_with(&page('b', CHAT_PAGE_CHARS)));
+    assert!(answer.starts_with("_Di 1 pagina web ho letto solo l'inizio"), "{answer}");
+
+    // A later round of the same answer: the earlier round's cut page was noted then, not again.
+    let mut later = one.clone();
+    later.push(json!({"role": "assistant", "content": "", "tool_calls": [fetch("z")]}));
+    later.push(json!({"role": "tool", "tool_call_id": "z", "content": "breve"}));
+    let answer = ask("qwen3.5:9b", &later);
+    assert!(!answer.contains("pagina web"), "{answer}");
 }
 
 /// Live test final20: a developer job is one long turn of tool calls; the cap took its tools away

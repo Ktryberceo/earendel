@@ -22,6 +22,17 @@ pub static EN: &[(&str, &str)] = &[
     ("La richiesta non è riuscita.", "The request failed."),
     ("Il progetto non è stato completato e verificato. Non dichiaro una build o un avvio riuscito.",
      "The project was not completed and verified. I do not claim a successful build or launch."),
+    // engine/src/facade.rs (limit_pages)
+    ("Di 1 pagina web ho letto solo l'inizio: il resto non entrava in questa risposta.",
+     "Of 1 web page I read only the beginning: the rest did not fit in this answer."),
+    ("Di {} pagine web ho letto solo l'inizio: il resto non entrava in questa risposta.",
+     "Of {} web pages I read only the beginning: the rest did not fit in this answer."),
+    ("1 pagina web non è stata letta: una risposta ne legge al massimo {}.",
+     "1 web page was not read: one answer reads at most {}."),
+    ("{} pagine web non sono state lette: una risposta ne legge al massimo {}.",
+     "{} web pages were not read: one answer reads at most {}."),
+    ("Se ti serve il resto, chiedi della parte che ti interessa in un nuovo messaggio.",
+     "If you need the rest, ask about the part you want in a new message."),
     // core/file_contract.rs, core/frontend_prototype.rs
     ("Per esportare il testo esatto, usa un solo blocco ```text con 1\u{2013}4096 byte UTF-8 e un nome come nota.txt (lettere, numeri, trattino o underscore).",
      "To export the exact text, use a single ```text block of 1\u{2013}4096 UTF-8 bytes and a name such as note.txt (letters, digits, hyphen or underscore)."),

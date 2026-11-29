@@ -34,16 +34,25 @@ pub const ENV_KEYS: [&str; 4] = ["WEBUI_SECRET_KEY", "WEBUI_ADMIN_EMAIL", "WEBUI
 /// it is larger than this.
 pub const LOG_LIMIT: u64 = 10 * 1024 * 1024;
 
-/// What the chat's fetched pages may add to one answer's prompt (live test final26,
-/// docs/measurements/2026-11-final26-web-timing.md). Heavy processed new prompt text at
-/// 371-471 tok/s in that run; one 8000-character page added ≈2560 tokens (≈3.1 characters per
-/// token) and 10 s of prompt, and nothing limited the pages. The fetched text of an answer is held to
-/// ≈7 s of prompt at the slowest measured speed: 7 s × 371 tok/s ≈ 2600 tokens ≈ 8000 characters,
-/// split as two pages (one source plus one check) of 4000 characters. Open WebUI cuts each page
-/// (`WEB_FETCH_MAX_CONTENT_LENGTH`); the engine cuts again and drops pages past the count
-/// (earendel-engine facade, `limit_pages`).
-pub const CHAT_PAGE_CHARS: usize = 4000;
-pub const CHAT_PAGES_PER_ANSWER: usize = 2;
+/// What the chat's fetched pages may add to one answer's prompt. Live test final26
+/// (docs/measurements/2026-11-final26-web-timing.md) held them to two pages of 4,000 characters, about
+/// 7 s of prompt on Heavy, and cut the rest of every page with nothing said (audit 2026-11-29): the
+/// fixed size now gives way to the served context. Open WebUI cuts a page at [`CHAT_PAGE_CHARS`]
+/// (`WEB_FETCH_MAX_CONTENT_LENGTH`, about ten printed pages); the engine (earendel-engine facade,
+/// `limit_pages`) keeps up to [`CHAT_PAGES_PER_ANSWER`] pages of [`chat_page_chars`] each, a quarter
+/// of the model's served context in all, and the answer says when a page was cut or not read.
+pub const CHAT_PAGE_CHARS: usize = 40_000;
+pub const CHAT_PAGES_PER_ANSWER: usize = 5;
+/// Characters per token of a fetched page (final26: one 8,000-character page added ≈ 2,560 tokens).
+pub const PAGE_CHARS_PER_TOKEN: f64 = 3.1;
+
+/// The characters each fetched page keeps for a model served with `ctx` tokens: the answer's pages
+/// take at most a quarter of the context, never more than Open WebUI hands on per page. Light at 32K:
+/// about 5,000; a level at 256K: the whole [`CHAT_PAGE_CHARS`].
+pub fn chat_page_chars(ctx: u32) -> usize {
+    let quarter = ctx as f64 / 4.0 * PAGE_CHARS_PER_TOKEN;
+    ((quarter / CHAT_PAGES_PER_ANSWER as f64) as usize).clamp(1_000, CHAT_PAGE_CHARS)
+}
 
 /// The model and key Open WebUI sends to the engine's `/v1/audio/*`: the engine serves loopback
 /// only and asks for no key (as Ollama's API), Open WebUI needs a value to send.
