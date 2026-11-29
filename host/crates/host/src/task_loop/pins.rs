@@ -45,6 +45,7 @@ pub fn budget_source(scripts: &Path, chat_num_ctx: i128) -> Res<String> {
     let budget = read_text(&scripts.join("context_budget.py"))?;
     let budget = budget.replacen("CHAT_NUM_CTX = 262144", &format!("CHAT_NUM_CTX = {chat_num_ctx}"), 1);
     let budget = budget.replacen("ARC_SYSTEM = \"\"", &format!("ARC_SYSTEM = {}", serde_json::to_string(crate::chat_context::ARC_SYSTEM).unwrap_or_default()), 1);
+    let budget = budget.replacen("ARC_SYSTEM_EN = \"\"", &format!("ARC_SYSTEM_EN = {}", serde_json::to_string(crate::chat_context::ARC_SYSTEM_EN).unwrap_or_default()), 1);
     let reasoning = reasoning.replacen("from calculator import answer_matches, extract\n", "", 1);
     let reasoning = reasoning.replacen("from file_contract import requested_file, file_instruction, FILE_FAILURE, restrict_text_export\n", "", 1);
     let reasoning = drop_lines(&reasoning, &["from developer_intent import ", "from rea_intent import "]);

@@ -467,11 +467,16 @@ def add_system_note(body, note):
         messages.insert(0, {"role": "system", "content": note})
 
 
-# Arc's instructions; pin-chat-models writes FILE_SYSTEM here.
+# Arc's instructions; pin-chat-models writes FILE_SYSTEM here, and FILE_SYSTEM_EN (the same rules in
+# English, chat_context::ARC_SYSTEM_EN) in ARC_SYSTEM_EN: the filter picks one by Earendel's language.
 ARC_SYSTEM = ""
+ARC_SYSTEM_EN = ""
 DAYS = ("lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica")
 MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto",
           "settembre", "ottobre", "novembre", "dicembre")
+DAYS_EN = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+MONTHS_EN = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
+             "October", "November", "December")
 
 
 # Impostazioni › Chat (host/crates/host/src/arc_settings.rs writes the file's path here): the
@@ -484,6 +489,13 @@ PERSONALITIES = {
     "calorosa": "Personalità scelta dalla persona: calorosa. Apri con una frase di incoraggiamento rivolta alla persona, resta preciso e chiudi offrendo un aiuto in più.",
     "didattica": "Personalità scelta dalla persona: didattica. Spiega in passi numerati, ognuno con il suo perché, e chiudi con un esempio concreto.",
     "tecnica": "Personalità scelta dalla persona: tecnica. Usa i termini tecnici esatti e i nomi propri delle cose, senza analogie né frasi di cortesia.",
+}
+# The same lines when Earendel is in English (the host's PERSONALITIES_EN).
+PERSONALITIES_EN = {
+    "concisa": "Personality the person chose: concise. Answer in at most 40 words in all, with no introduction, lists or summary: only the answer.",
+    "calorosa": "Personality the person chose: warm. Open with a sentence of encouragement addressed to the person, stay precise and close by offering further help.",
+    "didattica": "Personality the person chose: teaching. Explain in numbered steps, each with its reason, and close with a concrete example.",
+    "tecnica": "Personality the person chose: technical. Use the exact technical terms and the proper names of things, without analogies or courtesy phrases.",
 }
 
 
@@ -503,7 +515,8 @@ def arc_choices():
 def personality_line(choices=None):
     """The personality the person chose, "" for Arc as it is."""
     choices = arc_choices() if choices is None else choices
-    return PERSONALITIES.get(choices.get("personality"), "")
+    lines = PERSONALITIES_EN if app_language() == "en" else PERSONALITIES
+    return lines.get(choices.get("personality"), "")
 
 
 def remind_personality(body, choices=None):
@@ -654,6 +667,10 @@ def today_line(now=None, zone=None):
         except Exception:
             now = datetime.now()
     # The coming days with their weekday (live final28k: «scade lunedì 3 novembre», a Tuesday).
+    if app_language() == "en":
+        coming = ", ".join(f"{DAYS_EN[(now + timedelta(days=d)).weekday()]} {(now + timedelta(days=d)).day}" for d in range(1, 8))
+        return (f"Today is {DAYS_EN[now.weekday()]} {now.day} {MONTHS_EN[now.month - 1]} {now.year}, "
+                f"time zone {zone}. Coming days: {coming}. For the exact time call get_current_timestamp.")
     coming = ", ".join(f"{DAYS[(now + timedelta(days=d)).weekday()]} {(now + timedelta(days=d)).day}" for d in range(1, 8))
     return (f"Oggi è {DAYS[now.weekday()]} {now.day} {MONTHS[now.month - 1]} {now.year}, "
             f"fuso orario {zone}. Prossimi giorni: {coming}. Per l'ora esatta chiama get_current_timestamp.")
@@ -682,7 +699,10 @@ def person_line(user=None, model=None):
         return ""
     if not isinstance(saved, dict) or not (model in LOCAL_MODELS or saved.get("cloud") is True):
         return ""
-    prompt = saved.get("prompt")
+    # The host writes the profile in both languages (personal_memory.rs `prompt`, `prompt_en`); a file
+    # an older host wrote has only the Italian one.
+    prompt = saved.get("prompt_en") if app_language() == "en" else None
+    prompt = prompt if isinstance(prompt, str) and prompt else saved.get("prompt")
     return prompt[:PERSON_MAX_CHARS] if isinstance(prompt, str) else ""
 
 
@@ -775,19 +795,27 @@ def connector_notes(question, path=None):
 
 # The first sentence of ARC_SYSTEM, and the provider of each cloud family (`cloud/<family>/<model>`).
 ON_THE_MAC = "Sei Arc su questo Mac."
+ON_THE_MAC_EN = "You are Arc on this Mac."
 CLOUD_PROVIDERS = {"anthropic": "Anthropic", "openai": "OpenAI", "xai": "xAI", "chatgpt": "OpenAI (piano ChatGPT)"}
+CLOUD_PROVIDERS_EN = {**CLOUD_PROVIDERS, "chatgpt": "OpenAI (ChatGPT plan)"}
 
 
 def identity(system, model, record=None):
     """ARC_SYSTEM with a true first sentence: with a cloud model it names the model and its provider
     (live final27: Grok answered «Sono Arc, non Grok.» to an Arc said to run on this Mac). The label is
     the selector's own («Grok 4.7 · xAI · esce dal Mac»), else the model's id."""
-    if not isinstance(model, str) or not model.startswith("cloud/") or not system.startswith(ON_THE_MAC):
+    english = system.startswith(ON_THE_MAC_EN)
+    opening = ON_THE_MAC_EN if english else ON_THE_MAC
+    if not isinstance(model, str) or not model.startswith("cloud/") or not system.startswith(opening):
         return system
     parts = model.split("/", 2)
     family, slug = (parts[1], parts[2]) if len(parts) == 3 else ("", model)
     name = record.get("name") if isinstance(record, dict) else None
     label = name.split(" \u00b7 ")[0].strip() if isinstance(name, str) and name.strip() else slug
+    if english:
+        provider = CLOUD_PROVIDERS_EN.get(family, family)
+        said = f"You are Arc, using {label} by {provider} in this chat." if provider else f"You are Arc, using {label} in this chat."
+        return said + system[len(ON_THE_MAC_EN):]
     provider = CLOUD_PROVIDERS.get(family, family)
     said = f"Sei Arc, che in questa chat usa {label} di {provider}." if provider else f"Sei Arc, che in questa chat usa {label}."
     return said + system[len(ON_THE_MAC):]
@@ -804,7 +832,8 @@ def arc_system(body, now=None, zone=None, user=None, model_record=None):
     messages = body.get("messages")
     if not isinstance(messages, list):
         return False
-    head = "\n".join(part for part in (identity(ARC_SYSTEM, body.get("model"), model_record), language_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
+    system = ARC_SYSTEM_EN if app_language() == "en" and ARC_SYSTEM_EN else ARC_SYSTEM
+    head = "\n".join(part for part in (identity(system, body.get("model"), model_record), language_line(), today_line(now, zone), person_line(user, body.get("model"))) if part)
     first = messages[0] if messages else None
     if isinstance(first, dict) and first.get("role") == "system":
         content = first.get("content")

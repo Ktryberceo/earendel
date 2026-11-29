@@ -552,8 +552,8 @@ pub fn answer_request(model: &str, question: &str, files: &[(String, String)], t
         "think": true,
         "messages": [
             {"role": "system", "content": match earendel_i18n::answer_language_line() {
-                "" => format!("{}\n{today}", crate::chat_context::ARC_SYSTEM),
-                line => format!("{}\n{line}\n{today}", crate::chat_context::ARC_SYSTEM),
+                "" => format!("{}\n{today}", crate::chat_context::arc_system()),
+                line => format!("{}\n{line}\n{today}", crate::chat_context::arc_system()),
             }},
             {"role": "user", "content": parts.join("\n\n")},
         ],

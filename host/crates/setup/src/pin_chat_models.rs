@@ -53,6 +53,8 @@ pub const SEE_IMAGE_ID: &str = "see_image";
 pub const BUDGET_ID: &str = "context_budget";
 /// Arc's instructions: one text for the setup and the host (chat_context::ARC_SYSTEM).
 pub const FILE_SYSTEM: &str = chat_context::ARC_SYSTEM;
+/// The same in English: the chat filter picks one by Earendel's language at each request.
+pub const FILE_SYSTEM_EN: &str = chat_context::ARC_SYSTEM_EN;
 
 pub const TITLE_PROMPT: &str = "### Task:
 Give this chat a short title in the same language as the user.
@@ -215,6 +217,7 @@ pub fn budget_source(scripts: &Path, chat_num_ctx: i128) -> PyResult<String> {
     let budget = read_text(&scripts.join("context_budget.py"))?;
     let budget = replace_once(&budget, "CHAT_NUM_CTX = 262144", &format!("CHAT_NUM_CTX = {chat_num_ctx}"));
     let budget = replace_once(&budget, "ARC_SYSTEM = \"\"", &format!("ARC_SYSTEM = {}", serde_json::to_string(FILE_SYSTEM).unwrap_or_default()));
+    let budget = replace_once(&budget, "ARC_SYSTEM_EN = \"\"", &format!("ARC_SYSTEM_EN = {}", serde_json::to_string(FILE_SYSTEM_EN).unwrap_or_default()));
     let reasoning = replace_once(&reasoning, "from calculator import answer_matches, extract\n", "");
     let reasoning = replace_once(
         &reasoning,
@@ -1179,6 +1182,9 @@ mod tests {
     fn plugin_sources_drop_only_their_import_lines() {
         let budget = budget_source(&repo_scripts(), 8192).unwrap();
         assert!(budget.contains("CHAT_NUM_CTX = 8192"));
+        // Both languages of Arc's instructions: the filter picks one at each request (English app, 2026-11-29).
+        assert!(budget.contains(&format!("ARC_SYSTEM = {}\n", serde_json::to_string(FILE_SYSTEM).unwrap())));
+        assert!(budget.contains(&format!("ARC_SYSTEM_EN = {}\n", serde_json::to_string(FILE_SYSTEM_EN).unwrap())));
         assert!(!budget.contains("from reasoning import _text_of, apply_request, choose\n"));
         assert!(!budget.lines().any(|l| l.starts_with("from developer_intent import ")));
         let tool = file_tool_source(&repo_scripts()).unwrap();

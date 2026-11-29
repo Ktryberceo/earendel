@@ -105,3 +105,70 @@ class MessageLanguage(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+ITALIAN_WORDS = {'il', 'lo', 'la', 'le', 'gli', 'non', 'di', 'per', 'che', 'una', 'uno', 'del', 'della', 'nel', 'con',
+                 'sono', 'ho', 'questo', 'questa', 'puoi', 'oggi', 'sei', 'fuso', 'orario', 'prossimi', 'giorni', 'chiama'}
+
+
+def italian_words(text):
+    import re
+    return sorted({w for w in re.findall(r"[a-zàèéìòù]+", text.lower()) if w in ITALIAN_WORDS} |
+                  {c for c in text if c in 'àèéìòù'})
+
+
+def rust_prompt(name):
+    """A `pub const NAME: &str = concat!(…);` of chat_context.rs, as pin-chat-models writes it."""
+    import re
+    src = (ROOT / 'host' / 'crates' / 'host' / 'src' / 'chat_context.rs').read_text()
+    body = src[src.index(f'pub const {name}: &str = concat!('):]
+    body = body[:body.index(');')]
+    return ''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', body)).replace("\\'", "'")
+
+
+class EnglishHead(unittest.TestCase):
+    """Live test 2026-11-29: in the English app Arc's instructions, the date line, the Memoria block and the
+    personality reached the model in Italian. In English every part of the system head is English; in
+    Italian it is today's."""
+
+    def head(self, language, model='qwen3.5:9b', record=None):
+        with tempfile.TemporaryDirectory() as folder:
+            settings = Path(folder) / 'arc-settings.json'
+            settings.write_text('{"personality": "concisa"}')
+            (Path(folder) / 'language').write_text(language + '\n')
+            memory = Path(folder) / 'memory'
+            memory.mkdir()
+            import hashlib
+            import json
+            (memory / (hashlib.sha256(b'u1').hexdigest()[:24] + '.json')).write_text(json.dumps({
+                'cloud': True,
+                'prompt': 'Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei).\n- Mi chiamo Ada',
+                'prompt_en': 'What the person asked to remember about themselves (Memory, written by them).\n- Mi chiamo Ada'}))
+            env = {k: v for k, v in os.environ.items() if k != 'EARENDEL_LANGUAGE'}
+            env.update({budget.ARC_SETTINGS_ENV: str(settings), 'EARENDEL_PERSONAL_MEMORY': str(memory)})
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(budget, 'ARC_SYSTEM', rust_prompt('ARC_SYSTEM')), \
+                    mock.patch.object(budget, 'ARC_SYSTEM_EN', rust_prompt('ARC_SYSTEM_EN')):
+                body = {'model': model, 'messages': [{'role': 'user', 'content': 'ok'}]}
+                budget.arc_system(body, user='u1', model_record=record)
+                budget.remind_personality(body)
+        return body['messages'][0]['content'], body['messages'][-1]['content']
+
+    def test_every_part_of_the_english_head_is_english(self):
+        system, turn = self.head('en')
+        self.assertTrue(system.startswith('You are Arc on this Mac.'), system)
+        self.assertIn('Today is ', system)
+        self.assertIn('What the person asked to remember', system)
+        self.assertEqual(italian_words(system.replace('Mi chiamo Ada', '')), [], system)
+        self.assertIn('Personality the person chose: concise.', turn)
+
+    def test_a_cloud_model_is_named_in_english(self):
+        system, _ = self.head('en', 'cloud/chatgpt/gpt-5', {'name': 'GPT-5 · OpenAI'})
+        self.assertTrue(system.startswith('You are Arc, using GPT-5 by OpenAI (ChatGPT plan) in this chat.'), system[:120])
+
+    def test_the_italian_head_is_as_it_was(self):
+        system, turn = self.head('it')
+        self.assertTrue(system.startswith('Sei Arc su questo Mac.'), system)
+        self.assertIn('Oggi è ', system)
+        self.assertIn('Cosa la persona ha chiesto di ricordare', system)
+        self.assertIn('Personalità scelta dalla persona: concisa.', turn)

@@ -408,7 +408,22 @@ fn same_values(key: &str, english: &str, formatted: bool) -> Result<(), String> 
         }) {
             return Err(format!("trf! key uses a named value {{{named}}}: pass it as an argument"));
         }
-        let count = it.len();
+        // The values the Italian takes: `{}` in order, `{N}` by number (`{0}` twice is one value).
+        let indices = |ps: &[String]| -> Result<BTreeSet<usize>, String> {
+            let mut next = 0;
+            let mut out = BTreeSet::new();
+            for p in ps {
+                let index = p.split(':').next().unwrap();
+                out.insert(if index.is_empty() {
+                    next += 1;
+                    next - 1
+                } else {
+                    index.parse::<usize>().map_err(|_| format!("named value {{{p}}}"))?
+                });
+            }
+            Ok(out)
+        };
+        let count = indices(&it)?.len();
         let mut next = 0;
         let mut used = BTreeSet::new();
         for p in &en {
@@ -465,54 +480,7 @@ fn the_table_has_no_duplicate_or_unused_entry() {
     assert!(unused.is_empty(), "entries no code uses any more:\n{}", unused.join("\n"));
 }
 
-/// Files whose person-facing texts are all translated: an Italian-looking literal there must go
-/// through `tr`/`trf!` (or be a `const` handed to `tr`), or be listed in `KEEP` with its reason
-/// (a model prompt, a pattern matched in input, a value another program compares).
-const DONE: &[&str] = &[
-    "core/src/reasoning.rs",
-    "host/src/chat_commands.rs",
-    "host/src/capabilities.rs",
-    "host/src/developer_runtime.rs",
-    "host/src/developer_runtime/owned.rs",
-    "host/src/developer_runtime/live.rs",
-    "host/src/personal_memory.rs",
-    "host/src/routines/schedule.rs",
-    "host/src/cloud_gate.rs",
-    "host/src/heavy_model.rs",
-    "host/src/task_loop/completion.rs",
-    "host/src/task_loop/recall.rs",
-    "host/src/task_loop/artifacts.rs",
-    "job/src/developer_checker.rs",
-    "engine/src/plan.rs",
-    "engine/src/policy.rs",
-    "engine/src/facade.rs",
-    "engine/src/cloud/mod.rs",
-    "engine/src/cloud/chatgpt.rs",
-    "engine/src/cloud/usage.rs",
-    "engine/src/cloud/anthropic.rs",
-    "host/src/cloud_projects.rs",
-    // What the person reads around a job (collaudo 2026-11-26: Italian reached the English app from
-    // files this list did not cover: the Agenti panel's «Nessun agente al lavoro», the reasons an
-    // @file was not read, the connector lines).
-    "host/src/at_references.rs",
-    "host/src/chat_server.rs",
-    "host/src/web_search.rs",
-    "host/src/developer_sessions/control.rs",
-    "host/src/developer_runtime/queue.rs",
-    "host/src/developer_runtime/jobs.rs",
-    "host/src/developer_runtime/learn.rs",
-    "host/src/developer_runtime/bridge_impl.rs",
-    "host/src/task_loop/workspace.rs",
-    "host/src/task_loop/handle.rs",
-    "host/src/task_loop/turns.rs",
-    "host/src/task_loop/runtime_env.rs",
-    "host/src/task_loop/rea_env.rs",
-    "host/src/task_loop/view.rs",
-    "host/src/task_loop/web.rs",
-    "host/src/task_loop/state.rs",
-];
-
-/// (file, literal prefix) of Italian literals in DONE files that stay Italian on purpose.
+/// (file, literal prefix) of Italian literals in shipped files that stay Italian on purpose.
 const KEEP: &[(&str, &str)] = &[
     // Model prompts: what Arc's model reads, not what the person reads.
     ("engine/src/cloud/anthropic.rs", "Rispondi solo con un oggetto JSON valido"),
@@ -572,6 +540,30 @@ const KEEP: &[(&str, &str)] = &[
     ("host/src/task_loop/handle.rs", "Arc legge il documento: {} di {} token"),
 ];
 
+/// Whether the literal at `at` is inside `const NAME … ;` and the file also has `const NAME_EN`.
+fn has_english_twin(code: &str, at: usize) -> bool {
+    let Some(start) = code[..at].rfind("const ") else { return false };
+    let name: String = code[start + 6..].chars().take_while(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == '_').collect();
+    if name.is_empty() || name.ends_with("_EN") {
+        return false;
+    }
+    // The declaration ends at the first `;` outside a literal after its `=` (a `[T; N]` type has one before).
+    let lits = literals(code);
+    let Some(eq) = code[start..].find('=') else { return false };
+    let mut i = start + eq;
+    while i < code.len() {
+        if let Some(l) = lits.iter().find(|l| l.start == i) {
+            i = l.end;
+            continue;
+        }
+        if code.as_bytes()[i] == b';' {
+            break;
+        }
+        i += 1;
+    }
+    at < i && (code.contains(&format!("const {name}_EN:")) || code.contains(&format!("static {name}_EN:")))
+}
+
 fn italian_looking(text: &str) -> bool {
     const WORDS: &[&str] = &[
         "il", "lo", "la", "le", "gli", "non", "di", "per", "che", "una", "uno", "del", "della", "nel", "con", "sono", "ho",
@@ -580,9 +572,105 @@ fn italian_looking(text: &str) -> bool {
     if !text.contains(' ') || text.len() < 4 {
         return false;
     }
-    text.chars().any(|c| "àèéìòùÈ«»".contains(c))
-        || text.split(|c: char| !c.is_alphabetic()).any(|w| WORDS.contains(&w.to_lowercase().as_str()))
+    // Words, `{…}` values left out: a format with no word of three letters («{}. «{}» id: {}») is not a text.
+    let mut bare = String::new();
+    let mut rest = text;
+    while let Some(i) = rest.find('{') {
+        bare.push_str(&rest[..i]);
+        match rest[i..].find('}') {
+            Some(j) if !rest[i..i + j].contains(char::is_whitespace) => rest = &rest[i + j + 1..],
+            _ => {
+                bare.push('{');
+                rest = &rest[i + 1..];
+            }
+        }
+    }
+    bare.push_str(rest);
+    // «non-empty» is one English word, not «non».
+    let words: Vec<&str> = bare.split(|c: char| !c.is_alphabetic() && c != '-').filter(|w| !w.is_empty()).collect();
+    if !words.iter().any(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 3) {
+        return false;
+    }
+    text.chars().any(|c| "àèéìòùÈ«»".contains(c)) || words.iter().any(|w| WORDS.contains(&w.to_lowercase().as_str()))
 }
+
+/// Files still being swept (English app, 2026-11-29): each area's commit takes its files off; the list
+/// ends empty and goes.
+const NOT_YET: &[&str] = &[
+    "core/src/calculator.rs",
+    "core/src/developer_intent.rs",
+    "core/src/developer_memory.rs",
+    "core/src/file_contract.rs",
+    "core/src/frontend_prototype.rs",
+    "core/src/rea_contract.rs",
+    "core/src/rea_intent.rs",
+    "core/src/thinking.rs",
+    "engine/src/cloud/config.rs",
+    "engine/src/cloud/keys.rs",
+    "engine/src/cloud/prices.rs",
+    "engine/src/downloads.rs",
+    "engine/src/memory.rs",
+    "engine/src/mirror.rs",
+    "engine/src/model_search.rs",
+    "engine/src/offer_downloads.rs",
+    "engine/src/offers.rs",
+    "engine/src/pieces.rs",
+    "engine/src/pull.rs",
+    "engine/src/role_files.rs",
+    "engine/src/translate.rs",
+    "engine/src/voice.rs",
+    "host/src/bin/earendel-tables-check.rs",
+    "host/src/chat_agent.rs",
+    "host/src/connectors.rs",
+    "host/src/connectors/desktop.rs",
+    "host/src/connectors/desktop/unity.rs",
+    "host/src/connectors/install.rs",
+    "host/src/connectors/routes.rs",
+    "host/src/developer_runtime/webui.rs",
+    "host/src/external/acp.rs",
+    "host/src/external/backend.rs",
+    "host/src/external/clients.rs",
+    "host/src/external/mcp_http.rs",
+    "host/src/lessons.rs",
+    "host/src/literal_input.rs",
+    "host/src/resident_model.rs",
+    "host/src/routines/service.rs",
+    "host/src/runtime_diagnostics.rs",
+    "host/src/task_loop/check.rs",
+    "host/src/task_loop/http.rs",
+    "host/src/task_loop/services.rs",
+    "job/src/agent_board.rs",
+    "job/src/check_digits.rs",
+    "job/src/command_approval.rs",
+    "job/src/developer_agents.rs",
+    "job/src/developer_brief.rs",
+    "job/src/developer_builder.rs",
+    "job/src/developer_job.rs",
+    "job/src/developer_review_v2.rs",
+    "job/src/developer_tools.rs",
+    "job/src/plan_engine.rs",
+    "job/src/rea_job.rs",
+    "job/src/review_v2_job.rs",
+    "job/src/skill_sources.rs",
+    "job/src/tool_loop.rs",
+    "sandbox/src/command_risk.rs",
+    "sandbox/src/recipe.rs",
+    "sandbox/src/runs.rs",
+    "sandbox/src/web.rs",
+    "setup/src/docker_chats.rs",
+    "setup/src/installer_io.rs",
+    "setup/src/native_backup.rs",
+    "setup/src/pin_chat_models.rs",
+    "setup/src/prepare_models.rs",
+    "setup/src/session.rs",
+    "setup/src/setup_diagnostics.rs",
+    "tables/src/lib.rs",
+    "verify/src/delivery.rs",
+    "verify/src/report.rs",
+];
+
+/// Modules compiled only for tests (`#[cfg(test)] mod x;` in their parent): they never ship.
+const TEST_ONLY: &[&str] = &["host/src/chat_agent/routing_corpus.rs", "data/src/hooks.rs", "setup/src/testing.rs"];
 
 #[test]
 fn done_files_have_no_untranslated_italian() {
@@ -590,13 +678,19 @@ fn done_files_have_no_untranslated_italian() {
     let (uses, _) = uses(&sources);
     let keys: HashSet<_> = uses.iter().map(|u| u.key.as_str()).collect();
     let mut problems = Vec::new();
-    for path in DONE {
-        let s = sources.iter().find(|s| s.path == *path).unwrap_or_else(|| panic!("DONE lists a missing file {path}"));
+    let shipped: Vec<&str> = sources.iter().map(|s| s.path.as_str()).filter(|p| !TEST_ONLY.contains(p) && !NOT_YET.contains(p)).collect();
+    for path in &shipped {
+        let s = sources.iter().find(|s| s.path == *path).unwrap_or_else(|| panic!("missing file {path}"));
         for lit in literals(&s.code) {
             if !italian_looking(&lit.value) || keys.contains(lit.value.as_str()) {
                 continue;
             }
             if KEEP.iter().any(|(f, prefix)| f == path && lit.value.starts_with(prefix)) {
+                continue;
+            }
+            // `const NAME` with its English twin `const NAME_EN` in the same file (a model prompt
+            // picked by language where it is used).
+            if has_english_twin(&s.code, lit.start) {
                 continue;
             }
             // `pick("italiano", "English")`: both written at the call site.

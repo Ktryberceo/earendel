@@ -60,6 +60,9 @@ pub const LEAD_INS: [&str; 11] = [
 /// the name from Memoria went into a game's title (next to the game's name, and as a player
 /// against the CPU) and signed an e-mail nobody asked to sign.
 pub const CHAT_HEAD: &str = "Cosa la persona ha chiesto di ricordare di sé (Memoria, scritto da lei). Serve a risponderle: non scrivere il suo nome né questi dati in titoli, testi, file o firme, se la richiesta non lo chiede:";
+/// [`CHAT_HEAD`] when Earendel is in English: the profile file keeps both (`prompt`, `prompt_en`) and
+/// the chat filter reads the one of the app's language at each request.
+pub const CHAT_HEAD_EN: &str = "What the person asked to remember about themselves (Memory, written by them). It is for answering them: do not write their name or these details in titles, texts, files or signatures, unless the request asks for it:";
 /// [`CHAT_HEAD`] for a job, in the job's language.
 pub const JOB_HEAD: &str = "What the person asked Arc to remember about them (their own words). It is for working with them: never put their name or these details into the files, titles, texts or signatures you make unless the request asks for it (for example \"sign it with my name\"):";
 
@@ -210,6 +213,15 @@ pub fn chat_text(memory: &Memory) -> String {
     format!("{CHAT_HEAD}\n{}", lines.join("\n"))
 }
 
+/// [`chat_text`] with [`CHAT_HEAD_EN`], for the English app ("" when nothing is confirmed).
+pub fn chat_text_en(memory: &Memory) -> String {
+    let lines: Vec<String> = memory.confirmed().map(|e| format!("- {}", e.text)).collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    format!("{CHAT_HEAD_EN}\n{}", lines.join("\n"))
+}
+
 /// The profile next to a job's `<today>` line ("" when nothing is confirmed).
 pub fn job_line(memory: &Memory) -> String {
     let lines: Vec<String> = memory.confirmed().map(|e| format!("- {}", e.text)).collect();
@@ -273,6 +285,7 @@ pub fn to_value(memory: &Memory) -> Value {
         "next": memory.next,
         "entries": memory.entries.iter().map(entry).collect::<Vec<_>>(),
         "prompt": chat_text(memory),
+        "prompt_en": chat_text_en(memory),
         "imported_open_webui": memory.imported,
     })
 }
@@ -344,12 +357,10 @@ pub fn keep_explicit(path: &Path, message: &str, now: i64, chat: Option<&str>) -
 }
 
 /// What the chat's `ricorda` tool is for, as the model reads it (session_search's MCP server).
-pub const TOOL_DESCRIPTION: &str = concat!(
-    "Propone una voce per la Memoria di Earendel: cosa Arc sa di questa persona in tutte le chat. ",
-    "Usalo quando la persona chiede di ricordare o tenere a mente qualcosa di sé per le prossime volte ",
-    "(preferenze, strumenti, come lavora). La persona la conferma nella pagina Memoria. ",
-    "Non serve quando il sistema dice già che è stato proposto."
-);
+pub const TOOL_DESCRIPTION: &str = "Propone una voce per la Memoria di Earendel: cosa Arc sa di questa persona in tutte le chat. \
+    Usalo quando la persona chiede di ricordare o tenere a mente qualcosa di sé per le prossime volte \
+    (preferenze, strumenti, come lavora). La persona la conferma nella pagina Memoria. \
+    Non serve quando il sistema dice già che è stato proposto.";
 
 /// The chat's `ricorda` tool: `arguments.testo` proposed in the asker's profile at `path`. A model's
 /// words are only proposed, as a plain "ricorda che …": the person confirms them on the Memoria page.
@@ -447,8 +458,9 @@ pub fn import_open_webui(dir: &Path, rows: &[(String, String, String)], now: i64
 /// on the Memoria page, so the answer must not say it is remembered (live test final15: "Ho
 /// ricordato" for a proposal; final22: "Ho aggiunto alla memoria" after "it is saved as a proposal").
 pub fn proposed_note(text: &str) -> String {
-    format!(
-        "<memoria>The person asked to remember: «{text}». Nothing was added to the memory: it is only a proposal, and it counts once the person confirms it on the Memoria page (sidebar, Memoria). Say exactly that in one short sentence in the person's language (Italian: «L'ho proposto: confermalo nella pagina Memoria.»). Never write that you added, saved, stored, memorised or will remember it. Do not call the ricorda tool: it is already proposed.</memoria>"
+    trf!(
+        "<memoria>The person asked to remember: «{}». Nothing was added to the memory: it is only a proposal, and it counts once the person confirms it on the Memoria page (sidebar, Memoria). Say exactly that in one short sentence in the person's language (Italian: «L'ho proposto: confermalo nella pagina Memoria.»). Never write that you added, saved, stored, memorised or will remember it. Do not call the ricorda tool: it is already proposed.</memoria>",
+        text
     )
 }
 
@@ -457,8 +469,9 @@ pub fn proposed_note(text: &str) -> String {
 /// What the chat says when a «ricorda che …» could not be proposed: only a full list of proposals
 /// is the person's to fix (live final28r H-082); other errors stay in the log.
 pub fn refused_note(error: &str) -> Option<String> {
-    (error == "too_many_pending").then(|| format!(
-        "<memoria>The person asked to remember something, but nothing was proposed: the Memoria page already holds {MAX_PENDING} proposals waiting for the person. Say exactly that in one short sentence in the person's language (Italian: «Non l'ho proposto: ci sono già {MAX_PENDING} proposte da confermare nella pagina Memoria; conferma o elimina quelle, poi ripetimelo.»). Never write that you added, saved, stored, recorded or will remember it. Do not call the ricorda tool.</memoria>"
+    (error == "too_many_pending").then(|| trf!(
+        "<memoria>The person asked to remember something, but nothing was proposed: the Memoria page already holds {0} proposals waiting for the person. Say exactly that in one short sentence in the person's language (Italian: «Non l'ho proposto: ci sono già {0} proposte da confermare nella pagina Memoria; conferma o elimina quelle, poi ripetimelo.»). Never write that you added, saved, stored, recorded or will remember it. Do not call the ricorda tool.</memoria>",
+        MAX_PENDING
     ))
 }
 
