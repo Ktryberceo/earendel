@@ -1398,6 +1398,92 @@ pub fn rescue_page_to_project(action: &mut Map<String, Value>, current: &str) {
     action.insert("rescued".into(), json!("html_page"));
 }
 
+/// Verbs that ask for something to be made, saved or handed over, in the forms people write them
+/// (with the pronouns Italian joins to them: «farlo», «scrivermelo», «esportalo»).
+const DOCUMENT_VERBS: [&str; 70] = [
+    "fammi", "fai", "fare", "farlo", "farla", "farmi", "fammelo", "fammela", "fallo", "falla", "crea", "creami", "creare", "crearmi",
+    "crealo", "creamelo", "genera", "generami", "generare", "prepara", "preparami", "preparare", "scrivi", "scrivimi", "scrivere",
+    "scrivermi", "scrivimelo", "scrivermelo", "esporta", "esportami", "esportalo", "esportala", "esportare", "salva", "salvami",
+    "salvalo", "salvala", "salvare", "converti", "convertilo", "convertila", "trasforma", "trasformalo", "metti", "mettimi",
+    "mettilo", "dammi", "dammelo", "dammela", "dai", "voglio", "vorrei", "serve", "make", "create", "generate", "prepare", "write",
+    "export", "save", "convert", "turn", "put", "give", "produce", "build", "need", "want", "fammene", "realizza",
+];
+/// Words before a format that make it the source, not what is asked: «un riassunto del PDF».
+const SOURCE_TIES: [&str; 14] = ["di", "del", "della", "dal", "dalla", "dai", "nel", "nella", "sul", "sulla", "of", "from", "about", "on"];
+const NEGATIONS: [&str; 4] = ["non", "senza", "not", "don"];
+const EXPLAIN_WORDS: [&str; 10] = ["spiega", "spiegami", "explain", "cos", "significa", "what", "tutorial", "istruzioni", "come", "how"];
+/// Words of software or of a page: the project path and the classifier decide those («crea un file Python»).
+const DOCUMENT_CODE_WORDS: [&str; 22] = [
+    "html", "htm", "json", "yaml", "python", "rust", "javascript", "typescript", "js", "ts", "swift", "bash", "sh", "node",
+    "script", "codice", "code", "programma", "program", "app", "applicazione", "application",
+];
+
+/// The format a request to make a document names: pdf, docx, xlsx, csv, pptx, txt, md, or "" for a file
+/// or a document of no named format; `None` when the message does not ask for one. Questions on how to
+/// make one, refusals («non creare un PDF»), a format that is only the source («il riassunto del PDF»),
+/// attachments pointed at, HTML pages and answers in JSON are left to the other rules and the classifier.
+pub fn asks_for_a_document(text: &str) -> Option<&'static str> {
+    let words = plain_words(text);
+    let joined = format!(" {} ", words.join(" "));
+    if HOW_TO_LEADS.iter().any(|lead| joined.contains(&format!(" {lead} ")))
+        || words.iter().take(3).any(|w| EXPLAIN_WORDS.contains(&w.as_str()))
+        || words.iter().any(|w| w.starts_with("allegat") || matches!(w.as_str(), "attached" | "attachment"))
+        || words.iter().any(|w| DOCUMENT_CODE_WORDS.contains(&w.as_str()))
+        || asks_answer_in_format(text)
+    {
+        return None;
+    }
+    let verb_at = |i: usize| DOCUMENT_VERBS.contains(&words[i].as_str());
+    if !(0..words.len()).any(verb_at) {
+        return None;
+    }
+    // «non creare», «don't make», «senza salvare»: a negation right before a verb.
+    if (0..words.len()).any(|i| verb_at(i) && (1..=3).any(|back| i >= back && NEGATIONS.contains(&words[i - back].as_str()))) {
+        return None;
+    }
+    let mut found: Option<&'static str> = None;
+    for (i, word) in words.iter().enumerate() {
+        if i > 0 && SOURCE_TIES.contains(&words[i - 1].as_str()) {
+            continue;
+        }
+        let next = words.get(i + 1).map(String::as_str).unwrap_or("");
+        let format = match word.as_str() {
+            "pdf" => "pdf",
+            "docx" => "docx",
+            "word" if matches!(next, "document" | "documento" | "file" | "doc") || i > 0 && matches!(words[i - 1].as_str(), "in" | "as" | "un" | "formato") => "docx",
+            "xlsx" | "excel" | "spreadsheet" => "xlsx",
+            "foglio" if matches!(next, "excel" | "di" | "elettronico") => "xlsx",
+            "csv" => "csv",
+            "pptx" | "powerpoint" | "slides" | "diapositive" | "presentation" => "pptx",
+            "txt" => "txt",
+            "markdown" => "md",
+            "text" if next == "file" => "txt",
+            "testo" if i >= 2 && words[i - 1] == "di" && words[i - 2] == "file" => "txt",
+            // A bare «file» or «documento» only as the thing made: «un file», «come documento», «a file».
+            "file" | "documento" | "document" if i > 0 && matches!(words[i - 1].as_str(), "un" | "in" | "come" | "a" | "as" | "an") => "",
+            _ => continue,
+        };
+        // A named format wins over a bare «file» or «documento».
+        if found.is_none_or(str::is_empty) {
+            found = Some(format);
+        }
+    }
+    found
+}
+
+/// The request names a web page to read: a URL, a domain («earendel.io»), the web or a site.
+pub fn names_web_source(text: &str) -> bool {
+    let words = plain_words(text);
+    let domain = text.split_whitespace().any(|token| {
+        let token = token.trim_matches(|c: char| !c.is_alphanumeric() && c != '/' && c != '.' && c != ':').trim_end_matches('.');
+        token.contains("://") || token.starts_with("www.") || token.rsplit_once('.').is_some_and(|(stem, tld)| {
+            !stem.is_empty() && (2..=6).contains(&tld.len()) && tld.chars().all(|c| c.is_ascii_lowercase())
+                && !FILE_FORMATS.contains(&tld) && !matches!(tld, "docx" | "xlsx" | "pptx" | "doc" | "xls")
+        })
+    });
+    domain || words.iter().any(|w| matches!(w.as_str(), "web" | "website" | "sito" | "online" | "internet" | "cercalo" | "cercala" | "cerca" | "search" | "url" | "link"))
+}
+
 /// Which model takes the first action for each chat model. Heavy (a coding model) started
 /// projects or files for vague, read-only and writing requests (93-96 %), with or without
 /// thinking; Light thinking first chose right on all 157 measured requests. Heavy still
@@ -1475,6 +1561,25 @@ pub fn route_request(
                 }
                 route.insert("task".into(), json!(text::head(&current, 300)));
                 route.insert("rescued".into(), json!(if followup.is_some() { "project_followup" } else { "make_request" }));
+                route.insert("source".into(), json!("rule"));
+                route.insert("model".into(), json!(""));
+                route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));
+                route.insert("elapsed_ms".into(), json!(0));
+                route.insert("keyword".into(), json!(keyword_opinion(body, routes)?));
+                return keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some);
+            }
+            // A document in a named format is the file path by rule; one built from a web page is the
+            // chat, which has the web tools and the file tool (live 2026-11-29: «scrivermi ora il pdf»
+            // waited on an unavailable classifier and was refused as a chat turn).
+            if let Some(format) = asks_for_a_document(&current) {
+                let from_web = names_web_source(&current);
+                let mut route = empty_action(if from_web { "chat" } else { "file" });
+                if from_web {
+                    route.insert("reply".into(), json!("answer"));
+                    route.insert("rescued".into(), json!("file_from_web"));
+                } else {
+                    route.insert("file_format".into(), json!(format));
+                }
                 route.insert("source".into(), json!("rule"));
                 route.insert("model".into(), json!(""));
                 route.insert("text_sha256".into(), json!(text_sha256(Some(&current))));

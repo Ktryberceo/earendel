@@ -76,8 +76,10 @@ fn a_request_the_rules_cannot_settle_still_reaches_the_classifier() {
         let (route, asked) = routed(&mut user(text), false, &mut routes);
         assert_eq!((asked, route.unwrap()["route"].clone()), (0, json!("develop")), "{text}");
     }
+    // A document in a named format is the file path by rule (2026-11-29, a_request_for_a_document_is_the_file_path_by_rule).
+    let (route, asked) = routed(&mut user("Fammi un PDF con il menù della cena"), false, &mut Routes::new());
+    assert_eq!((asked, route.unwrap()["route"].clone()), (0, json!("file")));
     for text in [
-        "Fammi un PDF con il menù della cena",
         "Come converto video.mov in mp4?",
         "Cosa c'è in ~/Desktop/note.txt?",
         "Converti",
@@ -790,7 +792,13 @@ fn a_chat_question_never_takes_the_chat_slot_of_the_model_standing_in_for_the_ro
     assert!(stream.sent.is_empty());
     assert_eq!(route["source"], json!("keyword"));
 
-    for work in ["Un programma Python che conta le parole di un file: si può fare?", "Salva le risposte in un file Excel"] {
+    // A document in a named format is the file path by rule, with no classifier request either.
+    let mut excel = json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "Salva le risposte in un file Excel"}]});
+    let mut stream = StandIn { sent: Vec::new() };
+    let route = route_request(&mut excel, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
+    assert!(stream.sent.is_empty());
+    assert_eq!((route["route"].clone(), route["source"].clone()), (json!("file"), json!("rule")));
+    for work in ["Un programma Python che conta le parole di un file: si può fare?"] {
         let mut build = json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": work}]});
         let mut stream = StandIn { sent: Vec::new() };
         let route = route_request(&mut build, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
@@ -1161,4 +1169,77 @@ fn with_the_router_away_only_a_question_is_settled_as_a_chat() {
     let route = route_request(&mut body, false, None, None, &mut Routes::new(), None, &mut stream).unwrap().unwrap();
     assert!(stream.sent.is_empty(), "{route}");
     assert_eq!(route["route"], json!("chat"));
+}
+
+/// Live 2026-11-29 (chat 37c30017): «mi scrivi un pdf…», «scrivermi ora il pdf», «ce la fai o no a farlo
+/// un pdf?» waited on the classifier, which was unavailable, and went to the chat as `chat`. A request to
+/// make a document in a named format is the file path by rule, in English and Italian.
+#[test]
+fn a_request_for_a_document_is_the_file_path_by_rule() {
+    for (text, format) in [
+        ("Make a PDF of the procedure we discussed", "pdf"),
+        ("Export this as a Word document", "docx"),
+        ("Crea un foglio Excel con questi dati", "xlsx"),
+        ("fammi una presentazione PowerPoint su Earendel", "pptx"),
+        ("Create a presentation about our roadmap", "pptx"),
+        ("ce la fai o no a farlo un pdf?", "pdf"),
+        ("hey puoi scrivermelo tu il pdf?", "pdf"),
+        ("Save our conversation to a text file", "txt"),
+        ("esportalo in csv", "csv"),
+        ("Could you turn the summary into a spreadsheet?", "xlsx"),
+        ("me lo dai come documento da scaricare?", ""),
+    ] {
+        let mut routes = Routes::new();
+        let mut body = user(text);
+        let (route, asked) = routed(&mut body, false, &mut routes);
+        let route = route.unwrap_or_else(|| panic!("{text}: no route"));
+        assert_eq!(asked, 0, "{text}: the classifier was asked");
+        assert_eq!((route["route"].as_str(), route["file_format"].as_str(), route["source"].as_str()),
+                   (Some("file"), Some(format), Some("rule")), "{text}");
+    }
+}
+
+/// The file path has no web tools (reasoning::apply_request turns web search off): a document to be built
+/// from a web page goes to the chat by rule, which reads the page and has the file tool too.
+#[test]
+fn a_document_from_a_web_page_is_the_chat_by_rule_with_its_web_tools() {
+    for text in [
+        "earendel.io dovresti consultare e scrivermi ora il pdf",
+        "mi scrivi un pdf con una presentazione carina di questo progetto earendel? cercalo sul web se non riesci a sapere in che contesto sei",
+        "Make a PDF from https://example.org/guide",
+        "Read the website and turn it into a Word document",
+    ] {
+        let mut routes = Routes::new();
+        let mut body = user(text);
+        let (route, asked) = routed(&mut body, false, &mut routes);
+        let route = route.unwrap_or_else(|| panic!("{text}: no route"));
+        assert_eq!(asked, 0, "{text}: the classifier was asked");
+        assert_eq!((route["route"].as_str(), route["source"].as_str(), route["rescued"].as_str()),
+                   (Some("chat"), Some("rule"), Some("file_from_web")), "{text}");
+    }
+}
+
+/// Questions about files, refusals, documents only read, answers in a text format and HTML pages are not
+/// taken by the document rule.
+#[test]
+fn questions_refusals_and_pages_are_not_taken_by_the_document_rule() {
+    for text in [
+        "Come creare un PDF?",
+        "How do I create a PDF?",
+        "Non creare un PDF, descrivilo qui.",
+        "Don't make a PDF yet.",
+        "Fammi un riassunto del PDF di ieri",
+        "Restituisci soltanto un oggetto JSON con nome ed età",
+        "Create one self-contained HTML file showing an interactive clock",
+        "Dimmi cos'è un file PDF",
+        "Leggi il PDF allegato",
+    ] {
+        let mut routes = Routes::new();
+        let mut body = user(text);
+        let (route, _asked) = routed(&mut body, false, &mut routes);
+        if let Some(route) = route {
+            let by_document_rule = (route["route"] == json!("file") && route["source"] == json!("rule")) || route["rescued"] == json!("file_from_web");
+            assert!(!by_document_rule, "{text}: {route}");
+        }
+    }
 }
