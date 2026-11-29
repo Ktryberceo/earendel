@@ -286,7 +286,9 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    the app: Capacità → Sotto-agenti, `"delegate": false` in developer-settings.json turns it off) Arc may call `delegate(task, kind)`; a subagent on the same model gets a fresh short
    context (its own instruction, the task, the file list), a restricted tool set (explore: read only;
    diagnose: plus checks and commands; experiment: plus writes, every changed source restored
-   afterwards), at most 10 turns, a 64 KB context and 15 minutes, and returns at most 2000 characters.
+   afterwards), 10 turns by default (Settings › Models › Helpers, 4-40), a conversation of 64 KiB on a
+   model served at 64K that grows with the served context as Arc's view does, no wall clock (founder,
+   2026-11-29: no time cap cuts a slow model), and returns at most 8,000 characters.
    It cannot finish, ask or delegate; at most 6 delegations per job.
 6. **Review** — only the previous engine (`DeveloperJob`: migrations, read-only verification) still
    reads its code once with `developer_review_v2`; its concerns are written as a note, never a label.

@@ -23,15 +23,15 @@ pub const PERSONALITIES: [(&str, &str); 4] = [
 ];
 
 /// (key, lowest, highest, today's value).
-pub const LIMITS: [(&str, i64, i64, i64); 7] = [
+pub const LIMITS: [(&str, i64, i64, i64); 6] = [
     ("max_turns", 20, 200, earendel_job::developer_tools::MAX_TURNS),
     ("generation_retries", 0, 3, earendel_job::developer_tools::GENERATION_RETRIES as i64),
     ("read_limit_kb", 8, 128, (earendel_job::developer_tools::READ_LIMIT_BYTES / 1024) as i64),
     ("output_excerpt_bytes", 1024, 16384, earendel_job::developer_tools::OUTPUT_EXCERPT_BYTES as i64),
     ("max_helpers", 1, 4, 4),
-    // Impostazioni › Modelli › Sotto-agenti: a subagent's steps and minutes.
+    // Impostazioni › Modelli › Sotto-agenti: a subagent's steps. No minutes since 2026-11-29 (founder:
+    // no time cap cuts a slow model); a `helper_minutes` an older build wrote is not read.
     ("helper_turns", 4, 40, earendel_job::developer_subagent::MAX_TURNS),
-    ("helper_minutes", 5, 60, (earendel_job::developer_subagent::WALL_LIMIT_S / 60.0) as i64),
 ];
 
 /// A helper's thinking: "off" (none), "normal" (today's budget) or "deep" (four times it).
@@ -59,7 +59,6 @@ pub struct ArcSettings {
     pub output_excerpt_bytes: usize,
     pub max_helpers: usize,
     pub helper_turns: i64,
-    pub helper_wall_s: f64,
     /// Thinking bytes of a helper's turn (HELPER_EFFORTS); 0 is no thinking.
     pub helper_think_bytes: i64,
     /// Read an attached document before its question (task_loop/prewarm.rs). Off by default: live
@@ -118,7 +117,6 @@ impl ArcSettings {
             output_excerpt_bytes: number("output_excerpt_bytes") as usize,
             max_helpers: number("max_helpers") as usize,
             helper_turns: number("helper_turns"),
-            helper_wall_s: number("helper_minutes") as f64 * 60.0,
             helper_think_bytes: v.get("helper_effort").and_then(Value::as_str).and_then(|e| HELPER_EFFORTS.iter().find(|(id, _)| *id == e))
                 .map(|(_, bytes)| *bytes).unwrap_or(HELPER_EFFORTS[1].1),
             prewarm_documents: v.get("prewarm_documents").and_then(Value::as_bool).unwrap_or(false),
@@ -207,9 +205,12 @@ mod tests {
             assert_eq!(ArcSettings::from_value(&json!({"terminal_level": written})).terminal_level, read);
         }
         assert_eq!(ArcSettings::from_value(&json!({"terminal_level": true})).terminal_level, "protected");
-        assert_eq!((today.helper_turns, today.helper_wall_s, today.helper_think_bytes), (10, 3600.0, 8 * 1024), "a part has an hour by default (2026-11-29)");
+        assert_eq!((today.helper_turns, today.helper_think_bytes), (10, 8 * 1024));
+        // No time cap on a helper (founder, 2026-11-29): the minutes an older build wrote change nothing.
         let helpers = ArcSettings::from_value(&json!({"helper_turns": 99, "helper_minutes": 2, "helper_effort": "off"}));
-        assert_eq!((helpers.helper_turns, helpers.helper_wall_s, helpers.helper_think_bytes), (40, 300.0, 0));
+        assert_eq!((helpers.helper_turns, helpers.helper_think_bytes), (40, 0));
+        assert_eq!(helpers, ArcSettings::from_value(&json!({"helper_turns": 99, "helper_effort": "off"})));
+        assert!(LIMITS.iter().all(|(key, ..)| *key != "helper_minutes"));
         assert_eq!(ArcSettings::from_value(&json!({"helper_effort": "deep"})).helper_think_bytes, 32 * 1024);
         assert!(today.personality_line().is_none() && today.time_zone.is_empty());
         // Live final28a: the prewarm made the first answer slower (74.67 s against 48 s): off until on.

@@ -3,8 +3,11 @@ description: Before finish: run the program as the user would on every example i
 # Verify like the user, before finish
 
 Your unit tests encode your reading of the request. The examples in the request are the
-user's. The host runs the request's examples itself after `finish`, and a mismatch sends the
-job back. Find it first.
+user's. At `finish` the host runs the build and the project's tests and, when the person
+attached a file, your last command on that file once more (a run that fails sends the job
+back, once). It never runs the request's examples or checks an output against what the request
+expects: the person tries them after the delivery, so a mismatch you did not find is one they
+find. Find it first.
 
 ## 1. Collect every example
 Re-read the request and list each concrete example: a command line, an input (file content or

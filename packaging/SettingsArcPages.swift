@@ -338,7 +338,6 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
             SettingsGroup(L("Sotto-agenti"), footnote: L("Il motore li lancia insieme solo se la memoria libera basta; altrimenti uno alla volta. Valgono dal prossimo lavoro."), [
                 SettingsRow("maxHelpers", control: limitPopup("max_helpers")),
                 SettingsRow("limit.helper_turns", control: limitPopup("helper_turns")),
-                SettingsRow("limit.helper_minutes", control: limitPopup("helper_minutes")),
                 SettingsRow("helperEffort", control: helperEffort),
             ]),
             SettingsGroup(L("Quanto pensa Arc mentre lavora"), footnote: L("Vale per i passi del lavoro e i suoi sotto-agenti, dal prossimo lavoro. Il livello scelto nella chat per un lavoro vince su questo."), thinkingRows),

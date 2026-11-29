@@ -1280,12 +1280,15 @@ def g067(ctx):
 
 @row("G-068", "Modelli › Aiutanti: Tempo massimo di un aiutante (minuti)")
 def g068(ctx):
+    # Founder, 2026-11-29: no time cap cuts a slow model. The minutes row is gone; turns, the
+    # conversation and Stop bound a helper (developer_subagent.rs Subagent::budget).
     try:
         g_settings(ctx, "Modelli", "Sotto-agenti")
-        ok, ev = _limit_row(ctx, "Tempo massimo di un sotto-agente (minuti)", "helper_minutes", "5", 5)
+        blob = g_blob(ctx)
     finally:
         g_close_settings(ctx)
-    return g_ok(ctx, ok, ev + " (named «…di un sotto-agente» now: ArcSettings.swift:30)")
+    gone = "Tempo massimo di un sotto-agente" not in blob and "Maximum time of a subagent" not in blob
+    return g_ok(ctx, gone, f"no minutes row on the page ({gone}): a helper has no wall clock since 2026-11-29")
 
 
 @row("G-069", "Modelli › Aiutanti: Quanto pensa un aiutante")

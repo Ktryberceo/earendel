@@ -17,7 +17,9 @@ project: that limit is not a bug in your code, so work with it instead of retryi
   (not hidden files, nor what is in `node_modules/`, `target/` or a venv).
 - One Python: `python3`, `pip` and `pytest` are the project's own environment, `build/venv`
   (the person is told to run the program with it when it uses a library). `pip install NAME`
-  installs there. A script imports the files beside it as usual.
+  installs there. A script imports the files beside it as usual, except in the strictest
+  terminal, where `python3 script.py` starts isolated (`-I`): there keep the code in one file
+  or load a sibling by path.
 - `cargo new`, `cargo build`, `cargo test`, `cargo run` work as usual; the result is in `target/`.
 - `npm install NAME` writes `node_modules/` and `package.json` in the project, as usual.
 
@@ -46,7 +48,8 @@ project: that limit is not a bug in your code, so work with it instead of retryi
 - Paths are relative to the project root. write_file does not write into `build/`,
   `node_modules/`, `target/`, `__pycache__/`, hidden files (`.env`, `.gitignore`) or
   secret-looking names (`*.pem`, `*.key`, `credentials`); a command can create a hidden file.
-- Up to 128 KB per file, 128 files, 1 MB in total. Keep each write under about 400 lines.
+- Up to 128 KB per file, 128 files, 1 MB in total. A file that exists is changed with
+  `apply_edit` on the lines that change.
 - Sample inputs that the user should keep go in the project (`samples/`); throwaway inputs go
   in `build/` or `$TMPDIR`.
 
@@ -56,20 +59,21 @@ project: that limit is not a bug in your code, so work with it instead of retryi
 | `rust_build` | `rustc --edition=2021 main.rs -o build/app` (debug, no `-O`) | it compiles; warnings are shown and counted |
 | `rust_test` | `rustc --edition=2021 main.rs --test -o build/tests`, then `build/tests`; it does not rebuild build/app | `test result: ok` with at least 1 test |
 | `python_check` | compiles every `.py` file (syntax only) | no syntax error |
-| `python_test` | `unittest` discovery in `tests/` with the project root on `sys.path` | at least 1 test ran, none failed |
+| `python_test` | `pytest -q` on `tests/` when the project's `build/venv` has pytest (it runs `unittest` classes too), else `unittest` discovery in `tests/`; the project root is on `sys.path` | at least 1 test ran, none failed |
 | `node_check` | `node --check main.js` (or the given path) | no syntax error |
 | `node_test` | `node --test` on every `*.test.js`, `*.test.cjs`, `*.test.mjs` | at least 1 test ran, none failed |
-| `launch_cli` | runs `build/app` without arguments | exit code 0 |
-| `launch_gui` | runs `build/app` with access to the screen | exit code 0 |
 | `cargo_build`, `cargo_test` | `cargo build` / `cargo test`, offline, crates from the mirror | it builds; at least 1 test ran, none failed |
+| `shell_check` | `bash -n` (or `zsh -n` for a zsh script) on every `.sh`, `.bash`, `.zsh` file, then shellcheck at error severity when it is installed | no syntax error |
+| `shell_test` | each script in `tests/`, which runs your script on test data | every test script exits 0 |
 
 `path` selects another entry file (`rust_build` with `path` `src/main.rs`), or one test file or
 folder. A test check with no tests, or whose summary is missing because the process exited
 early, fails even when the exit code is 0.
 
-Checks can start child processes in `python_test` and `node_test` (a test may run the
-script with `subprocess.run([sys.executable, str(ROOT / "tool.py"), ...])`); Rust test
-binaries cannot spawn programs.
+Checks can start child processes in `python_test`, `node_test` and `shell_test` (a test may
+run the script with `subprocess.run([sys.executable, str(ROOT / "tool.py"), ...])`); the test
+binaries of `rust_test` and `cargo_test` cannot spawn programs, so a Rust test calls the
+program's functions instead of running `build/app`.
 
 ## Running your program
 - Rust: `run_check rust_build`, then `run_command build/app ARGS` (with `stdin` if it reads

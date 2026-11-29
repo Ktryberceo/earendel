@@ -52,10 +52,11 @@ pub const AGENT_TASK: &str = "<request>
 You are working in an offline project directory on the user's Mac. There is no
 network and no package installation; use only what is installed.
 {runtime_rules}
-When you finish, the host copies the text source files from this directory,
-rebuilds and retests them itself with exactly the commands above, and an
-independent reviewer compares the source with the request. Build outputs and
-hidden directories are not copied.
+When you finish, the host copies the text source files from this directory and
+runs the build and the tests itself with exactly the commands above. If they
+fail, you get their output and work again; when they pass, the work goes to the
+person, who tries it and asks for changes in the chat. Build outputs and hidden
+directories are not copied.
 </host_contract>
 {support}
 <quality>

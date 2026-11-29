@@ -589,6 +589,23 @@ fn ps_lists_loaded_models_and_show_declares_capabilities() {
     assert_eq!(show["capabilities"], json!(["embedding"]));
 }
 
+/// A job sizes its view and its helpers from the window `/api/show` gives (earendel-job
+/// `ollama::served_context`): it is the window the model is served at, the catalog entry's `ctx` as
+/// `for_budget` fitted it (here 64K, a Mac with less memory), not the GGUF's trained 256K.
+#[test]
+fn show_gives_the_window_the_model_is_served_at() {
+    let w = world_with(vec!["qwen3.6-35b-coding"], |cfg| {
+        cfg.catalog.entries.iter_mut().find(|e| e.name == "qwen3.6:35b-coding").unwrap().ctx = 65_536;
+    });
+    let (_, body) = request(w.port, "POST", "/api/show", Some(json!({"model": "qwen3.6:35b-coding"})));
+    let show: Value = serde_json::from_slice(&body).unwrap();
+    let windows: Vec<i64> = show["model_info"].as_object().unwrap().iter().filter(|(k, _)| k.ends_with(".context_length")).filter_map(|(_, v)| v.as_i64()).collect();
+    assert_eq!(windows, vec![65_536], "{show}");
+    let (_, body) = request(w.port, "GET", "/api/ps", None);
+    let ps: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(ps["models"][0]["context_length"].as_i64(), Some(65_536), "ps and show agree");
+}
+
 #[test]
 fn embeddings_and_upstream_errors_and_pull_of_a_present_model() {
     let w = world(vec![]);

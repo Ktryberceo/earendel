@@ -1470,6 +1470,73 @@ fn a_job_without_the_web_is_not_offered_it() {
     assert_eq!(refused["reason"], json!("unknown_tool"), "{refused}");
 }
 
+/// Revisione 2026-11-29: every job read "Run the program ... and the page in check_web", though
+/// check_web is offered only where there is a page; and a refusal listed the tools of the whole
+/// table (check_web, the web tools) instead of the ones this job is offered.
+#[test]
+fn check_web_is_named_and_listed_only_where_it_is_offered() {
+    assert!(!crate::developer_tools::TOOL_INSTRUCTION.contains("check_web"), "the shared instruction names a tool most jobs lack");
+    let ws = MemWs::with(&[]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![call("web_search", json!({"query": "anything"}))])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let _ = block(job.run_tool_loop(&h));
+    let offered = tool_names_offered(&chat.tools.lock().unwrap()[0]);
+    assert!(!offered.contains(&"check_web".to_string()), "{offered:?}");
+    let seen = chat.seen.lock().unwrap().clone();
+    let refused = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("unknown_tool"), "{refused}");
+    let listed: Vec<String> = py::list(&refused["tools"]).iter().map(py::str_of).collect();
+    assert_eq!(listed, offered, "the refusal lists exactly what is offered");
+
+    // A project with a page of its own: check_web is offered, whatever the request was routed as.
+    let ws = MemWs::with(&[("report.html", "<!DOCTYPE html><html><body>Totals</body></html>"), ("report.py", "print('ok')\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let chat = Script::new(vec![turn(vec![])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    let offered = tool_names_offered(&chat.tools.lock().unwrap()[0]);
+    assert!(offered.contains(&"check_web".to_string()), "{offered:?}");
+}
+
+/// Review of 5b919a98: the table sits at the head of the prompt, so a tool that joins it partway
+/// through a job drops the engine's prompt cache and the whole conversation is read again (100K
+/// tokens are about 5 minutes on Heavy). Whether check_web is offered is decided once, at the start:
+/// a page written during the job leaves the table as it was, and check_web says what happened.
+#[test]
+fn a_page_written_during_the_job_leaves_the_tool_table_as_it_was() {
+    let ws = MemWs::with(&[("report.py", "print('ok')\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "report.html", "content": "<!DOCTYPE html><html><body>Totals</body></html>"}))]),
+        turn(vec![call("check_web", json!({}))]),
+        turn(vec![]),
+    ]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    let _ = block(job.run_tool_loop(&h));
+    let tables = chat.tools.lock().unwrap().clone();
+    assert!(tables.len() >= 3, "{}", tables.len());
+    assert_eq!(tables[1], tables[0], "the table changed after a page was written");
+    assert_eq!(tables[2], tables[0]);
+    assert!(!tool_names_offered(&tables[0]).contains(&"check_web".to_string()));
+    let seen = chat.seen.lock().unwrap().clone();
+    let refused = tool_results(&seen[2]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("not_a_web_page"), "{refused}");
+    let detail = refused["detail"].as_str().unwrap();
+    assert!(detail.contains("when the job started") && detail.contains("next request"), "{detail}");
+}
+
 // Today's date (live 2026-10-30: the chat said the current year was 2024, and an acceptance
 // example fixed the output of a program that counts days to a date). The app's jobs are told the
 // local date and time; the bench, the bridge and these defaults are not, so their texts stay as before.
@@ -2360,7 +2427,10 @@ fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
     assert!(page["drawing"].to_string().contains("x 0..1600") && page["drawing"].to_string().contains("not visible"), "{page}");
     assert!(crate::developer_tools::web_tool().to_string().contains("canvas"), "the tool says it reports the drawing");
 
-    // A command-line job on the same workspace: the table the model has always seen.
+    // A command-line job on a project without a page: the table the model has always seen. (On the
+    // same workspace it is offered now: the project has index.html, revisione 2026-11-29.)
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
     let chat = Script::new(vec![turn(vec![call("check_web", json!({}))])]);
     let h = host(&ws, &cancel, Some(&chat), None, None);
     let job = tool_job(contract("python"));
@@ -2590,7 +2660,6 @@ fn delegate_on_offers_the_tool_to_arc_and_off_does_not() {
         let _ = block(job.run_tool_loop(&h));
         let names = tool_names(&chat.tools.lock().unwrap()[0]);
         assert_eq!(names.contains(&"delegate".to_string()), on, "{names:?}");
-        assert_eq!(crate::developer_tools::tool_names(on).as_array().unwrap().contains(&s("delegate")), on);
     }
 }
 
@@ -2713,6 +2782,20 @@ fn build_directly(ws: &MemWs, chat: &Parts, task: &str, files: &[&str]) -> Value
     block(crate::developer_builder::build(&job, &h, task.to_string(), part, 1)).unwrap()
 }
 
+/// [`build_directly`] for a model served with a 64K context: the builder's conversation is
+/// BUILD_CONTEXT_BYTES cut to Arc's 144 KiB view, as before the budgets grew with the context.
+fn build_directly_small(ws: &MemWs, chat: &Parts, task: &str, files: &[&str]) -> Value {
+    let cancel = Flag::default();
+    let reviewer = Script::new(vec![]);
+    let h = host(ws, &cancel, Some(chat), Some(&reviewer), None);
+    let job = builder_job(1);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    job.st().tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES;
+    let part = crate::developer_builder::Part { files: files.iter().map(|f| f.to_string()).collect(), check: json!({"profile": "python_test", "path": ""}) };
+    block(crate::developer_builder::build(&job, &h, task.to_string(), part, 1)).unwrap()
+}
+
 fn delegate_rows(job: &Job) -> Vec<Value> {
     job.history().into_iter().filter(|r| r["phase"] == "delegate").collect()
 }
@@ -2827,7 +2910,8 @@ fn a_part_not_merged_names_the_files_it_replaced() {
 /// its files stay in the project when the check fails, and are merged when it passes.
 #[test]
 fn a_builder_out_of_budget_keeps_what_it_wrote() {
-    // Under write_file's 128 KB limit; written twice, it fills the builder's conversation.
+    // Under write_file's 128 KB limit; written twice, it fills the conversation of a builder on a
+    // model served with a 64K context (build_directly_small).
     let long = format!("X = 1\n# {}\n", "x".repeat(crate::developer_builder::BUILD_CONTEXT_BYTES * 2 / 3));
     let script = || vec![
         turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
@@ -2836,11 +2920,11 @@ fn a_builder_out_of_budget_keeps_what_it_wrote() {
     ];
     let failing = builder_ws(&[]);
     *failing.pass_when.lock().unwrap() = Some("never written".into());
-    let result = build_directly(&failing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
+    let result = build_directly_small(&failing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
     assert_eq!((result["reason"].clone(), result["budget_reached"].clone(), result["kept"].clone()), (json!("part_check_failed"), json!("context"), json!(["table.py"])), "{}", result["detail"]);
     assert_eq!(failing.files.lock().unwrap().get("table.py"), Some(&long));
     let passing = builder_ws(&[]);
-    let result = build_directly(&passing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
+    let result = build_directly_small(&passing, &Parts::new(vec![], vec![("Write table.py", script())]), "Write table.py.", &["table.py"]);
     assert_eq!((result["ok"].clone(), result["merged"].clone(), result["budget_reached"].clone()), (json!(true), json!(["table.py"]), json!("context")), "{}", result["detail"]);
 }
 
@@ -2848,7 +2932,8 @@ fn a_builder_out_of_budget_keeps_what_it_wrote() {
 /// stay in the project, and Arc reads what the part's check says of them.
 #[test]
 fn a_builder_that_never_reports_keeps_what_it_wrote() {
-    // Under write_file's 128 KB limit; written twice, it fills the builder's conversation.
+    // Under write_file's 128 KB limit; written twice, it fills the conversation of a builder on a
+    // model served with a 64K context (build_directly_small).
     let long = format!("X = 1\n# {}\n", "x".repeat(crate::developer_builder::BUILD_CONTEXT_BYTES * 2 / 3));
     let ws = builder_ws(&[]);
     let chat = Parts::new(vec![], vec![("Write table.py", vec![
@@ -2856,7 +2941,7 @@ fn a_builder_that_never_reports_keeps_what_it_wrote() {
         turn(vec![call("write_file", json!({"path": "table.py", "content": long.clone()}))]),
         turn(vec![call("read_file", json!({"path": "table.py"}))]),
     ])]);
-    let result = build_directly(&ws, &chat, "Write table.py.", &["table.py"]);
+    let result = build_directly_small(&ws, &chat, "Write table.py.", &["table.py"]);
     assert_eq!((result["ok"].clone(), result["reason"].clone(), result["kept"].clone()), (json!(false), json!("subagent_no_report"), json!(["table.py"])), "{}", result["detail"]);
     assert_eq!(result["check"]["ok"], json!(true), "the check ran on what it left: {}", result["check"]);
     assert!(result["detail"].as_str().unwrap().contains("in the project"), "{}", result["detail"]);
@@ -3455,28 +3540,173 @@ fn a_chosen_zone_gives_its_own_local_time() {
     assert_eq!(today_line_in("Marte/Base"), crate::developer_tools::today_line());
 }
 
-/// Impostazioni › Modelli › Sotto-agenti: a subagent's steps and minutes come from the job's settings,
-/// today's by default; a builder part keeps its own larger budget.
+/// Impostazioni › Modelli › Sotto-agenti: a subagent's steps come from the job's settings, today's by
+/// default. Revisione 2026-11-29: a helper's conversation was a fixed 64 KiB (two file reads) and a
+/// builder's 160 KiB whatever the served context; a builder kept 24 turns that Settings could not
+/// raise. Now both conversations grow with the model's view as Arc's does, a builder never exceeds
+/// Arc's own view and takes at least the helpers' steps. No helper has a wall clock (founder,
+/// 2026-11-29: no time cap cuts a slow model; review of 9dbc0738: explorers and researchers still
+/// had the Settings minutes): its budget is turns and conversation, with the person's Stop.
 #[test]
-fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
+fn a_helper_takes_the_steps_the_person_chose_and_has_no_wall_clock() {
     let ws = builder_ws(&[]);
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
     let job = builder_job(1);
+    let view = job.st().tl.cfg.view_bytes_for("fixture-model");
+    let scaled = |base: usize| base * view / crate::developer_tools::TOOL_CONTEXT_BYTES;
     let helper = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Leggi".into(), "research", 1, job.board().open("research", "Leggi", "m")).budget();
-    assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, crate::developer_subagent::CONTEXT_BYTES, crate::developer_subagent::WALL_LIMIT_S));
-    {
-        let mut st = job.st();
-        st.tl.cfg.subagent_turns = 25;
-        st.tl.cfg.subagent_wall_s = 1800.0;
-    }
-    assert_eq!(helper(&job), (25, crate::developer_subagent::CONTEXT_BYTES, 1800.0));
+    assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, scaled(crate::developer_subagent::CONTEXT_BYTES)));
+    assert!(helper(&job).1 > crate::developer_subagent::CONTEXT_BYTES, "the served context is larger than the 64K the base was set for");
     let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
-    let builder = crate::developer_subagent::Subagent::new(&job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part).budget();
-    assert_eq!(builder.0, crate::developer_builder::BUILD_TURNS, "a builder keeps its budget");
-    // Founder, 2026-11-29: no wall clock cuts a slow model. A builder had 30 minutes, half of what an
-    // explorer gets by default, and was forced to report one failing test away (revisione 2026-11-29).
-    assert!(builder.2 >= crate::developer_subagent::WALL_LIMIT_S, "a builder has at least an explorer's time: {}", builder.2);
+    let builder = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part.clone()).budget();
+    let (turns, context) = builder(&job);
+    assert_eq!(turns, crate::developer_builder::BUILD_TURNS, "a builder starts from its own budget");
+    assert_eq!(context, scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view), "never more than Arc's own view");
+    job.st().tl.cfg.subagent_turns = 30;
+    assert_eq!(helper(&job), (30, scaled(crate::developer_subagent::CONTEXT_BYTES)));
+    assert_eq!(builder(&job).0, 30, "Settings raise a builder's steps too");
+    // A model served with a 64K context: the bases as they were set.
+    job.st().tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES;
+    assert_eq!(helper(&job).1, crate::developer_subagent::CONTEXT_BYTES);
+    assert_eq!(builder(&job).1, crate::developer_tools::TOOL_CONTEXT_BYTES, "a builder's 160 KiB is cut to Arc's 144 KiB view");
+}
+
+/// Revisione 2026-11-29: a helper learned that its turns were over only when the host forced its
+/// report; the main loop warns at 10 and 3 turns left. Two turns before the cut it is told.
+#[test]
+fn a_helper_is_told_two_turns_before_its_last() {
+    let ws = builder_ws(&[("a.py", "x = 1\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new((0..6).map(|_| turn(vec![call("list_files", json!({}))])).collect());
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = builder_job(1);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(3);
+    job.st().tl.cfg.subagent_turns = 4;
+    let mut helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
+    let _ = block(helper.work());
+    let seen = chat.seen.lock().unwrap().clone();
+    let warned = |n: usize| seen[n].to_string().contains("2 turns are left");
+    assert!(!warned(1), "{}", seen[1]);
+    assert!(warned(2), "the third turn of four knows: {}", seen[2]);
+}
+
+/// An engine that serves the job's model at `0` tokens (`/api/show`'s `<arch>.context_length`).
+struct ServedAt(i64);
+
+impl Transport for ServedAt {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { Some(self.0) })
+    }
+}
+
+/// Review of 9dbc0738: the view and the helpers' conversations were sized from MODEL_NUM_CTX (262144
+/// for every caller name), and a helper's turn sent `actor_num_ctx`, while the engine may serve the
+/// working model at a smaller window (from JOB_MIN_CTX, 64K, by the Mac's memory). On a model served
+/// at 64K a helper's budget (about 256 KiB) was more than the model holds. The job now reads the
+/// window the engine serves and sizes Arc's view, every helper and every num_ctx from it.
+#[test]
+fn the_view_and_the_helpers_follow_the_window_the_engine_serves() {
+    let ws = builder_ws(&[("a.py", "x = 1\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    let served = ServedAt(65536);
+    h.transport = &served;
+    let job = builder_job(1);
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144, "the fixture starts at the measured 256K");
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    let cfg = job.st().tl.cfg.clone();
+    assert_eq!(cfg.num_ctx_for("fixture-model"), 65536);
+    assert_eq!(cfg.view_bytes_for("fixture-model"), crate::developer_tools::TOOL_CONTEXT_BYTES, "Arc's view at 64K is 144 KiB");
+    assert_eq!(chat.options.lock().unwrap()[0]["num_ctx"], json!(65536), "Arc's turn asks for the served window");
+    let helper_chat = Script::new(vec![turn(vec![call("list_files", json!({}))]), turn(vec![call("report", json!({"result": "done"}))])]);
+    let mut h = host(&ws, &cancel, Some(&helper_chat), None, None);
+    h.transport = &served;
+    let helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
+    assert_eq!(helper.budget().1, crate::developer_subagent::CONTEXT_BYTES, "a helper on a 64K model: 64 KiB");
+    let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
+    let builder = crate::developer_subagent::Subagent::new(&job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part);
+    assert_eq!(builder.budget().1, crate::developer_tools::TOOL_CONTEXT_BYTES, "a builder: never more than Arc's 144 KiB view");
+    let mut helper = helper;
+    let _ = block(helper.work());
+    let options = helper_chat.options.lock().unwrap().clone();
+    assert!(!options.is_empty());
+    assert!(options.iter().all(|o| o["num_ctx"] == json!(65536)), "a helper's turn asks for the served window, not actor_num_ctx: {options:?}");
+
+    // A window larger than the measured one changes nothing; no answer changes nothing.
+    let job = builder_job(1);
+    let wide = ServedAt(1_048_576);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.transport = &wide;
+    block(job.learn_served_context(&h));
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    block(job.learn_served_context(&h));
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144);
+}
+
+/// An engine that does not answer `/api/show` at the job's start and serves the model at 64K once
+/// it is back.
+#[derive(Default)]
+struct ServedLater(std::sync::atomic::AtomicUsize);
+
+impl Transport for ServedLater {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { (self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0).then_some(65536) })
+    }
+}
+
+/// The window is read again when the engine comes back after a failed turn: a job whose engine did
+/// not answer at its start would otherwise keep the 256K sizes on a model served at 64K.
+#[test]
+fn the_served_window_is_read_again_when_the_engine_comes_back() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![json!({"raise": "local_model_failed"}), turn(vec![])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    let later = ServedLater::default();
+    h.transport = &later;
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    assert!(job.history().iter().any(|r| r["phase"] == "engine_retry" && r["engine_back"] == json!(true)), "{:?}", job.history());
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 65536);
+    let options = chat.options.lock().unwrap().clone();
+    assert_eq!(options[1]["num_ctx"], json!(65536), "the turn after the engine came back asks for the served window");
+}
+
+/// Revisione 2026-11-29: a helper's not_allowed refusal listed view_image to a job without vision,
+/// a tool it was never offered. It lists the tools the helper has.
+#[test]
+fn a_helpers_refusal_lists_the_tools_it_is_offered() {
+    let ws = builder_ws(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, vision: false, ..ClassAttrs::default() }, cfg(),
+                       contract("python"), s("fixture-model"), Value::Null);
+    let helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
+    let refused = block(helper.execute(&call("write_file", json!({"path": "a.py", "content": "x"})), 0)).unwrap();
+    assert_eq!(refused["reason"], json!("not_allowed_for_subagent"), "{refused}");
+    let listed: Vec<String> = py::list(&refused["tools"]).iter().map(py::str_of).collect();
+    assert!(!listed.contains(&"view_image".to_string()), "{listed:?}");
+    assert!(listed.contains(&"read_file".to_string()) && listed.last().map(String::as_str) == Some("report"), "{listed:?}");
 }
 
 /// Every turn of every model rereads the tool table (AGENTS.md §6: keep prompts short). Before the
@@ -4153,6 +4383,86 @@ fn a_refused_rewrite_is_not_refused_for_ever() {
     let fourth = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 99;")}), 8);
     assert_eq!(fourth["ok"], json!(true), "after three refusals the rewrite is taken: {fourth}");
     assert!(job.st().history.iter().any(|r| r["phase"] == json!("rewrite_after_refusals") && r["path"] == json!("game.js")), "the history says why");
+}
+
+/// Revisione 2026-11-29: a command-line job read "The host runs it on real input again at finish"
+/// with no file of the person's to run on; the host re-runs the last command only on such a file.
+#[test]
+fn the_opening_promises_a_run_at_finish_only_on_the_persons_file() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let opening = job.opening(&h).unwrap().to_string();
+    assert!(opening.contains("<verification>This is a command-line program"), "{opening}");
+    assert!(!opening.contains("again at finish") && !opening.contains("once more"), "{opening}");
+}
+
+/// Revisione 2026-11-29: the refusal said a whole rewrite "is accepted only when the person asks for
+/// one", while the host takes it after one refusal (a short file) or three (a long one). The model
+/// reads how many more tries it takes, and the tool descriptions and instructions say the same.
+#[test]
+fn an_edit_required_refusal_says_when_a_rewrite_is_taken() {
+    let short: String = (1..=60).map(|i| format!("echo line{i}\n")).collect();
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("shell"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    let detail = |v: &Value| v["detail"].as_str().unwrap_or_default().to_string();
+    call("write_file", json!({"path": "conta.sh", "content": short.clone()}), 1);
+    let refused = detail(&call("write_file", json!({"path": "conta.sh", "content": short.replace("line7", "riga7")}), 2));
+    assert!(!refused.contains("only when the person asks"), "{refused}");
+    assert!(refused.contains("the next write_file of this file is accepted"), "{refused}");
+    call("write_file", json!({"path": "game.js", "content": long.clone()}), 3);
+    let first = detail(&call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 5;")}), 4));
+    assert!(first.contains("accepted after 2 more refusals"), "{first}");
+    call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 6;")}), 5);
+    let third = detail(&call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 7;")}), 6));
+    assert!(third.contains("the next write_file of this file is accepted"), "{third}");
+    for text in [crate::developer_tools::TOOL_INSTRUCTION, crate::developer_tools::NO_SHELL_INSTRUCTION] {
+        assert!(!text.contains("400 lines") && !text.contains("cut off and lost"), "no output cap since 2026-11-29");
+        assert!(!text.contains("refused unless the person asked"), "a rewrite is refused at first, not for ever");
+    }
+    for table in [crate::developer_tools::tools(), crate::developer_tools::no_shell_tools()] {
+        let write = py::list(table).iter().find(|t| t["function"]["name"] == json!("write_file")).unwrap()["function"]["description"].as_str().unwrap().to_string();
+        assert!(write.contains("first refused unless the person asked"), "{write}");
+    }
+}
+
+/// Revisione 2026-11-29: after a failed turn the model read "keep each write_file under about 400
+/// lines", whatever the failure, and after a cut-off turn a "262144-token output limit" that is no
+/// longer Earendel's (the bound is the served context). The note now says what happened.
+#[test]
+fn a_failed_or_cut_off_turn_note_says_what_happened() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let actor = Script::new(vec![
+        turn(vec![call("list_files", json!({}))]),
+        json!({"raise": "model_output_invalid"}),
+        json!({"content": "", "tool_calls": [call("list_files", json!({}))], "done_reason": "length"}),
+        turn(vec![]),
+    ]);
+    let h = host(&ws, &cancel, Some(&actor), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = actor.seen.lock().unwrap().clone();
+    let after_failure = seen[2].to_string();
+    assert!(after_failure.contains("failed on the host (model_output_invalid)"), "{after_failure}");
+    assert!(!after_failure.contains("400 lines"), "{after_failure}");
+    let after_cut = seen[3].to_string();
+    assert!(after_cut.contains("filled the model's context"), "{after_cut}");
+    assert!(!after_cut.contains("output limit"), "{after_cut}");
 }
 
 /// collaudo b3c3e7b4 i6 (Gemma 4 26B-A4B Q8, a 12 KB page): an apply_edit whose `old` did not occur

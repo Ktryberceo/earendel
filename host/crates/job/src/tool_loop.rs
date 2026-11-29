@@ -774,37 +774,43 @@ impl ActorGenerator<'_> {
         if self.direct_html {
             return json!([]);
         }
-        let attrs = self.job.a();
-        let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
-        if !attrs.vision {
-            if let Value::Array(list) = &mut tools {
-                list.retain(|t| t["function"]["name"] != dt::VIEW_IMAGE);
-            }
-        }
-        if attrs.delegate {
-            if let Value::Array(list) = &mut tools {
-                list.push(crate::developer_subagent::tool().clone());
-            }
-        }
-        let connector_read = !self.job.st().tl.connector_calls.is_empty();
-        if self.h.web.is_some() && !connector_read {
-            if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
-                list.extend(web.iter().cloned());
-            }
-        }
-        if self.job.web_job(self.h) {
-            if let Some(list) = tools.as_array_mut() {
-                list.push(dt::web_tool());
-            }
-        }
-        crate::connector_tool::extend(&mut tools, self.h.connectors);
-        if crate::person_questions::installed().is_some() {
-            if let Some(list) = tools.as_array_mut() {
-                list.push(crate::person_questions::tool().clone());
-            }
-        }
-        tools
+        offered_tools(self.job, self.h)
     }
+}
+
+/// The tools the actor is offered on a turn that may call tools: the table for the job's terminal,
+/// then what this job and this host add (delegate, the web, check_web, connectors, ask_person).
+fn offered_tools(job: &Job, h: &Host<'_>) -> Value {
+    let attrs = job.a();
+    let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+    if !attrs.vision {
+        if let Value::Array(list) = &mut tools {
+            list.retain(|t| t["function"]["name"] != dt::VIEW_IMAGE);
+        }
+    }
+    if attrs.delegate {
+        if let Value::Array(list) = &mut tools {
+            list.push(crate::developer_subagent::tool().clone());
+        }
+    }
+    let connector_read = !job.st().tl.connector_calls.is_empty();
+    if h.web.is_some() && !connector_read {
+        if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
+            list.extend(web.iter().cloned());
+        }
+    }
+    if job.web_job(h) {
+        if let Some(list) = tools.as_array_mut() {
+            list.push(dt::web_tool());
+        }
+    }
+    crate::connector_tool::extend(&mut tools, h.connectors);
+    if crate::person_questions::installed().is_some() {
+        if let Some(list) = tools.as_array_mut() {
+            list.push(crate::person_questions::tool().clone());
+        }
+    }
+    tools
 }
 
 impl Generator for ActorGenerator<'_> {
@@ -1731,7 +1737,7 @@ impl Job {
             let verification = if check["profile"] == "check_web" { "Open the delivered path with check_web and exercise its controls." } else { "Read the delivered file and check its contents against the request." };
             parts.push(format!("<delivery>{destination} Keep the filename the user requested. Paths start at the project root. build/in/ holds read-only attachments. {verification} Call finish when the file is ready.</delivery>"));
         } else if self.script_only() && !self.tests_wanted() {
-            parts.push("<verification>This is a command-line program: do not write unit tests. Verify it by running it with run_command the way the person will, on every example the request gives and on realistic input (the person's files when attached), and compare what it prints with what the request asks. The host runs it on real input again at finish.</verification>".to_string());
+            parts.push(format!("<verification>This is a command-line program: do not write unit tests. Verify it by running it with run_command the way the person will, on every example the request gives and on realistic input (the person's files when attached), and compare what it prints with what the request asks.{}</verification>", if self.data_inputs().is_empty() { "" } else { " At finish the host runs your last command on the person's file once more." }));
             parts.push("Start now: inspect what you need, implement the request, run it on real input, and call finish when it is complete.".to_string());
         } else {
             parts.push("Start now: inspect what you need, implement the request with tests, run the checks, and call finish when it is complete.".to_string());
@@ -2859,7 +2865,7 @@ impl Job {
     /// deadline. No answer, «Decidi tu» or a refusal is a result the model reads.
     async fn ask_person(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(gate) = crate::person_questions::installed() else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
         };
         self.ask_person_with(gate, h, arguments, turn).await
     }
@@ -3055,7 +3061,7 @@ impl Job {
     /// web_search and read_web_page, run off the job's loop (blocking HTTP, bounded by earendel-web).
     async fn web_tool(&self, h: &Host<'_>, name: &str, arguments: &Value) -> JR<Value> {
         let Some(web) = h.web else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
         };
         if !self.st().tl.connector_calls.is_empty() {
             return Ok(dict(vec![
@@ -3117,7 +3123,7 @@ impl Job {
     /// `connector_read`, run off the job's loop (the host's HTTP to the service is blocking).
     async fn connector_tool(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(connectors) = h.connectors else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
@@ -3145,7 +3151,7 @@ impl Job {
     /// is a result the model reads.
     async fn connector_write(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(connectors) = h.connectors else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
@@ -3351,18 +3357,33 @@ impl Job {
         }
     }
 
-    /// A web job: the request is a frontend, or the acceptance contract expects a page.
+    /// A job with a page to open: the request is a frontend, the acceptance contract expects a page,
+    /// or the project had an HTML page of its own when the job started (revisione 2026-11-29: a Python
+    /// tool that writes report.html beside it could not look at it). Decided from the job's start
+    /// (`start_files`), never from the files of the moment: the tool table sits at the head of the
+    /// prompt, and a tool that joined it partway through would make the engine read the whole
+    /// conversation again (review of 5b919a98: 100K tokens are about 5 minutes on Heavy). A page
+    /// written during the job is offered from the next request on.
     pub fn web_job(&self, h: &Host<'_>) -> bool {
         h.workspace.has("check_web")
             && (self.contract_get("static_format").as_str() == Some("html")
-                || self.contract_get("role").as_str() == Some("frontend"))
+                || self.contract_get("role").as_str() == Some("frontend")
+                || self.st().tl.start_files.iter().any(|p| {
+                    let p = p.to_ascii_lowercase();
+                    p.ends_with(".html") || p.ends_with(".htm")
+                }))
+    }
+
+    /// The names of the tools offered this turn, for a refusal that lists what can be called.
+    pub fn offered_tool_names(&self, h: &Host<'_>) -> Value {
+        Value::Array(py::list(&offered_tools(self, h)).iter().map(|tool| tool["function"]["name"].clone()).collect())
     }
 
     /// `check_web`: the host serves the project's page and drives it in its browser; Arc reads what
     /// a person would have seen (text, controls, console errors, missing files).
     pub async fn check_web(&self, h: &Host<'_>, steps: &Value, path: &Value) -> JR<Value> {
         if !self.web_job(h) {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_web_page")), ("detail", s("check_web opens a delivered HTML page, and this job delivers none: run the program with run_command or its checks with run_check."))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("not_a_web_page")), ("detail", s("check_web is offered when the request is a page or the project had an HTML page when the job started, and this job had neither: run the program with run_command or its checks with run_check. A page written in this job can be opened with check_web from the next request on."))]));
         }
         // A model may send the list as JSON text.
         let steps = match steps.as_str() {
@@ -4860,10 +4881,11 @@ impl Job {
         }
     }
 
-    /// While a rework is open, or on a file the project already had when this job started (an
-    /// iteration on the same project), a whole rewrite of a file of [`EDIT_REQUIRED_LINES`] lines or
-    /// more is refused once with a pointer to apply_edit (tempi-lavori: 22 jobs, 82 min rewriting a
-    /// valid file to change a few lines). A second try on the same file goes through.
+    /// A whole rewrite of an existing file of [`EDIT_REQUIRED_LINES`] lines or more is refused with a
+    /// pointer to apply_edit, unless the person's latest message asks for a rewrite: once for a file
+    /// under [`LONG_REWRITE_BYTES`], [`LONG_REWRITE_REFUSALS`] times for a longer one, then it is taken
+    /// (tempi-lavori: 22 jobs, 82 min rewriting a valid file to change a few lines). A shorter file is
+    /// refused once only in an iteration with no rework open, when the project already had it.
     fn rewrite_during_rework(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> Option<Value> {
         if name != "write_file" {
             return None;
@@ -4872,11 +4894,12 @@ impl Job {
         let current = h.workspace.read_file(&s(&path)).ok().map(|v| py::str_or_empty(&v))?;
         let lines = current.lines().count();
         let iteration = self.st().tl.start_files.contains(&path);
-        // A long existing file is rewritten whole only when the person's latest message asks for a
-        // rewrite, however many times it is tried and whatever reason the model gives (football on the
-        // final build: an 11,195-token rewrite refused once, then accepted, 10 of 17 minutes; final2:
-        // refused after 228 s, then accepted with a rewrite_reason copied from the refusal, 237 s more).
-        // The tool's description says so first, so the model need not generate it at all.
+        // A long existing file is rewritten whole at once only when the person's latest message asks
+        // for a rewrite, whatever reason the model gives (football on the final build: an 11,195-token
+        // rewrite refused once, then accepted, 10 of 17 minutes; final2: refused after 228 s, then
+        // accepted with a rewrite_reason copied from the refusal, 237 s more); otherwise it is refused
+        // up to its limit below, and the refusal says how many more tries that takes.
+        let mut limit = 1;
         if lines >= EDIT_REQUIRED_LINES {
             let request = self.contract_get("request");
             if person_asked_rewrite(request.as_str().unwrap_or_default()) {
@@ -4885,7 +4908,7 @@ impl Job {
                 return None;
             }
             // The refusal ends: once for a file that takes seconds to rewrite, three times for a long one.
-            let limit = if current.len() < LONG_REWRITE_BYTES { SHORT_REWRITE_REFUSALS } else { LONG_REWRITE_REFUSALS };
+            limit = if current.len() < LONG_REWRITE_BYTES { SHORT_REWRITE_REFUSALS } else { LONG_REWRITE_REFUSALS };
             let refused = self.st().tl.edit_refusals.get(&path).copied().unwrap_or(0);
             if refused >= limit {
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_after_refusals")), ("path", s(&path)), ("refused", json!(refused))]));
@@ -4901,11 +4924,18 @@ impl Job {
             *t.edit_refusals.entry(path.clone()).or_insert(0) += 1;
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("edit_required")), ("path", s(&path))]));
+        let refused = self.st().tl.edit_refusals.get(&path).copied().unwrap_or(1);
+        let left = limit.saturating_sub(refused);
+        let after = match left {
+            0 => "If the whole file really must be rewritten, the next write_file of this file is accepted, at the cost of minutes of generation.".to_string(),
+            1 => "A whole rewrite costs minutes of generation; it is accepted after 1 more refusal.".to_string(),
+            n => format!("A whole rewrite costs minutes of generation; it is accepted after {n} more refusals."),
+        };
         let why = if self.st().tl.rework_open { "the work came back for a specific problem" } else if iteration { "the person asked for a change to it" } else { "you already wrote it" };
         Some(dict(vec![
             ("ok", json!(false)),
             ("reason", s("edit_required")),
-            ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. A whole rewrite costs minutes of generation and is accepted only when the person asks for one."))),
+            ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. {after}"))),
         ]))
     }
 
@@ -5179,7 +5209,23 @@ impl Job {
             && h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(Vec::is_empty))
     }
 
+    /// The window the engine serves this job's model at, when it is smaller than the measured one
+    /// (review of 9dbc0738: the engine fits the working model from 64K up by the Mac's memory, and a
+    /// view or a helper sized for 256K overflowed a model served at 64K). Arc's view, every helper's
+    /// conversation and every turn's num_ctx follow `num_ctx_for`, so they all take it from here.
+    pub async fn learn_served_context(&self, h: &Host<'_>) {
+        let model = py::str_of(&self.st().model);
+        let Some(served) = h.transport.served_context(&s(&model)).await else { return };
+        let mut st = self.st();
+        let cfg = &mut st.tl.cfg;
+        if served > 0 && served < cfg.num_ctx_for(&model) {
+            cfg.model_num_ctx.retain(|(m, _)| *m != model);
+            cfg.model_num_ctx.push((model, served));
+        }
+    }
+
     async fn run_turns(&self, h: &Host<'_>) -> JR<Value> {
+        self.learn_served_context(h).await;
         self.prepare_support(h, false)?;
         self.reuse_inputs(h)?;
         self.seed_data_helper(h)?;
@@ -5333,7 +5379,10 @@ impl Job {
                         // seconds on a 400).
                         return Ok(self.with_summary(self.stop_result(error.message())));
                     }
-                    self.host_note(&format!("Your previous turn failed on the host ({}). Make smaller tool calls: keep each write_file under about 400 lines and prefer apply_edit.", error.message()));
+                    // Size advice only when the failure is about length (no output cap since 2026-11-29).
+                    let long = ["length", "truncat", "too_long", "too_large"].iter().any(|w| error.message().contains(w));
+                    let next = if long { "Write a long file in parts, or change an existing one with apply_edit." } else { "Make the next tool call again; if the same failure comes back, try a different call." };
+                    self.host_note(&format!("Your previous turn failed on the host ({}), so none of its tool calls ran. {next}", error.message()));
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -5414,10 +5463,9 @@ impl Job {
                         next_html = missing_html_delivery(self, h);
                         tried_html = next_html.is_some();
                     }
-                    self.host_note("Your reasoning reached the output limit before any tool call. Act now: make the single most useful tool call for the next step.");
+                    self.host_note("Your reasoning filled the model's context before any tool call. Act now: make the single most useful tool call for the next step.");
                 } else {
-                    let tokens = self.tcfg().actor_output_tokens;
-                    self.host_note(&format!("Your previous turn hit the {tokens}-token output limit and was cut off, so none of its tool calls ran. Write smaller files or use apply_edit."));
+                    self.host_note("Your previous turn filled the model's context before it ended, so none of its tool calls ran. Write a long file in parts, or change an existing one with apply_edit.");
                 }
                 continue;
             }
@@ -5494,7 +5542,7 @@ impl Job {
                     match self.tool_arguments(&name, &raw_arguments) {
                         Err(error) if error.is("ValueError") => {
                             let delegate = self.a().delegate;
-                            let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names(delegate))]);
+                            let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", self.offered_tool_names(h))]);
                             if let Some(detail) = error.attr("detail") {
                                 py::set(&mut result, "detail", detail.clone());
                             }

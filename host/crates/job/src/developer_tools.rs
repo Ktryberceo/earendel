@@ -455,11 +455,6 @@ fn civil(t: i64) -> (i64, u32, u32, u32, u32, u32) {
     (year, month, day, (days + 4).rem_euclid(7) as u32, (secs / 3600) as u32, ((secs % 3600) / 60) as u32)
 }
 
-/// The tools a job offers: every one, `delegate` only when it is on.
-pub fn tool_names(delegate: bool) -> Value {
-    Value::Array(TOOL_ARGUMENTS.iter().filter(|(n, _, _)| *n != "delegate" || delegate).map(|(n, _, _)| s(n)).collect())
-}
-
 /// Module constants of developer_tools the job reads at call time.
 #[derive(Debug, Clone)]
 pub struct ToolsConfig {
@@ -487,10 +482,9 @@ pub struct ToolsConfig {
     pub max_plan_bytes: usize,
     /// Retries of a generation the engine cut (Impostazioni › Avanzate › Limiti di Arc; 1 before).
     pub generation_retries: usize,
-    /// A subagent's (`delegate`) steps, wall clock and thinking budget (Impostazioni › Modelli ›
-    /// Sotto-agenti); a budget of 0 is no thinking. Builder parts keep their own.
+    /// A subagent's (`delegate`) steps and thinking (Impostazioni › Modelli › Sotto-agenti); a
+    /// budget of 0 is no thinking. No wall clock (founder, 2026-11-29: no time cap cuts a slow model).
     pub subagent_turns: i64,
-    pub subagent_wall_s: f64,
     pub subagent_think_bytes: i64,
     /// The level the person chose for this job's thinking ([`chosen_thinking`]); `None` keeps the
     /// measured rules for the turns and the subagents.
@@ -526,7 +520,6 @@ impl Default for ToolsConfig {
             max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
             generation_retries: GENERATION_RETRIES,
             subagent_turns: crate::developer_subagent::MAX_TURNS,
-            subagent_wall_s: crate::developer_subagent::WALL_LIMIT_S,
             subagent_think_bytes: crate::developer_subagent::THINK_BUDGET_BYTES as i64,
             think_level: None,
             model_wait_poll_s: MODEL_WAIT_POLL_S,
@@ -536,7 +529,9 @@ impl Default for ToolsConfig {
 }
 
 impl ToolsConfig {
-    /// `num_ctx_for(model)`: the model's measured context, else ACTOR_NUM_CTX.
+    /// `num_ctx_for(model)`: the model's measured context, else ACTOR_NUM_CTX; lowered to the window
+    /// the engine serves it at when that is smaller (`Job::learn_served_context`, at a job's start and
+    /// when the engine comes back after a failed turn).
     pub fn num_ctx_for(&self, model: &str) -> i64 {
         self.model_num_ctx.iter().find(|(m, _)| m == model).map(|(_, n)| *n).unwrap_or(self.actor_num_ctx)
     }
@@ -1376,6 +1371,47 @@ mod file_words_tests {
         for request in ["Leggi il CSV delle spese e somma per mese", "l'export della banca in xlsx", "analizza il log del server",
                         "una tabella con le misure di temperatura", "i dati delle presenze", "the dataset of sales"] {
             assert!(file_words(request), "{request}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod skill_profile_tests {
+    use super::TOOL_PROFILES;
+
+    /// Revisione 2026-11-29: the sandbox-rules skill listed launch_cli and launch_gui, which run_check
+    /// refuses (they are the host's own checks), and left out shell_check and shell_test.
+    #[test]
+    fn the_sandbox_skill_table_names_exactly_the_profiles_run_check_takes() {
+        let skill = std::fs::read_to_string(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../scripts/developer-skills/sandbox-rules.md")).unwrap();
+        let table = &skill[skill.find("## run_check profiles").expect("table")..];
+        let table = &table[..table.find("\n\n").expect("table end")];
+        let mut named: Vec<&str> = Vec::new();
+        for row in table.lines().filter(|l| l.starts_with("| `")) {
+            let first = row.split('|').nth(1).unwrap_or("");
+            named.extend(first.split('`').skip(1).step_by(2));
+        }
+        for profile in &named {
+            assert!(TOOL_PROFILES.contains(profile), "the skill names {profile}, which run_check refuses");
+        }
+        for profile in TOOL_PROFILES {
+            assert!(named.contains(&profile), "the skill does not describe {profile}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod instruction_tests {
+    use super::{NO_SHELL_INSTRUCTION, TOOL_INSTRUCTION};
+
+    /// Since 2026-11-25 the host does not judge a delivery: no reviewer compares the source with the
+    /// request. The no-shell instruction still promised one (revisione 2026-11-29), and so did an
+    /// external agent's task (developer_agents.rs AGENT_TASK).
+    #[test]
+    fn no_instruction_promises_a_reviewer() {
+        for text in [TOOL_INSTRUCTION, NO_SHELL_INSTRUCTION, crate::developer_agents::AGENT_TASK] {
+            assert!(!text.contains("reviewer") && !text.contains("verification fails"), "{text}");
+            assert!(text.contains("person, who tries it"), "{text}");
         }
     }
 }

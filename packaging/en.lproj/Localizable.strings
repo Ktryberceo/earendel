@@ -1305,7 +1305,6 @@
 "Lettura massima di un file (KB)" = "Maximum file read (KB)";
 "Uscita di un comando mostrata ad Arc (byte)" = "Command output shown to Arc (bytes)";
 "Passi massimi di un sotto-agente" = "Maximum steps of a subagent";
-"Tempo massimo di un sotto-agente (minuti)" = "Maximum time of a subagent (minutes)";
 "Normale" = "Normal";
 "Spento: risponde subito" = "Off: answers at once";
 "Profondo: pensa di più" = "Deep: thinks more";
