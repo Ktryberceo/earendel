@@ -7,6 +7,11 @@ pub static EN: &[(&str, &str)] = &[
      "{} cannot load: {} did not leave memory ({}). Try again shortly; if it happens again, restart Earendel."),
     ("{} non è stato tolto dalla memoria: {}. Riprova tra poco; se succede ancora, riavvia Earendel.",
      "{} was not unloaded from memory: {}. Try again shortly; if it happens again, restart Earendel."),
+    // engine/role_files.rs: a separate MTP head given as a model
+    ("{}: è la testa MTP di un modello, non un modello: si usa accanto al suo modello, mai da sola",
+     "{}: this is a model's MTP head, not a model: it runs beside its model, never on its own"),
+    ("llama-server si è chiuso ({}) mentre misurava {}", "llama-server stopped ({}) while measuring {}"),
+    ("llama-server non ha misurato {} ({})", "llama-server did not measure {} ({})"),
     // engine/bin/earendel-engine.rs, engine/facade.rs: a model file that failed its checksum
     ("il file di {} sul disco non corrispondeva al checksum sha256 fissato: l'ho rimosso e lo scarico di nuovo",
      "the file of {} on disk did not match its pinned sha256 checksum: it was removed and is being downloaded again"),

@@ -46,7 +46,9 @@ pub fn found(models: &Path) -> Vec<Value> {
         let files: Vec<PathBuf> = std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| verified(p)).collect();
         let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let projector = files.iter().find(|p| name(p).to_ascii_lowercase().contains("mmproj")).cloned();
-        for f in files.iter().filter(|p| !name(p).to_ascii_lowercase().contains("mmproj") && !catalog.contains(&name(p).as_str())) {
+        // A model's separate MTP head is not a model (measuring one crashed llama-server, 2026-11-29).
+        let head = |p: &PathBuf| crate::gguf::is_mtp_head(p).unwrap_or(false);
+        for f in files.iter().filter(|p| !name(p).to_ascii_lowercase().contains("mmproj") && !catalog.contains(&name(p).as_str()) && !head(p)) {
             let repo = dir.file_name().map(|n| n.to_string_lossy().replacen("--", "/", 1)).unwrap_or_default();
             out.push(json!({"repo": repo, "file": name(f), "path": f, "mmproj_path": projector, "size_bytes": std::fs::metadata(f).map(|m| m.len()).unwrap_or(0)}));
         }

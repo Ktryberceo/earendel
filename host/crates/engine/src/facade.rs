@@ -2075,7 +2075,7 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
         if models.iter().any(|(_, s)| s == "loading") {
             busy = Instant::now();
         }
-        match watch.step(id, status) {
+        match watch.step(&load_name(&catalog_now(inner), id), status) {
             Some(Ok(())) => {
                 loading(inner);
                 return Ok(());
@@ -2090,6 +2090,12 @@ fn load_once(inner: &Inner, id: &str) -> Result<(), String> {
             None => std::thread::sleep(Duration::from_millis(250)),
         }
     }
+}
+
+/// The model a load failure names: its title and the router id (`Inkling 2 Mini (qwen3.6-35b-coding)`),
+/// so the person reads which model's server stopped, not only the level's caller name.
+fn load_name(catalog: &Catalog, id: &str) -> String {
+    catalog.entries.iter().find(|e| e.router_id() == id).map_or_else(|| id.to_string(), |e| format!("{} ({id})", e.title()))
 }
 
 /// How long the looks at `/models` may go unanswered while a model loads, from the first one that
@@ -4563,6 +4569,20 @@ mod load_watch_tests {
         // Too quick to be seen loading: the failure is new, so it is this load's.
         let mut quick = LoadWatch { failed_before: false, loading_seen: false };
         assert!(quick.step("m", listed(json!({"value": "unloaded", "failed": true, "exit_code": 1}))).is_some_and(|r| r.is_err()));
+    }
+
+    /// A server that crashes while loading is reported with the model's name, not the level's caller
+    /// name alone (2026-11-29: Heavy's router id is `qwen3.6-35b-coding`, its model Inkling 2 Mini).
+    #[test]
+    fn a_failed_load_names_the_model() {
+        let catalog = crate::catalog::Catalog::pinned();
+        let heavy = catalog.entries.iter().find(|e| e.role == crate::catalog::Role::Heavy).unwrap().router_id();
+        let name = super::load_name(&catalog, &heavy);
+        assert_eq!(name, format!("Inkling 2 Mini ({heavy})"));
+        let mut w = LoadWatch { failed_before: false, loading_seen: true };
+        let why = w.step(&name, listed(json!({"value": "unloaded", "failed": true, "exit_code": 139}))).unwrap().unwrap_err();
+        assert!(why.contains("Inkling 2 Mini") && why.contains("exit code 139"), "{why}");
+        assert_eq!(super::load_name(&catalog, "unknown-id"), "unknown-id");
     }
 
     #[test]

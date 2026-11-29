@@ -44,8 +44,19 @@ pub struct Checked {
 /// measures in catalog.rs (Arc Light: 11.09 GB with a 5.7 GB file and 4.2 GB of q8_0 cache).
 pub const BUFFERS_GB: f64 = 1.2;
 
+/// A separate MTP head given as the model ([`crate::gguf::is_mtp_head`]) is refused before any
+/// llama-server reads it: measuring `mtp-Qwen3.5-4B-Q8_0.gguf` as a model crashed llama-server (2026-11-29).
+fn not_a_head(gguf: &Path) -> Result<(), String> {
+    if crate::gguf::is_mtp_head(gguf).unwrap_or(false) {
+        let name = gguf.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        return Err(earendel_i18n::trf!("{}: è la testa MTP di un modello, non un modello: si usa accanto al suo modello, mai da sola", name));
+    }
+    Ok(())
+}
+
 /// Reads `file` as GGUF and works out its context and memory for `slots` at most `max_ctx`.
 pub fn check(file: &RoleFile, kv_cache: &str, slots: u32, max_ctx: u32) -> Result<Checked, String> {
+    not_a_head(&file.gguf)?;
     let meta = crate::gguf::metadata(&file.gguf).map_err(|e| format!("{}: non si legge come GGUF ({e})", file.gguf.display()))?;
     let architecture = meta.get("general.architecture").and_then(Value::as_str).ok_or("il file GGUF non dice la sua architettura")?.to_string();
     let trained = meta.get(&format!("{architecture}.context_length")).and_then(Value::as_u64).unwrap_or(u64::from(max_ctx));
@@ -144,6 +155,7 @@ pub const UBATCHES: [u32; 3] = [512, 256, 128];
 /// measure fits `room_gb` (`None`: the largest); when none fits, the smallest, which the level's own
 /// [`fits`] then refuses.
 pub fn check_measured(file: &RoleFile, kv_cache: &str, max_ctx: u32, room_gb: Option<f64>, measure: Option<&Measure>) -> Result<Checked, String> {
+    not_a_head(&file.gguf)?;
     let Some(measure) = measure else { return check(file, kv_cache, 1, max_ctx) };
     let meta = crate::gguf::metadata(&file.gguf).map_err(|e| format!("{}: non si legge come GGUF ({e})", file.gguf.display()))?;
     let architecture = meta.get("general.architecture").and_then(Value::as_str).ok_or("il file GGUF non dice la sua architettura")?.to_string();
@@ -218,8 +230,16 @@ pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, conte
     let started = std::time::Instant::now();
     let mut out: Vec<Measured> = Vec::new();
     let mut failed = None;
+    let shown = file.gguf.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     while started.elapsed() < std::time::Duration::from_secs(120) && out.len() < contexts.len() && failed.is_none() {
         std::thread::sleep(std::time::Duration::from_millis(300));
+        // A server that died is said at once, with the file it was measuring, not after the 120 s.
+        if let Ok(Some(status)) = child.try_wait() {
+            use std::os::unix::process::ExitStatusExt;
+            let how = status.signal().map_or_else(|| format!("exit {}", status.code().unwrap_or(-1)), |s| format!("signal {s}"));
+            failed = Some(earendel_i18n::trf!("llama-server si è chiuso ({}) mentre misurava {}", how, shown));
+            break;
+        }
         let Some(listed) = crate::http::call(port, "GET", "/models", None, Some(std::time::Duration::from_secs(2)))
             .ok()
             .filter(|r| r.status == 200)
@@ -237,7 +257,7 @@ pub fn measure_with_server(server: &Path, file: &RoleFile, kv_cache: &str, conte
                     let sum = |k: &str| gpu.iter().filter_map(|d| d[k].as_f64()).sum::<f64>() / 1e9;
                     out.push(Measured { ctx, ubatch, gb: sum("model") + sum("context") + sum("compute"), context_gb: sum("context") });
                 }
-                Some(s) if s.contains("fail") || s.contains("error") => failed = Some(format!("llama-server non ha misurato il file ({s})")),
+                Some(s) if s.contains("fail") || s.contains("error") => failed = Some(earendel_i18n::trf!("llama-server non ha misurato {} ({})", shown, s)),
                 _ => {}
             }
         }
