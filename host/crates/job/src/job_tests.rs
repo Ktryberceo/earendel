@@ -54,6 +54,8 @@ struct MemWs {
     /// The terminal level (empty: strict, as every fake before the levels), and the lines run open.
     level: Mutex<String>,
     opened: Mutex<Vec<String>>,
+    /// What stage_migration answers (None: not here).
+    stage: Mutex<Option<Value>>,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
@@ -296,7 +298,7 @@ impl Workspace for MemWs {
         Err(JobError::raise("DataError", "receipt_publication_failed"))
     }
     fn stage_migration<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move { not_here("stage_migration") })
+        Box::pin(async move { self.stage.lock().unwrap().clone().map_or_else(|| not_here("stage_migration"), Ok) })
     }
     fn open_fresh<'a>(&'a self, root: &'a Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> {
         Box::pin(async move {
@@ -1180,7 +1182,9 @@ fn test_failed_recovery_records_observed_pointer_without_claiming_durability() {
     let h = host(&ws, &cancel, None, None, None);
     let mut terms = contract("rust");
     terms["needs_migration"] = json!(true);
-    let job = tool_job(terms);
+    // The plan engine, as the Python test's DeveloperJob: its promotion is bound by the static review
+    // fingerprint set below (the tool loop binds it by the sources its finish staged).
+    let job = plan_job(terms);
     block(job.init(&h, binding.clone())).unwrap();
     let candidate = json!({"file": "v2.sqlite", "sha256": "2".repeat(64), "user_version": 2});
     let stage = json!({"token": "stage-token", "proof": {"candidate": candidate}});
@@ -1697,8 +1701,11 @@ fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
 
 /// Review 2026-11-29: the plan engine (loop=plan, needs_migration, source_readonly) frames every
 /// source in one context bounded by the workspace limits (128 files, 1 MiB). With the protected
-/// listing raised to 1024 files the context answered invalid_framed_context round after round;
-/// the job now stops at once with source_limit and says why, and a plan write keeps those limits.
+/// listing raised to 1024 files the context answered invalid_framed_context round after round.
+/// The app and the bench now build such a project's job on the tool loop
+/// (`a_project_past_the_plan_frame_is_sent_to_the_tool_loop`); a plan engine that still meets one
+/// (a project that grew during the job) stops at once with source_limit and says why, and a plan
+/// write keeps those limits.
 #[test]
 fn a_plan_job_past_the_workspace_limits_stops_with_source_limit() {
     let run_on = |files: Vec<(String, String)>, readonly: bool| {
@@ -1737,6 +1744,240 @@ fn a_plan_job_past_the_workspace_limits_stops_with_source_limit() {
     let refused = dj::apply_plan_changes(&ws, &plan, &apply, &cfg()).unwrap_err();
     assert_eq!(refused.message(), "source_limit");
     assert!(!ws.files.lock().unwrap().contains_key("new.py"));
+}
+
+/// A tool-loop model that changes the project as a command would, before its reply number `at`.
+struct ChangesFiles<'a> {
+    inner: &'a Script,
+    ws: &'a MemWs,
+    at: usize,
+    files: Vec<(&'static str, &'static str)>,
+}
+
+impl Callable for ChangesFiles<'_> {
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        if self.inner.seen.lock().unwrap().len() == self.at {
+            for (path, text) in &self.files {
+                self.ws.files.lock().unwrap().insert(path.to_string(), text.to_string());
+            }
+        }
+        self.inner.call(args, kwargs, scope)
+    }
+    fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+        self.inner.call_sync(args, kwargs)
+    }
+}
+
+/// An ordinary repository: main.py and 160 more sources, past the plan engine's frame (128 files).
+fn past_the_plan_frame(ws: &MemWs) {
+    for i in 0..160 {
+        ws.files.lock().unwrap().insert(format!("pkg/m{i:03}.py"), format!("X = {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+}
+
+/// Review 2026-11-29: a data migration or a check that must keep every source unchanged ran on the
+/// plan engine, which frames every source in one message, and an imported repository of any ordinary
+/// size stopped with source_limit. Such a project runs on the tool loop, which reads it in parts.
+#[test]
+fn a_project_past_the_plan_frame_is_sent_to_the_tool_loop() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+    past_the_plan_frame(&ws);
+    assert!(!dj::plan_frame_fits(&ws, &cfg()).unwrap(), "past 128 files");
+    let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("data/table.py", &"x".repeat(300 * 1024))]);
+    assert!(!dj::plan_frame_fits(&ws, &cfg()).unwrap(), "past what one message holds");
+    // What is not a source the job reads does not count.
+    let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("build/out.txt", &"x".repeat(2 * 1024 * 1024))]);
+    assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+}
+
+/// The other side of the frame: a project just inside it builds the plan engine's message, with a
+/// migration's selected data and a failed check's output beside its sources, without
+/// project_context_too_large (the reserve beside the sources is enough).
+#[test]
+fn a_project_just_inside_the_plan_frame_fits_the_plan_engines_message() {
+    let ws = MemWs::with(&[("migration.sql", "ALTER TABLE contacts ADD COLUMN note TEXT;\n")]);
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let limit = cfg().ws.max_source_bytes.min(cfg().context_bytes - dj::PLAN_FRAME_RESERVE_BYTES);
+    // 127 more files, each a line of Python repeated, up to the frame's bytes.
+    let each = (limit - 64) / 127;
+    let line = "value = compute(items, limit=10)  # keep\n";
+    for i in 0..127 {
+        let body: String = line.repeat(each / line.len());
+        ws.files.lock().unwrap().insert(format!("pkg/m{i:03}.py"), body);
+    }
+    assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+    let v1 = json!({"file": "v1.sqlite", "sha256": "1".repeat(64), "user_version": 1, "tables": [{"name": "contacts", "sql": "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"}]});
+    let binding = json!({"data_id": "d".repeat(32), "generation": 1, "original_sha256": "0".repeat(64), "current": v1});
+    let mut receipt = binding.clone();
+    receipt["previous"] = Value::Null;
+    *ws.data.lock().unwrap() = Some(receipt);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut terms = contract("python");
+    terms["needs_migration"] = json!(true);
+    let job = plan_job(terms);
+    block(job.init(&h, binding)).unwrap();
+    job.st().feedback = vec![json!({"profile": "python_test", "path": "", "ok": false, "exit_code": 1, "stdout": "", "stderr": "Traceback\n".repeat(2000)})];
+    let messages = job.context(&h);
+    assert!(messages.is_ok(), "{:?}", messages.err());
+}
+
+/// The tool loop keeps a read-only request's promise: no file tool changes a source, and a command
+/// that changed one is named at finish; the checks run and their facts are delivered.
+#[test]
+fn a_read_only_request_on_the_tool_loop_keeps_every_source() {
+    let mut terms = contract("python");
+    terms["source_readonly"] = json!(true);
+    // Runs to the end on a project past the plan frame, and no write reaches a source.
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    past_the_plan_frame(&ws);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print('changed')\n"}))]),
+        turn(vec![call("finish", json!({"summary": "All sources compile."}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let job = tool_job(terms.clone());
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert_eq!(ws.files.lock().unwrap()["main.py"], "print('ok')\n");
+    let seen = script.seen.lock().unwrap();
+    assert!(seen[0].to_string().contains("<source_readonly>"), "the model is told");
+    let refused = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("source_preservation_required"), "{refused}");
+    assert!(py::str_or_empty(&refused["detail"]).contains("unchanged"), "{refused}");
+    assert!(ws.runs.lock().unwrap().iter().any(|(profile, _)| profile == "python_check"), "the checks ran");
+    assert_eq!(result["acceptance"]["state"], json!("facts"), "what ran, not «no change»: {}", result["acceptance"]);
+    drop(seen);
+    // A command changes a source: finish names it once, and the job ends without a delivery if it stays.
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    past_the_plan_frame(&ws);
+    let script = Script::new(vec![
+        turn(vec![call("finish", json!({"summary": "Checked."}))]),
+        turn(vec![call("finish", json!({"summary": "Checked again."}))]),
+    ]);
+    let model = ChangesFiles { inner: &script, ws: &ws, at: 0, files: vec![("pkg/m007.py", "X = 'edited'\n"), ("notes.py", "# new\n")] };
+    let h = host(&ws, &cancel, Some(&model), None, None);
+    let job = tool_job(terms);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    // The change happens after the job's start state is taken: before the first reply.
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = script.seen.lock().unwrap();
+    let named = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(named["reason"], json!("source_preservation_required"), "{named}");
+    let detail = py::str_or_empty(&named["detail"]);
+    assert!(detail.contains("pkg/m007.py") && detail.contains("notes.py"), "{named}");
+    assert_eq!(result["ok"], json!(false), "{result}");
+    assert_eq!(result["reason"], json!("source_preservation_required"), "{result}");
+}
+
+/// The app's class has helpers (delegate) on: on a read-only request the host starts no builder from
+/// the brief's parts and does not offer teamwork, since a builder's part is merged into the sources.
+#[test]
+fn a_read_only_request_starts_no_builders() {
+    let ws = builder_ws(&[("main.py", "print('ok')\n")]);
+    past_the_plan_frame(&ws);
+    let cancel = Flag::default();
+    let script = Script::new(vec![turn(vec![call("finish", json!({"summary": "Checked."}))])]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let mut terms = contract("python");
+    terms["source_readonly"] = json!(true);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() }, cfg(), terms, s("fixture-model"), Value::Null);
+    job.st().tl.parallel = 3;
+    block(job.init(&h, Value::Null)).unwrap();
+    job.st().tl.brief = three_part_brief();
+    job.init_tool_loop(4);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert!(delegate_rows(&job).is_empty());
+    assert!(!job.history().iter().any(|r| r["phase"] == "source_readonly"), "no host part was even tried");
+    let opening = script.seen.lock().unwrap()[0].to_string();
+    assert!(!opening.contains("<teamwork>") && !opening.contains("<parts"), "{opening}");
+    assert!((0..3).all(|i| !ws.files.lock().unwrap().contains_key(&format!("p{i}.py"))));
+}
+
+/// A migration on the tool loop: finish stages migration.sql on the copy, the delivery is promoted
+/// only when that stage ran on the final sources, and a failed stage is never delivered as done.
+#[test]
+fn a_migration_on_the_tool_loop_is_staged_at_finish_and_promoted_on_the_same_sources() {
+    let migration = |stage: Value| {
+        let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("migration.sql", "ALTER TABLE contacts ADD COLUMN note TEXT;\n")]);
+        past_the_plan_frame(&ws);
+        let v1 = json!({"file": "v1.sqlite", "sha256": "1".repeat(64), "user_version": 1, "tables": []});
+        let binding = json!({"data_id": "d".repeat(32), "generation": 1, "original_sha256": "0".repeat(64), "current": v1});
+        let mut receipt = binding.clone();
+        receipt["previous"] = Value::Null;
+        *ws.data.lock().unwrap() = Some(receipt);
+        *ws.stage.lock().unwrap() = Some(stage);
+        let tests = json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": "..\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nOK\n"});
+        ws.results.lock().unwrap().insert("python_test".into(), tests);
+        (ws, binding)
+    };
+    let staged = json!({"ok": true, "execution": {"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}, "proof": {"candidate": {"file": "v2.sqlite", "sha256": "2".repeat(64), "user_version": 2}}});
+    let (ws, binding) = migration(staged.clone());
+    let cancel = Flag::default();
+    let script = Script::new(vec![turn(vec![call("finish", json!({"summary": "Added the note column."}))])]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let mut terms = contract("python");
+    terms["needs_migration"] = json!(true);
+    let job = tool_job(terms.clone());
+    block(job.init(&h, binding.clone())).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert!(script.seen.lock().unwrap()[0].to_string().contains("<sqlite_migration>"), "the model is told");
+    assert!(job.st().migration_ready, "staged at finish");
+    assert_eq!(result["acceptance"]["state"], json!("facts"), "{}", result["acceptance"]);
+    assert!(ws.discarded.lock().unwrap().is_empty(), "the stage is kept for the promotion");
+    // A source changed after the stage: not promoted.
+    ws.files.lock().unwrap().insert("migration.sql".into(), "DROP TABLE contacts;\n".into());
+    let error = block(job.commit_migration(&h)).unwrap_err();
+    assert_eq!(error.message(), "review_source_changed", "{error:?}");
+    ws.files.lock().unwrap().insert("migration.sql".into(), "ALTER TABLE contacts ADD COLUMN note TEXT;\n".into());
+    // On the same sources the promotion is attempted (this fake's store then fails to publish).
+    let error = block(job.commit_migration(&h)).unwrap_err();
+    assert!(error.is("DataError") && error.message() == "receipt_publication_failed", "{error:?}");
+    // A stage left from an earlier run of migration.sql (here: the file changed after it) is never
+    // delivered as this delivery's migration, even with an ok check row.
+    let (ws, binding) = migration(staged.clone());
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let job = tool_job(terms.clone());
+    block(job.init(&h, binding)).unwrap();
+    job.init_tool_loop(8);
+    {
+        let mut st = job.st();
+        st.migration_stage = staged.clone();
+        st.migration_sql = Some(py::sha_text(&s("ALTER TABLE contacts ADD COLUMN note TEXT;\n")).unwrap());
+        st.feedback = vec![json!({"profile": "sqlite_migrate", "path": "migration.sql", "ok": true})];
+    }
+    ws.files.lock().unwrap().insert("migration.sql".into(), "ALTER TABLE contacts ADD COLUMN other TEXT;\n".into());
+    let (_, stopped) = block(job.deliver(&h, 1)).unwrap();
+    assert_eq!(stopped.unwrap()["reason"], json!("migration_not_verified"));
+    assert!(!job.st().migration_ready);
+    // A stage that failed every time ends without a delivery, and nothing is left staged.
+    let failed = json!({"ok": false, "reason": "sqlite_error", "stderr": "near \"ALTR\": syntax error"});
+    let (ws, binding) = migration(failed);
+    let script = Script::new(vec![
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let job = tool_job(terms);
+    block(job.init(&h, binding)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(false), "{result}");
+    assert_eq!(result["reason"], json!("migration_not_verified"), "{result}");
+    assert!(!job.st().migration_ready);
 }
 
 /// With up to 1024 sources in the protected terminal, list_files and a file_missing answer name at

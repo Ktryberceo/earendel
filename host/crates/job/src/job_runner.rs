@@ -204,6 +204,11 @@ impl JobClass {
         if engine != "tools" || py::get(contract, "needs_migration") == &json!(true) || py::get(contract, "source_readonly") == &json!(true) {
             return JobClass { kind: Kind::default(), attrs: ClassAttrs::default(), name: "DeveloperJob" };
         }
+        Self::tools(review_model, brief, acceptance, shell)
+    }
+
+    /// The tool loop's class (`select` past the plan engine's choice, and a project past its frame).
+    pub fn tools(review_model: Option<&str>, brief: bool, acceptance: bool, shell: bool) -> JobClass {
         // with_review_v2(ToolLoopJob, model=review_model()); brief_first = True. No acceptance
         // examples, contract or checker since the founder decision of 2026-11-25: facts, no verdict.
         let mut attrs = ClassAttrs { brief_first: true, acceptance_first: false, contract_first: false, ..ClassAttrs::default() };
@@ -1315,6 +1320,18 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     }
     out.send(&json!({"event": "started"}));
     let (cfg, tools_cfg) = configs(&spec.scripts_dir);
+    // As the app does (runtime_env `construct_job`): a project past the plan engine's one message runs
+    // on the tool loop, which reads it in parts.
+    if !class.kind.tool_loop {
+        match crate::developer_jobs::plan_frame_fits(workspace, &cfg) {
+            Ok(true) => {}
+            Ok(false) => {
+                class = JobClass::tools(review.as_deref(), spec.brief, spec.acceptance, spec.shell);
+                class.attrs.delegate = spec.delegate;
+            }
+            Err(error) => return Outcome::Exception { kind: error.type_name(), message: error.message().to_string(), transcript: None },
+        }
+    }
     let review_name = class.review_v2_model();
     let job = Job::new(class.kind.clone(), class.attrs.clone(), cfg.clone(), contract.clone(), s(&spec.model), Value::Null);
     job.st().tl.parallel = spec.parallel;
@@ -1356,9 +1373,8 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         today: None,
     };
     let outcome: JR<Value> = async {
-        if job.kind.tool_loop && (py::get(&contract, "needs_migration") == &json!(true) || py::get(&contract, "source_readonly") == &json!(true)) {
-            return Err(JobError::value("tool_loop_unsupported_contract"));
-        }
+        // The tool loop runs read-only requests and migrations too (review 2026-11-29): a project
+        // past the plan engine's frame gets it above.
         job.init(&host, Value::Null).await?;
         if job.kind.tool_loop {
             job.init_tool_loop(spec.max_turns);

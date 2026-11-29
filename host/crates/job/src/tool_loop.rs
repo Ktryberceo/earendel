@@ -17,7 +17,7 @@ use crate::jobs_py::{self as py, dict, get, s};
 use earendel_core::developer_context::pyobj;
 use pycompat::text;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A command started with `run_command background` (docs/design/tool-parity.md G4).
 #[derive(Clone)]
@@ -519,6 +519,22 @@ pub fn ran_entry(what: &str, row: &Value, by: &str) -> Value {
 pub const REWORKS_PER_JOB: i64 = 1;
 pub const REWORK_MIN_WINDOW_S: f64 = 60.0;
 
+/// What a request that keeps every source unchanged (developer_intent `source_readonly`) is told,
+/// in the opening and when a file tool is refused.
+pub const SOURCE_READONLY_REFUSAL: &str = "The request keeps every source of the project unchanged, byte for byte: write_file, apply_edit, notebook_edit, delete_file and delegate are not used, and a command that changes a source is named at finish. Read the files, run checks and commands, and report what you found in finish's summary.";
+
+/// A data migration on the tool loop (the plan engine frames the same host contract,
+/// `jobs_sqlite_migration_spec.txt`; this one has no static review).
+pub const SQLITE_MIGRATION_NOTE: &str = "The person selected a copy of a SQLite database for this request; its current schema is in selected_data below. Write migration.sql as complete SQL statements ending in semicolons: the host opens the copy, owns BEGIN/COMMIT/ROLLBACK, raises user_version once and runs the SQL on a staged copy. Never write transactions, savepoints, PRAGMA, ATTACH/DETACH, extensions, triggers, virtual tables or temporary schemas; preserve existing rows and identifiers. SQLite cannot add a NOT NULL column without a default to populated rows: rebuild the table and copy its rows instead. finish runs the mandatory check sqlite_migrate migration.sql on a staged copy and returns SQLite's error if it fails; only a migration that ran on the final sources is promoted, after the delivery. The program's own tests cannot read the database copy. Limits: 8 MiB database, 128 KiB SQL, 64 statements, 30 seconds.";
+
+/// path -> sha256 of a listing's rows.
+fn file_hashes(rows: &Value) -> BTreeMap<String, String> {
+    py::list(rows)
+        .iter()
+        .filter_map(|row| Some((row["path"].as_str()?.to_string(), py::str_of(get(row, "sha256")))))
+        .collect()
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ToolState {
     /// Questions asked with ask_person in this job.
@@ -615,6 +631,9 @@ pub struct ToolState {
     /// The project's files when this job started: on an iteration («non funziona, cambia X») they are
     /// changed with apply_edit, not rewritten (founder decision 2026-11-25: the person iterates in the chat).
     pub start_files: BTreeSet<String>,
+    /// Each listed file's sha256 when this job started: a request that keeps every source unchanged
+    /// names what a command changed (review 2026-11-29).
+    pub start_hashes: BTreeMap<String, String>,
     /// Files Arc itself wrote in this job: a later whole rewrite of a long one is refused once
     /// (coordinator, 2026-11-25: a 12,066-token main.rs rewritten whole in the next turn, 5.5 min).
     pub written_files: BTreeSet<String>,
@@ -1637,6 +1656,13 @@ impl Job {
                 ));
             }
         }
+        if self.st().source_readonly {
+            parts.push(format!("<source_readonly>{SOURCE_READONLY_REFUSAL}</source_readonly>"));
+        }
+        let binding = self.st().migration_binding.clone();
+        if !binding.is_null() {
+            parts.push(format!("<sqlite_migration>\n{SQLITE_MIGRATION_NOTE}\n<selected_data>{}</selected_data>\n</sqlite_migration>", py::dumps_default(&binding)?));
+        }
         let mandatory = self.mandatory_checks(h)?;
         let checks: Vec<String> = mandatory.iter()
             .map(|c| {
@@ -1668,7 +1694,7 @@ impl Job {
                 files.join(", ")
             ));
         }
-        if self.a().delegate {
+        if self.a().delegate && !self.st().source_readonly {
             // Builder subagents (2026-10-30, founder): a general rule, never a task's content; and the
             // pieces the brief found in this request, when there are two or more.
             parts.push(TEAMWORK.to_string());
@@ -2064,8 +2090,9 @@ impl Job {
                 cfg.ws.max_file_bytes / 1024,
                 earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES >> 20
             ),
+            // Only the strict level the person chose bounds what a project holds (audit 2026-11-29).
             "source_limit" => format!(
-                "The project would pass its limits ({} files, {} KiB of sources in all): delete files you no longer need, or keep this one smaller.",
+                "At the strict terminal level a project holds at most {} files and {} KiB of sources, and this write would pass it: put generated data under build/ (it is not a source) or write fewer, larger files.",
                 cfg.ws.max_files,
                 cfg.ws.max_source_bytes / 1024
             ),
@@ -2075,6 +2102,7 @@ impl Job {
                 "Another file or folder already has this name in different capitals, or a file stands where this path needs a folder: use the path exactly as list_files shows it.".to_string()
             }
             "workspace_busy" => "A command is still using the project: wait for it (command_status) or stop it, then try again.".to_string(),
+            "source_preservation_required" => SOURCE_READONLY_REFUSAL.to_string(),
             _ => return None,
         })
     }
@@ -2088,7 +2116,8 @@ impl Job {
     fn write_plan(&self, h: &Host<'_>, plan: &Value, host_built: bool) -> JR<Option<Value>> {
         let support = self.st().support.clone();
         let cfg = self.cfg();
-        let apply = Apply { support: &support, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: true };
+        let readonly = self.st().source_readonly;
+        let apply = Apply { support: &support, require_source_change: false, migration_allowed: false, source_readonly: readonly, tool_loop: true };
         let applied = if host_built { dj::apply_host_built_changes(h.workspace, plan, &apply, &cfg) } else { dj::apply_plan_changes(h.workspace, plan, &apply, &cfg) };
         match applied {
             Ok(()) => {}
@@ -2285,6 +2314,10 @@ impl Job {
         if self.run_only() && (crate::journal::effect(name) == "files" || name == "delegate") {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("tool", s(name)), ("ok", json!(false))]));
             return Ok((dict(vec![("ok", json!(false)), ("reason", s("run_only")), ("detail", s(dt::RUN_ONLY_REFUSAL))]), None));
+        }
+        if self.st().source_readonly && (crate::journal::effect(name) == "files" || name == "delegate") {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source_readonly")), ("tool", s(name)), ("ok", json!(false))]));
+            return Ok((dict(vec![("ok", json!(false)), ("reason", s("source_preservation_required")), ("detail", s(SOURCE_READONLY_REFUSAL))]), None));
         }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
@@ -4291,6 +4324,18 @@ impl Job {
             });
             return self.run_only_report(h, turn).await;
         }
+        // A request that keeps every source unchanged: a command that changed one is named, once,
+        // with what to do; if it stays changed the job ends without a delivery (review 2026-11-29).
+        let changed = self.readonly_changes(h)?;
+        if !changed.is_empty() {
+            let detail = format!(
+                "The request keeps every source unchanged, byte for byte, and a command changed: {}. Put each back as it was (for example run_command git checkout -- <file> in a git project, or undo what the command did; remove a file it added), then call finish again.",
+                changed.join(", ")
+            );
+            if self.rework_allowed(turn, "source_preservation", &changed.join(","), true) {
+                return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("source_preservation_required")), ("files", json!(changed)), ("detail", s(&detail))])), None));
+            }
+        }
         if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
             // e5: four of these with no word on what to do. Bounded: then the job ends with the reason
             // the chat explains (developer_runtime `failure_text`: no source was written).
@@ -4449,7 +4494,10 @@ impl Job {
         // At a limit the delivery is always the facts of what ran (the chat prints facts only for that
         // state, developer_runtime/owned.rs), even on files the job did not change.
         let at_limit = self.st().tl.limit_reached.is_some();
-        let unchanged = !at_limit && self.st().tl.start_state.as_deref() == Some(now_state.as_str());
+        // A read-only check and a data migration change no source by design: their delivery is the
+        // facts of what ran, never «no change, so not done» (review 2026-11-29).
+        let by_design = self.st().source_readonly || !self.st().migration_binding.is_null();
+        let unchanged = !at_limit && !by_design && self.st().tl.start_state.as_deref() == Some(now_state.as_str());
         if unchanged {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("unchanged")), ("ok", json!(true))]));
             // Never verified, and said first: if the request asked for a change, it was not made.
@@ -4526,6 +4574,24 @@ impl Job {
 
     pub async fn deliver(&self, h: &Host<'_>, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
         self.remaining(h)?;
+        // Never delivered as done: sources a read-only request kept are changed, or a migration that
+        // did not run on the final sources (it would then be promoted unverified).
+        let changed = self.readonly_changes(h)?;
+        if !changed.is_empty() {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source")), ("ok", json!(false)), ("reason", s("source_preservation_required")), ("files", json!(changed))]));
+            return Ok((None, Some(self.stop_result("source_preservation_required"))));
+        }
+        let migrating = !self.st().migration_binding.is_null();
+        if migrating {
+            // This finish's own check ran (feedback is reset at each finish), and the stage it left ran
+            // the migration.sql there is now.
+            let checked = self.st().feedback.iter().any(|row| get(row, "profile").as_str() == Some("sqlite_migrate") && py::truthy(get(row, "ok")));
+            let staged = checked && self.migration_sql_current(h)?;
+            if !staged {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("migration")), ("ok", json!(false)), ("reason", s("migration_not_verified"))]));
+                return Ok((None, Some(self.stop_result("migration_not_verified"))));
+            }
+        }
         let contract = self.contract();
         if get(&contract, "runtime").as_str() == Some("rust") && py::truthy(get(&contract, "needs_launch")) {
             h.workspace.package_app()?;
@@ -4534,6 +4600,10 @@ impl Job {
         self.phase(h, "Progetto: verifico gli artefatti.").await?;
         let payload = h.workspace.export_zip()?;
         self.save_memory(h, turn)?;
+        if migrating {
+            // The promotion (commit_migration, after the upload) checks migration.sql again.
+            self.st().migration_ready = true;
+        }
         let bytes = py::bytes_of(&payload).ok_or_else(|| JobError::raise("TypeError", "export_zip must return bytes"))?;
         let st = self.st();
         let mut final_ = dict(vec![
@@ -4759,6 +4829,19 @@ impl Job {
             py::set(&mut value, k, v);
         }
         value
+    }
+
+    /// A read-only request's sources a command changed, added or removed since the job started
+    /// (sorted paths); empty for any other request.
+    fn readonly_changes(&self, h: &Host<'_>) -> JR<Vec<String>> {
+        if !self.st().source_readonly {
+            return Ok(Vec::new());
+        }
+        let now = file_hashes(&h.workspace.list_files()?);
+        let start = self.st().tl.start_hashes.clone();
+        let mut changed: BTreeSet<String> = now.iter().filter(|(path, hash)| start.get(*path) != Some(hash)).map(|(path, _)| path.clone()).collect();
+        changed.extend(start.keys().filter(|path| !now.contains_key(*path)).cloned());
+        Ok(changed.into_iter().collect())
     }
 
     fn stop_result(&self, reason: &str) -> Value {
@@ -5157,6 +5240,15 @@ impl Job {
 
     /// `ToolLoopJob.run`.
     pub async fn run_tool_loop(&self, h: &Host<'_>) -> JR<Value> {
+        let result = self.run_tool_loop_inner(h).await;
+        // A stage the delivery did not take is never left behind (as the plan engine's run).
+        if !self.st().migration_ready {
+            self.close_migration(h)?;
+        }
+        result
+    }
+
+    async fn run_tool_loop_inner(&self, h: &Host<'_>) -> JR<Value> {
         let mut outcome = self.run_turns(h).await;
         // Nothing the job started outlives it.
         self.stop_background();
@@ -5253,14 +5345,17 @@ impl Job {
             // (collaudo-livelli l3, 2026-11-27: it made an empty project look runnable, and a run-only
             // contract delivered nothing).
             let helper = self.st().tl.data_helper.as_str().map(str::to_string);
-            let files: BTreeSet<String> = py::list(&h.workspace.list_files()?)
+            let rows = h.workspace.list_files()?;
+            let files: BTreeSet<String> = py::list(&rows)
                 .iter()
                 .filter_map(|r| r["path"].as_str().map(str::to_string))
                 .filter(|p| helper.as_deref() != Some(p.as_str()))
                 .collect();
+            let hashes = file_hashes(&rows);
             self.tl(|t| {
                 t.start_state = Some(state);
                 t.start_files = files;
+                t.start_hashes = hashes;
             });
         }
         self.measure_existing_tests(h).await;
@@ -5274,8 +5369,9 @@ impl Job {
                 }
             }
         }
-        // The brief's independent parts: the host starts a builder for each in the first turn.
-        if self.a().delegate && !run_only {
+        // The brief's independent parts: the host starts a builder for each in the first turn. Not on a
+        // read-only request: a builder's part is merged into the sources.
+        if self.a().delegate && !run_only && !self.st().source_readonly {
             let runtime = self.contract_get("runtime").as_str().unwrap_or("").to_string();
             let parallel = self.st().tl.parallel;
             let brief = self.st().tl.brief.clone();

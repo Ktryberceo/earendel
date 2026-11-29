@@ -281,11 +281,13 @@ fn the_receipt_keeps_the_label_and_the_checkers_reason() {
 fn failure_texts_are_distinct_and_state_only_facts() {
     let none: Vec<Value> = vec![];
     let empty = json!({});
-    let texts: Vec<String> = ["local_model_timeout", "developer_deadline", "project_context_too_large", "fixture_build_failed"]
-        .iter()
-        .map(|r| failure_text(r, &empty, &none).unwrap())
-        .collect();
-    assert_eq!(texts.iter().collect::<std::collections::BTreeSet<_>>().len(), 4);
+    // source_preservation_required, migration_not_verified and source_limit: the tool loop's and the
+    // plan engine's stops past the plan frame (review 2026-11-29), each with what to do next.
+    let reasons = ["local_model_timeout", "developer_deadline", "project_context_too_large", "fixture_build_failed",
+                   "source_preservation_required", "migration_not_verified", "source_limit"];
+    let texts: Vec<String> = reasons.iter().map(|r| failure_text(r, &empty, &none).unwrap()).collect();
+    assert_eq!(texts.iter().collect::<std::collections::BTreeSet<_>>().len(), reasons.len());
+    assert!(texts[4..].iter().all(|t| !t.contains("errore interno")), "{texts:?}");
     let source = vec![json!({"phase": "source", "ok": false, "reason": "source_creation_required"})];
     assert!(failure_text("correction_limit", &empty, &source).unwrap().contains("build e test non sono partiti"));
     let checks = vec![json!({"phase": "check", "profile": "python_test", "path": "", "ok": true, "exit_code": 0}),

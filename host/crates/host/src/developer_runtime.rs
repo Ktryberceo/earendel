@@ -1387,6 +1387,18 @@ pub fn failure_text(reason: &str, result: &Value, history: &[Value]) -> R<String
             tr("il progetto è troppo grande da leggere in una volta").to_string(),
             Some(tr("Chiedimi una parte alla volta, nominando i file che contano.")),
         ),
+        "source_preservation_required" => (
+            tr("la richiesta chiedeva di lasciare invariati tutti i sorgenti, e un comando eseguito durante il lavoro ne ha cambiato qualcuno").to_string(),
+            Some(tr("Guarda quali in Rivedi o annulla e ripristinali; poi chiedimi di nuovo il controllo.")),
+        ),
+        "migration_not_verified" => (
+            tr("la migrazione non è andata a buon fine sulla copia del database, quindi non l\u{2019}ho applicata").to_string(),
+            Some(tr("La copia attuale è rimasta com\u{2019}era. Qui sotto c\u{2019}è quello che è stato eseguito: dimmi cosa cambiare in migration.sql.")),
+        ),
+        "source_limit" => (
+            tr("durante il lavoro il progetto è diventato più grande di quanto questo tipo di lavoro legga in una volta").to_string(),
+            Some(tr("Rimanda la richiesta: un progetto di queste dimensioni passa al motore che lo legge a parti.")),
+        ),
         "correction_limit" if checks.is_empty() && no_source => (tr("non è stato scritto nessun sorgente, quindi build e test non sono partiti").to_string(), None),
         "correction_limit" => (tr("sono finiti i tentativi a disposizione").to_string(), None),
         _ if model_not_ready(reason, result) => (
@@ -2311,8 +2323,9 @@ impl<'e> Rt<'e> {
     /// M1.3) unless the app selects the previous engine.
     ///
     /// The tool loop inherits every host check, packaging and receipt of DeveloperJob and replaces
-    /// the actor and the static review (v2). Migrations and read-only verification keep the
-    /// current engine: the tool loop does not support them.
+    /// the actor and the static review (v2). Migrations and read-only verification keep the plan
+    /// engine while the project fits its one message; past it the job is built on the tool loop
+    /// (`construct_job`, `developer_jobs::plan_frame_fits`), which supports both.
     pub fn job_choice(&self, contract: &Value) -> R<JobChoice> {
         let engine = self.env.engine()?;
         if engine != json!("tools")

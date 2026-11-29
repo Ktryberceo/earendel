@@ -195,6 +195,10 @@ pub struct State {
     pub migration_stage: Value,
     pub migration_ready: bool,
     pub migration_result: Value,
+    /// The sha256 of migration.sql as the current stage ran it: the tool loop delivers and promotes a
+    /// migration only while migration.sql is still that (the plan engine binds its sources through its
+    /// static review instead).
+    pub migration_sql: Option<String>,
     pub source_readonly: bool,
     /// `getattr(self, 'generation_limit_s', GENERATION_LIMIT_S)`.
     pub generation_limit_s: Option<Value>,
@@ -350,6 +354,7 @@ impl Job {
             migration_stage: Value::Null,
             migration_ready: false,
             migration_result: Value::Null,
+            migration_sql: None,
             source_readonly: false,
             generation_limit_s: None,
             live_active: false,
@@ -441,10 +446,28 @@ impl Job {
         Ok(())
     }
 
+    /// The sha256 of migration.sql now; None when there is none to read.
+    fn migration_sql_sha(&self, h: &Host<'_>) -> JR<Option<String>> {
+        match h.workspace.read_file(&s("migration.sql")) {
+            Ok(text) => Ok(Some(py::sha_text(&text)?)),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// A stage is held and migration.sql is still the file it ran.
+    pub fn migration_sql_current(&self, h: &Host<'_>) -> JR<bool> {
+        let (staged, held) = {
+            let st = self.st();
+            (st.migration_sql.clone(), !st.migration_stage.is_null())
+        };
+        Ok(held && staged.is_some() && staged == self.migration_sql_sha(h)?)
+    }
+
     pub fn close_migration(&self, h: &Host<'_>) -> JR<()> {
         let stage = {
             let mut st = self.st();
             st.migration_ready = false;
+            st.migration_sql = None;
             std::mem::take(&mut st.migration_stage)
         };
         if !stage.is_null() {
@@ -472,7 +495,14 @@ impl Job {
             return Err(JobError::raise("DataError", "cancelled"));
         }
         self.validate_migration_binding(h)?;
-        if self.current_review(h)?.is_null() {
+        // The tool loop has no static review (founder decision 2026-11-25): the stage recorded the
+        // migration.sql it ran, and the promotion happens only while that is still the file.
+        let same_sources = if self.kind.tool_loop {
+            self.migration_sql_current(h)?
+        } else {
+            !self.current_review(h)?.is_null()
+        };
+        if !same_sources {
             return Err(JobError::value("review_source_changed"));
         }
         let result = match h.workspace.promote_migration(&stage, h.cancel.as_value()) {
@@ -701,7 +731,9 @@ impl Job {
             // The plan engine frames every source in one context and its review, both bounded by
             // the workspace limits. The protected listing holds every source the project has,
             // which answered invalid_framed_context or invalid_review_source round after round
-            // (review 2026-11-29): past the limits the job stops at once and says why.
+            // (review 2026-11-29). A project past them is built on the tool loop
+            // (`developer_jobs::plan_frame_fits`, where the job is made); one that grows past them
+            // during the job stops at once and says why.
             let ws = self.cfg().ws;
             let total: usize = snapshot.values().map(|t| py::str_of(t).len()).sum();
             if snapshot.len() > ws.max_files || total > ws.max_source_bytes {
@@ -709,7 +741,7 @@ impl Job {
                 // of job (a data migration, or a check that must not change the sources) reads every
                 // source in one message; the tool loop reads a project of any size in parts.
                 let detail = format!(
-                    "This kind of job (a data migration, or checking the project without changing its sources) reads every source in one message, at most {} files and {} MB of text, and this project holds more. Ask for the work as an ordinary request, which reads the project in parts, or import only the folder it concerns.",
+                    "This kind of job (a data migration, or checking the project without changing its sources) reads every source in one message, at most {} files and {} MB of text, and the project now holds more. Send the request again: a project of this size runs on the engine that reads it in parts.",
                     ws.max_files,
                     ws.max_source_bytes >> 20
                 );
@@ -1186,6 +1218,7 @@ impl Job {
         }
         self.validate_migration_binding(h)?;
         self.close_migration(h)?;
+        let sql = self.migration_sql_sha(h)?;
         let stage = h
             .workspace
             .stage_migration(
@@ -1203,7 +1236,11 @@ impl Job {
             }
             return Ok(stage);
         }
-        self.st().migration_stage = stage.clone();
+        {
+            let mut st = self.st();
+            st.migration_stage = stage.clone();
+            st.migration_sql = sql;
+        }
         // Only inert metadata goes to the model, history and receipt. The
         // stage capability and private filesystem paths remain host-only.
         let mut out = py::plain_dict(py::idx(&stage, "execution")?).cloned().unwrap_or_default();

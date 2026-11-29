@@ -756,12 +756,14 @@ impl NativeEnv {
         };
         let contract = args.get(1).cloned().unwrap_or(Value::Null);
         let model = args.get(2).cloned().unwrap_or(Value::Null);
-        let class = choice.class();
         let jget = earendel_job::jobs_py::get;
-        if class.kind.tool_loop && (jget(&contract, "needs_migration") == &json!(true) || jget(&contract, "source_readonly") == &json!(true)) {
-            return Err(RtErr::value("tool_loop_unsupported_contract"));
-        }
         let (cfg, tools_cfg) = configs(&self.0.host.scripts);
+        // The plan engine frames every source in one message: a project past it runs on the tool loop,
+        // which reads it in parts and keeps a read-only request's sources and a migration's stage
+        // (review 2026-11-29: an imported repository of ordinary size stopped with source_limit).
+        let routed = engine_for_project(choice, &workspace.rust, &cfg).map_err(rt_job)?;
+        let choice = &routed;
+        let class = choice.class();
         let prepared = kwargs.get("prepared_support").cloned().unwrap_or(Value::Null);
         let fields = class.kind.tool_loop.then(|| json!({"route": "developer", "engine": class.name, "model": model, "runtime": jget(&contract, "runtime"), "request": jget(&contract, "request")}));
         let model_name = earendel_job::jobs_py::str_of(&model);
@@ -1955,6 +1957,44 @@ mod board_end_tests {
         running.begin(None, None, Some("j3"), "m", "g");
         close_dropped_board(&running, &Ok(json!({"ok": true})));
         assert!(running.running(), "only a job that never closed its row is closed here");
+    }
+}
+
+/// The engine a job on this project runs on: the plan engine frames every source in one message, so
+/// a project past it (`developer_jobs::plan_frame_fits`) runs on the tool loop, which reads it in parts
+/// and supports read-only requests and migrations (review 2026-11-29).
+fn engine_for_project(choice: &JobChoice, workspace: &dyn earendel_job::jobs_host::Workspace, cfg: &earendel_job::developer_jobs::JobsConfig) -> JR<JobChoice> {
+    Ok(match choice {
+        JobChoice::Plan if !earendel_job::developer_jobs::plan_frame_fits(workspace, cfg)? => JobChoice::ToolLoop { review_model: Value::Null },
+        other => other.clone(),
+    })
+}
+
+#[cfg(test)]
+mod engine_tests {
+    use super::*;
+
+    /// Review 2026-11-29: a read-only check or a migration of an imported repository (past 128 files)
+    /// stopped with source_limit on the plan engine. On the real sandbox, such a project's job is built
+    /// on the tool loop; a small one keeps the plan engine, and a tool-loop choice stays one.
+    #[test]
+    fn a_project_past_the_plan_frame_gets_the_tool_loop() {
+        let root = std::env::temp_dir().join(format!("earendel-engine-route-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("pkg")).unwrap();
+        std::fs::write(root.join("main.py"), "print('ok')\n").unwrap();
+        let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| std::path::Path::new(p).exists()).unwrap();
+        let config = earendel_sandbox::HostConfig { python: python.into(), support_dir: None };
+        let open = || RustWs::open_at(&root, &config, None, earendel_sandbox::exec::Event::default(), "protected").unwrap();
+        let (cfg, _) = configs(std::path::Path::new("scripts"));
+        assert_eq!(engine_for_project(&JobChoice::Plan, &open(), &cfg).unwrap(), JobChoice::Plan);
+        for i in 0..200 {
+            std::fs::write(root.join(format!("pkg/m{i:03}.py")), format!("X = {i}\n")).unwrap();
+        }
+        assert_eq!(engine_for_project(&JobChoice::Plan, &open(), &cfg).unwrap(), JobChoice::ToolLoop { review_model: Value::Null });
+        let tools = JobChoice::ToolLoop { review_model: json!("heavy") };
+        assert_eq!(engine_for_project(&tools, &open(), &cfg).unwrap(), tools);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 
