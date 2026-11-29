@@ -1854,7 +1854,8 @@ const SWAP_SLOWDOWN: u64 = 10;
 
 /// The silence a request to llama-server for `id` may keep ([`FacadeConfig::silence_between`]): a model
 /// load before its first piece, and a wait behind the model's other requests in flight (each watched
-/// the same way), which do not count.
+/// the same way), which do not count; nor does the time the router is still loading the model (from
+/// memory, [`loading_now`]): a load is never cut by the load timeout (9ce7cd04).
 fn silence(inner: &Arc<Inner>, id: &str) -> http::Silence {
     let (inner2, id2) = (inner.clone(), id.to_string());
     http::Silence {
@@ -1862,6 +1863,7 @@ fn silence(inner: &Arc<Inner>, id: &str) -> http::Silence {
         between: inner.cfg.silence_between,
         queued: Some(Box::new(move || {
             inner2.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&id2).is_some_and(|k| k.inflight > 1)
+                || loading_now(&inner2).contains(&id2)
         })),
     }
 }
