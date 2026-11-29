@@ -135,7 +135,7 @@ fn attached_documents_stay_in_the_system_message() {
 }
 
 /// S4 row 43 (2026-10-29): Open WebUI's default of 256 tool calls per answer let a chat loop on
-/// write_file/search_memories until stopped; docker-compose.yml caps it at 6, the native chat too.
+/// write_file/search_memories until stopped; the chat inside the app caps it at 6.
 #[test]
 fn a_chat_answer_makes_at_most_six_tool_calls() {
     let temp = Temp::new();
@@ -649,7 +649,7 @@ fn the_proxy_answers_503_with_the_message_instead_of_another_programs_chat() {
     assert_eq!(answer.status, 503);
     assert_eq!(answer.headers["x-earendel-chat"], "port-taken");
     assert_eq!(answer.payload, b"occupata");
-    // A host that does not run the chat (Docker) never refuses.
+    // A host that runs no chat never refuses.
     assert_eq!(upstream_refusal(), None);
 }
 

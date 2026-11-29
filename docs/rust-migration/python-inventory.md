@@ -43,18 +43,13 @@ Outside this list, the chat bundle keeps `open-webui/serve.py` and `earendel_tab
 |---|---|---|
 | Detached host start (RUSTLAUNCH heredoc) | mac-setup.sh `ensure_task_loop` | `earendel-setup mac-setup spawn-detached LOG PIDFILE earendel-host`; the shell passes `EARENDEL_PYTHON` (`command -v python3`) and `EARENDEL_PYTHON_VERSION` (printed by the toolchain check) |
 | Detached engine start (ENGINELAUNCH heredoc) | mac-setup.sh `ensure_engine` | `earendel-setup mac-setup spawn-detached LOG - earendel-engine serve` |
-| Docker stack backup and restore: backup-state.py, backup-extract.py, check-backup.py and five heredocs | backup.sh, restore.sh, check-backup.sh, backup-common.sh | `earendel-setup backup-state`, `backup-extract`, `check-backup` and `backup-stage manifest\|contents\|format\|compare`; the scripts find `earendel-setup` through `earendel_setup` (EARENDEL_SETUP, beside the scripts, the checkout's build, the installed app) |
+| Docker stack backup and restore: backup-state.py, backup-extract.py, check-backup.py and five heredocs | backup.sh, restore.sh, check-backup.sh, backup-common.sh | removed on 2026-11-29 with the Docker path, scripts and subcommands alike; the window's backup (`earendel-setup backup`, native_backup.rs) keeps the safe extraction of backup-extract.py (`backup::extract`) |
 | Toolchain check (`sys.version_info >= (3, 10)`) | mac-setup.sh start | stays: it checks the interpreter the chat and Arc's programs use, and prints its version |
 
-Not verified here: a real Docker backup and restore round trip with the ported steps (the Rust
-functions have unit tests; the scripts' wiring is checked by `tests/test_backup_paths.py`). Inside
-the Qdrant count, `backup-state` still runs `python` in the Open WebUI container: that is the
-container's Python, not the app's.
 
 `tests/test_bundle_modules.py` is the ratchet: it fixes the Python the bundle ships (the chat side
 only) and the `python3` lines left in mac-setup.sh (the interpreter on PATH, the toolchain check and
-its location), and refuses any inline Python program there; `tests/test_backup_paths.py` refuses
-`python3` in the backup scripts.
+its location), and refuses any inline Python program there.
 
 ## The repository after the cleanup (2026-11-29, branch `claude/python-fuori-430d69`)
 

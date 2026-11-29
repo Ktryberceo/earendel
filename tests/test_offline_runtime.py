@@ -26,10 +26,13 @@ def function(name):
 
 
 class Window(unittest.TestCase):
-    def test_docker_is_asked_only_when_setup_chose_the_chat_in_docker(self):
+    def test_the_account_is_found_without_asking_docker(self):
+        # The chat in Docker left on 2026-11-29: the account is in .env, never in a Docker stack.
         body = function('localAccount')
-        self.assertIn('mode == "docker"', body)
-        self.assertNotIn('mode != "native"', body)
+        self.assertIn('Library/Application Support/Earendel', body)
+        code = '\n'.join(l for l in body.splitlines() if not l.strip().startswith('//'))
+        self.assertNotIn('docker', code.lower())
+        self.assertNotIn('stackRoot', WINDOW)
 
     def test_the_old_heavy_panel_is_gone_and_heavy_downloads_like_the_others(self):
         # final26 point 10: no separate Heavy window; the engine downloads Heavy in the background and

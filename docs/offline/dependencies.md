@@ -35,6 +35,11 @@ Owner column: **engine** = session embedded-engine (llama.cpp inside the app ins
 web-search (search inside the Rust host), **this** = fixed or designed here, **apple** = needs
 Apple's tools, which may not be redistributed.
 
+2026-11-29: the Docker path left the repository (no `docker-compose.yml`, no Docker toolchain image,
+no Docker backup scripts, no SearXNG settings). Rows 1-5, 9, 13 and 14 describe what an install
+before 0.3.1 used; today only the one-time upgrade of such an install calls Docker
+([../chat.md](../chat.md)).
+
 ## Install time (first launch of `mac-setup.sh`)
 
 | # | Resource | Used by | How it arrives today | Make it local | Size | Owner |

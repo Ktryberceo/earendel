@@ -1527,6 +1527,81 @@
   };
 })();
 
+// Arc's three models by the model each uses now (founder, 2026-11-29: the menu said «Arc Heavy
+// (qwen3.6:35b-coding)», the caller's name, while Inkling 2 Mini Q8_0 served it). The engine says what
+// each level serves (GET /earendel/status → downloads: label, title, quant, also after «Usa per»): the
+// chat's model list (/api/models) gets «Arc Heavy · Inkling 2 Mini Q8_0» as each Arc model's name, so the
+// menu, the composer and the line under an answer say it; Open WebUI's tooltips that add the id
+// («name (id)», the id alone on the icon) lose it. The engine not answering: the names stay as stored.
+(function () {
+  if (typeof window === "undefined" || typeof window.fetch !== "function" || typeof Response === "undefined") return;
+  var original = window.fetch;
+  var names = {};
+  var loadedAt = 0;
+  function token() { try { return localStorage.getItem("token") || ""; } catch (e) { return ""; } }
+  function load() {
+    if (Date.now() - loadedAt < 15000) return Promise.resolve(names);
+    loadedAt = Date.now();
+    return Promise.resolve(original.call(window, "/earendel/status", { headers: { Authorization: "Bearer " + token() }, credentials: "same-origin" }))
+      .then(function (r) { return r && r.ok ? r.json() : null; })
+      .then(function (status) {
+        var rows = (status && status.downloads && status.downloads.models) || [];
+        var found = {};
+        rows.forEach(function (m) {
+          if (!m || !m.name || !m.label || !m.title || ["light", "medium", "heavy"].indexOf(m.role) < 0) return;
+          found[m.name] = m.label + " · " + m.title + (m.quant ? " " + m.quant : "");
+        });
+        if (Object.keys(found).length) names = found;
+        return names;
+      })
+      .catch(function () { return names; });
+  }
+  window.fetch = function (input, init) {
+    var url = typeof input === "string" ? input : (input && input.url) || "";
+    var path = "";
+    try { path = new URL(url, location.origin).pathname; } catch (e) { path = url; }
+    var reply = original.apply(this, arguments);
+    if (path !== "/api/models" || ((init && init.method) || "GET").toUpperCase() !== "GET") return reply;
+    return Promise.all([reply, load()]).then(function (both) {
+      var response = both[0];
+      if (!response || !response.ok || !Object.keys(names).length || typeof response.clone !== "function") return response;
+      return response.clone().json().then(function (body) {
+        var changed = false;
+        (body && body.data || []).forEach(function (m) {
+          if (m && names[m.id] && m.name !== names[m.id]) { m.name = names[m.id]; changed = true; }
+        });
+        return changed ? new Response(JSON.stringify(body), { status: response.status, headers: { "Content-Type": "application/json" } }) : response;
+      }).catch(function () { return response; });
+    });
+  };
+  function tooltip(text) {
+    var ids = Object.keys(names);
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      if (text === id) return names[id];
+      var tail = " (" + id + ")";
+      if (text.length > tail.length && text.slice(-tail.length) === tail) return text.slice(0, -tail.length);
+    }
+    return null;
+  }
+  function rewriteAll(found) {
+    for (var i = 0; i < found.length; i++) {
+      var box = found[i];
+      if (box.children && box.children.length) continue;
+      var words = tooltip(String(box.textContent || "").trim());
+      if (words !== null) box.textContent = words;
+    }
+  }
+  if (window.__earendelDom) {
+    var dom = window.__earendelDom;
+    dom.on(function (nodes) { if (nodes.length) rewriteAll(dom.within(nodes, ".tippy-content, .tippy-content *")); });
+  } else if (typeof MutationObserver === "function" && typeof document !== "undefined" && document.documentElement) {
+    new MutationObserver(function () { rewriteAll(document.querySelectorAll(".tippy-content, .tippy-content *")); })
+      .observe(document.documentElement, {childList: true, subtree: true});
+  }
+  window.__earendelArcNames = { load: load, tooltip: tooltip, names: function () { return names; } };
+})();
+
 // Chat header (chat.css makes it solid): a hairline once the messages scroll under it.
 (function () {
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };

@@ -1,4 +1,4 @@
-//! The window's backup for the chat without Docker: `earendel-setup backup native|verify|extract|restore`.
+//! The window's backup: `earendel-setup backup native|verify|extract|restore`.
 //!
 //! No Docker and no GnuPG. A copy of the person's data in Application Support/Earendel: Open
 //! WebUI's SQLite file and Chroma store (`open-webui`, without its re-creatable `cache` and
@@ -8,8 +8,8 @@
 //! links and special files are skipped and listed. The copy is packed with macOS's `/usr/bin/tar`
 //! and encrypted with AES-256-GCM (ring) into `backups/earendel-<time>.earendel-backup`, 0600.
 //!
-//! Encryption: the key file `backup.key` (64 hex characters, made once, 0600; the same file the
-//! Docker backups used) is the input of HKDF-SHA256 with a random 32-byte salt per archive. The
+//! Encryption: the key file `backup.key` (64 hex characters, made once, 0600; also kept by
+//! installs from before 0.3.1) is the input of HKDF-SHA256 with a random 32-byte salt per archive. The
 //! archive is a header (`EARENDEL-BACKUP\0`, version 1, salt, 7-byte nonce prefix) and chunks of
 //! at most 1 MiB, each `u32` length + ciphertext + tag. A chunk's nonce is the prefix, its 32-bit
 //! counter and a last-chunk flag (the STREAM construction), and the header is the associated data
@@ -87,7 +87,8 @@ pub enum LeftOut {
     ThisMac,
     /// Running state, caches and files made again at every start.
     MadeAgain,
-    /// The earlier chat in Docker: setup brings its conversations over (or its own backup.sh).
+    /// What an install from before 0.3.1 kept for its chat in Docker: setup brings its
+    /// conversations over (docker_chats.rs); the rest stays where it is.
     Docker,
 }
 
@@ -97,7 +98,7 @@ pub const NOT_COPIED: [(&str, LeftOut, &str); 48] = [
     ("backup.key", LeftOut::Backup, "the archive's own key: it never travels inside the archive"),
     ("backup.lock", LeftOut::Backup, "the running backup's lock"),
     ("backups", LeftOut::Backup, "the archives themselves"),
-    ("backup.log", LeftOut::Logs, "the Docker backup's log"),
+    ("backup.log", LeftOut::Logs, "the log of the backup scripts of releases before 0.3.1"),
     ("models", LeftOut::Downloads, "model weights: downloaded again"),
     ("pieces", LeftOut::Downloads, "model download parts: downloaded again"),
     ("offline-packages", LeftOut::Downloads, "downloaded packages: downloaded again"),
@@ -414,7 +415,8 @@ fn stage(source: &Path, target: &Path, relative: &str, staged: &mut Staged) -> R
     Ok(())
 }
 
-/// The lock folder `backup.lock` (the same one the Docker scripts take): one backup at a time.
+/// The lock folder `backup.lock` (the name the backup scripts of releases before 0.3.1 also took):
+/// one backup at a time.
 struct Lock(PathBuf);
 
 impl Lock {

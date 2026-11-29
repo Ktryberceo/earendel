@@ -468,11 +468,21 @@ pub fn connector_lines(job_calls: &[Value], chat_calls: &[Value], title: impl Fn
 // ---------------------------------------------------------------------------------------------
 // Agenti panel
 
+/// The model a level serves now as a person reads it, from the engine's `GET /earendel/downloads`
+/// («Arc Heavy · Inkling 2 Mini Q8_0»); without the engine's answer, the level («Heavy»).
+pub fn model_text(model: &str, downloads: Option<&Value>) -> String {
+    let row = downloads.and_then(|d| d["models"].as_array()).and_then(|rows| rows.iter().find(|m| m["name"] == model));
+    match row.and_then(|m| Some((m["label"].as_str()?, m["title"].as_str().filter(|t| !t.is_empty())?, m["quant"].as_str().unwrap_or("")))) {
+        Some((label, title, quant)) => format!("{label} \u{b7} {title}{}", if quant.is_empty() { String::new() } else { format!(" {quant}") }),
+        None => model_role(model).0.to_string(),
+    }
+}
+
 /// The trees the panel draws, newest job first: each row with the model's name a person reads.
-pub fn agents_payload(trees: Vec<Value>) -> Value {
+pub fn agents_payload(trees: Vec<Value>, downloads: Option<&Value>) -> Value {
     let named = |row: &mut Value| {
         let model = row["model"].as_str().unwrap_or("").to_string();
-        row["model_text"] = json!(model_role(&model).0);
+        row["model_text"] = json!(model_text(&model, downloads));
     };
     let trees: Vec<Value> = trees
         .into_iter()
@@ -565,7 +575,7 @@ fn status_turns(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
 
 /// The caller's live turns without a job board (a job's turn is its tree), as rows the panel
 /// draws in «IN CORSO»: the same turns the bar counts, so the two never disagree.
-fn chat_rows(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
+fn chat_rows(host: &Host, auth: &Headers, now: f64, downloads: Option<&Value>) -> Vec<Value> {
     caller_turns(host, auth)
         .into_iter()
         .filter(|(turn, _)| host.services.runtime.board(turn).is_none())
@@ -578,7 +588,7 @@ fn chat_rows(host: &Host, auth: &Headers, now: f64) -> Vec<Value> {
                 "role_text": "Arc",
                 "goal": pick("Risponde in chat", "Answering in chat"),
                 "model": model,
-                "model_text": model_role(&model).0,
+                "model_text": model_text(&model, downloads),
                 "status": "working",
                 "status_text": pick("Al lavoro", "Working"),
                 "elapsed_ms": get(&live, "elapsed_ms"),
@@ -746,8 +756,10 @@ async fn agents_route(host: &Arc<Host>, account: &Path, auth: &Headers, method: 
                 tree
             })
             .collect();
-        let mut payload = agents_payload(trees);
-        payload["chat"] = json!(chat_rows(host, auth, monotonic()));
+        let h = host.clone();
+        let downloads = tokio::task::spawn_blocking(move || h.services.heavy.downloads()).await.unwrap_or(None);
+        let mut payload = agents_payload(trees, downloads.as_ref());
+        payload["chat"] = json!(chat_rows(host, auth, monotonic(), downloads.as_ref()));
         return writer.write(&reply(200, payload)).await;
     }
     let id = route.strip_prefix("/earendel/agents/").and_then(|r| r.strip_suffix("/stop")).unwrap_or("");
@@ -791,6 +803,21 @@ mod tests {
         out["active"] = json!(1);
         let got = with_cloud(base, Some(&out));
         assert!(got["activity"].as_str().unwrap().starts_with("Dati in uscita dal Mac"));
+    }
+
+    /// Founder, 2026-11-29: a level names the model it serves now, never its caller's name. The
+    /// Agenti panel's rows read the engine's title and quantisation (`GET /earendel/downloads`).
+    #[test]
+    fn the_agents_rows_name_the_model_the_engine_serves() {
+        let downloads = json!({"models": [
+            {"name": "qwen3.6:35b-coding", "label": "Arc Heavy", "role": "heavy", "title": "Inkling 2 Mini", "quant": "Q8_0"},
+            {"name": "qwen3.5:9b", "label": "Arc Light", "role": "light", "title": "Gemma 4 E4B", "quant": "Q8_0"}]});
+        let tree = json!({"model": "qwen3.6:35b-coding", "status": "working", "agents": [{"model": "qwen3.5:9b"}]});
+        let got = agents_payload(vec![tree.clone()], Some(&downloads));
+        assert_eq!(got["jobs"][0]["model_text"], "Arc Heavy \u{b7} Inkling 2 Mini Q8_0");
+        assert_eq!(got["jobs"][0]["agents"][0]["model_text"], "Arc Light \u{b7} Gemma 4 E4B Q8_0");
+        // The engine does not answer: the level, never the caller's name.
+        assert_eq!(agents_payload(vec![tree], None)["jobs"][0]["model_text"], "Heavy");
     }
 
     #[test]
