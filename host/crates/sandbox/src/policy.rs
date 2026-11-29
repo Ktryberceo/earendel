@@ -1,9 +1,9 @@
 //! SBPL policy text: `Workspace._policy`, `_shell_policy`, `_migration_policy` and `_quote`.
 //!
 //! The text must be byte-identical to the Python implementation (goldens in
-//! `tests/rust_port/goldens/sbpl/`): any difference changes what a sandboxed program may do.
-
-use std::fmt::Write as _;
+//! `tests/rust_port/goldens/sbpl/`): any difference changes what a sandboxed program may do. The
+//! one deliberate difference is [`quote`]: a name outside ASCII is written as itself, which SBPL
+//! reads, not as Python's `\uXXXX`, which SBPL does not.
 
 use crate::sweep::py_realpath;
 use crate::WorkspaceError;
@@ -12,8 +12,9 @@ use crate::WorkspaceError;
 /// here-documents to /tmp, LEARNINGS 2026-10-25).
 pub const SHELL_INTERPRETER: &str = "/bin/zsh";
 
-/// `_quote(value)`: SBPL string literals share the JSON string escaping required by our paths
-/// (`json.dumps(str(value), ensure_ascii=True)`).
+/// A path or name as an SBPL string literal: `"` and `\` are escaped, every other character is
+/// written as it is (UTF-8). SBPL's reader has no `\uXXXX` escape, so a folder with an accent or
+/// another script is written as its own bytes for the rules to name it.
 pub fn quote(value: &str) -> String {
     let mut out = String::with_capacity(value.len() + 2);
     out.push('"');
@@ -21,18 +22,7 @@ pub fn quote(value: &str) -> String {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            ' '..='~' => out.push(c),
-            _ => {
-                let mut units = [0u16; 2];
-                for unit in c.encode_utf16(&mut units) {
-                    let _ = write!(out, "\\u{unit:04x}");
-                }
-            }
+            _ => out.push(c),
         }
     }
     out.push('"');
@@ -724,11 +714,9 @@ mod tests {
     }
 
     #[test]
-    fn quote_matches_json_ensure_ascii() {
-        assert_eq!(
-            quote("a\"b\\c\n\u{1}\u{7f}\u{e8}\u{1F600}"),
-            "\"a\\\"b\\\\c\\n\\u0001\\u007f\\u00e8\\ud83d\\ude00\""
-        );
+    fn quote_escapes_only_the_quote_and_the_backslash() {
+        assert_eq!(quote("a\"b\\c\n\u{e8}\u{65e5}\u{1F600}"), "\"a\\\"b\\\\c\n\u{e8}\u{65e5}\u{1F600}\"");
+        assert_eq!(quote("/Users/me/progetto-è"), "\"/Users/me/progetto-è\"");
     }
 
     #[test]
