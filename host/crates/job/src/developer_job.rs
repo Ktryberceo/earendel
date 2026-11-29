@@ -705,8 +705,11 @@ impl Job {
             let ws = self.cfg().ws;
             let total: usize = snapshot.values().map(|t| py::str_of(t).len()).sum();
             if snapshot.len() > ws.max_files || total > ws.max_source_bytes {
+                // Not «delete files» (audit 2026-11-29): a project may hold what it needs. This kind
+                // of job (a data migration, or a check that must not change the sources) reads every
+                // source in one message; the tool loop reads a project of any size in parts.
                 let detail = format!(
-                    "The project holds more sources than this job reads at once ({} files, {} MB of text). Delete files you no longer need or move generated data under build/, then ask again.",
+                    "This kind of job (a data migration, or checking the project without changing its sources) reads every source in one message, at most {} files and {} MB of text, and this project holds more. Ask for the work as an ordinary request, which reads the project in parts, or import only the folder it concerns.",
                     ws.max_files,
                     ws.max_source_bytes >> 20
                 );
