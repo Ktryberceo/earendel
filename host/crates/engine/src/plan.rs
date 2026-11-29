@@ -99,16 +99,19 @@ impl MemoryMode {
 }
 
 /// The order the engine downloads the models in the background (names): Light first (the chat
-/// starts on it), then the level the plan keeps for work, then the documents and images models and
-/// the other levels. A model larger than the budget alone is never downloaded by itself: it could
-/// never load on this Mac (2026-11-26: a 32 GB Mac downloaded Heavy's 40 GB first). Heavy only where
-/// it is the working level: elsewhere it is downloaded when the person chooses it (2026-11-28: a 64 GB
-/// Mac, working on Medium, downloaded Heavy's 42 GB at its first start).
+/// starts on it), then the level the plan keeps for work, then the documents and images models, and
+/// another level only where the plan keeps it loaded. A model larger than the budget alone is never
+/// downloaded by itself: it could never load on this Mac (2026-11-26: a 32 GB Mac downloaded Heavy's
+/// 40 GB first). A level the plan does not use is downloaded when the person chooses it (2026-11-28: a
+/// 64 GB Mac, working on Medium, downloaded Heavy's 42 GB at its first start; 2026-11-29: with Heavy
+/// Inkling 2 Mini working on 64 GB, Medium's 27.3 GB would have come too).
 pub fn download_order(budget_gb: f64, entries: &[Entry], one_model: bool) -> Vec<String> {
-    let working = Plan::with_mode(budget_gb, entries, one_model).working_level();
+    let plan = Plan::with_mode(budget_gb, entries, one_model);
+    let working = plan.working_level();
     let mut roles = vec![Role::Light];
     roles.extend(working.filter(|r| *r != Role::Light));
-    roles.extend([Role::Embedding, Role::Vision, Role::Medium]);
+    roles.extend([Role::Embedding, Role::Vision]);
+    roles.extend([Role::Heavy, Role::Medium].into_iter().filter(|r| plan.resident.iter().any(|m| m.role == *r)));
     let mut out: Vec<String> = Vec::new();
     for r in roles {
         if let Some(e) = entries.iter().find(|e| e.role == r && entry_memory_gb(e, 1) <= budget_gb + 1e-9) {

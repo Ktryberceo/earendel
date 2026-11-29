@@ -23,18 +23,18 @@ pub fn slots_from(spec: &str, role: Role) -> Option<u32> {
     spec.split(',').filter_map(|pair| pair.split_once('=')).find(|(r, _)| r.trim() == role.as_str()).and_then(|(_, n)| n.trim().parse().ok()).filter(|n| (1..=4).contains(n))
 }
 
-/// GB (10^9) a model takes on the GPU at its native context with a q8_0 KV cache and its MTP head,
-/// `slots` slots for Heavy (2026-11-25, the levels' Q8_0 models, output/classifica-modelli/RAPPORTO.md,
-/// M2 Max, llama.cpp b12649): Heavy Qwen3.6 35B-A3B Q8_0 + MTP 42.11 measured (target and head), each
-/// more slot 2.85 GB of KV (the engine's shape estimate, 2.85-2.9 measured); Medium Gemma 4 26B-A4B
-/// Q8_0 + MTP 32.67 measured. Light Qwen3.5 4B Q8_0 + MTP at its [`LIGHT_CTX`] of 32K: 6.5 GB, the
-/// engine's estimate of target and head checked on the receipts (docs/models/ranking-2026-11-25.md,
-/// «RAM rule»). Vision and embedding: llama-server b11960's measure (2026-10-31).
+/// GB (10^9) a model takes on the GPU at its context with a q8_0 KV cache (and its MTP head where it has
+/// one), `slots` slots for Heavy: llama-server's own measure (its router's dry measure, weights, cache and
+/// compute), M2 Max, llama.cpp b12649. Light Gemma 4 E4B Q8_0 + MTP at its [`LIGHT_CTX`] of 32K: 6.0 GB.
+/// Medium Gemma 4 26B-A4B Q8_0 + MTP at 256K: 32.67 GB measured at ubatch 128 (2026-11-25). Heavy Inkling 2
+/// Mini Q8_0 at 256K, ubatch 128: 38.82 GB, each more slot 4.7 GB of cache (two slots 43.5, measured
+/// 2026-11-24; 58.6 against 53.9 at ubatch 512 on the 96 GB plan, output/ragionamento-2026-11-29/tiers).
+/// Vision and embedding: llama-server b11960's measure (2026-10-31).
 pub fn memory_gb(role: Role, slots: u32) -> f64 {
     match role {
-        Role::Light => 6.5,
+        Role::Light => 6.0,
         Role::Medium => 32.67,
-        Role::Heavy => 42.11 + 2.85 * f64::from(slots.max(1) - 1),
+        Role::Heavy => 38.82 + 4.7 * f64::from(slots.max(1) - 1),
         Role::Vision => 26.73,
         Role::Embedding => 3.77,
     }
@@ -124,8 +124,9 @@ pub const NATIVE_CTX: u32 = 262_144;
 /// at most 1000 characters (Open WebUI's `CHUNK_SIZE`): 261 tokens at most on a real 68 KB
 /// Italian report, 1000 even at one token per character (2026-10-31).
 pub const EMBEDDING_CTX: u32 = 4_096;
-/// Light's context (founder, 2026-11-25): Qwen3.5 4B Q8_0 + MTP is the fast chat and the router, measured
-/// at 32K (34.4 tok/s, 6.5 GB). The chat keeps its history under 28K tokens (chat_context.rs `compact_cap`).
+/// Light's context (founder, 2026-11-25, kept on 2026-11-29): Light is the fast chat and the router, measured
+/// at 32K (Gemma 4 E4B Q8_0 + MTP: 6.0 GB, 80 tok/s; it supports 131,072). The chat keeps its history under
+/// 28K tokens (chat_context.rs `compact_cap`).
 pub const LIGHT_CTX: u32 = 32_768;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -243,11 +244,18 @@ impl Entry {
         e.hf = Some(model);
         e.draft = draft;
         e.display = Some(display.into());
-        // The producer's sampling as the measures used it (memoria-modelli/finestre/campagna.py):
-        // Qwen temperature 0.6, top-k 20; Gemma temperature 1, top-k 64; top-p 0.95, min-p 0.
-        let (t, k) = if display.starts_with("Gemma") { (1.0, 64.0) } else { (0.6, 20.0) };
-        e.defaults = vec![("temperature".into(), t), ("top_k".into(), k), ("top_p".into(), 0.95), ("min_p".into(), 0.0)];
-        // Memory measured at ubatch 128 (42.11, 32.67 GB): at 512 the compute buffers grow with the context.
+        // The producer's sampling as the measures used it (memoria-modelli/finestre/campagna.py,
+        // ragionamento-2026-11-29/results.jsonl): Qwen temperature 0.6, top-k 20, top-p 0.95; Gemma
+        // temperature 1, top-k 64, top-p 0.95; Inkling temperature 1, top-k off, top-p 1; min-p 0.
+        let (t, k, p) = if display.starts_with("Gemma") {
+            (1.0, 64.0, 0.95)
+        } else if display.starts_with("Inkling") {
+            (1.0, 0.0, 1.0)
+        } else {
+            (0.6, 20.0, 0.95)
+        };
+        e.defaults = vec![("temperature".into(), t), ("top_k".into(), k), ("top_p".into(), p), ("min_p".into(), 0.0)];
+        // Memory measured at ubatch 128 (32.67, 38.82 GB): at 512 the compute buffers grow with the context.
         e.ubatch = Some(128);
         e
     }
@@ -297,35 +305,35 @@ impl Catalog {
         Catalog { entries }
     }
 
-    /// The levels (2026-11-25, founder, from the measures of output/classifica-modelli): three distinct
-    /// models, each Q8_0 with MTP. The names callers use stay the levels' (`qwen3.5:9b` is Light), so
-    /// every caller keeps working; titles name the models. Sources pinned by commit and SHA-256
-    /// (output/memoria-modelli/finestre/catalogo.json and the MTP heads' inventory, checked on the
-    /// files of this Mac's test).
+    /// The levels (founder, 2026-11-29, from output/ragionamento-2026-11-29/TABELLA.md): three distinct
+    /// models, each Q8_0. The names callers use stay the levels' (`qwen3.5:9b` is Light, `qwen3.8:27b`
+    /// Medium, `qwen3.6:35b-coding` Heavy), so every caller, stored chat and setting keeps working; titles
+    /// name the models. Sources pinned by commit and SHA-256 (the files measured that day,
+    /// output/ragionamento-2026-11-29/downloads.log and candidati/).
     pub fn pinned() -> Catalog {
         Catalog::new(vec![
-            // Qwen3.5 4B Q8_0 + its MTP head: routing 36/40 on new requests, 4.5 s median.
-            // At 32K ([`LIGHT_CTX`]), where it was measured.
+            // Gemma 4 E4B Q8_0 + its MTP head: routes 65/68 with thinking off in 0.32 s (Qwen3.5 4B: 49/68
+            // off, 58/68 with 384 tokens of thinking in 3.1 s). At 32K ([`LIGHT_CTX`]), where it was
+            // measured; at the preset's ubatch (6.0 GB at 512).
             {
-                let mut light = Entry::hugging_face("qwen3.5:9b", Role::Light, "Qwen3.5 4B",
-                    HfFile::new("ggml-org/Qwen3.5-4B-GGUF", "8d43d974efc48399cb58957ad49c8b26bf5a109c", "Qwen3.5-4B-Q8_0.gguf", 4_482_403_264, "1b19cef95f45262988c3a82319cc0018022ef4a930ee11182425023587cd2ca5"),
-                    Some(HfFile::new("ggml-org/Qwen3.5-4B-GGUF", "8d43d974efc48399cb58957ad49c8b26bf5a109c", "mtp-Qwen3.5-4B-Q8_0.gguf", 814_560_704, "ef219b855a576bc0d591b1e842824f65cb96465f658b9666d58f8ec3bcf45d3e")));
+                let mut light = Entry::hugging_face("qwen3.5:9b", Role::Light, "Gemma 4 E4B",
+                    HfFile::new("ggml-org/gemma-4-E4B-it-GGUF", "8903cb408c7df39cde2ed15fac397e6d7be92951", "gemma-4-E4B-it-Q8_0.gguf", 8_031_237_344, "49008e7cc7edadf154c8748904a89ee86eb6905d220aac568f6b7b92ca6aa0c6"),
+                    Some(HfFile::new("ggml-org/gemma-4-E4B-it-GGUF", "8903cb408c7df39cde2ed15fac397e6d7be92951", "mtp-gemma-4-E4B-it-Q8_0.gguf", 98_653_280, "f38ae62962657c7a6303c49bbb147e9ae23634e911cfa532fac0818c2e18b665")));
                 light.ctx = LIGHT_CTX;
+                light.ubatch = None;
                 light
             },
-            // Gemma 4 26B-A4B Q8_0 + its MTP head (an assistant sharing the target's cache): 6/8 Arc
-            // Bench within 15 minutes; replaces Qwen3.8 27B (5-7 tok/s).
+            // Gemma 4 26B-A4B Q8_0 + its MTP head (an assistant sharing the target's cache): one-shot 8/16
+            // with thinking off in 49 s, routes 65/68 as the only model.
             Entry::hugging_face("qwen3.8:27b", Role::Medium, "Gemma 4 26B-A4B",
                 HfFile::new("ggml-org/gemma-4-26B-A4B-it-GGUF", "1ca99aae748b4b01f609fa51eb23682ee5f00b85", "gemma-4-26B-A4B-it-Q8_0.gguf", 26_859_860_992, "b5108fd13147d1c866bb595295bc9d56f5fe744d7209f18421031d0cc47009c6"),
                 Some(HfFile::new("ggml-org/gemma-4-26B-A4B-it-GGUF", "1ca99aae748b4b01f609fa51eb23682ee5f00b85", "mtp-gemma-4-26B-A4B-it-Q8_0.gguf", 461_766_784, "ea4f772ffb70e02127c5f142f9ed9af97add7ca0f2bcc7b277244a9771b436bd"))),
-            // Qwen3.6 35B-A3B Q8_0 with its MTP layer (the registry's manifest, model layer e143bcc4…):
-            // 6/8 Arc Bench, median 3 min 45 s, 55 tok/s; replaces the coding Q4_K_M.
-            {
-                let mut heavy = Entry::new("qwen3.6:35b-coding", Role::Heavy, "qwen3.6", "35b-a3b-mtp-q8_0", "c61138a79add459de71c9227941af0a2aaa89597e4c1e81a611043d43cd6d023");
-                // 42.11 GB is measured at ubatch 128.
-                heavy.ubatch = Some(128);
-                heavy
-            },
+            // Inkling 2 Mini Q8_0 (MoE 26B, 5.4B active; Apache-2.0, thinkingmachines; ggml-org's GGUF, no MTP
+            // head): one-shot 3/3 at its default effort and 7/8 on 2026-11-24, about 24 tok/s here. At 256K
+            // with ubatch 128. Qwen3.6 35B-A3B, Heavy until 2026-11-29, stays a choice (offers.rs).
+            Entry::hugging_face("qwen3.6:35b-coding", Role::Heavy, "Inkling 2 Mini",
+                HfFile::new("ggml-org/Inkling-2-Mini-GGUF", "0bdc580634ceac4c4d921f452777bf44228de9af", "Inkling-2-Mini-Q8_0.gguf", 27_820_099_264, "d57542f8aea5d7639beba5fc4ae7f584754916f63ac5d5a69328c27f652f45da"),
+                None),
             // The registry's current qwen3-vl:8b keeps the projector apart (llama.cpp needs it as
             // a file); the older local tag (901cae73…) has vision tensors inside the weights.
             Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", "9cf69da2b16d097f7def535917c4b55a95d6c7ee5700eb69ab86b01b3cfca487"),
@@ -343,9 +351,15 @@ impl Catalog {
     }
 }
 
-/// The registry sources the levels pulled before the Q8_0 models, and the level each stands for.
-pub const LEGACY_SOURCES: [(&str, &str); 3] =
-    [("qwen3.5:9b-q4_K_M", "qwen3.5:9b"), ("qwen3.8:27b-q4_K_M", "qwen3.8:27b"), ("qwen3.6:35b-a3b-coding-mtp-q4_K_M", "qwen3.6:35b-coding")];
+/// The registry sources the levels pulled before their Hugging Face files, and the level each stands for:
+/// the setup still pulls these names (earendel-setup prepare_models `source`). Heavy's Qwen3.6 35B-A3B Q8_0
+/// with MTP was the registry's until 2026-11-29, when Inkling 2 Mini took its place.
+pub const LEGACY_SOURCES: [(&str, &str); 4] = [
+    ("qwen3.5:9b-q4_K_M", "qwen3.5:9b"),
+    ("qwen3.8:27b-q4_K_M", "qwen3.8:27b"),
+    ("qwen3.6:35b-a3b-coding-mtp-q4_K_M", "qwen3.6:35b-coding"),
+    ("qwen3.6:35b-a3b-mtp-q8_0", "qwen3.6:35b-coding"),
+];
 
 #[cfg(test)]
 mod tests {
@@ -354,6 +368,6 @@ mod tests {
     #[test]
     fn titles_name_the_model_not_its_file() {
         let titles: Vec<String> = Catalog::pinned().entries.iter().map(Entry::title).collect();
-        assert_eq!(titles, ["Qwen3.5 4B", "Gemma 4 26B-A4B", "Qwen3.6 35B-A3B", "Qwen3-vl 8B", "Qwen3-embedding 4B"]);
+        assert_eq!(titles, ["Gemma 4 E4B", "Gemma 4 26B-A4B", "Inkling 2 Mini", "Qwen3-vl 8B", "Qwen3-embedding 4B"]);
     }
 }

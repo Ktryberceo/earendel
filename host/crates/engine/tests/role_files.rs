@@ -78,8 +78,8 @@ fn what_is_not_gguf_or_too_big_is_refused() {
     model(&real.gguf, 262_144);
     gguf(real.mmproj.as_ref().unwrap(), &[("general.architecture", json!("llama"))], 0);
     assert!(role_files::check(&real, "q8_0", 1, 262_144).unwrap_err().contains("proiettore"), "a projector must be one");
-    // 64 GiB: 45,0 GB for the models (34.5 % reserve); Heavy beside Light (Qwen3.5 4B at 32K, 6.5) has about 38.5.
-    assert!(role_files::fits(Role::Heavy, 38.0, 64 << 30) && !role_files::fits(Role::Heavy, 39.0, 64 << 30));
+    // 64 GiB: 45,0 GB for the models (34.5 % reserve); Heavy beside Light (Gemma 4 E4B at 32K, 6.0) has about 39.0.
+    assert!(role_files::fits(Role::Heavy, 38.9, 64 << 30) && !role_files::fits(Role::Heavy, 39.1, 64 << 30));
     assert!(role_files::fits(Role::Light, 40.0, 64 << 30), "Light has the whole budget");
     let _ = std::fs::remove_dir_all(&dir);
 }
