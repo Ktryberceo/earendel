@@ -199,6 +199,30 @@ impl Usage {
         Ok(id)
     }
 
+    /// A hold of nothing for a job on `model` (the ChatGPT plan, whose own limit applies) for at most
+    /// `seconds`: its id.
+    pub fn hold_without_budget(&self, model: &str, seconds: u64) -> String {
+        let mut day = self.current();
+        let id = format!("hold-{:016x}", rand_u64());
+        day.holds.push(Hold { id: id.clone(), model: model.to_string(), left_usd: 0.0, until: unix_now() + seconds.max(1) });
+        id
+    }
+
+    /// Whether a job on `model` holds part of the budget now (a hold not yet released or lapsed). A
+    /// job that is still calling keeps it: each hold on `model` then lasts at least `renew_seconds`
+    /// more, so a long job stays in force while it works, and a hold its host forgot (a crash) lapses
+    /// once the calls stop.
+    pub fn in_use(&self, model: &str, renew_seconds: u64) -> bool {
+        let mut day = self.current();
+        let until = unix_now() + renew_seconds.max(1);
+        let mut any = false;
+        for h in day.holds.iter_mut().filter(|h| h.model == model) {
+            h.until = h.until.max(until);
+            any = true;
+        }
+        any
+    }
+
     /// The job ended: what it did not spend is free again.
     pub fn release(&self, id: &str) -> bool {
         let mut day = self.current();
@@ -287,6 +311,21 @@ mod tests {
         u.day.lock().unwrap().holds[0].until = 1;
         assert!(u.snapshot().holds.is_empty());
         assert!(u.reserve(1.0, "other", 0.0, 1e-6, 1000).is_ok());
+    }
+
+    /// A job that keeps calling its model keeps its hold past the first time limit (developer jobs
+    /// may run for days); one that stopped calling still lapses, and another model's call renews
+    /// nothing.
+    #[test]
+    fn a_hold_in_use_stays_in_force_and_an_idle_one_lapses() {
+        let u = usage("in-use");
+        u.hold(1.0, "m", 0.5, 60).unwrap();
+        u.day.lock().unwrap().holds[0].until = unix_now() + 1;
+        assert!(!u.in_use("other", 3600));
+        assert!(u.in_use("m", 3600));
+        assert!(u.snapshot().holds[0].until >= unix_now() + 3599, "renewed by the call");
+        u.day.lock().unwrap().holds[0].until = 1;
+        assert!(!u.in_use("m", 3600), "lapsed before the next call");
     }
 
     #[test]

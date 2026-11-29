@@ -289,10 +289,27 @@ fn ms(started: Instant) -> f64 {
     started.elapsed().as_secs_f64() * 1000.0
 }
 
+/// The head of a POST `/api/chat` to the engine on `port`. A cloud model (`cloud/…`) answers only
+/// Earendel's own callers, so its request carries the engine's cloud pass when one is given; a local
+/// model's request never does.
+fn request_head(port: u16, len: usize, model: &str, pass: Option<&str>) -> String {
+    let pass = match pass.filter(|_| model.starts_with("cloud/")) {
+        Some(p) => format!("{}: {p}\r\n", earendel_address::CLOUD_PASS_HEADER),
+        None => String::new(),
+    };
+    format!("POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {len}\r\n{pass}Connection: close\r\n\r\n")
+}
+
+/// The engine's cloud pass for a request on `model`: read only for a cloud model.
+fn pass_for(model: &str) -> Option<String> {
+    model.starts_with("cloud/").then(earendel_address::cloud_pass).flatten()
+}
+
 /// POST `/api/chat`, read the head and stream the body through `lines`.
 #[allow(clippy::too_many_arguments)]
 async fn exchange(
     port: u16,
+    model: &str,
     request: &[u8],
     reader_limit: usize,
     body_limit: usize,
@@ -303,11 +320,7 @@ async fn exchange(
     silence: Option<Duration>,
 ) -> Result<(), Stop> {
     let mut conn = Conn::open(port).await?;
-    let mut wire = format!(
-        "POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        request.len()
-    )
-    .into_bytes();
+    let mut wire = request_head(port, request.len(), model, pass_for(model).as_deref()).into_bytes();
     wire.extend_from_slice(request);
     conn.send(&wire).await?;
     let head = conn.read_head(reader_limit).await?;
@@ -471,7 +484,7 @@ pub(crate) async fn chat_turn_with_budget(
     let outcome = bounded(
         t.timeout,
         cancel,
-        exchange(t.port, &request, 2 * t.max_plan_bytes, t.stream_limit, false, &mut lines, sink, started, Some(Duration::from_secs_f64(t.silence_s.unwrap_or(ENGINE_SILENCE_S).max(0.001)))),
+        exchange(t.port, &t.model, &request, 2 * t.max_plan_bytes, t.stream_limit, false, &mut lines, sink, started, Some(Duration::from_secs_f64(t.silence_s.unwrap_or(ENGINE_SILENCE_S).max(0.001)))),
     )
     .await;
     let mut metrics = lines.metrics();
@@ -613,7 +626,7 @@ pub async fn generate_plan(
     let outcome = bounded(
         c.timeout,
         cancel,
-        exchange(c.port, &request, 2 * c.max_plan_bytes, READER_LIMIT, true, &mut lines, sink, started, None),
+        exchange(c.port, &c.model, &request, 2 * c.max_plan_bytes, READER_LIMIT, true, &mut lines, sink, started, None),
     )
     .await;
     if let Err(stop) = outcome {
@@ -1232,6 +1245,20 @@ mod tests {
             assert_eq!(body["thinking_budget_tokens"], json!(0));
             assert!(body["options"].get("thinking_budget_tokens").is_none());
         });
+    }
+
+    /// A job on a cloud model is one of Earendel's own callers: its requests carry the engine's cloud
+    /// pass, which the engine requires for a cloud model. A local model's request never carries it.
+    #[test]
+    fn a_cloud_model_request_carries_the_cloud_pass_and_a_local_one_never() {
+        let pass = "ab".repeat(32);
+        let cloud = request_head(11434, 7, "cloud/anthropic/claude-sonnet-5-5", Some(&pass));
+        assert_eq!(cloud, format!("POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1:11434\r\nContent-Type: application/json\r\nContent-Length: 7\r\nX-Earendel-Cloud: {pass}\r\nConnection: close\r\n\r\n"));
+        for model in ["qwen3.6:35b-coding", "m", "cloudy:1b"] {
+            assert!(!request_head(11434, 7, model, Some(&pass)).contains("X-Earendel-Cloud"), "{model}");
+        }
+        assert!(!request_head(11434, 7, "cloud/anthropic/claude-sonnet-5-5", None).contains("X-Earendel-Cloud"));
+        assert_eq!(pass_for("qwen3.6:35b-coding"), None, "the pass is not even read for a local model");
     }
 
     /// test_developer_tools.ChatTransportTests.test_stream_accumulates_tool_calls_and_metrics,

@@ -243,6 +243,10 @@ impl Config {
         // Open WebUI's own memories stay off: Earendel's Memoria keeps what the person says.
         set("ENABLE_MEMORIES", "false");
         set("ENABLE_OPENAI_API", "false");
+        // A browser reaches the chat only from the chat's own page (served by the host); Open
+        // WebUI's default would allow every origin.
+        let port = crate::connectors::task_port();
+        set("CORS_ALLOW_ORIGIN", &format!("http://127.0.0.1:{port};http://localhost:{port}"));
         set("WEBUI_NAME", "Earendel");
         set("WEBUI_AUTH", "true");
         set("DEFAULT_MODELS", "qwen3.5:9b");

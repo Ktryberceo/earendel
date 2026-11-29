@@ -366,10 +366,47 @@ pub struct Pins<'a> {
     pub echo: bool,
     /// `EARENDEL_CHAT_DB`: the chat runs without Docker; its rows go to this SQLite file.
     pub chat_db: Option<PathBuf>,
+    /// The engine's cloud pass (earendel_address::CLOUD_PASS_FILE): the chat's connection to the
+    /// engine sends it, so the chat's cloud models answer. None leaves the connection's headers as
+    /// they are.
+    pub engine_pass: Option<String>,
 }
 
 fn decode(raw: &[u8]) -> PyResult<String> {
     std::str::from_utf8(raw).map(str::to_string).map_err(|e| pyjson::unicode_error("utf-8", raw, e.valid_up_to(), e.error_len(), 0))
+}
+
+/// The chat's connections to the engine (the entries of `urls` on the engine's `port`) send the cloud
+/// pass in their own headers (Open WebUI's per-connection `headers`, sent with every model request):
+/// the engine answers a cloud model only for a request that carries it. Any other server's entry
+/// never carries it (a header left from an earlier port is taken away). The rest of each entry's
+/// settings is kept. True when something changed.
+fn with_engine_pass(configs: &mut Val, urls: &[Val], port: u16, pass: &str) -> bool {
+    let header = earendel_address::CLOUD_PASS_HEADER;
+    if !matches!(configs, Val::Dict(_)) {
+        *configs = Val::Dict(vec![]);
+    }
+    let mut changed = false;
+    for (i, url) in urls.iter().enumerate() {
+        let key = i.to_string();
+        let ours = url.as_str().and_then(earendel_address::local_port) == Some(port);
+        let mut entry = configs.get(&key).cloned().filter(|e| matches!(e, Val::Dict(_))).unwrap_or(Val::Dict(vec![]));
+        let mut headers = entry.get("headers").cloned().filter(|h| matches!(h, Val::Dict(_))).unwrap_or(Val::Dict(vec![]));
+        let has = headers.get(header).and_then(Val::as_str);
+        if ours && has != Some(pass) {
+            headers.set(header, Val::Str(pass.to_string()));
+        } else if !ours && has.is_some() {
+            if let Val::Dict(pairs) = &mut headers {
+                pairs.retain(|(k, _)| k != header);
+            }
+        } else {
+            continue;
+        }
+        entry.set("headers", headers);
+        configs.set(&key, entry);
+        changed = true;
+    }
+    changed
 }
 
 /// The `str()` of a value used in an f-string or a header.
@@ -393,6 +430,7 @@ impl Pins<'_> {
             messages: RefCell::new(Vec::new()),
             echo: true,
             chat_db: chat_context::chat_db(),
+            engine_pass: earendel_address::cloud_pass_in(&earendel_address::support_dir()).ok(),
         })
     }
 
@@ -742,8 +780,8 @@ impl Pins<'_> {
         if let Some(Val::List(urls)) = cfg.get("OLLAMA_BASE_URLS") {
             let texts: Vec<&str> = urls.iter().map(|u| u.as_str().unwrap_or("")).collect();
             let mut moved = urls.clone();
-            let configs = cfg.get("OLLAMA_API_CONFIGS").cloned().unwrap_or(Val::Dict(vec![]));
-            let changed = match earendel_address::follow(&texts, port, previous) {
+            let mut configs = cfg.get("OLLAMA_API_CONFIGS").cloned().unwrap_or(Val::Dict(vec![]));
+            let mut changed = match earendel_address::follow(&texts, port, previous) {
                 earendel_address::Follow::Keep | earendel_address::Follow::Add => false,
                 earendel_address::Follow::Replace(i) => match earendel_address::with_port(texts[i], port) {
                     Some(url) => {
@@ -753,6 +791,9 @@ impl Pins<'_> {
                     None => false,
                 },
             };
+            if let Some(pass) = &self.engine_pass {
+                changed |= with_engine_pass(&mut configs, &moved, port, pass);
+            }
             if changed {
                 let body = dict(vec![
                     ("ENABLE_OLLAMA_API", cfg.get("ENABLE_OLLAMA_API").cloned().unwrap_or(Val::Bool(true))),
@@ -1172,6 +1213,7 @@ pub fn plugin_source_cli(args: &[String]) -> i32 {
                     messages: RefCell::new(vec![]),
                     echo: false,
                     chat_db: None,
+                    engine_pass: None,
                 };
                 Ok(py::dumps(&pins.model_body(&id, truthy(2)?, truthy(3)?), false, None))
             }
@@ -1247,6 +1289,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
+            engine_pass: None,
         };
         pins.main().unwrap();
         let requests = server.requests();
@@ -1285,6 +1328,7 @@ mod tests {
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
+                engine_pass: None,
             };
             assert_eq!(pins.main().unwrap(), expected, "sign-in answered {status}");
             let paths: Vec<String> = server.requests().iter().map(|r| r.path.clone()).collect();
@@ -1327,6 +1371,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: Some(temp.path().join("open-webui/webui.db")),
+            engine_pass: None,
         };
         assert_ne!(pins.main().unwrap(), EXIT_SIGN_IN_REFUSED, "{:?}", pins.messages.borrow());
         assert_eq!((finished(false, true), finished(false, false), finished(true, true)), (EXIT_DONE_WITH_SESSION, 0, 1));
@@ -1365,6 +1410,7 @@ mod tests {
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
+                engine_pass: None,
             };
             assert_eq!(pins.main().unwrap(), expected, "config {}", String::from_utf8_lossy(config));
         }
@@ -1398,6 +1444,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
+            engine_pass: None,
         };
         assert_eq!(pins.cloud_models().unwrap(), vec![("cloud/anthropic/claude-haiku-5-5".to_string(), "Claude Haiku 5.5".to_string(), "anthropic".to_string())]);
         pins.main().unwrap();
@@ -1431,6 +1478,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
+            engine_pass: None,
         };
         let at_start: serde_json::Value = serde_json::from_str(&py::dumps(&pins.cloud_model_body("cloud/xai/grok-4.3", "Grok 4.3", "xai", true), false, None)).unwrap();
         let cloud_gate = earendel_host::cloud_gate::selector_record;
@@ -1471,6 +1519,7 @@ mod tests {
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
+                engine_pass: None,
             };
             assert!(pins.ensure_retrieval_config("t").unwrap());
             let requests = server.requests();
@@ -1516,6 +1565,7 @@ mod tests {
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
+                engine_pass: None,
             };
             assert!(pins.ensure_engine_address("t").unwrap());
             let requests = server.requests();
@@ -1532,6 +1582,58 @@ mod tests {
                 assert_eq!(embedding[0]["RAG_EMBEDDING_ENGINE"], "ollama");
             } else {
                 assert!(connection.is_empty() && embedding.is_empty(), "{connection:?} {embedding:?}");
+            }
+        }
+    }
+
+    /// The chat's connection to the engine sends the engine's cloud pass with every model request, so
+    /// the chat's cloud models answer; a server the person added never gets it (one left from an
+    /// earlier port is taken away) and keeps its own settings; nothing is written once it is there.
+    #[test]
+    fn the_chats_connection_to_the_engine_carries_the_cloud_pass() {
+        use crate::testing::{respond, FakeServer};
+        let pass = "c0".repeat(32);
+        let user = "http://10.0.0.5:11434";
+        for (configs, expected) in [
+            (serde_json::json!({"0": {"prefix_id": ""}, "1": {"prefix_id": "mine"}}),
+             Some(serde_json::json!({"0": {"prefix_id": "", "headers": {"X-Earendel-Cloud": pass}}, "1": {"prefix_id": "mine"}}))),
+            (serde_json::json!({}), Some(serde_json::json!({"0": {"headers": {"X-Earendel-Cloud": pass}}}))),
+            (serde_json::json!({"0": {"headers": {"X-Earendel-Cloud": "old"}}, "1": {"headers": {"X-Earendel-Cloud": pass, "X-Mine": "1"}}}),
+             Some(serde_json::json!({"0": {"headers": {"X-Earendel-Cloud": pass}}, "1": {"headers": {"X-Mine": "1"}}}))),
+            (serde_json::json!({"0": {"headers": {"X-Earendel-Cloud": pass}}}), None),
+        ] {
+            let saved = format!("{{\"ENABLE_OLLAMA_API\": true, \"OLLAMA_BASE_URLS\": [\"http://127.0.0.1:11435\", \"{user}\"], \"OLLAMA_API_CONFIGS\": {configs}}}");
+            let server = FakeServer::start(move |seen, stream| {
+                let body = match seen.path.as_str() {
+                    "/ollama/config" => saved.clone(),
+                    "/api/v1/retrieval/embedding" => "{\"RAG_EMBEDDING_ENGINE\": \"ollama\", \"ollama_config\": {\"url\": \"http://127.0.0.1:11435\", \"key\": \"\"}}".to_string(),
+                    _ => "{\"status\": true}".to_string(),
+                };
+                respond(stream, 200, body.as_bytes());
+            });
+            let docker = OkDocker;
+            let pins = Pins {
+                chat_url: server.url.clone(),
+                ollama_url: "http://127.0.0.1:11435".into(),
+                email: "test".into(),
+                password: "test".into(),
+                scripts: repo_scripts(),
+                profile: Profile::new(32768).unwrap(),
+                docker: &docker,
+                messages: RefCell::new(vec![]),
+                echo: false,
+                chat_db: None,
+                engine_pass: Some(pass.clone()),
+            };
+            assert!(pins.ensure_engine_address("t").unwrap());
+            let connection: Vec<serde_json::Value> = server.requests().iter().filter(|r| r.path == "/ollama/config/update").map(|r| r.json()).collect();
+            match expected {
+                None => assert!(connection.is_empty(), "{connection:?}"),
+                Some(configs) => {
+                    assert_eq!(connection.len(), 1);
+                    assert_eq!(connection[0]["OLLAMA_API_CONFIGS"], configs);
+                    assert_eq!(connection[0]["OLLAMA_BASE_URLS"], serde_json::json!(["http://127.0.0.1:11435", user]), "the addresses stay");
+                }
             }
         }
     }
@@ -1559,6 +1661,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
+            engine_pass: None,
         };
         assert!(pins.ensure_vision_filter("t").unwrap());
         let created: Vec<serde_json::Value> = server.requests().iter().filter(|r| r.path == "/api/v1/functions/create").map(|r| r.json()).collect();
@@ -1604,6 +1707,7 @@ mod tests {
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
+                engine_pass: None,
             };
             assert!(pins.ensure_engine_address("t").unwrap());
             let requests = server.requests();
@@ -1645,6 +1749,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
+            engine_pass: None,
         };
         assert!(pins.ensure_engine_address("t").unwrap());
         let requests = server.requests();
@@ -1676,6 +1781,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
+            engine_pass: None,
         };
         assert!(!pins.ensure_engine_address("t").unwrap());
         let connection: Vec<serde_json::Value> = server.requests().iter().filter(|r| r.path == "/ollama/config/update").map(|r| r.json()).collect();
@@ -1709,6 +1815,7 @@ mod tests {
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
+                engine_pass: None,
             };
             assert!(pins.ensure_memories_off("t").unwrap());
             let posts: Vec<serde_json::Value> = server.requests().iter().filter(|r| r.method == "POST" && r.path == "/api/v1/auths/admin/config").map(|r| r.json()).collect();
@@ -1770,6 +1877,7 @@ mod tests {
                 messages: RefCell::new(vec![]),
                 echo: false,
                 chat_db: None,
+                engine_pass: None,
             };
             pins.main().unwrap();
             let config = server.requests().iter().find(|r| r.path.ends_with("/configs/models")).unwrap().json();
@@ -1825,6 +1933,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: Some(path.clone()),
+            engine_pass: None,
         };
         pins.main().unwrap();
         assert!(pins.messages.borrow().iter().all(|m| !m.starts_with("Non sono riuscito")), "{:?}", pins.messages.borrow());
@@ -1877,6 +1986,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: Some(missing.clone()),
+            engine_pass: None,
         };
         pins.disable_chat_memory().unwrap();
         assert_eq!(pins.messages.borrow().as_slice(), ["Non sono riuscito a spegnere la memoria propria della chat."]);
@@ -1909,6 +2019,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: Some(path.clone()),
+            engine_pass: None,
         };
         let memory = dir.join("memory");
         pins.import_chat_memories(&memory, 5).unwrap();
@@ -1953,6 +2064,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
+            engine_pass: None,
         };
         let memory = std::env::temp_dir().join(format!("earendel-pins-pg-memories-{}", io::uuid4_hex()));
         pins.import_chat_memories(&memory, 5).unwrap();
@@ -1979,6 +2091,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
+            engine_pass: None,
         };
         let body = pins.model_body(&s("qwen3.5:4b"), false, false);
         assert_eq!(
@@ -2039,6 +2152,7 @@ mod tests {
             messages: RefCell::new(vec![]),
             echo: false,
             chat_db: None,
+            engine_pass: None,
         };
         pins.ensure_titles("t").unwrap();
         let requests = server.requests();

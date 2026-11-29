@@ -179,6 +179,7 @@ fn the_backup_keeps_what_arc_remembers_and_the_person_chose() {
         ("web-search-key", "k"),
         ("connectors-key", "k"),
         ("engine-admin-key", "k"),
+        ("engine-cloud-key", "k"),
         ("chatgpt.json", "{}"),
         ("external-clients.json", "{}"),
         ("connectors-chat.json", "{}"),
@@ -237,7 +238,7 @@ fn support_names_in_the_code() -> std::collections::BTreeSet<String> {
         }
         names.extend(spelled_out(code));
         for line in code.lines() {
-            for prefix in ["pub const FILE: &str = \"", "pub const DIR: &str = \"", "pub const FILE_NAME: &str = \"", "pub const CHOICES_DIR: &str = \"", "pub const ADMIN_FILE: &str = \""] {
+            for prefix in ["pub const FILE: &str = \"", "pub const DIR: &str = \"", "pub const FILE_NAME: &str = \"", "pub const CHOICES_DIR: &str = \"", "pub const ADMIN_FILE: &str = \"", "pub const CLOUD_PASS_FILE: &str = \""] {
                 if let Some(rest) = line.trim_start().strip_prefix(prefix) {
                     names.extend(literal(rest).filter(|n| !n.starts_with('.')));
                 }

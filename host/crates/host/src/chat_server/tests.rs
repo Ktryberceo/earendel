@@ -122,6 +122,8 @@ fn the_chat_downloads_nothing_and_uses_the_local_engine() {
     assert_eq!(get(&env, "RAG_OLLAMA_BASE_URL"), Some("http://127.0.0.1:11434"));
     assert_eq!(get(&env, "RAG_EMBEDDING_MODEL"), Some("qwen3-embedding:4b"));
     assert_eq!(get(&env, "ENABLE_OPENAI_API"), Some("false"));
+    // Browsers reach the chat only from its own page: a page on another loopback port does not.
+    assert_eq!(get(&env, "CORS_ALLOW_ORIGIN"), Some(format!("http://127.0.0.1:{0};http://localhost:{0}", crate::task_loop::LISTEN.1).as_str()));
 }
 
 /// Open WebUI puts an attachment's text into the last user message by default, so at every new

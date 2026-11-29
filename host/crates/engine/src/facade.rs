@@ -2200,8 +2200,25 @@ fn upstream_error(status: u16, body: &[u8]) -> Response {
 /// A cloud model's request goes through the cloud gate; when the gate may not or could not send
 /// it, the configured local model answers instead and its answer starts by saying why. Every other
 /// request is the local engine's.
-fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>) -> Response {
+///
+/// A cloud model answers only Earendel itself (`from_earendel`: the request carried the cloud pass,
+/// [`crate::cloud::Cloud::from_earendel`]) and, for a developer job's request, only while a job on
+/// that model holds its estimate ([`crate::cloud::Cloud::job_in_force`]). Any other request for one
+/// is refused before anything leaves the Mac, without a local answer in its place.
+fn complete(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<std::net::TcpStream>>, from_earendel: bool) -> Response {
     let name = body["model"].as_str().unwrap_or("").to_string();
+    if name.starts_with(crate::cloud::PREFIX) {
+        if let Some(cloud) = &inner.cfg.cloud {
+            if !from_earendel {
+                eprintln!("[earendel-engine] cloud: {name} refused: the request did not come from Earendel");
+                return Response::error(403, tr("i modelli cloud rispondono solo a Earendel: questa richiesta non porta la chiave di Earendel, quindi niente è uscito dal Mac"));
+            }
+            if job_request(&body) && !cloud.job_in_force(&name) {
+                eprintln!("[earendel-engine] cloud: {name} refused: no job on it holds its estimate");
+                return Response::error(403, tr("nessun lavoro di Earendel su questo modello cloud è in corso con il consenso per il progetto, quindi niente è uscito dal Mac"));
+            }
+        }
+    }
     if name.starts_with(crate::cloud::PREFIX) && crate::prewarm::is_prewarm(&body) {
         // Nothing to read ahead on the Mac for a cloud model.
         return text_answer(&name, mode, &body, "");
@@ -4242,6 +4259,11 @@ fn audio(inner: &Inner, req: &Request) -> Response {
     }
 }
 
+/// Whether `req` carries the cloud pass (the host and the chat Earendel configures send it).
+fn from_earendel(inner: &Inner, req: &Request) -> bool {
+    inner.cfg.cloud.as_ref().is_some_and(|c| c.from_earendel(req.header(earendel_address::CLOUD_PASS_HEADER)))
+}
+
 fn handle(inner: &Arc<Inner>, req: Request) -> Response {
     if !allowed(&req) {
         return Response::error(403, "forbidden: this address serves only Earendel on this Mac");
@@ -4265,9 +4287,9 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
         ("POST", "/api/chat") => {
             // Held from now (a wait for a slot or a load included) until the answer's stream ends.
             let work = crate::prewarm::turn_of(&body).map(|turn| inner.working.enter(turn));
-            holding(complete(inner, body, Mode::Chat, req.peer.clone()), work)
+            holding(complete(inner, body, Mode::Chat, req.peer.clone(), from_earendel(inner, &req)), work)
         }
-        ("POST", "/api/generate") => complete(inner, body, Mode::Generate, req.peer.clone()),
+        ("POST", "/api/generate") => complete(inner, body, Mode::Generate, req.peer.clone(), from_earendel(inner, &req)),
         ("POST", "/api/embed") => embed(inner, &body, false),
         ("POST", "/api/embeddings") => embed(inner, &body, true),
         ("POST", "/api/pull") => pull(inner, &body),

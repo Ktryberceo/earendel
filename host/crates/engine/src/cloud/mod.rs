@@ -48,6 +48,10 @@ pub const ADMIN_HEADER: &str = "x-earendel-admin";
 /// is a prudent mean. The hold is only the plan: each call still reserves its own cost.
 pub const JOB_TURN_INPUT_TOKENS: u64 = 20_000;
 pub const JOB_TURN_OUTPUT_TOKENS: u64 = 800;
+/// How long a job's hold stays in force after each of its calls: a job between two calls runs a
+/// command (at most 600 s) or waits for the person's answer to a question, overnight included. The
+/// host releases the hold when the job ends; this only bounds a hold its host never released.
+pub const JOB_HOLD_RENEW_SECONDS: u64 = 24 * 3600;
 /// Seconds a read from the provider may wait (between two events of a stream).
 const READ_TIMEOUT: f64 = 120.0;
 
@@ -157,6 +161,9 @@ pub struct Cloud {
     dir: PathBuf,
     keys: Arc<dyn KeyStore>,
     admin: String,
+    /// The cloud pass ([`earendel_address::CLOUD_PASS_FILE`]): empty when it could not be made, and
+    /// then every cloud request is refused.
+    pass: String,
     chatgpt: Arc<chatgpt::ChatGpt>,
     usage: usage::Usage,
     egress: egress::Egress,
@@ -198,6 +205,10 @@ impl Cloud {
             dir: dir.to_path_buf(),
             keys,
             admin,
+            pass: earendel_address::cloud_pass_in(dir).unwrap_or_else(|e| {
+                eprintln!("[earendel-engine] cloud: no cloud pass in {}: {e}; cloud models answer nobody", dir.display());
+                String::new()
+            }),
             chatgpt,
             usage: usage::Usage::open(dir),
             egress: egress::Egress::open(dir),
@@ -290,6 +301,19 @@ impl Cloud {
     /// True when the request carries this engine's admin token.
     pub fn admin(&self, given: Option<&str>) -> bool {
         given.is_some_and(|g| !self.admin.is_empty() && same(g.trim(), &self.admin))
+    }
+
+    /// True when the request comes from Earendel itself: it carries the cloud pass that only the host
+    /// and the chat Earendel configures can read.
+    pub fn from_earendel(&self, given: Option<&str>) -> bool {
+        given.is_some_and(|g| !self.pass.is_empty() && same(g.trim(), &self.pass))
+    }
+
+    /// True while a developer job on cloud model `name` holds its estimate ([`Cloud::job_hold`]): the
+    /// host asks for the hold only once the person has consented to the cloud for the job's project.
+    /// Each call renews the hold for [`JOB_HOLD_RENEW_SECONDS`]: a job in force stays so while it works.
+    pub fn job_in_force(&self, name: &str) -> bool {
+        self.usage.in_use(name, JOB_HOLD_RENEW_SECONDS)
     }
 
     /// The cloud models a person may choose now: (name, label, provider).
@@ -447,7 +471,10 @@ impl Cloud {
             if !self.plan_models().iter().any(|(n, _)| n == name) {
                 return Err(tr("questo modello del piano ChatGPT non è disponibile ora").into());
             }
-            return Ok(json!({"id": "", "estimate_usd": 0.0, "plan": true}));
+            // The plan's own limit applies, not the dollar budget: a hold of nothing, which still says
+            // that a job on this model is in force.
+            let id = self.usage.hold_without_budget(name, seconds);
+            return Ok(json!({"id": id, "estimate_usd": 0.0, "plan": true}));
         }
         let (provider, model_id) = parse_name(name).ok_or(tr("nome di modello cloud non valido"))?;
         if !self.usable_models().iter().any(|(n, _, _)| n == name) {

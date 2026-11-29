@@ -479,6 +479,45 @@ pub fn completion_path(path: &str) -> Res<bool> {
     Ok(COMPLETIONS.contains(&web::path_of(path)?.as_str()))
 }
 
+/// True when a request comes from a page served elsewhere: its `Origin` is not this host's own
+/// address (the chat's page sends this host's), or the browser says it crossed sites. Chat turns
+/// are taken only from the chat's own page and the native app, which sends neither header.
+pub fn from_another_page(headers: &Headers) -> bool {
+    let fetch_site = text::lower(header(headers, "sec-fetch-site"));
+    if fetch_site == "same-site" || fetch_site == "cross-site" {
+        return true;
+    }
+    let origin = text::lower(header(headers, "origin"));
+    if origin.is_empty() {
+        return false;
+    }
+    let host = text::lower(header(headers, "host"));
+    origin.strip_prefix("http://").map_or(true, |authority| host.is_empty() || authority.trim_end_matches('/') != host)
+}
+
+#[cfg(test)]
+mod page_tests {
+    use super::*;
+
+    fn headers(pairs: &[(&str, &str)]) -> Headers {
+        pairs.iter().map(|(k, v)| (k.to_string(), serde_json::json!(v))).collect()
+    }
+
+    /// The chat's own page and the native app may send chat turns; a preview on another port, a
+    /// sandboxed frame (`null`) or a page another site serves may not.
+    #[test]
+    fn only_the_chats_own_page_and_the_app_send_chat_turns() {
+        let host = ("host", "127.0.0.1:47321");
+        assert!(!from_another_page(&headers(&[host])), "the native app");
+        assert!(!from_another_page(&headers(&[host, ("origin", "http://127.0.0.1:47321"), ("sec-fetch-site", "same-origin")])), "the chat's page");
+        for origin in ["http://127.0.0.1:5173", "http://localhost:47321", "null", "https://example.com", "http://127.0.0.1:47322"] {
+            assert!(from_another_page(&headers(&[host, ("origin", origin)])), "{origin}");
+        }
+        assert!(from_another_page(&headers(&[host, ("sec-fetch-site", "same-site")])), "a preview's form post");
+        assert!(from_another_page(&headers(&[host, ("sec-fetch-site", "cross-site")])));
+    }
+}
+
 /// The name the chat without Docker shows: Open WebUI's license asks that its name stay visible.
 pub const NATIVE_NAME: &str = "Earendel · Open WebUI";
 
