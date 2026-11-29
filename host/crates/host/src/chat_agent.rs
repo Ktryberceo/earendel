@@ -70,6 +70,73 @@ pub const AGENT_TIMEOUT_S: f64 = 1_000.0;
 pub const REPEAT_WINDOW: usize = 2048;
 pub const REPEAT_UNIT: usize = 256;
 
+/// The tool call being written (`call`, its arguments so far) is a loop: its end repeats ([`repeats`]),
+/// and the repeated run is not data inside a typed input's `text` that a command could take whole
+/// ([`COMMAND_INPUT_CHARS`]): a column of zeros is a file, not a loop (it was taken for one).
+pub fn loops(call: impl AsRef<str>) -> bool {
+    let call = call.as_ref();
+    if !repeats(call) {
+        return false;
+    }
+    let chars: Vec<char> = call.chars().collect();
+    let n = chars.len();
+    let tail = &chars[n - REPEAT_WINDOW..];
+    let Some(period) = (1..=REPEAT_UNIT).find(|&p| (p..tail.len()).all(|i| tail[i] == tail[i - p])) else { return false };
+    // Where the repeated run starts.
+    let mut start = n - REPEAT_WINDOW;
+    while start > 0 && start + period - 1 < n && chars[start - 1] == chars[start - 1 + period] {
+        start -= 1;
+    }
+    // The run as the text it decodes to (an escape such as \n is one character of the input).
+    let mut run = 0usize;
+    let mut escaped = false;
+    for &c in &chars[start..] {
+        if !escaped && c == '\\' {
+            escaped = true;
+            continue;
+        }
+        escaped = false;
+        run += 1;
+    }
+    !(inside_text_value(&chars[..start]) && run <= COMMAND_INPUT_CHARS)
+}
+
+/// The partial JSON `before` ends inside a string that is the value of a `"text"` key.
+fn inside_text_value(before: &[char]) -> bool {
+    let (mut in_string, mut escaped) = (false, false);
+    let mut current = String::new();
+    let mut last_string = String::new();
+    let mut value_of_text = false;
+    let mut after_colon_key = String::new();
+    for &c in before {
+        if in_string {
+            if escaped {
+                escaped = false;
+                current.push(c);
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+                last_string = std::mem::take(&mut current);
+            } else {
+                current.push(c);
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                value_of_text = after_colon_key == "text";
+                after_colon_key.clear();
+            }
+            ':' => after_colon_key = last_string.clone(),
+            c if c.is_whitespace() => {}
+            _ => after_colon_key.clear(),
+        }
+    }
+    in_string && value_of_text
+}
+
 /// [`REPEAT_WINDOW`] / [`REPEAT_UNIT`]: the end of `arguments` is one short piece repeated.
 pub fn repeats(arguments: &str) -> bool {
     // Only the end is read: the check runs as the call grows, and a long call stays cheap to check.
@@ -706,7 +773,7 @@ pub fn first_action_once(
             call_so_far.push_str(piece);
             if call_so_far.len() >= checked + 64 {
                 checked = call_so_far.len();
-                if repeats(&call_so_far) {
+                if loops(&call_so_far) {
                     return Err(AgentError::Unavailable("repetition".into()));
                 }
             }

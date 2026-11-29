@@ -33,7 +33,7 @@ fn call_written(pieces: &[String], name: &str, arguments: Value) -> Vec<Value> {
 /// once; a long call that does not repeat is written whole.
 #[test]
 fn a_tool_call_that_repeats_itself_stops_the_route_and_a_long_one_does_not() {
-    let looping: Vec<String> = std::iter::once("{\"command\": \"python3 in/a.py\", \"inputs\": [{\"name\": \"a.txt\", \"text\": \"".to_string())
+    let looping: Vec<String> = std::iter::once("{\"command\": \"python3 in/a.py ".to_string())
         .chain(std::iter::repeat_n("1, 2, 1, 2, ".to_string(), 5_000))
         .collect();
     let mut stream = Script::new(vec![call_written(&looping, "run_command", json!({"command": "never"}))]);
@@ -49,6 +49,18 @@ fn a_tool_call_that_repeats_itself_stops_the_route_and_a_long_one_does_not() {
     let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
     assert_eq!(action["route"], json!("command"));
     assert_eq!(action["inputs"][0]["text"].as_str().unwrap().lines().count(), 2999);
+    // Data that repeat inside a typed input (a column of zeros) are a file, not a loop: the call is read
+    // whole, up to the largest input a command takes; past it the repetition is a loop.
+    let zeros: Vec<String> = std::iter::once("{\"command\": \"python3 in/s.py\", \"inputs\": [{\"name\": \"z.txt\", \"text\": \"".to_string())
+        .chain(std::iter::repeat_n("0\\n".to_string(), 3_000))
+        .chain(std::iter::once("\"}]}".to_string()))
+        .collect();
+    let mut stream = Script::new(vec![call_written(&zeros, "run_command", json!({"command": "python3 in/s.py", "inputs": [{"name": "z.txt", "text": "0\n".repeat(3_000)}]}))]);
+    let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
+    assert_eq!(action["route"], json!("command"), "{action}");
+    assert!(!loops("{\"inputs\": [{\"name\": \"z.txt\", \"text\": \"".to_string() + &"0\\n".repeat(30_000)), "60,000 characters of data");
+    assert!(loops("{\"inputs\": [{\"name\": \"z.txt\", \"text\": \"".to_string() + &"0\\n".repeat(33_000)), "66,000: longer than any input a command takes");
+    assert!(loops(format!("{{\"command\": \"x{}", "ab".repeat(2_000))), "outside an input's text, at once");
     assert!(!repeats(&"ab".repeat(500)), "too short to tell");
     assert!(repeats(&format!("{{\"command\": \"x{}", "ab".repeat(2_000))));
 }
