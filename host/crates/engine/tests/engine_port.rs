@@ -3,7 +3,7 @@
 //! support folder and gives it to the processes it starts. A Mac where Ollama already listens on
 //! 11434 starts Earendel on the next port instead of failing.
 //!
-//! The real binary runs with a stand-in router; the first port is an ephemeral one held by this
+//! The real binary runs with a stand-in router; the first port is a test port held by this
 //! test, never 11434, and the support folder is a scratch one: nothing live is touched.
 
 mod common;
@@ -41,11 +41,14 @@ fn python() -> String {
 /// The tests that pick ports run one at a time, so a run found free stays free.
 static PORTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// An ephemeral port with the next one free too.
+/// Pick two unused test ports below the macOS ephemeral range. Outgoing connections made while
+/// the stand-in starts cannot acquire the second one as their source port. Use the same wildcard
+/// socket check as the server: a successful loopback bind alone does not establish availability.
 fn free_pair() -> u16 {
     loop {
-        let p = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        if p < u16::MAX && TcpListener::bind(("127.0.0.1", p)).is_ok() && TcpListener::bind(("127.0.0.1", p + 1)).is_ok() {
+        let seed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let p = 16_384 + seed % 16_384;
+        if earendel_address::bind_from(p, 1).is_ok() && earendel_address::bind_from(p + 1, 1).is_ok() {
             return p;
         }
     }
