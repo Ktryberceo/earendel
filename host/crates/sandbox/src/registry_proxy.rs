@@ -187,9 +187,18 @@ pub fn environment(port: u16) -> Vec<(String, String)> {
 // ---------------------------------------------------------------------------------------------
 // Serving one connection
 
+/// Writes the whole answer, head and body, with one `write_all`. `write!` on the bare socket sent
+/// every piece of the format string as a write of its own (`HTTP/1.1 `, the code, the reason, ...),
+/// so a client reading while the proxy was between two pieces got a cut-off answer (seen under
+/// load, 2026-11-29).
+fn send_reply(out: &mut impl Write, code: u16, reason: &str, body: &str) -> io::Result<()> {
+    let reply = format!("HTTP/1.1 {code} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    out.write_all(reply.as_bytes())?;
+    out.flush()
+}
+
 fn respond(stream: &mut TcpStream, code: u16, reason: &str, body: &str) {
-    let _ = write!(stream, "HTTP/1.1 {code} {reason}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-    let _ = stream.flush();
+    let _ = send_reply(stream, code, reason, body);
     let _ = stream.shutdown(Shutdown::Both);
 }
 
@@ -361,6 +370,27 @@ mod tests {
         let (status, stream) = ask(port, "GET http://fake.test:443/simple/ HTTP/1.1\r\nHost: fake.test\r\n\r\n");
         assert!(status.starts_with("HTTP/1.1 405"), "{status}");
         assert!(rest(stream).contains("Only HTTPS is relayed"));
+    }
+
+    /// The answer leaves in one write, so a client that reads once while the proxy is busy (Python's
+    /// `s.recv(4096)`) never gets only its first pieces.
+    #[test]
+    fn the_answer_is_written_in_one_piece() {
+        struct Writes(Vec<Vec<u8>>);
+        impl Write for Writes {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0.push(data.to_vec());
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut out = Writes(Vec::new());
+        send_reply(&mut out, 403, REFUSED, "body\n").unwrap();
+        assert_eq!(out.0.len(), 1, "{:?}", out.0.iter().map(|w| String::from_utf8_lossy(w).into_owned()).collect::<Vec<_>>());
+        let text = String::from_utf8(out.0.remove(0)).unwrap();
+        assert!(text.starts_with(&format!("HTTP/1.1 403 {REFUSED}\r\n")) && text.contains("Content-Length: 5\r\n") && text.ends_with("\r\n\r\nbody\n"), "{text}");
     }
 
     #[test]
