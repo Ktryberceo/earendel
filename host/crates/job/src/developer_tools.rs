@@ -1404,3 +1404,18 @@ mod skill_profile_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod instruction_tests {
+    use super::{NO_SHELL_INSTRUCTION, TOOL_INSTRUCTION};
+
+    /// Since 2026-11-25 the host does not judge a delivery: no reviewer compares the source with the
+    /// request. The no-shell instruction still promised one (revisione 2026-11-29).
+    #[test]
+    fn no_instruction_promises_a_reviewer() {
+        for text in [TOOL_INSTRUCTION, NO_SHELL_INSTRUCTION] {
+            assert!(!text.contains("reviewer") && !text.contains("verification fails"), "{text}");
+            assert!(text.contains("person, who tries it"), "{text}");
+        }
+    }
+}

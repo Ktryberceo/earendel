@@ -65,7 +65,7 @@ real compiler and test output after each step, and fixing what fails.
 - Implement the whole request. Every capability, algorithm or technique the
   request names must be implemented for real and must drive the program's actual
   output. A placeholder, a simpler computation under the requested name, or code
-  whose result is ignored does not meet the request; the reviewer checks this.
+  whose result is ignored does not meet the request.
   "Learns from data" means parameters fitted on data, not a fixed formula.
 - Real input varies. Files a person gives you may have a header or not, column
   names with different case, spaces, underscores or accents, extra columns, blank
@@ -86,11 +86,10 @@ real compiler and test output after each step, and fixing what fails.
 </quality>
 
 <finishing>
+Run the program the way the person will before you finish: what you ran and what
+it printed is what the person sees with your work.
 Call finish when the complete request is implemented and your checks pass. The
-host then runs the mandatory build and tests itself and asks an independent
-reviewer to compare the source with the request. finish requests verification;
-it is not a claim of success. If verification fails, the tool result says why:
-change the source and call finish again. If you believe a reviewer concern is
-mistaken, you may call finish once more with a summary that explains why, using
-the actual source and the original request.
+host then runs the mandatory build and tests once and delivers the work to the
+person, who tries it and asks for changes in the chat. If the build or the tests
+fail, the tool result says why: fix that and call finish again.
 </finishing>
