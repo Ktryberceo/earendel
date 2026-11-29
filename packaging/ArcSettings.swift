@@ -77,6 +77,16 @@ struct ArcHostSettings: Equatable {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Earendel/arc-settings.json")
     }
 
+    /// The Automatico row's title for a model whose table line sets a measured job default (Gemma 4: Off,
+    /// measured 2026-11-29), so the person sees what Automatico does; plain otherwise.
+    static func autoTitle(_ jobDefault: String?) -> String {
+        switch jobDefault {
+        case "spento": return L("Automatico (predefinito: spento)")
+        case "acceso": return L("Automatico (predefinito: acceso)")
+        default: return L("Automatico (predefinito)")
+        }
+    }
+
     /// A model's named effort (`effort:<value>`), as the host reads it.
     static func isEffort(_ level: String) -> Bool {
         guard level.hasPrefix("effort:") else { return false }

@@ -1695,14 +1695,14 @@ fn engine_slots(model: &str) -> (usize, bool) {
 }
 
 /// The model's job default in the engine's table (`GET /earendel/reasoning`, earendel_core::thinking
-/// `job_default`); None when the engine does not say (Ollama, an older engine, no answer within a
-/// second) and never from the tests (the app's engine may be running on this Mac).
+/// `job_default`); None when the engine does not say (Ollama, an older engine, no answer within
+/// five seconds) and never from the tests (the app's engine may be running on this Mac).
 fn engine_job_default(model: &str) -> Option<String> {
     if cfg!(test) {
         return None;
     }
     let base = crate::resident_model::Config::from_env().map(|c| c.ollama_url).unwrap_or_else(|_| "http://127.0.0.1:11434".into());
-    let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/reasoning"), 1.0);
+    let request = crate::resident_model::io::HttpRequest::get(format!("{base}/earendel/reasoning"), 5.0);
     let reply = crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).ok()?;
     let table: Value = serde_json::from_slice(&reply).ok()?;
     table["models"][model]["job_default"].as_str().map(str::to_string)

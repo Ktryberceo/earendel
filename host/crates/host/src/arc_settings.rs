@@ -182,9 +182,12 @@ mod tests {
         assert_eq!(s.job_level(Some("auto"), "qwen3.6:35b-coding", None).as_deref(), Some("acceso"), "Automatico in the chat: the model's");
         assert_eq!(s.job_level(None, "qwen3.5:9b", None), None, "Automatico: the measured rules");
         assert_eq!(s.job_level(None, "qwen3.8:27b", None), None);
-        // The table's line, which the coordinator sets from the measurements, when the person chose nothing.
+        // The table's line, set from the measurements, when the person chose nothing.
         assert_eq!(s.job_level(None, "qwen3.8:27b", Some("acceso")).as_deref(), Some("acceso"));
         assert_eq!(s.job_level(None, "qwen3.8:27b", Some("auto")), None);
+        // Gemma 4 (Medium) jobs: Off by the table (measured 2026-11-29); the chat's On for the job wins.
+        assert_eq!(s.job_level(None, "qwen3.8:27b", Some("spento")).as_deref(), Some("spento"));
+        assert_eq!(s.job_level(Some("acceso"), "qwen3.8:27b", Some("spento")).as_deref(), Some("acceso"));
         assert_eq!(s.job_level(None, "qwen3.6:35b-coding", Some("spento")).as_deref(), Some("acceso"), "the person's setting wins");
         assert!(!s.job_thinking.contains_key("x") && !s.job_thinking.contains_key("y"));
         assert!(ArcSettings::default().job_thinking.is_empty());

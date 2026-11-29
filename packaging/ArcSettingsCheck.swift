@@ -126,6 +126,10 @@ enum ArcSettingsCheck {
         expect((thinkingSaved?["job_thinking"] as? [String: String]) == ["qwen3.6:35b-coding": "acceso"], "only a choice is written")
         expect(ArcHostSettings(url: file).jobThinking == ["qwen3.6:35b-coding": "acceso"], "read back")
         expect(ArcHostSettings(["job_thinking": ["m": "ultra", "n": "effort:high", "o": 3, "p": "alto"]]).jobThinking == ["n": "effort:high"], "unknown levels dropped, an old level is Automatico")
+        // Automatico says what it means when the engine's table sets a measured default (Gemma 4 jobs: Off).
+        expect(ArcHostSettings.autoTitle("spento") == L("Automatico (predefinito: spento)"), "Automatico names a measured Off")
+        expect(ArcHostSettings.autoTitle("acceso") == L("Automatico (predefinito: acceso)"), "Automatico names a measured On")
+        expect(ArcHostSettings.autoTitle("auto") == L("Automatico (predefinito)") && ArcHostSettings.autoTitle(nil) == L("Automatico (predefinito)"), "no measured default: plain Automatico")
         thinking.jobThinking = [:]
         expect(thinking.save(to: file), "back to Automatico")
         var level = ArcHostSettings(url: file)

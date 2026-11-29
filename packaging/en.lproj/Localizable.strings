@@ -1927,6 +1927,8 @@
 "livello di lavoro su 64 GB" = "working level on 64 GB";
 "il più grande, lavori difficili" = "the largest, hard jobs";
 "Automatico (predefinito)" = "Automatic (default)";
+"Automatico (predefinito: spento)" = "Automatic (default: off)";
+"Automatico (predefinito: acceso)" = "Automatic (default: on)";
 "Acceso: ragiona quanto gli serve" = "On: reasons as far as it needs";
 "Quanto pensa Arc mentre lavora" = "How much Arc thinks while it works";
 "Quanto pensa Arc mentre lavora con questo modello. Automatico segue le regole misurate; nella chat puoi sceglierlo per un lavoro." = "How much Arc thinks while it works with this model. Automatic follows the measured rules; in the chat you can choose it for one job.";

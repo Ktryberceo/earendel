@@ -323,6 +323,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
                 for (id, row) in self.jobThinkingRows {
                     let entry = models[id] as? [String: Any]
                     if let title = entry?["title"] as? String, !title.isEmpty { row.say(title) }
+                    self.jobThinking[id]?.item(at: 0)?.title = ArcHostSettings.autoTitle(entry?["job_default"] as? String)
                     guard let popup = self.jobThinking[id], entry?["named_levels"] as? Bool == true else { continue }
                     for level in entry?["levels"] as? [[String: Any]] ?? [] {
                         guard let value = level["id"] as? String, value != "spento", value != "acceso" else { continue }

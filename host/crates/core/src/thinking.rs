@@ -63,7 +63,7 @@ pub enum Control {
 /// `general.name` (never the caller's name: `qwen3.8:27b` is Gemma 4 since 2026-11-25).
 /// `chat_default` and `job_default` are what a person who never chooses gets: [`AUTO`] is the
 /// behaviour before 2026-11-29 (chat: the host decides per message; jobs: think when the model can).
-/// The coordinator sets them from the measurements.
+/// Set from measurements (output/ragionamento-2026-11-29/RAPPORTO.md); the person's choice always wins.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Family {
     pub id: &'static str,
@@ -91,7 +91,8 @@ pub const FAMILIES: [Family; 6] = [
     // renders it on when nothing is sent; `reasoning_effort` leaves its prompt byte-identical
     // (misura-ragionamento, /apply-template, output/ragionamento-2026-11-29/templates/render-gemma26q8.json).
     Family { id: "gemma4", title: "Gemma 4", architectures: &["gemma4"], names: &["gemma-4", "gemma 4"],
-        control: Control::Switch { default_on: false }, server_default_on: true, chat_default: AUTO, job_default: AUTO,
+        // Jobs off by default (measured 2026-11-29: off 8/16 in 49 s, on 4/8 in 345 s); the person can turn them on.
+        control: Control::Switch { default_on: false }, server_default_on: true, chat_default: AUTO, job_default: OFF,
         source: "tokenizer.chat_template of gemma-4-26B-A4B-it-Q8_0.gguf (ggml-org 1ca99aae), read 2026-11-29; rendered by llama-server b12649" },
     // Reads `reasoning_effort` (card: none … max, default 0.9), not `enable_thinking`. The accepted
     // values are not verified (no weights on this Mac): on/off only until they are; then they go in
@@ -462,10 +463,17 @@ mod tests {
         assert_eq!(nearest(Control::Fixed, qwen, OFF), AUTO, "cannot be turned off: Automatic");
     }
 
+    /// Measured 2026-11-29 (output/ragionamento-2026-11-29/RAPPORTO.md): Gemma 4 jobs off 8/16 in 49 s,
+    /// on 4/8 in 345 s, so its jobs stay off now that it is known to think; Qwen3.6 jobs think as before
+    /// (Automatico: the job thinks when the model can); the chat was not measured and stays Automatico.
     #[test]
-    fn the_defaults_reproduce_the_behaviour_before_the_choice() {
-        for f in FAMILIES {
+    fn the_defaults_are_the_measured_ones() {
+        let default = |id: &str| FAMILIES.iter().find(|f| f.id == id).map(|f| (f.chat_default, f.job_default));
+        assert_eq!(default("gemma4"), Some((AUTO, OFF)), "fixing Gemma's detection must not turn its jobs on");
+        assert_eq!(default("qwen3.6"), Some((AUTO, AUTO)));
+        for f in FAMILIES.iter().filter(|f| f.id != "gemma4") {
             assert_eq!((f.chat_default, f.job_default), (AUTO, AUTO), "{}", f.id);
         }
+        assert_eq!(describe(&FAMILIES[2])["job_default"], OFF);
     }
 }
