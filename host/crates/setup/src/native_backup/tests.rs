@@ -580,3 +580,82 @@ fn a_swap_that_fails_halfway_puts_everything_back() {
     }
     assert_eq!(std::fs::read_dir(&aside).unwrap().count(), 0);
 }
+
+/// Review 2026-11-29: a restore wrote the carried key into `backup.key` after the swap, so a write
+/// that failed reported "nothing was changed" over data already swapped, and left an empty
+/// `backup.key`. The key is now written whole before the swap: a key that cannot be written stops
+/// the restore with nothing changed and no key file.
+#[test]
+fn a_key_that_cannot_be_written_stops_the_restore_before_anything_changes() {
+    let first = Temp::new();
+    let (support_a, _writer) = support(&first.0);
+    let archive = backup(&support_a, "20261129-170001").unwrap();
+    let other = Temp::new();
+    let support_b = other.0.join("Earendel");
+    std::fs::create_dir_all(support_b.join("Projects/mine")).unwrap();
+    std::fs::write(support_b.join("Projects/mine/notes.md"), "B's own").unwrap();
+    let carried = other.0.join("carried-backup.key");
+    std::fs::copy(support_a.join("backup.key"), &carried).unwrap();
+    // The key's temporary file cannot be made (a folder holds its name).
+    std::fs::create_dir_all(support_b.join("backup.key.new/held")).unwrap();
+    let error = restore(&archive, &support_b, Some(&carried), "20261129-170002", || Ok(())).unwrap_err();
+    assert!(matches!(error, RestoreError::FailedAfterStop(_)), "the services are brought back: {error:?}");
+    assert!(error.message().contains("backup.key"), "{error:?}");
+    assert!(!support_b.join("backup.key").exists(), "no key, empty or whole");
+    assert_eq!(std::fs::read_to_string(support_b.join("Projects/mine/notes.md")).unwrap(), "B's own");
+    assert!(!support_b.join("open-webui").exists(), "nothing of the copy came in");
+    assert!(!support_b.join("backups/before-restore-20261129-170002").exists());
+}
+
+/// A swap that fails after the carried key was installed takes the key away again: the Mac is as
+/// it was, with no key of another Mac left behind.
+#[test]
+fn a_swap_that_fails_after_the_key_was_installed_takes_the_key_back() {
+    let first = Temp::new();
+    let (support_a, _writer) = support(&first.0);
+    let archive = backup(&support_a, "20261129-170003").unwrap();
+    let other = Temp::new();
+    let support_b = other.0.join("Earendel");
+    std::fs::create_dir_all(support_b.join("Projects/mine")).unwrap();
+    std::fs::write(support_b.join("Projects/mine/notes.md"), "B's own").unwrap();
+    let carried = other.0.join("carried-backup.key");
+    std::fs::copy(support_a.join("backup.key"), &carried).unwrap();
+    let calls = std::cell::Cell::new(0);
+    let error = restore_with(&archive, &support_b, Some(&carried), "20261129-170004", || Ok(()), |from, to| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 3 {
+            return Err(std::io::Error::other("disk said no"));
+        }
+        std::fs::rename(from, to)
+    })
+    .unwrap_err();
+    assert!(matches!(error, RestoreError::FailedAfterStop(_)) && error.message().contains("disk said no"), "{error:?}");
+    assert!(!support_b.join("backup.key").exists(), "the carried key is taken back");
+    assert_eq!(std::fs::read_to_string(support_b.join("Projects/mine/notes.md")).unwrap(), "B's own");
+    assert!(!support_b.join("open-webui").exists());
+}
+
+/// A `backup.key` left empty by a write cut short never made a copy: the next backup makes a real
+/// key in its place instead of failing with "the key is too short" for ever, and a restore with a
+/// carried key installs it there.
+#[test]
+fn an_empty_key_file_left_by_a_cut_write_is_replaced() {
+    let temp = Temp::new();
+    let (support, _writer) = support(&temp.0);
+    std::fs::write(support.join("backup.key"), "").unwrap();
+    let archive = backup(&support, "20261129-170005").unwrap();
+    let key = std::fs::read_to_string(support.join("backup.key")).unwrap();
+    assert_eq!(key.trim().len(), 64, "{key:?}");
+    assert_eq!(std::fs::metadata(support.join("backup.key")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert!(!support.join("backup.key.new").exists());
+    let other = Temp::new();
+    let support_b = other.0.join("Earendel");
+    std::fs::create_dir_all(&support_b).unwrap();
+    std::fs::write(support_b.join("backup.key"), "\n").unwrap();
+    let carried = other.0.join("carried-backup.key");
+    std::fs::copy(support.join("backup.key"), &carried).unwrap();
+    let restored = restore(&archive, &support_b, Some(&carried), "20261129-170006", || Ok(())).unwrap();
+    assert!(restored.key_installed);
+    assert_eq!(std::fs::read_to_string(support_b.join("backup.key")).unwrap(), key);
+    assert_eq!(rows(&support_b.join("open-webui/webui.db")), [SECRET]);
+}

@@ -254,12 +254,11 @@ pub fn decrypt(ikm: &[u8], mut input: impl Read, mut out: impl Write) -> Result<
 /// The key material: `backup.key`, made on first use (random, 64 hex characters, 0600).
 pub fn key(support: &Path) -> Result<Vec<u8>, String> {
     let path = support.join("backup.key");
-    if !path.exists() {
+    if key_absent(&path) {
         let mut raw = [0u8; 32];
         SystemRandom::new().fill(&mut raw).map_err(|_| "no random bytes")?;
         let hex: String = raw.iter().map(|b| format!("{b:02x}")).collect();
-        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(|e| io_err(&path, e))?;
-        file.write_all(format!("{hex}\n").as_bytes()).map_err(|e| io_err(&path, e))?;
+        install_key(&path, hex.as_bytes())?;
     }
     let text = std::fs::read_to_string(&path).map_err(|e| io_err(&path, e))?;
     let material = text.trim().as_bytes().to_vec();
@@ -267,6 +266,43 @@ pub fn key(support: &Path) -> Result<Vec<u8>, String> {
         return Err(format!("{}: the key is too short", path.display()));
     }
     Ok(material)
+}
+
+/// No key in `path`: no file, or one that holds only blanks (a write cut short before the key was
+/// made whole left it so). Such a file never made a copy: no archive opens with it.
+fn key_absent(path: &Path) -> bool {
+    match std::fs::read(path) {
+        Ok(bytes) => bytes.iter().all(u8::is_ascii_whitespace),
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Writes `material` as the key file `path` (0600) whole or not at all: into `backup.key.new` first,
+/// synced, then linked into place where there is no key ([`key_absent`]; an empty file goes). A
+/// failure leaves no file behind. `false`: a key appeared there meanwhile, and it stays.
+fn install_key(path: &Path, material: &[u8]) -> Result<bool, String> {
+    let tmp = path.with_file_name("backup.key.new");
+    let _ = std::fs::remove_file(&tmp);
+    let written = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?;
+        file.write_all(material)?;
+        file.write_all(b"\n")?;
+        file.sync_all()
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("{}: the key could not be written", io_err(&tmp, e)));
+    }
+    if path.exists() && key_absent(path) {
+        let _ = std::fs::remove_file(path);
+    }
+    let linked = std::fs::hard_link(&tmp, path);
+    let _ = std::fs::remove_file(&tmp);
+    match linked {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(format!("{}: the key could not be written", io_err(path, e))),
+    }
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -625,6 +661,18 @@ const NOT_A_BACKUP: &str = "Questo file non è una copia di Earendel: scegli un 
 /// name of [`ENTRIES`] what is in `support` goes to `backups/before-restore-<stamp>` and the copy's
 /// version comes in. A failure before the swap changes nothing; one during it puts back what moved.
 pub fn restore(archive: &Path, support: &Path, key_file: Option<&Path>, stamp: &str, stop: impl FnOnce() -> Result<(), RestoreError>) -> Result<Restored, RestoreError> {
+    restore_with(archive, support, key_file, stamp, stop, |from, to| std::fs::rename(from, to))
+}
+
+/// [`restore`] with the swap's `rename` (a test makes one fail).
+fn restore_with(
+    archive: &Path,
+    support: &Path,
+    key_file: Option<&Path>,
+    stamp: &str,
+    stop: impl FnOnce() -> Result<(), RestoreError>,
+    rename: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<Restored, RestoreError> {
     let failed = RestoreError::Failed;
     let _lock = Lock::take(support).map_err(failed)?;
     let own = support.join("backup.key");
@@ -653,20 +701,28 @@ pub fn restore(archive: &Path, support: &Path, key_file: Option<&Path>, stamp: &
     stop()?;
     // From here the services are down: a failure says so, so the app brings them back.
     let after_stop = RestoreError::FailedAfterStop;
-    let aside = backups.join(format!("before-restore-{stamp}"));
-    std::fs::create_dir(&aside).map_err(|e| after_stop(io_err(&aside, e)))?;
-    std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o700)).map_err(|e| after_stop(io_err(&aside, e)))?;
-    if let Err(e) = swap(support, &aside, &root, &names, |from, to| std::fs::rename(from, to)) {
-        let _ = std::fs::remove_dir(&aside);
-        return Err(after_stop(e));
-    }
-    let mut key_installed = false;
-    if let Some(path) = key_file {
-        if !own.exists() {
-            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&own).map_err(|e| after_stop(io_err(&own, e)))?;
-            out.write_all(&std::fs::read(path).map_err(|e| after_stop(io_err(path, e)))?).map_err(|e| after_stop(io_err(&own, e)))?;
-            key_installed = true;
+    // The carried key becomes this Mac's (it has none) before anything moves, written whole: a key
+    // that cannot be written stops the restore with nothing changed, and any later failure takes
+    // it back, so "nothing was changed" is always true.
+    let key_installed = match key_file {
+        Some(_) if key_absent(&own) => install_key(&own, &ikm).map_err(after_stop)?,
+        _ => false,
+    };
+    let undo = |e: String| {
+        if key_installed {
+            let _ = std::fs::remove_file(&own);
         }
+        after_stop(e)
+    };
+    let aside = backups.join(format!("before-restore-{stamp}"));
+    std::fs::create_dir(&aside).map_err(|e| undo(io_err(&aside, e)))?;
+    if let Err(e) = std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o700)) {
+        let _ = std::fs::remove_dir(&aside);
+        return Err(undo(io_err(&aside, e)));
+    }
+    if let Err(e) = swap(support, &aside, &root, &names, rename) {
+        let _ = std::fs::remove_dir(&aside);
+        return Err(undo(e));
     }
     Ok(Restored { files, aside, key_installed })
 }
