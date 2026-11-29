@@ -473,3 +473,35 @@ fn shell_checks_run_through_the_job_workspace() {
     let tested = crate::bridge::block_on(ws.run(s("shell_test"), s(""), Value::Null, json!(60))).unwrap();
     assert!(tested["ok"] == json!(false) && tested["stdout"].as_str().unwrap().contains("wrong"), "{tested}");
 }
+
+/// Review 2026-11-29 (notebook_edit past one message), on the real sandbox at the protected level: a
+/// 3 MiB notebook already in the project is edited, and its previous version is kept, so the undo of
+/// the write restores it.
+#[test]
+fn notebook_edit_changes_a_large_notebook_on_the_real_sandbox() {
+    let root = std::env::temp_dir().join(format!("earendel-notebook-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    let output = "x".repeat(3 * 1024 * 1024);
+    let notebook = json!({"cells": [{"cell_type": "code", "execution_count": 1, "metadata": {}, "outputs": [{"output_type": "stream", "name": "stdout", "text": [output]}], "source": ["print(1)"]},
+                                    {"cell_type": "markdown", "metadata": {}, "source": ["# Note"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 4}).to_string();
+    std::fs::write(root.0.join("analysis.ipynb"), &notebook).unwrap();
+    std::fs::write(root.0.join("main.py"), "print('main')\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open_at(&root.0, &config, None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let model = Model { arc: Mutex::new(vec![]), parts: Mutex::new(vec![]) };
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, &model);
+    let contract = json!({"request": "Rename the note.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract, s("fixture-model"), Value::Null);
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let arguments = job.tool_arguments("notebook_edit", &json!({"path": "analysis.ipynb", "cell": "2", "mode": "replace", "source": "# Notes"})).unwrap();
+    let answer = crate::bridge::block_on(job.call_tool(&h, "notebook_edit", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    let written: Value = serde_json::from_str(&std::fs::read_to_string(root.0.join("analysis.ipynb")).unwrap()).unwrap();
+    assert_eq!(written["cells"][1]["source"], json!(["# Notes"]));
+    assert_eq!(written["cells"][0]["outputs"][0]["text"][0].as_str().map(str::len), Some(output.len()), "the other cell is kept whole");
+    ws.rollback_file(&s("analysis.ipynb")).unwrap();
+    assert_eq!(std::fs::read_to_string(root.0.join("analysis.ipynb")).unwrap(), notebook, "the previous version was kept");
+}
