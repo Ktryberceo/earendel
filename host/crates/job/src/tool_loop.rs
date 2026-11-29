@@ -4850,10 +4850,11 @@ impl Job {
         }
     }
 
-    /// While a rework is open, or on a file the project already had when this job started (an
-    /// iteration on the same project), a whole rewrite of a file of [`EDIT_REQUIRED_LINES`] lines or
-    /// more is refused once with a pointer to apply_edit (tempi-lavori: 22 jobs, 82 min rewriting a
-    /// valid file to change a few lines). A second try on the same file goes through.
+    /// A whole rewrite of an existing file of [`EDIT_REQUIRED_LINES`] lines or more is refused with a
+    /// pointer to apply_edit, unless the person's latest message asks for a rewrite: once for a file
+    /// under [`LONG_REWRITE_BYTES`], [`LONG_REWRITE_REFUSALS`] times for a longer one, then it is taken
+    /// (tempi-lavori: 22 jobs, 82 min rewriting a valid file to change a few lines). A shorter file is
+    /// refused once only in an iteration with no rework open, when the project already had it.
     fn rewrite_during_rework(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> Option<Value> {
         if name != "write_file" {
             return None;
@@ -4862,11 +4863,12 @@ impl Job {
         let current = h.workspace.read_file(&s(&path)).ok().map(|v| py::str_or_empty(&v))?;
         let lines = current.lines().count();
         let iteration = self.st().tl.start_files.contains(&path);
-        // A long existing file is rewritten whole only when the person's latest message asks for a
-        // rewrite, however many times it is tried and whatever reason the model gives (football on the
-        // final build: an 11,195-token rewrite refused once, then accepted, 10 of 17 minutes; final2:
-        // refused after 228 s, then accepted with a rewrite_reason copied from the refusal, 237 s more).
-        // The tool's description says so first, so the model need not generate it at all.
+        // A long existing file is rewritten whole at once only when the person's latest message asks
+        // for a rewrite, whatever reason the model gives (football on the final build: an 11,195-token
+        // rewrite refused once, then accepted, 10 of 17 minutes; final2: refused after 228 s, then
+        // accepted with a rewrite_reason copied from the refusal, 237 s more); otherwise it is refused
+        // up to its limit below, and the refusal says how many more tries that takes.
+        let mut limit = 1;
         if lines >= EDIT_REQUIRED_LINES {
             let request = self.contract_get("request");
             if person_asked_rewrite(request.as_str().unwrap_or_default()) {
@@ -4875,7 +4877,7 @@ impl Job {
                 return None;
             }
             // The refusal ends: once for a file that takes seconds to rewrite, three times for a long one.
-            let limit = if current.len() < LONG_REWRITE_BYTES { SHORT_REWRITE_REFUSALS } else { LONG_REWRITE_REFUSALS };
+            limit = if current.len() < LONG_REWRITE_BYTES { SHORT_REWRITE_REFUSALS } else { LONG_REWRITE_REFUSALS };
             let refused = self.st().tl.edit_refusals.get(&path).copied().unwrap_or(0);
             if refused >= limit {
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_after_refusals")), ("path", s(&path)), ("refused", json!(refused))]));
@@ -4891,11 +4893,18 @@ impl Job {
             *t.edit_refusals.entry(path.clone()).or_insert(0) += 1;
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("edit_required")), ("path", s(&path))]));
+        let refused = self.st().tl.edit_refusals.get(&path).copied().unwrap_or(1);
+        let left = limit.saturating_sub(refused);
+        let after = match left {
+            0 => "If the whole file really must be rewritten, the next write_file of this file is accepted, at the cost of minutes of generation.".to_string(),
+            1 => "A whole rewrite costs minutes of generation; it is accepted after 1 more refusal.".to_string(),
+            n => format!("A whole rewrite costs minutes of generation; it is accepted after {n} more refusals."),
+        };
         let why = if self.st().tl.rework_open { "the work came back for a specific problem" } else if iteration { "the person asked for a change to it" } else { "you already wrote it" };
         Some(dict(vec![
             ("ok", json!(false)),
             ("reason", s("edit_required")),
-            ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. A whole rewrite costs minutes of generation and is accepted only when the person asks for one."))),
+            ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. {after}"))),
         ]))
     }
 
@@ -5323,7 +5332,10 @@ impl Job {
                         // seconds on a 400).
                         return Ok(self.with_summary(self.stop_result(error.message())));
                     }
-                    self.host_note(&format!("Your previous turn failed on the host ({}). Make smaller tool calls: keep each write_file under about 400 lines and prefer apply_edit.", error.message()));
+                    // Size advice only when the failure is about length (no output cap since 2026-11-29).
+                    let long = ["length", "truncat", "too_long", "too_large"].iter().any(|w| error.message().contains(w));
+                    let next = if long { "Write a long file in parts, or change an existing one with apply_edit." } else { "Make the next tool call again; if the same failure comes back, try a different call." };
+                    self.host_note(&format!("Your previous turn failed on the host ({}), so none of its tool calls ran. {next}", error.message()));
                     continue;
                 }
                 Err(error) => return Err(error),
@@ -5404,10 +5416,9 @@ impl Job {
                         next_html = missing_html_delivery(self, h);
                         tried_html = next_html.is_some();
                     }
-                    self.host_note("Your reasoning reached the output limit before any tool call. Act now: make the single most useful tool call for the next step.");
+                    self.host_note("Your reasoning filled the model's context before any tool call. Act now: make the single most useful tool call for the next step.");
                 } else {
-                    let tokens = self.tcfg().actor_output_tokens;
-                    self.host_note(&format!("Your previous turn hit the {tokens}-token output limit and was cut off, so none of its tool calls ran. Write smaller files or use apply_edit."));
+                    self.host_note("Your previous turn filled the model's context before it ended, so none of its tool calls ran. Write a long file in parts, or change an existing one with apply_edit.");
                 }
                 continue;
             }

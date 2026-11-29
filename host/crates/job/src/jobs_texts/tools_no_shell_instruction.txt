@@ -38,11 +38,10 @@ real compiler and test output after each step, and fixing what fails.
    matching build and test checks. When a check fails, read the reported errors,
    fix their cause, and run the check again.
 3. Use apply_edit for local fixes. Its old text must be copied exactly from the
-   current file and occur exactly once. Use write_file for new files, and keep
-   each one under about 400 lines: a very long single output is cut off and lost.
-   A file that exists is changed with apply_edit, one call per place: a whole
-   rewrite of an existing file over 40 lines is refused unless the person asked
-   for a rewrite.
+   current file and occur exactly once. Use write_file for new files. A file that
+   exists is changed with apply_edit, one call per place: a whole rewrite of an
+   existing file of 40 lines or more costs minutes and is refused at first, unless
+   the person asked for a rewrite.
 4. For a window app, use observe_app to see what the window actually shows over a few
    seconds and after the keys the request names; check every number it displays means
    what the request says. When the app reads its input from the desktop, give

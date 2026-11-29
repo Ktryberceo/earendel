@@ -4147,6 +4147,71 @@ fn the_opening_promises_a_run_at_finish_only_on_the_persons_file() {
     assert!(!opening.contains("again at finish") && !opening.contains("once more"), "{opening}");
 }
 
+/// Revisione 2026-11-29: the refusal said a whole rewrite "is accepted only when the person asks for
+/// one", while the host takes it after one refusal (a short file) or three (a long one). The model
+/// reads how many more tries it takes, and the tool descriptions and instructions say the same.
+#[test]
+fn an_edit_required_refusal_says_when_a_rewrite_is_taken() {
+    let short: String = (1..=60).map(|i| format!("echo line{i}\n")).collect();
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("shell"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let call = |name: &str, arguments: Value, turn: i64| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
+    };
+    let detail = |v: &Value| v["detail"].as_str().unwrap_or_default().to_string();
+    call("write_file", json!({"path": "conta.sh", "content": short.clone()}), 1);
+    let refused = detail(&call("write_file", json!({"path": "conta.sh", "content": short.replace("line7", "riga7")}), 2));
+    assert!(!refused.contains("only when the person asks"), "{refused}");
+    assert!(refused.contains("the next write_file of this file is accepted"), "{refused}");
+    call("write_file", json!({"path": "game.js", "content": long.clone()}), 3);
+    let first = detail(&call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 5;")}), 4));
+    assert!(first.contains("accepted after 2 more refusals"), "{first}");
+    call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 6;")}), 5);
+    let third = detail(&call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 7;")}), 6));
+    assert!(third.contains("the next write_file of this file is accepted"), "{third}");
+    for text in [crate::developer_tools::TOOL_INSTRUCTION, crate::developer_tools::NO_SHELL_INSTRUCTION] {
+        assert!(!text.contains("400 lines") && !text.contains("cut off and lost"), "no output cap since 2026-11-29");
+        assert!(!text.contains("refused unless the person asked"), "a rewrite is refused at first, not for ever");
+    }
+    for table in [crate::developer_tools::tools(), crate::developer_tools::no_shell_tools()] {
+        let write = py::list(table).iter().find(|t| t["function"]["name"] == json!("write_file")).unwrap()["function"]["description"].as_str().unwrap().to_string();
+        assert!(write.contains("first refused unless the person asked"), "{write}");
+    }
+}
+
+/// Revisione 2026-11-29: after a failed turn the model read "keep each write_file under about 400
+/// lines", whatever the failure, and after a cut-off turn a "262144-token output limit" that is no
+/// longer Earendel's (the bound is the served context). The note now says what happened.
+#[test]
+fn a_failed_or_cut_off_turn_note_says_what_happened() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let actor = Script::new(vec![
+        turn(vec![call("list_files", json!({}))]),
+        json!({"raise": "model_output_invalid"}),
+        json!({"content": "", "tool_calls": [call("list_files", json!({}))], "done_reason": "length"}),
+        turn(vec![]),
+    ]);
+    let h = host(&ws, &cancel, Some(&actor), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let _ = block(job.run_tool_loop(&h));
+    let seen = actor.seen.lock().unwrap().clone();
+    let after_failure = seen[2].to_string();
+    assert!(after_failure.contains("failed on the host (model_output_invalid)"), "{after_failure}");
+    assert!(!after_failure.contains("400 lines"), "{after_failure}");
+    let after_cut = seen[3].to_string();
+    assert!(after_cut.contains("filled the model's context"), "{after_cut}");
+    assert!(!after_cut.contains("output limit"), "{after_cut}");
+}
+
 /// collaudo b3c3e7b4 i6 (Gemma 4 26B-A4B Q8, a 12 KB page): an apply_edit whose `old` did not occur
 /// in the file was sent again nine times, 40 s of generation each, each answered `repeated_call`:
 /// seven of the job's eleven minutes. Two edits that miss the file mean the model cannot quote it:
