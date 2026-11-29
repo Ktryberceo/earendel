@@ -2,7 +2,9 @@ description: Libraries available offline in a job: Rust crates, Python wheels an
 
 # Offline libraries
 
-There is no internet. A local mirror holds a fixed set of Rust crates, Python wheels and npm packages; nothing else can be installed.
+Where the instructions say the job's terminal reaches the official registries, pip, npm and cargo
+download any published package from them, and this mirror is used beside them. Otherwise (no
+network) a local mirror holds a fixed set of Rust crates, Python wheels and npm packages; nothing else can be installed.
 The full list, with versions and licences, is in `MANIFEST.md` of the offline packages folder
 (its path is in the environment variable `EARENDEL_OFFLINE_PACKAGES`). A crate not listed fails with
 «no matching package», a wheel or npm package not listed fails to install: use a listed one or the standard library.

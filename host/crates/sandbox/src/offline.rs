@@ -120,7 +120,7 @@ pub fn missing_libraries(dir: &Path, runtime: &str) -> Option<String> {
         Some(entry) => format!("still downloading, about {}%", entry.get("percent").and_then(Value::as_f64).unwrap_or(0.0).floor() as i64),
         None => "they are not on this Mac".to_string(),
     };
-    Some(format!("Right now the offline {label} libraries ({examples}) are not available: {why}. Use only {instead}, say so in the delivery, and do not search the disk for them."))
+    Some(format!("Right now the offline {label} libraries ({examples}) are not available: {why}. Unless the job's terminal reaches the official registries (its instructions say so), use only {instead}, say so in the delivery, and do not search the disk for them."))
 }
 
 /// The ecosystem a request names (`pip`, `npm`, `cargo`), or None for «any».

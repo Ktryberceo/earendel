@@ -81,12 +81,23 @@ struct FakeRegistry {
     port: u16,
     cert: PathBuf,
     log: PathBuf,
+    dir: PathBuf,
 }
 
 impl Drop for FakeRegistry {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A test's project folder, removed with everything a run left in it (venvs, cargo targets).
+struct Top(PathBuf);
+
+impl Drop for Top {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -129,7 +140,7 @@ httpd.serve_forever()
     let mut line = String::new();
     BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
     let port: u16 = line.trim().parse().expect("the fake registry's port");
-    FakeRegistry { child, port, cert: dir.join("cert.pem"), log }
+    FakeRegistry { child, port, cert: dir.join("cert.pem"), log, dir }
 }
 
 /// A proxy whose rules allow only `fake.test:<port>`, pointed at the fake registry on 127.0.0.1.
@@ -138,13 +149,13 @@ fn test_proxy(registry: &FakeRegistry) -> u16 {
     Proxy::start(Rules { allow: vec![("fake.test".into(), registry.port)], resolve: HashMap::from([("fake.test".into(), addr)]), private_targets: true }).unwrap().port()
 }
 
-fn project(name: &str, level: Terminal, reach: Reach) -> (PathBuf, Workspace) {
+fn project(name: &str, level: Terminal, reach: Reach) -> (Top, Workspace) {
     mirror();
     let top = scratch(name);
     let mut workspace = Workspace::new(&top.join("project"), &HostConfig { python: python(), support_dir: None }).expect("workspace");
     workspace.set_terminal(level);
     workspace.set_registries(reach);
-    (top, workspace)
+    (Top(top), workspace)
 }
 
 fn sh(workspace: &mut Workspace, line: &str) -> Report {
@@ -155,7 +166,7 @@ fn sh(workspace: &mut Workspace, line: &str) -> Report {
 fn a_package_installs_from_a_registry_through_the_proxy() {
     let registry = fake_registry();
     let (top, mut workspace) = project("install", Terminal::Protected, Reach::Through(test_proxy(&registry)));
-    std::fs::copy(&registry.cert, top.join("project/registry-ca.pem")).unwrap();
+    std::fs::copy(&registry.cert, top.0.join("project/registry-ca.pem")).unwrap();
     // pip checks the certificate through the macOS trust store, which does not know the test's own
     // certificate authority: --cert with the legacy store makes pip trust it, the TLS still end to end.
     let line = format!(
@@ -293,7 +304,7 @@ fn install_package_fetches_from_the_registry_when_online() {
     assert!(unnamed["detail"].as_str().unwrap().contains("pip, npm or cargo"), "{unnamed}");
     let crate_line = workspace.install_offline("oorandom", "cargo", None, 60.0).unwrap();
     assert_eq!(crate_line["ok"], true, "{crate_line}");
-    assert!(crate_line["detail"].as_str().unwrap().contains("crates.io"), "{crate_line}");
+    assert!(crate_line["detail"].as_str().unwrap().contains("crates.io") && crate_line["line"] == "oorandom = \"*\"", "{crate_line}");
     for bad in ["--index-url=https://evil.example/simple", "six; rm -rf .", ""] {
         let refused = workspace.install_offline(bad, "pip", None, 60.0).unwrap();
         assert_eq!(refused["reason"], "invalid_package_name", "{bad}: {refused}");

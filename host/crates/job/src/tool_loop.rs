@@ -373,14 +373,17 @@ pub fn wall_sign(output: &str) -> Option<&'static str> {
 pub fn wall_sign_in(output: &str, root: &str) -> Option<&'static str> {
     let lower = output.to_lowercase();
     let any = |signs: &[&str]| signs.iter().any(|s| lower.contains(s));
+    // The registry proxy's refusal of a host not on its list, as the tools print it (captured in the
+    // protected sandbox, 2026-11-29): pip and npm show its reason (sandbox registry_proxy::REFUSED),
+    // curl, git and cargo «CONNECT tunnel failed, response 403». Before the install signs: pip
+    // pointed at another index ends with «no matching distribution» too.
+    if any(&["forbidden by earendel", "method not allowed by earendel", "connect tunnel failed, response 403", "tunnel connection failed: 403"]) {
+        return Some("network");
+    }
     if any(&["no matching distribution found", "could not find a version that satisfies", "enotcached", "no matching package named", "failed to select a version for the requirement"]) {
         return Some("install");
     }
     // The resolver's codes as written (in lower case «FileNotFoundError» holds «enotfound»).
-    // The registry proxy's refusal (sandbox registry_proxy::REFUSED): a host not on its list.
-    if any(&["forbidden by earendel", "method not allowed by earendel"]) {
-        return Some("network");
-    }
     if any(&["could not resolve host", "couldn't resolve host", "name or service not known", "nodename nor servname provided", "temporary failure in name resolution",
              "network is unreachable", "failed to connect to", "urlopen error"]) || output.contains("ENOTFOUND") || output.contains("EAI_AGAIN") {
         return Some("network");
@@ -1914,11 +1917,11 @@ impl Job {
             }
             if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") {
                 // A refusal that names a way that works (coordinator, 2026-11-25).
-                py::set(&mut feedback, "detail", s("Cargo runs here offline, for a package with a Cargo.toml whose [dependencies] and [dev-dependencies] are plain versions of crates in the offline mirror (read the skill offline-packages for the list). Refused: path, git or registry dependencies, [build-dependencies], the package's own build.rs or build key, proc-macro, links, a .cargo folder, a workspace, patch or replace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
+                py::set(&mut feedback, "detail", s("Cargo runs here for a package with a Cargo.toml whose [dependencies] and [dev-dependencies] are plain versions of crates: from crates.io where the terminal reaches the registries, else from the offline mirror (read the skill offline-packages for the list). Refused: path, git or registry dependencies, [build-dependencies], the package's own build.rs or build key, proc-macro, links, a .cargo folder, a workspace, patch or replace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
             }
         }
         if let Some(name) = pycompat::pyre!(r"no matching package named `([^`]+)` found").search(&py::str_or_empty(get(result, "stderr"))).and_then(|m| m.group(1).map(str::to_string)) {
-            py::set(&mut feedback, "detail", s(&format!("{name} is not among the offline libraries: read the skill offline-packages for those that are, and use one of them or the standard library.")));
+            py::set(&mut feedback, "detail", s(&format!("{name} was not found: not on crates.io under that name and version where the terminal reaches the registries, and not among the offline libraries otherwise (the skill offline-packages lists them). Fix the name, use another crate, or the standard library.")));
         }
         if py::truthy(get(result, "working_directory_writes")) {
             py::set(&mut feedback, "working_directory_writes", get(result, "working_directory_writes").clone());

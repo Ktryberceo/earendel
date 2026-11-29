@@ -1852,8 +1852,8 @@ except (SyntaxError, ValueError) as e:
                       format!("require('{bare}') works from the project (NODE_PATH={}/node_modules); list it in package.json", crate::offline::NODE_PREFIX)),
             _ => {
                 return Ok(json!({"ok": true, "ecosystem": "cargo", "package": bare, "source": "registry",
-                    "line": format!("{bare} = \"<version>\""),
-                    "detail": format!("Crates need no install: add {bare} with the version you want under [dependencies] in Cargo.toml; cargo and the cargo checks download it from crates.io.")}));
+                    "line": format!("{bare} = \"*\""),
+                    "detail": format!("Crates need no install: add this line under [dependencies] in Cargo.toml (or a version in place of *); cargo and the cargo checks download it from crates.io.")}));
             }
         };
         let result = self.run_shell(Some(&line), cancel, timeout, &Input::None)?;
