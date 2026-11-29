@@ -739,11 +739,19 @@ where
         }
         // Data the person wrote in the message, as files the command reads (owui-native live test).
         let taken: Vec<String> = attachments(body)?.iter().filter_map(|f| f["sandbox_name"].as_str().map(str::to_string)).collect();
-        let typed: Vec<(String, String)> = crate::chat_agent::command_inputs(get(get(body, crate::chat_agent::ROUTE_KEY), "inputs"))
+        let route = get(body, crate::chat_agent::ROUTE_KEY);
+        let (all_typed, mut dropped) = crate::chat_agent::command_inputs_checked(get(route, "inputs"));
+        if let Some(earlier) = get(route, "inputs_dropped").as_array() {
+            dropped.extend(earlier.iter().cloned());
+        }
+        let all_typed: Vec<(String, String)> = all_typed
             .iter()
             .filter_map(|item| Some((item["name"].as_str()?.to_string(), item["text"].as_str().unwrap_or("").to_string())))
-            .filter(|(name, _)| !taken.iter().any(|t| t == name))
             .collect();
+        // An input named like an attachment is not written: the person's file is kept, and the reply says so.
+        let shadowed: Vec<String> = all_typed.iter().filter(|(name, _)| taken.iter().any(|t| t == name)).map(|(name, _)| name.clone()).collect();
+        let typed: Vec<(String, String)> = all_typed.into_iter().filter(|(name, _)| !taken.iter().any(|t| t == name)).collect();
+        let not_written = crate::chat_agent::dropped_inputs_line(&Value::Array(dropped), &shadowed);
         for (name, text) in &typed {
             sandbox.add_input(name, text.as_bytes())?;
         }
@@ -832,6 +840,11 @@ where
                 reply = format!("{answer}\n\n<details>\n<summary>{how}</summary>\n\n{reply}\n</details>");
                 answered = true;
             }
+        }
+        // Outside any folded failure: the person and the model read which data the command did not get.
+        if let Some(line) = &not_written {
+            reply.push_str("\n\n");
+            reply.push_str(line);
         }
         let ok = lp.declare_message(&turn.item("chat_id")?, &turn.item("message_id")?, &turn.item("auth")?, &reply, &cards)?;
         checkpoint()?;

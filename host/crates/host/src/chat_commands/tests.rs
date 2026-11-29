@@ -532,6 +532,27 @@ fn csv_turn(base: &Path) -> (FakeTurn, Value) {
     (turn, body)
 }
 
+/// Audit 2026-11-29 (review of 273b4b57): inputs the command did not get were not mentioned. The reply,
+/// which the person reads and the model sees in the history, names them and why.
+#[test]
+fn the_reply_names_the_inputs_the_command_did_not_get() {
+    let base = scratch("dropped-inputs");
+    let lp = FakeLoop::default();
+    let turn = FakeTurn::default();
+    turn.update(fields(vec![("chat_id", json!("chat-drop")), ("message_id", json!("reply-1")), ("auth", json!({"authorization": "Bearer t"}))])).unwrap();
+    let body = json!({"user_message": {"files": [{"type": "file", "id": "upload-in", "name": "dati.csv"}]},
+        crate::chat_agent::ROUTE_KEY: {"route": "command", "inputs": [{"name": "dati.csv", "text": "x"}, {"name": "ok.txt", "text": "1"}],
+                                       "inputs_dropped": [{"name": "e.txt", "why": "limit"}]}});
+    let open = |root: &str| open_rooted(root);
+    run_turn(&lp, &turn, &body, "python3 count.py", base.to_str().unwrap(), &open, Limits::default(), &|| false).unwrap();
+    let (text, _) = lp.declared.borrow().last().cloned().unwrap();
+    assert!(text.contains("e.txt") && text.contains("dati.csv"), "{text}");
+    let sandbox = base.join(&text::sha256_hex(b"chat-drop")[..24]).join("build/in");
+    assert_eq!(std::fs::read(sandbox.join("dati.csv")).unwrap(), b"a,b\n1,2\n", "the attachment, not the typed text");
+    assert_eq!(std::fs::read(sandbox.join("ok.txt")).unwrap(), b"1");
+    std::fs::remove_dir_all(&base).unwrap();
+}
+
 #[test]
 fn a_table_written_the_european_way_becomes_a_plain_copy() {
     let plain = plain_table(SCONTRINI).unwrap();

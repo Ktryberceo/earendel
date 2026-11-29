@@ -31,6 +31,7 @@ use earendel_core::developer_context::pyobj;
 use earendel_core::developer_intent::{self as di, Routes};
 use earendel_core::file_contract;
 use earendel_core::py::get;
+use earendel_i18n::{tr, trf};
 pub use http::OllamaHttp;
 use pycompat::text;
 use serde_json::{json, Map, Value};
@@ -278,17 +279,70 @@ fn or_dict(value: &Value) -> Value {
 /// run_command's inputs: at most four small text files with plain names (owui-native live test,
 /// 2026-10-30: "se gli passo 5, 6, 10 e 7 cosa stampa?" had no way to give the delivered program data).
 pub fn command_inputs(value: &Value) -> Vec<Value> {
+    command_inputs_checked(value).0
+}
+
+/// At most this many typed inputs per command, each at most [`COMMAND_INPUT_CHARS`] characters.
+pub const COMMAND_INPUTS: usize = 4;
+pub const COMMAND_INPUT_CHARS: usize = 65536;
+
+/// [`command_inputs`] and the ones not kept, each `{"name", "why"}`: `limit` (past the fourth), `name`
+/// (not a plain file name), `size` (longer than [`COMMAND_INPUT_CHARS`]), `shape` (not a name and a text;
+/// named by its position from 1). Audit 2026-11-29: they were skipped without a word.
+pub fn command_inputs_checked(value: &Value) -> (Vec<Value>, Vec<Value>) {
     let mut found = Vec::new();
-    for item in value.as_array().map(Vec::as_slice).unwrap_or(&[]) {
-        if found.len() == 4 {
-            break;
-        }
-        let (Some(name), Some(text)) = (get(item, "name").as_str(), get(item, "text").as_str()) else { continue };
-        if item.is_object() && pycompat::pyre!(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}").is_fullmatch(name) && text.chars().count() <= 65536 {
+    let mut dropped = Vec::new();
+    for (i, item) in value.as_array().map(Vec::as_slice).unwrap_or(&[]).iter().enumerate() {
+        let (Some(name), Some(text)) = (get(item, "name").as_str(), get(item, "text").as_str()) else {
+            let label = get(item, "name").as_str().filter(|n| !n.is_empty()).map_or_else(|| (i + 1).to_string(), str::to_string);
+            dropped.push(json!({"name": label, "why": "shape"}));
+            continue;
+        };
+        let why = if !pycompat::pyre!(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}").is_fullmatch(name) {
+            "name"
+        } else if text.chars().count() > COMMAND_INPUT_CHARS {
+            "size"
+        } else if found.len() == COMMAND_INPUTS {
+            "limit"
+        } else {
             found.push(json!({"name": name, "text": text}));
-        }
+            continue;
+        };
+        dropped.push(json!({"name": text::head(name, 80), "why": why}));
     }
-    found
+    (found, dropped)
+}
+
+/// What the person and the model read when typed inputs were not written in in/ (`dropped` from
+/// [`command_inputs_checked`]) or an attachment of the same name was used instead (`shadowed`).
+/// `None` when every input was written.
+pub fn dropped_inputs_line(dropped: &Value, shadowed: &[String]) -> Option<String> {
+    let mut parts: Vec<String> = dropped
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|d| {
+            let name = get(d, "name").as_str().unwrap_or("?");
+            let why = match get(d, "why").as_str() {
+                Some("limit") => tr("oltre il quarto"),
+                Some("name") => tr("nome non semplice"),
+                Some("size") => tr("oltre 65.536 caratteri"),
+                _ => tr("senza un nome e un testo"),
+            };
+            format!("{name} ({why})")
+        })
+        .collect();
+    let lost = parts.len();
+    parts.extend(shadowed.iter().map(|name| format!("{name} ({})", tr("c'è un allegato con questo nome: uso l'allegato"))));
+    if parts.is_empty() {
+        return None;
+    }
+    let mut line = trf!("Il comando non ha ricevuto in in/ questi dati scritti nel messaggio: {}.", parts.join(", "));
+    if lost > 0 {
+        line.push(' ');
+        line.push_str(tr("Un comando riceve al massimo 4 file scritti nel messaggio, ciascuno con un nome semplice (lettere, cifre, . _ -) e al massimo 65.536 caratteri: allega i dati come file, o invia di nuovo il messaggio con meno dati."));
+    }
+    Some(line)
 }
 
 pub fn action_from_call(call: &Value) -> Result<Option<Value>, Raise> {
@@ -321,9 +375,12 @@ pub fn action_from_call(call: &Value) -> Result<Option<Value>, Raise> {
             let mut out = empty_action("command");
             // Whole: a command cut at 2,000 characters ran something the model did not write.
             out.insert("command".into(), json!(command));
-            let inputs = command_inputs(arg("inputs"));
+            let (inputs, dropped) = command_inputs_checked(arg("inputs"));
             if !inputs.is_empty() {
                 out.insert("inputs".into(), Value::Array(inputs));
+            }
+            if !dropped.is_empty() {
+                out.insert("inputs_dropped".into(), Value::Array(dropped));
             }
             out
         }

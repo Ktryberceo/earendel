@@ -299,6 +299,35 @@ fn chat_agent_command_inputs_are_small_plain_files() {
     assert_eq!(action["inputs"], json!([{"name": "voti.txt", "text": "5\n6\n10\n7\n"}]));
     let plain = action_from_call(&json!({"function": {"name": "run_command", "arguments": {"command": "ls"}}})).unwrap().unwrap();
     assert!(plain.get("inputs").is_none());
+    assert!(plain.get("inputs_dropped").is_none(), "nothing dropped, nothing to say");
+}
+
+/// Audit 2026-11-29 (review of 273b4b57): an input past the fourth, with a name that is not plain, longer
+/// than 65,536 characters or not a name and a text was skipped without a word, and the command ran without
+/// it. Each one is kept in the action with why, and the reply names it with what to do.
+#[test]
+fn every_input_the_command_does_not_get_is_named_with_why() {
+    let five: Vec<Value> = ["a", "b", "c", "d", "e"].iter().map(|n| json!({"name": format!("{n}.txt"), "text": "1"})).collect();
+    let mut items = vec![json!({"name": "../x", "text": "no"}), json!({"name": "big.txt", "text": "x".repeat(70000)}), json!("no")];
+    items.extend(five);
+    let call = json!({"function": {"name": "run_command", "arguments": {"command": "python3 main.py", "inputs": items}}});
+    let action = action_from_call(&call).unwrap().unwrap();
+    assert_eq!(action["inputs"].as_array().unwrap().len(), 4);
+    assert_eq!(action["inputs_dropped"], json!([
+        {"name": "../x", "why": "name"},
+        {"name": "big.txt", "why": "size"},
+        {"name": "3", "why": "shape"},
+        {"name": "e.txt", "why": "limit"},
+    ]));
+    let line = dropped_inputs_line(&action["inputs_dropped"], &[]).unwrap();
+    for part in ["../x", "big.txt", "e.txt", "4", "65.536", "allega"] {
+        assert!(line.contains(part), "{part} in {line}");
+    }
+    // An input named like an attachment: the attachment is used, and the reply says so.
+    let attached = dropped_inputs_line(&json!([]), &["dati.csv".to_string()]).unwrap();
+    assert!(attached.contains("dati.csv") && attached.contains("allegato"), "{attached}");
+    assert_eq!(dropped_inputs_line(&json!([]), &[]), None);
+    assert_eq!(dropped_inputs_line(&Value::Null, &[]), None);
 }
 
 /// Rows 33 and 42 (rc1, and live on 2026-10-30): a ';' CSV with decimal commas.

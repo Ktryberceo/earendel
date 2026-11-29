@@ -525,6 +525,16 @@ pub static EN: &[(&str, &str)] = &[
      "Not copying 1 file into the project: {}. A project takes at most {} files per request: put them in one .zip archive (up to 1 MB) and attach it."),
     ("Non copio nel progetto {} file: {}. Un progetto riceve al massimo {} file per richiesta: mettili in un solo archivio .zip (fino a 1 MB) e allegalo.",
      "Not copying {} files into the project: {}. A project takes at most {} files per request: put them in one .zip archive (up to 1 MB) and attach it."),
+    // host/chat_agent.rs (dropped_inputs_line)
+    ("oltre il quarto", "past the fourth"),
+    ("nome non semplice", "not a plain name"),
+    ("oltre 65.536 caratteri", "over 65,536 characters"),
+    ("senza un nome e un testo", "without a name and a text"),
+    ("c'è un allegato con questo nome: uso l'allegato", "an attachment has this name: I use the attachment"),
+    ("Il comando non ha ricevuto in in/ questi dati scritti nel messaggio: {}.",
+     "The command did not get these data written in the message in in/: {}."),
+    ("Un comando riceve al massimo 4 file scritti nel messaggio, ciascuno con un nome semplice (lettere, cifre, . _ -) e al massimo 65.536 caratteri: allega i dati come file, o invia di nuovo il messaggio con meno dati.",
+     "A command takes at most 4 files written in the message, each with a plain name (letters, digits, . _ -) and at most 65,536 characters: attach the data as files, or send the message again with less data."),
     // host/developer_runtime/owned.rs
     ("Il lavoro non è partito: su questo Mac manca lo strumento che serve a questo tipo di progetto (rustc e clang per Rust, python3 per Python, node per Node).",
      "The work did not start: this Mac lacks the tool this kind of project needs (rustc and clang for Rust, python3 for Python, node for Node)."),
