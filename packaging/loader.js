@@ -2569,8 +2569,8 @@
       "[id$='-tc'][data-earendel-empty] > [role=button] > div > div:last-child{display:none!important}",
       "html[data-earendel-panels=right] #messages-container .chat-assistant :is([id$='-tc'],.earendel-activity-block,.earendel-diff){display:none!important}",
       "html[data-earendel-panels=right] #messages-container .chat-assistant [id$='-detail-group'] > div:first-child > button[aria-expanded][aria-label]{display:none!important}",
-      "html[data-earendel-panels=right] .earendel-reasoning > button{display:none!important}",
-      "html[data-earendel-panels=right] .earendel-reasoning:not(.earendel-reasoning-open){display:none!important}",
+      "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning > button{display:none!important}",
+      "html[data-earendel-panels=right] .chat-assistant .earendel-reasoning:not(.earendel-reasoning-open){display:none!important}",
       "html[data-earendel-panels=right] .earendel-job-line[hidden]{display:none!important}",
       "html[data-earendel-panels=right] .earendel-job-line{display:inline-block;padding:4px 8px;color:inherit;cursor:pointer}",
       "html[data-earendel-tools=product][data-earendel-transcript=detailed] .earendel-tool-detail{display:block!important}",
@@ -2650,7 +2650,7 @@
       var quiet = html.getAttribute("data-earendel-panels") === "right";
       if (quiet && block.kind === "reasoning") continue;
       var want = block.kind === "group" || (!quiet && chosen === "detailed" && !block.empty);
-      if (applied[key] === chosen && !(block.empty && block.open)) continue;
+      if (applied[key] === chosen && !(quiet && block.kind === "group" && !block.open) && !(block.empty && block.open)) continue;
       applied[key] = chosen;
       if (block.open !== want) block.head.click();
     }
@@ -2777,7 +2777,9 @@
   var t = window.__earendelText || function (text) { return text; };
   function scan(root, chat) {
     if (!root.querySelectorAll) return;
-    root.querySelectorAll("[id^='message-']").forEach(function (message) {
+    var rendered = root.querySelectorAll("[id^='message-']");
+    var live = document.getElementById("earendel-stack");
+    rendered.forEach(function (message) {
       var answer = message.querySelector(".chat-assistant");
       if (!answer || message.parentElement.closest("[id^='message-']")) return;
       var thoughts = Array.from(message.querySelectorAll(".earendel-reasoning"));
@@ -2829,7 +2831,8 @@
         link.className = "earendel-history-link earendel-job-line";
         answer.prepend(link);
       }
-      link.href = "/earendel/open-agents?chat=" + encodeURIComponent(chat) + "&message=" + encodeURIComponent(message.id);
+      var path = "/earendel/open-agents?chat=" + encodeURIComponent(chat) + "&message=" + encodeURIComponent(message.id);
+      if (link.getAttribute("href") !== path) link.href = path;
       var summary = tally ? tally.textContent.trim() : t("Attività in background");
       if (link.textContent !== summary) link.textContent = summary;
       link.title = t("Attività in background");
@@ -2844,8 +2847,8 @@
         });
       }
       // The live stack already links the current answer.
-      var rendered = root.querySelectorAll("[id^='message-']");
-      link.hidden = !!document.getElementById("earendel-stack") && rendered[rendered.length - 1] === message;
+      var hidden = !!live && rendered[rendered.length - 1] === message;
+      if (link.hidden !== hidden) link.hidden = hidden;
     });
   }
 
