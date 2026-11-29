@@ -3691,8 +3691,9 @@ fn handle(inner: &Arc<Inner>, req: Request) -> Response {
             let limited: Vec<&str> = cat.entries.iter().filter(|e| slots_of(inner, e) < e.slots.max(1)).map(|e| e.name.as_str()).collect();
             // Light yielded its room to Heavy (memory plan): Heavy routes and answers until both fit.
             // `loading`: the models the router is loading now, so setup follows a slow load (and
-            // knows the engine is still at work) instead of a clock of its own.
-            let loading = loading_in(&cat.entries, &router_models(inner).unwrap_or_default());
+            // knows the engine is still at work) instead of a clock of its own; null while the
+            // router does not answer (busy mapping a model), which is not "nothing loading".
+            let loading = router_models(inner).ok().map(|listed| loading_in(&cat.entries, &listed));
             Response::json(200, &json!({"models": models, "memory_limited": limited, "light_yields": light_yields(inner), "loading": loading}))
         }
         ("POST", "/earendel/job/open") => {

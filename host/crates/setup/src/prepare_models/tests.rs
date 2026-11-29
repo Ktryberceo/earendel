@@ -50,6 +50,8 @@ struct Fake {
     never: Option<(f64, f64)>,
     /// Looks at the engine during which it says it is loading a model (`GET /earendel/slots`).
     loading_looks: RefCell<usize>,
+    /// Looks during which the engine cannot say (its router busy), before `loading_looks`.
+    unknown_looks: RefCell<usize>,
     /// What the watcher said while a load or answer was pending (another thread).
     progress: Arc<Mutex<Vec<(String, String)>>>,
     /// Seconds between the watcher's looks; `None`: the default.
@@ -188,6 +190,11 @@ impl Prepare for Fake {
     }
 
     fn engine_loading(&self) -> Option<bool> {
+        let mut unknown = self.unknown_looks.borrow_mut();
+        if *unknown > 0 {
+            *unknown -= 1;
+            return None;
+        }
         let mut left = self.loading_looks.borrow_mut();
         if *left == 0 {
             return Some(false);
@@ -1144,4 +1151,23 @@ fn test_an_engine_that_dies_while_loading_is_named() {
     fake.warm_native = true;
     let error = fake.ready(LIGHT).unwrap_err();
     assert_eq!(error.message, "il motore dei modelli si è fermato mentre caricava Arc Light (il registro è in Application Support/Earendel/engine.log)");
+}
+
+/// A router that does not answer while it maps a model says neither "loading" nor "nothing
+/// loading": those looks never count toward giving up.
+#[test]
+fn test_looks_the_engine_cannot_answer_are_not_idle() {
+    let mut fake = Fake::new(&closed_url());
+    fake.embedded = true;
+    fake.pull_override = Some(Box::new(|_| Ok(())));
+    *fake.installed.borrow_mut() = vec![Ok(models(&[(LIGHT, "gguf"), (HEAVY, "gguf"), (MEDIUM, "gguf")]))].into();
+    *fake.touch_errors.borrow_mut() = vec![Some(PyExc::new("RuntimeError", HEAVY_WAITS)), Some(PyExc::new("RuntimeError", HEAVY_WAITS))].into();
+    let mut seq: Vec<Vec<Val>> = (0..200).map(|_| vec![]).collect();
+    seq.push(vec![Val::Str(MEDIUM.into())]);
+    seq.push(vec![Val::Str(MEDIUM.into())]);
+    *fake.loaded_seq.borrow_mut() = seq.into();
+    *fake.unknown_looks.borrow_mut() = 200;
+    fake.loaded = Some(vec![]);
+    fake.prepare().unwrap();
+    assert_eq!(fake.reports.borrow().last().unwrap().1, "Arc Medium (Qwen3.8 27B) pronto.");
 }

@@ -431,10 +431,11 @@ pub trait Prepare {
                     Err(error) => return Err(error),
                 }
             }
-            if self.engine_loading() == Some(true) {
-                idle = 0;
-            } else {
-                idle += 1;
+            // Unknown (the router busy mapping a model) is neither: only "nothing loading" counts.
+            match self.engine_loading() {
+                Some(true) => idle = 0,
+                Some(false) => idle += 1,
+                None => {}
             }
             if idle > LEVEL_IDLE_LOOKS {
                 return Err(runtime(no_level(reason)));
@@ -444,7 +445,7 @@ pub trait Prepare {
     }
 
     /// Whether the engine is loading any model now (`GET /earendel/slots`, `loading`); `None` when it
-    /// does not say.
+    /// does not say (`loading` null: its router did not answer).
     fn engine_loading(&self) -> Option<bool> {
         let data = http::urlopen(&Request::get(format!("{}/earendel/slots", self.config().ollama_url), 5.0))
             .and_then(|mut r| r.read_all())
