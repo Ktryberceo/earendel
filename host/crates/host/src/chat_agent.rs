@@ -1447,6 +1447,7 @@ pub fn route_request(
 ) -> Result<Option<Value>, Raise> {
     let Value::Object(map) = body else { return Ok(None) };
     map.shift_remove(ROUTE_KEY);
+    map.shift_remove(LEAD_KEY);
     let cloud = map.shift_remove(CLOUD_KEY) == Some(json!(true)) || crate::cloud_gate::names_cloud(body);
     let current = di::current(body);
     // Test runs (scripts/check.sh) set this so no test reaches a live model.
@@ -1590,17 +1591,28 @@ pub fn route_request(
     if !reason.is_empty() {
         route.insert("unavailable_reason".into(), json!(reason));
     }
-    // A command written as one short piece repeated over and over ([`loops`]) is not run: the answer
-    // tells the person so in one sentence, and what to do (review 2026-11-29: it fell back to the chat
-    // without a word).
+    // A command written as one short piece repeated over and over ([`loops`]) is not run: the person
+    // is told so in one sentence, and what to do (review 2026-11-29: it fell back to the chat without a
+    // word). The host writes that sentence ahead of the answer ([`LEAD_KEY`]); the model only learns it
+    // was said, so its wording is never left to the model.
     if reason == "repetition" && route.get("route") == Some(&json!("chat")) {
-        add_system_note(body, &format!("{REPETITION_NOTE_HEAD} {}", tr(REPETITION_NOTE)));
+        if let Value::Object(map) = body {
+            map.insert(LEAD_KEY.into(), json!(tr(REPETITION_NOTE)));
+        }
+        add_system_note(body, REPETITION_TOLD);
     }
     keep_route(body, &current, Value::Object(route), routes, routes_file).map(Some)
 }
 
-/// What the chat turn is told when a command was not run because it was written in a loop.
-pub const REPETITION_NOTE_HEAD: &str = "Earendel: begin your answer with this sentence, in the person's language, then answer as best you can without running anything:";
+/// A sentence the host writes ahead of the chat model's answer, in the app's language: the chat filter
+/// (scripts/context_budget.py, `LEAD_KEY`) takes it from the request and puts it before the answer's
+/// first words. Only the host sets it ([`route_request`] and `route_entry` drop a client's).
+pub const LEAD_KEY: &str = "earendel_lead";
+
+/// What the chat model is told when a command was not run because it was written in a loop: the
+/// person already has the host's sentence ([`REPETITION_NOTE`]) above its answer.
+pub const REPETITION_TOLD: &str = "Earendel: the command the person asked for was not run, because it was being written in a loop, and Earendel has already told the person so above your answer. Do not repeat that; answer as best you can without running anything.";
+/// The sentence the person reads above the answer when a command was not run because it was written in a loop.
 pub const REPETITION_NOTE: &str = "Non ho eseguito il comando: mentre lo scriveva il modello ripeteva lo stesso pezzo senza fine; invia di nuovo il messaggio, magari con i dati in un file allegato.";
 
 /// Adds `text` as a system message at the head of the body's messages.

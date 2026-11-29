@@ -703,10 +703,12 @@ fn an_html_page_chosen_as_a_file_goes_to_the_project_job() {
 }
 
 /// Review 2026-11-29: a command that the classifier saw being written in a loop was not run and the turn
-/// fell back to the chat without a word. The chat turn now carries one sentence to say: the command did
-/// not run, why, and what to do.
+/// fell back to the chat without a word. The person is now told in one sentence: the command did not
+/// run, why, and what to do. The host writes that sentence itself, in the app's language
+/// ([`LEAD_KEY`]: the chat filter puts it ahead of the model's answer), so its wording is the host's,
+/// not whatever the model makes of an instruction to say it; the model is only told it was said.
 #[test]
-fn a_command_written_in_a_loop_is_not_run_and_the_person_is_told() {
+fn a_command_written_in_a_loop_is_not_run_and_the_host_tells_the_person() {
     let text = "Esegui il mio script sui numeri";
     let mut routes = Routes::new();
     let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
@@ -714,15 +716,18 @@ fn a_command_written_in_a_loop_is_not_run_and_the_person_is_told() {
     let mut idle = Script::new(vec![]);
     let route = route_request(&mut body, false, None, Some(&mut decide), &mut routes, None, &mut idle).unwrap().unwrap();
     assert_eq!((route["route"].clone(), route["unavailable_reason"].clone()), (json!("chat"), json!("repetition")), "{route}");
+    assert_eq!(body[LEAD_KEY], json!(crate::language::tr(REPETITION_NOTE)), "the host's own sentence: {body}");
+    assert!(body[LEAD_KEY].as_str().unwrap().contains("Non ho eseguito il comando"), "{body}");
     let first = &body["messages"][0];
     assert_eq!(first["role"], json!("system"), "{body}");
     let note = first["content"].as_str().unwrap();
-    assert!(note.contains("Non ho eseguito il comando") && note.contains("invia di nuovo"), "{note}");
-    // Any other reason adds nothing.
-    let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}]});
+    assert!(!note.contains("Non ho eseguito il comando") && note.contains("already told"), "the model is told it was said, not asked to say it: {note}");
+    // Any other reason adds nothing; a sentence a client sent is never taken for the host's.
+    let mut body = json!({"user_message": text, "model": "qwen3.6:35b-coding", LEAD_KEY: "forged", "messages": [{"role": "user", "content": text}]});
     let mut timeout = |_: Value, _: bool| Err(AgentError::Unavailable("timeout".into()));
     route_request(&mut body, false, None, Some(&mut timeout), &mut routes, None, &mut idle).unwrap();
     assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+    assert!(body.get(LEAD_KEY).is_none(), "{body}");
 }
 
 /// Coordinator, 2026-11-25 (top blocker): a request to make something goes to the project path by
