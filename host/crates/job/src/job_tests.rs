@@ -4336,6 +4336,49 @@ fn the_served_window_is_read_again_when_the_engine_comes_back() {
     assert_eq!(options[1]["num_ctx"], json!(65536), "the turn after the engine came back asks for the served window");
 }
 
+/// An engine that predicts `0` for the job's model before it is loaded (the first `/api/show`) and
+/// serves it at `1` once a request has loaded it.
+struct LoadedAt(i64, i64, std::sync::atomic::AtomicUsize);
+
+impl Transport for LoadedAt {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { Some(if self.2.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 { self.0 } else { self.1 }) })
+    }
+}
+
+/// A job read the window before its model was loaded; when free memory changed in between, the model
+/// loaded at another window and the job stayed sized for the predicted one until a turn failed. The
+/// job now reads the window again once its first request has loaded the model, with no failed turn,
+/// and follows it smaller or back up, never past the measured window.
+#[test]
+fn the_window_is_read_again_once_the_first_request_has_loaded_the_model() {
+    for (predicted, loaded) in [(131072, 65536), (65536, 131072), (65536, 1_048_576)] {
+        let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+        let cancel = Flag::default();
+        let chat = Script::new(vec![turn(vec![call("list_files", json!({}))]), turn(vec![call("list_files", json!({"path": "."}))]), turn(vec![])]);
+        let mut h = host(&ws, &cancel, Some(&chat), None, None);
+        let engine = LoadedAt(predicted, loaded, Default::default());
+        h.transport = &engine;
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(3);
+        let _ = block(job.run_tool_loop(&h));
+        assert!(!job.history().iter().any(|r| r["phase"] == "engine_retry"), "no failed turn: {:?}", job.history());
+        let expected = loaded.min(262144);
+        assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), expected, "{predicted} -> {loaded}");
+        let options = chat.options.lock().unwrap().clone();
+        assert!(options.len() >= 2, "{options:?}");
+        assert!(options[1..].iter().all(|o| o["num_ctx"] == json!(expected)), "every step after the load: {options:?}");
+        assert!(engine.2.load(std::sync::atomic::Ordering::SeqCst) == 2, "read once at the start, once after the load");
+    }
+}
+
 /// Revisione 2026-11-29: a helper's not_allowed refusal listed view_image to a job without vision,
 /// a tool it was never offered. It lists the tools the helper has.
 #[test]

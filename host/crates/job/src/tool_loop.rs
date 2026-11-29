@@ -698,6 +698,11 @@ pub struct ToolState {
     /// What a finish gate that only guesses (a form, an intention) found: written in the delivery for
     /// the person, never a refusal (coordinator's rule, 2026-11-25).
     pub delivery_notes: Vec<String>,
+    /// The model's window before the engine was asked (the measured table): the served window
+    /// never raises it ([`Job::learn_served_context`]).
+    pub measured_num_ctx: Option<i64>,
+    /// The window was read again once the job's first request had loaded the model.
+    pub window_confirmed: bool,
     /// The person's attached files (add_inputs): dicts with name, path, bytes, and data/text or
     /// skipped.
     pub inputs: Vec<Value>,
@@ -5811,15 +5816,32 @@ impl Job {
     /// (review of 9dbc0738: the engine fits the working model from 64K up by the Mac's memory, and a
     /// view or a helper sized for 256K overflowed a model served at 64K). Arc's view, every helper's
     /// conversation and every turn's num_ctx follow `num_ctx_for`, so they all take it from here.
+    ///
+    /// Read at the job's start, the window is the engine's prediction for a model not loaded yet; if
+    /// free memory changes before the first request loads it, it loads at another window. So it is
+    /// read again once that request has loaded the model ([`Job::confirm_served_context`]), and each
+    /// read sets the window, smaller or back up, never past the measured one.
     pub async fn learn_served_context(&self, h: &Host<'_>) {
         let model = py::str_of(&self.st().model);
         let Some(served) = h.transport.served_context(&s(&model)).await else { return };
         let mut st = self.st();
+        let before = st.tl.cfg.num_ctx_for(&model);
+        let measured = *st.tl.measured_num_ctx.get_or_insert(before);
         let cfg = &mut st.tl.cfg;
-        if served > 0 && served < cfg.num_ctx_for(&model) {
+        if served > 0 {
             cfg.model_num_ctx.retain(|(m, _)| *m != model);
-            cfg.model_num_ctx.push((model, served));
+            cfg.model_num_ctx.push((model, served.min(measured)));
         }
+    }
+
+    /// After the job's first request that succeeded: the model is loaded now, so the engine reports the
+    /// window it really serves (`/api/show` of a loaded model is its live window, as `/api/ps`), and
+    /// every later step is sized for it. Once per job, on the tool loop.
+    pub async fn confirm_served_context(&self, h: &Host<'_>) {
+        if !self.kind.tool_loop || std::mem::replace(&mut self.st().tl.window_confirmed, true) {
+            return;
+        }
+        self.learn_served_context(h).await;
     }
 
     async fn run_turns(&self, h: &Host<'_>) -> JR<Value> {
