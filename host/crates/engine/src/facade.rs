@@ -1498,7 +1498,7 @@ fn modified_at(r: &Resolved) -> String {
 
 fn details(inner: &Inner, r: &Resolved) -> Value {
     let family = metadata(inner, r).and_then(|m| m.get("general.architecture").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
-    json!({"parent_model": "", "format": "gguf", "family": family, "families": [family], "parameter_size": "", "quantization_level": "Q4_K_M"})
+    json!({"parent_model": "", "format": "gguf", "family": family, "families": [family], "parameter_size": "", "quantization_level": entry_quantization(&r.entry)})
 }
 
 fn tag_of(inner: &Inner, name: &str, r: &Resolved) -> Value {
@@ -3168,6 +3168,14 @@ pub fn quantization(tag: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The quantization of the model a level uses: the chosen file's, else its tag's ("" when none).
+fn entry_quantization(e: &crate::catalog::Entry) -> String {
+    match &e.file {
+        Some(f) => quantization(f.gguf.file_stem().and_then(|s| s.to_str()).unwrap_or("")),
+        None => quantization(&e.tag),
+    }
+}
+
 /// `GET /earendel/downloads`: every pinned model's state for the setup screen and the bar.
 fn downloads_status(inner: &Inner) -> Response {
     let loaded: Vec<String> = router_models(inner).unwrap_or_default().into_iter().filter(|(_, st)| st == "loaded").map(|(id, _)| id).collect();
@@ -3206,10 +3214,7 @@ fn downloads_status(inner: &Inner) -> Response {
             // Impostazioni › Arc's card: «Qwen3.6 35B-A3B coding», or the chosen offer's name.
             row["title"] = json!(if e.file.is_some() { level_model_name(e) } else { e.title() });
             // Impostazioni › Modelli di Arc: the model itself, not only its download.
-            row["quant"] = json!(match &e.file {
-                Some(f) => quantization(f.gguf.file_stem().and_then(|s| s.to_str()).unwrap_or("")),
-                None => quantization(&e.tag),
-            });
+            row["quant"] = json!(entry_quantization(e));
             row["ctx"] = json!(e.ctx);
             row["slots"] = json!(slots_of(inner, e));
             row["path"] = json!(on_disk.as_ref().map(|r| r.model.display().to_string()));

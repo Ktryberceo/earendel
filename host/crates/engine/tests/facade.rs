@@ -317,6 +317,19 @@ fn version_and_tags() {
     assert_eq!(tags["models"][0]["digest"].as_str().unwrap().len(), 64);
 }
 
+/// Audit 2026-11-29: `/api/tags` called every local model Q4_K_M (a constant), though the shipped
+/// levels are Q8_0: the chat's model menu showed the wrong quantization. It is the one in the
+/// model's tag or file, and empty when the tag names none.
+#[test]
+fn tags_report_each_models_own_quantization() {
+    let w = world(vec![]);
+    let (_, body) = request(w.port, "GET", "/api/tags", None);
+    let tags: Value = serde_json::from_slice(&body).unwrap();
+    let quant = |name: &str| tags["models"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap()["details"]["quantization_level"].clone();
+    assert_eq!(quant("qwen3.6:35b-coding"), "Q4_K_M");
+    assert_eq!(quant("qwen3-embedding:4b"), "", "the embedding's tag names no quantization");
+}
+
 #[test]
 fn streamed_chat_reaches_the_router_and_returns_ollama_frames() {
     let w = world(vec![]);
