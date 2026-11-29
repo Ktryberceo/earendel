@@ -830,23 +830,24 @@ impl Pins {
         Ok(true)
     }
 
-    pub fn ensure(&self, token: &str, existing: &[(Val, Val)], model_id: &Val, active: bool, with_files: bool) -> PyResult<()> {
+    pub fn ensure(&self, token: &str, existing: &[(Val, Val)], model_id: &Val, active: bool, with_files: bool) -> PyResult<bool> {
         let body = self.model_body(model_id, active, with_files);
         self.ensure_body(token, existing, model_id, body, active)
     }
 
-    pub fn ensure_body(&self, token: &str, existing: &[(Val, Val)], model_id: &Val, body: Val, active: bool) -> PyResult<()> {
+    pub fn ensure_body(&self, token: &str, existing: &[(Val, Val)], model_id: &Val, body: Val, active: bool) -> PyResult<bool> {
         let known = existing.iter().any(|(k, _)| py_eq(k, model_id));
         let path = if known { "/api/v1/models/model/update" } else { "/api/v1/models/create" };
         let (status, payload) = self.post(path, &body, token)?;
         let Some(d) = payload.dict().filter(|_| status == 200) else {
             self.say(&trf!("Menu: non ho potuto aggiornare {}.", text_of(model_id)));
-            return Ok(());
+            return Ok(false);
         };
         if !matches!(d.get("is_active"), Some(Val::Bool(b)) if *b == active) {
             self.say(&trf!("Menu: {} non è nello stato atteso.", text_of(model_id)));
+            return Ok(false);
         }
-        Ok(())
+        Ok(true)
     }
 
     pub fn ensure_titles(&self, token: &str) -> PyResult<()> {
@@ -1014,15 +1015,15 @@ impl Pins {
         let clouds = self.cloud_models()?;
         for name in &order {
             if let Some((id, label, family)) = name.as_str().and_then(|n| clouds.iter().find(|(id, _, _)| id == n)) {
-                self.ensure_body(&token, &existing, &s(id), self.cloud_model_body(id, label, family, with_files), true)?;
+                failed |= !self.ensure_body(&token, &existing, &s(id), self.cloud_model_body(id, label, family, with_files), true)?;
                 continue;
             }
             let chosen = available.iter().any(|a| py_eq(&s(a), name));
-            self.ensure(&token, &existing, name, chosen, with_files)?;
+            failed |= !self.ensure(&token, &existing, name, chosen, with_files)?;
         }
         for name in RETIRED_MODELS {
             if existing.iter().any(|(k, _)| py_eq(k, &s(name))) {
-                self.ensure(&token, &existing, &s(name), false, false)?;
+                failed |= !self.ensure(&token, &existing, &s(name), false, false)?;
             }
         }
         self.disable_chat_memory()?;
@@ -1226,7 +1227,9 @@ mod tests {
             chat_db: None,
             engine_pass: None,
         };
-        pins.main().unwrap();
+        // The server above enables every model, even the entries setup asked it to disable.
+        // A fresh installation must not report that configuration as complete.
+        assert_eq!(pins.main().unwrap(), 1);
         let requests = server.requests();
         let config = requests.iter().find(|r| r.path.ends_with("/configs/models")).unwrap().json();
         assert_eq!(config["DEFAULT_PINNED_MODELS"], "qwen3.5:9b");
