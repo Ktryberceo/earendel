@@ -52,7 +52,16 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
             hasher.update(&buf[..n]);
             have += n as u64;
         }
-        if have > l.size {
+        if have == l.size {
+            // The whole layer is already here (stopped between the last byte and the rename):
+            // asking for `bytes=<size>-` gets a 416 on every retry. Right bytes are kept, wrong
+            // ones are downloaded again from zero.
+            if hex(&hasher.clone().finalize()) == l.hex {
+                return std::fs::rename(&partial, &final_path).map_err(|err| err.to_string());
+            }
+            hasher = Sha256::new();
+            have = 0;
+        } else if have > l.size {
             hasher = Sha256::new();
             have = 0;
         }

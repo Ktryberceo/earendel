@@ -60,6 +60,11 @@ fn registry_cutting(files: HashMap<String, Vec<u8>>, cut: Option<String>) -> Reg
                     if let Some(r) = &range {
                         seen.lock().unwrap().push(r.clone());
                         let start: usize = r.trim_start_matches("bytes=").trim_end_matches('-').parse().unwrap();
+                        if start >= bytes.len() {
+                            // What a real registry's CDN answers for a range past the end.
+                            write!(stream, "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+                            continue;
+                        }
                         let part = &bytes[start..];
                         write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{}\r\nConnection: close\r\n\r\n", part.len(), bytes.len() - 1, bytes.len()).unwrap();
                         stream.write_all(part).unwrap();
@@ -258,4 +263,33 @@ fn a_registry_download_that_would_fill_the_disk_does_not_start() {
     assert!(err.starts_with("Spazio insufficiente per Immagini") && err.contains("sul disco ne restano 10") && err.contains("premi Riprova"), "{err}");
     assert!(!dir.join("own/blobs").exists() || std::fs::read_dir(dir.join("own/blobs")).unwrap().next().is_none(), "nothing written");
     earendel_engine::pull::pull_with_disk(&entry, &store, &reg.url, &mut |_| {}, &AtomicBool::new(false), Some(500.0)).unwrap();
+}
+
+/// Audit 2026-11-29: a partial file that already held the whole layer (the download stopped
+/// between the last byte and the rename) asked the registry for `bytes=<size>-`, which a real
+/// server refuses with 416: the pull failed the same way on every retry, forever. A complete
+/// partial is checked and renamed with no request; a complete one with the wrong bytes is thrown
+/// away and downloaded again from zero.
+#[test]
+fn a_partial_that_already_holds_the_whole_layer_is_finished_without_a_request() {
+    let model = (0..120_000u32).map(|i| (i % 251) as u8).collect::<Vec<u8>>();
+    let p = publish(&model, b"proj");
+    let reg = registry(p.files.clone());
+    let dir = scratch("pull-whole-partial");
+    let blobs = dir.join("own/blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    std::fs::write(blobs.join(format!("sha256-{}.partial", p.model_hex)), &model).unwrap();
+    let store = Store::new(dir.join("own"), None);
+    let entry = Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &p.manifest);
+    pull(&entry, &store, &reg.url, &mut |_| {}).unwrap();
+    assert!(reg.ranges.lock().unwrap().is_empty(), "{:?}", reg.ranges.lock().unwrap());
+    assert_eq!(std::fs::read(store.resolve(&entry).unwrap().model).unwrap(), model);
+
+    let dir = scratch("pull-whole-partial-bad");
+    let blobs = dir.join("own/blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    std::fs::write(blobs.join(format!("sha256-{}.partial", p.model_hex)), vec![0u8; model.len()]).unwrap();
+    let store = Store::new(dir.join("own"), None);
+    pull(&entry, &store, &reg.url, &mut |_| {}).unwrap();
+    assert_eq!(std::fs::read(store.resolve(&entry).unwrap().model).unwrap(), model);
 }
