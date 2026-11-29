@@ -219,6 +219,12 @@ private func setupLine(_ line: String) -> String? {
     case "Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.": return L("Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.")
     case "La chat funziona. Riprovo al prossimo avvio.": return L("La chat funziona. Riprovo al prossimo avvio.")
     case "Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.": return L("Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.")
+    // earendel-setup backup restore (native_backup.rs), shown by the restore's alert.
+    case "Questa copia non si apre con la chiave di questo Mac: è stata fatta su un altro Mac, o è danneggiata. Scegli il file backup.key del Mac che l'ha fatta.":
+        return L("Questa copia non si apre con la chiave di questo Mac: è stata fatta su un altro Mac, o è danneggiata. Scegli il file backup.key del Mac che l'ha fatta.")
+    case "Questo file non è una copia di Earendel: scegli un file .earendel-backup.": return L("Questo file non è una copia di Earendel: scegli un file .earendel-backup.")
+    case "Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.": return L("Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.")
+    case "Una copia è già in corso.": return L("Una copia è già in corso.")
     case "Earendel è pronto.": return L("Earendel è pronto.")
     case "Earendel, in questa versione, si installa su un Mac.": return L("Earendel, in questa versione, si installa su un Mac.")
     case "Questa versione di Earendel richiede un Mac con chip Apple Silicon.": return L("Questa versione di Earendel richiede un Mac con chip Apple Silicon.")
@@ -373,6 +379,11 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
     ("%@ si scarica in background: intanto rispondo con %@, poi %@ prende il suo posto da solo.",  // i18n: keep, matched, not shown
      { L("\($0[0]) si scarica in background: intanto rispondo con \($0[1]), poi \($0[2]) prende il suo posto da solo.") }),
     ("%@ pronto.", { L("\($0[0]) pronto.") }),  // i18n: keep, matched, not shown
+    // earendel-setup backup restore: a port held by another program; a damaged archive.
+    ("La porta %@ è usata da un altro programma (%@, pid %@): chiudilo e riprova il ripristino.",  // i18n: keep, matched, not shown
+     { L("La porta \($0[0]) è usata da un altro programma (\($0[1]), pid \($0[2])): chiudilo e riprova il ripristino.") }),
+    ("La copia è danneggiata: %@ non corrisponde al suo elenco dei file.",  // i18n: keep, matched, not shown
+     { L("La copia è danneggiata: \($0[0]) non corrisponde al suo elenco dei file.") }),
     // prepare-models watch: a load or an answer still pending, how long and what the engine says.
     ("Da %@: il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.",  // i18n: keep, matched, not shown
      { L("Da \($0[0]): il motore lo sta ancora caricando. Aspetto finché il motore lavora, senza limite di tempo.") }),

@@ -1,4 +1,4 @@
-//! The window's backup for the chat without Docker: `earendel-setup backup native|verify|extract`.
+//! The window's backup for the chat without Docker: `earendel-setup backup native|verify|extract|restore`.
 //!
 //! No Docker and no GnuPG. A copy of the person's data in Application Support/Earendel: Open
 //! WebUI's SQLite file and Chroma store (`open-webui`, without its re-creatable `cache` and
@@ -14,6 +14,13 @@
 //! at most 1 MiB, each `u32` length + ciphertext + tag. A chunk's nonce is the prefix, its 32-bit
 //! counter and a last-chunk flag (the STREAM construction), and the header is the associated data
 //! of every chunk: a changed, reordered, cut or extended archive does not open.
+//!
+//! Restore ([`restore`]): the archive is opened and checked against its manifest in a private
+//! folder first; only then are the services stopped and, for each name of [`ENTRIES`], what is in
+//! the support folder moved aside to `backups/before-restore-<time>` (never deleted) and the copy's
+//! version moved in. The key: this Mac's `backup.key`, or the key file the person chooses when the
+//! copy was made on another Mac ([`RestoreError::NeedsKey`]); a restore never makes a key, and keeps
+//! the chosen one as `backup.key` only on a Mac that has none.
 
 use crate::backup;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
@@ -39,14 +46,17 @@ const TAG: usize = 16;
 const INFO: &[u8] = b"earendel native backup v1";
 
 /// What is copied, relative to the support folder (missing entries are skipped): the chat, the
-/// projects, what Arc remembers and learned (`memory`, `learned`, `learned-skills`), and every
-/// choice the person made (connectors, cloud, Arc, warm-up, language and the rest).
-const ENTRIES: [&str; 16] = [
+/// projects, what Arc remembers and learned (`memory`, `learned`, `learned-skills`, `SkillUsage`),
+/// the files Arc's commands made in the chat (`ChatSandboxes`), and every choice the person made
+/// (connectors, cloud, Arc, warm-up, language, the model last chosen and the rest).
+pub const ENTRIES: [&str; 19] = [
     "open-webui",
     "Projects",
     "memory",
     "learned",
     "learned-skills",
+    "SkillUsage",
+    "ChatSandboxes",
     ".env",
     "developer-settings.json",
     "arc-settings.json",
@@ -58,37 +68,74 @@ const ENTRIES: [&str; 16] = [
     "cloud-chats",
     "prewarm-settings.json",
     "language",
+    "resident-model",
 ];
+
+/// Why a store stays out of the copy; the copy dialog names each kind
+/// (EarendelWindow.swift `makeBackup`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftOut {
+    /// The archive's own key and files.
+    Backup,
+    /// Model weights, downloaded tools and packages: downloaded again.
+    Downloads,
+    /// Logs, diagnostics and check reports.
+    Logs,
+    /// Keys, sign-ins and approvals bound to this Mac: made, signed or approved again.
+    ThisMac,
+    /// Running state, caches and files made again at every start.
+    MadeAgain,
+    /// The earlier chat in Docker: setup brings its conversations over (or its own backup.sh).
+    Docker,
+}
+
 /// What the host keeps in the support folder and the backup leaves out on purpose, with why. A
-/// test fails when the code writes a name that is in neither list.
-#[cfg_attr(not(test), allow(dead_code))]
-const NOT_COPIED: [(&str, &str); 26] = [
-    ("backup.key", "the archive's own key: it never travels inside the archive"),
-    ("backup.lock", "the running backup's lock"),
-    ("backups", "the archives themselves"),
-    ("models", "model weights: downloaded again"),
-    ("pieces", "model download parts: downloaded again"),
-    ("offline-packages", "downloaded packages: downloaded again"),
-    ("engine", "the engine's running state"),
-    ("media", "the media engine's running state and models"),
-    ("web-cache.sqlite3", "a cache of web pages"),
-    ("session-index.sqlite3", "the search index: rebuilt from the chat"),
-    ("web-search-key", "a local key made again at start"),
-    ("connectors-key", "a local key made again at start"),
-    ("session-search-key", "a local key made again at start"),
-    ("engine-admin-key", "a local key made again at start"),
-    ("native-project-access", "this Mac's key to the project sessions: made again"),
-    ("connectors-chat.json", "written from connectors.json at every start"),
-    ("connectors", "a connector's own working files: made again when it starts"),
-    ("connectors-egress.jsonl", "a log of what connectors sent out of this Mac"),
-    ("cloud-egress.jsonl", "a log of what cloud models received from this Mac"),
-    ("cloud-usage.json", "today's cloud spending: it starts again each day"),
-    ("chatgpt.json", "the ChatGPT sign-in of this Mac: sign in again"),
-    ("external-clients.json", "apps approved on this Mac: approve them again"),
-    ("external-clients", "apps' pairing tokens on this Mac: pair them again"),
-    ("engine.log", "a log"),
-    ("task-loop.log", "a log"),
-    ("primo-accesso.txt", "the first sign-in note: the account is in .env"),
+/// test fails when the code (the crates, the Swift app, mac-setup.sh) names one that is in neither list.
+pub const NOT_COPIED: [(&str, LeftOut, &str); 44] = [
+    ("backup.key", LeftOut::Backup, "the archive's own key: it never travels inside the archive"),
+    ("backup.lock", LeftOut::Backup, "the running backup's lock"),
+    ("backups", LeftOut::Backup, "the archives themselves"),
+    ("backup.log", LeftOut::Logs, "the Docker backup's log"),
+    ("models", LeftOut::Downloads, "model weights: downloaded again"),
+    ("pieces", LeftOut::Downloads, "model download parts: downloaded again"),
+    ("offline-packages", LeftOut::Downloads, "downloaded packages: downloaded again"),
+    ("toolchains", LeftOut::Downloads, "downloaded toolchains: installed again"),
+    ("Tools", LeftOut::Downloads, "downloaded tools: installed again"),
+    ("heavy-download.lock", LeftOut::Downloads, "a running download's lock"),
+    ("engine", LeftOut::MadeAgain, "the engine's running state"),
+    ("media", LeftOut::MadeAgain, "the media engine's running state and models"),
+    ("web-cache.sqlite3", LeftOut::MadeAgain, "a cache of web pages"),
+    ("tables", LeftOut::MadeAgain, "a cache of the app's tables"),
+    ("session-index.sqlite3", LeftOut::MadeAgain, "the search index: rebuilt from the chat"),
+    ("connectors-chat.json", LeftOut::MadeAgain, "written from connectors.json at every start"),
+    ("connectors", LeftOut::MadeAgain, "a connector's own working files: made again when it starts"),
+    ("scripts", LeftOut::MadeAgain, "the app's support scripts: copied from the app at every start"),
+    ("packaging", LeftOut::MadeAgain, "the app's chat files: copied from the app at every start"),
+    ("resident.lock", LeftOut::MadeAgain, "the resident model's lock"),
+    ("task-loop.pid", LeftOut::MadeAgain, "the running host's process id"),
+    ("cloud-usage.json", LeftOut::MadeAgain, "today's cloud spending: it starts again each day"),
+    ("primo-accesso.txt", LeftOut::MadeAgain, "the first sign-in note: the account is in .env"),
+    ("web-search-key", LeftOut::ThisMac, "a local key made again at start"),
+    ("connectors-key", LeftOut::ThisMac, "a local key made again at start"),
+    ("session-search-key", LeftOut::ThisMac, "a local key made again at start"),
+    ("engine-admin-key", LeftOut::ThisMac, "a local key made again at start"),
+    ("native-project-access", LeftOut::ThisMac, "this Mac's key to the project sessions: made again"),
+    ("chatgpt.json", LeftOut::ThisMac, "the ChatGPT sign-in of this Mac: sign in again"),
+    ("external-clients.json", LeftOut::ThisMac, "apps approved on this Mac: approve them again"),
+    ("external-clients", LeftOut::ThisMac, "apps' pairing tokens on this Mac: pair them again"),
+    ("connectors-egress.jsonl", LeftOut::Logs, "a log of what connectors sent out of this Mac"),
+    ("cloud-egress.jsonl", LeftOut::Logs, "a log of what cloud models received from this Mac"),
+    ("engine.log", LeftOut::Logs, "a log"),
+    ("task-loop.log", LeftOut::Logs, "a log"),
+    ("open-webui.log", LeftOut::Logs, "a log"),
+    ("resident-model.log", LeftOut::Logs, "a log"),
+    ("voice.log", LeftOut::Logs, "a log of voice calls' timings"),
+    ("Diagnostics", LeftOut::Logs, "exported diagnostics"),
+    ("RuntimeDiagnostics", LeftOut::Logs, "the host's diagnostics"),
+    ("Verification", LeftOut::Logs, "the reports of Verifica Earendel"),
+    ("docker-compose.yml", LeftOut::Docker, "the earlier chat in Docker"),
+    ("data", LeftOut::Docker, "the earlier chat in Docker: its database and files"),
+    ("searxng", LeftOut::Docker, "the earlier web search in Docker"),
 ];
 /// A plaintext staging folder older than this was left by a killed run: removed at the next backup.
 /// A younger one may belong to a `verify` or `extract` running now (they do not take the lock).
@@ -247,6 +294,19 @@ fn snapshot(source: &Path, target: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// [`snapshot`], or `Ok(false)` when the file went away before or during it (a running job removed
+/// it): skipped like any other file that went away.
+fn snapshot_or_gone(source: &Path, target: &Path) -> Result<bool, String> {
+    match snapshot(source, target) {
+        Ok(()) => Ok(true),
+        Err(_) if !source.exists() => {
+            let _ = std::fs::remove_file(target);
+            Ok(false)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 struct Staged {
     files: Vec<Value>,
     skipped: Vec<String>,
@@ -295,7 +355,10 @@ fn stage(source: &Path, target: &Path, relative: &str, staged: &mut Staged) -> R
         return Ok(());
     }
     if is_sqlite(source) {
-        snapshot(source, target)?;
+        if !snapshot_or_gone(source, target)? {
+            staged.skipped.push(relative.to_string());
+            return Ok(());
+        }
     } else if let Err(e) = std::fs::copy(source, target) {
         if gone(&e) && !source.exists() {
             let _ = std::fs::remove_file(target);
@@ -397,6 +460,11 @@ pub fn archives(backups: &Path) -> Vec<PathBuf> {
 
 /// Makes the archive; `stamp` names it (`YYYYMMDD-HHMMSS`). Returns its path.
 pub fn backup(support: &Path, stamp: &str) -> Result<PathBuf, String> {
+    backup_counted(support, stamp).map(|(path, _)| path)
+}
+
+/// [`backup`] with what was skipped (links, special files, files that went away during the copy).
+pub fn backup_counted(support: &Path, stamp: &str) -> Result<(PathBuf, Vec<String>), String> {
     let _lock = Lock::take(support)?;
     let ikm = key(support)?;
     let backups = support.join("backups");
@@ -443,16 +511,21 @@ pub fn backup(support: &Path, stamp: &str) -> Result<PathBuf, String> {
     for old in all.iter().take(all.len().saturating_sub(KEEP)) {
         let _ = std::fs::remove_file(old);
     }
-    Ok(target)
+    Ok((target, staged.skipped))
 }
 
 /// Opens `archive` into `dest` (a new or empty folder) and checks every file against the
 /// manifest. Returns the number of files.
 pub fn extract(archive: &Path, support: &Path, dest: &Path) -> Result<usize, String> {
+    let ikm = key(support)?;
+    open_checked(&ikm, archive, support, dest)
+}
+
+/// [`extract`] with the key material given.
+fn open_checked(ikm: &[u8], archive: &Path, support: &Path, dest: &Path) -> Result<usize, String> {
     if dest.exists() && std::fs::read_dir(dest).map(|mut d| d.next().is_some()).unwrap_or(true) {
         return Err(format!("{} is not empty", dest.display()));
     }
-    let ikm = key(support)?;
     let backups = support.join("backups");
     private_dir(&backups)?;
     let work = Work::new(&backups)?;
@@ -460,7 +533,7 @@ pub fn extract(archive: &Path, support: &Path, dest: &Path) -> Result<usize, Str
     {
         let input = std::fs::File::open(archive).map_err(|e| io_err(archive, e))?;
         let out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tar).map_err(|e| io_err(&tar, e))?;
-        decrypt(&ikm, std::io::BufReader::new(input), std::io::BufWriter::new(out))?;
+        decrypt(ikm, std::io::BufReader::new(input), std::io::BufWriter::new(out))?;
     }
     private_dir(dest)?;
     backup::extract(&tar, dest, false).map_err(|e| e.message.clone())?;
@@ -486,6 +559,161 @@ pub fn verify(archive: &Path, support: &Path) -> Result<usize, String> {
     extract(archive, support, &work.0.join("open"))
 }
 
+/// One line per kind of [`LeftOut`], as the copy dialog says it (Italian; the app translates it).
+pub fn left_out_lines() -> Vec<(LeftOut, &'static str)> {
+    vec![
+        (LeftOut::Downloads, "i modelli e gli strumenti scaricati: si scaricano di nuovo"),
+        (LeftOut::Backup, "la chiave della copia, backup.key: tienila a parte, senza di lei la copia non si apre su un altro Mac"),
+        (LeftOut::ThisMac, "le chiavi e gli accessi di questo Mac (l'accesso a ChatGPT, le app approvate): si rifanno"),
+        (LeftOut::Logs, "i registri e le diagnosi"),
+        (LeftOut::MadeAgain, "cache e file che Earendel rifà a ogni avvio"),
+        (LeftOut::Docker, "la vecchia chat in Docker, che l'avvio porta nella chat"),
+    ]
+}
+
+/// Why a restore did not happen. Nothing in the support folder changed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RestoreError {
+    /// The archive does not open with this Mac's key (made on another Mac, or damaged) or there is
+    /// no key: the person chooses the `backup.key` of the Mac that made it.
+    NeedsKey(String),
+    Failed(String),
+}
+
+impl RestoreError {
+    pub fn message(&self) -> &str {
+        match self {
+            RestoreError::NeedsKey(m) | RestoreError::Failed(m) => m,
+        }
+    }
+}
+
+/// What a restore did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Restored {
+    pub files: usize,
+    /// Where what was in the support folder went (never deleted).
+    pub aside: PathBuf,
+    /// The chosen key file became this Mac's `backup.key` (it had none).
+    pub key_installed: bool,
+}
+
+const NEEDS_KEY: &str = "Questa copia non si apre con la chiave di questo Mac: è stata fatta su un altro Mac, o è danneggiata. Scegli il file backup.key del Mac che l'ha fatta.";
+
+/// Key material from a key file (64 hex characters, as [`key`] writes them).
+fn key_from(path: &Path) -> Result<Vec<u8>, RestoreError> {
+    let text = std::fs::read_to_string(path).map_err(|e| RestoreError::Failed(io_err(path, e)))?;
+    let material = text.trim().as_bytes().to_vec();
+    if material.len() < 32 {
+        return Err(RestoreError::NeedsKey(NEEDS_KEY.into()));
+    }
+    Ok(material)
+}
+
+/// Not an archive Earendel made.
+const NOT_A_BACKUP: &str = "Questo file non è una copia di Earendel: scegli un file .earendel-backup.";
+
+/// Puts the copy in `archive` back into `support`. The archive is opened with `key_file` (a key
+/// brought from the Mac that made it) or this Mac's `backup.key`, and checked against its manifest
+/// in a private folder; then `stop` stops the services that hold the chat's files, and for each
+/// name of [`ENTRIES`] what is in `support` goes to `backups/before-restore-<stamp>` and the copy's
+/// version comes in. A failure before the swap changes nothing; one during it puts back what moved.
+pub fn restore(archive: &Path, support: &Path, key_file: Option<&Path>, stamp: &str, stop: impl FnOnce() -> Result<(), String>) -> Result<Restored, RestoreError> {
+    let failed = RestoreError::Failed;
+    let _lock = Lock::take(support).map_err(failed)?;
+    let own = support.join("backup.key");
+    let ikm = match key_file {
+        Some(path) => key_from(path)?,
+        None if own.exists() => key_from(&own)?,
+        None => return Err(RestoreError::NeedsKey(NEEDS_KEY.into())),
+    };
+    let backups = support.join("backups");
+    private_dir(&backups).map_err(failed)?;
+    let work = Work::new(&backups).map_err(failed)?;
+    let opened = work.0.join("open");
+    let files = open_checked(&ikm, archive, support, &opened).map_err(|e| {
+        if e.contains("another key") {
+            RestoreError::NeedsKey(NEEDS_KEY.into())
+        } else if e.contains("not an Earendel backup") || e.contains("unknown backup version") {
+            RestoreError::Failed(NOT_A_BACKUP.into())
+        } else if let Some(name) = e.strip_suffix(" does not match the manifest") {
+            RestoreError::Failed(format!("La copia è danneggiata: {name} non corrisponde al suo elenco dei file."))
+        } else {
+            RestoreError::Failed(e)
+        }
+    })?;
+    let root = opened.join("earendel");
+    stop().map_err(failed)?;
+    let aside = backups.join(format!("before-restore-{stamp}"));
+    std::fs::create_dir(&aside).map_err(|e| RestoreError::Failed(io_err(&aside, e)))?;
+    std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o700)).map_err(|e| RestoreError::Failed(io_err(&aside, e)))?;
+    // Every move, to undo in reverse when one fails.
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut swap = || -> Result<(), String> {
+        for name in ENTRIES {
+            let (live, kept, copy) = (support.join(name), aside.join(name), root.join(name));
+            if std::fs::symlink_metadata(&live).is_ok() {
+                std::fs::rename(&live, &kept).map_err(|e| io_err(&live, e))?;
+                moved.push((live.clone(), kept));
+            }
+            if std::fs::symlink_metadata(&copy).is_ok() {
+                std::fs::rename(&copy, &live).map_err(|e| io_err(&copy, e))?;
+                moved.push((copy, live));
+            }
+        }
+        Ok(())
+    };
+    if let Err(e) = swap() {
+        for (from, to) in moved.iter().rev() {
+            let _ = std::fs::rename(to, from);
+        }
+        let _ = std::fs::remove_dir(&aside);
+        return Err(RestoreError::Failed(e));
+    }
+    let mut key_installed = false;
+    if let Some(path) = key_file {
+        if !own.exists() {
+            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&own).map_err(|e| RestoreError::Failed(io_err(&own, e)))?;
+            out.write_all(&std::fs::read(path).map_err(|e| RestoreError::Failed(io_err(path, e)))?).map_err(|e| RestoreError::Failed(io_err(&own, e)))?;
+            key_installed = true;
+        }
+    }
+    Ok(Restored { files, aside, key_installed })
+}
+
+/// Stops what holds the chat's files before a restore: the host on 47321 (`earendel-host`) and the
+/// chat it runs on 47322 (Open WebUI's `serve.py`), each only when it is Earendel's own; waits up to
+/// 40 s for them to go. Another program on those ports stops the restore.
+fn stop_services() -> Result<(), String> {
+    let listeners = |port: u16| -> Vec<(i32, String)> {
+        let out = Command::new("/usr/sbin/lsof").args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).output();
+        let pids: Vec<i32> = out.map(|o| String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()).unwrap_or_default();
+        pids.into_iter()
+            .map(|pid| {
+                let args = Command::new("/bin/ps").args(["-p", &pid.to_string(), "-o", "args="]).output();
+                (pid, args.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default())
+            })
+            .filter(|(_, args)| !args.is_empty())
+            .collect()
+    };
+    let ours = |args: &str| args.contains("earendel-host") || args.contains("open-webui") || args.contains("open_webui");
+    for port in [47321u16, 47322] {
+        for (pid, args) in listeners(port) {
+            if !ours(&args) {
+                return Err(format!("La porta {port} è usata da un altro programma ({args}, pid {pid}): chiudilo e riprova il ripristino."));
+            }
+            unsafe { libc::kill(pid, libc::SIGTERM) };
+        }
+    }
+    for _ in 0..160 {
+        if listeners(47321).is_empty() && listeners(47322).is_empty() {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    Err("Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.".into())
+}
+
 fn stamp() -> String {
     let now = unsafe { libc::time(std::ptr::null_mut()) };
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
@@ -497,15 +725,32 @@ fn support_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/Earendel")
 }
 
-/// `earendel-setup backup native | verify ARCHIVE | extract ARCHIVE DEST`.
+/// Exit status of `backup restore` when the archive needs the key of the Mac that made it.
+pub const EXIT_NEEDS_KEY: i32 = 3;
+
+/// `earendel-setup backup native | verify ARCHIVE | extract ARCHIVE DEST | restore ARCHIVE [KEYFILE]
+/// | left-out`.
 pub fn cli(args: &[String]) -> i32 {
     let support = support_dir();
     let outcome = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["native"] => backup(&support, &stamp()).map(|p| format!("backup: {}", p.display())),
+        // `backup:` is the line the app reads; `skipped:` how many files were not copied (links,
+        // special files, files that went away during the copy).
+        ["native"] => backup_counted(&support, &stamp()).map(|(p, skipped)| format!("backup: {}\nskipped: {}", p.display(), skipped.len())),
         ["verify", archive] => verify(Path::new(archive), &support).map(|n| format!("backup ok: {n} files")),
         ["extract", archive, dest] => extract(Path::new(archive), &support, Path::new(dest)).map(|n| format!("extracted: {n} files")),
+        ["left-out"] => Ok(left_out_lines().iter().map(|(_, line)| *line).collect::<Vec<_>>().join("\n")),
+        ["restore", archive, rest @ ..] if rest.len() <= 1 => {
+            match restore(Path::new(archive), &support, rest.first().map(Path::new), &stamp(), stop_services) {
+                Ok(done) => Ok(format!("restored: {} files\naside: {}\nkey: {}", done.files, done.aside.display(), if done.key_installed { "installed" } else { "kept" })),
+                Err(RestoreError::NeedsKey(message)) => {
+                    eprintln!("{message}");
+                    return EXIT_NEEDS_KEY;
+                }
+                Err(RestoreError::Failed(message)) => Err(message),
+            }
+        }
         _ => {
-            eprintln!("usage: earendel-setup backup native | verify ARCHIVE | extract ARCHIVE DEST");
+            eprintln!("usage: earendel-setup backup native | verify ARCHIVE | extract ARCHIVE DEST | restore ARCHIVE [KEYFILE] | left-out");
             return 2;
         }
     };

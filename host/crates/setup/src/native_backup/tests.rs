@@ -231,10 +231,11 @@ fn support_names_in_the_code() -> std::collections::BTreeSet<String> {
         };
         for (at, _) in code.match_indices(".join(\"") {
             let before = code[..at].trim_end();
-            if before.ends_with("support") || before.ends_with("support_dir()") || before.ends_with("support()") {
+            if before.ends_with("support") || before.ends_with("support_dir()") || before.ends_with("support()") || before.ends_with("support_dir()?") {
                 names.extend(literal(&code[at + ".join(\"".len()..]));
             }
         }
+        names.extend(spelled_out(code));
         for line in code.lines() {
             for prefix in ["pub const FILE: &str = \"", "pub const DIR: &str = \"", "pub const FILE_NAME: &str = \"", "pub const CHOICES_DIR: &str = \"", "pub const ADMIN_FILE: &str = \""] {
                 if let Some(rest) = line.trim_start().strip_prefix(prefix) {
@@ -246,16 +247,61 @@ fn support_names_in_the_code() -> std::collections::BTreeSet<String> {
     names
 }
 
+/// Names written out as `…Application Support/Earendel/<name>` (the crates that build the path from
+/// the home folder, the Swift app, the scripts).
+fn spelled_out(code: &str) -> Vec<String> {
+    const AT: &str = "Application Support/Earendel/";
+    code.match_indices(AT)
+        .map(|(at, _)| code[at + AT.len()..].chars().take_while(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect::<String>())
+        .map(|n| n.trim_end_matches('.').to_string())
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+/// The support folder's names in the Swift app (not its `*Check.swift` tests) and in mac-setup.sh:
+/// spelled out, `support.appendingPathComponent("…")`, `${SUPPORT}/…`, `${support}/…`, `${ROOT}/…`.
+fn support_names_in_the_app_and_setup() -> std::collections::BTreeSet<String> {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut texts = Vec::new();
+    for entry in std::fs::read_dir(repo.join("packaging")).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".swift") && !name.ends_with("Check.swift") {
+            texts.push(std::fs::read_to_string(entry.path()).unwrap());
+        }
+    }
+    let setup = std::fs::read_to_string(repo.join("scripts/mac-setup.sh")).unwrap();
+    let mut names: std::collections::BTreeSet<String> = texts.iter().chain([&setup]).flat_map(|t| spelled_out(t)).collect();
+    let take = |rest: &str| rest.chars().take_while(|c| c.is_ascii_alphanumeric() || "._-".contains(*c)).collect::<String>();
+    for text in &texts {
+        for (at, _) in text.match_indices("support.appendingPathComponent(\"") {
+            names.insert(take(&text[at + "support.appendingPathComponent(\"".len()..]));
+        }
+    }
+    for prefix in ["${SUPPORT}/", "${support}/", "${ROOT}/"] {
+        for (at, _) in setup.match_indices(prefix) {
+            names.insert(take(&setup[at + prefix.len()..]));
+        }
+    }
+    names.retain(|n| !n.is_empty());
+    names
+}
+
 #[test]
 fn every_store_in_the_support_folder_is_copied_or_left_out_on_purpose() {
-    let names = support_names_in_the_code();
+    let mut names = support_names_in_the_code();
+    let app = support_names_in_the_app_and_setup();
+    for known in ["chat-mode", "primo-accesso.txt", "voice.log", "task-loop.pid"] {
+        assert!(app.contains(known), "the app and setup scan finds {known}: {app:?}");
+    }
+    assert!(names.contains("SkillUsage") && names.contains("RuntimeDiagnostics"), "spelled-out paths are found: {names:?}");
+    names.extend(app);
     // The scan finds what it must: a store kept by a constant and one joined in place.
     for known in ["memory", "learned", "arc-settings.json", "open-webui", "prewarm-settings.json", "backup.key"] {
         assert!(names.contains(known), "the scan finds {known}: {names:?}");
     }
-    let undecided: Vec<&String> = names.iter().filter(|n| !ENTRIES.contains(&n.as_str()) && !NOT_COPIED.iter().any(|(m, _)| m == n)).collect();
+    let undecided: Vec<&String> = names.iter().filter(|n| !ENTRIES.contains(&n.as_str()) && !NOT_COPIED.iter().any(|(m, _, _)| m == n)).collect();
     assert!(undecided.is_empty(), "add these to ENTRIES or to NOT_COPIED with the reason: {undecided:?}");
-    for (name, _) in NOT_COPIED {
+    for (name, _, _) in NOT_COPIED {
         assert!(!ENTRIES.contains(&name), "{name} is both copied and left out");
     }
 }
@@ -284,4 +330,157 @@ fn a_staging_folder_left_by_a_killed_backup_is_removed_later() {
     backup(&support, "20261129-120001").unwrap();
     assert!(!backups.join(".work-old").exists(), "an old staging folder holds plaintext: removed");
     assert!(backups.join(".work-recent").exists(), "a recent one may belong to a running verify: kept");
+}
+
+fn rows(db: &Path) -> Vec<String> {
+    let copy = rusqlite::Connection::open(db).unwrap();
+    let mut statement = copy.prepare("SELECT body FROM chat ORDER BY id").unwrap();
+    let found: Vec<String> = statement.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+    found
+}
+
+/// A restore on the same Mac, end to end: the archive made from the app brings back the chat, the
+/// projects and the settings; what was there goes aside (never deleted), the services are stopped
+/// only once the archive has been opened and checked, and the key stays.
+#[test]
+fn a_restore_on_the_same_mac_brings_everything_back_and_keeps_what_was_there() {
+    let temp = Temp::new();
+    let (support, writer) = support(&temp.0);
+    std::fs::create_dir_all(support.join("memory")).unwrap();
+    std::fs::write(support.join("memory/chat-1.json"), "{\"facts\": [\"likes Rust\"]}").unwrap();
+    std::fs::write(support.join("models.keep"), "not a store").unwrap();
+    let archive = backup(&support, "20261129-130000").unwrap();
+    let key = std::fs::read_to_string(support.join("backup.key")).unwrap();
+    // Life goes on after the copy: a new chat row, a project file removed, a new setting.
+    writer.execute("INSERT INTO chat (body) VALUES ('written after the copy')", []).unwrap();
+    drop(writer);
+    std::fs::remove_file(support.join("Projects/p1/src/main.py")).unwrap();
+    std::fs::write(support.join("language"), "it\n").unwrap();
+    let stopped = std::cell::Cell::new(false);
+    let restored = restore(&archive, &support, None, "20261129-140000", || {
+        stopped.set(true);
+        Ok(())
+    })
+    .unwrap();
+    assert!(stopped.get(), "the services were stopped before the swap");
+    assert_eq!(restored.files, 7);
+    assert!(!restored.key_installed);
+    assert_eq!(rows(&support.join("open-webui/webui.db")), [SECRET]);
+    assert_eq!(std::fs::read_to_string(support.join("Projects/p1/src/main.py")).unwrap(), "print('ciao')\n");
+    assert_eq!(std::fs::read_to_string(support.join("memory/chat-1.json")).unwrap(), "{\"facts\": [\"likes Rust\"]}");
+    assert!(!support.join("language").exists(), "a store the copy did not have is set aside too");
+    assert_eq!(std::fs::read_to_string(support.join("backup.key")).unwrap(), key, "the key is unchanged");
+    assert_eq!(std::fs::read_to_string(support.join("models.keep")).unwrap(), "not a store", "what the copy does not hold is not touched");
+    assert_eq!(std::fs::read_to_string(support.join("engine.log")).unwrap(), "not part of the copy");
+    // What was there before the restore is aside, whole, under backups.
+    let aside = &restored.aside;
+    assert!(aside.starts_with(support.join("backups")), "{aside:?}");
+    assert_eq!(std::fs::metadata(aside).unwrap().permissions().mode() & 0o777, 0o700);
+    assert_eq!(rows(&aside.join("open-webui/webui.db")), [SECRET, "written after the copy"]);
+    assert_eq!(std::fs::read_to_string(aside.join("language")).unwrap(), "it\n");
+    assert!(!aside.join("Projects/p1/src/main.py").exists());
+    // No plaintext staging left, no lock, and the next backup still works and ignores the aside folder.
+    assert!(std::fs::read_dir(support.join("backups")).unwrap().flatten().all(|e| !e.file_name().to_string_lossy().starts_with(".work")));
+    assert!(!support.join("backup.lock").exists());
+    let again = backup(&support, "20261129-150000").unwrap();
+    assert_eq!(verify(&again, &support).unwrap(), 7);
+}
+
+/// A restore on another Mac: its own backup.key is not the one that made the copy (or it has none).
+/// It asks for the key file, touches nothing and creates no key; with the key file it restores, and
+/// a Mac with no key of its own keeps that key for its next copies.
+#[test]
+fn a_restore_on_another_mac_asks_for_the_key_and_works_with_it() {
+    let first = Temp::new();
+    let (support_a, _writer) = support(&first.0);
+    let archive = backup(&support_a, "20261129-130001").unwrap();
+    let other = Temp::new();
+    let support_b = other.0.join("Earendel");
+    std::fs::create_dir_all(support_b.join("Projects/mine")).unwrap();
+    std::fs::write(support_b.join("Projects/mine/notes.md"), "B's own").unwrap();
+    let stopped = std::cell::Cell::new(false);
+    let refused = restore(&archive, &support_b, None, "20261129-140001", || {
+        stopped.set(true);
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(matches!(refused, RestoreError::NeedsKey(_)), "{refused:?}");
+    assert!(refused.message().contains("backup.key"), "it says which file it needs: {}", refused.message());
+    assert!(!stopped.get(), "nothing is stopped for an archive that does not open");
+    assert!(!support_b.join("backup.key").exists(), "no key is made by a restore");
+    assert_eq!(std::fs::read_to_string(support_b.join("Projects/mine/notes.md")).unwrap(), "B's own");
+    // The key brought from the first Mac (a copy of its backup.key, anywhere on this Mac).
+    let carried = other.0.join("carried-backup.key");
+    std::fs::copy(support_a.join("backup.key"), &carried).unwrap();
+    let restored = restore(&archive, &support_b, Some(&carried), "20261129-140002", || Ok(())).unwrap();
+    assert!(restored.key_installed);
+    assert_eq!(std::fs::read(support_b.join("backup.key")).unwrap(), std::fs::read(support_a.join("backup.key")).unwrap());
+    assert_eq!(std::fs::metadata(support_b.join("backup.key")).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(rows(&support_b.join("open-webui/webui.db")), [SECRET]);
+    assert_eq!(std::fs::read_to_string(support_b.join("Projects/p1/src/main.py")).unwrap(), "print('ciao')\n");
+    assert_eq!(std::fs::read_to_string(restored.aside.join("Projects/mine/notes.md")).unwrap(), "B's own");
+
+    // A third Mac with a key of its own: the carried key opens the copy, its own key stays.
+    let third = Temp::new();
+    let support_c = third.0.join("Earendel");
+    std::fs::create_dir_all(&support_c).unwrap();
+    std::fs::write(support_c.join("backup.key"), format!("{}\n", "cd".repeat(32))).unwrap();
+    assert!(matches!(restore(&archive, &support_c, None, "20261129-140003", || Ok(())).unwrap_err(), RestoreError::NeedsKey(_)));
+    let restored = restore(&archive, &support_c, Some(&carried), "20261129-140004", || Ok(())).unwrap();
+    assert!(!restored.key_installed);
+    assert_eq!(std::fs::read_to_string(support_c.join("backup.key")).unwrap(), format!("{}\n", "cd".repeat(32)));
+    assert_eq!(rows(&support_c.join("open-webui/webui.db")), [SECRET]);
+}
+
+/// A damaged archive, a key file that does not open it, or services that will not stop: nothing in
+/// the support folder changes, and the person reads what happened.
+#[test]
+fn a_restore_that_cannot_finish_changes_nothing() {
+    let temp = Temp::new();
+    let (support, writer) = support(&temp.0);
+    let archive = backup(&support, "20261129-130002").unwrap();
+    writer.execute("INSERT INTO chat (body) VALUES ('kept')", []).unwrap();
+    drop(writer);
+    let mut bytes = std::fs::read(&archive).unwrap();
+    let middle = bytes.len() / 2;
+    bytes[middle] ^= 0x40;
+    let damaged = temp.0.join("damaged.earendel-backup");
+    std::fs::write(&damaged, &bytes).unwrap();
+    let error = restore(&damaged, &support, None, "20261129-140005", || panic!("not stopped")).unwrap_err();
+    assert!(matches!(error, RestoreError::NeedsKey(_)), "a damaged archive reads as another key's: {error:?}");
+    let wrong = temp.0.join("wrong.key");
+    std::fs::write(&wrong, "ef".repeat(32)).unwrap();
+    let error = restore(&archive, &support, Some(&wrong), "20261129-140006", || panic!("not stopped")).unwrap_err();
+    assert!(matches!(error, RestoreError::NeedsKey(_)), "{error:?}");
+    let not_ours = temp.0.join("notes.txt");
+    std::fs::write(&not_ours, "hello").unwrap();
+    let error = restore(&not_ours, &support, None, "20261129-140007", || panic!("not stopped")).unwrap_err();
+    assert_eq!(error, RestoreError::Failed("Questo file non è una copia di Earendel: scegli un file .earendel-backup.".into()));
+    let error = restore(&archive, &support, None, "20261129-140008", || Err("port 47321 is held by another program".into())).unwrap_err();
+    assert!(error.message().contains("47321"), "{error:?}");
+    assert_eq!(rows(&support.join("open-webui/webui.db")), [SECRET, "kept"]);
+    assert!(!support.join("backups/before-restore-20261129-140008").exists());
+    assert!(!support.join("backup.lock").exists());
+}
+
+/// A SQLite file a running job removes between the listing and `VACUUM INTO` is skipped like any
+/// other file that went away, not a failed backup.
+#[test]
+fn a_database_that_goes_away_before_its_snapshot_is_skipped() {
+    let temp = Temp::new();
+    assert_eq!(snapshot_or_gone(&temp.0.join("gone.db"), &temp.0.join("copy.db")), Ok(false));
+    assert!(!temp.0.join("copy.db").exists());
+    let db = rusqlite::Connection::open(temp.0.join("here.db")).unwrap();
+    db.execute_batch("CREATE TABLE t (x); INSERT INTO t VALUES (1);").unwrap();
+    assert_eq!(snapshot_or_gone(&temp.0.join("here.db"), &temp.0.join("here-copy.db")), Ok(true));
+    assert!(temp.0.join("here-copy.db").exists());
+}
+
+/// What the copy dialog names as left out covers every kind in NOT_COPIED.
+#[test]
+fn every_kind_left_out_is_named_for_the_dialog() {
+    for (name, kind, why) in NOT_COPIED {
+        assert!(!why.is_empty(), "{name}");
+        assert!(left_out_lines().iter().any(|(k, _)| *k == kind), "{kind:?} ({name}) has no line");
+    }
 }

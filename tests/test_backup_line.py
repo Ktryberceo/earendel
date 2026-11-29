@@ -40,5 +40,43 @@ class BackupLine(unittest.TestCase):
         self.assertIn('self.backingUp = false', after)
 
 
+class LeftOutAndRestore(unittest.TestCase):
+    """Audit 2026-11-29: the copy dialog names what is left out on purpose (native_backup.rs
+    left_out_lines, one per kind of NOT_COPIED), and a copy is restored from the app."""
+
+    def test_the_dialog_names_every_kind_left_out_as_the_backup_says_it(self):
+        rust = (ROOT / 'host/crates/setup/src/native_backup.rs').read_text()
+        body = re.search(r'pub fn left_out_lines\(\).*?\n\}\n', rust, re.S).group(0)
+        lines = re.findall(r'\(LeftOut::\w+, "([^"]+)"\)', body)
+        self.assertEqual(len(lines), 6, body)
+        swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+        listed = re.search(r'private func backupLeftOut\(\) -> \[String\] \{.*?\n\}\n', swift, re.S).group(0)
+        self.assertEqual(re.findall(r'L\("([^"]+)"\)', listed), lines)
+        make = re.search(r'@objc func makeBackup\(.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('backupLeftOut()', make.split('ask.runModal()')[0])
+
+    def test_the_result_says_how_many_files_were_not_copied(self):
+        swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+        make = re.search(r'@objc func makeBackup\(.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('done.informativeText = result.detail', make)
+        self.assertIn('backupSummary(status: status, output: text)', swift)
+
+    def test_the_settings_page_restores_a_copy_and_the_app_opens_again_on_it(self):
+        settings = (ROOT / 'packaging/SettingsWindow.swift').read_text()
+        self.assertIn('[backupRow, restoreRow]', settings)
+        self.assertIn('@objc func restorePressed(_ sender: Any?) { onRestore?() }', settings)
+        swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
+        self.assertIn('settings.onRestore = { [weak self] in self?.restoreBackup(nil) }', swift)
+        flow = re.search(r'    private func restore\(_ archive: URL, key: URL\?\) \{.*?\n    \}\n', swift, re.S).group(0)
+        before, after = flow.split('runRestore(archive: archive, key: key)', 1)
+        self.assertIn('quitting = true', before, 'nothing restarts the host the restore stops')
+        restored = after.split('case let .restored', 1)[1].split('case let .needsKey', 1)[0]
+        self.assertIn('relaunch()', restored)
+        needs = after.split('case let .needsKey', 1)[1].split('case let .failed', 1)[0]
+        self.assertIn('self.restore(archive, key: chosen)', needs, 'the key of the Mac that made the copy is asked for')
+        self.assertIn('self.quitting = false', after, 'a restore that did not happen lets the services come back')
+        self.assertIn('["backup", "restore", archive.path]', swift)
+
+
 if __name__ == '__main__':
     unittest.main()

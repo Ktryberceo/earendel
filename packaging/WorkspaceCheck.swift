@@ -87,7 +87,29 @@ enum WorkspaceCheck {
         expect(oneLine("  a\u{2028}b  ") == "a b" && SessionRow(["chat_id": "e", "title": "\n\n"])!.title == "Sessione senza titolo", "separators and empty")
         expect(statusProject(files: "progetto-a", row: "progetto-b") == "progetto-a" && statusProject(files: nil, row: "progetto-b") == "progetto-b"
                && statusProject(files: " ", row: nil) == nil, "the bar's project: the host's for the chat, else the receipt's")
+        backupChecks()
         print("PASS: workspace logic")
+    }
+
+    /// The copy and the restore as the window says them (earendel-setup backup native / restore).
+    static func backupChecks() {
+        let done = backupSummary(status: 0, output: "backup: /x/backups/earendel-20261129-120000.earendel-backup\nskipped: 0\n")
+        expect(done.title == "Copia fatta: earendel-20261129-120000.earendel-backup" && done.detail.isEmpty, "a full copy: \(done)")
+        let partial = backupSummary(status: 0, output: "backup: /x/b/earendel-1.earendel-backup\nskipped: 3\n")
+        expect(partial.detail == "3 file non copiati: collegamenti, file speciali o file spariti durante la copia.", "skipped files are said: \(partial)")
+        let failed = backupSummary(status: 1, output: "Una copia è già in corso.\n")
+        expect(failed.title == "Una copia è già in corso." && failed.detail.isEmpty, "a failure says its reason: \(failed)")
+        expect(backupSummary(status: 1, output: "").title == "La copia non è riuscita.", "no reason given")
+
+        expect(restoreOutcome(status: 0, output: "restored: 7 files\naside: /x/backups/before-restore-1\nkey: kept\n")
+               == .restored(files: 7, aside: "/x/backups/before-restore-1", keyInstalled: false), "restored")
+        expect(restoreOutcome(status: 0, output: "restored: 2 files\naside: /a\nkey: installed\n")
+               == .restored(files: 2, aside: "/a", keyInstalled: true), "restored with the chosen key kept")
+        expect(restoreOutcome(status: 3, output: "Questa copia non si apre con la chiave di questo Mac.\n")
+               == .needsKey("Questa copia non si apre con la chiave di questo Mac."), "the key of the Mac that made it")
+        expect(restoreOutcome(status: 1, output: "La porta 47321 è usata da un altro programma.\n") == .failed("La porta 47321 è usata da un altro programma."), "failed")
+        expect(restoreOutcome(status: 1, output: "") == .failed("Il ripristino non è riuscito."), "failed without a reason")
+        expect(restoreOutcome(status: 0, output: "something else\n") == .failed("Il ripristino non è riuscito."), "an answer it cannot read is not a success")
     }
 
     /// The filter menu: grouping, order, state, archived, collapse, read.

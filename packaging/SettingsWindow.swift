@@ -96,6 +96,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     let memory = MemoryPresenter()
     let backup = SettingsControl.button(L("Fai una copia ora…"), role: .primary)
     private(set) var backupRow: SettingsRow!
+    let restore = SettingsControl.button(L("Ripristina…"))
+    private(set) var restoreRow: SettingsRow!
     private let memorySlot = NSView()
 
     // Diagnostica
@@ -134,6 +136,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     var onVerify: ((NSWindow) -> Void)?
     var onExportDiagnostics: ((NSWindow) -> Void)?
     var onBackup: (() -> Void)?
+    var onRestore: (() -> Void)?
     var latestBackup: () -> String? = { nil }
     /// One GET to the host (the work window's client); tests replace it.
     var fetch: (String, @escaping (Int, [String: Any]?) -> Void) -> Void = { _, done in done(0, nil) }
@@ -734,8 +737,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     private func backupPage() -> NSView {
         wire(backup, #selector(backupPressed(_:)))
         backupRow = SettingsRow("backup", control: backup)
+        wire(restore, #selector(restorePressed(_:)))
+        restoreRow = SettingsRow("restore", control: restore)
         return SettingsPageView(title: L("Copia di sicurezza"), summary: L("In Application Support/Earendel/backups. La chat resta aperta; i modelli restano dove sono."), groups: [
-            SettingsGroup(L("Copia di sicurezza"), footnote: L("La copia si apre solo con la sua chiave, Application Support/Earendel/backup.key, che non è nell’archivio: se porti la copia fuori dal Mac, porta anche la chiave."), [backupRow]),
+            SettingsGroup(L("Copia di sicurezza"), footnote: L("La copia si apre solo con la sua chiave, Application Support/Earendel/backup.key, che non è nell’archivio: se porti la copia fuori dal Mac, porta anche la chiave."), [backupRow, restoreRow]),
         ])
     }
 
@@ -1418,6 +1423,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     }
     @objc func openProjectsPressed(_ sender: Any?) { onOpenProjects?() }
     @objc func backupPressed(_ sender: Any?) { onBackup?() }
+    @objc func restorePressed(_ sender: Any?) { onRestore?() }
     @objc func verifyPressed(_ sender: Any?) { if let window { onVerify?(window) } }
     @objc func exportDiagnosticsPressed(_ sender: Any?) { if let window { onExportDiagnostics?(window) } }
 

@@ -473,3 +473,41 @@ func renamedTitle(_ input: String, current: String) -> String? {
     let title = oneLine(input, limit: 200)
     return title.isEmpty || title == current ? nil : title
 }
+
+/// What the window says after `earendel-setup backup native` (host/crates/setup/src/native_backup.rs):
+/// the archive's name, and how many files were not copied when some were (`skipped: N`).
+func backupSummary(status: Int32, output: String) -> (title: String, detail: String) {
+    let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    guard status == 0 else {
+        return (lines.last(where: { !$0.isEmpty }) ?? L("La copia non è riuscita."), "")
+    }
+    let path = lines.first(where: { $0.hasPrefix("backup:") }).map { $0.dropFirst("backup:".count).trimmingCharacters(in: .whitespaces) }
+    let title = path.map { L("Copia fatta: ") + URL(fileURLWithPath: $0).lastPathComponent } ?? L("Copia fatta.")
+    let skipped = lines.first(where: { $0.hasPrefix("skipped:") }).flatMap { Int($0.dropFirst("skipped:".count).trimmingCharacters(in: .whitespaces)) } ?? 0
+    let detail = skipped > 0 ? L("\(skipped) file non copiati: collegamenti, file speciali o file spariti durante la copia.") : ""
+    return (title, detail)
+}
+
+/// What `earendel-setup backup restore` answered (exit 3: the copy needs the key of the Mac that made it).
+enum RestoreOutcome: Equatable {
+    case restored(files: Int, aside: String, keyInstalled: Bool)
+    case needsKey(String)
+    case failed(String)
+}
+
+func restoreOutcome(status: Int32, output: String) -> RestoreOutcome {
+    let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    let value = { (prefix: String) in lines.first(where: { $0.hasPrefix(prefix) }).map { $0.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces) } }
+    let reason = lines.last(where: { !$0.isEmpty }) ?? ""
+    switch status {
+    case 0:
+        guard let count = value("restored:").flatMap({ Int($0.split(separator: " ").first ?? "") }), let aside = value("aside:") else {
+            return .failed(L("Il ripristino non è riuscito."))
+        }
+        return .restored(files: count, aside: aside, keyInstalled: value("key:") == "installed")
+    case 3:
+        return .needsKey(reason.isEmpty ? L("Scegli il file backup.key del Mac che ha fatto la copia.") : reason)
+    default:
+        return .failed(reason.isEmpty ? L("Il ripristino non è riuscito.") : reason)
+    }
+}
