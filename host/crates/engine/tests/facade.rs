@@ -162,6 +162,10 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             std::thread::sleep(std::time::Duration::from_millis(1500));
             json_reply(&mut stream, "200 OK", json!({"choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}]}))
         }
+        // "senza scelte": a 200 with no answer in it.
+        ("POST", "/v1/chat/completions") if body["stream"] == false && body["messages"].to_string().contains("senza scelte") => {
+            json_reply(&mut stream, "200 OK", json!({"usage": {"prompt_tokens": 5}}))
+        }
         ("POST", "/v1/chat/completions") if body["stream"] == false => json_reply(
             &mut stream,
             "200 OK",
@@ -359,6 +363,15 @@ fn a_stream_that_ends_early_is_an_error_not_a_finished_answer() {
         let last = frames.last().unwrap();
         assert!(last["error"].as_str().is_some_and(|e| e.contains("ended the answer early")), "{ask}: {last}");
     }
+}
+
+/// A whole (non-streamed) answer whose 200 carries no `choices` is an error, not an empty answer.
+#[test]
+fn a_whole_answer_with_no_choices_is_an_error() {
+    let w = world(vec![]);
+    let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "senza scelte"}]})));
+    assert_eq!(status, 500, "{}", String::from_utf8_lossy(&body));
+    assert!(String::from_utf8_lossy(&body).contains("no choices"));
 }
 
 /// The prewarm (`prewarm`): Open WebUI's request with the mark for the question reads the prompt
