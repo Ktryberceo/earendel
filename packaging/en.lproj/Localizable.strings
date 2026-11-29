@@ -1571,7 +1571,6 @@
 "Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti." = "Close the apps you do not need before the model loads: the download goes on meanwhile.";
 "La porta %@, che serve a Earendel, è usata da un altro processo: %@ (pid %@). Chiudi quel programma e %@." = "Port %@, which Earendel needs, is used by another process: %@ (pid %@). Quit that program and %@.";
 "Qualcosa è andato storto: %@, riprende da dove era arrivato." = "Something went wrong: %@, it picks up where it stopped.";
-"Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e %@." = "Docker did not start. Open it from Applications, wait until it is ready, and %@.";
 "Ollama non risponde. Aprilo dalle app e %@." = "Ollama does not respond. Open it from Applications and %@.";
 "La chat non si è aperta: %@." = "The chat did not open: %@.";
 "Mi fermo qui. Quando vuoi, %@." = "I am stopping here. Whenever you like, %@.";
@@ -1580,7 +1579,6 @@
 "avvia di nuovo Earendel" = "start Earendel again";
 "Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log." = "The built-in engine does not respond. Its log is in Application Support/Earendel/engine.log.";
 "Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato." = "The chosen engine is Ollama, but Ollama is not on this Mac and Earendel does not install it. Remove model-engine.json from Application Support/Earendel to use the built-in engine.";
-"Manca la configurazione della ricerca web." = "The web search configuration is missing.";
 "La configurazione della chat non è completa. Riapri Earendel per riprovare." = "The chat configuration is incomplete. Reopen Earendel to try again.";
 "Preparazione dei modelli interrotta." = "Model setup stopped.";
 "La prima preparazione richiede Internet. Il tempo dipende dalla connessione." = "The first setup needs the internet. How long it takes depends on the connection.";
@@ -1883,16 +1881,12 @@
 "Uso un modello alla volta per contenere la memoria." = "I use one model at a time to keep memory in check.";
 "La chat è pronta." = "The chat is ready.";
 "Ho aperto la chat nel browser. Puoi chiudere questa finestra." = "I opened the chat in the browser. You can close this window.";
-"La chat in Docker richiede Docker Desktop, ma Earendel non installa Docker. Apri Earendel senza EARENDEL_CHAT=docker: la chat è già nel pacchetto." = "The chat in Docker needs Docker Desktop, but Earendel does not install Docker. Open Earendel without EARENDEL_CHAT=docker: the chat is already in the package.";
-"Avvio Docker." = "Starting Docker.";
-"Se si è aperta una finestra di Docker, segui le sue richieste. Io aspetto." = "If a Docker window opened, follow its requests. I am waiting.";
-"Aspetto che Docker sia pronto." = "Waiting for Docker to be ready.";
+"La chat ora gira dentro l'app e Docker non serve più: apri Earendel senza EARENDEL_CHAT=docker." = "The chat now runs inside the app and Docker is no longer needed: open Earendel without EARENDEL_CHAT=docker.";
+"EARENDEL_CHAT può valere solo native." = "EARENDEL_CHAT can only be native.";
 "Avvio il motore integrato." = "Starting the built-in engine.";
 "Ho messo un limite alla memoria, così il Mac resta usabile." = "I set a memory limit, so the Mac stays usable.";
 "Avvio Ollama." = "Starting Ollama.";
-"Sistemo il database." = "Setting up the database.";
 "Aspetto che la chat sia pronta." = "Waiting for the chat to be ready.";
-"Earendel c'è già. Lo riaccendo." = "Earendel is already here. Turning it back on.";
 "Email e password sono in questo file:" = "The email and password are in this file:";
 "Apri la chat prima di installare Arc Heavy." = "Open the chat before installing Arc Heavy.";
 "Arc Heavy installato." = "Arc Heavy installed.";
