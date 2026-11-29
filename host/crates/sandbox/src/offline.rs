@@ -226,7 +226,9 @@ pub fn environment(packages: &Path, root: &str, python: &str) -> Vec<(String, St
 /// The variables of a run whose pip, npm and cargo download from the official registries through
 /// the host's proxy on `port` ([`crate::registry_proxy`]): nothing forces them offline, each names
 /// its registry and the proxy, and the mirror (`packages`) stays beside them where the tool can use
-/// both: pip also looks in the wheelhouse, npm prefers what the cache clone already holds.
+/// both: pip also looks in the wheelhouse; npm asks the registry for each package's document
+/// (`prefer-online`: the cache clone's documents list only the mirror's versions, and hid every other
+/// one, ETARGET for express@4.21.2) and still takes a tarball it already holds from the cache.
 pub fn registry_environment(packages: Option<&Path>, root: &str, python: &str, port: u16) -> Vec<(String, String)> {
     let mut env: Vec<(String, String)> = vec![
         ("PIP_INDEX_URL".into(), "https://pypi.org/simple".into()),
@@ -239,7 +241,7 @@ pub fn registry_environment(packages: Option<&Path>, root: &str, python: &str, p
     let url = crate::registry_proxy::url(port);
     env.extend([
         ("npm_config_registry".into(), "https://registry.npmjs.org/".into()),
-        ("npm_config_prefer_offline".into(), "true".into()),
+        ("npm_config_prefer_online".into(), "true".into()),
         ("npm_config_cache".into(), format!("{root}/{NPM_CACHE}")),
         ("npm_config_update_notifier".into(), "false".into()),
         ("npm_config_audit".into(), "false".into()),

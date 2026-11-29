@@ -516,8 +516,9 @@ impl Workspace {
                     "--config".into(), format!("build.rustc={}", toml_string(&rustc)),
                     "--config".into(), format!("target.aarch64-apple-darwin.linker={}", toml_string(&clang)),
                 ]);
-                // Dependencies come only from the curated mirror, a directory source cargo checks file by
-                // file against its pinned checksums; a crate not there is cargo's «no matching package».
+                // Online at a tolerant level, crates.io through the proxy. Otherwise dependencies come only
+                // from the curated mirror, a directory source cargo checks file by file against its pinned
+                // checksums; a crate not there is cargo's «no matching package».
                 if let Some(port) = registries {
                     command.push("--config".into());
                     command.push(format!("http.proxy={}", toml_string(&format!("127.0.0.1:{port}"))));

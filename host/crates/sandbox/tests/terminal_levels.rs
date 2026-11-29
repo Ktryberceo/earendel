@@ -371,3 +371,22 @@ fn a_write_onto_a_file_listed_apart_is_rolled_back_to_it() {
     assert_eq!(workspace.write_file("big.csv", "a,b\n").unwrap_err().to_string(), "previous_version_too_large");
     assert_eq!(std::fs::read_to_string(top.join("project/big.csv")).unwrap(), table, "left as it was");
 }
+
+/// Online, npm reaches a version the offline mirror's cache does not hold: the cache clone's registry
+/// documents list only the mirror's versions (express 5.3.0), and must not hide the registry's.
+/// Skipped offline, without npm or without the mirror's npm cache.
+#[test]
+fn npm_installs_a_version_the_mirror_lacks_when_online() {
+    if !earendel_sandbox::registry_proxy::online() {
+        eprintln!("the registries do not answer: skipped");
+        return;
+    }
+    let has_cache = earendel_sandbox::toolchains::offline_packages().is_some_and(|p| p.join("npm/cache").is_dir());
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    if !has_cache || !workspace.terminal_programs().contains_key("npm") {
+        eprintln!("no npm or no npm cache in the mirror: skipped");
+        return;
+    }
+    let report = sh(&mut workspace, "npm install --prefix build --no-audit --no-fund express@4.21.2 && node -e \"console.log(require('./build/node_modules/express/package.json').version)\"");
+    assert!(report.ok && report.stdout.trim_end().ends_with("4.21.2"), "{report:?}");
+}
