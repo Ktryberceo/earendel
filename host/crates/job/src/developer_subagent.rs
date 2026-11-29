@@ -508,7 +508,7 @@ impl<'a> Subagent<'a> {
         }
     }
 
-    async fn execute(&self, item: &Value, index: usize) -> JR<Value> {
+    pub(crate) async fn execute(&self, item: &Value, index: usize) -> JR<Value> {
         let function = if py::is_dict(item) { get(item, "function").clone() } else { Value::Null };
         let name = if py::is_dict(&function) { get(&function, "name").clone() } else { s("") };
         if index >= MAX_CALLS_PER_TURN {
@@ -517,8 +517,8 @@ impl<'a> Subagent<'a> {
         let name = match name.as_str() {
             Some(n) if self.allowed().contains(&n) => n.to_string(),
             _ => {
-                let mut tools: Vec<Value> = self.allowed().iter().map(|n| s(n)).collect();
-                tools.push(s("report"));
+                // The tools this helper is offered (view_image only with vision), report last.
+                let tools: Vec<Value> = py::list(&self.tools()).iter().map(|tool| tool["function"]["name"].clone()).collect();
                 return Ok(refusal("not_allowed_for_subagent", vec![("tools", Value::Array(tools))]));
             }
         };

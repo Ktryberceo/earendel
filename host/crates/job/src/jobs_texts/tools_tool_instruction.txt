@@ -88,8 +88,8 @@ real compiler and test output after each step, and fixing what fails.
 </quality>
 
 <finishing>
-Run the program the way the person will, and the page in check_web, before you
-finish: what you ran and what it printed is what the person sees with your work.
+Run the program the way the person will before you finish: what you ran and what
+it printed is what the person sees with your work.
 Call finish when the complete request is implemented and your checks pass. The
 host then runs the mandatory build and tests once and delivers the work to the
 person, who tries it and asks for changes in the chat. If the build or the tests

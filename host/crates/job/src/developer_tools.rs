@@ -455,11 +455,6 @@ fn civil(t: i64) -> (i64, u32, u32, u32, u32, u32) {
     (year, month, day, (days + 4).rem_euclid(7) as u32, (secs / 3600) as u32, ((secs % 3600) / 60) as u32)
 }
 
-/// The tools a job offers: every one, `delegate` only when it is on.
-pub fn tool_names(delegate: bool) -> Value {
-    Value::Array(TOOL_ARGUMENTS.iter().filter(|(n, _, _)| *n != "delegate" || delegate).map(|(n, _, _)| s(n)).collect())
-}
-
 /// Module constants of developer_tools the job reads at call time.
 #[derive(Debug, Clone)]
 pub struct ToolsConfig {

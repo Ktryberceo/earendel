@@ -774,37 +774,43 @@ impl ActorGenerator<'_> {
         if self.direct_html {
             return json!([]);
         }
-        let attrs = self.job.a();
-        let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
-        if !attrs.vision {
-            if let Value::Array(list) = &mut tools {
-                list.retain(|t| t["function"]["name"] != dt::VIEW_IMAGE);
-            }
-        }
-        if attrs.delegate {
-            if let Value::Array(list) = &mut tools {
-                list.push(crate::developer_subagent::tool().clone());
-            }
-        }
-        let connector_read = !self.job.st().tl.connector_calls.is_empty();
-        if self.h.web.is_some() && !connector_read {
-            if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
-                list.extend(web.iter().cloned());
-            }
-        }
-        if self.job.web_job(self.h) {
-            if let Some(list) = tools.as_array_mut() {
-                list.push(dt::web_tool());
-            }
-        }
-        crate::connector_tool::extend(&mut tools, self.h.connectors);
-        if crate::person_questions::installed().is_some() {
-            if let Some(list) = tools.as_array_mut() {
-                list.push(crate::person_questions::tool().clone());
-            }
-        }
-        tools
+        offered_tools(self.job, self.h)
     }
+}
+
+/// The tools the actor is offered on a turn that may call tools: the table for the job's terminal,
+/// then what this job and this host add (delegate, the web, check_web, connectors, ask_person).
+fn offered_tools(job: &Job, h: &Host<'_>) -> Value {
+    let attrs = job.a();
+    let mut tools = if attrs.shell { dt::tools().clone() } else { dt::no_shell_tools().clone() };
+    if !attrs.vision {
+        if let Value::Array(list) = &mut tools {
+            list.retain(|t| t["function"]["name"] != dt::VIEW_IMAGE);
+        }
+    }
+    if attrs.delegate {
+        if let Value::Array(list) = &mut tools {
+            list.push(crate::developer_subagent::tool().clone());
+        }
+    }
+    let connector_read = !job.st().tl.connector_calls.is_empty();
+    if h.web.is_some() && !connector_read {
+        if let (Value::Array(list), Value::Array(web)) = (&mut tools, dt::web_tools()) {
+            list.extend(web.iter().cloned());
+        }
+    }
+    if job.web_job(h) {
+        if let Some(list) = tools.as_array_mut() {
+            list.push(dt::web_tool());
+        }
+    }
+    crate::connector_tool::extend(&mut tools, h.connectors);
+    if crate::person_questions::installed().is_some() {
+        if let Some(list) = tools.as_array_mut() {
+            list.push(crate::person_questions::tool().clone());
+        }
+    }
+    tools
 }
 
 impl Generator for ActorGenerator<'_> {
@@ -2849,7 +2855,7 @@ impl Job {
     /// deadline. No answer, «Decidi tu» or a refusal is a result the model reads.
     async fn ask_person(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(gate) = crate::person_questions::installed() else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
         };
         self.ask_person_with(gate, h, arguments, turn).await
     }
@@ -3045,7 +3051,7 @@ impl Job {
     /// web_search and read_web_page, run off the job's loop (blocking HTTP, bounded by earendel-web).
     async fn web_tool(&self, h: &Host<'_>, name: &str, arguments: &Value) -> JR<Value> {
         let Some(web) = h.web else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
         };
         if !self.st().tl.connector_calls.is_empty() {
             return Ok(dict(vec![
@@ -3107,7 +3113,7 @@ impl Job {
     /// `connector_read`, run off the job's loop (the host's HTTP to the service is blocking).
     async fn connector_tool(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(connectors) = h.connectors else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
@@ -3135,7 +3141,7 @@ impl Job {
     /// is a result the model reads.
     async fn connector_write(&self, h: &Host<'_>, arguments: &Value, turn: i64) -> JR<Value> {
         let Some(connectors) = h.connectors else {
-            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", dt::tool_names(self.a().delegate))]));
+            return Ok(dict(vec![("ok", json!(false)), ("reason", s("unknown_tool")), ("tools", self.offered_tool_names(h))]));
         };
         let arg = |k: &str| py::str_of(get(arguments, k));
         let (connector, tool) = (arg("connector"), arg("tool"));
@@ -3341,11 +3347,22 @@ impl Job {
         }
     }
 
-    /// A web job: the request is a frontend, or the acceptance contract expects a page.
+    /// A job with a page to open: the request is a frontend, the acceptance contract expects a page,
+    /// or the project has an HTML page of its own (revisione 2026-11-29: a Python tool that writes
+    /// report.html beside it could not look at it).
     pub fn web_job(&self, h: &Host<'_>) -> bool {
         h.workspace.has("check_web")
             && (self.contract_get("static_format").as_str() == Some("html")
-                || self.contract_get("role").as_str() == Some("frontend"))
+                || self.contract_get("role").as_str() == Some("frontend")
+                || crate::developer_checker::source_paths(h.workspace).iter().any(|p| {
+                    let p = p.to_ascii_lowercase();
+                    p.ends_with(".html") || p.ends_with(".htm")
+                }))
+    }
+
+    /// The names of the tools offered this turn, for a refusal that lists what can be called.
+    pub fn offered_tool_names(&self, h: &Host<'_>) -> Value {
+        Value::Array(py::list(&offered_tools(self, h)).iter().map(|tool| tool["function"]["name"].clone()).collect())
     }
 
     /// `check_web`: the host serves the project's page and drives it in its browser; Arc reads what
@@ -5495,7 +5512,7 @@ impl Job {
                     match self.tool_arguments(&name, &raw_arguments) {
                         Err(error) if error.is("ValueError") => {
                             let delegate = self.a().delegate;
-                            let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names(delegate))]);
+                            let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", self.offered_tool_names(h))]);
                             if let Some(detail) = error.attr("detail") {
                                 py::set(&mut result, "detail", detail.clone());
                             }

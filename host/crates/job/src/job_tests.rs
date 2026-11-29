@@ -1470,6 +1470,42 @@ fn a_job_without_the_web_is_not_offered_it() {
     assert_eq!(refused["reason"], json!("unknown_tool"), "{refused}");
 }
 
+/// Revisione 2026-11-29: every job read "Run the program ... and the page in check_web", though
+/// check_web is offered only where there is a page; and a refusal listed the tools of the whole
+/// table (check_web, the web tools) instead of the ones this job is offered.
+#[test]
+fn check_web_is_named_and_listed_only_where_it_is_offered() {
+    assert!(!crate::developer_tools::TOOL_INSTRUCTION.contains("check_web"), "the shared instruction names a tool most jobs lack");
+    let ws = MemWs::with(&[]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![call("web_search", json!({"query": "anything"}))])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(2);
+    let _ = block(job.run_tool_loop(&h));
+    let offered = tool_names_offered(&chat.tools.lock().unwrap()[0]);
+    assert!(!offered.contains(&"check_web".to_string()), "{offered:?}");
+    let seen = chat.seen.lock().unwrap().clone();
+    let refused = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("unknown_tool"), "{refused}");
+    let listed: Vec<String> = py::list(&refused["tools"]).iter().map(py::str_of).collect();
+    assert_eq!(listed, offered, "the refusal lists exactly what is offered");
+
+    // A project with a page of its own: check_web is offered, whatever the request was routed as.
+    let ws = MemWs::with(&[("report.html", "<!DOCTYPE html><html><body>Totals</body></html>"), ("report.py", "print('ok')\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let chat = Script::new(vec![turn(vec![])]);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    let offered = tool_names_offered(&chat.tools.lock().unwrap()[0]);
+    assert!(offered.contains(&"check_web".to_string()), "{offered:?}");
+}
+
 // Today's date (live 2026-10-30: the chat said the current year was 2024, and an acceptance
 // example fixed the output of a program that counts days to a date). The app's jobs are told the
 // local date and time; the bench, the bridge and these defaults are not, so their texts stay as before.
@@ -2337,7 +2373,10 @@ fn a_web_job_can_open_its_page_and_other_jobs_never_see_the_tool() {
     assert!(page["drawing"].to_string().contains("x 0..1600") && page["drawing"].to_string().contains("not visible"), "{page}");
     assert!(crate::developer_tools::web_tool().to_string().contains("canvas"), "the tool says it reports the drawing");
 
-    // A command-line job on the same workspace: the table the model has always seen.
+    // A command-line job on a project without a page: the table the model has always seen. (On the
+    // same workspace it is offered now: the project has index.html, revisione 2026-11-29.)
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
     let chat = Script::new(vec![turn(vec![call("check_web", json!({}))])]);
     let h = host(&ws, &cancel, Some(&chat), None, None);
     let job = tool_job(contract("python"));
@@ -2567,7 +2606,6 @@ fn delegate_on_offers_the_tool_to_arc_and_off_does_not() {
         let _ = block(job.run_tool_loop(&h));
         let names = tool_names(&chat.tools.lock().unwrap()[0]);
         assert_eq!(names.contains(&"delegate".to_string()), on, "{names:?}");
-        assert_eq!(crate::developer_tools::tool_names(on).as_array().unwrap().contains(&s("delegate")), on);
     }
 }
 
@@ -3454,6 +3492,23 @@ fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
     // Founder, 2026-11-29: no wall clock cuts a slow model. A builder had 30 minutes, half of what an
     // explorer gets by default, and was forced to report one failing test away (revisione 2026-11-29).
     assert!(builder.2 >= crate::developer_subagent::WALL_LIMIT_S, "a builder has at least an explorer's time: {}", builder.2);
+}
+
+/// Revisione 2026-11-29: a helper's not_allowed refusal listed view_image to a job without vision,
+/// a tool it was never offered. It lists the tools the helper has.
+#[test]
+fn a_helpers_refusal_lists_the_tools_it_is_offered() {
+    let ws = builder_ws(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, vision: false, ..ClassAttrs::default() }, cfg(),
+                       contract("python"), s("fixture-model"), Value::Null);
+    let helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
+    let refused = block(helper.execute(&call("write_file", json!({"path": "a.py", "content": "x"})), 0)).unwrap();
+    assert_eq!(refused["reason"], json!("not_allowed_for_subagent"), "{refused}");
+    let listed: Vec<String> = py::list(&refused["tools"]).iter().map(py::str_of).collect();
+    assert!(!listed.contains(&"view_image".to_string()), "{listed:?}");
+    assert!(listed.contains(&"read_file".to_string()) && listed.last().map(String::as_str) == Some("report"), "{listed:?}");
 }
 
 /// Every turn of every model rereads the tool table (AGENTS.md §6: keep prompts short). Before the
