@@ -1146,10 +1146,7 @@ pub fn step_text(name: &str, arguments: &Value, result: &Value) -> String {
     let what = match name {
         "list_files" => t("guarda i file del progetto", "lists the project files").to_string(),
         "read_file" => format!("{} {}", t("legge", "reads"), code(&arg("path"), 80)),
-        "notebook_edit" => match earendel_i18n::english() {
-            true => format!("edits cell {} of {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
-            false => format!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
-        },
+        "notebook_edit" => earendel_i18n::trf!("modifica la cella {} di {}", py::str_of(&arg("cell")), code(&arg("path"), 80)),
         "ask_person" => format!("{} {}", t("chiede alla persona:", "asks the person:"), code(&arg("question"), 80)),
         "command_status" => format!("{} {}", t("guarda il comando in sottofondo", "looks at the background command"), py::str_of(&arg("id"))),
         "view_image" => format!("{} {}", t("guarda l\u{2019}immagine", "looks at the image"), code(&arg("path"), 80)),

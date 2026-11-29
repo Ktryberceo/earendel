@@ -487,6 +487,16 @@ const KEEP: &[(&str, &str)] = &[
     // Code and data another program reads, not text (Python source, «del» is a keyword).
     ("host/src/connectors/desktop.rs", "import sys\n"),
     ("host/src/literal_input.rs", "\nfunction earendelLiteralCandidate"),
+    // REA phase lines: keys of rea_job/texts.json `phases`, their English in texts_en.json (t_phase).
+    ("job/src/rea_job.rs", "Analisi statica: "),
+    // English with «per»/«con»: what the job's model reads.
+    ("job/src/developer_builder.rs", "Build them at the same time:"),
+    ("job/src/tool_loop.rs", "{which}: not in its official registry"),
+    ("job/src/tool_loop.rs", "Install libraries with the install_package tool"),
+    ("job/src/tool_loop.rs", "{head}; read_file shows it as text"),
+    // Words matched in a check's or the person's own sentence (Italian and English alike).
+    ("job/src/check_digits.rs", "non "),
+    ("job/src/tool_loop.rs", "(?i)\\bcon\\s+"),
     // The routine's mark is the same in both languages: «(Routine «name» …)».
     ("host/src/routines/service.rs", "(Routine «"),
     // English with «per»: protocol errors another program reads.
@@ -638,7 +648,12 @@ fn italian_looking(text: &str) -> bool {
     if !words.iter().any(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 3) {
         return false;
     }
-    text.chars().any(|c| "àèéìòùÈ«»".contains(c)) || words.iter().any(|w| WORDS.contains(&w.to_lowercase().as_str()))
+    // Guillemets alone are no sign in an English sentence (the host quotes with «» in both languages).
+    const ENGLISH: &[&str] = &["the", "is", "are", "was", "were", "and", "with", "when", "what", "this", "that", "you", "your", "not"];
+    let english = words.iter().any(|w| ENGLISH.contains(&w.to_lowercase().as_str()));
+    text.chars().any(|c| "àèéìòùÈ".contains(c))
+        || (!english && text.chars().any(|c| "«»".contains(c)))
+        || words.iter().any(|w| WORDS.contains(&w.to_lowercase().as_str()))
 }
 
 /// Files still being swept (English app, 2026-11-29): each area's commit takes its files off; the list
@@ -666,20 +681,6 @@ const NOT_YET: &[&str] = &[
     "engine/src/role_files.rs",
     "engine/src/translate.rs",
     "engine/src/voice.rs",
-    "job/src/agent_board.rs",
-    "job/src/check_digits.rs",
-    "job/src/command_approval.rs",
-    "job/src/developer_agents.rs",
-    "job/src/developer_brief.rs",
-    "job/src/developer_builder.rs",
-    "job/src/developer_job.rs",
-    "job/src/developer_review_v2.rs",
-    "job/src/developer_tools.rs",
-    "job/src/plan_engine.rs",
-    "job/src/rea_job.rs",
-    "job/src/review_v2_job.rs",
-    "job/src/skill_sources.rs",
-    "job/src/tool_loop.rs",
     "sandbox/src/command_risk.rs",
     "sandbox/src/recipe.rs",
     "sandbox/src/runs.rs",
@@ -722,7 +723,9 @@ fn done_files_have_no_untranslated_italian() {
             }
             // `pick("italiano", "English")`: both written at the call site.
             // handle.rs's `say(italian, english)` is the same.
-            if s.code[..lit.start].trim_end().ends_with("pick(") || (*path == "host/src/task_loop/handle.rs" && s.code[..lit.start].trim_end().ends_with("say(")) {
+            // `let t = earendel_i18n::pick;` then `t("italiano", "English")`.
+            let alias = s.code.contains("let t = earendel_i18n::pick;") && s.code[..lit.start].trim_end().ends_with("t(");
+            if alias || s.code[..lit.start].trim_end().ends_with("pick(") || (*path == "host/src/task_loop/handle.rs" && s.code[..lit.start].trim_end().ends_with("say(")) {
                 continue;
             }
             let line = s.code[..lit.start].matches('\n').count() + 1;

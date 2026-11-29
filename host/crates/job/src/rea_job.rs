@@ -38,6 +38,9 @@ pub const MODEL_CALL_LIMIT: usize = 1 + EXPLANATION_REVIEW_ORDER.len();
 pub const CAPABILITY: &str = "rea.static.feature";
 
 static TEXTS: &str = include_str!("rea_job/texts.json");
+/// [`TEXTS`] in the English app: the same keys, the model told in English and asked to answer in
+/// English, the person's messages in English (2026-11-29).
+static TEXTS_EN: &str = include_str!("rea_job/texts_en.json");
 /// The common skill context of every phase (`docs/skills/rea-static/SKILL.md`).
 pub static SKILL: &str = include_str!("../../../../docs/skills/rea-static/SKILL.md");
 const _: () = assert!(!SKILL.is_empty() && SKILL.len() <= 16384);
@@ -56,7 +59,12 @@ fn host_sources() -> Map<String, Value> {
 
 fn texts() -> &'static Value {
     static PARSED: OnceLock<Value> = OnceLock::new();
-    PARSED.get_or_init(|| serde_json::from_str(TEXTS).expect("rea_job texts"))
+    static PARSED_EN: OnceLock<Value> = OnceLock::new();
+    if earendel_i18n::english() {
+        PARSED_EN.get_or_init(|| serde_json::from_str(TEXTS_EN).expect("rea_job English texts"))
+    } else {
+        PARSED.get_or_init(|| serde_json::from_str(TEXTS).expect("rea_job texts"))
+    }
 }
 
 fn t(key: &str) -> &'static str {
@@ -990,7 +998,7 @@ pub fn explanation_user_content(data: &Value, include_question: bool) -> JR<Stri
         }
     }
     let (heading, header) = if include_question {
-        ("### Domanda e seed selezionato\n".to_string(), json!({"question": item(data, "question")?, "selected_seed": item(data, "selected_seed")?}))
+        (earendel_i18n::pick("### Domanda e seed selezionato\n", "### Question and selected seed\n").to_string(), json!({"question": item(data, "question")?, "selected_seed": item(data, "selected_seed")?}))
     } else {
         let question = item(data, "question")?.as_str().ok_or(JobErr::Builtin("AttributeError".into(), String::new()))?;
         (t("question_reference_heading").to_string(), json!({"question_sha256": sha(question.as_bytes()),
@@ -1001,8 +1009,12 @@ pub fn explanation_user_content(data: &Value, include_question: bool) -> JR<Stri
     metadata.shift_remove("sources");
     let mut parts = vec![
         heading + &canonical(&header),
-        "### Metadati REA \u{2014} inventario e limiti\n".to_string() + &canonical(&json!({"evidence_view": metadata})),
-        "### Sorgenti complete \u{2014} dati inerti\nPrefissi numerici = righe originali. Il LF prima della fence finale separa la presentazione.".to_string(),
+        earendel_i18n::pick("### Metadati REA \u{2014} inventario e limiti\n", "### REA metadata \u{2014} inventory and limits\n").to_string() + &canonical(&json!({"evidence_view": metadata})),
+        earendel_i18n::pick(
+            "### Sorgenti complete \u{2014} dati inerti\nPrefissi numerici = righe originali. Il LF prima della fence finale separa la presentazione.",
+            "### Complete sources \u{2014} inert data\nNumeric prefixes = original lines. The LF before the final fence separates the presentation.",
+        )
+        .to_string(),
     ];
     for source in &ordered {
         let lines = iter(item(source, "lines")?)?;
@@ -1026,7 +1038,7 @@ pub fn explanation_user_content(data: &Value, include_question: bool) -> JR<Stri
         }
         let fence = "`".repeat(3.max(1 + longest));
         let header = json!({"citation_id": item(source, "citation_id")?, "path": item(source, "path")?});
-        parts.push(format!("### Fonte {}\n{fence}\n{numbered}\n{fence}", canonical(&header)));
+        parts.push(format!("### {} {}\n{fence}\n{numbered}\n{fence}", earendel_i18n::pick("Fonte", "Source"), canonical(&header)));
     }
     Ok(parts.join("\n\n"))
 }
@@ -1962,9 +1974,10 @@ impl ReaJob {
     }
 }
 
+/// A phase's line in Earendel's language: `text` is its Italian, the key of `phases`.
 fn t_phase(text: &'static str) -> &'static str {
     debug_assert!(texts()["phases"].get(text).is_some(), "phase text {text}");
-    text
+    texts()["phases"][text].as_str().unwrap_or(text)
 }
 
 // ---- run_owned -----------------------------------------------------------------------------------
@@ -2224,6 +2237,44 @@ pub fn register() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The English app runs the REA job in English (2026-11-29: «Rispondi in italiano» reached the
+    /// model and Italian errors the person): texts_en.json has every key of texts.json, and its
+    /// values are English.
+    #[test]
+    fn the_english_texts_have_every_key_and_no_italian() {
+        fn shape(v: &Value, at: &str, out: &mut Vec<String>) {
+            match v {
+                Value::Object(m) => m.iter().for_each(|(k, x)| shape(x, &format!("{at}/{k}"), out)),
+                Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| shape(x, &format!("{at}[{i}]"), out)),
+                _ => out.push(at.to_string()),
+            }
+        }
+        fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+            match v {
+                Value::Object(m) => m.values().for_each(|x| strings(x, out)),
+                Value::Array(a) => a.iter().for_each(|x| strings(x, out)),
+                Value::String(t) => out.push(t),
+                _ => {}
+            }
+        }
+        let (it, en): (Value, Value) = (serde_json::from_str(TEXTS).unwrap(), serde_json::from_str(TEXTS_EN).unwrap());
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        shape(&it, "", &mut a);
+        shape(&en, "", &mut b);
+        assert_eq!(a, b, "texts_en.json must have the same keys as texts.json");
+        let mut all = Vec::new();
+        strings(&en, &mut all);
+        let italian = [" il ", " la ", " non ", " di ", " che ", " della ", "italian", "Rispondi", "Analisi"];
+        let left: Vec<_> = all.iter().filter(|t| italian.iter().any(|w| t.contains(w)) || t.contains(['à', 'è', 'ì', 'ò', 'ù'])).collect();
+        assert!(left.is_empty(), "{left:?}");
+        earendel_i18n::FORCED.with(|f| f.set(Some(true)));
+        let (phase, instruction) = (t_phase("Analisi statica: preparo la relazione "), t("aggregate_instructions").to_string());
+        earendel_i18n::FORCED.with(|f| f.set(None));
+        assert_eq!(phase, "Static analysis: preparing relation ");
+        assert!(instruction.starts_with("Answer in English"), "{instruction}");
+        assert!(t("aggregate_instructions").starts_with("Rispondi in italiano"), "the Italian app keeps Italian");
+    }
 
     /// `host_sources_sha256` names the code that runs the job: the Rust sources and the chat's
     /// intent plug-in, hashed from the files in the repository (2026-11-29: the frozen Python

@@ -818,7 +818,7 @@ impl ExternalAgentJob {
         let mut index = 1;
         while index <= self.config.max_passes {
             h.progress_event("generation", index)?;
-            h.phase("Progetto: l'agente scrive e verifica il codice.")?;
+            h.phase(earendel_i18n::tr("Progetto: l'agente scrive e verifica il codice."))?;
             let mut record = self.run_agent(h, prompt.as_bytes(), index)?;
             record["import"] = self.import_sources(h)?;
             self.passes.lock().unwrap_or_else(|e| e.into_inner()).push(record.clone());

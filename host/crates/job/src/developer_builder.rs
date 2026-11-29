@@ -434,7 +434,7 @@ async fn build_once(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64
     let agent = job.board().open("build", &task, &model);
     let copy_root = PathBuf::from(&root).join(PARTS_DIR).join(&agent.id);
     let started_at = crate::journal::now_s();
-    job.live(h, "step", &format!("Affido una parte ({}): {}", part.files.join(", "), text::head(&task, 100)));
+    job.live(h, "step", &earendel_i18n::trf!("Affido una parte ({}): {}", part.files.join(", "), text::head(&task, 100)));
     let outcome = build_in_copy(job, h, &task, &part, turn, &agent, &copy_root).await;
     // The copy is the host's own scratch: removed whatever happened (only under .earendel/parts).
     if copy_root.starts_with(Path::new(&root).join(PARTS_DIR)) {

@@ -1049,7 +1049,7 @@ impl Job {
         let input_identity = self.review_identity(&messages)?;
         self.st().review_status = "pending".into();
         self.progress_event(h, Some("review"), true, vec![]);
-        self.phase(h, "Progetto: eseguo una review statica del comportamento.").await?;
+        self.phase(h, earendel_i18n::tr("Progetto: eseguo una review statica del comportamento.")).await?;
         let generated = self.generation(h, &CallableGenerator(h.reviewer), messages).await?;
         let (plan, metrics) = py::unpack2(generated)?;
         dj::validate_plan(&plan, false, cfg.max_plan_bytes)?;

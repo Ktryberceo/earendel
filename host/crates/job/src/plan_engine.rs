@@ -100,7 +100,7 @@ impl Job {
             self.remaining(h)?;
             self.close_migration(h)?;
             self.progress_event(h, Some("generation"), true, vec![("round", json!(step))]);
-            self.phase(h, if step == 1 { "Progetto: genero le modifiche." } else { "Progetto: correggo e verifico." }).await?;
+            self.phase(h, if step == 1 { earendel_i18n::tr("Progetto: genero le modifiche.") } else { earendel_i18n::tr("Progetto: correggo e verifico.") }).await?;
             let generated = async {
                 let messages = self.context(h)?;
                 let value = self.generation(h, &CallableGenerator(h.generator), messages).await?;
@@ -294,7 +294,7 @@ impl Job {
                     h.workspace.package_app()?;
                 }
                 self.progress_event(h, Some("export"), true, vec![]);
-                self.phase(h, "Progetto: verifico gli artefatti.").await?;
+                self.phase(h, earendel_i18n::tr("Progetto: verifico gli artefatti.")).await?;
                 self.remaining(h)?;
                 if self.current_review(h)?.is_null() {
                     return Err(JobError::value("review_source_changed"));

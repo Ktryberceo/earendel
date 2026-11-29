@@ -252,7 +252,7 @@ function loadTable(source, encoding = 'utf-8') {
     text = new TextDecoder(encoding, {fatal: true}).decode(fs.readFileSync(text)); // drops a BOM
   } else if (text.trim() && !text.includes('\n') && !/[;,\t|]/.test(text)) {
     // One line with no delimiter is a path, not data: say the file is missing.
-    const error = new Error(`file non trovato: ${text}`);
+    const error = new Error(`file not found: ${text}`);
     error.code = 'ENOENT';
     throw error;
   }
