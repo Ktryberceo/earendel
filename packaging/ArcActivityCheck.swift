@@ -44,18 +44,26 @@ enum ArcActivityCheck {
         // the hidden setup view). The window watches the host's health line at every poll.
         var link = ServiceWatch()
         expect(link.observe(code: 200) == nil, "healthy stays quiet")
-        expect(link.observe(code: 0) == nil && link.observe(code: 0) == nil, "two missed polls are tolerated (sleep, a busy Mac)")
+        expect(link.observe(code: 0, refused: true) == nil && link.observe(code: 0, refused: true) == nil, "two missed polls are tolerated (sleep, a busy Mac)")
         expect(link.observe(code: 200) == nil, "an answer resets the count")
-        _ = link.observe(code: 0); _ = link.observe(code: 0)
-        expect(link.observe(code: 0) == .hostDown && link.alarm == .hostDown, "the third missed poll: the host is down")
-        expect(link.observe(code: 0) == nil, "said once, not at every poll")
+        _ = link.observe(code: 0, refused: true); _ = link.observe(code: 0, refused: true)
+        expect(link.observe(code: 0, refused: true) == .hostDown && link.alarm == .hostDown, "nothing listening three times: the host is down")
+        expect(link.observe(code: 0, refused: true) == nil, "said once, not at every poll")
         expect(link.observe(code: 200) == .back && link.alarm == nil, "the host answers again: back")
+        // A host that is alive but slow (a model loading, memory pressure) is never called down: only
+        // a refused connection proves nothing listens, and only then may the window restart it.
+        expect(link.observe(code: 0) == nil && link.observe(code: 0) == nil && link.observe(code: 0) == .hostSilent, "timeouts: silent, not down")
+        expect(link.observe(code: 0, refused: true) == nil && link.observe(code: 0, refused: true) == nil, "a refusal starts its own count")
+        expect(link.observe(code: 0, refused: true) == .hostDown, "then it is down")
+        expect(link.observe(code: 200) == .back, "back")
+        _ = link.observe(code: 0, refused: true); _ = link.observe(code: 0)
+        expect(link.observe(code: 0, refused: true) == .hostSilent, "a mixed streak is only silent")
+        expect(link.observe(code: 200) == .back, "back")
         expect(link.observe(code: 503) == nil && link.observe(code: 503) == nil, "chat down: two polls tolerated")
         expect(link.observe(code: 503) == .chatDown, "503 three times: the host lives, the chat behind it does not")
-        expect(link.observe(code: 0) == nil && link.observe(code: 0) == nil && link.observe(code: 0) == .hostDown, "then the host goes too")
         expect(link.observe(code: 200) == .back, "back")
-        expect(link.observe(code: 404) == nil && link.observe(code: 500) == nil && link.observe(code: 0) == .hostDown,
-               "any answer that is not the health line counts as the host missing")
+        expect(link.observe(code: 404) == nil && link.observe(code: 500) == nil && link.observe(code: 0) == .hostSilent,
+               "any answer that is not the health line counts as the host not answering")
         expect(chatReloadDelay(afterFailures: 1) == 2 && chatReloadDelay(afterFailures: 2) == 4 && chatReloadDelay(afterFailures: 3) == 8
                && chatReloadDelay(afterFailures: 9) == 30, "reloads back off, up to the chat supervisor's 30 s")
 

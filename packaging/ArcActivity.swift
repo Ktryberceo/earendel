@@ -52,40 +52,51 @@ struct ArcActivity {
 enum ServiceEvent: Equatable {
     /// The host answers 503: it lives, the chat behind it does not (the host restarts it).
     case chatDown
-    /// No health line from the host: it stopped.
+    /// Nothing listens on the host's port: it stopped, and starting it again is safe.
     case hostDown
+    /// The host does not answer in time (or answers something else): it may be alive but busy, so it
+    /// is never restarted for this, since the preparation would replace a live host.
+    case hostSilent
     /// Both answer again after one of the above.
     case back
 }
 
-/// Turns `GET /earendel/task-loop` replies (status code, 0 for none) into what the window shows
-/// (audit 2026-11-29: a host or chat that died mid-session went unseen). Pure for ArcActivityCheck.
+/// Turns `GET /earendel/task-loop` replies (status code, 0 for none; `refused` when the connection was
+/// refused) into what the window shows (audit 2026-11-29: a host or chat that died mid-session went
+/// unseen). Pure for ArcActivityCheck.
 struct ServiceWatch {
     /// Polls that may miss in a row before it counts (about 15 s at 5 s each: a sleep, a busy Mac).
     static let downAfter = 3
 
-    private var hostMisses = 0
+    private var refusals = 0
+    private var silences = 0
     private var chatMisses = 0
     /// The state last reported; nil while everything answers.
     private(set) var alarm: ServiceEvent?
 
     /// The event when the state changes, nil otherwise.
-    mutating func observe(code: Int) -> ServiceEvent? {
+    mutating func observe(code: Int, refused: Bool = false) -> ServiceEvent? {
         switch code {
         case 200:
-            hostMisses = 0
-            chatMisses = 0
+            (refusals, silences, chatMisses) = (0, 0, 0)
             guard alarm != nil else { return nil }
             alarm = nil
             return .back
         case 503:
-            hostMisses = 0
+            (refusals, silences) = (0, 0)
             chatMisses += 1
             return raise(.chatDown, when: chatMisses >= Self.downAfter)
         default:
             chatMisses = 0
-            hostMisses += 1
-            return raise(.hostDown, when: hostMisses >= Self.downAfter)
+            // Down only when every miss of the streak was a refusal: nothing listens at all. A host
+            // already called silent that now refuses starts a fresh count of refusals.
+            if refused, alarm == .hostSilent, silences > 0 { (refusals, silences) = (0, 0) }
+            if refused, silences == 0 {
+                refusals += 1
+                return raise(.hostDown, when: refusals >= Self.downAfter)
+            }
+            silences += 1
+            return raise(.hostSilent, when: refusals + silences >= Self.downAfter)
         }
     }
 

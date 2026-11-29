@@ -579,7 +579,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         ChatWindow.current = self
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
-        arcActivity.onHealth = { [weak self] code in self?.serviceHealth(code) }
+        arcActivity.onHealth = { [weak self] code, refused in self?.serviceHealth(code, refused: refused) }
         serviceBanner.button.target = self
         serviceBanner.button.action = #selector(restartServicesPressed(_:))
         arcActivity.onConfirmations = { [weak self] cards in self?.chatCards.update(cards) }
@@ -1014,7 +1014,8 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         navigationFailures += 1
         // On the chat, where the person sees it (it went to the hidden setup view before).
         if navigationFailures > 3 {
-            serviceBanner.show(L("La chat non risponde. Riavvia i servizi, o esci e riapri Earendel."), action: L("Riavvia i servizi"))
+            serviceBanner.show(L("La chat non risponde. Ricaricala, o esci e riapri Earendel."),
+                               action: serviceWatch.alarm == .hostDown ? L("Riavvia i servizi") : L("Ricarica la chat"))
             return
         }
         if !restartingServices { serviceBanner.show(L("La chat non risponde. Riprovo."), action: nil, busy: true) }
@@ -1039,13 +1040,17 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         }
     }
 
-    /// A poll of the host's health line: say on the chat when the host or the chat stops, restart the
-    /// services once by itself when the host is gone, and load the chat again when they are back.
-    private func serviceHealth(_ code: Int) {
+    /// A poll of the host's health line: say on the chat when the host or the chat stops answering,
+    /// restart the services once by itself only when nothing listens on the host's port (a slow host
+    /// with a job is never replaced), and load the chat again when they are back.
+    private func serviceHealth(_ code: Int, refused: Bool) {
         guard !quitting, !restartingServices else { return }
-        switch serviceWatch.observe(code: code) {
+        let before = serviceWatch.alarm
+        switch serviceWatch.observe(code: code, refused: refused) {
         case .chatDown?:
-            serviceBanner.show(L("La chat non risponde. Earendel la sta riavviando."), action: L("Riavvia i servizi"))
+            serviceBanner.show(L("La chat non risponde. Earendel la sta riavviando."), action: L("Ricarica la chat"))
+        case .hostSilent?:
+            serviceBanner.show(L("Il servizio di Earendel non risponde."), action: L("Ricarica la chat"))
         case .hostDown?:
             if autoRestartTried {
                 serviceBanner.show(L("I servizi di Earendel si sono fermati."), action: L("Riavvia i servizi"))
@@ -1056,13 +1061,22 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         case .back?:
             autoRestartTried = false
             serviceBanner.hide()
-            reloadChat()
+            // A host that was only slow left the page working: no reload under the person's work.
+            if before == .chatDown || before == .hostDown || navigationFailures > 0 { reloadChat() }
         case nil:
             break
         }
     }
 
+    /// The banner's button: the preparation again only when nothing listens on the host's port;
+    /// otherwise the host is alive (maybe with a job) and only the chat page loads again.
     @objc private func restartServicesPressed(_ sender: Any?) {
+        guard serviceWatch.alarm == .hostDown else {
+            navigationFailures = 0
+            serviceBanner.show(L("La chat non risponde. Riprovo."), action: nil, busy: true)
+            reloadChat()
+            return
+        }
         restartServices()
     }
 
@@ -1372,8 +1386,9 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     private var seenJob: Int?
     /// Opens a chat by id when the person clicks a notification.
     var openChat: ((String) -> Void)?
-    /// Every poll's status code (0 for no reply): the window watches the services with it.
-    var onHealth: ((Int) -> Void)?
+    /// Every poll's status code (0 for no reply) and whether the connection was refused: the window
+    /// watches the services with it.
+    var onHealth: ((Int, Bool) -> Void)?
 
     /// The turns running at the last poll, for the question before a quit.
     var runningTurns: Int { state.running }
@@ -1395,14 +1410,16 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
         polling = true
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321/earendel/task-loop")!)
         request.timeoutInterval = 4  // the module waits up to 2 s for the chat before answering
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
             // 503 only says the chat behind the module is down; its turns are still current.
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let running = code == 200 || code == 503 ? runningArcTurns(data) : nil
+            // Refused: nothing listens on the port (a slow host times out instead).
+            let refused = (error as? URLError)?.code == .cannotConnectToHost
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.polling = false
-                self.onHealth?(code)
+                self.onHealth?(code, refused)
                 self.apply(running)
             }
         }.resume()
