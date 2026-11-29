@@ -289,6 +289,8 @@ class Preflight(unittest.TestCase):
             self.assertEqual(run.engine_failures(offset, log), ['panic: cache: offset 7049 exceeds 7048 stored keys'])
             self.assertEqual(run.engine_failures(None, log), [])
 
+    @unittest.skipUnless((ROOT / '.git').exists(),
+                         'not a git checkout (an exported tree): there is no primary checkout to find')
     def test_evidence_outlives_worktrees(self):
         self.assertTrue((run.EVIDENCE_ROOT / '.git').is_dir(), run.EVIDENCE_ROOT)   # primary checkout
         self.assertEqual(run.OUTPUT, run.EVIDENCE_ROOT / 'output' / 'bench')
