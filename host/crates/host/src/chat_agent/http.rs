@@ -39,7 +39,8 @@ impl OllamaHttp {
         OllamaHttp { base: base.trim_end_matches('/').to_string(), reader: None, probe_router: false }
     }
 
-    /// [`ModelStream::router_away`] asks the engine's `/api/ps` (the chat's routes).
+    /// [`ModelStream::router_away`] and [`ModelStream::router_thinks`] ask the engine's `/api/ps`
+    /// (the chat's routes).
     pub fn probing_router(mut self) -> OllamaHttp {
         self.probe_router = true;
         self
@@ -305,6 +306,15 @@ impl ModelStream for OllamaHttp {
     fn one_model(&mut self) -> bool {
         let request = crate::resident_model::io::HttpRequest::get(format!("{}/api/ps", self.base), 1.0);
         crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| super::one_model_in_ps(&r))
+    }
+
+    /// No answer from `/api/ps` within a second: no thinking call.
+    fn router_thinks(&mut self) -> bool {
+        if !self.probe_router {
+            return false;
+        }
+        let request = crate::resident_model::io::HttpRequest::get(format!("{}/api/ps", self.base), 1.0);
+        crate::resident_model::io::urlopen(&crate::resident_model::io::Overrides::none(), &request).is_ok_and(|r| super::router_thinks_in_ps(&r))
     }
 
     /// No answer from `/api/ps` within a second: the classifier is asked, as before.

@@ -95,7 +95,6 @@ pub fn bridge(function: &str, p: &Value, _state: &Value) -> Result<Value, String
             v => Err(AgentError::Raise(Raise::new("AttributeError", format!("'{}' object has no attribute 'encode'", pyobj::type_name(v))))),
         }),
         "_action_from_call" => envelope(raised(action_from_call(&p["call"])).map(|a| a.unwrap_or(Value::Null))),
-        "think_for" => envelope(Ok(json!(think_for(&p["model"])))),
         "first_action" => {
             let mut stream = stream_of(p);
             envelope(first_action(&p["messages"], &p["model"], bool_of("project_mode"), timeout_of(p), stream.as_mut()))

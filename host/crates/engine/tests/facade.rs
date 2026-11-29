@@ -527,6 +527,8 @@ fn ps_lists_loaded_models_and_show_declares_capabilities() {
     assert_eq!(models[0]["name"], "qwen3.6:35b-coding");
     assert_eq!(models[0]["context_length"].as_i64(), Some(262144));
     assert!(models[0]["size_vram"].as_i64().is_some());
+    // Audit 2026-11-29: the classifier reasons first only on a model measured to gain from it.
+    assert_eq!(models[0]["router_thinks"], json!(false));
     let (_, body) = request(w.port, "POST", "/api/show", Some(json!({"model": "qwen3.6:35b-coding"})));
     let show: Value = serde_json::from_slice(&body).unwrap();
     let caps: Vec<&str> = show["capabilities"].as_array().unwrap().iter().map(|c| c.as_str().unwrap()).collect();

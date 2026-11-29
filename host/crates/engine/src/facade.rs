@@ -1627,6 +1627,9 @@ fn ps(inner: &Inner) -> Response {
         m["size_vram"] = json!(size);
         m["expires_at"] = json!(expires);
         m["context_length"] = json!(e.ctx);
+        // The host's classifier reasons first only on a model measured to gain from it (a person's
+        // own file in the level is not).
+        m["router_thinks"] = json!(e.router_thinks && e.file.is_none());
         models.push(m);
     }
     Response::json(200, &json!({"models": models}))

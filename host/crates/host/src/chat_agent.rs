@@ -74,9 +74,6 @@ pub const ROUTER_OUTPUT_TOKENS: u64 = 320;
 /// final7). Provisional until bench/routing is measured with it (evaluate.py --router-budget).
 pub const ROUTER_THINKING: u64 = 384;
 pub const ROUTER_CLOSE: &str = "Now I call one tool.";
-/// Light is fast enough to reason first and gains most from it (tuning 28→32 of 33);
-/// Heavy's reasoning outruns the output cap and Medium is too slow for it.
-pub const THINK_MODELS: [&str; 1] = ["qwen3.5:9b"];
 pub const HISTORY_MESSAGES: usize = 6;
 pub const HISTORY_CHARS: usize = 1500;
 /// The current message as the classifier reads it: its first and last characters. A text pasted
@@ -240,6 +237,12 @@ pub trait ModelStream {
     fn one_model(&mut self) -> bool {
         false
     }
+    /// The model the engine serves as the classifier was measured to route better when it reasons
+    /// first (the engine catalog's `router_thinks`, [`router_thinks_in_ps`]): only then is a quick
+    /// choice confirmed by a thinking call. Unknown, or a model not measured: no thinking call.
+    fn router_thinks(&mut self) -> bool {
+        false
+    }
 }
 
 /// `hashlib.sha256((text or '').encode('utf-8')).hexdigest()`.
@@ -344,12 +347,8 @@ pub fn action_from_call(call: &Value) -> Result<Option<Value>, Raise> {
     Ok(Some(Value::Object(action)))
 }
 
-/// Thinking before the first action, where the model is fast enough to afford it.
-pub fn think_for(model: &Value) -> bool {
-    model.as_str().is_some_and(|m| THINK_MODELS.contains(&m))
-}
-
-/// The model's first action for this conversation. Errors with `AgentUnavailable`.
+/// The model's first action for this conversation, thinking first only where the engine's model was
+/// measured to gain from it ([`ModelStream::router_thinks`]). Errors with `AgentUnavailable`.
 ///
 /// Reasoning that fills the whole output cap gets one retry without it: Light then chose in
 /// 3-4 s where it had reasoned for 15-30 s and given nothing (0.2.14 native round, 2026-10-24).
@@ -360,10 +359,11 @@ pub fn first_action(
     timeout: f64,
     stream: &mut dyn ModelStream,
 ) -> Result<Value, AgentError> {
-    first_action_with(messages, model, project_mode, timeout, stream, think_for(model))
+    let think = stream.router_thinks();
+    first_action_with(messages, model, project_mode, timeout, stream, think)
 }
 
-/// [`first_action`] with thinking chosen by the caller ([`router_thinks`]).
+/// [`first_action`] with thinking chosen by the caller.
 pub fn first_action_with(
     messages: &Value,
     model: &Value,
@@ -555,6 +555,16 @@ pub fn router_in_ps(reply: &[u8]) -> bool {
 /// the working level is in memory. Ollama and older engines say nothing: two.
 pub fn one_model_in_ps(reply: &[u8]) -> bool {
     serde_json::from_slice::<Value>(reply).ok().is_some_and(|v| v["memory_mode"] == json!("one"))
+}
+
+/// An `/api/ps` reply whose entry for the classifier ([`agent_model`]) says its model was measured to
+/// route better when it reasons first (`router_thinks`, the engine catalog's). Missing: false.
+pub fn router_thinks_in_ps(reply: &[u8]) -> bool {
+    let router = json!(agent_model(&Value::Null));
+    serde_json::from_slice::<Value>(reply)
+        .ok()
+        .and_then(|v| v["models"].as_array().and_then(|m| m.iter().find(|e| e["name"] == router || e["model"] == router).map(|e| e["router_thinks"] == json!(true))))
+        .unwrap_or(false)
 }
 
 /// An `/api/ps` reply where [`ROUTER_MODEL`] is not loaded and a chat model is: Light yielded its room
@@ -1386,8 +1396,11 @@ pub fn route_request(
         Some(decide) => decide(messages.clone(), project_mode),
         None => {
             let quick = first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, false);
-            // A cloud turn never waits for the thinking confirmation (10-14 s on Light).
-            if cloud || quick_only() || quick_choice_stands(&quick, body, &current, history, routes)? || stream.one_model() {
+            // A cloud turn never waits for the thinking confirmation (10-14 s on Light), and a model not
+            // measured to route better when it reasons never gets one (audit 2026-11-29: it ran for any
+            // Light; Gemma 4 E4B routes 65/68 without thinking and 62/68 with 384 tokens of it,
+            // output/ragionamento-2026-11-29/RAPPORTO.md).
+            if cloud || quick_only() || quick_choice_stands(&quick, body, &current, history, routes)? || stream.one_model() || !stream.router_thinks() {
                 quick
             } else {
                 first_action_with(&messages, &json!(model), project_mode, agent_timeout_s(), stream, true)

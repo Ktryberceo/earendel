@@ -285,13 +285,18 @@ fn live_routing_sets() {
     std::fs::write(&out, lines.join("\n") + "\n").unwrap();
 }
 
-/// One scripted answer per classifier call, recording whether each call thought.
+/// One scripted answer per classifier call, recording whether each call thought. Its model is one
+/// measured to route better when it reasons first (`router_thinks`), so the thinking confirmation
+/// these tests pin can run.
 struct Answers {
     replies: Vec<Value>,
     thinks: Vec<bool>,
 }
 
 impl ModelStream for Answers {
+    fn router_thinks(&mut self) -> bool {
+        true
+    }
     fn start(&mut self, payload: &Value, _timeout: f64) -> Result<(), StreamError> {
         self.thinks.push(payload["think"] == json!(true));
         Ok(())
@@ -1028,6 +1033,9 @@ impl ModelStream for OneModel {
         self.inner.next_chunk()
     }
     fn one_model(&mut self) -> bool {
+        true
+    }
+    fn router_thinks(&mut self) -> bool {
         true
     }
 }

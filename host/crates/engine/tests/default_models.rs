@@ -187,3 +187,14 @@ fn the_shipped_levels_report_q8_0() {
         assert_eq!(earendel_engine::facade::quantization(&e.tag), "Q8_0", "{}", e.name);
     }
 }
+
+/// Audit 2026-11-29: the router's thinking call ran for any Light. No pinned model is marked to route
+/// better when it reasons first: Gemma 4 E4B (Light) routes 65/68 without thinking and 62/68 with it
+/// (output/ragionamento-2026-11-29/RAPPORTO.md); Qwen3.5 4B, which gained, is no longer pinned.
+#[test]
+fn no_pinned_model_is_marked_to_think_before_routing() {
+    let c = Catalog::pinned();
+    for e in c.entries.iter().chain(c.alternatives.iter()) {
+        assert!(!e.router_thinks, "{}", e.title());
+    }
+}

@@ -14,15 +14,23 @@ struct Script {
     sent: Vec<Value>,
     chunks: std::vec::IntoIter<Value>,
     read: usize,
+    /// The engine's model routes better when it reasons first (`router_thinks`).
+    thinks: bool,
 }
 
 impl Script {
     fn new(replies: Vec<Vec<Value>>) -> Script {
-        Script { replies, sent: Vec::new(), chunks: Vec::new().into_iter(), read: 0 }
+        Script { replies, sent: Vec::new(), chunks: Vec::new().into_iter(), read: 0, thinks: false }
+    }
+    fn thinking(replies: Vec<Vec<Value>>) -> Script {
+        Script { thinks: true, ..Script::new(replies) }
     }
 }
 
 impl ModelStream for Script {
+    fn router_thinks(&mut self) -> bool {
+        self.thinks
+    }
     fn start(&mut self, payload: &Value, _timeout: f64) -> Result<(), StreamError> {
         self.sent.push(payload.clone());
         let reply = if self.replies.is_empty() { Vec::new() } else { self.replies.remove(0) };
@@ -91,7 +99,7 @@ fn chat_agent_text_is_an_answer_and_reading_stops_early() {
 #[test]
 fn chat_agent_reasoning_that_fills_the_cap_is_retried_once_without_it() {
     let cut = vec![json!({"message": {"thinking": "x"}}), json!({"message": {"content": ""}, "done": true, "done_reason": "length"})];
-    let mut stream = Script::new(vec![cut.clone(), call("start_project", json!({"task": "t", "runtime": "node"}))]);
+    let mut stream = Script::thinking(vec![cut.clone(), call("start_project", json!({"task": "t", "runtime": "node"}))]);
     let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
     assert_eq!((action["route"].clone(), action["runtime"].clone()), (json!("develop"), json!("node")));
     assert_eq!(stream.sent.iter().map(|p| p["think"].clone()).collect::<Vec<_>>(), vec![json!(true), json!(false)]);
@@ -172,7 +180,6 @@ fn chat_agent_models_and_project_header() {
     assert_eq!(chat_model(&json!({"model": "unknown"})), DEFAULT_MODEL);
     assert_eq!(agent_model(&json!({"model": "qwen3.6:35b-coding"})), "qwen3.5:9b");
     assert_eq!(agent_model(&json!({"model": "qwen3.8:27b"})), "qwen3.5:9b", "Medium hands the first action to Light too");
-    assert!(think_for(&json!("qwen3.5:9b")) && !think_for(&json!("qwen3.8:27b")));
     assert!(project_mode_requested(&json!({"x-earendel-project": " 1 "})).unwrap());
     assert!(!project_mode_requested(&json!({"x-earendel-project": "yes"})).unwrap());
     assert!(!project_mode_requested(&Value::Null).unwrap());
@@ -345,7 +352,8 @@ fn a_chat_without_attachments_routes_in_one_quick_call() {
             let mut body = body.clone();
             body["model"] = json!(model);
             let mut routes = routes.clone();
-            let mut stream = Script::new(vec![call("reply", json!({"kind": "answer"}))]);
+            // A classifier measured to gain from reasoning (router_thinks): only then is there a confirmation.
+            let mut stream = Script::thinking(vec![call("reply", json!({"kind": "answer"}))]);
             route_request(&mut body, false, None, None, &mut routes, None, &mut stream).unwrap().unwrap();
             let attached = body.get("files").is_some();
             // A correction in a chat with a project reopens it by rule (2026-11-25): no classifier.
@@ -390,7 +398,7 @@ fn inputs_that_copy_an_attachment_do_not_keep_a_reading_command() {
 #[test]
 fn a_retry_without_thinking_is_marked_on_the_action() {
     let cut = vec![json!({"message": {"thinking": "x"}}), json!({"message": {"content": ""}, "done": true, "done_reason": "length"})];
-    let mut stream = Script::new(vec![cut, call("reply", json!({"kind": "answer"}))]);
+    let mut stream = Script::thinking(vec![cut, call("reply", json!({"kind": "answer"}))]);
     let action = first_action(&json!([]), &json!("qwen3.5:9b"), false, 90.0, &mut stream).unwrap();
     assert_eq!(action["think_retried"], json!(true));
     let mut stream = Script::new(vec![call("reply", json!({"kind": "answer"}))]);
@@ -870,4 +878,31 @@ fn the_exact_text_of_an_attachment_stops_where_the_filter_stops_sending_it_whole
     assert_eq!(exact_text(table.as_bytes()), None);
     assert_eq!(exact_text("\u{feff}a;b\n".as_bytes()), Some("a;b\n"));
     assert_eq!(exact_text(&[0xff, 0xfe, 0x00]), None);
+}
+
+/// Audit 2026-11-29: the router's second, thinking call ran for any Light, though it was measured to
+/// help only Qwen3.5 (Gemma 4 E4B, Light since 2026-11-29, routes 65/68 without it and 62/68 with it).
+/// It runs only when the engine says its classifier model was measured to gain (`router_thinks`).
+#[test]
+fn the_thinking_confirmation_runs_only_for_a_model_measured_to_gain_from_it() {
+    let quick = || call("start_project", json!({"task": "t", "runtime": "node"}));
+    let confirm = || call("reply", json!({"kind": "answer"}));
+    let routed = |stream: &mut Script| {
+        let ask = "Fammi vedere come si scrive un ciclo for in Rust";
+        let mut body = json!({"user_message": ask, "model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": ask}]});
+        route_request(&mut body, false, None, None, &mut Routes::new(), None, stream).unwrap().unwrap()
+    };
+    if std::env::var("EARENDEL_AGENT_OFF").as_deref() == Ok("1") {
+        return;
+    }
+    let mut plain = Script::new(vec![quick(), confirm()]);
+    let route = routed(&mut plain);
+    assert_eq!(plain.sent.iter().map(|p| p["think"].clone()).collect::<Vec<_>>(), vec![json!(false)], "{route}");
+    let mut measured = Script::thinking(vec![quick(), confirm()]);
+    routed(&mut measured);
+    assert_eq!(measured.sent.iter().map(|p| p["think"].clone()).collect::<Vec<_>>(), vec![json!(false), json!(true)]);
+    let ps = |thinks: bool| json!({"models": [{"name": "qwen3.5:9b", "router_thinks": thinks}, {"name": "qwen3.6:35b-coding", "router_thinks": true}]}).to_string();
+    assert!(router_thinks_in_ps(ps(true).as_bytes()) && !router_thinks_in_ps(ps(false).as_bytes()));
+    assert!(!router_thinks_in_ps(br#"{"models": [{"name": "qwen3.6:35b-coding", "router_thinks": true}]}"#), "the classifier is not loaded");
+    assert!(!router_thinks_in_ps(br#"{"models": [{"name": "qwen3.5:9b"}]}"#) && !router_thinks_in_ps(b"no"));
 }
