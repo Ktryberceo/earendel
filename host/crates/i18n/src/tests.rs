@@ -487,6 +487,36 @@ const KEEP: &[(&str, &str)] = &[
     // Code and data another program reads, not text (Python source, «del» is a keyword).
     ("host/src/connectors/desktop.rs", "import sys\n"),
     ("host/src/literal_input.rs", "\nfunction earendelLiteralCandidate"),
+    // Words matched in the person's question.
+    ("core/src/calculator.rs", "moltiplicato per"),
+    ("core/src/calculator.rs", "diviso per"),
+    // A thinking level carries its Italian and its English side by side (`it`/`en`, `hint_it`/`hint_en`).
+    ("core/src/thinking.rs", "pensa quanto gli serve"),
+    ("core/src/thinking.rs", "ragiona di più"),
+    ("core/src/thinking.rs", "il suo predefinito"),
+    ("core/src/thinking.rs", "ragiona più a lungo"),
+    // The chat's suggestions for an Italian browser; english_prompts() writes the English ones beside them.
+    ("setup/src/pin_chat_models.rs", "Riassumi in poche frasi"),
+    ("setup/src/pin_chat_models.rs", "e dimmi solo il punto"),
+    ("setup/src/pin_chat_models.rs", "Cerca sul web e dimmi"),
+    ("setup/src/pin_chat_models.rs", "Fammi una nota"),
+    ("setup/src/pin_chat_models.rs", "Crea una nota breve"),
+    // `earendel-setup installer-io` is not run by the app (the offline installer is a design,
+    // docs/offline/installer.md); its port keeps the script's Italian.
+    ("setup/src/installer_io.rs", "Il volume montato"),
+    ("setup/src/installer_io.rs", "File di installazione già scaricato."),
+    ("setup/src/installer_io.rs", "Verifico e apro il pacchetto."),
+    ("setup/src/installer_io.rs", "Il file viene riutilizzato."),
+    ("setup/src/installer_io.rs", "Il server ha restituito"),
+    ("setup/src/installer_io.rs", "Download incompleto."),
+    ("setup/src/installer_io.rs", "Apro il pacchetto di installazione."),
+    ("setup/src/installer_io.rs", "Comando di installazione sconosciuto"),
+    // The delivery check's own probe requests and expected answers (earendel-verify): input data, the
+    // Italian answers are what they check.
+    ("verify/src/delivery.rs", ""),
+    // English with «per»: what a model reads.
+    ("sandbox/src/web.rs", "{} steps, at most"),
+    ("tables/src/lib.rs", " (one row per <{e}>;"),
     // REA phase lines: keys of rea_job/texts.json `phases`, their English in texts_en.json (t_phase).
     ("job/src/rea_job.rs", "Analisi statica: "),
     // English with «per»/«con»: what the job's model reads.
@@ -538,24 +568,9 @@ const KEEP: &[(&str, &str)] = &[
     ("host/src/lessons.rs", "non male"),
     ("host/src/task_loop/services.rs", "(?:puoi\\s+|per favore"),
     ("host/src/task_loop/services.rs", "(?:(?:ok|s[iì]|bene)"),
-    // Model prompts: what Arc's model reads, not what the person reads.
-    ("engine/src/cloud/anthropic.rs", "Rispondi solo con un oggetto JSON valido"),
-    ("core/src/reasoning.rs", "Calcolo non verificato da Earendel."),
-    ("core/src/reasoning.rs", "La richiesta REA è gestita dal job host"),
-    ("host/src/chat_commands.rs", "\n[Prime righe di {name}"),
-    ("host/src/chat_commands.rs", "[La risposta in chat legge"),
-    ("host/src/chat_commands.rs", " Gli allegati in in/ sono"),
-    ("host/src/chat_commands.rs", "[Versione attuale del programma"),
-    ("host/src/chat_commands.rs", "[Testo esatto di {name}"),
-    ("host/src/personal_memory.rs", "Cosa la persona ha chiesto di ricordare"),
-    ("host/src/personal_memory.rs", "Propone una voce per la Memoria"),
-    ("host/src/personal_memory.rs", "Usalo quando la persona chiede"),
-    ("host/src/personal_memory.rs", "(preferenze, strumenti, come lavora)"),
-    ("host/src/personal_memory.rs", "Non serve quando il sistema dice"),
-    ("host/src/personal_memory.rs", "<memoria>The person asked"),
+    // English notes to the model with «» or «per» (no Italian sentence in them).
     ("host/src/task_loop/completion.rs", "<earendel>Arc Heavy is working"),
     ("engine/src/facade.rs", "Not read: this answer already read"),
-    ("engine/src/cloud/chatgpt.rs", "{}[strumento {} con {}]"),
     // Patterns matched in the person's own words (Italian and English alike).
     ("core/src/reasoning.rs", "(?i)(?:nel documento|nel file"),
     ("host/src/developer_runtime.rs", "(?:puoi\\s+|per favore"),
@@ -579,12 +594,7 @@ const KEEP: &[(&str, &str)] = &[
     // facade.rs `network_failure`: matches the download error the pull writes (its own text is
     // translated where it is written); never shown.
     ("engine/src/facade.rs", " non raggiungibile ("),
-    // What Arc's chat model reads about an @file (it tells the person in the person's language).
-    ("host/src/at_references.rs", "[@{path}: non letto"),
-    ("host/src/at_references.rs", "[Testo di @{path}"),
-    ("host/src/at_references.rs", " (solo l'inizio)"),
     ("host/src/at_references.rs", "checked non-empty"),
-    ("host/src/web_search.rs", "[Sito ufficiale del progetto]"),
     // handle.rs: the job phase's Italian names, matched to their English beside them (`if en`).
     ("host/src/task_loop/handle.rs", "Progetto: preparo gli strumenti"),
     ("host/src/task_loop/handle.rs", "Progetto: genero le modifiche"),
@@ -619,6 +629,11 @@ fn has_english_twin(code: &str, at: usize) -> bool {
     }
     // `NAME_EN` itself is the English twin.
     at < i && (name.ends_with("_EN") || code.contains(&format!("const {name}_EN:")) || code.contains(&format!("static {name}_EN:")))
+}
+
+/// A regular expression matched in the person's words (Italian and English alike), not a text anyone reads.
+fn pattern(text: &str) -> bool {
+    ["(?:", "(?i)", "(?!", "(?=", "(?P<", "\\b", "\\s", "\\w", "[^"].iter().any(|p| text.contains(p))
 }
 
 fn italian_looking(text: &str) -> bool {
@@ -656,37 +671,21 @@ fn italian_looking(text: &str) -> bool {
         || words.iter().any(|w| WORDS.contains(&w.to_lowercase().as_str()))
 }
 
-/// Files still being swept (English app, 2026-11-29): each area's commit takes its files off; the list
-/// ends empty and goes.
-const NOT_YET: &[&str] = &[
-    "core/src/calculator.rs",
-    "core/src/developer_intent.rs",
-    "core/src/developer_memory.rs",
-    "core/src/file_contract.rs",
-    "core/src/frontend_prototype.rs",
-    "core/src/rea_contract.rs",
-    "core/src/rea_intent.rs",
-    "core/src/thinking.rs",
-    "sandbox/src/command_risk.rs",
-    "sandbox/src/recipe.rs",
-    "sandbox/src/runs.rs",
-    "sandbox/src/web.rs",
-    "setup/src/docker_chats.rs",
-    "setup/src/installer_io.rs",
-    "setup/src/native_backup.rs",
-    "setup/src/pin_chat_models.rs",
-    "setup/src/prepare_models.rs",
-    "setup/src/session.rs",
-    "setup/src/setup_diagnostics.rs",
-    "tables/src/lib.rs",
-    "verify/src/delivery.rs",
-    "verify/src/report.rs",
-];
-
 /// Files whose Italian the native app translates where it shows it, guarded by tests/test_i18n.py
 /// instead: the setup window's lines (SetupModel.swift `setupText`, i18n_strings.SETUP_RUST) and the
 /// models' catalog and cloud price lines (`catalogText`, i18n_strings.catalog_keys).
-const APP_TRANSLATES: &[&str] = &["setup/src/prepare_models.rs", "engine/src/pull.rs", "engine/src/downloads.rs", "engine/src/offers.rs", "engine/src/cloud/prices.rs"];
+const APP_TRANSLATES: &[&str] = &[
+    "setup/src/prepare_models.rs",
+    "engine/src/pull.rs",
+    "engine/src/downloads.rs",
+    "engine/src/offers.rs",
+    "engine/src/cloud/prices.rs",
+    // earendel-setup backup and docker-chats: SetupModel.swift `setupLine`/`setupPatterns` translate
+    // their lines (the app also reads them to decide what to show, so they stay as written).
+    "setup/src/native_backup.rs",
+    "setup/src/docker_chats.rs",
+    "setup/src/session.rs",
+];
 
 /// Modules compiled only for tests (`#[cfg(test)] mod x;` in their parent): they never ship.
 const TEST_ONLY: &[&str] = &["host/src/chat_agent/routing_corpus.rs", "data/src/hooks.rs", "setup/src/testing.rs"];
@@ -697,11 +696,11 @@ fn done_files_have_no_untranslated_italian() {
     let (uses, _) = uses(&sources);
     let keys: HashSet<_> = uses.iter().map(|u| u.key.as_str()).collect();
     let mut problems = Vec::new();
-    let shipped: Vec<&str> = sources.iter().map(|s| s.path.as_str()).filter(|p| !TEST_ONLY.contains(p) && !NOT_YET.contains(p) && !APP_TRANSLATES.contains(p)).collect();
+    let shipped: Vec<&str> = sources.iter().map(|s| s.path.as_str()).filter(|p| !TEST_ONLY.contains(p) && !APP_TRANSLATES.contains(p)).collect();
     for path in &shipped {
         let s = sources.iter().find(|s| s.path == *path).unwrap_or_else(|| panic!("missing file {path}"));
         for lit in literals(&s.code) {
-            if !italian_looking(&lit.value) || keys.contains(lit.value.as_str()) {
+            if !italian_looking(&lit.value) || keys.contains(lit.value.as_str()) || pattern(&lit.value) {
                 continue;
             }
             if KEEP.iter().any(|(f, prefix)| f == path && lit.value.starts_with(prefix)) {
