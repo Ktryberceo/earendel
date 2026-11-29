@@ -513,3 +513,30 @@ fn a_node_server_on_a_fixed_port_is_served_on_a_leased_one() {
         assert!(report.stderr.contains("port 3000 is served on 127.0.0.1:"), "{report:?}");
     }
 }
+
+/// Audit 2026-11-29: Python servers had no leased-port help (Node had): Flask on 5000, FastAPI on
+/// 8000 and `python3 -m http.server` failed with EPERM. The same help as Node's, by a sitecustomize
+/// on the run's PYTHONPATH.
+#[test]
+fn a_python_server_on_a_fixed_port_is_served_on_a_leased_one() {
+    let (_temp, _top, mut workspace) = project(Terminal::Protected);
+    let python = [
+        "import http.server, threading, urllib.request",
+        "srv = http.server.HTTPServer(('', 8000), http.server.SimpleHTTPRequestHandler)",
+        "threading.Thread(target=srv.serve_forever, daemon=True).start()",
+        "print(urllib.request.urlopen('http://localhost:8000/notes.txt').read().decode().strip(), srv.server_address[1] != 8000)",
+        "srv.shutdown()",
+        "",
+    ]
+    .join("\n");
+    workspace.write_file("notes.txt", "hello\n").unwrap();
+    workspace.write_file("serve.py", &python).unwrap();
+    let report = sh(&mut workspace, "python3 serve.py");
+    assert_eq!(report.stdout, "hello True\n", "{report:?}");
+    assert!(report.stderr.contains("port 8000 is served on 127.0.0.1:"), "{report:?}");
+    // A program that reads its leased port and binds it on any address is not met by EADDRINUSE.
+    // So is a plain socket (no SO_REUSEADDR of its own) asking for a fixed port on any address.
+    workspace.write_file("leased.py", "import os, socket\np = int(os.environ['EARENDEL_TEST_PORTS'].split(',')[0])\ns = socket.socket()\ns.bind(('0.0.0.0', p))\ns.listen()\nt = socket.socket()\nt.bind(('', 5000))\nt.listen()\nprint(s.getsockname()[1] == p, t.getsockname()[1] != 5000)\n").unwrap();
+    let report = sh(&mut workspace, "python3 leased.py");
+    assert_eq!(report.stdout, "True True\n", "{report:?}");
+}

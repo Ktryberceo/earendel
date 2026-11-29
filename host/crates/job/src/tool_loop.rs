@@ -182,7 +182,7 @@ pub fn failure_signature(output: &str) -> String {
 pub fn listen_note(output: &str) -> Option<&'static str> {
     let denied = output.contains("listen EPERM")
         || (output.contains("Operation not permitted") && ["bind", "listen", "TcpListener", "server_bind"].iter().any(|w| output.contains(w)));
-    denied.then_some("Not a fault of the code: in this sandbox a server may listen only on 127.0.0.1 at the ports listed in the environment variable EARENDEL_TEST_PORTS (three numbers separated by commas), never on port 0 or on a port you choose. Read the port from that variable in the tests (and let the program take its port from PORT or an argument), keeping a default for the person's Mac, where any port works.")
+    denied.then_some("Not a fault of the code: in this sandbox a server may listen only on 127.0.0.1 at the ports listed in the environment variable EARENDEL_TEST_PORTS (three numbers separated by commas). A Node or Python server that asks for another port on 127.0.0.1, localhost or any address is served on one of them (it says which on stderr); a server in another language, or on another address, must take its port from that variable. Read the port from it in the tests (and let the program take its port from PORT or an argument), keeping a default for the person's Mac, where any port works.")
 }
 
 /// A run the sandbox killed at its time limit: it never exited. Collaudo-02b1e52a n3: three `node_test`

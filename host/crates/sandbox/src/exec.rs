@@ -118,6 +118,84 @@ if (leased.length && !net.Server.prototype.__earendelLeased) {\n\
   };\n\
 }\n";
 
+/// The Python side of [`LEASED_PORTS_PRELOAD`] (audit 2026-11-29: Flask on 5000, FastAPI on 8000 and
+/// `python3 -m http.server` failed with EPERM): a `sitecustomize` on the run's PYTHONPATH wraps
+/// `socket.bind` so a port that is not leased (or port 0), on a loopback or any address, is bound on
+/// a free leased port of 127.0.0.1 ([::1] for IPv6), said once on stderr, and `connect` of the same
+/// program to the asked port on a loopback address reaches it; a leased port asked on any address
+/// binds 127.0.0.1, where the host's guard sockets do not answer EADDRINUSE. The project's or the venv's own
+/// sitecustomize is loaded after it.
+const LEASED_PORTS_SITECUSTOMIZE: &str = r#"import os as _os, socket as _socket, sys as _sys
+_leased = [int(p) for p in _os.environ.get('EARENDEL_TEST_PORTS', '').split(',') if p.strip().isdigit()]
+if _leased and not getattr(_socket.socket, '_earendel_leased', False):
+    _bind, _connect, _connect_ex = _socket.socket.bind, _socket.socket.connect, _socket.socket.connect_ex
+    _local = ('', '0.0.0.0', '::', '127.0.0.1', 'localhost', '::1')
+    _mapped, _said = {}, set()
+
+    def _leased_bind(self, address):
+        inet = self.family in (_socket.AF_INET, _socket.AF_INET6) and self.type == _socket.SOCK_STREAM and isinstance(address, tuple) and len(address) >= 2
+        loop = '::1' if self.family == _socket.AF_INET6 else '127.0.0.1'
+        # The host's guard sockets hold the leased ports' wildcard address: a loopback bind beside
+        # them needs SO_REUSEADDR (node sets it on every server), and any address binds loopback.
+        def _share():
+            try:
+                self.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+            except OSError:
+                pass
+        if inet and address[0] in _local and address[1] in _leased:
+            _share()
+            host = loop if address[0] in ('', '0.0.0.0', '::') else address[0]
+            return _bind(self, (host, address[1]) + tuple(address[2:]))
+        if inet and address[0] in _local and isinstance(address[1], int) and address[1] not in _leased:
+            _share()
+            error = None
+            for port in _leased:
+                try:
+                    _bind(self, (loop, port) + tuple(address[2:]))
+                except OSError as e:
+                    error = e
+                    continue
+                if address[1]:
+                    _mapped[address[1]] = port
+                    if address[1] not in _said:
+                        _said.add(address[1])
+                        _sys.stderr.write('earendel: port %d is served on 127.0.0.1:%d in this job (only the ports in $EARENDEL_TEST_PORTS listen here)\n' % (address[1], port))
+                        _sys.stderr.flush()
+                return None
+            raise error
+        return _bind(self, address)
+
+    def _redirect(address):
+        if isinstance(address, tuple) and len(address) >= 2 and address[0] in _local and address[1] in _mapped:
+            return (address[0], _mapped[address[1]]) + tuple(address[2:])
+        return address
+
+    _socket.socket.bind = _leased_bind
+    _socket.socket.connect = lambda self, address: _connect(self, _redirect(address))
+    _socket.socket.connect_ex = lambda self, address: _connect_ex(self, _redirect(address))
+    _socket.socket._earendel_leased = True
+
+def _next_sitecustomize():
+    import importlib.machinery, importlib.util
+    here = _os.path.dirname(_os.path.abspath(__file__))
+    path = [d for d in _sys.path if _os.path.abspath(d or '.') != here]
+    spec = importlib.machinery.PathFinder.find_spec('sitecustomize', path)
+    if spec is not None and spec.loader is not None:
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+_next_sitecustomize()
+"#;
+
+/// Writes [`LEASED_PORTS_SITECUSTOMIZE`] in the run's private folder and gives the PYTHONPATH that
+/// loads it, for a run whose servers listen on leased ports.
+fn leased_python_path(private: &Path) -> io::Result<String> {
+    let folder = private.join("earendel-python");
+    mkdir_private(&folder)?;
+    std::fs::write(folder.join("sitecustomize.py"), LEASED_PORTS_SITECUSTOMIZE)?;
+    Ok(path_text(&folder))
+}
+
 /// `MAX_OUTPUT_BYTES = 32768`: the most a run's stdout (and, separately, stderr) keeps.
 pub const MAX_OUTPUT_BYTES: usize = 32768;
 /// How long the output may still be read after the program ended (`asyncio.wait(drains, timeout=10)`).
@@ -588,6 +666,13 @@ impl Sandbox {
         for (key, value) in &request.probe_env {
             if key.starts_with("EARENDEL_PROBE") {
                 set(&mut environment, key, value.clone());
+            }
+        }
+        // Python servers get the same leased-port help as node's preload (audit 2026-11-29).
+        if request.leased_listen && !request.open && !ports.is_empty() {
+            match leased_python_path(&request.private) {
+                Ok(path) => set(&mut environment, "PYTHONPATH", path),
+                Err(error) => return Ok(unavailable(result, format!("python ports: {error}"))),
             }
         }
         if let Some(config) = &request.cargo_config {
