@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // The stop below may take up to 40 s: say what Earendel is doing meanwhile.
             chat.showStopping()
         }
+        chat.quitting = true
         chat.stopSetup()
         chat.stopProjects {}
         chat.stopShells()
@@ -279,6 +280,14 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
     private var chatAtEdge: NSLayoutConstraint?
     private let root = NSView()
     private var navigationFailures = 0
+    /// The services behind the chat (audit 2026-11-29): what the polls say, the line over the chat,
+    /// and the one automatic restart when the host stops answering.
+    private var serviceWatch = ServiceWatch()
+    private let serviceBanner = ServiceBanner()
+    private var restartingServices = false
+    private var autoRestartTried = false
+    /// Set once the quit goes ahead: the host stops on purpose, nothing restarts it.
+    var quitting = false
     private var setupProcess: Process?
     private var heavyToken = ""
     /// Arc's questions and approvals as cards inside the chat (ChatCards.swift): no native window.
@@ -570,6 +579,9 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         ChatWindow.current = self
         ArcWorkSettings.register()
         arcActivity.openChat = { [weak self] id in self?.openChat(id) }
+        arcActivity.onHealth = { [weak self] code in self?.serviceHealth(code) }
+        serviceBanner.button.target = self
+        serviceBanner.button.action = #selector(restartServicesPressed(_:))
         arcActivity.onConfirmations = { [weak self] cards in self?.chatCards.update(cards) }
         chatCards.onAnswer = { [weak self] card, answer, done in self?.arcActivity.send(card, answer, done) }
         chatCards.onOpen = { [weak self] chat in self?.openChat(chat) }
@@ -762,6 +774,12 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         resizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: window, queue: .main) { [weak self] _ in
             self?.workspaceLayout?.refit()
         }
+        root.addSubview(serviceBanner, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            serviceBanner.topAnchor.constraint(equalTo: view.topAnchor, constant: 12),
+            serviceBanner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            serviceBanner.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -32),
+        ])
         window.contentView = root
         layout.alignToggle(in: window)
         webView = view
@@ -966,6 +984,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         navigationFailures = 0
+        if webView === self.webView, serviceWatch.alarm == nil, !restartingServices { serviceBanner.hide() }
         // A voice the person picked stays theirs when the chat's default changes with the language
         // (Open WebUI drops a choice whose defaultVoice is not the chat's default).
         if webView === self.webView, VoiceSettings.chosenVoice() != nil { webView.evaluateJavaScript(VoiceSettings.chatScript()) }
@@ -993,15 +1012,19 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
             return
         }
         navigationFailures += 1
+        // On the chat, where the person sees it (it went to the hidden setup view before).
         if navigationFailures > 3 {
-            add(!L10n.isEnglish
-                ? L("La chat non risponde. Chiudi la finestra e riaprila.")
-                : "The chat is not responding. Close the window and open it again.")
+            serviceBanner.show(L("La chat non risponde. Riavvia i servizi, o esci e riapri Earendel."), action: L("Riavvia i servizi"))
             return
         }
-        add(!L10n.isEnglish
-            ? L("La chat non risponde. Riprovo.")
-            : "The chat is not responding. Trying again.")
+        if !restartingServices { serviceBanner.show(L("La chat non risponde. Riprovo."), action: nil, busy: true) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + chatReloadDelay(afterFailures: navigationFailures)) { [weak self] in
+            self?.reloadChat()
+        }
+    }
+
+    /// The chat page again, with a fresh sign-in and the startup scripts.
+    private func reloadChat() {
         Task {
             let session = await localSession()
             await MainActor.run {
@@ -1012,6 +1035,58 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                 controller.addUserScript(self.workspaceScript())
                 if let token = session?.token { self.client.token = token }
                 view.load(URLRequest(url: chatURL, cachePolicy: .reloadIgnoringLocalCacheData))
+            }
+        }
+    }
+
+    /// A poll of the host's health line: say on the chat when the host or the chat stops, restart the
+    /// services once by itself when the host is gone, and load the chat again when they are back.
+    private func serviceHealth(_ code: Int) {
+        guard !quitting, !restartingServices else { return }
+        switch serviceWatch.observe(code: code) {
+        case .chatDown?:
+            serviceBanner.show(L("La chat non risponde. Earendel la sta riavviando."), action: L("Riavvia i servizi"))
+        case .hostDown?:
+            if autoRestartTried {
+                serviceBanner.show(L("I servizi di Earendel si sono fermati."), action: L("Riavvia i servizi"))
+            } else {
+                autoRestartTried = true
+                restartServices()
+            }
+        case .back?:
+            autoRestartTried = false
+            serviceBanner.hide()
+            reloadChat()
+        case nil:
+            break
+        }
+    }
+
+    @objc private func restartServicesPressed(_ sender: Any?) {
+        restartServices()
+    }
+
+    /// The preparation again (mac-setup.sh starts only what is down and keeps a live host of the same
+    /// revision), then the chat page. `prepare()` cannot: it stops once the chat is shown.
+    private func restartServices() {
+        guard !restartingServices, !quitting, setupProcess?.isRunning != true else { return }
+        restartingServices = true
+        serviceBanner.show(L("Riavvio i servizi di Earendel…"), action: nil, busy: true)
+        Task {
+            let code = await runPreparation()
+            let up = code == 0 ? await chatIsUp() : false
+            await MainActor.run {
+                self.restartingServices = false
+                guard !self.quitting else { return }
+                if up {
+                    self.serviceWatch = ServiceWatch()
+                    self.autoRestartTried = false
+                    self.navigationFailures = 0
+                    self.serviceBanner.hide()
+                    self.reloadChat()
+                } else {
+                    self.serviceBanner.show(L("Non riesco a riavviare i servizi di Earendel. Riprova, o esci e riapri Earendel."), action: L("Riprova"))
+                }
             }
         }
     }
@@ -1297,6 +1372,8 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     private var seenJob: Int?
     /// Opens a chat by id when the person clicks a notification.
     var openChat: ((String) -> Void)?
+    /// Every poll's status code (0 for no reply): the window watches the services with it.
+    var onHealth: ((Int) -> Void)?
 
     /// The turns running at the last poll, for the question before a quit.
     var runningTurns: Int { state.running }
@@ -1325,6 +1402,7 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.polling = false
+                self.onHealth?(code)
                 self.apply(running)
             }
         }.resume()
@@ -2942,5 +3020,65 @@ extension ChatWindow {
                 if code == 200 { self?.webView?.reload() }
             }
         }
+    }
+}
+
+/// The line over the chat when the services behind it stop (audit 2026-11-29): what happened, a
+/// spinner while Earendel works on it, and a button when the person can do something.
+final class ServiceBanner: NSView {
+    private let label = NSTextField(wrappingLabelWithString: "")
+    private let spinner = NSProgressIndicator()
+    let button = NSButton(title: "", target: nil, action: nil)
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.borderWidth = 1
+        label.font = .systemFont(ofSize: 13)
+        label.textColor = .labelColor
+        label.maximumNumberOfLines = 3
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        button.bezelStyle = .rounded
+        let line = NSStackView(views: [spinner, label, button])
+        line.spacing = 10
+        line.alignment = .centerY
+        line.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        line.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(line)
+        NSLayoutConstraint.activate([
+            line.leadingAnchor.constraint(equalTo: leadingAnchor), line.trailingAnchor.constraint(equalTo: trailingAnchor),
+            line.topAnchor.constraint(equalTo: topAnchor), line.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        setAccessibilityRole(.group)
+        isHidden = true
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.borderColor = NSColor.systemOrange.cgColor
+    }
+
+    /// `action` names the button (nil hides it); `busy` turns the spinner.
+    func show(_ text: String, action: String?, busy: Bool = false) {
+        label.stringValue = text
+        setAccessibilityLabel(text)
+        button.title = action ?? ""
+        button.isHidden = action == nil
+        spinner.isHidden = !busy
+        if busy { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
+        if isHidden { NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [.announcement: text]) }
+        isHidden = false
+    }
+
+    func hide() {
+        spinner.stopAnimation(nil)
+        isHidden = true
     }
 }

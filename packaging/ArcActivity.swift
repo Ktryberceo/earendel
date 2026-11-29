@@ -48,6 +48,60 @@ struct ArcActivity {
     }
 }
 
+/// What changed in the services behind the chat, from the host's health line.
+enum ServiceEvent: Equatable {
+    /// The host answers 503: it lives, the chat behind it does not (the host restarts it).
+    case chatDown
+    /// No health line from the host: it stopped.
+    case hostDown
+    /// Both answer again after one of the above.
+    case back
+}
+
+/// Turns `GET /earendel/task-loop` replies (status code, 0 for none) into what the window shows
+/// (audit 2026-11-29: a host or chat that died mid-session went unseen). Pure for ArcActivityCheck.
+struct ServiceWatch {
+    /// Polls that may miss in a row before it counts (about 15 s at 5 s each: a sleep, a busy Mac).
+    static let downAfter = 3
+
+    private var hostMisses = 0
+    private var chatMisses = 0
+    /// The state last reported; nil while everything answers.
+    private(set) var alarm: ServiceEvent?
+
+    /// The event when the state changes, nil otherwise.
+    mutating func observe(code: Int) -> ServiceEvent? {
+        switch code {
+        case 200:
+            hostMisses = 0
+            chatMisses = 0
+            guard alarm != nil else { return nil }
+            alarm = nil
+            return .back
+        case 503:
+            hostMisses = 0
+            chatMisses += 1
+            return raise(.chatDown, when: chatMisses >= Self.downAfter)
+        default:
+            chatMisses = 0
+            hostMisses += 1
+            return raise(.hostDown, when: hostMisses >= Self.downAfter)
+        }
+    }
+
+    private mutating func raise(_ event: ServiceEvent, when due: Bool) -> ServiceEvent? {
+        guard due, alarm != event else { return nil }
+        alarm = event
+        return event
+    }
+}
+
+/// Seconds before the chat page is loaded again after its `failures`-th failed load: doubling, up to
+/// the 30 s the host's chat supervisor may take to bring the chat back.
+func chatReloadDelay(afterFailures failures: Int) -> TimeInterval {
+    min(30, pow(2, Double(max(1, failures))))
+}
+
 /// Whether quitting Earendel asks first. The host and the engine stop with the app, so every running
 /// turn ends with it; «Riavvia ora» does not ask (its new copy already waits for this one to go).
 func quitNeedsQuestion(runningTurns: Int, relaunching: Bool) -> Bool {

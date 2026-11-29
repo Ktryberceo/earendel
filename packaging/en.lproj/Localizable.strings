@@ -1430,7 +1430,12 @@
 "La verifica può partire quando la chat è pronta." = "The check can start when the chat is ready.";
 "Earendel" = "Earendel";
 "Non riesco ad avviare la preparazione." = "I cannot start the setup.";
-"La chat non risponde. Chiudi la finestra e riaprila." = "The chat is not answering. Close the window and open it again.";
+"La chat non risponde. Riavvia i servizi, o esci e riapri Earendel." = "The chat is not answering. Restart the services, or quit and reopen Earendel.";
+"La chat non risponde. Earendel la sta riavviando." = "The chat is not answering. Earendel is restarting it.";
+"I servizi di Earendel si sono fermati." = "Earendel's services have stopped.";
+"Riavvia i servizi" = "Restart services";
+"Riavvio i servizi di Earendel…" = "Restarting Earendel's services…";
+"Non riesco a riavviare i servizi di Earendel. Riprova, o esci e riapri Earendel." = "Earendel's services could not be restarted. Try again, or quit and reopen Earendel.";
 "La chat non risponde. Riprovo." = "The chat is not answering. Trying again.";
 "Scegli dove salvare il file." = "Choose where to save the file.";
 "Choose where to save the file." = "Choose where to save the file.";
