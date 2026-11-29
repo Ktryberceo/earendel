@@ -61,7 +61,7 @@ use super::testing::{host_slow, host_with, ok, quiet_services, run, scratch, Cal
 use super::turns::{begin_turn, cancel_turns, single_forward, stop_window};
 use super::view::Headers;
 use super::{monotonic, Res};
-use earendel_core::reasoning::{self, CANCELLED, EXPIRED};
+use earendel_core::reasoning::{CANCELLED, EXPIRED};
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
