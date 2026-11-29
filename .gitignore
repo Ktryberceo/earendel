@@ -6,7 +6,6 @@ dist/
 *-accesso.txt
 # Sealed requests of the human test gate: kept out of the public repository
 /bench/gate/
-searxng/settings.yml
 .DS_Store
 backups/
 backup.key
