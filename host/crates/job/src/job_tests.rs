@@ -4659,3 +4659,30 @@ fn number_and_boolean_arguments_are_taken_as_their_text() {
     let detail = py::str_of(error.attr("detail").unwrap_or(&Value::Null));
     assert!(detail.contains("command"), "names the argument: {detail}");
 }
+
+/// Audit 2026-11-29 (collaudo-02b1e52a n3 and n5 journals): write_file build/test_server.js came back
+/// `{"ok":false,"reason":"restricted_file"}` and nothing else, while other tools tell the model to keep
+/// test data under build/; `./src/main.py` and a file over the size limit got bare codes too. Each
+/// refusal now says what happened and what to do, and a leading ./ is simply dropped.
+#[test]
+fn a_refused_write_says_why_and_what_to_do() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let build = guarded(&job, &h, "write_file", json!({"path": "build/test_data.txt", "content": "a,b\n"}), 1);
+    assert_eq!(build["reason"], json!("restricted_file"), "{build}");
+    let detail = py::str_of(&build["detail"]);
+    assert!(detail.contains("build/") && detail.contains("run_command") && detail.contains(".env"), "{detail}");
+    let dotted = guarded(&job, &h, "write_file", json!({"path": "./util.py", "content": "X = 1\n"}), 2);
+    assert_eq!(dotted["ok"], json!(true), "{dotted}");
+    assert!(ws.files.lock().unwrap().contains_key("util.py"));
+    let big = guarded(&job, &h, "write_file", json!({"path": "data.py", "content": "x".repeat(200 * 1024)}), 3);
+    assert_eq!(big["ok"], json!(false), "{big}");
+    assert!(big.to_string().contains("at most 128 KiB") && big.to_string().contains("split"), "{big}");
+    let outside = guarded(&job, &h, "write_file", json!({"path": "../x.py", "content": "1\n"}), 4);
+    assert_eq!(outside["reason"], json!("unsafe_path"), "{outside}");
+    assert!(py::str_of(&outside["detail"]).contains("relative"), "{outside}");
+}

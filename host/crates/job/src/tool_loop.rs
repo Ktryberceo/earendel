@@ -1757,6 +1757,20 @@ impl Job {
                 s(&format!("The argument `{key}` must be one text value, not an object or a list. Send the same call with `{key}` as a string.")),
             ));
         }
+        // «./src/main.py» names the same file as «src/main.py»: the leading ./ is dropped, not refused
+        // as unsafe_path (audit 2026-11-29), before the repeat guard and the writer see the path.
+        if matches!(name, "write_file" | "apply_edit" | "read_file" | "delete_file" | "notebook_edit") {
+            if let Some(path) = arguments.get("path").and_then(Value::as_str) {
+                let mut trimmed = path;
+                while let Some(rest) = trimmed.strip_prefix("./") {
+                    trimmed = rest.trim_start_matches('/');
+                }
+                if trimmed.len() != path.len() && !trimmed.is_empty() {
+                    let trimmed = trimmed.to_string();
+                    py::set(&mut arguments, "path", s(&trimmed));
+                }
+            }
+        }
         Ok(arguments)
     }
 
@@ -1897,6 +1911,37 @@ impl Job {
         Ok(row)
     }
 
+    /// What a writer's refusal code means and what to do next, in plain words (audit 2026-11-29: the
+    /// model read `restricted_file` alone and tried other names for several slow turns). None for a
+    /// code that needs no sentence.
+    pub fn write_refusal_detail(&self, reason: &str) -> Option<String> {
+        let cfg = self.cfg();
+        Some(match reason {
+            "restricted_file" => {
+                let build = if self.a().shell {
+                    "a file under build/ (test data, scratch output) is made with run_command, for example mkdir -p build/data && printf 'a,b\\n' > build/data/sample.csv"
+                } else {
+                    "files under build/ are written by your program when it runs"
+                };
+                format!("write_file does not write there: build/, hidden or secret-looking names (.env, keys, tokens), node_modules, target, __pycache__ and .earendel are kept for commands and for the host. Keep sources elsewhere in the project; {build}.")
+            }
+            "unsafe_path" => "Give a path relative to the project folder, such as src/main.py: no leading /, no .., no ':'.".to_string(),
+            "file_too_large" => format!("One file may hold at most {} KiB: split it into smaller files.", cfg.ws.max_file_bytes / 1024),
+            "source_limit" => format!(
+                "The project would pass its limits ({} files, {} KiB of sources in all): delete files you no longer need, or keep this one smaller.",
+                cfg.ws.max_files,
+                cfg.ws.max_source_bytes / 1024
+            ),
+            "edit_version_mismatch" => "The file changed since this edit was prepared: read it again, then send the edit on its current text.".to_string(),
+            "edit_file_missing" => "That file does not exist yet: create it with write_file.".to_string(),
+            "project_path_alias" | "project_path_conflict" => {
+                "Another file or folder already has this name in different capitals, or a file stands where this path needs a folder: use the path exactly as list_files shows it.".to_string()
+            }
+            "workspace_busy" => "A command is still using the project: wait for it (command_status) or stop it, then try again.".to_string(),
+            _ => return None,
+        })
+    }
+
     pub fn write(&self, h: &Host<'_>, plan: &Value) -> JR<Option<Value>> {
         let support = self.st().support.clone();
         let cfg = self.cfg();
@@ -1907,6 +1952,14 @@ impl Job {
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
                 if let Some(detail) = error.attr("plan_error") {
                     py::set(&mut failure, "detail", detail.clone());
+                    // A content over the size of one file is caught by the plan's own limits.
+                    if get(detail, "reason").as_str() == Some("limit_exceeded") && py::str_of(get(detail, "field")).ends_with(".content") {
+                        if let Some(hint) = self.write_refusal_detail("file_too_large") {
+                            py::set(&mut failure, "hint", s(&hint));
+                        }
+                    }
+                } else if let Some(detail) = self.write_refusal_detail(error.message()) {
+                    py::set(&mut failure, "detail", s(&detail));
                 }
                 return Ok(Some(failure));
             }
@@ -3065,7 +3118,11 @@ impl Job {
             Err(error) if error.is("OSError") || error.is("ValueError") => {
                 let reason = error.message().to_string();
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
-                return Ok(dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]));
+                let mut failure = dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]);
+                if let Some(detail) = self.write_refusal_detail(&reason) {
+                    py::set(&mut failure, "detail", s(&detail));
+                }
+                return Ok(failure);
             }
             Err(error) => return Err(error),
         }
