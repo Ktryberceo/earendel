@@ -42,6 +42,16 @@ failure() {
   printf 'EARENDEL_FAILURE\t%s\n' "$1" >&2
 }
 
+# How a failure tells the person to try again: the app's window has a Riprova button (closing the
+# window quits the app); from a terminal there is no button.
+again() {
+  if [ -n "${EARENDEL_WINDOW:-}" ]; then
+    printf 'premi Riprova'
+  else
+    printf 'avvia di nuovo Earendel'
+  fi
+}
+
 phase check "Controllo questo Mac."
 
 trap 'note "Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato."' ERR
@@ -314,10 +324,28 @@ ensure_engine() {
   if engine_is_up; then
     return 0
   fi
-  if curl -sf -o /dev/null --max-time 3 http://127.0.0.1:11434/api/version; then
-    failure "Ollama è aperto e usa la porta del motore integrato. Chiudi Ollama e fai di nuovo doppio clic su Earendel."
-    exit 1
+  # The embedded engine's port is fixed at 11434, the one Ollama uses: with another program on it
+  # the engine cannot start. Say which program, what to do and how to try again, before starting an
+  # engine that could only fail to bind. An earendel-engine still starting is not another program.
+  local pid="" holder="" retry
+  pid="$(lsof -nP -t -iTCP:11434 -sTCP:LISTEN 2>/dev/null | head -n 1 || true)"
+  if [ -n "$pid" ]; then
+    holder="$(ps -p "$pid" -o comm= 2>/dev/null || true)"
+    holder="${holder##*/}"
   fi
+  case "$holder" in
+    earendel-engine) ;;
+    [Oo]llama*|"")
+      if [ -n "$holder" ] || curl -sf -o /dev/null --max-time 3 http://127.0.0.1:11434/api/version; then
+        retry="$(again)"
+        failure "Ollama è aperto e usa la porta 11434, che serve al motore di Earendel. Esci da Ollama dalla sua icona nella barra dei menu e ${retry}."
+        exit 1
+      fi ;;
+    *)
+      retry="$(again)"
+      failure "La porta 11434, che serve al motore di Earendel, è usata da ${holder} (pid ${pid}). Chiudi quel programma e ${retry}."
+      exit 1 ;;
+  esac
   note "Avvio il motore integrato."
   local support="${HOME}/Library/Application Support/Earendel"
   mkdir -p "$support"
