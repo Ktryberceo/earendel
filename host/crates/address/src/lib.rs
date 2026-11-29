@@ -100,11 +100,13 @@ pub fn with_port(url: &str, port: u16) -> Option<String> {
 /// What to do with the chat's saved Ollama connections so that Earendel's entry names the engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Follow {
-    /// An entry already names the engine's port: nothing to write.
+    /// An entry already names the engine's port, and Earendel's is that one or unknown: nothing to
+    /// write.
     Keep,
     /// Entry `i` is Earendel's, on an old port: give it the engine's port.
     Replace(usize),
-    /// No local entry at all: the engine's address is added.
+    /// No entry is Earendel's (none local, or none on the port the chat was given): the engine's
+    /// address is added (the native chat; Docker adds nothing, as before).
     Add,
 }
 
