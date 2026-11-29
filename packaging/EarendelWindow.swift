@@ -1439,7 +1439,8 @@ final class ArcActivityWatcher: NSObject, UNUserNotificationCenterDelegate {
     /// (`key`, the same on every send of that card, so the host knows a repeat); `done` gets the
     /// host's status (0 when it did not answer) and its reply.
     func send(_ card: Confirmation, _ answer: CommandAnswer, key: String, _ done: @escaping (Int, [String: Any]?) -> Void) {
-        var (path, body) = card.answer(answer)
+        let (path, base) = card.answer(answer)
+        var body = base
         body["answer_id"] = key
         var request = URLRequest(url: URL(string: "http://127.0.0.1:47321" + path)!)
         request.httpMethod = "POST"
