@@ -2,30 +2,30 @@
 
 Status: study only, 2026-10-30. No product code changed. Nothing was run against a provider:
 no keys, no paid calls, no GPU. Every claim cites the code (`path:line`) or an official page;
-where a claim could not be checked it says **non verificato**.
+where a claim could not be checked it says **not verified**.
 
-## Riassunto per Giuseppe
+## Summary for Giuseppe
 
-- Oggi Earendel non usa modelli cloud: Open WebUI ha la connessione OpenAI spenta e l'host Rust
-  parla solo con Ollama sul Mac.
-- Hermes supporta decine di provider, con chiavi in file protetti ma non cifrati, fallback fra
-  provider e un modello diverso per ogni compito secondario. Non sceglie il modello da solo in
-  base alla difficoltà del compito.
-- Open WebUI 0.11.4 saprebbe già collegarsi a OpenAI e ad Anthropic, ma salva le chiavi in chiaro
-  nel suo database. Inoltre i suoi compiti di sfondo possono mandare al cloud anche le chat locali.
-  Per questo non conviene usarlo per il cloud.
-- Proposta: un unico «cancello» nel motore Rust, dove arrivano già tutte le richieste ai modelli.
-  Un modello cloud diventa un nome in più nell'elenco, per esempio
-  `cloud/anthropic/claude-sonnet-5-5`, e il resto dell'app non cambia.
-- Le chiavi vanno nel Portachiavi di macOS, mai in un file.
-- Il cloud è spento finché tu non lo accendi. Ogni volta che dei dati escono dal Mac lo dice
-  chiaramente, e i file di un progetto escono solo con il tuo consenso per quel progetto.
-- Se il cloud non risponde si torna al modello locale. Non succede mai il contrario in automatico.
-- C'è un tetto di spesa giornaliero, e i risultati cloud non si mescolano mai ai punteggi locali.
+- Today Earendel uses no cloud models: Open WebUI has its OpenAI connection off and the Rust host
+  talks only to Ollama on the Mac.
+- Hermes supports dozens of providers, with keys in protected but unencrypted files, fallback between
+  providers and a different model for each secondary task. It does not pick the model by itself
+  from the difficulty of the task.
+- Open WebUI 0.11.4 could already connect to OpenAI and Anthropic, but it stores keys in clear text
+  in its database. Its background tasks can also send local chats to the cloud. That is why it is
+  not a good fit for the cloud.
+- Proposal: a single «gate» in the Rust engine, where every model request already arrives. A cloud
+  model becomes one more name in the list, for example `cloud/anthropic/claude-sonnet-5-5`, and the
+  rest of the app does not change.
+- Keys go in the macOS Keychain, never in a file.
+- The cloud is off until you turn it on. Every time data leaves the Mac it says so clearly, and a
+  project's files leave only with your consent for that project.
+- If the cloud does not answer, the local model takes over. The reverse never happens automatically.
+- There is a daily spending cap, and cloud results are never mixed with local scores.
 
 ## 1. How Hermes Agent handles providers (v0.22.5, commit bf0203a7, MIT)
 
-Source: the release tarball verified in `docs/research/hermes-agent/ecosystem.md`. Paths are
+Source: the release tarball, checksum verified on 2026-10-26. Paths are
 relative to the source root. The description is neutral; each choice fits Hermes's own goal, a
 general agent for many messaging and cloud setups.
 
@@ -80,7 +80,7 @@ general agent for many messaging and cloud setups.
   (`fallback-providers.md:150-152`). The backoff is `min(60·2^n, 14400)` s
   (`agent/fallback_cooldown.py:69`).
 - Any entry may be local or cloud, so fallback can go either way (`fallback-providers.md:105-119`).
-  A warning specific to local → cloud fallback: **non verificato** (none found).
+  A warning specific to local → cloud fallback: **not verified** (none found).
 
 **Choosing a model per task**
 - Each auxiliary task has its own `auxiliary.<task>.{provider,model,…}`, with `auto` meaning the
@@ -98,8 +98,8 @@ general agent for many messaging and cloud setups.
   (`hermes_cli/model_data_policy_guard.py:1-30`).
 - A `no_training`/`zero_retention` requirement fails without fallback
   (`agent/error_classifier.py:873-875`).
-- A global "local only" switch or a per-request "data leaves the machine" notice: **non
-  verificato** (none found).
+- A global "local only" switch or a per-request "data leaves the machine" notice: **not
+  verified** (none found).
 - Prices come from models.dev (`agent/usage_pricing.py:15-25`). A confirmation is asked above
   $20/M input or $100/M output tokens (`hermes_cli/model_cost_guard.py:7-8`).
 - No spend limit for model tokens was found. `spend_limit` covers MCP tool costs only
@@ -140,7 +140,7 @@ Source: the `open-webui==0.11.4` wheel as bundled in a 0.3.x build (`open_webui/
   - `ENABLE_OPENAI_API: "false"` (`docker-compose.yml:84`).
   - Persistent config is left on (the default), so an admin could enable a cloud connection from
     the admin UI, and the database row would win. Whether the current database already has such
-    a row: **non verificato**.
+    a row: **not verified**.
   - The host proxy only refuses non-local *chat upstreams* (`host/crates/host/src/task_loop/http.rs:242-276`).
     It would not see a call Open WebUI makes to a provider.
   - The host's router uses a fixed list of chat models and replaces any other name with the
@@ -195,11 +195,11 @@ Source: the `open-webui==0.11.4` wheel as bundled in a 0.3.x build (`open_webui/
 - Earendel signs `earendel-host` in `Contents/Resources` with Developer ID and hardened runtime,
   with no entitlements (`scripts/build-mac-app.sh:134-137`). It has no provisioning profile today.
 - Whether a Developer ID provisioning profile can authorize `keychain-access-groups` for this
-  binary: **non verificato**. Obtaining a profile is an Apple-account step for the founder (AGENTS.md §5).
+  binary: **not verified**. Obtaining a profile is an Apple-account step for the founder (AGENTS.md §5).
 - Rust: `security-framework` 3.7.0, MIT OR Apache-2.0 (crates.io), wraps SecItem. It is not in
   `host/Cargo.lock` today.
 - How the file-based keychain's access list behaves when a new signed build of `earendel-host`
-  reads an item an older build created (silent read or a prompt): **non verificato**. It needs a
+  reads an item an older build created (silent read or a prompt): **not verified**. It needs a
   test with two signed builds.
 
 | | Keychain (file-based, then data protection) | File 0600 (Hermes, the current `web-search-key`) | Encrypted file |
@@ -256,7 +256,7 @@ account per provider.
    - Anthropic: retained API data "is never used for model training without your express
      permission"; ZDR on request
      ([Anthropic](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention)).
-   - Anthropic's standard retention period: **non verificato** here.
+   - Anthropic's standard retention period: **not verified** here.
 
 ## 6. Recommendation
 
@@ -273,7 +273,7 @@ the privacy rules above.**
 - **Native protocols.**
   - Anthropic Messages: Anthropic's own page advises against its OpenAI layer for production.
   - OpenAI Chat Completions, which most other providers also accept. Each further provider's
-    compatibility: **non verificato** until tested.
+    compatibility: **not verified** until tested.
   - The facade's `translate.rs` is the model for both adapters.
 - **Keychain over files**, for the reasons in §4.
 - **No dependence on Open WebUI internals** that keep keys in plain text and can send data out
@@ -308,7 +308,7 @@ the privacy rules above.**
      `engine.log`, `task-loop.log`, the journal, `webui.db`/Postgres `config`, `.earendel/`;
    - a release build refuses `EARENDEL_CLOUD_KEY_FILE`.
 4. Keychain: an item is created with the expected service, account and accessibility. A second
-   signed build reads it, and whether a prompt appears is recorded (closes the **non verificato**
+   signed build reads it, and whether a prompt appears is recorded (closes the **not verified**
    in §4).
 5. Consent: a job on a project without `cloud_consent` and a cloud model runs locally, says why,
    and sends nothing out. With consent it sends, and writes one `egress` record per call.
@@ -373,7 +373,7 @@ Open points to check at the first run:
    `Cargo.lock` line (the crate was already locked through rustls-platform-verifier).
 2. Open WebUI 0.11.4 must accept the rewritten `model` (`cloud/...`) for a chat whose saved model is
    local: the engine lists the cloud names in `/api/tags`, but the chat's model menu is pinned by
-   `pin_chat_models`. **Non verificato.**
+   `pin_chat_models`. **Not verified.**
 3. Whether a second signed build of `earendel-engine` reads the Keychain item without a prompt
-   (§4). **Non verificato.**
+   (§4). **Not verified.**
 

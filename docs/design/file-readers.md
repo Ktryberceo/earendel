@@ -6,23 +6,22 @@ Measurements in §5 come from the tests in `host/crates/media/tests/`, `host/cra
 and a by-hand run noted there. No model, app or live suite was run: whisper and the vision model are
 fakes in every test.
 
-## Riassunto per Giuseppe
+## Summary for Giuseppe
 
-- Arc ora legge **registrazioni audio** (mp3, m4a, wav, aac, flac, aiff, caf): le decodifica con
-  AVFoundation di macOS, le taglia in pezzi da 2 minuti nei momenti di silenzio e le fa trascrivere
-  dal whisper.cpp già incluso nell'app. Risultato: trascrizione con i tempi `[mm:ss]` e la lingua.
-- Arc legge **video** (mp4, mov, m4v): la traccia audio come sopra, più fino a 8 fotogrammi chiave
-  presi dove l'immagine cambia, descritti dal modello visivo locale (qwen3-vl). Nessun ffmpeg: solo
-  AVFoundation.
-- Arc legge i **PDF scansionati**: una pagina senza testo passa al riconoscimento del testo di macOS
-  (Vision, italiano e inglese). Anche `view_image` nei lavori ora dà il testo esatto dell'immagine.
-- Tutto resta sul Mac, niente da scaricare: un piccolo programma Swift (`earendel-media`) usa i
-  framework di Apple. Un file viene letto una volta sola e la lettura resta in cache.
-- In chat l'allegato arriva già trascritto; nei lavori `read_file` restituisce la trascrizione per
-  pagine. Stessa lettura per modelli locali e cloud (è testo).
-- Poi (§6): posta e calendari (.eml, .mbox, .ics, .vcf), vecchi formati di testo con `textutil`
-  di macOS (.doc, .rtf, .odt, .webarchive) ed ePub, archivi zip/tar.gz (elenco e file leggibili, con
-  limiti), JSON/JSONL/Parquet/SQLite come tabelle per `query_table`.
+- Arc now reads **audio recordings** (mp3, m4a, wav, aac, flac, aiff, caf): it decodes them with
+  macOS's AVFoundation, cuts them into 2-minute pieces at moments of silence and has them transcribed
+  by the whisper.cpp already in the app. Result: a transcript with `[mm:ss]` times and the language.
+- Arc reads **videos** (mp4, mov, m4v): the audio track as above, plus up to 8 key frames taken where
+  the picture changes, described by the local vision model (qwen3-vl). No ffmpeg: only AVFoundation.
+- Arc reads **scanned PDFs**: a page without text goes to macOS's text recognition (Vision, Italian
+  and English). `view_image` in jobs now also gives the image's exact text.
+- Everything stays on the Mac, nothing to download: a small Swift program (`earendel-media`) uses
+  Apple's frameworks. A file is read only once and the reading stays in a cache.
+- In the chat the attachment arrives already transcribed; in jobs `read_file` returns the transcript
+  by pages. The same reading for local and cloud models (it is text).
+- Next (§6): mail and calendars (.eml, .mbox, .ics, .vcf), old text formats with macOS's `textutil`
+  (.doc, .rtf, .odt, .webarchive) and ePub, zip/tar.gz archives (listing and readable files, with
+  limits), JSON/JSONL/Parquet/SQLite as tables for `query_table`.
 
 ## 1. What the reference agents read today
 

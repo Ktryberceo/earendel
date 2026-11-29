@@ -191,7 +191,7 @@ small-step loop is what makes Heavy work; which implementation of it matters les
 **Medium (`qwen3.8:27b-q4_K_M`).** Medium is correct on both cases with Earendel's
 own actors (plan actor fastest, tool loop also correct). Of the agents, Goose was
 correct on both cases (U05 certified end to end), OpenCode certified U05, and Codex
-was too slow on U04 (no file in about an hour) though correct on U05. OpenCode
+wrote no file on U04 within about an hour, though it was correct on U05. OpenCode
 reached U04 on Medium only after its client timeouts were raised, and then failed
 one of its own strict tests when time ran out.
 
@@ -201,15 +201,15 @@ one of its own strict tests when time ran out.
    larger context, a per-requirement checklist, and the rule that a claim
    contradicted by executed host tests cannot reject.
 2. **Actor per model.** Heavy: a small-step loop. Earendel's own tool loop is fastest
-   and has no extra binary; Goose is the best external alternative. Medium: keep the
+   and has no extra binary; of the external agents, Goose fits Earendel best. Medium: keep the
    plan actor for single-file programs, and a small-step loop (own tool loop or
    Goose) as fallback when it fails.
 3. **External agent of choice: Goose.** Apache-2.0, a single Rust binary that
    re-signs normally, worked offline on every case, and had the best Medium results
    (complete, correct U04 and certified U05). OpenCode is a close second (MIT,
    certified Medium U05) but needs a longer client timeout on Medium and is a Bun
-   binary, whose hardened-runtime entitlements are still unverified. Codex was too
-   slow on Medium U04.
+   binary, whose hardened-runtime entitlements are still unverified. Codex wrote no
+   file on Medium U04 within the hour.
 
 ## Open problems
 

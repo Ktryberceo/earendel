@@ -1,18 +1,18 @@
 # External dependencies of Earendel (inventory 2026-10-29)
 
-**Sintesi per Giuseppe.** Ho contato 27 risorse esterne di cui Earendel 0.3.0 ha bisogno, verificate
-leggendo il codice e con `otool -L`, `which` e l'elenco dei processi su questo Mac. I binari dell'app
-(`Earendel`, `earendel-host`, `earendel-migrate`, il Python incluso) usano solo librerie di macOS:
-l'app in sé è già autonoma. Dipendono invece dalla rete o da programmi installati a parte:
-l'installazione (Docker Desktop, Ollama, quattro immagini Docker, circa 56 GB di modelli), la chat
-(Open WebUI, Postgres, Qdrant, SearXNG in Docker) e soprattutto le build di Arc, che prendono Node e
-ffmpeg da Homebrew, Rust da rustup e clang, lo SDK e swiftc dagli strumenti di Apple.
-Tre sessioni lavorano già su motore, chat e ricerca web. In questa ho tolto la dipendenza delle build
-da Homebrew e rustup: un pacchetto di strumenti offline (Node 24.19.0, Rust 1.97.1, ffmpeg 9.0.2,
-con checksum fissati, circa 0,9 GB) che l'host usa per primo. Restano esterni: gli strumenti di
-Apple (non redistribuibili: vanno nel kit offline come pacchetto scaricato da te), i mirror di crate,
-wheel e npm (progetto pronto qui sotto, va riaperto `cargo` nella sandbox) e quello che coprono le
-altre tre sessioni. Il progetto dell'installatore offline è in [installer.md](installer.md).
+**Summary for Giuseppe.** I counted 27 external resources Earendel 0.3.0 needs, checked by
+reading the code and with `otool -L`, `which` and the process list on this Mac. The app's binaries
+(`Earendel`, `earendel-host`, `earendel-migrate`, the bundled Python) use only macOS libraries: the
+app itself is already self-contained. What depends on the network or on separately installed
+programs is the installation (Docker Desktop, Ollama, four Docker images, about 56 GB of models), the
+chat (Open WebUI, Postgres, Qdrant, SearXNG in Docker) and above all Arc's builds, which take Node and
+ffmpeg from Homebrew, Rust from rustup and clang, the SDK and swiftc from Apple's tools.
+Three sessions are already working on the engine, the chat and web search. In this one I removed the
+builds' dependency on Homebrew and rustup: an offline tools package (Node 24.19.0, Rust 1.97.1,
+ffmpeg 9.0.2, with pinned checksums, about 0.9 GB) that the host uses first. Still external: Apple's
+tools (not redistributable: they go into the offline kit as a package you download), the crate,
+wheel and npm mirrors (project ready below; `cargo` must be reopened in the sandbox) and what the
+other three sessions cover. The offline installer's project is in [installer.md](installer.md).
 
 ## How this was checked
 

@@ -165,11 +165,9 @@ In this session: the task-loop agent (task_loop + `earendel-host`), the GPU benc
 - **D9 — host HTTP bodies are bounded while reading** (64 KiB steps; `read_limit` like
   `response.read(n)`, else 64 MiB, 1 MiB for error bodies). Python's `json.load(response)` reads
   without bound. Every host child spawns through `earendel_sandbox::ffi::spawn`, never
-  `std::process::Command` (fd leaks, review L1).
-- **D10 — security review fixes stricter than Python** (H1 stages readable after a rename, M1 sweep
-  evasion, M2 preview/API leases unguarded on the LAN, L2, L4, L5): hardening agent running; each
-  change listed in the review's "Fixes (D10)" section. The Python host on main has H1/M1/M2 too
-  (shared notes).
+  `std::process::Command` (a finding of the sandbox review).
+- **D10 — security review fixes stricter than Python** (findings of the 2026-10-25 sandbox review):
+  hardening agent running; each change tested in `host/crates/sandbox/tests/d10_hardening.rs`.
 
 - **D11 — external agents (opt-in prototype) hardened beyond Python**: the automated review of
   `331522a8` found symlink/TOCTOU reads and writes, an agent-writable SBPL profile, log re-reads by
@@ -332,7 +330,7 @@ Order: F2+F3, F4, F5, F6, each measured on the S2 task list on the Rust host. Th
 frozen as the rollback, with today's acceptance.
 
 Main-side work to mirror once it lands on `main` (main session, founder decisions 2026-10-26,
-direction from docs/research/hermes-agent/README.md on main), one main-sync per merge in SYNC.md:
+direction from the Hermes Agent study of 2026-10-26), one main-sync per merge in SYNC.md:
 - session A: skills learned from host-verified jobs (new module + hook in `developer_tools.py`),
   usage tracking, archive instead of delete, `skill_learning` setting;
 - session C: `prepare_models.py` readiness check (a short real answer, not only preload), model

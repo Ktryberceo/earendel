@@ -30,3 +30,4 @@ __pycache__/
 !tests/rust_port/data/
 .ops/
 /scripts/offline-packages/cargo/target/
+/.claude/

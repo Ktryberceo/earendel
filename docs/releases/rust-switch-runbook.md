@@ -100,7 +100,7 @@ Its setup still warms Light/Medium on the live Ollama, so that is a GPU-block st
 
 `git merge --no-ff rust/migration` from main `e01cbad9` (merge base `f39aa90f`, rust/migration 184
 commits ahead, main 3 ahead): **0 conflicts**, 1 s. The two sides touched disjoint files: main changed
-`ROADMAP.md`, `docs/research/fine-tuning/{GUIDA,tinker-plan}.md`, `training/build_dataset.py`,
+`ROADMAP.md`, `docs/research/fine-tuning/{GUIDE,tinker-plan}.md`, `training/build_dataset.py`,
 `training/tinker_sft.py`, `tests/test_training_dataset.py`; rust/migration changed `.gitignore`,
 `docs/LEARNINGS.md`, `scripts/{build-mac-app,check,mac-setup}.sh` and added 552 files. No
 check.sh additions were needed: rust/migration's `check.sh` already runs `rust-host`
@@ -288,7 +288,6 @@ is the product.
 -| `tests/` | Test suite (`scripts/check.sh` runs all of it) |
 +| `tests/` | Test suite (`scripts/check.sh` runs all of it); `tests/rust_port/` holds the differentials and shims that run the Python tests against Rust |
  | [docs/releases/](docs/releases/) | Release notes per version |
- | [docs/archive/](docs/archive/) | Superseded process and evidence, read-only history |
  
  ## 9. Runtime facts
  

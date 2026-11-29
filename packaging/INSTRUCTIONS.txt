@@ -1,0 +1,52 @@
+Earendel 0.3.1 — alpha
+
+WHAT IT IS
+A workshop for your Mac. Arc, its assistant, runs open-weight models on the Mac itself: it answers
+in the chat, reads your documents, and builds or changes programs in a project folder. When Arc
+delivers, it shows which commands ran and what came out. It does not grade its own work: you look,
+and you say what to change in the same chat.
+
+WHAT IT NEEDS
+- A Mac with Apple Silicon (Intel Macs are not supported) and macOS 14 or later. Tried only on
+  macOS 27, on a MacBook Pro M2 Max with 64 GB.
+- Disk: the first start on a 64 GB Mac uses about 45 GB. Heavy adds about 42 GB if you choose
+  it.
+- The internet for the first start (to download the models), for web search and for cloud models.
+  Local chat and projects work without it afterwards.
+- Python projects and web pages need nothing else. Node, Rust and compiled languages need that
+  language's tools on the Mac.
+
+INSTALL
+1. Check the ZIP's SHA-256 against the one published with it.
+2. Open the ZIP and drag Earendel.app to Applications.
+3. Open Earendel. The app is signed with a Developer ID and notarized by Apple. If macOS reports a
+   problem, keep its message and do not turn off the Mac's protections.
+
+FIRST START
+The first start shows a setup screen and downloads the models. Arc Light (Qwen3.5 4B, 5.3 GB) comes
+first and the chat opens on it; the working level of a 64 GB Mac, Medium (Gemma 4 26B-A4B,
+27.3 GB), keeps downloading in the background with its progress shown. On a Mac that works on
+Medium, Heavy (Qwen3.6 35B-A3B, about 42 GB) is downloaded only when you choose it. You can quit during setup: the next start
+reuses what was finished and resumes the downloads.
+
+If a step fails, the screen says what happened and offers to try again. A diagnostic file,
+Earendel-diagnostica-<id>.zip, is saved in Downloads (or in
+~/Library/Application Support/Earendel/Diagnostics if Downloads cannot be written). It holds no
+chats, documents or passwords and is never sent by itself: send it to whoever is helping you if
+you want.
+
+YOUR DATA
+Inference, documents, chats and projects stay on the Mac, in
+~/Library/Application Support/Earendel. A web search sends its query to external search engines.
+Cloud models are off until you turn them on, and the app says when data leaves the Mac.
+
+QUIT AND UNINSTALL
+Quit Earendel (Cmd-Q): the engine and the models stop within seconds. To uninstall, move
+Earendel.app to the Trash; to remove your data too, move ~/Library/Application Support/Earendel to
+the Trash (it holds chats, projects, memory, backups and the models).
+
+LIMITS
+This is an alpha. Jobs are slow: on Medium a small program or page took two to four minutes in our
+tests. Some texts are still Italian in the English app. What is open, with its cause, is in the
+repository's ROADMAP.md, section Now. To report a problem, open an issue with what you asked, what
+you got and what you expected.

@@ -31,7 +31,7 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 - **2026-11-27 — Voice in the first alpha: WebKit now records WebM; Open WebUI drops a voice without
   `defaultVoice`; Read aloud fell silent after the microphone.** From the founder's guided test
-  (output/prova-guidata-2026-11-27/RISULTATI.md, rows 3-7):
+  (2026-11-27, rows 3-7):
   - WebKit on macOS 27 records `audio/webm; codecs=opus` (a 190 KB recording: stereo Opus, 3441 packets of
     2.5 ms, Segment and Clusters of unknown size). The 415 «Formato audio non supportato» was the engine's own
     sniff (`voice::container`), not Open WebUI's pydub bypass, which stays. `afconvert` reads no WebM and could
@@ -708,7 +708,7 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   `ai/lavori-veloci` 11b5c6ba); a WebKit check without actions can pass before an animation-loop error; a page
   declared standalone may still import CDN scripts. Lesson: deliver the artifact the person asked for, verify it
   by using it (click, drag, stop), and size review to the job. Evidence: `turbina-volo.md` (branch
-  `ai/inkling-2-mini`), handoff-codex-2026-11-24.md.
+  `ai/inkling-2-mini`), Codex handoff of 2026-11-24.
 
 - **2026-11-23 — H-047's «the job did not get the choice» was a journal that drops the answer.** final28r,
   journals `20261104T143458791Z-0a659969` and `20261105T000101211Z-00a51310`: the `result` record of the
@@ -1016,15 +1016,14 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   on an old epoch's started input. This is not arbitrary tool exactly-once. Arc's current receipt
   admits a new explicit turn after interruption, not a checkpointed loop. Separately, Arc's real
   `promote` accepts caller-supplied counts with no bench ledger: a trusted-caller API, not an autonomous
-  evidence gate. Keep delivery, verification and skill validity distinct. Source, tests and limits:
-  `docs/research/hermes-agent/deep-review-2026-10-29.md` (Python 15f7138b, Rust 27b0f200, Hermes bf0203a7).
+  evidence gate. Keep delivery, verification and skill validity distinct. Measured on Python 15f7138b, Rust 27b0f200, Hermes bf0203a7 (review of 2026-10-29).
 
 - **2026-10-29 — Hermes's internal guide and the installed code disagree on loop budgets.** At
   `bf0203a7`, `agent/AGENTS.md` says 500 iterations shared with children, but `run_agent.py:241`
   sets `sys.maxsize` in the constructor and `tools/delegate_tool.py:306` gives children a fresh
   budget. The effective limit still depends on caller configuration. Do not use a guide's number
   as a measured runtime limit. The earlier Docker/subagent rejection was also superseded by the
-  founder's 2026-10-26 decision. Evidence: `docs/research/hermes-agent/installed-review-2026-10-29.md`.
+  founder's 2026-10-26 decision (installed code read on 2026-10-29).
 
 - **2026-10-26 — Hermes Agent's `custom` provider does not send `num_ctx` to Ollama.** With
   `provider: custom`, `base_url: …:11434/v1` and `model.ollama_num_ctx: 65536`, Ollama loaded the
@@ -1181,7 +1180,7 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   native-round requests (a Rust tool that does not compile, declared ready; a wrong total; a file
   name written into the program), Earendel 1 working + 1 right but lost to an engine restart.
   Claude Code was 3–7× faster. Where the model's judgement decides, both fail the same way
-  (identical clusters). Evidence: `docs/research/m1-14-claude-code-comparison/README.md`.
+  (identical clusters). Measured on 2026-10-23 (M1.14).
 
 - **2026-10-23 — No file could ever be attached in the native chat.** WKWebView shows no file
   picker unless the UI delegate implements `runOpenPanelWith`; `EarendelWindow.swift` did not, so
@@ -2490,17 +2489,17 @@ rules applied, and removing the motion rule fixed it. Transitions are now `0s` (
   indexing time on the GPU and how often it fits beside Heavy and Light.
 
 
-## 2026-11-01 — Approvazione dei comandi: sicuro per elenco, mai per esclusione
+## 2026-11-01 — Command approval: safe by list, never by exclusion
 
-Il classificatore dei comandi (`earendel-sandbox/src/command_risk.rs`) è passato da sei revisioni di
-sicurezza di fila, e ognuna ha trovato una forma pericolosa che l'elenco dei «rischiosi» non conosceva:
-sostituzioni tra virgolette, `>&file`, opzioni prima dello script, `/dev/stdin`, `sort -o`,
-`find -fprint`, `sed w`, `tar` in creazione. Inseguire i casi non finisce mai. Ora la regola è
-fail-closed: è sicuro solo un elenco esplicito di programmi e forme (lettura, `find` senza azioni,
-`python3 file.py`, `-m pytest/unittest`, `node file.js` relativi, `echo`/`printf` senza redirezione);
-ogni redirezione verso file, ogni opzione o programma fuori elenco è rischioso. Vale per ogni
-validatore di sicurezza: si elenca cosa è permesso, non cosa è vietato. Prova: i test
-`each_listed_program_has_a_safe_form_and_a_risky_variant` e `programs_off_the_list_are_asked`.
+The command classifier (`earendel-sandbox/src/command_risk.rs`) went through six security reviews in
+a row, and each one found a dangerous form the list of «risky» ones did not know: substitutions
+inside quotes, `>&file`, options before the script, `/dev/stdin`, `sort -o`, `find -fprint`, `sed w`,
+`tar` in create mode. Chasing cases never ends. Now the rule is fail-closed: only an explicit list of
+programs and forms is safe (reading, `find` without actions, `python3 file.py`, `-m pytest/unittest`,
+relative `node file.js`, `echo`/`printf` without redirection); every redirection to a file, every
+option or program off the list is risky. This holds for every security validator: list what is
+allowed, not what is forbidden. Evidence: the tests
+`each_listed_program_has_a_safe_form_and_a_risky_variant` and `programs_off_the_list_are_asked`.
 
 
 ## 2026-11-01 — The app cannot tell which chat a finished job belongs to
@@ -3306,7 +3305,7 @@ the worktree it must not touch. Evidence: `git reflog --date=iso` of `031-integr
 
 - **CHANGED hides the real rate.** A row whose control moved on by design is neither PASS nor FAIL; 81 of 817
   (10 %) sat there. When a design change lands, rewrite its inventory check to the new behaviour in the same
-  change, or the percentage stops meaning anything. Evidence: `output/live/inventory/*.md`, 2026-11-05.
+  change, or the percentage stops meaning anything. Measured on the live inventory, 2026-11-05.
 - **One row's leftovers break every next row.** Open dialogs left by part D disabled every menu of part E (all
   BLOCKED); a row left the app in English; F-070 left `approval_mode` on «always», so every later job waited for
   «Consenti». The runner now cancels dialogs and sheets after each row (never confirms), and rows must restore
@@ -3617,8 +3616,7 @@ model that could not write the program:
 
 ## 2026-11-27 — Terminal levels: a normal terminal inside the project, the same wall outside
 
-Founder decision of 2026-11-26 (ROADMAP Now 9), built on `claude/livelli-terminale-6290db`; rows and method in
-`output/collaudo-livelli/RISULTATI.md`.
+Founder decision of 2026-11-26 (ROADMAP Now 9), built on `claude/livelli-terminale-6290db`; measured live on 2026-11-27.
 
 - **The wall and the restrictions were two different things.** The deny-default sandbox (network, files outside
   the project, Apple events, launch services) is the wall. The list of programs that may start, «writes only in

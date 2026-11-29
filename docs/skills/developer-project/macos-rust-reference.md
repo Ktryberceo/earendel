@@ -1,16 +1,16 @@
-# Rust senza crate: FFI AppKit su macOS arm64
+# Rust without crates: AppKit FFI on macOS arm64
 
-Riferimento tecnico generale verificato sugli header locali il 2026-10-10. Target: `aarch64-apple-darwin`, Rust standard library e framework Apple già installati. Non richiede `objc`, `cocoa`, Cargo o download. Gli esempi definiscono il confine FFI; non sono un'applicazione completa né una prova della GUI.
+General technical reference checked against the local headers on 2026-10-10. Target: `aarch64-apple-darwin`, the Rust standard library and Apple frameworks already installed. It needs no `objc`, `cocoa`, Cargo or download. The examples define the FFI boundary; they are not a complete application nor a proof of the GUI.
 
-Il modulo autorevole è [scripts/developer-support/earendel_macos.rs](../../../scripts/developer-support/earendel_macos.rs). I suoi test restano nel sorgente host; il seed applicazione può escludere il suffisso `#[cfg(test)]` per mantenere distinta la verifica del supporto dai test della logica applicativa.
+The authoritative module is [scripts/developer-support/earendel_macos.rs](../../../scripts/developer-support/earendel_macos.rs). Its tests stay in the host source; the application seed may leave out the `#[cfg(test)]` suffix to keep the support's verification separate from the tests of the application logic.
 
-## Esempio API `earendel_macos.counter.v1`
+## API example `earendel_macos.counter.v1`
 
-Questo contatore neutro illustra i callback dell'API preparata: `tick` accumula
-delta piccoli, `key` azzera lo stato e `render` disegna nel contesto AppKit.
-Ogni delta è limitato a 0.25 secondi: confrontare il singolo delta con un
-intervallo maggiore fermerebbe l'aggiornamento. Il test chiama i callback reali
-con delta di 0.125 secondi; non chiama `render` da un test CLI.
+This neutral counter shows the callbacks of the prepared API: `tick` accumulates
+small deltas, `key` resets the state and `render` draws in the AppKit context.
+Each delta is capped at 0.25 seconds: comparing a single delta with a longer
+interval would stop the update. The test calls the real callbacks with deltas
+of 0.125 seconds; it does not call `render` from a CLI test.
 
 ```rust
 mod earendel_macos;
@@ -50,17 +50,17 @@ mod tests {
 }
 ```
 
-Il planner riceve questo esempio identificato soltanto nel primo contesto di un
-nuovo progetto Rust grafico con supporto preparato, senza sorgenti applicative
-né feedback. Resta documentazione: non viene scritto nel progetto o nel seed
-SDK, non entra nelle ricevute e non conta come test dell'applicazione richiesta.
-Compilazione e test del callback verificano l'uso dell'API; la GUI richiede una
-prova separata. Le riparazioni e i progetti preesistenti ricevono l'API testuale
-e i propri sorgenti/risultati, senza ripetere l'esempio.
+The planner receives this labelled example only in the first context of a new
+graphical Rust project with prepared support, without application sources or
+feedback. It stays documentation: it is not written into the project or the SDK
+seed, does not enter the receipts and does not count as a test of the requested
+application. Compiling and testing the callback check the use of the API; the
+GUI needs a separate trial. Repairs and existing projects receive the textual
+API and their own sources/results, without repeating the example.
 
-## Tipi e simboli minimi
+## Minimal types and symbols
 
-`NSObject` e `NSView` sono classi del runtime Objective-C, non tipi Rust da importare o superclassi di uno `struct`. `struct Controller: NSObject` non è sintassi Rust. Un oggetto Objective-C resta opaco; la sottoclasse si registra nel runtime.
+`NSObject` and `NSView` are classes of the Objective-C runtime, not Rust types to import or superclasses of a `struct`. `struct Controller: NSObject` is not Rust syntax. An Objective-C object stays opaque; the subclass is registered in the runtime.
 
 ```rust
 use std::ffi::{c_char, c_void};

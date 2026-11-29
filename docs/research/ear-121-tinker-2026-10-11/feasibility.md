@@ -1,178 +1,178 @@
-# Fattibilità Tinker per Earendel
+# Tinker feasibility for Earendel
 
-Studio EAR-121-A, 11 ottobre 2026. Autore: chat `01a1280b-cc68-7ce1-bcb4-00788d42a57b`. Fonti e identità raccolte in [sources.md](sources.md); proposta per il proprietario della roadmap in [roadmap-proposal.md](roadmap-proposal.md).
+Study EAR-121-A, 11 October 2026. Author: chat `01a1280b-cc68-7ce1-bcb4-00788d42a57b`. Sources were the official Tinker, Hugging Face, llama.cpp and Ollama pages and repositories, read on 11 October 2026; proposal for the roadmap owner in [roadmap-proposal.md](roadmap-proposal.md).
 
-## Decisione
+## Decision
 
-**Fattibile con condizioni per Light; training da rinviare finché il percorso EAR-102 scelto non è stabile e misurato.** Tinker documenta SFT con LoRA sui due modelli proposti ed esportazione/fusione; llama.cpp riconosce la loro famiglia architetturale. Questo rende plausibile un candidato locale, ma non dimostra la catena completa né un beneficio per Earendel. Mancano identità della base remota, prova reale di export/conversione/import e valutazione sul Mac. Nessun training, export, download di modelli o inferenza è stato eseguito in questo studio.
+**Feasible with conditions for Light; training to be postponed until the chosen EAR-102 path is stable and measured.** Tinker documents SFT with LoRA on the two proposed models and export/merge; llama.cpp recognizes their architecture family. This makes a local candidate plausible, but does not prove the complete chain or a benefit for Earendel. Missing: the identity of the remote base, a real export/conversion/import trial and an evaluation on the Mac. No training, export, model download or inference was run in this study.
 
-La scelta minima consigliata è: completare il gate del percorso EAR-102, classificare i fallimenti del modello originale, poi autorizzare separatamente una prova di portabilità Light con 16 traiettorie sintetiche. Solo se questa passa, valutare un pilota da 256 esempi. Le stime sotto danno **circa 13 USD** per quel pilota ridotto, **51,41 USD** per il piano Light 1.000/200/500 con extra e riserva, **128,70 USD** per Medium. Sono ipotesi ricalcolabili, prima di imposte e lavoro umano; non sono spese autorizzate o consumi.
+The minimal recommended choice is: complete the EAR-102 path's gate, classify the original model's failures, then separately authorize a Light portability trial with 16 synthetic trajectories. Only if it passes, evaluate a 256-example pilot. The estimates below give **about 13 USD** for that reduced pilot, **51.41 USD** for the Light 1,000/200/500 plan with extras and reserve, **128.70 USD** for Medium. They are recomputable assumptions, before taxes and human work; they are not authorized spending or consumption.
 
-Medium non è escluso dalla ricerca: il modello quantizzato è già presente sul Mac. Tuttavia preparare il nuovo modello a piena precisione e quantizzarlo è un carico diverso dall'eseguire quello quantizzato. Con 64 GiB RAM e circa 169 GiB liberi, il percorso conservativo Medium richiede spazio aggiuntivo e una prova di picco memoria; non lo consigliamo come primo esperimento. EAR-121 e le opzioni LoRA/QLoRA restano conservati; EAR-122 resta distinto, senza migrazione del runtime.
+Medium is not excluded from the research: the quantized model is already on the Mac. However, preparing the new model at full precision and quantizing it is a different load from running the quantized one. With 64 GiB of RAM and about 169 GiB free, the conservative Medium path needs extra space and a peak-memory trial; we do not recommend it as the first experiment. EAR-121 and the LoRA/QLoRA options are kept; EAR-122 stays separate, with no runtime migration.
 
-## Matrice dei requisiti
+## Requirements matrix
 
-Legenda: D = documentato da fonte ufficiale; V = osservato in questa sessione in sola lettura; P = proposta; G = futura prova, non eseguita.
+Legend: D = documented by an official source; V = observed in this session, read-only; P = proposal; G = future trial, not run.
 
-| Requisito | Evidenza | Rischio o limite | Gate prima di proseguire |
+| Requirement | Evidence | Risk or limit | Gate before going on |
 |---|---|---|---|
-| Modello Light | D: Tinker ID `Qwen/Qwen3.5-9B`, 64K; V: Ollama `qwen3.5:9b`, Q4_K_M, famiglia qwen35 | Nome, base instruction e base pretrained sono distinti; digest locale non prova pesi remoti | Identificare base remota e snapshot HF corrispondente; mai sostituire con `Qwen3.5-9B-Base` |
-| Modello Medium | D: `Qwen/Qwen3.8-27B`, 64K e variante 256K; V: tag locale e qwen35 | Supporto famiglia non identifica revisioni né costo 256K | Stesso gate identità; usare prezzi del contesto realmente selezionato |
-| Tokenizer e template | D: tokenizer/renderers Tinker e file HF; V: SHA dei piccoli file e template Ollama `{{ .Prompt }}` | Il template breve non rappresenta necessariamente il formato chat effettivo gestito dal backend | Confronto token per token su messaggi sintetici, tool/results, thinking e stop; nessuna equiparazione tramite stringa del template |
-| SFT/LoRA | D: `forward_backward`, `optim_step`, rank e maschere di loss | Scelta rank e learning rate non validata per Earendel; QLoRA non è promessa dal servizio | Piccolo SFT con un rank ammesso, seed e flag registrati; loss sugli output corretti dell'assistente |
-| Checkpoint | D: training state e sampler weights distinti, download adapter | Solo checkpoint sampler è il punto di partenza documentato per export; un riferimento remoto non è backup locale | Salvare entrambi, scaricare sampler, verificare checksum e ripresa; fissare retention |
-| Fusione HF | D: matrice cookbook include Qwen3.5 e Qwen3.8 dense | La base locale fissata deve essere quella usata da Tinker | Merge su snapshot locale identificato; controllo tensori/rank/config e prova caricamento |
-| GGUF e quantizzazione | D: converter QWEN35, quantizer llama.cpp; V: modelli locali GGUF | Mai applicare delta su un GGUF con base ignota; qualità può degradare | HF fuso → GGUF F16/BF16 supportato → Q4_K_M e confronto col controllo di pari quantizzazione |
-| Import Ollama | D: import intero modello Safetensors/GGUF con `FROM` | La pagina corrente non certifica direttamente l'adapter Qwen3.5/3.8 | Preferire modello fuso GGUF; alias separato, template/stop corretti, avvio e output strutturati reali |
-| Hardware | V: M2 Max, 64 GiB, 169,46 GiB liberi circa, Ollama 0.40.2 | Picchi merge/quantizzazione, cache e stack condiviso; nessun tempo misurato | Riserva disco e memory pressure controllati in finestra dedicata; arresto prima di esaurire risorse |
-| Strumenti Earendel | V: stabile `write_file`; candidato EAR-102 piani JSON, checks, review, copie SQLite | Dataset genericamente basato su function calling non riproduce il planner EAR-102 | Congelare un solo protocollo e snapshot degli strumenti; non unire implicitamente stabile e candidato |
-| Miglioramento | G: nessuna misura nuova dell'originale o candidato | Loss inferiore o review del modello non provano artefatti utilizzabili | Oracle esterno, test tenuti da parte e confronto appaiato; distinguere errore infrastruttura da modello |
-| Offline e rollback | D/V: policy e precedente evidenza EAR-101; G: candidato non provato | Inferenza locale non prova workflow completo offline | Rete esterna indisponibile in fixture autorizzata, strumenti locali operativi; Stop/primo recupero e rollback osservati |
-| Licenze e dati | D: Qwen Apache-2.0; SDK/cookbook Apache-2.0, llama.cpp/Ollama MIT; termini TML distinti | Licenza toolchain non sostituisce licenza pesi/dati; token non anonimizzano | Dataset sintetico con provenienza, licenze/notice conservate; autorizzazione separata per account/upload/spesa |
-| Budget | D: tariffe e billing ritardato; P: formule sotto | 50 USD non sono un blocco di fatturazione; retry possono duplicare lavoro | Ledger preventivo, output massimo e lavoro in volo limitati; nessun retry cieco |
+| Light model | D: Tinker ID `Qwen/Qwen3.5-9B`, 64K; V: Ollama `qwen3.5:9b`, Q4_K_M, family qwen35 | Name, instruction base and pretrained base are distinct; a local digest does not prove remote weights | Identify the remote base and the matching HF snapshot; never substitute `Qwen3.5-9B-Base` |
+| Medium model | D: `Qwen/Qwen3.8-27B`, 64K and a 256K variant; V: local tag and qwen35 | Family support does not identify revisions or the 256K cost | Same identity gate; use the prices of the context actually selected |
+| Tokenizer and template | D: Tinker tokenizer/renderers and HF files; V: SHA of the small files and Ollama template `{{ .Prompt }}` | The short template does not necessarily represent the chat format the backend actually handles | Token-by-token comparison on synthetic messages, tool/results, thinking and stop; no equivalence through the template string |
+| SFT/LoRA | D: `forward_backward`, `optim_step`, rank and loss masks | Rank and learning rate not validated for Earendel; QLoRA is not promised by the service | A small SFT with an allowed rank, seed and flags recorded; loss on the assistant's correct outputs |
+| Checkpoint | D: training state and sampler weights distinct, adapter download | Only the sampler checkpoint is the documented starting point for export; a remote reference is not a local backup | Save both, download the sampler, verify checksum and resume; set retention |
+| HF merge | D: the cookbook matrix includes Qwen3.5 and dense Qwen3.8 | The pinned local base must be the one Tinker used | Merge on an identified local snapshot; check tensors/rank/config and a load trial |
+| GGUF and quantization | D: QWEN35 converter, llama.cpp quantizer; V: local GGUF models | Never apply a delta to a GGUF with an unknown base; quality may degrade | Merged HF → supported F16/BF16 GGUF → Q4_K_M and comparison with the control at equal quantization |
+| Ollama import | D: whole-model Safetensors/GGUF import with `FROM` | The current page does not directly certify the Qwen3.5/3.8 adapter | Prefer the merged GGUF model; separate alias, correct template/stop, real start and structured outputs |
+| Hardware | V: M2 Max, 64 GiB, about 169.46 GiB free, Ollama 0.40.2 | Merge/quantization peaks, cache and shared stack; no time measured | Disk reserve and memory pressure checked in a dedicated window; stop before resources run out |
+| Earendel tools | V: stable `write_file`; EAR-102 candidate JSON plans, checks, review, SQLite copies | A dataset generically based on function calling does not reproduce the EAR-102 planner | Freeze a single protocol and a snapshot of the tools; do not implicitly merge stable and candidate |
+| Improvement | G: no new measure of the original or the candidate | Lower loss or the model's review does not prove usable artifacts | External oracle, held-out tests and paired comparison; tell infrastructure errors from model errors |
+| Offline and rollback | D/V: policy and earlier EAR-101 evidence; G: candidate not tried | Local inference does not prove the complete workflow offline | External network unavailable in an authorized fixture, local tools working; Stop/first recovery and rollback observed |
+| Licences and data | D: Qwen Apache-2.0; SDK/cookbook Apache-2.0, llama.cpp/Ollama MIT; TML terms distinct | A toolchain licence does not replace the weights/data licence; tokens do not anonymize | Synthetic dataset with provenance, licences/notices kept; separate authorization for account/upload/spending |
+| Budget | D: rates and delayed billing; P: formulas below | 50 USD is not a billing block; retries can duplicate work | Advance ledger, maximum output and in-flight work limited; no blind retry |
 
-Le fonti puntuali di ogni riga sono in [sources.md](sources.md). La documentazione prova disponibilità pubblicizzata, non l'accesso effettivo di un account futuro né l'esecuzione della catena.
+The documentation proves advertised availability, not the actual access of a future account nor the execution of the chain.
 
-## Stato Earendel e problema apprendibile
+## Earendel's state and the learnable problem
 
-La roadmap primaria letta indica baseline distribuita **0.1.21**, unico task di implementazione e prossimo task **EAR-102-D03**, owner `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`. Il repository primario è a HEAD `d9a92db`, branch `codex/ear-101-document-scope`, con modifiche preesistenti. Il worktree EAR-102 letto è a HEAD `0623968`, branch `codex/ear-102-developer-roles`: sono identità del momento, non un congelamento dell'intero contenuto dirty. Nessun file di implementazione/runtime è stato modificato; le sole scritture sono i tre documenti di studio.
+The primary roadmap read gives a shipped baseline **0.1.21**, a single implementation task and next task **EAR-102-D03**, owner `01a120b7-a9d4-7cf2-8abc-335cdfee6e4e`. The primary repository is at HEAD `d9a92db`, branch `codex/ear-101-document-scope`, with pre-existing changes. The EAR-102 worktree read is at HEAD `0623968`, branch `codex/ear-102-developer-roles`: these are identities of the moment, not a freeze of the whole dirty content. No implementation/runtime file was changed; the only writes are the three study documents.
 
-L'app in `/Applications/Earendel.app` dichiara 0.1.21 e contiene `task_loop.py` e `pin-chat-models.py`, senza `developer_jobs.py` trovato nella ricerca per quel nome. Non è stata avviata o qualificata qui. La presenza dei file e della versione non certifica che la configurazione effettiva di Open WebUI sia identica al sorgente; nessun database/chat personale è stato interrogato.
+The app in `/Applications/Earendel.app` declares 0.1.21 and contains `task_loop.py` and `pin-chat-models.py`, with no `developer_jobs.py` found by a search for that name. It was not started or qualified here. The presence of the files and of the version does not certify that Open WebUI's actual configuration is identical to the source; no personal database/chat was queried.
 
-Nel codice primario `pin-chat-models.py` associa Light/Medium ai nomi proposti, richiede `write_file` per gli allegati e passa 32.768 di contesto tramite `chat_context.py`. `file_contract.py` lega le ricevute alla chiamata reale; `write_file_tool.py` controlla identità, contenuto, storage, hash e replay. L'esportazione TXT letterale EAR-101 è deliberatamente vincolata dall'host. I limiti temporali in `reasoning.py` dipendono dal tipo di richiesta, non da una conoscenza acquisita con training.
+In the primary code `pin-chat-models.py` maps Light/Medium to the proposed names, requires `write_file` for attachments and passes 32,768 of context through `chat_context.py`. `file_contract.py` binds the receipts to the real call; `write_file_tool.py` checks identity, content, storage, hash and replay. The literal TXT export EAR-101 is deliberately constrained by the host. The time limits in `reasoning.py` depend on the type of request, not on knowledge acquired by training.
 
-Nel worktree nuovo `developer_jobs.py` invia all'Ollama locale `format` con schema JSON, `temperature: 0`, `num_ctx: 32768`, thinking disabilitato salvo il profilo esplicito previsto. **Rifiuta una risposta contenente `tool_calls`**: il modello deve produrre piani con `files`, `checks`, `finish`, `summary`. L'host esegue i profili consentiti e restituisce feedback. Sono presenti 12 round massimi, 420 secondi per generazione e limite totale fino a 900 secondi; il contesto operativo viene ammesso entro 27.648 byte, una stima conservativa distinta dai token del tokenizer. Non bisogna addestrare a superare questi limiti o a saltare review/promotion.
+In the new worktree `developer_jobs.py` sends local Ollama `format` with a JSON schema, `temperature: 0`, `num_ctx: 32768`, thinking disabled except for the explicit profile provided. **It refuses an answer containing `tool_calls`**: the model must produce plans with `files`, `checks`, `finish`, `summary`. The host runs the allowed profiles and returns feedback. There are at most 12 rounds, 420 seconds per generation and a total limit of up to 900 seconds; the operating context is admitted within 27,648 bytes, a conservative estimate distinct from the tokenizer's tokens. Training must not aim at going past these limits or skipping review/promotion.
 
-`developer_workspace.py` controlla percorsi, file, programmi e sandbox; `developer_data.py` mantiene copie SQLite, fingerprint e promozione/rollback; `developer_review.py` separa review statica dal comportamento reale. La fixture sintetica `backend-project-v1` mantiene un difetto noto (normalizzazione email senza lowercase), un endpoint inizialmente 501 e oracle esterni esclusi dall'import del modello. Il manifest è stato letto, senza eseguire né riqualificare i suoi test. La roadmap riporta inoltre fallimenti di contesto e review, successivi incrementi e acceptance native ancora aperte: non li trasformiamo in un tasso corrente del modello.
+`developer_workspace.py` checks paths, files, programs and sandbox; `developer_data.py` keeps SQLite copies, fingerprints and promotion/rollback; `developer_review.py` separates static review from real behaviour. The synthetic fixture `backend-project-v1` keeps a known defect (email normalization without lowercase), an endpoint initially 501 and external oracles left out of the model's import. The manifest was read, without running or requalifying its tests. The roadmap also reports context and review failures, later increments and native acceptances still open: we do not turn them into a current rate of the model.
 
-| Potenzialmente apprendibile | Deve restare controllato dall'orchestrazione |
+| Potentially learnable | Must stay controlled by the orchestration |
 |---|---|
-| Produrre un piano JSON valido, una patch utile, test significativi e una correzione dal feedback | Parser/schema, permessi, selezione progetto, sandbox e profili eseguibili |
-| Interpretare compiler/test errors, preservare requisiti e distinguere sorgenti da eseguibile verificato | Compilatore disponibile, timeout/contesto, output completo e processi realmente terminati |
-| Evitare promesse premature e leggere correttamente una ricevuta | Hash, download nativo, idempotenza, identità richiesta/artefatto e salvataggio |
-| Ridurre falsi allarmi della review o risolvere un difetto concreto | Review non equivalente a oracle; controlli immutabili, stage/promotion/rollback |
-| Continuare da un errore o da un nuovo stato osservabile dopo interruzione | Stop, revoca/cleanup, preservazione dati e prima richiesta successiva |
+| Producing a valid JSON plan, a useful patch, meaningful tests and a fix from the feedback | Parser/schema, permissions, project selection, sandbox and executable profiles |
+| Interpreting compiler/test errors, keeping requirements and telling sources from a verified executable | Available compiler, timeout/context, complete output and processes really ended |
+| Avoiding premature promises and reading a receipt correctly | Hash, native download, idempotence, request/artifact identity and saving |
+| Reducing false alarms of the review or solving a concrete defect | Review not equivalent to an oracle; immutable checks, stage/promotion/rollback |
+| Continuing from an error or from a new observable state after an interruption | Stop, revocation/cleanup, data preservation and the first following request |
 
-Nessun modello può apprendere un compilatore assente, autorizzare percorsi negati, aumentare la memoria o garantire il click Salva. La tassonomia di baseline deve riportare separatamente: infrastruttura, protocollo/parsing, generazione/repair, review, verifica esterna, consegna nativa. Il pilota si giustifica soltanto se rimane un gruppo ripetuto di errori apprendibili dopo le correzioni agli strumenti.
+No model can learn a missing compiler, authorize denied paths, increase memory or guarantee the Save click. The baseline taxonomy must report separately: infrastructure, protocol/parsing, generation/repair, review, external verification, native delivery. The pilot is justified only if a repeated group of learnable errors remains after the fixes to the tools.
 
-## Architettura proposta
+## Proposed architecture
 
-Flusso proposto, fuori dall'app stabile: traiettorie sintetiche eseguite localmente → controllo indipendente e split → tokenizer/renderer della base esatta → SFT remoto Tinker → checkpoint sampler → adapter locale verificato → fusione su snapshot HF identico → conversione GGUF → quantizzazione → import con alias candidato → confronto locale → eventuale integrazione di sviluppo. Tinker è necessario nella preparazione, non nel workflow finale offline.
+Proposed flow, outside the stable app: synthetic trajectories run locally → independent check and split → tokenizer/renderer of the exact base → remote Tinker SFT → sampler checkpoint → verified local adapter → merge on an identical HF snapshot → GGUF conversion → quantization → import with a candidate alias → local comparison → possible development integration. Tinker is needed in the preparation, not in the final offline workflow.
 
-Preferire il **modello instruction `Qwen/Qwen3.5-9B`**, SFT LoRA ordinario, un rank iniziale piccolo ammesso dal servizio, una sola configurazione e loss sui turni dell'assistente. Non assumere che mask zero su prompt/tool result renda gratuiti quei token. Non aggiungere RL, QLoRA locale o distillazione per poter completare questa prova. Il supporto documentato di LoRA non prova che Tinker esegua QLoRA; questa opzione rimane conservata in EAR-121 per un futuro studio.
+Prefer the **instruction model `Qwen/Qwen3.5-9B`**, ordinary LoRA SFT, a small initial rank allowed by the service, a single configuration and loss on the assistant's turns. Do not assume that a zero mask on prompt/tool results makes those tokens free. Do not add RL, local QLoRA or distillation in order to complete this trial. Documented LoRA support does not prove that Tinker runs QLoRA; this option stays kept in EAR-121 for a future study.
 
-La firma ufficiale usa rank32 come default ed espone `train_mlp`, `train_attn`, `train_unembed`; i limiti minimi/massimi per modello non sono pubblicati nella firma. Rank16 è presente negli esempi, quindi è una **proposta iniziale da verificare**, non un limite garantito. Registrare tutti i flag senza modificarli automaticamente; fissare il learning rate solo dalla ricetta pertinente e dal dev. Le matrici LoRA riguardano i target effettivamente selezionati, non automaticamente encoder vision o ogni componente del modello.
+The official signature uses rank 32 as default and exposes `train_mlp`, `train_attn`, `train_unembed`; the minimum/maximum limits per model are not published in the signature. Rank 16 appears in the examples, so it is an **initial proposal to verify**, not a guaranteed limit. Record every flag without changing it automatically; set the learning rate only from the relevant recipe and the dev set. The LoRA matrices concern the targets actually selected, not automatically vision encoders or every component of the model.
 
-Tinker distingue stato del trainer (ripresa con optimizer) e pesi sampler (export/inferenza). Il cookbook può generare un modello HF fuso oppure un adapter PEFT. Per questa catena preferiamo il modello fuso: la pagina Ollama corrente documenta import dell'intero modello Safetensors/GGUF, senza certificare direttamente l'adapter Qwen3.5/3.8. Il supporto di conversione dell'intero modello e quello di adapter non sono intercambiabili. Quantizzare dopo la fusione, mantenendo la base e il suo GGUF di controllo; non fondere sul modello già Q4 locale con provenienza incompleta.
+Tinker distinguishes trainer state (resume with the optimizer) and sampler weights (export/inference). The cookbook can generate a merged HF model or a PEFT adapter. For this chain we prefer the merged model: the current Ollama page documents import of the whole Safetensors/GGUF model, without directly certifying the Qwen3.5/3.8 adapter. Whole-model conversion support and adapter support are not interchangeable. Quantize after the merge, keeping the base and its control GGUF; do not merge onto the local Q4 model with incomplete provenance.
 
-Controllare inoltre renderer/parser del nuovo import. Nel codice Ollama0.40.2 il renderer gestisce la variante Qwen3.8 e il parser Qwen3.5 interpreta il protocollo XML. Una lettura finale del Modelfile locale ha confermato Light `RENDERER qwen3.5`/`PARSER qwen3.5` e Medium `RENDERER qwen3.8`/`PARSER qwen3.5`, coerenti con il riferimento del collaboratore Ollama. Il candidato importato richiede comunque una verifica propria. L'issue citata è chiusa, quindi non è prova di un bug corrente. Thinking/effort, system vuoto, cronologia e stop vanno confrontati, senza cambiare i parametri della sessione. Il pilota è testuale: conservare encoder/projector e risorse vision necessarie, verificando la relativa regressione se si propone la sostituzione del modello generale. Un GGUF solo testo non è automaticamente equivalente al Light originale con vision; eventuale `mmproj` va esportato/importato e conteggiato separatamente.
+Also check the renderer/parser of the new import. In the Ollama 0.40.2 code the renderer handles the Qwen3.8 variant and the Qwen3.5 parser interprets the XML protocol. A final reading of the local Modelfile confirmed Light `RENDERER qwen3.5`/`PARSER qwen3.5` and Medium `RENDERER qwen3.8`/`PARSER qwen3.5`, consistent with the Ollama contributor's reference. The imported candidate still needs its own check. The issue cited is closed, so it is not evidence of a current bug. Thinking/effort, empty system, history and stop must be compared, without changing the session's parameters. The pilot is text-only: keep the encoder/projector and the vision resources needed, checking the related regression if replacing the general model is proposed. A text-only GGUF is not automatically equivalent to the original Light with vision; any `mmproj` must be exported/imported and counted separately.
 
-La firma pubblica di Tinker identifica `base_model`, non una revisione immutabile. Gli snapshot HF raccolti e i digest Ollama sono utili per ripetibilità, ma **non dimostrano corrispondenza con il checkpoint Tinker**. Prima di addestrare serve una conferma della base effettiva attraverso metadati del servizio/checkpoint o una fonte del fornitore. Se indisponibile, fermarsi: comportamento simile o logprob simili non sono una prova di identità. Conservare un eventuale risultato come esplorativo, senza chiamarlo adattamento degli stessi pesi Earendel.
+Tinker's public signature identifies `base_model`, not an immutable revision. The HF snapshots collected and the Ollama digests are useful for repeatability, but **do not prove a match with the Tinker checkpoint**. Before training, a confirmation of the actual base is needed through service/checkpoint metadata or a source from the provider. If unavailable, stop: similar behaviour or similar logprobs are not proof of identity. Keep any result as exploratory, without calling it an adaptation of the same Earendel weights.
 
-Per distinguere training da effetti di portabilità confrontare almeno: A) modello locale attuale; B) base HF esatta convertita con la stessa toolchain/quantizzazione del candidato; C) base/candidato remoti sulla stessa base; D) candidato locale Q4_K_M contro B e contro A. Se B cambia rispetto ad A, dichiarare quel delta separatamente. Se il beneficio appare solo remoto e scompare in D, l'esperimento non soddisfa l'obiettivo dell'app.
+To tell training from portability effects, compare at least: A) the current local model; B) the exact HF base converted with the same toolchain/quantization as the candidate; C) remote base/candidate on the same base; D) local Q4_K_M candidate against B and against A. If B changes against A, state that delta separately. If the benefit appears only remotely and disappears in D, the experiment does not meet the app's goal.
 
-## Risorse locali e tempi
+## Local resources and times
 
-Osservazione del 11 ottobre 2026, circa 01:02 CEST: MacBook Pro Mac14,6, Apple M2 Max, 12 core CPU, **68.719.476.736 byte = 64 GiB** RAM. `df` ha riportato 177.690.172 KiB disponibili = **169,46 GiB / 181,95 GB decimali**; è un campione transitorio. Ollama client/server 0.40.2. Listener osservati: Ollama 11434, Open WebUI 47322, fixture 47522 e modulo Python 47521; 47321 assente nel campione. `/api/ps` era vuoto. Questa osservazione non garantisce una futura finestra libera: nessun processo è stato fermato o modello caricato.
+Observation of 11 October 2026, about 01:02 CEST: MacBook Pro Mac14,6, Apple M2 Max, 12 CPU cores, **68,719,476,736 bytes = 64 GiB** of RAM. `df` reported 177,690,172 KiB available = **169.46 GiB / 181.95 GB decimal**; it is a transient sample. Ollama client/server 0.40.2. Listeners observed: Ollama 11434, Open WebUI 47322, fixture 47522 and Python module 47521; 47321 absent in the sample. `/api/ps` was empty. This observation does not guarantee a future free window: no process was stopped or model loaded.
 
-Le schede HF pubbliche riportano circa 9,653 miliardi di parametri totali per Light e 27,781 per Medium, includendo componenti oltre al solo text model. I metadati Ollama `general.parameter_count` riportano rispettivamente 9.197.093.888 e 27.320.697.856: non dedurre da questa differenza una causa o identità. Light locale occupa 6.603.314.868 byte complessivi, Medium 17.741.872.154 byte.
+The public HF cards report about 9.653 billion total parameters for Light and 27.781 for Medium, including components beyond the text model alone. The Ollama metadata `general.parameter_count` report 9,197,093,888 and 27,320,697,856 respectively: do not infer a cause or identity from this difference. Local Light takes 6,603,314,868 bytes in all, Medium 17,741,872,154 bytes.
 
-Stima, con P = parametri totali, S16 ≈ 2P byte, Q = file quantizzato e T = temporanei/adapter:
+Estimate, with P = total parameters, S16 ≈ 2P bytes, Q = quantized file and T = temporaries/adapter:
 
-| Voce | Light | Medium |
+| Item | Light | Medium |
 |---|---:|---:|
-| Pesi BF16 nominali S16 | 19,31 GB / 17,98 GiB | 55,56 GB / 51,75 GiB |
-| Disco conservativo `3×S16 + 2×Q + T` (base, HF fuso, GGUF pieno, Q candidato e copia import) | circa 71 GB + T | circa 202 GB + T |
-| Riserva di lavoro proposta | 80–100 GB aggiuntivi | 220–250 GB aggiuntivi |
-| Valutazione memoria | Plausibile in finestra dedicata; non provata | Quantizzazione piena molto vicina alla RAM totale; non garantita con OS/stack/buffer |
+| Nominal BF16 weights S16 | 19.31 GB / 17.98 GiB | 55.56 GB / 51.75 GiB |
+| Conservative disk `3×S16 + 2×Q + T` (base, merged HF, full GGUF, candidate Q and import copy) | about 71 GB + T | about 202 GB + T |
+| Proposed working reserve | 80–100 GB extra | 220–250 GB extra |
+| Memory assessment | Plausible in a dedicated window; not proven | Full quantization very close to total RAM; not guaranteed with OS/stack/buffers |
 
-Il merge a shard riduce il picco rispetto al caricamento di due modelli interi. Non dimostra che la fase successiva di quantizzazione sia altrettanto parsimoniosa: il README del quantizer dice che carica il modello intero. Un merge eager con base e copia piena richiederebbe circa `2×S16 + buffer`, già oltre 64 GiB per Medium. Per Light riservare almeno 24–32 GiB disponibili durante il percorso a shard, come soglia prudenziale da misurare; il merge eager può superarla. Per Medium servono percorso a shard, misura del picco e verosimilmente conversione su macchina più capiente/disco esterno. Non approvare cloud di conversione senza tariffa separata.
+The sharded merge reduces the peak compared with loading two whole models. It does not show that the following quantization phase is as frugal: the quantizer's README says it loads the whole model. An eager merge with base and full copy would need about `2×S16 + buffer`, already beyond 64 GiB for Medium. For Light reserve at least 24–32 GiB available during the sharded path, as a prudent threshold to be measured; the eager merge can exceed it. Medium needs the sharded path, a peak measurement and probably conversion on a larger machine/external disk. Do not approve cloud conversion without a separate rate.
 
-RAM di inferenza = pesi residenti + cache/stato ricorrente + buffer/vision + OS/stack. Le architetture Qwen3.5/3.8 sono ibride: una formula KV da Transformer denso non è una previsione affidabile dell'intero modello. Il limite nominale 256K non autorizza cambiarlo: le prove Earendel partono da 32K, un solo modello residente, stessa concorrenza. Misurare RSS, memoria Metal/processo, pressure, swap e `/api/ps`, non soltanto dimensione file.
+Inference RAM = resident weights + cache/recurrent state + buffers/vision + OS/stack. The Qwen3.5/3.8 architectures are hybrid: a KV formula for a dense Transformer is not a reliable prediction for the whole model. The nominal 256K limit does not authorize changing it: Earendel's trials start from 32K, a single resident model, the same concurrency. Measure RSS, Metal/process memory, pressure, swap and `/api/ps`, not only file size.
 
-Non abbiamo misurato throughput remoto o locale. Formule per pianificare: download `byte/R_rete`; conversione `byte_letti_scritti/R_effettivo + CPU`; generazione locale `token_output/v_token + prefill + avvio + checks`. A titolo di sensibilità, scaricare 19,31/55,56 GB a 100 Mbit/s richiede almeno 26/74 minuti, a 1 Gbit/s almeno 3/8 minuti, senza overhead. Un confronto locale 500×2×2.000 token produce 2 milioni di token: a 10/30/60 token/s sono **55,6/18,5/9,3 ore** di sola generazione; round e review aggiungono lavoro. Il campione pilota 100×2 riduce a 400.000 token: 11,1/3,7/1,9 ore. Sono scenari, non prestazioni del M2 Max. Non promettere pochi minuti per i 500 test.
+We did not measure remote or local throughput. Planning formulas: download `bytes/R_network`; conversion `bytes_read_written/R_effective + CPU`; local generation `output_tokens/v_token + prefill + start + checks`. As a sensitivity check, downloading 19.31/55.56 GB at 100 Mbit/s takes at least 26/74 minutes, at 1 Gbit/s at least 3/8 minutes, with no overhead. A local comparison of 500×2×2,000 tokens produces 2 million tokens: at 10/30/60 tokens/s that is **55.6/18.5/9.3 hours** of generation alone; rounds and review add work. The 100×2 pilot sample reduces it to 400,000 tokens: 11.1/3.7/1.9 hours. These are scenarios, not the M2 Max's performance. Do not promise a few minutes for the 500 tests.
 
-## Costi ricalcolabili
+## Recomputable costs
 
-Prezzi ufficiali consultati l'11 ottobre 2026, USD per milione di token, senza sconti cache. Tariffe dei modelli nel contesto standard 64K: [Tinker Models & Pricing](https://tinker-docs.thinkingmachines.ai/tinker/models/models_and_pricing/).
+Official prices read on 11 October 2026, USD per million tokens, without cache discounts. Model rates in the standard 64K context: [Tinker Models & Pricing](https://tinker-docs.thinkingmachines.ai/tinker/models/models_and_pricing/).
 
-| Modello Tinker | Input | Output | Training |
+| Tinker model | Input | Output | Training |
 |---|---:|---:|---:|
-| Qwen/Qwen3.5-9B | 0,3000 | 0,8070 | 1,4630 |
-| Qwen/Qwen3.8-27B | 0,6975 | 5,5950 | 4,1030 |
+| Qwen/Qwen3.5-9B | 0.3000 | 0.8070 | 1.4630 |
+| Qwen/Qwen3.8-27B | 0.6975 | 5.5950 | 4.1030 |
 
-Medium 256K usa training 7,46 USD/M, non 4,103. Storage checkpoint 0,10 USD/GB-mese. Questi prezzi 64K coincidono con il Word; il totale cambia aggiungendo le voci escluse. I forward-only del training client sono fatturati alla tariffa training, quindi non usarli come valutazione gratuita. La tabella qui prevede valutazione tramite sampling, senza forward extra.
+Medium 256K uses training at 7.46 USD/M, not 4.103. Checkpoint storage 0.10 USD/GB-month. These 64K prices match the Word document; the total changes when the excluded items are added. The training client's forward-only passes are billed at the training rate, so do not use them as a free evaluation. The table here plans evaluation through sampling, without extra forwards.
 
-Formule:
+Formulas:
 
 ```text
-C_training = somma(token sequenze elaborate in tutti i passaggi) / 1e6 × p_train
-C_sampling = (somma input effettivi × p_input + somma output effettivi × p_output) / 1e6
-C_storage  = somma(GB checkpoint × mesi conservati) × 0,10
-C_locale   = ore × kW_medi × prezzo_kWh + storage aggiuntivo + ore_persona × tariffa
-C_totale   = training + sampling + storage + conversione esterna eventuale + riserva
+C_training = sum(tokens of the sequences processed in all passes) / 1e6 × p_train
+C_sampling = (sum of actual inputs × p_input + sum of actual outputs × p_output) / 1e6
+C_storage  = sum(checkpoint GB × months kept) × 0.10
+C_local    = hours × average_kW × price_kWh + extra storage + person_hours × rate
+C_total    = training + sampling + storage + any external conversion + reserve
 ```
 
-Per riconciliare lo storage usare la formula ufficiale più precisa `0,10 × GB-hours / 720`; il mese illustrativo della tabella vale 720 ore. Impostare TTL per checkpoint temporanei e registrare quelli da conservare: senza scadenza/cancellazione il costo non termina con il run. Il conteggio training proposto è prudenziale `epoche × Σ len(Datum.model_input)` effettivamente renderizzate; riconciliarlo nel micro-smoke con gli eventi di billing, distinti dai soli token con loss positiva.
+To reconcile storage use the more precise official formula `0.10 × GB-hours / 720`; the table's illustrative month is 720 hours. Set a TTL for temporary checkpoints and record the ones to keep: without expiry/deletion the cost does not end with the run. The proposed training count is the prudent `epochs × Σ len(Datum.model_input)` actually rendered; reconcile it in the micro-smoke with the billing events, distinct from the tokens with positive loss only.
 
-I 4.000 token di training includono istruzioni, formato chat, sorgenti e risultati degli strumenti. Nei turni di inferenza **input/output sono somme su tutte le chiamate della traiettoria**, compresi prefissi ripetuti, critic, thinking e retry, non dimensione della sola richiesta iniziale. Il tokenizer esatto deve misurarle prima della spesa; se una traiettoria viene espansa in più esempi di training, contare anche le ripetizioni del prefisso. La maschera loss protegge l'obiettivo didattico, non giustifica sconti non verificati.
+The 4,000 training tokens include instructions, chat format, sources and tool results. In inference turns **input/output are sums over every call of the trajectory**, including repeated prefixes, critic, thinking and retries, not the size of the initial request alone. The exact tokenizer must measure them before spending; if a trajectory is expanded into several training examples, count the prefix repetitions too. The loss mask protects the teaching goal; it does not justify unverified discounts.
 
-Scenario esteso: 1.000 esempi × 4.000 token × 3 epoche = 12M token training; teacher Medium 2M input + 2M output; confronto test 500 richieste × 2 modelli = 1.000 traiettorie con 4.000 input + 2.000 output ciascuna. Dev: 200 casi × (base + 2 checkpoint) = 600 traiettorie. Smoke: 16×4.000 token, 1 epoca, più 32 campioni con lo stesso budget input/output. Extra: generazioni scartate pari al 25% del teacher, training scartato/extra pari al 10%, una ripetizione dell'intero test appaiato. Tre GB di checkpoint per un mese sono una **ipotesi**, non una misura del rank o della fattura.
+Extended scenario: 1,000 examples × 4,000 tokens × 3 epochs = 12M training tokens; Medium teacher 2M input + 2M output; test comparison 500 requests × 2 models = 1,000 trajectories with 4,000 input + 2,000 output each. Dev: 200 cases × (base + 2 checkpoints) = 600 trajectories. Smoke: 16×4,000 tokens, 1 epoch, plus 32 samples with the same input/output budget. Extras: discarded generations equal to 25% of the teacher, discarded/extra training equal to 10%, one repetition of the whole paired test. Three GB of checkpoints for one month is an **assumption**, not a measure of the rank or of the invoice.
 
-| Voce USD | Formula in milioni di token | Light esteso | Medium esteso |
+| Item USD | Formula in millions of tokens | Light extended | Medium extended |
 |---|---|---:|---:|
-| Generazione con Medium | `2×0,6975 + 2×5,595` | 12,5850 | 12,5850 |
-| Training | `12×p_train` | 17,5560 | 49,2360 |
-| Test base/candidato | `4×p_input + 2×p_output` | 2,8140 | 13,9800 |
-| Smoke ed export | `0,064×p_train + 0,128×p_input + 0,064×p_output` | 0,1837 | 0,7100 |
-| Sviluppo | `2,4×p_input + 1,2×p_output` | 1,6884 | 8,3880 |
-| Generazioni scartate | `25%×12,585` | 3,1463 | 3,1463 |
-| Training extra/scartato | `1,2×p_train` | 1,7556 | 4,9236 |
-| Una ripetizione test | come test appaiato | 2,8140 | 13,9800 |
-| Storage | `3×1×0,10` | 0,3000 | 0,3000 |
-| Subtotale | somma senza arrotondamenti intermedi | **42,8429** | **107,2488** |
-| Riserva 20% | `0,20×subtotale` | 8,5686 | 21,4498 |
-| Totale pianificato | `1,20×subtotale` | **51,4115** | **128,6986** |
+| Generation with Medium | `2×0.6975 + 2×5.595` | 12.5850 | 12.5850 |
+| Training | `12×p_train` | 17.5560 | 49.2360 |
+| Base/candidate test | `4×p_input + 2×p_output` | 2.8140 | 13.9800 |
+| Smoke and export | `0.064×p_train + 0.128×p_input + 0.064×p_output` | 0.1837 | 0.7100 |
+| Development | `2.4×p_input + 1.2×p_output` | 1.6884 | 8.3880 |
+| Discarded generations | `25%×12.585` | 3.1463 | 3.1463 |
+| Extra/discarded training | `1.2×p_train` | 1.7556 | 4.9236 |
+| One test repetition | as the paired test | 2.8140 | 13.9800 |
+| Storage | `3×1×0.10` | 0.3000 | 0.3000 |
+| Subtotal | sum without intermediate rounding | **42.8429** | **107.2488** |
+| 20% reserve | `0.20×subtotal` | 8.5686 | 21.4498 |
+| Planned total | `1.20×subtotal` | **51.4115** | **128.6986** |
 
-I totali iniziali del Word erano 32,955 USD Light e 75,801 USD Medium: tornano aritmeticamente per le tre voci originarie. Con gli extra proposti, 50 USD non coprono interamente Light; 100–150 USD sono plausibili per Medium **soltanto con queste lunghezze e senza macchina cloud di conversione**. Un ulteriore run completo aggiunge almeno 17,556/49,236 USD di training, oltre alle valutazioni. Raddoppiare le lunghezze di tutte le sequenze e generazioni porta gli scenari estesi a circa 102,46/257,04 USD con la stessa riserva e storage invariato. Non trasformare margini percentuali in garanzia di costo massimo.
+The Word document's initial totals were 32.955 USD Light and 75.801 USD Medium: they add up arithmetically for the three original items. With the proposed extras, 50 USD does not fully cover Light; 100–150 USD is plausible for Medium **only with these lengths and without a cloud conversion machine**. A further full run adds at least 17.556/49.236 USD of training, plus the evaluations. Doubling the lengths of all sequences and generations brings the extended scenarios to about 102.46/257.04 USD with the same reserve and unchanged storage. Do not turn percentage margins into a guarantee of maximum cost.
 
-Pilota Light ridotto: 256 esempi da 4.000 token × 3 epoche; teacher 0,512M input + 0,512M output; sviluppo 40×3 (base e due checkpoint), test tenuto da parte 100×2 e una ripetizione. Stesso smoke, scarti 25%, extra training 10%, storage 3GB-mese e riserva 20%:
-
-```text
-3,221760 teacher + 4,494336 training + 0,562800 test
-+ 0,183680 smoke + 0,337680 dev + 0,805440 scarti
-+ 0,449434 training extra + 0,562800 ripetizione + 0,300000 storage
-= 10,917930; con riserva20% = 13,101516 USD.
-```
-
-Nessun costo aggiuntivo cloud è attribuito al merge/conversione previsto sul Mac esistente, ma energia, tempo e spazio hanno costo. Esempio energetico puramente ipotetico: 24 ore × 0,06 kW × 0,30 EUR/kWh = 0,432 EUR; lavoro `H×tariffa` rimane da quotare. Un disco da acquistare o una GPU cloud devono essere preventivati a parte. Dopo la preparazione le inferenze locali non pagano token Tinker; checkpoint remoti conservati possono continuare a pagare storage.
-
-### Controllo di 50 USD
-
-Non è stato consultato alcun account/fattura, né sostenuto consumo Tinker. Il billing ufficiale può aggiornarsi con ore di ritardo. Per un eventuale limite operativo B, il programma deve autorizzare ogni dispatch soltanto se:
+Reduced Light pilot: 256 examples of 4,000 tokens × 3 epochs; teacher 0.512M input + 0.512M output; development 40×3 (base and two checkpoints), held-out test 100×2 and one repetition. Same smoke, 25% discards, 10% extra training, 3 GB-month storage and 20% reserve:
 
 ```text
-ledger_conservativo_consumato + massimo_lavoro_in_volo
-+ massimo_nuova_richiesta + storage_reservato + margine <= B
+3.221760 teacher + 4.494336 training + 0.562800 test
++ 0.183680 smoke + 0.337680 dev + 0.805440 discards
++ 0.449434 extra training + 0.562800 repetition + 0.300000 storage
+= 10.917930; with 20% reserve = 13.101516 USD.
 ```
 
-Una sola richiesta in volo nel primo smoke, batch con lunghezze note, `max_tokens` esplicito e registrazione del costo massimo **prima** dell'invio. In caso di timeout dall'esito remoto ignoto, mantenere la prenotazione di costo e riconciliare job/consumo; non ritentare automaticamente. Il margine del 20% è capacità riservata per errore di previsione/lavoro già inviato, non una voce necessariamente fatturata. Fermare nuove richieste non annulla automaticamente quelle avviate né lo storage. Con limite50, un esempio di separazione è ≤40 per dispatch complessivi e ≥10 riservati; l'intero piano Light va ridotto prima dell'avvio. Non promettere una soglia bancaria automatica o assumere che crediti prepagati equivalgano al cap.
+No extra cloud cost is attributed to the merge/conversion planned on the existing Mac, but energy, time and space have a cost. A purely hypothetical energy example: 24 hours × 0.06 kW × 0.30 EUR/kWh = 0.432 EUR; work `H×rate` remains to be quoted. A disk to buy or a cloud GPU must be quoted separately. After preparation, local inference pays no Tinker tokens; remote checkpoints kept may keep paying storage.
 
-## Esperimento minimo proposto e condizioni di arresto
+### Controlling 50 USD
 
-È una procedura per una **futura sessione autorizzata**, non istruzioni già eseguite. Account/chiave/spesa/upload, installazione dipendenze, download dei pesi, conversione, inferenze e import richiedono quel nuovo perimetro. La stabile e le risorse EAR-102 restano preservate. Usare ambienti dedicati e i percorsi fixture/test già presenti, estendendoli solo quando necessario.
+No account/invoice was read, and no Tinker consumption incurred. Official billing may update with hours of delay. For any operating limit B, the program must authorize each dispatch only if:
 
-1. **Congelare il problema.** Il proprietario conclude il gate EAR-102 del protocollo scelto o identifica un snapshot isolato stabile. Su 30–50 casi sintetici di sviluppo misura fallimenti dell'originale, categoria e riproducibilità. Non toccare i 100/500 test finali. Se i fallimenti sono principalmente strumenti/contesto/dipendenze, interrompere la proposta training e correggere nel task proprietario; EAR-121 resta differito.
-2. **Identità e base locale prima del training.** Fissare HF revision, hash pesi/config/tokenizer/template, Tinker model ID e corrispondenza upstream, commit SDK/cookbook/converter, Ollama e parametri. Preparare la base senza adapter, convertirla e importarla con alias separato. Registrare download/config/notice. Eseguire 8 casi brevissimi con testo, piano JSON, un errore recuperabile e una vera ricevuta file; controllare serializer/tools/thinking/stop. Se la base non parte o il protocollo diverge, fermarsi prima del SFT.
-3. **Smoke adapter minimo.** Raccogliere **16 traiettorie realmente eseguite e verificate** di un solo percorso, per esempio repair Node del difetto sintetico con successivo artifact ZIP. Usare 1 epoca, un rank piccolo supportato, token contati e microbudget complessivo proposto ≤5 USD. Salvare training state e sampler weights; scaricare, fondere su base identica e convertire/quantizzare. Il costo illustrativo dello smoke Light è 0,18368 USD di token, cui si aggiungono teacher/storage se usati: il cap5 dà spazio alla diagnosi, non autorizza retry illimitati. Fermarsi se impossibile confermare l'identità, un tensor mapping fallisce, l'export è incompleto, il merge richiede fallback non previsto o memoria/disco eccedono riserva.
-4. **Avvio locale dopo export.** Ripetere almeno 16 scenari sintetici non tenuti come test finale: chiamata/piano valido, schema invalido e recupero, tool error e repair, prerequisito assente, errore storage controllato, successo con hash/byte verificati, replay, Stop durante generazione e durante check, **prima richiesta successiva** senza restart/manual workaround, migrazione solo se nel percorso scelto con rollback su copia. Per protocolli non inclusi nel training usare regressioni separate. Nessuna prova nativa sostituita da HTTP. Bloccare il passaggio al dataset ampio se conversione, chiamate o lifecycle falliscono; non promuovere per un testo convincente.
-5. **Pilota ridotto dopo portabilità.** Solo con nuova decisione e budget, 256 training/40 dev/100 test tenuti da parte. Un solo rank, learning rate scelto da cookbook e registrato, al massimo due checkpoint valutati sul dev; passaggi ulteriori si budgettano prima. Il test100 è filtro di fattibilità e analisi qualitativa, non autorizza dichiarare robusto il +10 punti generale. Conservare run rifiutati.
-6. **Conferma quantitativa se il pilota giustifica il costo.** Il piano 1.000/200/500 rimane una possibile fase successiva. Congelare prima soglia, famiglie e limiti di regressione; usare 500 richieste appaiate, stessa toolchain/schema/context/temperature/seed/limiti. Riportare differenza in punti percentuali, successi/fallimenti discordanti e intervallo di confidenza appaiato; per dipendenze tra casi usare anche aggregazione/bootstrap per progetto. Una differenza osservata +10 è una proposta di prodotto, non garanzia statistica: richiedere limite inferiore del CI95% >0 e assenza di regressioni critiche, salvo diversa scelta esplicita. Se i test guidano una correzione, ritirarli come test finale e prepararne un nuovo insieme indipendente.
-7. **App, offline e rollback.** In copia di sviluppo, stessa identità richiesta/artefatto, veri Save/Cancel/reopen/viewer e funzionalità richiesta, Stop e prima richiesta dopo Stop. In fixture di rete autorizzata verificare workflow completo offline dopo preparazione, senza Tinker/fallback cloud; fresh install offline rimane gate distinto EAR-140. Ripristinare alias/base originale e ripetere una richiesta riuscita, verificando anche integrità dati. Integrare solo dopo queste prove e autorizzazione distinta; eventuale release richiede tutti i final-ZIP gate della roadmap.
+```text
+conservative_ledger_consumed + maximum_work_in_flight
++ maximum_new_request + reserved_storage + margin <= B
+```
 
-### Traccia ripetibile per il gate di export
+A single request in flight in the first smoke, batches with known lengths, explicit `max_tokens` and recording of the maximum cost **before** sending. On a timeout with an unknown remote outcome, keep the cost reservation and reconcile job/consumption; do not retry automatically. The 20% margin is capacity reserved for forecast error/work already sent, not an item necessarily billed. Stopping new requests does not automatically cancel those started nor the storage. With a limit of 50, an example split is ≤40 for dispatches in all and ≥10 reserved; the whole Light plan must be reduced before starting. Do not promise an automatic bank threshold or assume that prepaid credits equal the cap.
 
-I comandi seguenti **non sono stati eseguiti**. Sono una traccia per l'ambiente isolato futuro, dopo autorizzazione, installazioni separate e gate identità chiuso. Sostituire i percorsi di esempio e il sampler path con quelli del manifest di prova; gli output devono essere nuovi. La chiave viene configurata fuori dai documenti e non viene stampata. Usare il cookbook e llama.cpp alle revisioni riportate in sources.md, verificando la loro interfaccia prima della prova.
+## Proposed minimal experiment and stop conditions
+
+This is a procedure for a **future authorized session**, not instructions already run. Account/key/spending/upload, dependency installation, weight download, conversion, inference and import need that new scope. The stable build and the EAR-102 resources stay preserved. Use dedicated environments and the fixture/test paths already present, extending them only when needed.
+
+1. **Freeze the problem.** The owner completes the EAR-102 gate of the chosen protocol or identifies a stable isolated snapshot. On 30–50 synthetic development cases, measure the original's failures, category and reproducibility. Do not touch the final 100/500 tests. If the failures are mainly tools/context/dependencies, stop the training proposal and fix them in the owner's task; EAR-121 stays postponed.
+2. **Identity and local base before training.** Pin HF revision, hashes of weights/config/tokenizer/template, Tinker model ID and upstream match, SDK/cookbook/converter commits, Ollama and parameters. Prepare the base without the adapter, convert it and import it with a separate alias. Record download/config/notice. Run 8 very short cases with text, a JSON plan, a recoverable error and a real file receipt; check serializer/tools/thinking/stop. If the base does not start or the protocol diverges, stop before the SFT.
+3. **Minimal adapter smoke.** Collect **16 trajectories really run and verified** of a single path, for example Node repair of the synthetic defect with a following ZIP artifact. Use 1 epoch, a small supported rank, counted tokens and an overall proposed micro-budget ≤5 USD. Save training state and sampler weights; download, merge on an identical base and convert/quantize. The illustrative cost of the Light smoke is 0.18368 USD of tokens, plus teacher/storage if used: the 5 USD cap leaves room for diagnosis, it does not authorize unlimited retries. Stop if the identity cannot be confirmed, a tensor mapping fails, the export is incomplete, the merge needs an unplanned fallback or memory/disk exceed the reserve.
+4. **Local start after export.** Repeat at least 16 synthetic scenarios not kept as final tests: a valid call/plan, an invalid schema and recovery, a tool error and repair, a missing prerequisite, a controlled storage error, success with verified hash/bytes, replay, Stop during generation and during a check, the **first following request** without restart/manual workaround, a migration only if in the chosen path with rollback on a copy. For protocols not included in training use separate regressions. No native trial replaced by HTTP. Block moving to the large dataset if conversion, calls or lifecycle fail; do not promote for a convincing text.
+5. **Reduced pilot after portability.** Only with a new decision and budget, 256 training/40 dev/100 held-out tests. A single rank, learning rate chosen from the cookbook and recorded, at most two checkpoints evaluated on the dev set; further passes are budgeted first. The 100 tests are a feasibility filter and qualitative analysis; they do not authorize declaring the general +10 points robust. Keep rejected runs.
+6. **Quantitative confirmation if the pilot justifies the cost.** The 1,000/200/500 plan remains a possible later phase. Freeze threshold, families and regression limits first; use 500 paired requests, the same toolchain/schema/context/temperature/seed/limits. Report the difference in percentage points, discordant successes/failures and a paired confidence interval; for dependencies between cases also use aggregation/bootstrap per project. An observed +10 difference is a product proposal, not a statistical guarantee: require the lower bound of the 95% CI > 0 and no critical regressions, unless explicitly chosen otherwise. If the tests drive a fix, retire them as final tests and prepare a new independent set.
+7. **App, offline and rollback.** In a development copy, the same request/artifact identity, real Save/Cancel/reopen/viewer and the requested feature, Stop and the first request after Stop. In an authorized network fixture, verify the complete workflow offline after preparation, without Tinker/cloud fallback; a fresh offline install stays a distinct gate, EAR-140. Restore the original alias/base and repeat a successful request, also checking data integrity. Integrate only after these trials and a distinct authorization; any release needs every final-ZIP gate of the roadmap.
+
+### Repeatable trace for the export gate
+
+The following commands **were not run**. They are a trace for the future isolated environment, after authorization, separate installations and the identity gate closed. Replace the example paths and the sampler path with those of the trial's manifest; the outputs must be new. The key is configured outside the documents and is not printed. Use the cookbook (commit `70767c73`) and llama.cpp (commit `23b0202a`) at pinned revisions, checking their interface before the trial.
 
 ```python
 from tinker_cookbook import weights
@@ -190,41 +190,41 @@ weights.build_hf_model(
 )
 ```
 
-Se la versione delle dipendenze richiede remote code, fermarsi e revisionare/fissare quel codice nel futuro perimetro; non abilitarlo implicitamente. La strategia shard conserva il dtype originale. Verificare manifest e mapping adapter/tensori prima della conversione.
+If the dependencies' version needs remote code, stop and review/pin that code in the future scope; do not enable it implicitly. The shard strategy keeps the original dtype. Check the manifest and the adapter/tensor mapping before conversion.
 
 ```sh
 python /PINNED_LLAMA_CPP/convert_hf_to_gguf.py /ISOLATED_EXPERIMENT/merged-hf --outfile /ISOLATED_EXPERIMENT/merged-f16.gguf --outtype f16
 /PINNED_LLAMA_CPP/build/bin/llama-quantize /ISOLATED_EXPERIMENT/merged-f16.gguf /ISOLATED_EXPERIMENT/candidate-q4km.gguf Q4_K_M
 ```
 
-Questa traccia copre il componente testuale: se converter/architettura richiedono un projector separato, produrlo secondo il percorso multimodale ufficiale e registrare hash/risorse; arrestarsi se l'output incompleto viene presentato come sostituto della capacità vision. Nel Modelfile candidato Light usare `FROM /ISOLATED_EXPERIMENT/candidate-q4km.gguf`, `RENDERER qwen3.5`, `PARSER qwen3.5`, conservando i parametri e lo schema del controllo. Eseguire `ollama create earendel-ear121-light-smoke -f /ISOLATED_EXPERIMENT/Modelfile` solo sulla istanza/sede concordata, senza sostituire il tag originale; poi `/api/show` e avvio locale con gli otto casi fissati. Ripetere la stessa conversione della base senza adapter per il controllo B. Non aggiungere un comando `ollama run` generico al posto del percorso strumenti Earendel; usare le fixture autorizzate per protocollo, hash, errori e Stop. Gli esiti attesi sono output presenti, loader riuscito e traiettorie verificate, non il solo exit0 del converter.
+This trace covers the text component: if the converter/architecture needs a separate projector, produce it following the official multimodal path and record hashes/resources; stop if the incomplete output is presented as a substitute for the vision capability. In the Light candidate's Modelfile use `FROM /ISOLATED_EXPERIMENT/candidate-q4km.gguf`, `RENDERER qwen3.5`, `PARSER qwen3.5`, keeping the control's parameters and schema. Run `ollama create earendel-ear121-light-smoke -f /ISOLATED_EXPERIMENT/Modelfile` only on the agreed instance/location, without replacing the original tag; then `/api/show` and a local start with the eight fixed cases. Repeat the same conversion of the base without the adapter for control B. Do not add a generic `ollama run` command in place of the Earendel tools path; use the authorized fixtures for protocol, hashes, errors and Stop. The expected outcomes are outputs present, a successful loader and verified trajectories, not the converter's exit 0 alone.
 
-### Traiettorie e valutazione indipendente
+### Trajectories and independent evaluation
 
-Ogni record conserva: scenario/progetto/famiglia/split, stato iniziale sintetico con hash, richiesta, schema/istruzioni effettive, sequenza assistant-output/host-check/tool-result, tempi e token, source diff, stato finale, artefatto/hash/byte, exit code, risultati dell'oracle e classe di errore. Nel percorso EAR-102 i turni assistant sono **piani JSON e review**, i risultati sono feedback host; nel percorso stabile sono vere chiamate `write_file` e ricevute. Non convertire un piano in una finta function call per uniformare il dataset.
+Each record keeps: scenario/project/family/split, synthetic initial state with hash, request, actual schema/instructions, the assistant-output/host-check/tool-result sequence, times and tokens, source diff, final state, artifact/hash/bytes, exit code, the oracle's results and the error class. In the EAR-102 path the assistant turns are **JSON plans and review**, the results are host feedback; in the stable path they are real `write_file` calls and receipts. Do not turn a plan into a fake function call to make the dataset uniform.
 
-Gli esempi teacher vengono eseguiti in workspace confinati e verificati da controlli esterni prima di essere inclusi. Un errore intermedio seguito da repair valido è un buon esempio; una traiettoria fallita conserva `failed`, e può insegnare una risposta finale onesta, senza etichetta di successo. I check generati dal candidato sono utili ma non oracle di promozione. Per una API usare unit test esterni + HTTP/errori; per frontend interazioni/loading/error/accessibilità e osservazione; per Rust avvio e funzione richiesta oltre a build; per file download e contenuto oltre al receipt.
+Teacher examples are run in confined workspaces and verified by external checks before being included. An intermediate error followed by a valid repair is a good example; a failed trajectory keeps `failed`, and can teach an honest final answer, without a success label. Checks generated by the candidate are useful but are not promotion oracles. For an API use external unit tests + HTTP/errors; for a frontend interactions/loading/error/accessibility and observation; for Rust start and the requested feature beyond the build; for files download and content beyond the receipt.
 
-Separare train/dev/test per **progetto e famiglia di difetto**, prima di generare varianti; deduplicare sorgenti, prompt e template quasi identici. Tutte le varianti di uno stesso progetto/seed restano nello stesso split. Conservare famiglie interamente non viste per trasferimento, oltre ai nuovi progetti delle famiglie viste. Il difetto della fixture EAR-102 già studiato appartiene a sviluppo/training, non può essere venduto come test nuovo cambiando nomi. Nessuna chat personale usata. Test/oracle restano fuori dall'input del modello.
+Split train/dev/test by **project and defect family**, before generating variants; deduplicate sources, prompts and near-identical templates. All variants of the same project/seed stay in the same split. Keep entirely unseen families for transfer, besides new projects of the seen families. The EAR-102 fixture's defect already studied belongs to development/training; it cannot be sold as a new test by changing names. No personal chat used. Tests/oracles stay out of the model's input.
 
-Metriche: successo del lavoro richiesto e artefatto reale; schema/call validi; recovery dopo errore; falsi successi; qualità per famiglia; round e tempo end-to-end p50/p95, cold/warm e time-to-first-content; picco RAM/swap; correttezza dopo quantizzazione; Stop/cleanup/primo recupero; offline; rollback. Proposte da concordare prima delle prove: +10 punti sul test500, zero nuovi falsi successi nel set, p95 non oltre +20% rispetto al controllo locale, picco RAM non oltre +10%, nessuna nuova violazione di integrità/lifecycle. Sono soglie proposte: non sono già approvate, né provate raggiungibili. Un set senza incidenti non prova che la probabilità sia zero.
+Metrics: success of the requested work and a real artifact; valid schema/calls; recovery after an error; false successes; quality per family; rounds and end-to-end time p50/p95, cold/warm and time-to-first-content; RAM/swap peak; correctness after quantization; Stop/cleanup/first recovery; offline; rollback. Proposals to agree before the trials: +10 points on the 500 tests, zero new false successes in the set, p95 not beyond +20% compared with the local control, RAM peak not beyond +10%, no new integrity/lifecycle violation. These are proposed thresholds: not already approved, nor proven reachable. A set with no incidents does not prove the probability is zero.
 
-## Confronto delle scelte e decisioni ancora necessarie
+## Comparison of the choices and decisions still needed
 
-| Scelta | Quando ha senso | Esito consigliato oggi |
+| Choice | When it makes sense | Recommended outcome today |
 |---|---|---|
-| Rinviare training | Strumenti/schema/contesto ancora in correzione e acceptance native aperte | **Scelta attuale**: finire EAR-102-D03, senza secondo task di implementazione |
-| Smoke Light, poi pilota ridotto | Errori apprendibili misurati su un protocollo congelato | **Prima scelta sperimentale futura**, circa13 USD nelle ipotesi; export provato prima del dataset completo |
-| Light 1.000/200/500 | Portabilità e segnale pilota positivi, valutazione adeguatamente finanziata | Possibile fase successiva; piano completo circa51,41 USD,50 richiede riduzione |
-| Medium | Light portabile ma insufficiente, un bisogno misurato giustifica più costo/risorse | Successivo; circa128,70 USD più eventuale spazio/conversione esterna, nessuna superiorità dimostrata |
-| RL o distillazione | SFT utile ma limitato, oracle indipendente affidabile e costo giustificato | Opzioni conservate; nessun requisito automatico per questo studio |
+| Postpone training | Tools/schema/context still being fixed and native acceptances open | **Current choice**: finish EAR-102-D03, with no second implementation task |
+| Light smoke, then reduced pilot | Learnable errors measured on a frozen protocol | **First future experimental choice**, about 13 USD under the assumptions; export tried before the full dataset |
+| Light 1,000/200/500 | Portability and pilot signal positive, evaluation adequately funded | Possible later phase; full plan about 51.41 USD, 50 needs a reduction |
+| Medium | Light portable but insufficient, a measured need justifies more cost/resources | Later; about 128.70 USD plus any extra space/external conversion, no superiority shown |
+| RL or distillation | SFT useful but limited, a reliable independent oracle and a justified cost | Options kept; no automatic requirement for this study |
 
-Decisioni da prendere **prima di una futura esecuzione**, senza interrompere la consegna di questo studio: quale solo percorso EAR-102 congelare; come confermare base Tinker esatta; autorizzazione account/upload dei soli dati sintetici e budget per fase; risorse/finestra dedicata; soglie prodotto e trattamento statistico; eventuale macchina/disco per Medium; chi autorizza integrazione e release. Nessuna richiesta di approvazione è necessaria per leggere il rapporto.
+Decisions to take **before a future run**, without interrupting the delivery of this study: which single EAR-102 path to freeze; how to confirm the exact Tinker base; authorization of account/upload of synthetic data only and budget per phase; resources/dedicated window; product thresholds and statistical treatment; any machine/disk for Medium; who authorizes integration and release. No approval request is needed to read the report.
 
-Lo studio documentale è consegnato e integrato in ROADMAP.md: EAR-121-A completato l’11 ottobre 2026; il pilota resta differito con le condizioni sopra. La baseline resta 0.1.21 e nessuna nuova versione è stata consegnata. Priorità, proprietà e prossimo task sono definiti esclusivamente in ROADMAP.md.
+The document study is delivered and integrated in ROADMAP.md: EAR-121-A completed on 11 October 2026; the pilot stays postponed with the conditions above. The baseline stays 0.1.21 and no new version was delivered. Priority, ownership and next task are defined only in ROADMAP.md.
 
-## Specializzazione e dataset prima dell’esperimento
+## Specialization and dataset before the experiment
 
-Decisione dell’utente nella chat dello studio,11 ottobre2026: training in attesa della stabilità EAR-102, poi prova minima Light. La specializzazione va scelta prima del dataset. Proposta iniziale: uso affidabile degli strumenti Earendel, recupero dagli errori e consegna di risultati verificati; una piccola API Node offre un primo caso controllabile, senza dimostrare da sola trasferimento generale. Nessuna professione fissa assegnata a Light o Medium.
+The user's decision in the study's chat, 11 October 2026: training waits for EAR-102's stability, then a minimal Light trial. The specialization must be chosen before the dataset. Initial proposal: reliable use of Earendel's tools, recovery from errors and delivery of verified results; a small Node API offers a first controllable case, without proving general transfer on its own. No fixed profession assigned to Light or Medium.
 
-Misurare prima gli errori dell’originale; preparare richieste/progetti sintetici con verifiche indipendenti; eseguire realmente ogni soluzione proposta da un autore o teacher; conservare azioni, risultati, errori, riparazioni e artefatti. Scegliere per la loss solo i passaggi corretti da apprendere: azioni fallite possono restare nel contesto del recupero, senza diventare comportamenti desiderati. Separare training/sviluppo/test per progetto e famiglia prima delle varianti. Conservare regressioni di conversazione generale, italiano, documenti e capacità visive; il miglioramento tecnico non garantisce queste capacità. Questo resta un piano: nessun dataset/training avviato. La roadmap conserva priorità e stato correnti.
+Measure the original's errors first; prepare synthetic requests/projects with independent checks; really run every solution proposed by an author or teacher; keep actions, results, errors, repairs and artifacts. Choose for the loss only the correct steps to learn: failed actions can stay in the recovery's context, without becoming desired behaviours. Split training/development/test by project and family before the variants. Keep regressions for general conversation, Italian, documents and visual capabilities; technical improvement does not guarantee these capabilities. This remains a plan: no dataset/training started. The roadmap keeps current priority and state.

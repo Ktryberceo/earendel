@@ -69,6 +69,6 @@ Native checks must exercise the candidate's actual installed/bundled writer, fil
 
 ## Implementation acceptance and later distribution
 
-Implementation acceptance requires the bounded contract integrated and all applicable deterministic, real-backend and native gates evidenced. Store new evidence under `docs/archive/codex-2026/validation/ear-101/` with source/configuration identities, expected/actual outcomes and explicit failed/unrun cases. Only synthetic fixtures may include full contents in evidence. Update ROADMAP in the same change set; passing these gates does not itself deliver a release.
+Implementation acceptance requires the bounded contract integrated and all applicable deterministic, real-backend and native gates evidenced. Store new evidence with source/configuration identities, expected/actual outcomes and explicit failed/unrun cases. Only synthetic fixtures may include full contents in evidence. Update ROADMAP in the same change set; passing these gates does not itself deliver a release.
 
 If a later session is authorized to distribute a new version, additionally run the roadmap's final-ZIP gates: extracted bundle outside repository, bundled tests with `PYTHONDONTWRITEBYTECODE=1` and `-B`, affected native flows from that bundle, signing/notarization and Gatekeeper after use, unchanged bundle/bytecode, preserved prior ZIPs and separate receiving-Mac evidence. Until an actual verified delivery is recorded, **Earendel 0.1.20 remains the baseline**.

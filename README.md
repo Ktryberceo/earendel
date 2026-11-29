@@ -5,7 +5,6 @@
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/guide/en.md">User guide</a> ·
-  <a href="docs/guide/it.md">Guida in italiano</a> ·
   <a href="docs/releases/0.3.1-alpha.md">What this alpha is</a> ·
   <a href="ROADMAP.md">Roadmap</a> ·
   <a href="docs/LEARNINGS.md">What we learned</a>
@@ -23,8 +22,9 @@ from the data centres.
 
 It works and it is rough. We write down what was tried by hand, what failed and why:
 [ROADMAP.md](ROADMAP.md) (section Now) holds the open defects, and
-[docs/LEARNINGS.md](docs/LEARNINGS.md) holds every cause we paid to find. Nothing here was
-tidied up for the occasion.
+[docs/LEARNINGS.md](docs/LEARNINGS.md) holds every cause we paid to find. Before making the
+repository public we took out our notes on other products, superseded process documents and raw
+run logs. The failures and their causes stayed.
 
 ## How a job goes
 

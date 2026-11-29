@@ -82,6 +82,6 @@ publishing; before installing into /Applications; before deleting or moving anyt
 
 <done_when>
 For each stage: merged into main with `scripts/check.sh` green, the numbers before and after in `BASELINE.md`,
-ROADMAP Now, `docs/PROGRESS.md` (Italian, at most ten lines), `docs/LEARNINGS.md` and `CHANGELOG.md` updated, and
+ROADMAP Now, `docs/PROGRESS.md` (English, at most ten lines), `docs/LEARNINGS.md` and `CHANGELOG.md` updated, and
 a short report. The first report is due when R0 is on main.
 </done_when>

@@ -1,22 +1,21 @@
 # Muse Glimmer (Meta) for Earendel — evaluation, 2026-10-25
 
-## Sintesi per Giuseppe
+## Summary for Giuseppe
 
-Muse Glimmer non è un prodotto: è un modello aperto di Meta (agosto 2026), 30 miliardi di
-parametri, denso, testo + immagini in ingresso e testo in uscita, contesto 128K, licenza
-**Apache-2.0** (compatibile con AGPL-3.0) più una Usage Policy di divieti d'uso. È già in Ollama
-(`muse-glimmer:30b-q4_K_M`, 18 GB), quindi sul tuo Mac gira offline, nella stessa classe di
-memoria e velocità del nostro Medium (stimati 8–12 token/s, da misurare).
-I numeri pubblicati sono tutti dei produttori. Dicono che è al livello di Qwen3.6-27B, più forte
-nell'uso di strumenti (MCP Atlas 75,5) e più debole del nostro Medium **Qwen3.8-27B**
-nel codice (Terminal-Bench 2.1: 51,7 contro 73,0; SWE-bench Pro: 51,2 contro 61,7). Non c'è
-nessun dato sull'italiano. Rispetto all'Heavy fa un po' meglio su SWE-bench, ma è denso e
-quindi molto più lento.
-**Verdetto: da misurare, senza cambiare i default.** Un solo giro del quick subset più il routing,
-dopo i task attuali di **Now**, con una regola di decisione fissata qui sotto. Ci aspettiamo
-che non sostituisca il Medium. Due cose potrebbero però servire: il controllo esplicito della
-lunghezza del ragionamento (low/medium/high/xhigh) e il fatto che, essendo di una famiglia
-diversa da Qwen, può fare da revisore indipendente.
+Muse Glimmer is not a product: it is an open model from Meta (August 2026), 30 billion parameters,
+dense, text + images in and text out, 128K context, **Apache-2.0** licence (compatible with
+AGPL-3.0) plus a Usage Policy of prohibited uses. It is already in Ollama
+(`muse-glimmer:30b-q4_K_M`, 18 GB), so on your Mac it runs offline, in the same memory and speed
+class as our Medium (estimated 8–12 tokens/s, to be measured).
+The published numbers are all the makers'. They say it is at the level of Qwen3.6-27B, stronger at
+tool use (MCP Atlas 75.5) and weaker than our Medium **Qwen3.8-27B** at code (Terminal-Bench 2.1:
+51.7 against 73.0; SWE-bench Pro: 51.2 against 61.7). There is no data on Italian. Against Heavy it
+does a little better on SWE-bench, but it is dense and so much slower.
+**Verdict: to be measured, without changing the defaults.** One round of the quick subset plus
+routing, after the current tasks in **Now**, with a decision rule fixed below. We expect it not to
+replace Medium. Two things could still help: explicit control of reasoning length
+(low/medium/high/xhigh) and, being from a family other than Qwen, its use as an independent
+reviewer.
 
 ## Verdict
 

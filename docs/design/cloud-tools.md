@@ -2,28 +2,26 @@
 
 Status: 2026-11-02, written before the code. Nothing here was run against a provider, the running
 app or the engine: every claim cites the code (`path:line`), the live chat database read in
-read-only mode, or an official source. Where a claim could not be checked it says **non
-verificato**. The privacy rules are those of [cloud-models.md §5](cloud-models.md) and do not change.
+read-only mode, or an official source. Where a claim could not be checked it says **not
+verified**. The privacy rules are those of [cloud-models.md §5](cloud-models.md) and do not change.
 
-## Riassunto per Giuseppe
+## Summary for Giuseppe
 
-- Con una chiave (Anthropic, OpenAI, xAI) il motore sa già passare gli strumenti e riceverne le
-  chiamate; i test con risposte registrate lo provano. Ma i modelli cloud in Open WebUI sono
-  registrati «spogli»: senza ricerca web accesa di serie, senza `write_file` e la ricerca nelle
-  sessioni, e con tutti gli strumenti interni di Open WebUI accesi (memoria, note, canali…). Per
-  questo la chat con Grok non aveva la ricerca web e ogni domanda costava ≈8.000 token in ingresso.
-  Correzione: il record di un modello cloud copia quello di Arc.
-- Con il piano ChatGPT oggi gli strumenti non partono. Il formato si ricava dalla documentazione
-  OpenAI e dal sorgente di Codex CLI (Apache-2.0): lo implemento dietro un interruttore, spento;
-  una sola chiamata dal vivo lo conferma.
-- I progetti restano sul Mac finché tu non dai il consenso per quel progetto, vedendo quale
-  cartella esce. Con il consenso il lavoro va al modello cloud scelto, con una stima del costo
-  prenotata sul budget del giorno e una riga di uscita per ogni chiamata; senza, resta locale e lo
-  dice.
+- With a key (Anthropic, OpenAI, xAI) the engine already passes tools and receives their calls; the
+  tests with recorded answers prove it. But cloud models are registered in Open WebUI «bare»: without
+  web search on by default, without `write_file` and the session search, and with every internal
+  Open WebUI tool on (memory, notes, channels…). That is why the chat with Grok had no web search and
+  each question cost ≈8,000 input tokens. Fix: a cloud model's record copies Arc's.
+- With the ChatGPT plan, tools do not start today. The format can be derived from OpenAI's
+  documentation and from the Codex CLI source (Apache-2.0): I implement it behind a switch, off; one
+  live call confirms it.
+- Projects stay on the Mac until you give consent for that project, seeing which folder leaves. With
+  consent the job goes to the chosen cloud model, with a cost estimate reserved on the day's budget
+  and one egress line per call; without it, the job stays local and says so.
 
 ## 1. How a cloud chat travels today
 
-1. The person picks a cloud model in the chat's selector («Nel cloud»), or in the status bar's chip
+1. The person picks a cloud model in the chat's selector («In the cloud»), or in the status bar's chip
    (the host rewrites `model` per chat, `host/crates/host/src/cloud_gate.rs:138-146`, applied in
    `task_loop/completion.rs:790`).
 2. Open WebUI builds the request from the **model's record** in its database (`meta.toolIds`,
@@ -72,7 +70,7 @@ WebUI 0.11.4's own source (the bundled wheel):
 
 The composer's toggles follow `capabilities` (`MessageInput.svelte`, `getCapableModelIds`, default
 true), which the cloud records do have; the toggle the founder did not see on final27l is most likely
-the web search that was off by default. **Non verificato** until the live check in §6.
+the web search that was off by default. **Not verified** until the live check in §6.
 
 **3.2 The ChatGPT plan.** OpenAI's Sign in with ChatGPT preview limits
 ([developers.openai.com/siwc](https://developers.openai.com/siwc), «Preview limitations», read

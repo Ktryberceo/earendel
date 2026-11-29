@@ -4,24 +4,23 @@ Status: 2026-11-03, branch `ai/big-tables` (from `ai/final27` + `ai/final28-real
 from primary sources and from the code; measurements in §7 come from the tests in
 `host/crates/tables/tests/`. Nothing here was run against a model or the running app.
 
-## Riassunto per Giuseppe
+## Summary for Giuseppe
 
-- Claude Code, Codex e la skill xlsx di Anthropic non «leggono» mai una tabella grande: la aprono
-  con un programma (pandas, DuckDB) e fanno domande al file. Il modello vede solo le colonne, qualche
-  riga e i risultati. Earendel ora fa lo stesso.
-- Motore scelto: **DuckDB** (licenza MIT), compilato dentro `earendel-host`. Legge CSV da pochi KB a
-  molti GB senza caricarli in memoria, conti esatti con i decimali (`DECIMAL`), gruppi, classifiche,
-  date. Gli Excel (`.xlsx`, `.xls`, `.ods`) li legge **calamine** (MIT, già usato da Earendel) e li
-  passa a DuckDB foglio per foglio.
-- Il file viene preparato una volta (una copia compatta in Application Support/Earendel/tables), poi
-  ogni domanda risponde in meno di un secondo. Al modello arriva una «scheda» della tabella: colonne,
-  tipi, celle vuote, minimi e massimi, alcune righe, separatore, codifica, virgola decimale, formato
-  data. Poi il modello chiede con una query SQL; il risultato è esatto e la query si vede.
-- Realtà italiane gestite: virgola decimale e punto delle migliaia, date gg/mm/aaaa, BOM, `;`,
-  colonne senza nome, righe di titolo sopra l'intestazione, più fogli, intestazioni su due righe.
-- Un solo strumento, `query_table`, nella tabella degli strumenti del lavoro (quindi anche i modelli
-  cloud) e nella chat. Un allegato tabella in chat non viene più indicizzato da Open WebUI: niente
-  attesa per l'embedding.
+- Claude Code, Codex and Anthropic's xlsx skill never «read» a big table: they open it with a
+  program (pandas, DuckDB) and ask the file questions. The model sees only the columns, a few rows
+  and the results. Earendel now does the same.
+- Engine chosen: **DuckDB** (MIT licence), compiled into `earendel-host`. It reads CSV from a few KB
+  to many GB without loading them into memory, exact counts with decimals (`DECIMAL`), groups,
+  rankings, dates. Excel files (`.xlsx`, `.xls`, `.ods`) are read by **calamine** (MIT, already used
+  by Earendel) and passed to DuckDB sheet by sheet.
+- The file is prepared once (a compact copy in Application Support/Earendel/tables), then each
+  question answers in under a second. The model gets a «card» of the table: columns, types, empty
+  cells, minimums and maximums, a few rows, separator, encoding, decimal comma, date format. Then the
+  model asks with an SQL query; the result is exact and the query is visible.
+- Italian conventions handled: decimal comma and thousands point, dd/mm/yyyy dates, BOM, `;`,
+  unnamed columns, title rows above the header, several sheets, two-row headers.
+- A single tool, `query_table`, in the job's tool table (so cloud models too) and in the chat. A
+  table attached in the chat is no longer indexed by Open WebUI: no wait for embedding.
 
 ## 1. How the reference agents handle large tables
 

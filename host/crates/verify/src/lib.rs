@@ -9,8 +9,8 @@
 //! * [`socket`]: the hand-written WebSocket / Engine.IO / Socket.IO client.
 //! * [`native`]: the runner and backend on the native task loop (`earendel-host`'s service).
 //!
-//! `scripts/verify-delivery.py` is a development harness on `output/delivery/probe_live.py` (not
-//! shipped, not in the repository): see `delivery` for its ported logic.
+//! `scripts/verify-delivery.py` is a development harness on `tests/live/delivery/probe_live.py` (not
+//! shipped): see `delivery` for its ported logic.
 
 pub mod backend;
 pub mod bridge;

@@ -312,7 +312,7 @@ fn generate_with_answer(
 
 #[test]
 fn test_light_that_loads_but_answers_nothing_is_a_failure() {
-    // Hermes's rule (docs/research/hermes-agent): a loaded model is not a ready model. The MLX
+    // Hermes Agent's rule: a loaded model is not a ready model. The MLX
     // runners of 2026-10-16 loaded fine and then failed every generation (LEARNINGS).
     let server = fake_ollama(generate_with_answer(|body| (200, serde_json::json!({"model": body["model"], "response": "", "done": true}))), vec![LIGHT]);
     let error = prepare_against(&server.url).unwrap_err();
