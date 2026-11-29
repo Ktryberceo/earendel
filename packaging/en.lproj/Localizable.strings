@@ -1526,12 +1526,15 @@
 "La porta 11434, che serve al motore di Earendel, è usata da %@ (pid %@). Chiudi quel programma e %@." = "Port 11434, which Earendel’s engine needs, is used by %@ (pid %@). Quit that program and %@.";
 "Earendel ha bisogno di un Mac con almeno %@ GB di memoria; questo ne ha %@ GB. I modelli di Arc non possono caricarsi qui." = "Earendel needs a Mac with at least %@ GB of memory; this one has %@ GB. Arc’s models cannot load here.";
 "La porta %@, che serve a Earendel, è usata da un altro processo: %@ (pid %@). Chiudi quel programma e %@." = "Port %@, which Earendel needs, is used by another process: %@ (pid %@). Quit that program and %@.";
+"Qualcosa è andato storto: %@, riprende da dove era arrivato." = "Something went wrong: %@, it picks up where it stopped.";
+"Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e %@." = "Docker did not start. Open it from Applications, wait until it is ready, and %@.";
+"Ollama non risponde. Aprilo dalle app e %@." = "Ollama does not respond. Open it from Applications and %@.";
+"La chat non si è aperta: %@." = "The chat did not open: %@.";
+"Mi fermo qui. Quando vuoi, %@." = "I am stopping here. Whenever you like, %@.";
 "premi Riprova" = "click Try again";
 "avvia di nuovo Earendel" = "start Earendel again";
 "Il motore integrato non risponde. Il registro è in Application Support/Earendel/engine.log." = "The built-in engine does not respond. Its log is in Application Support/Earendel/engine.log.";
 "Il motore scelto è Ollama, ma Ollama non è su questo Mac e Earendel non installa Ollama. Togli model-engine.json da Application Support/Earendel per usare il motore integrato." = "The chosen engine is Ollama, but Ollama is not on this Mac and Earendel does not install it. Remove model-engine.json from Application Support/Earendel to use the built-in engine.";
-"Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel." = "Ollama does not respond. Open it from Applications and double-click Earendel again.";
-"La chat non si è aperta. Fai di nuovo doppio clic su Earendel." = "The chat did not open. Double-click Earendel again.";
 "Manca la configurazione della ricerca web." = "The web search configuration is missing.";
 "La configurazione della chat non è completa. Riapri Earendel per riprovare." = "The chat configuration is incomplete. Reopen Earendel to try again.";
 "Preparazione dei modelli interrotta." = "Model setup stopped.";
@@ -1823,7 +1826,6 @@
 "Ciao." = "Hello.";
 "Preparo Earendel su questo Mac. La prima volta può volerci un po'." = "Setting up Earendel on this Mac. The first time can take a while.";
 "Lascia questa finestra aperta." = "Leave this window open.";
-"Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato." = "Something went wrong. Close this window and double-click Earendel again: it picks up where it stopped.";
 "Uso un modello alla volta per contenere la memoria." = "I use one model at a time to keep memory in check.";
 "La chat è pronta." = "The chat is ready.";
 "Ho aperto la chat nel browser. Puoi chiudere questa finestra." = "I opened the chat in the browser. You can close this window.";
@@ -1831,7 +1833,6 @@
 "Avvio Docker." = "Starting Docker.";
 "Se si è aperta una finestra di Docker, segui le sue richieste. Io aspetto." = "If a Docker window opened, follow its requests. I am waiting.";
 "Aspetto che Docker sia pronto." = "Waiting for Docker to be ready.";
-"Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel." = "Docker did not start. Open it from Applications, wait until it is ready, and double-click Earendel again.";
 "Avvio il motore integrato." = "Starting the built-in engine.";
 "Ho messo un limite alla memoria, così il Mac resta usabile." = "I set a memory limit, so the Mac stays usable.";
 "Avvio Ollama." = "Starting Ollama.";
@@ -1844,7 +1845,6 @@
 "La disponibilità si aggiorna automaticamente. Heavy non viene caricato in memoria." = "Availability updates by itself. Heavy is not loaded into memory.";
 "Earendel è già acceso. Apro la chat." = "Earendel is already on. Opening the chat.";
 "Il modulo risponde, ma la chat o Ollama no. Riprendo i servizi." = "The module answers, but the chat or Ollama does not. Resuming the services.";
-"Mi fermo qui. Puoi rifare doppio clic quando vuoi." = "I am stopping here. You can double-click again whenever you like.";
 "Dimensione verificata dal catalogo Ollama." = "Size checked against the Ollama catalog.";
 "Medium non è pronto in questo avvio. Verrà caricato quando lo scegli." = "Medium is not ready in this start. It loads when you choose it.";
 "La memoria disponibile consente di tenere pronto Light. Medium verrà caricato quando lo scegli." = "The memory available keeps Light ready. Medium loads when you choose it.";

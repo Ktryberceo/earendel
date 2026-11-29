@@ -272,6 +272,24 @@ class HostSelection(unittest.TestCase):
                                  'avvia di nuovo Earendel.')
 
 
+class TryAgainWording(unittest.TestCase):
+    """The window has a Retry button and closing it quits the app: no line says to close it and
+    double-click Earendel again. Every way to try again goes through `again` (2026-11-29)."""
+
+    def test_no_line_says_double_click_again(self):
+        said = [row for row in SETUP.splitlines() if 'doppio clic' in row and not row.lstrip().startswith('#')]
+        self.assertEqual(said, [])
+
+    def test_a_step_that_breaks_says_how_to_try_again(self):
+        trap = re.search(r"^trap '.*' ERR$", SETUP, re.M).group(0)
+        script = '\n'.join(['set -eE', function('note'), function('again'), trap, 'false'])
+        for window, said in (('1', 'premi Riprova'), ('', 'avvia di nuovo Earendel')):
+            result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'EARENDEL_WINDOW': window},
+                                    capture_output=True, text=True, timeout=30)
+            self.assertIn(said, result.stderr)
+            self.assertNotIn('Chiudi questa finestra', result.stderr)
+
+
 class NothingIsInstalled(unittest.TestCase):
     """The app never downloads or installs Docker Desktop or the Ollama app. A missing Docker (only
     an explicit EARENDEL_CHAT=docker asks for it) or a missing Ollama (only model-engine.json asks

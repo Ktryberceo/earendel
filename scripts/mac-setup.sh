@@ -56,7 +56,7 @@ again() {
 
 phase check "Controllo questo Mac."
 
-trap 'note "Qualcosa è andato storto. Chiudi questa finestra e fai di nuovo doppio clic su Earendel: riprende da dove era arrivato."' ERR
+trap 'retry="$(again)"; note "Qualcosa è andato storto: ${retry}, riprende da dove era arrivato."' ERR
 
 if [ "$(uname -s)" != "Darwin" ]; then
   failure "Earendel, in questa versione, si installa su un Mac."
@@ -328,7 +328,9 @@ ensure_docker() {
     fi
     sleep 2
   done
-  failure "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e fai di nuovo doppio clic su Earendel."
+  local retry
+  retry="$(again)"
+  failure "Docker non è partito. Aprilo dalle app, aspetta che sia pronto, e ${retry}."
   exit 1
 }
 
@@ -423,7 +425,9 @@ ensure_ollama() {
     i=$((i + 1))
     sleep 2
   done
-  failure "Ollama non risponde. Aprilo dalle app e fai di nuovo doppio clic su Earendel."
+  local retry
+  retry="$(again)"
+  failure "Ollama non risponde. Aprilo dalle app e ${retry}."
   exit 1
 }
 
@@ -479,7 +483,9 @@ wait_for_chat() {
     fi
     sleep 2
   done
-  failure "La chat non si è aperta. Fai di nuovo doppio clic su Earendel."
+  local retry
+  retry="$(again)"
+  failure "La chat non si è aperta: ${retry}."
   exit 1
 }
 
@@ -773,7 +779,8 @@ if [ "$CHAT_MODE" = native ]; then
   if [ ! -f "${ROOT}/.env" ]; then
     name="$(ask_name)"
     if [ "$name" = "__cancel__" ]; then
-      note "Mi fermo qui. Puoi rifare doppio clic quando vuoi."
+      retry="$(again)"
+      note "Mi fermo qui. Quando vuoi, ${retry}."
       exit 0
     fi
   fi
@@ -807,7 +814,8 @@ fi
 if [ ! -f "${ROOT}/.env" ]; then
   name="$(ask_name)"
   if [ "$name" = "__cancel__" ]; then
-    note "Mi fermo qui. Puoi rifare doppio clic quando vuoi."
+    retry="$(again)"
+    note "Mi fermo qui. Quando vuoi, ${retry}."
     exit 0
   fi
 else
