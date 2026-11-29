@@ -1323,3 +1323,22 @@ fn splitext(base: &str) -> (&str, &str) {
         None => (base, ""),
     }
 }
+
+#[cfg(test)]
+mod name_rule_tests {
+    /// The framed context (earendel-core) mirrors the sandbox's name rule: a source the sandbox
+    /// lists must never be refused when it is framed (audit 2026-11-29, ordinary dotfiles).
+    #[test]
+    fn the_framed_context_and_the_sandbox_agree_on_names() {
+        let (jobs, _) = crate::job_runner::configs(std::path::Path::new("scripts"));
+        for path in [
+            ".gitignore", ".github/workflows/ci.yml", ".eslintrc.json", ".prettierrc", ".env.example", "secrets.py",
+            "app/credentials.js", "main.rs", ".env", ".env.local", ".npmrc", ".git/config", "credentials.json",
+            "secrets.yaml", "id_rsa", "ID_RSA.pub", "server.key", "build/x", "node_modules/a", ".earendel/x",
+        ] {
+            let sandbox = earendel_sandbox::paths::parts(path, false).map(|p| p.len()).map_err(|e| e.code());
+            let framed = jobs.ws.parts(path).map(|p| p.len());
+            assert_eq!(sandbox, framed, "{path}");
+        }
+    }
+}

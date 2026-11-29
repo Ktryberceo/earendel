@@ -73,7 +73,8 @@ fn what_tools_leave_behind_never_breaks_the_listing() {
     std::os::unix::fs::symlink(top.join("outside/secret.txt"), root.join("link.txt")).unwrap();
     std::os::unix::fs::symlink(top.join("outside"), root.join("linked")).unwrap();
     let sources: Vec<String> = workspace.sources().unwrap().into_iter().map(|r| r.path).collect();
-    assert_eq!(sources, ["app.js"], "generated, hidden, secret and linked entries are not sources");
+    // .gitignore is the project's own file (audit 2026-11-29: every dotfile was refused).
+    assert_eq!(sources, [".gitignore", "app.js"], "generated, hidden, secret and linked entries are not sources");
     let others: Vec<String> = workspace.other_files().unwrap().into_iter().map(|r| r.path).collect();
     assert_eq!(others, ["big.csv"], "a file past the size of a source is followed apart");
     assert_eq!(workspace.remove_stray_outputs().unwrap(), Vec::<String>::new(), "a nested build/ is skipped, not deleted");
@@ -85,7 +86,7 @@ fn what_tools_leave_behind_never_breaks_the_listing() {
     // job's commands wrote in keeps failing closed on the same content.
     let later = Workspace::new(&root, &HostConfig { python: "/usr/bin/python3".into(), support_dir: None }).expect("opened again");
     assert_eq!(later.terminal(), Terminal::Strict);
-    assert_eq!(later.sources().unwrap().len(), 2);
+    assert_eq!(later.sources().unwrap().len(), 3, ".gitignore, app.js and b.js");
     let untouched = top.join("untouched");
     std::fs::create_dir_all(untouched.join("node_modules")).unwrap();
     std::fs::write(untouched.join("photo.png"), [0u8, 255]).unwrap();
