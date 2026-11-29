@@ -4034,3 +4034,22 @@ fn heavy_short_of_memory_for_every_window_says_what_it_waits_for_and_what_to_do(
     assert!(set.lock().unwrap().is_empty());
     assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/models/load" && b["model"] == "qwen3.6-35b-coding"));
 }
+
+/// A job reads `/api/show` at its start, before its first turn loads the model: the window it reports
+/// for a model not loaded is the one its next load would get now, so the job is sized for 128K from its
+/// first step (not after llama-server reports the context full).
+#[test]
+fn show_reports_the_window_the_next_load_gets_before_the_model_is_loaded() {
+    let served = |free: f64| {
+        let (w, _) = world_inkling(free);
+        let (status, body) = request(w.port, "POST", "/api/show", Some(json!({"model": "qwen3.6:35b-coding"})));
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        let v: Value = serde_json::from_slice(&body).unwrap();
+        let info = v["model_info"].as_object().unwrap().clone();
+        let ctx = info.iter().find(|(k, _)| k.ends_with("context_length")).map(|(_, n)| n.clone());
+        assert!(!w.seen.lock().unwrap().iter().any(|(_, p, _)| p == "/models/load"), "asking loads nothing");
+        ctx
+    };
+    assert_eq!(served(40.0), Some(json!(131_072)));
+    assert_eq!(served(40.9), Some(json!(262_144)));
+}

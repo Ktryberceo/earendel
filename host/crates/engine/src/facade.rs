@@ -739,6 +739,26 @@ fn ctx_now(inner: &Inner, e: &Entry) -> u32 {
     inner.window_now.lock().unwrap_or_else(|e| e.into_inner()).get(&e.router_id()).map_or(e.ctx, |w| w.0)
 }
 
+/// The window `e` is served at, or for a model not loaded the one its next load would get now: the
+/// policy's decision tried on a copy, nothing loads or changes. A job reads it (`/api/show`) at its start,
+/// before its first turn loads the model, and sizes its view and turns from it.
+fn ctx_served(inner: &Inner, e: &Entry) -> u32 {
+    if plan(inner).is_none() {
+        return ctx_now(inner, e);
+    }
+    let id = e.router_id();
+    let models = router_models(inner).unwrap_or_default();
+    if loaded_now(inner, &models, &id) {
+        return ctx_now(inner, e);
+    }
+    let v = view(inner, &models);
+    let mut trial = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match trial.admit(&v, &id, false, false, Instant::now()) {
+        crate::policy::Decision::Use { id: by, .. } if by == id => trial.window(&id).map_or(e.ctx, |w| w.ctx),
+        _ => ctx_now(inner, e),
+    }
+}
+
 /// The smaller measured windows `e` may load at (policy `Model::windows`): its catalog costs below its
 /// planned window, never for a person's own file («Usa per»), whose costs are not the catalog's.
 fn windows_of(e: &Entry) -> Vec<(u32, f64)> {
@@ -2094,7 +2114,7 @@ fn show(inner: &Inner, body: &Value) -> Response {
     let arch = metadata(inner, &r).and_then(|m| m.get("general.architecture").and_then(Value::as_str).map(str::to_string)).unwrap_or_default();
     let mut info = Map::new();
     info.insert("general.architecture".into(), json!(arch));
-    info.insert(format!("{arch}.context_length"), json!(ctx_now(inner, &r.entry)));
+    info.insert(format!("{arch}.context_length"), json!(ctx_served(inner, &r.entry)));
     Response::json(
         200,
         &json!({
