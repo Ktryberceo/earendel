@@ -305,12 +305,27 @@ fn the_node_piece_pins_the_official_darwin_arm64_build() {
     assert!(matches!(&f.unpack, Unpack::TarXz { root, take } if root == "node-v24.19.0-darwin-arm64" && take.iter().any(|t| t == "lib") && take.iter().any(|t| t == "bin")));
     assert_eq!(piece.title(), "Node.js (24.19.0)");
     assert_eq!(mirror::ecosystem(&piece.id), Some("node-toolchain"));
-    // Running the downloaded build waits for the founder's OK (ROADMAP M2.0, Authorizations needed):
-    // until then the engine does not start this download by itself.
-    assert!(!mirror::NODE_DOWNLOAD_AUTHORIZED, "flip only with the founder's OK recorded in ROADMAP");
     // The same pin as the pack script's.
     let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/prepare_toolchains.py")).unwrap();
     assert!(script.contains(&f.sha256) && script.contains(&f.size.to_string()));
+}
+
+/// Founder, 2026-11-29: the downloaded official Node build is used by default. On a Mac without Node
+/// the engine lists it whenever downloads are on; a Mac with its own Node, or with downloads off,
+/// does not, and a «queued» left by an earlier start is cleared then, so the chat never says Node
+/// is downloading when no download will come (it names nodejs.org instead).
+#[test]
+fn node_is_fetched_by_default_on_a_mac_without_it_and_a_stale_status_is_cleared() {
+    let support = scratch("node-default");
+    assert!(mirror::node_for_this_mac(&support, true, false).is_some(), "no Node here, downloads on: fetched by default");
+    for (downloads, own) in [(false, false), (true, true), (false, true)] {
+        mirror::set_status(&support, "python", "ready", 100.0).unwrap();
+        mirror::set_status(&support, mirror::NODE_STATUS, "queued", 0.0).unwrap();
+        assert!(mirror::node_for_this_mac(&support, downloads, own).is_none(), "downloads {downloads}, own Node {own}");
+        let status = mirror::status(&support);
+        assert!(status.get(mirror::NODE_STATUS).is_none(), "the stale queued is gone: {status}");
+        assert_eq!(status["python"]["state"], "ready", "the other ecosystems are kept: {status}");
+    }
 }
 
 fn node_archive(root: &str) -> Vec<u8> {
