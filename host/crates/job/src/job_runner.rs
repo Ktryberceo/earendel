@@ -580,8 +580,10 @@ impl Workspace for RustWs {
     fn unlock(&self) -> JR<()> {
         Ok(())
     }
+    /// Whether the project files are held now (a check, a command, an owned API); a background
+    /// command alone does not hold them (`Workspace::writes_held`).
     fn running(&self) -> JR<bool> {
-        Ok(self.ws.lock().unwrap_or_else(|e| e.into_inner()).running())
+        Ok(self.ws.lock().unwrap_or_else(|e| e.into_inner()).writes_held())
     }
     fn prerequisites(&self) -> JR<Value> {
         self.with(|ws| Ok(ws.prerequisites().to_json())).map(tags_to_py)

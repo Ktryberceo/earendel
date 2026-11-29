@@ -2074,9 +2074,6 @@ impl Job {
         match dj::apply_plan_changes(h.workspace, plan, &apply, &cfg) {
             Ok(()) => {}
             Err(error) if error.is("OSError") || error.is("ValueError") => {
-                if let Some(answer) = self.held_by_background(error.message()) {
-                    return Ok(Some(answer));
-                }
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
                 if let Some(detail) = error.attr("plan_error") {
                     py::set(&mut failure, "detail", detail.clone());
@@ -2214,6 +2211,16 @@ impl Job {
         let shown = match &outcome {
             Ok((result, _)) => result.clone(),
             Err(error) => dict(vec![("ok", json!(false)), ("reason", s(&format!("error:{}", error.type_name())))]),
+        };
+        // Files change while a background command runs (audit 2026-11-29): a write's changes are its
+        // own path's, never a file that program changed during the call.
+        let (before, after) = match (effect, self.background_running()) {
+            ("files", Some(_)) => {
+                let path = py::str_of(get(arguments, "path"));
+                let only = |m: Option<crate::journal::Manifest>| m.map(|m| m.into_iter().filter(|(p, _)| *p == path).collect::<crate::journal::Manifest>());
+                (only(before), only(after))
+            }
+            _ => (before, after),
         };
         let changes = journal.result(&call, &shown, before.as_ref(), after.as_ref());
         // The call's step in the chat gets its diff, from the journal's copies before and after.
@@ -3253,9 +3260,6 @@ impl Job {
             Err(error) if error.is("OSError") || error.is("ValueError") => {
                 let reason = error.message().to_string();
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
-                if let Some(answer) = self.held_by_background(&reason) {
-                    return Ok(answer);
-                }
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]);
                 if let Some(detail) = self.write_refusal_detail(&reason) {
                     py::set(&mut failure, "detail", s(&detail));
@@ -3606,21 +3610,6 @@ impl Job {
             return Ok(feedback);
         }
         self.run_command_with(h, command, turn, stdin, true).await
-    }
-
-    /// A write or delete refused with `workspace_busy` while a background command holds the
-    /// project files: which command, and what to do (audit 2026-11-29: the bare reason was repeated).
-    fn held_by_background(&self, reason: &str) -> Option<Value> {
-        if reason != "workspace_busy" {
-            return None;
-        }
-        let id = self.background_running()?;
-        Some(dict(vec![
-            ("ok", json!(false)),
-            ("reason", s("background_running")),
-            ("id", json!(id)),
-            ("detail", s(&format!("Background command {id} is still running and holds the project files, so they cannot change now. Stop it with command_status id=\"{id}\" stop=\"true\", make the change, then start it again."))),
-        ]))
     }
 
     /// The id of a background command that has not ended yet.

@@ -909,3 +909,36 @@ fn each_model_turn_names_the_model_and_the_level_that_ran() {
     assert_eq!((row["model"].clone(), row["reasoning"].clone()), (json!("Qwen3.6 35B-A3B"), json!("acceso")), "{row}");
     assert!(read.invalid.is_none() && !read.torn);
 }
+
+/// Audit 2026-11-29: files may now change while a background command runs. A write made then is
+/// journaled (and undone) as its own path only, never with a file the program rewrote meanwhile.
+#[test]
+fn a_write_beside_a_background_command_is_journaled_as_its_own_file_only() {
+    let t = Temp::new("write-beside-background");
+    write(&t.0, "main.py", "print('ok')\n");
+    let ws = RustWs::open_at(&t.0, &config(), None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel);
+    let contract = json!({"request": "Correggi il programma.", "runtime": "python", "role": "development", "needs_launch": false, "limit_s": 3600});
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs::default(), JobsConfig::default(), contract.clone(), s("fixture-model"), Value::Null);
+    let opened = journal::begin(&ws, json!({"model": "fixture-model", "request": contract["request"], "route": "developer"})).expect("journal");
+    job.attach_journal(opened.clone());
+    crate::bridge::block_on(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let call = |name: &str, arguments: Value, turn: i64| crate::bridge::block_on(job.guarded_call(&h, name, &arguments, turn)).unwrap().0;
+    let started = call("run_command", json!({"command": "while :; do echo $RANDOM > out.txt; done", "background": "true"}), 1);
+    assert!(started["id"].is_number(), "{started}");
+    let begun = std::time::Instant::now();
+    while !t.0.join("out.txt").exists() && begun.elapsed() < std::time::Duration::from_secs(30) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let written = call("write_file", json!({"path": "main.py", "content": "print('changed')\n"}), 2);
+    assert_eq!(written["ok"], json!(true), "a write goes through beside the background command: {written}");
+    job.stop_background();
+    journal::finish_job(&opened, &Ok(json!({"ok": true})), &ws);
+    let rows = records(&t.0, opened.job_id());
+    let write_call = rows.iter().find(|r| r["kind"] == "intent" && r["tool"] == "write_file").expect("write intent")["call_id"].clone();
+    let files: Vec<Value> = rows.iter().filter(|r| r["kind"] == "file" && r["call_id"] == write_call).map(|r| r["path"].clone()).collect();
+    assert_eq!(files, [json!("main.py")], "{rows:?}");
+    assert_eq!(read(&t.0, "main.py").as_deref(), Some("print('changed')\n"));
+}

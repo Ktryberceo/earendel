@@ -192,3 +192,39 @@ fn the_jobs_own_cancel_still_cancels_the_command_beside() {
     later.join().unwrap();
     assert!(background.join().unwrap().cancelled);
 }
+
+/// Audit 2026-11-29: while a background command ran (a server, a watcher, a long build), every
+/// write_file, delete_file and rollback was refused with workspace_busy, so the model had to stop
+/// its server to change a file. Writes now go through while it runs, the program sees the new file
+/// as any program would, and its end does not count the host's own writes as its changes: at the
+/// strict level that read as `sources_changed`. A check still waits its turn.
+#[test]
+fn files_change_while_a_background_command_runs_and_it_sees_them() {
+    for level in [earendel_sandbox::terminal::Terminal::Strict, earendel_sandbox::terminal::Terminal::Protected] {
+        let (_temp, mut workspace) = project();
+        workspace.set_terminal(level);
+        workspace.write_file("notes.txt", "old\n").unwrap();
+        let live = Arc::new(Mutex::new(Live::default()));
+        let mut runner = workspace.command_runner(live.clone());
+        let thread = std::thread::spawn(move || {
+            runner.run_shell(Some("echo started; while [ ! -f ready.txt ]; do sleep 0.1; done; cat main.py; cat ready.txt"), None, 60.0, &Input::None).unwrap()
+        });
+        assert!(wait_for(&live, "started", Duration::from_secs(20)), "{level:?}");
+        workspace.write_file("main.py", "print('changed')\n").unwrap();
+        workspace.write_file("notes.txt", "new\n").unwrap();
+        workspace.rollback_file("notes.txt").unwrap();
+        workspace.delete_file("notes.txt").unwrap();
+        workspace.rollback_file("notes.txt").unwrap();
+        assert_eq!(workspace.read_file("notes.txt").unwrap(), "old\n", "{level:?}");
+        let check = workspace.run("python_check", "main.py", None, 10.0).unwrap();
+        assert_eq!(check.reason.as_deref(), Some("workspace_busy"), "a check waits its turn: {check:?}");
+        workspace.write_file("ready.txt", "go\n").unwrap();
+        let report = thread.join().unwrap();
+        assert!(report.ok, "{level:?}: the host's writes are not the command's: {report:?}");
+        assert_eq!(report.reason, None, "{level:?}: {report:?}");
+        assert_eq!(report.stdout, "started\nprint('changed')\ngo\n", "{level:?}: {report:?}");
+        // Afterwards the workspace is free again, and its history still undoes the writes.
+        workspace.rollback_file("main.py").unwrap();
+        assert_eq!(workspace.read_file("main.py").unwrap(), "print('ok')\n", "{level:?}");
+    }
+}

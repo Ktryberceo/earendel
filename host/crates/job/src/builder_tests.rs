@@ -301,8 +301,8 @@ fn a_finish_that_changed_nothing_is_not_held_to_the_checker() {
 
 
 /// A background command on the real sandbox through the job's workspace: its output arrives while
-/// it runs, files stay readable and one command runs beside it, a write or a check waits its turn
-/// (the job answers that write with the command's id and how to stop it), stop ends it.
+/// it runs, files stay readable and writable (audit 2026-11-29: writes were refused) and one command
+/// runs beside it, a check waits its turn, stop ends it.
 #[test]
 fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     use crate::jobs_host::Workspace as _;
@@ -319,8 +319,8 @@ fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     }
     assert_eq!(run.output_since(0).0, "begin\n");
     assert_eq!(ws.read_file(&s("main.py")).unwrap(), s("print('main')\n"));
-    let write = ws.write_file(&s("main.py"), &s("print('changed')\n")).unwrap_err();
-    assert_eq!(write.message(), "workspace_busy", "a write waits its turn: {write:?}");
+    ws.write_file(&s("main.py"), &s("print('changed')\n")).expect("a write goes through beside it");
+    assert_eq!(ws.read_file(&s("main.py")).unwrap(), s("print('changed')\n"));
     let beside = crate::bridge::block_on(ws.run_shell(s("echo now"), Value::Null, json!(10), Value::Null)).unwrap();
     assert_eq!(beside["stdout"], json!("now\n"), "one command runs beside it: {beside}");
     let busy = crate::bridge::block_on(ws.run(s("python_check"), s("main.py"), Value::Null, json!(10))).unwrap();

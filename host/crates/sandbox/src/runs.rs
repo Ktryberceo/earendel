@@ -4,7 +4,7 @@
 //! Every child goes through [`Sandbox::execute`] (`ffi::spawn`). Python's coroutines become
 //! blocking calls: where Python awaited `_probe`/`_execute`, these block the calling thread.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -812,6 +812,7 @@ except (SyntaxError, ValueError) as e:
             state.running = true;
             if self.live.is_some() {
                 state.background = Some((Vec::new(), None));
+                state.host_written = Some(HashSet::new());
                 return Some(Slot::Background);
             }
             return Some(Slot::Alone);
@@ -834,6 +835,7 @@ except (SyntaxError, ValueError) as e:
             Slot::Alone => state.running = false,
             Slot::Background => {
                 state.background = None;
+                state.host_written = None;
                 state.running = state.beside.is_some();
             }
             Slot::Beside => {
@@ -1579,15 +1581,16 @@ except (SyntaxError, ValueError) as e:
             result = Report { ok: false, cancelled: false, ..result.with_reason("background_ended") };
         }
         self.repair_modes();
+        let changed = self.changed_since(&before)?;
         if terminal.tolerant() {
             // A command may change the project here: the journal compares the files before and
             // after it. What was built from the old sources is no longer current.
-            if self.source_hashes()? != before {
+            if changed {
                 self.invalidate_artifacts();
             }
             return Ok(Report { artifacts: Some(self.artifacts()?), ..result });
         }
-        if self.source_hashes()? != before {
+        if changed {
             self.invalidate_artifacts();
             return Ok(Report {
                 ok: false,
@@ -1698,6 +1701,18 @@ except (SyntaxError, ValueError) as e:
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
         argv.push(line);
         let _ = self.run_command_as(&Argv::Strings(argv), cancel, 180.0, "", Some(MAX_ARCHIVE_BYTES as i128), &Input::None, true, &BTreeMap::new());
+    }
+
+    /// Whether the sources differ from `before`, leaving out the files the host itself changed while
+    /// a background command ran ([`Workspace::note_host_write`]): those are not the command's.
+    fn changed_since(&self, before: &[(String, String)]) -> Result<bool> {
+        let after = self.source_hashes()?;
+        let written = self.shared().host_written.clone().unwrap_or_default();
+        if written.is_empty() {
+            return Ok(after != before);
+        }
+        let mine = |rows: &[(String, String)]| rows.iter().filter(|(path, _)| !written.contains(path)).cloned().collect::<Vec<_>>();
+        Ok(mine(&after) != mine(before))
     }
 
     /// What `run_shell` prepares before a command line, done on this workspace before a background

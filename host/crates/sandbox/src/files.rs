@@ -290,7 +290,7 @@ impl Workspace {
     /// for files the guarded writer does not hold (not text, or past its limits). No link is
     /// followed and no restricted name is touched.
     pub fn restore_bytes(&mut self, relative_path: &str, payload: Option<&[u8]>) -> Result<()> {
-        if self.busy() {
+        if self.writes_held() {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
         parts(relative_path, false)?;
@@ -305,6 +305,7 @@ impl Workspace {
                 Ok(())
             })?,
         }
+        self.note_host_write(relative_path);
         self.invalidate_artifacts();
         Ok(())
     }
@@ -454,7 +455,7 @@ impl Workspace {
         if payload.len() > MAX_FILE_BYTES {
             return Err(WorkspaceError::FileTooLarge.into());
         }
-        if self.busy() {
+        if self.writes_held() {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
         parts(relative_path, false)?;
@@ -506,6 +507,7 @@ impl Workspace {
         let executable = had_previous
             && self.root.path().join(relative_path).symlink_metadata().is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o100 != 0);
         self.root.atomic(relative_path, payload, false, if executable { 0o700 } else { 0o600 })?;
+        self.note_host_write(relative_path);
         self.invalidate_artifacts();
         Ok(Written {
             path: relative_path.to_owned(),
@@ -518,7 +520,7 @@ impl Workspace {
     /// files); kept in the file's history like a write, so rollback_file restores it. Returns
     /// `{'path': relative_path, 'deleted': True}`.
     pub fn delete_file(&mut self, relative_path: &str) -> Result<serde_json::Value> {
-        if self.busy() {
+        if self.writes_held() {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
         parts(relative_path, false)?;
@@ -541,6 +543,7 @@ impl Workspace {
             .entry(relative_path.to_owned())
             .or_default()
             .push(Some(snapshot));
+        self.note_host_write(relative_path);
         self.invalidate_artifacts();
         Ok(serde_json::json!({"path": relative_path, "deleted": true}))
     }
@@ -548,7 +551,7 @@ impl Workspace {
     /// `rollback_file(relative_path)`: restore the version before the last write (or remove a
     /// file that write created).
     pub fn rollback_file(&mut self, relative_path: &str) -> Result<()> {
-        if self.busy() {
+        if self.writes_held() {
             return Err(WorkspaceError::WorkspaceBusy.into());
         }
         parts(relative_path, false)?;
@@ -592,6 +595,7 @@ impl Workspace {
         if let Some(versions) = self.history.get_mut(relative_path) {
             versions.pop();
         }
+        self.note_host_write(relative_path);
         self.invalidate_artifacts();
         Ok(())
     }
