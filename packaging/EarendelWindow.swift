@@ -2046,7 +2046,9 @@ extension ChatWindow: NSMenuItemValidation {
         statusPopover?.close()
         let text = NSTextField(wrappingLabelWithString: statusBar.downloads?.details ?? "")
         text.font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
-        let title = NSTextField(labelWithString: L("Modelli"))
+        // The list has the toolchains and libraries too (Node.js, Rust, the Python libraries), not
+        // only models.
+        let title = NSTextField(labelWithString: L("Download"))
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         let note = NSTextField(wrappingLabelWithString: L("Scaricano in background. Intanto risponde Arc Light; ogni modello entra in uso appena è pronto."))
         note.font = .systemFont(ofSize: 12)
