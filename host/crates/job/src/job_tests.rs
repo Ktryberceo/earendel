@@ -4132,6 +4132,21 @@ fn a_refused_rewrite_is_not_refused_for_ever() {
     assert!(job.st().history.iter().any(|r| r["phase"] == json!("rewrite_after_refusals") && r["path"] == json!("game.js")), "the history says why");
 }
 
+/// Revisione 2026-11-29: a command-line job read "The host runs it on real input again at finish"
+/// with no file of the person's to run on; the host re-runs the last command only on such a file.
+#[test]
+fn the_opening_promises_a_run_at_finish_only_on_the_persons_file() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    let opening = job.opening(&h).unwrap().to_string();
+    assert!(opening.contains("<verification>This is a command-line program"), "{opening}");
+    assert!(!opening.contains("again at finish") && !opening.contains("once more"), "{opening}");
+}
+
 /// collaudo b3c3e7b4 i6 (Gemma 4 26B-A4B Q8, a 12 KB page): an apply_edit whose `old` did not occur
 /// in the file was sent again nine times, 40 s of generation each, each answered `repeated_call`:
 /// seven of the job's eleven minutes. Two edits that miss the file mean the model cannot quote it:

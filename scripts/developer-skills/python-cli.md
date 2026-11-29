@@ -1,4 +1,4 @@
-description: Python command-line script, stdlib only: argparse, csv with the right delimiter, Decimal money, decimal commas, glob, strptime, unittest that imports the script.
+description: Python command-line script, standard library first: argparse, csv with the right delimiter, Decimal money, decimal commas, glob, strptime, unittest that imports the script.
 
 # Python CLI with the standard library
 
@@ -6,9 +6,13 @@ Standard library first; pandas, click, requests work from `build/venv` (skill of
 `python_test` runs `unittest` discovery on `tests/`; `run_command` runs `python3 script.py ARGS` from the project root.
 
 ## Rules
-- Put everything in one script, with `main(argv=None) -> int` and
-  `if __name__ == "__main__": sys.exit(main())`. `run_command` starts Python isolated (`-I`):
-  the script's own folder is NOT on `sys.path`, so `import helpers` of a sibling file fails.
+- Give the script `main(argv=None) -> int` and `if __name__ == "__main__": sys.exit(main())`.
+  A small tool fits in one script. In the job's usual terminal `python3 script.py` runs as in
+  any terminal, so `import helpers` of a sibling file works; in the strictest terminal, and
+  where the instructions say there is no shell, `run_command python3 script.py` starts Python
+  isolated (`-I`) and the script's folder is NOT on `sys.path`. So when a sibling import fails
+  with `ModuleNotFoundError`, keep the code in one file or load the sibling by path (as the test
+  below loads the script); a program meant for others is safest in one file anyway.
 - Results to stdout, warnings and errors to stderr (`print(..., file=sys.stderr)`).
   Exit 0 ok, 1 runtime error; argparse itself exits 2 on bad usage.
 - Money: `Decimal` from the original string, never `float`. `Decimal("0.1") + Decimal("0.2")`

@@ -9,8 +9,9 @@ description: How to fix a failing build, test or run: first error first, smalles
   `expected X, found Y` line and the `help:` line usually contain the fix. Warnings never fail
   the build: ignore them until the errors are gone.
 - Python: read the LAST line of the traceback (the exception) and the last frame that is in
-  your file. `ModuleNotFoundError` for your own sibling module means it was imported by name
-  under `python3 -I`: keep the code in one file or load it by path.
+  your file. `ModuleNotFoundError` for your own sibling module: in the strictest terminal, or
+  without a shell, `run_command python3 tool.py` runs Python isolated (`-I`), which does not see
+  the script's folder; keep the code in one file or load the module by path.
 - Node: the first `at ...` line inside your file. `node:test` prints `not ok N - name` with
   `expected` / `actual`.
 - A test failure: compare `left` and `right` (or expected / actual) character by character.
