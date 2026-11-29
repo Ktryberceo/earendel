@@ -883,6 +883,23 @@ async fn show(port: u16, model: &str) -> Result<Value, Stop> {
 
 /// Whether the model reasons (Ollama's declared capabilities); Ollama refuses think=true for a
 /// model that does not (Qwen3-Coder-Next, 2026-10-24). Unknown or unreachable: True, as before.
+/// The context window `/api/show` gives for `model` (`model_info`'s `<arch>.context_length`; the
+/// embedded engine writes the window it serves the model at). `None` on any failure or when absent:
+/// the caller keeps its measured table. Never cached: the person may change the model or the
+/// memory in Settings between two jobs.
+pub async fn served_context(model: &str, port: u16) -> Option<i64> {
+    let reply = show(port, model).await.ok()?;
+    served_context_of(&reply)
+}
+
+/// [`served_context`] on a decoded `/api/show` reply.
+pub fn served_context_of(reply: &Value) -> Option<i64> {
+    reply.get("model_info")?.as_object()?.iter()
+        .find(|(key, _)| key.as_str() == "context_length" || key.ends_with(".context_length"))
+        .and_then(|(_, value)| value.as_i64())
+        .filter(|n| *n > 0)
+}
+
 pub async fn thinking_supported(model: &str, port: u16, cache: &Map<String, Value>) -> Result<Thinks, Raised> {
     if let Some(v) = cache.get(model) {
         return Ok(Thinks { value: py::truthy(v), cache: false });
@@ -1090,6 +1107,17 @@ mod tests {
     use super::*;
     use earendel_core::ollama_stream::NoSink;
     use tokio::net::TcpListener;
+
+    /// The embedded engine writes the window it serves a model at as `<arch>.context_length`
+    /// (engine facade.rs `show`); a reply without one, or with nonsense, is unknown.
+    #[test]
+    fn the_served_window_is_read_from_show() {
+        assert_eq!(served_context_of(&json!({"model_info": {"general.architecture": "gemma4", "gemma4.context_length": 65536}})), Some(65536));
+        assert_eq!(served_context_of(&json!({"model_info": {".context_length": 131072}})), Some(131072), "no architecture in the file");
+        assert_eq!(served_context_of(&json!({"model_info": {}})), None, "a cloud model");
+        assert_eq!(served_context_of(&json!({"model_info": {"x.context_length": 0}})), None);
+        assert_eq!(served_context_of(&json!({"capabilities": ["tools"]})), None);
+    }
 
     /// A fake Ollama: reads one request, sends `reply` in small pieces, then closes or, with
     /// `stall`, waits for the client to close. Returns the request and whether the client closed.

@@ -128,6 +128,13 @@ pub trait Transport {
     fn thinking_supported<'a>(&'a self, model: &'a Value) -> Fut<'a, JR<bool>>;
     /// `wait_for_engine(limit)`'s probe of the local engine.
     fn engine_answers<'a>(&'a self, limit: f64) -> Fut<'a, JR<bool>>;
+    /// The context window the engine serves `model` at (`/api/show`'s `<arch>.context_length`):
+    /// the embedded engine fits the working model from 64K up by the Mac's memory, so it can be less
+    /// than MODEL_NUM_CTX. `None` when unknown (no engine, a cloud model, a test): the measured
+    /// table stands.
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async { None })
+    }
 }
 
 /// `await generator(model, messages, timeout=...)`.

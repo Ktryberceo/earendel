@@ -1149,6 +1149,10 @@ impl Transport for PortTransport {
         })
     }
 
+    fn served_context<'a>(&'a self, model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { crate::ollama::served_context(&py::str_of(model), self.port).await })
+    }
+
     fn engine_answers<'a>(&'a self, limit: f64) -> Fut<'a, JR<bool>> {
         Box::pin(async move {
             use tokio::io::{AsyncBufReadExt, AsyncWriteExt};

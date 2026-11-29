@@ -261,7 +261,8 @@ struct SubagentGenerator<'a> {
 impl Generator for SubagentGenerator<'_> {
     fn generate<'a>(&'a self, model: Value, messages: Value, timeout: Value, scope: Scope) -> Fut<'a, JR<Value>> {
         Box::pin(async move {
-            let num_ctx = self.job.st().tl.cfg.actor_num_ctx;
+            // The window this model is served at, as Arc's own turn sends (tool_loop.rs ActorGenerator).
+            let num_ctx = self.job.st().tl.cfg.num_ctx_for(model.as_str().unwrap_or(""));
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             let level = self.job.st().tl.cfg.think_level.clone();

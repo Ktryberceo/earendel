@@ -5199,7 +5199,23 @@ impl Job {
             && h.workspace.list_files().is_ok_and(|rows| rows.as_array().is_some_and(Vec::is_empty))
     }
 
+    /// The window the engine serves this job's model at, when it is smaller than the measured one
+    /// (review of 9dbc0738: the engine fits the working model from 64K up by the Mac's memory, and a
+    /// view or a helper sized for 256K overflowed a model served at 64K). Arc's view, every helper's
+    /// conversation and every turn's num_ctx follow `num_ctx_for`, so they all take it from here.
+    pub async fn learn_served_context(&self, h: &Host<'_>) {
+        let model = py::str_of(&self.st().model);
+        let Some(served) = h.transport.served_context(&s(&model)).await else { return };
+        let mut st = self.st();
+        let cfg = &mut st.tl.cfg;
+        if served > 0 && served < cfg.num_ctx_for(&model) {
+            cfg.model_num_ctx.retain(|(m, _)| *m != model);
+            cfg.model_num_ctx.push((model, served));
+        }
+    }
+
     async fn run_turns(&self, h: &Host<'_>) -> JR<Value> {
+        self.learn_served_context(h).await;
         self.prepare_support(h, false)?;
         self.reuse_inputs(h)?;
         self.seed_data_helper(h)?;

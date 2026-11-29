@@ -529,7 +529,8 @@ impl Default for ToolsConfig {
 }
 
 impl ToolsConfig {
-    /// `num_ctx_for(model)`: the model's measured context, else ACTOR_NUM_CTX.
+    /// `num_ctx_for(model)`: the model's measured context, else ACTOR_NUM_CTX; lowered to the window
+    /// the engine serves it at when that is smaller (`Job::learn_served_context`, at a job's start).
     pub fn num_ctx_for(&self, model: &str) -> i64 {
         self.model_num_ctx.iter().find(|(m, _)| m == model).map(|(_, n)| *n).unwrap_or(self.actor_num_ctx)
     }

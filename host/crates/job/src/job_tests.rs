@@ -3569,6 +3569,69 @@ fn a_helper_is_told_two_turns_before_its_last() {
     assert!(warned(2), "the third turn of four knows: {}", seen[2]);
 }
 
+/// An engine that serves the job's model at `0` tokens (`/api/show`'s `<arch>.context_length`).
+struct ServedAt(i64);
+
+impl Transport for ServedAt {
+    fn thinking_supported<'a>(&'a self, _model: &'a Value) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn engine_answers<'a>(&'a self, _limit: f64) -> Fut<'a, JR<bool>> {
+        Box::pin(async { Ok(true) })
+    }
+    fn served_context<'a>(&'a self, _model: &'a Value) -> Fut<'a, Option<i64>> {
+        Box::pin(async move { Some(self.0) })
+    }
+}
+
+/// Review of 9dbc0738: the view and the helpers' conversations were sized from MODEL_NUM_CTX (262144
+/// for every caller name), and a helper's turn sent `actor_num_ctx`, while the engine may serve the
+/// working model at a smaller window (from JOB_MIN_CTX, 64K, by the Mac's memory). On a model served
+/// at 64K a helper's budget (about 256 KiB) was more than the model holds. The job now reads the
+/// window the engine serves and sizes Arc's view, every helper and every num_ctx from it.
+#[test]
+fn the_view_and_the_helpers_follow_the_window_the_engine_serves() {
+    let ws = builder_ws(&[("a.py", "x = 1\n")]);
+    let cancel = Flag::default();
+    let chat = Script::new(vec![turn(vec![])]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    let served = ServedAt(65536);
+    h.transport = &served;
+    let job = builder_job(1);
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144, "the fixture starts at the measured 256K");
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(1);
+    let _ = block(job.run_tool_loop(&h));
+    let cfg = job.st().tl.cfg.clone();
+    assert_eq!(cfg.num_ctx_for("fixture-model"), 65536);
+    assert_eq!(cfg.view_bytes_for("fixture-model"), crate::developer_tools::TOOL_CONTEXT_BYTES, "Arc's view at 64K is 144 KiB");
+    assert_eq!(chat.options.lock().unwrap()[0]["num_ctx"], json!(65536), "Arc's turn asks for the served window");
+    let helper_chat = Script::new(vec![turn(vec![call("list_files", json!({}))]), turn(vec![call("report", json!({"result": "done"}))])]);
+    let mut h = host(&ws, &cancel, Some(&helper_chat), None, None);
+    h.transport = &served;
+    let helper = crate::developer_subagent::Subagent::new(&job, &h, "Leggi".into(), "explore", 1, job.board().open("explore", "Leggi", "m"));
+    assert_eq!(helper.budget().1, crate::developer_subagent::CONTEXT_BYTES, "a helper on a 64K model: 64 KiB");
+    let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
+    let builder = crate::developer_subagent::Subagent::new(&job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part);
+    assert_eq!(builder.budget().1, crate::developer_tools::TOOL_CONTEXT_BYTES, "a builder: never more than Arc's 144 KiB view");
+    let mut helper = helper;
+    let _ = block(helper.work());
+    let options = helper_chat.options.lock().unwrap().clone();
+    assert!(!options.is_empty());
+    assert!(options.iter().all(|o| o["num_ctx"] == json!(65536)), "a helper's turn asks for the served window, not actor_num_ctx: {options:?}");
+
+    // A window larger than the measured one changes nothing; no answer changes nothing.
+    let job = builder_job(1);
+    let wide = ServedAt(1_048_576);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.transport = &wide;
+    block(job.learn_served_context(&h));
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144);
+    let h = host(&ws, &cancel, Some(&chat), None, None);
+    block(job.learn_served_context(&h));
+    assert_eq!(job.st().tl.cfg.num_ctx_for("fixture-model"), 262144);
+}
+
 /// Revisione 2026-11-29: a helper's not_allowed refusal listed view_image to a job without vision,
 /// a tool it was never offered. It lists the tools the helper has.
 #[test]
