@@ -659,3 +659,71 @@ class MemoryCheck(unittest.TestCase):
         self.assertLess(SETUP.index('\ndefault_model_engine\n'), call)
         for later in ('\nensure_ollama\n', 'prepare_models\n', 'ensure_engine'):
             self.assertLess(call, SETUP.index(later), later)
+
+
+class ChatMenuStep(unittest.TestCase):
+    """mac-setup.sh pin_chat_models: a chat that refuses the first-run password (changed in the
+    chat's settings, or a .env that no longer matches webui.db) is a warning and the chat opens; any
+    other failure still stops the start, as before."""
+
+    def run_step(self, code):
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            (scripts / 'earendel-setup').write_text(f'#!/bin/sh\n[ "$1" = pin-chat-models ] || exit 9\nexit {code}\n')
+            (scripts / 'earendel-setup').chmod(0o755)
+            (temp / '.env').write_text('WEBUI_ADMIN_EMAIL=a@b.c\nWEBUI_ADMIN_PASSWORD=old\n')
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'ROOT={temp}', f'SUPPORT={temp}',
+                                 'CHAT_URL=http://127.0.0.1:9', 'CHAT_MODE=native', 'email=""', 'admin=""',
+                                 function('note'), function('phase'), function('failure'), function('load_login'),
+                                 function('pin_chat_models'), 'pin_chat_models', 'echo went-on'])
+            return subprocess.run(['/bin/bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'HOME': str(temp)},
+                                  capture_output=True, text=True, timeout=30)
+
+    def test_a_refused_password_warns_and_the_chat_opens(self):
+        result = self.run_step(3)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+        self.assertNotIn('EARENDEL_FAILURE', result.stderr)
+        events = [json.loads(l.split(' ', 1)[1]) for l in result.stderr.splitlines() if l.startswith('EARENDEL_SETUP ')]
+        self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'warning')])
+        self.assertIn('password', events[0]['message'])
+
+    def test_a_refused_password_is_never_written_as_the_way_in(self):
+        # .env deleted while webui.db stays: write_env makes new credentials the chat refuses. The
+        # note may hold the password that works, and no dialog may show the refused one.
+        with tempfile.TemporaryDirectory() as temp:
+            temp = Path(temp)
+            scripts = temp / 'Resources'
+            scripts.mkdir()
+            bin_dir = temp / 'bin'
+            bin_dir.mkdir()
+            (bin_dir / 'osascript').write_text(f'#!/bin/sh\necho called >> {temp}/calls\n')
+            (bin_dir / 'osascript').chmod(0o755)
+            (scripts / 'earendel-setup').write_text('#!/bin/sh\nexit 3\n')
+            (scripts / 'earendel-setup').chmod(0o755)
+            (temp / '.env').write_text('WEBUI_ADMIN_EMAIL=a@b.c\nWEBUI_ADMIN_PASSWORD=refused\n')
+            (temp / 'primo-accesso.txt').write_text('Email: a@b.c\nPassword: works\n')
+            script = '\n'.join(['set -euo pipefail', f'SCRIPT_DIR={scripts}', f'ROOT={temp}', f'SUPPORT={temp}',
+                                 'CHAT_URL=http://127.0.0.1:9', 'CHAT_MODE=native', 'email=""', 'admin=""',
+                                 function('note'), function('phase'), function('failure'), function('load_login'),
+                                 function('pin_chat_models'), function('show_login'), 'pin_chat_models', 'show_login',
+                                 'echo went-on'])
+            result = subprocess.run(['/bin/bash', '-c', script], env={'PATH': f'{bin_dir}:/usr/bin:/bin', 'HOME': str(temp)},
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+            self.assertEqual((temp / 'primo-accesso.txt').read_text(), 'Email: a@b.c\nPassword: works\n')
+            self.assertFalse((temp / 'calls').exists(), 'no dialog with the refused password')
+            self.assertNotIn('refused', result.stdout + result.stderr)
+
+    def test_any_other_failure_still_stops(self):
+        for code in (1, 2):
+            result = self.run_step(code)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('went-on', result.stdout)
+            self.assertIn('EARENDEL_FAILURE\tLa configurazione della chat non è completa.', result.stderr)
+
+    def test_done_goes_on_quietly(self):
+        result = self.run_step(0)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
+        self.assertNotIn('EARENDEL_SETUP', result.stderr)

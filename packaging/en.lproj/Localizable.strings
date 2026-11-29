@@ -1510,6 +1510,8 @@
 "Ricerca web disattivata." = "Web search turned off.";
 "La chat funziona senza ricerca in rete." = "The chat works without web search.";
 "Ricerca web non disponibile adesso." = "Web search not available right now.";
+"La chat non accetta la password del primo accesso." = "The chat does not accept the first sign-in password.";
+"Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente." = "If the password was changed in the chat, sign in with the new one. The chat menu stays as it was at the last start.";
 "La chat funziona. Riprovo al prossimo avvio." = "The chat works. I’ll try again at the next start.";
 "Earendel, in questa versione, si installa su un Mac." = "This version of Earendel installs on a Mac.";
 "Questa versione di Earendel richiede un Mac con chip Apple Silicon." = "This version of Earendel needs a Mac with Apple silicon.";

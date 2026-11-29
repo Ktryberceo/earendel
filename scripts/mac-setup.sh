@@ -26,6 +26,8 @@ fi
 TASK_PORT="${EARENDEL_TEST_TASK_LOOP_PORT:-47321}"
 CHAT_URL="http://127.0.0.1:${TASK_PORT}"
 CREATED_ENV=0
+# Set when the chat refused .env's first-run password (pin_chat_models): show_login then writes nothing.
+SIGN_IN_REFUSED=0
 email=""
 admin=""
 
@@ -615,6 +617,11 @@ load_login() {
 }
 
 show_login() {
+  # The chat refused these credentials (.env made again while webui.db stayed): writing them as the
+  # way in would be wrong and could overwrite the note that holds the password that works.
+  if [ "${SIGN_IN_REFUSED:-0}" -eq 1 ]; then
+    return 0
+  fi
   umask 077
   cat >"${ROOT}/primo-accesso.txt" <<EOF
 Email: ${email}
@@ -651,11 +658,23 @@ pin_chat_models() {
   if [ "$CHAT_MODE" = native ]; then
     database="${SUPPORT}/open-webui/webui.db"
   fi
-  if ! CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" EARENDEL_CHAT_DB="$database" \
-    "${SCRIPT_DIR}/earendel-setup" pin-chat-models; then
-    failure "La configurazione della chat non è completa. Riapri Earendel per riprovare."
-    return 1
-  fi
+  local code=0
+  CHAT_URL="$CHAT_URL" EARENDEL_EMAIL="$email" EARENDEL_PASSWORD="$admin" EARENDEL_CHAT_DB="$database" \
+    "${SCRIPT_DIR}/earendel-setup" pin-chat-models || code=$?
+  case "$code" in
+    0) ;;
+    # EXIT_SIGN_IN_REFUSED: the chat refuses the first-run password (changed in the chat, or a .env
+    # that no longer matches webui.db). Retrying never helps, so the chat opens with the previous
+    # start's menu and its own sign-in page, instead of this step stopping every launch.
+    3)
+      SIGN_IN_REFUSED=1
+      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"La chat non accetta la password del primo accesso.\",\"detail\":\"Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.\"}"
+      ;;
+    *)
+      failure "La configurazione della chat non è completa. Riapri Earendel per riprovare."
+      return 1
+      ;;
+  esac
 }
 
 install_support_scripts() {

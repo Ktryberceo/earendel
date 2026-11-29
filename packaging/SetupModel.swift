@@ -215,6 +215,8 @@ private func setupLine(_ line: String) -> String? {
     case "Ricerca web disattivata.": return L("Ricerca web disattivata.")
     case "La chat funziona senza ricerca in rete.": return L("La chat funziona senza ricerca in rete.")
     case "Ricerca web non disponibile adesso.": return L("Ricerca web non disponibile adesso.")
+    case "La chat non accetta la password del primo accesso.": return L("La chat non accetta la password del primo accesso.")
+    case "Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.": return L("Se la password è stata cambiata nella chat, entra con quella nuova. Il menu della chat resta quello dell'avvio precedente.")
     case "La chat funziona. Riprovo al prossimo avvio.": return L("La chat funziona. Riprovo al prossimo avvio.")
     case "Earendel è pronto.": return L("Earendel è pronto.")
     case "Earendel, in questa versione, si installa su un Mac.": return L("Earendel, in questa versione, si installa su un Mac.")
