@@ -4478,3 +4478,122 @@ fn a_jobs_turn_sends_the_chosen_level_and_none_without_a_choice() {
         assert!(sent.get("thinking_budget_tokens").is_none(), "{level:?}: {sent:?}");
     }
 }
+
+
+// -- Audit 2026-11-29, group job-loop ------------------------------------------------------
+
+/// One call through the repeat guard, as the loop makes it.
+fn guarded(job: &Job, h: &Host<'_>, name: &str, arguments: Value, turn: i64) -> Value {
+    let arguments = job.tool_arguments(name, &arguments).unwrap();
+    block(job.guarded_call(h, name, &arguments, turn)).unwrap().0
+}
+
+/// Audit 2026-11-29: the second identical `command_status` was answered `repeated_call` («it would
+/// give the same result»), although it returns what was printed since the last read; the check
+/// refused with `background_running` stayed refused after the command ended; and the same `curl`
+/// against a server still starting was refused. A poll always runs, a command that failed beside a
+/// background command runs again, and the end of the background command is a change.
+#[test]
+fn polling_a_background_command_is_never_a_repeated_call() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    let run = Arc::new(FakeRun::default());
+    *ws.background.lock().unwrap() = Some(run.clone());
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 7, "stdout": "", "stderr": "curl: (7) connection refused"}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    assert_eq!(guarded(&job, &h, "run_command", json!({"command": "python3 server.py", "background": "true"}), 1)["id"], json!(1));
+    *run.printed.lock().unwrap() = "starting\n".into();
+    let first = guarded(&job, &h, "command_status", json!({"id": "1"}), 2);
+    assert_eq!((first["ok"].clone(), first["output"].clone()), (json!(true), json!("starting\n")), "{first}");
+    let quiet = guarded(&job, &h, "command_status", json!({"id": "1"}), 3);
+    assert_eq!((quiet["ok"].clone(), quiet["running"].clone()), (json!(true), json!(true)), "a poll with nothing new is still a poll: {quiet}");
+    run.printed.lock().unwrap().push_str("listening\n");
+    assert_eq!(guarded(&job, &h, "command_status", json!({"id": "1"}), 4)["output"], json!("listening\n"));
+
+    // The server is not up yet: the same request is worth sending again.
+    let curl = json!({"command": "curl -s http://127.0.0.1:40001/"});
+    for turn in 5..7 {
+        let tried = guarded(&job, &h, "run_command", curl.clone(), turn);
+        assert_eq!((tried["reason"].clone(), tried["exit_code"].clone()), (Value::Null, json!(7)), "turn {turn}: {tried}");
+    }
+    assert_eq!(ws.shells.lock().unwrap().len(), 2, "both ran");
+
+    // A check waits for the background command, and runs once it has ended.
+    let check = json!({"profile": "python_check", "path": ""});
+    assert_eq!(guarded(&job, &h, "run_check", check.clone(), 7)["reason"], json!("background_running"));
+    assert_eq!(guarded(&job, &h, "run_check", check.clone(), 8)["reason"], json!("background_running"), "still told to wait, not «repeated»");
+    *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
+    let ran = guarded(&job, &h, "run_check", check, 9);
+    assert_eq!(ran["ok"], json!(true), "{ran}");
+
+    // With nothing in the background the bound on identical runs holds (collaudo-f72833bb e4).
+    assert_eq!(guarded(&job, &h, "run_command", curl.clone(), 10)["exit_code"], json!(7), "the background command ended: one more run");
+    assert_eq!(guarded(&job, &h, "run_command", curl, 11)["reason"], json!("repeated_call"));
+}
+
+/// Audit 2026-11-29: three refusals tell the model to send the same call again, and the repeat guard
+/// then answered `repeated_call`: delete_file («To delete it anyway, call delete_file again»),
+/// second_implementation («call write_file again») and the whole rewrite that is taken after its
+/// count of refusals. The second identical call reaches the rule that invited it.
+#[test]
+fn a_call_the_host_asked_to_send_again_is_not_a_repeated_call() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n"), ("sample.txt", "a b\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    job.history_push(json!({"step": 1, "phase": "command", "program": "python3", "ok": true, "exit_code": 0,
+                            "command": "python3 main.py --top 3 sample.txt", "with_stdin": false, "stdout_head": "the 7\n"}));
+    let delete = json!({"path": "sample.txt"});
+    assert_eq!(guarded(&job, &h, "delete_file", delete.clone(), 2)["reason"], json!("file_of_the_shown_run"));
+    let second = guarded(&job, &h, "delete_file", delete, 3);
+    assert_eq!(second["ok"], json!(true), "the model's second word stands: {second}");
+
+    // A short file the job wrote: its whole rewrite is refused once, then the same call is taken.
+    let short: String = (1..=60).map(|i| format!("echo line{i}\n")).collect();
+    assert_eq!(guarded(&job, &h, "write_file", json!({"path": "conta.sh", "content": short.clone()}), 4)["ok"], json!(true));
+    let rewrite = json!({"path": "conta.sh", "content": short.replace("line7", "riga7")});
+    assert_eq!(guarded(&job, &h, "write_file", rewrite.clone(), 5)["reason"], json!("edit_required"));
+    let again = guarded(&job, &h, "write_file", rewrite, 6);
+    assert_eq!(again["ok"], json!(true), "the same rewrite sent again is taken, as its rule says: {again}");
+
+    // A page is the delivery: a second program beside it is refused once, «call write_file again».
+    let ws = MemWs::with(&[("index.html", "<!DOCTYPE html><html><body>ok</body></html>")]);
+    let h = host(&ws, &cancel, None, None, None);
+    let mut c = contract("javascript");
+    c["static_format"] = json!("html");
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let other = json!({"path": "tool.py", "content": "print(1)\n"});
+    assert_eq!(guarded(&job, &h, "write_file", other.clone(), 1)["reason"], json!("second_implementation"));
+    let written = guarded(&job, &h, "write_file", other, 2);
+    assert_eq!(written["ok"], json!(true), "{written}");
+}
+
+/// Audit 2026-11-29: a read sent again on unchanged files was refused `repeated_call` with no content,
+/// although the view shortens earlier results («[earlier result shortened]») and the host itself says
+/// «Read files again for their current content». The repeat gets the content back, marked unchanged,
+/// so it still counts as a turn that changed nothing (the bound in turns_that_change_nothing_…).
+#[test]
+fn a_read_sent_again_gets_the_content_back_marked_unchanged() {
+    let ws = MemWs::with(&[("main.py", "print('hello there')\n")]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let first = guarded(&job, &h, "read_file", json!({"path": "main.py"}), 1);
+    assert_eq!(first["ok"], json!(true), "{first}");
+    let again = guarded(&job, &h, "read_file", json!({"path": "main.py"}), 2);
+    assert_eq!((again["ok"].clone(), again["unchanged"].clone()), (json!(true), json!(true)), "{again}");
+    assert!(again.to_string().contains("hello there"), "the content is given again: {again}");
+    assert!(again["detail"].as_str().is_some_and(|d| d.contains("turn 1")), "{again}");
+    let listed = guarded(&job, &h, "list_files", json!({}), 3);
+    let relisted = guarded(&job, &h, "list_files", json!({}), 4);
+    assert_eq!((listed["ok"].clone(), relisted["unchanged"].clone()), (json!(true), json!(true)), "{relisted}");
+}

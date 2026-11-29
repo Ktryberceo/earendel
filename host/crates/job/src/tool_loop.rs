@@ -216,6 +216,12 @@ pub const SOURCE_REFUSALS: usize = 3;
 /// What to use when no vision model can look at an image (view_image is then no longer offered).
 const VISION_INSTEAD: &str = "No vision model can look at images in this job: do not call view_image again. For a page, check_web returns the text it shows, its controls and `drawing` (what each canvas really shows). For an image the program wrote (a chart), check the data that made it by running the program or reading its output; the text in the image, when there is some, is in `text`.";
 
+/// Refusals after which the same call is expected again: three say «call it again» or wait for a
+/// background command to end, and `edit_required` ends only by its own count of refusals. The repeat
+/// guard does not keep such a call as seen (audit 2026-11-29: the retry the host asked for was
+/// answered `repeated_call`).
+pub const RETRY_INVITED: [&str; 4] = ["second_implementation", "file_of_the_shown_run", "background_running", "edit_required"];
+
 /// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).
 pub const NO_PROGRESS_TURNS: usize = 8;
 
@@ -2040,10 +2046,22 @@ impl Job {
         }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
-        let met = |files: &str, outside: u64| format!("{files}:{outside}");
-        let state_met = met(&state, self.st().tl.outside_changes);
+        // A background command that started, stopped or ended changes what a call meets, like a
+        // command that succeeded: the check refused beside it runs once it is over.
+        // (Two separate locks: `st()` is not reentrant.)
+        let background = |job: &Job| {
+            let running = if job.background_running().is_some() { "+" } else { "" };
+            let ids = job.st().tl.background_ids;
+            format!("{ids}{running}")
+        };
+        let met = |files: &str, outside: u64, background: &str| format!("{files}:{outside}:{background}");
+        let background_before = background(self);
+        let outside_before = self.st().tl.outside_changes;
+        let state_met = met(&state, outside_before, &background_before);
         let seen = self.st().tl.calls_seen.get(&key).cloned();
-        if name != "finish" {
+        // command_status answers with what was printed since the last read: the same call is a new
+        // question every time, never a repeat.
+        if name != "finish" && name != dt::COMMAND_STATUS {
             if let Some((seen_state, seen_turn, short)) = &seen {
                 if *seen_state == state_met {
                     self.history_push(dict(vec![("step", json!(turn)), ("phase", s("repeat")), ("tool", s(name)), ("of_turn", json!(seen_turn))]));
@@ -2066,6 +2084,18 @@ impl Job {
                             ("reason", s("repeated_call")),
                             ("detail", s(&format!("Already done in turn {seen_turn}: {path} contains this change now. Do not send it again. Go on to the next step: run the program to see the change, or finish."))),
                         ]), None));
+                    }
+                    // A read sent again (audit 2026-11-29): the view shortens earlier results and the
+                    // host says «read files again», so the content comes back, marked unchanged; the
+                    // turn still counts as one that changed nothing.
+                    if matches!(name, "read_file" | "list_files" | "read_skill") || name == crate::search_files::NAME {
+                        if let (Some(mut again), _) = self.call_tool(h, name, arguments, turn).await? {
+                            if py::truthy(get(&again, "ok")) {
+                                py::set(&mut again, "unchanged", json!(true));
+                                py::set(&mut again, "detail", s(&format!("Same as your call in turn {seen_turn}: nothing changed since. Here it is again; go on with the next step.")));
+                                return Ok((again, None));
+                            }
+                        }
                     }
                     // Collaudo 2026-11-25: the refusal carried only {ok, exit_code}; two of its three
                     // refusals in the server job came after 44-51 s of generation each.
@@ -2146,12 +2176,24 @@ impl Job {
         }
         let earlier = earlier_of(&result);
         let changed_outside = matches!(name, "run_command" | "install_package") && py::truthy(get(&result, "ok"));
+        let background_now = background(self);
+        // Not kept as «seen», so the same call runs when it comes again: a refusal that asks for the
+        // call again or that only a count ends (the model's second word stands), a poll, and a command
+        // that failed beside a background command (a server still starting answers the next try).
+        let invited = get(&result, "reason").as_str().is_some_and(|r| RETRY_INVITED.contains(&r));
+        let beside = name == "run_command" && !py::truthy(get(&result, "ok")) && get(&result, "reason").is_null() && self.background_running().is_some();
+        let forget = name == dt::COMMAND_STATUS || invited || beside;
         self.tl(|t| {
             if changed_outside {
                 t.outside_changes += 1;
             }
-            t.earlier_results.insert(key.clone(), earlier);
-            t.calls_seen.insert(key, (met(&after, t.outside_changes), turn, short));
+            if forget {
+                t.calls_seen.remove(&key);
+                t.earlier_results.remove(&key);
+            } else {
+                t.earlier_results.insert(key.clone(), earlier);
+                t.calls_seen.insert(key, (met(&after, t.outside_changes, &background_now), turn, short));
+            }
         });
         if name == "run_check" {
             if py::truthy(get(&result, "ok")) {
