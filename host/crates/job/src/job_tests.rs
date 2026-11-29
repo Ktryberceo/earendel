@@ -5275,6 +5275,15 @@ fn a_read_sent_again_gets_the_content_back_marked_unchanged() {
     let listed = guarded(&job, &h, "list_files", json!({}), 3);
     let relisted = guarded(&job, &h, "list_files", json!({}), 4);
     assert_eq!((listed["ok"].clone(), relisted["unchanged"].clone()), (json!(true), json!(true)), "{relisted}");
+    // An attached recording read again (review d5dd01de had refused it as slow, with no content): its
+    // transcript is kept after the first read, so the repeat costs nothing and the content comes back.
+    attach(&job, &h, vec![("talk.mp3", b"ID3 not really audio".to_vec())]);
+    job.cache_media_text(&h, "build/in/talk.mp3", "[00:01] Hello, this is the recording.");
+    let heard = guarded(&job, &h, "read_file", json!({"path": "build/in/talk.mp3"}), 5);
+    assert!(heard.to_string().contains("this is the recording"), "{heard}");
+    let again = guarded(&job, &h, "read_file", json!({"path": "build/in/talk.mp3"}), 6);
+    assert_eq!(again["unchanged"], json!(true), "{again}");
+    assert!(again.to_string().contains("this is the recording"), "the transcript comes back: {again}");
 }
 
 /// Audit 2026-11-29: every check had 120 s, run_command 120 s (builds and tests 600 s) and a background

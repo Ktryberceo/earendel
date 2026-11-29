@@ -2377,8 +2377,9 @@ impl Job {
                     // A read sent again (audit 2026-11-29): the view shortens earlier results and the
                     // host says «read files again», so the content comes back, marked unchanged; the
                     // turn still counts as one that changed nothing.
-                    let media = name == "read_file" && earendel_media::Kind::of(&py::str_of(get(arguments, "path"))).is_some();
-                    if !media && (matches!(name, "read_file" | "list_files" | "read_skill") || name == crate::search_files::NAME) {
+                    // A recording too: its transcript is kept after the first read (read_media's cache),
+                    // so reading it again costs nothing.
+                    if matches!(name, "read_file" | "list_files" | "read_skill") || name == crate::search_files::NAME {
                         if let (Some(mut again), _) = self.call_tool(h, name, arguments, turn).await? {
                             if py::truthy(get(&again, "ok")) {
                                 py::set(&mut again, "unchanged", json!(true));
@@ -3117,6 +3118,18 @@ impl Job {
             }
         };
         Ok(document_reply(path, "", &doc, start))
+    }
+
+    /// A recording's transcript as read_media keeps it after a first read (tests: no speech model).
+    #[cfg(test)]
+    pub(crate) fn cache_media_text(&self, h: &Host<'_>, path: &str, transcript: &str) {
+        let listed = h.workspace.list_files().ok().is_some_and(|rows| py::list(&rows).iter().any(|r| r["path"].as_str() == Some(path)));
+        let file = self.input_file(h, path, listed, earendel_media::cache_dir().join("inputs")).ok().flatten().expect("an attached file");
+        let key = format!("media:{}:{}", file.display(), std::fs::metadata(&file).map_or(0, |m| m.len()));
+        let doc = earendel_documents::Document::from_text(earendel_documents::Kind::Recording, transcript);
+        self.tl(|t| {
+            t.documents.insert(key, doc);
+        });
     }
 
     /// `query_table` (docs/design/big-tables.md): the card of a table the job can read, or one SQL
