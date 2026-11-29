@@ -598,11 +598,13 @@ pub fn part_outcome(result: &Value) -> String {
     let fate = if kept { pick("file lasciati nel progetto", "files left in the project") } else { pick("non unito", "not merged") };
     match result.get("reason").and_then(Value::as_str) {
         Some("part_check_failed") => format!("{}: {fate}", pick("Verifica della parte non superata", "The part's check failed")),
+        Some("merge_conflict") if kept => pick("File lasciati nel progetto; altri in conflitto con il progetto", "Files left in the project; others in conflict with the project").to_string(),
         Some("merge_conflict") => format!("{}: {fate}", pick("In conflitto con il progetto", "In conflict with the project")),
+        Some("outside_part") => format!("{}: {fate}", pick("Ha scritto anche fuori dalla sua parte", "Also wrote outside its part")),
         Some(crate::agent_board::STOPPED_REASON) => pick("Fermato dalla persona", "Stopped by you").to_string(),
         Some(BUDGET_REASON) => format!("{}: {fate}", pick("Ragionamento troppo lungo", "Reasoning too long")),
-        Some(_) if kept => format!("{}: {fate}", pick("Non finita", "Not finished")),
-        Some(other) => other.to_string(),
+        // Any other reason (no report, out of turns, unavailable...): words, never the raw code.
+        Some(_) => format!("{}: {fate}", pick("Non finita", "Not finished")),
         None => String::new(),
     }
 }

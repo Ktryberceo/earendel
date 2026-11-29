@@ -751,6 +751,20 @@ fn the_delivery_says_what_each_builder_built_and_whether_they_worked_together() 
     assert_eq!(super::with_helpers("Fatto.", "uno strumento", &kept),
         "Fatto.\n\nSotto-agenti: 2, uno alla volta: costruzione di report.py (verifica non superata, file lasciati nel progetto), \
          costruzione di c.py (non finita, file lasciati nel progetto).");
+    // A conflict or a write outside the part with other files kept says both (review 2026-11-29).
+    let mixed = [
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "merge_conflict", "files": ["a.py", "shared.py"], "kept": ["a.py"], "conflicts": ["shared.py"]}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "outside_part", "files": ["b.py"], "kept": ["b.py"]}),
+        json!({"phase": "delegate", "kind": "build", "ok": false, "reason": "outside_part", "files": ["d.py"]}),
+    ];
+    assert_eq!(super::with_helpers("Fatto.", "uno strumento", &mixed),
+        "Fatto.\n\nSotto-agenti: 3, uno alla volta: costruzione di a.py (file lasciati nel progetto; altri in conflitto con il progetto, non uniti), \
+         costruzione di b.py (ha scritto anche fuori dalla sua parte, file della parte lasciati nel progetto), \
+         costruzione di d.py (ha scritto anche fuori dalla sua parte, non unita).");
+    let english = earendel_i18n::in_english(|| super::with_helpers("Done.", "a tool", &mixed));
+    assert!(english.contains("building a.py (files left in the project; others in conflict with the project, not merged)")
+        && english.contains("building b.py (also wrote outside its part, the part's files left in the project)")
+        && english.contains("building d.py (also wrote outside its part, not merged)"), "{english}");
 }
 
 /// final22 gym: the job ran out of time after four builders passed their checks one at a time; the

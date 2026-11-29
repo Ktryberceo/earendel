@@ -2674,6 +2674,13 @@ fn the_panel_says_what_became_of_a_part_in_the_persons_language() {
     let merged = json!({"ok": true, "merged": ["a.py", "tests/test_a.py"]});
     let english = earendel_i18n::in_english(|| [&kept, &failed, &merged].map(part_outcome));
     assert_eq!(english, ["Not finished: files left in the project", "The part's check failed: not merged", "Merged: a.py, tests/test_a.py \u{b7} check passed"]);
+    // A conflict or a write outside the part with files kept, and a reason with no words of its own
+    // and nothing kept: words, never the raw code (review 2026-11-29).
+    let conflict = json!({"ok": false, "reason": "merge_conflict", "kept": ["a.py"], "conflicts": ["b.py"]});
+    let outside = json!({"ok": false, "reason": "outside_part", "kept": ["a.py"]});
+    let unknown = json!({"ok": false, "reason": "subagent_no_report", "kept": []});
+    let english = earendel_i18n::in_english(|| [&conflict, &outside, &unknown].map(part_outcome));
+    assert_eq!(english, ["Files left in the project; others in conflict with the project", "Also wrote outside its part: files left in the project", "Not finished: not merged"]);
     let italian = { earendel_i18n::FORCED.with(|f| f.set(Some(false))); let out = part_outcome(&kept); earendel_i18n::FORCED.with(|f| f.set(None)); out };
     assert_eq!(italian, "Non finita: file lasciati nel progetto");
 }
