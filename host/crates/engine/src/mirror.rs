@@ -237,6 +237,12 @@ pub fn node_piece_from(pin: &Value) -> Option<Piece> {
     })
 }
 
+/// Whether the engine downloads the Node build by itself on a Mac without Node. Off until the founder
+/// says yes: ROADMAP M2.0 lists running the downloaded toolchain binaries as needing his OK (see
+/// ROADMAP «Authorizations needed», 2026-11-29). Off, a Mac without Node keeps the nodejs.org
+/// guidance; a Node build already in the pack is still used. Turning it on is this one line.
+pub const NODE_DOWNLOAD_AUTHORIZED: bool = false;
+
 /// A `node` the sandbox would find without the pack (host/crates/sandbox/src/workspace.rs `tool`):
 /// on `PATH`, else in Homebrew's or the system's folders.
 pub fn node_on_mac() -> bool {

@@ -305,6 +305,9 @@ fn the_node_piece_pins_the_official_darwin_arm64_build() {
     assert!(matches!(&f.unpack, Unpack::TarXz { root, take } if root == "node-v24.19.0-darwin-arm64" && take.iter().any(|t| t == "lib") && take.iter().any(|t| t == "bin")));
     assert_eq!(piece.title(), "Node.js (24.19.0)");
     assert_eq!(mirror::ecosystem(&piece.id), Some("node-toolchain"));
+    // Running the downloaded build waits for the founder's OK (ROADMAP M2.0, Authorizations needed):
+    // until then the engine does not start this download by itself.
+    assert!(!mirror::NODE_DOWNLOAD_AUTHORIZED, "flip only with the founder's OK recorded in ROADMAP");
     // The same pin as the pack script's.
     let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/prepare_toolchains.py")).unwrap();
     assert!(script.contains(&f.sha256) && script.contains(&f.size.to_string()));
