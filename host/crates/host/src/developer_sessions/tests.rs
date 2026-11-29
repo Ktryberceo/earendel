@@ -472,3 +472,22 @@ fn imported_cargo_project_gets_its_cargo_commands() {
     assert_eq!(shown["recipe"]["commands"]["test"]["line"], "cargo test --offline");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Audit 2026-11-29: an import over the limits reached the panel as `project_operation_failed`. The
+/// controller raises the import's own reason, which the control route passes on.
+#[test]
+fn an_import_over_the_file_limit_answers_source_limit() {
+    let base = std::env::temp_dir().join(format!("earendel-sessions-limit-{}", crate::resident_model::io::uuid4_hex()));
+    let original = base.join("big");
+    std::fs::create_dir_all(&original).unwrap();
+    for i in 0..129 {
+        std::fs::write(original.join(format!("f{i:03}.js")), "export const x = 1;\n").unwrap();
+    }
+    let base = base.canonicalize().unwrap();
+    let host = HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let controller = ProjectSessions::new(&base.join("projects"), &base.join("native-access"), host, PathBuf::from("earendel-migrate"));
+    controller.prepare().unwrap();
+    let error = controller.import_selected(&s("account"), &s(WINDOW), &s(&base.join("big").to_string_lossy())).unwrap_err();
+    assert!(error.is("ProjectImportError") && error.message == "source_limit", "{error:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}
