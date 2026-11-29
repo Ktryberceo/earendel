@@ -73,9 +73,10 @@ You need a Mac with Apple Silicon and macOS 14 or later.
 Medium is Gemma 4 26B-A4B (Q8): about three times faster than Inkling 2 Mini, downloaded when you
 choose it. Qwen3.6 35B-A3B (Q8) can also be chosen for Heavy. Inkling 2 Mini solved the most
 one-shot coding tasks in our tests (3 of 3, and 7 of 8 in an earlier round) but writes about 24
-tokens a second on an M2 Max, so a job takes 7 to 15 minutes; as the only model it also routes each
-request, in 3 to 12 seconds. Only the 64 GB Mac was tried; the other rows follow the engine's memory
-rule.
+tokens a second on an M2 Max: a single one-shot task took 7 to 15 minutes, and a full job in the app
+can take longer. As the only model it also routes each request, in 3 to 12 seconds. These defaults
+were measured model by model on one 64 GB Mac; the app has not yet run with them, and the other rows
+follow the engine's memory rule.
 
 Nothing else to install for the chat, Python projects and web pages: the model engine, a Python
 and web search are inside the app. Projects in Node, Rust or a compiled language need that

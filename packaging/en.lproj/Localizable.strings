@@ -1917,11 +1917,9 @@
 "Il Medium di prima: ragiona, vede le immagini; denso, 5-7 parole al secondo." = "The previous Medium: reasons, sees images; dense, 5-7 words a second.";
 "Generazione precedente del Medium, stessa architettura." = "Previous generation of the Medium, same architecture.";
 "Di Mistral: ragionamento, testo soltanto in GGUF." = "By Mistral: reasoning, text only in GGUF.";
-"Il modello di Arc Heavy in Q4_K_M: meno memoria, meno compiti risolti del Q8_0." = "Arc Heavy's model in Q4_K_M: less memory, fewer tasks solved than the Q8_0.";
 "Di Qwen, fatto per il codice; testo soltanto." = "By Qwen, made for code; text only.";
 "Di Z.ai: esperti misti, testo soltanto, contesto fino a 198K." = "By Z.ai: mixture of experts, text only, context up to 198K.";
 "Di IBM: denso, quindi più lento per parola delle versioni a esperti." = "By IBM: dense, so slower per word than the mixture-of-experts ones.";
-"Di Thinking Machines: esperti misti a ciclo, vede le immagini; più preciso nel codice, più lento." = "By Thinking Machines: looped mixture of experts, sees images; more precise in code, slower.";
 "Il Light fino al 29/11/2026: smista peggio di Gemma 4 E4B; usato a 32K." = "The Light until 29/11/2026: routes worse than Gemma 4 E4B; used at 32K.";
 "Il Heavy fino al 29/11/2026: esperti misti, veloce; testo soltanto." = "The Heavy until 29/11/2026: mixture of experts, fast; text only.";
 "Il modello di Arc Heavy: esperti misti a ciclo, il più capace, lento (24 parole al secondo)." = "Arc Heavy's model: looped mixture of experts, the most capable, slow (24 words a second).";

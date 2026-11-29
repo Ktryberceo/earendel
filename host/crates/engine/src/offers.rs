@@ -51,7 +51,7 @@ pub const OFFERS: &[Offer] = &[
     Offer { role: L, name: "Gemma 4 E4B", about: "Il modello di Arc Light: veloce, smista le richieste; usato a 32K con la sua testa MTP.", repo: "ggml-org/gemma-4-E4B-it-GGUF",
             revision: "8903cb408c7df39cde2ed15fac397e6d7be92951", file: "gemma-4-E4B-it-Q8_0.gguf", size_bytes: 8_031_237_344,
             sha256: "49008e7cc7edadf154c8748904a89ee86eb6905d220aac568f6b7b92ca6aa0c6", mmproj: None,
-            license: "apache-2.0", params: "8 miliardi (4 efficaci)", context: 32_768, recommended: true, arc: Some("qwen3.5:9b"), measured_gb: Some(6.0), ubatch: None },
+            license: "apache-2.0", params: "7,5 miliardi", context: 32_768, recommended: true, arc: Some("qwen3.5:9b"), measured_gb: Some(6.0), ubatch: None },
     Offer { role: L, name: "Qwen3.5 4B", about: "Il Light fino al 29/11/2026: smista peggio di Gemma 4 E4B; usato a 32K.", repo: "ggml-org/Qwen3.5-4B-GGUF",
             revision: "8d43d974efc48399cb58957ad49c8b26bf5a109c", file: "Qwen3.5-4B-Q8_0.gguf", size_bytes: 4_482_403_264,
             sha256: "1b19cef95f45262988c3a82319cc0018022ef4a930ee11182425023587cd2ca5", mmproj: None,
@@ -91,8 +91,9 @@ pub const OFFERS: &[Offer] = &[
             revision: "429b90d8a8f0037241db6fab46a20b0f90859b03", file: "Magistral-Small-2509-Q4_K_M.gguf", size_bytes: 14_334_432_256,
             sha256: "d3a024d29e0e8f35d9353f5d4f08fc3715406835c8ae1328ce2f3bd212a43434", mmproj: None,
             license: "apache-2.0", params: "24 miliardi", context: 131_072, recommended: false, arc: None, measured_gb: None, ubatch: None },
-    // Qwen3.6 35B-A3B, Arc's Heavy until 2026-11-29 (the registry's Q8_0 with MTP): here ggml-org's Q8_0 file
-    // (output/memoria-modelli/finestre/catalogo.json), faster than Inkling 2 Mini (55 against 24 tok/s).
+    // Qwen3.6 35B-A3B, Arc's Heavy until 2026-11-29 as the registry's Q8_0 with its MTP layer (42.1 GB at 256K,
+    // 55 tok/s, measured): here ggml-org's Q8_0 file without MTP (output/memoria-modelli/finestre/catalogo.json),
+    // not measured itself; its memory is the estimate (file + HEAVY_OVERHEAD_256K_GB).
     Offer { role: H, name: "Qwen3.6 35B-A3B", about: "Il Heavy fino al 29/11/2026: esperti misti, veloce; testo soltanto.", repo: "ggml-org/Qwen3.6-35B-A3B-GGUF",
             revision: "52f9f9b8052fb9c8b69bba4a95eda0f319ac3d2a", file: "Qwen3.6-35B-A3B-Q8_0.gguf", size_bytes: 36_903_139_616,
             sha256: "f189cedbe18dc524dd74014b23431081262bc9fcc57c18fec7a7a25149246570", mmproj: None,

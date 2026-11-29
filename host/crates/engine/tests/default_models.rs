@@ -12,15 +12,26 @@ fn gib(n: u64) -> u64 {
     n * 1024 * 1024 * 1024
 }
 
-/// Arc's catalog as the engine starts it (earendel-engine.rs `own_catalog`): Heavy may get up to three slots.
-fn catalog() -> Catalog {
+/// Arc's catalog as the engine starts it on a Mac of `ram` GiB (earendel-engine.rs `own_catalog`): Heavy
+/// may get up to three slots, as many as the two-model plan leaves beside Light.
+fn catalog_for(ram: u64) -> Catalog {
     let mut c = Catalog::pinned();
     for e in &mut c.entries {
         if e.role == Role::Heavy {
             e.slots = 3;
         }
     }
+    let plan = Plan::new(budget_gb(gib(ram), None), &c.entries);
+    for e in &mut c.entries {
+        if !e.embedding {
+            e.slots = plan.slots_for(e.role).unwrap_or(1);
+        }
+    }
     c
+}
+
+fn catalog() -> Catalog {
+    catalog_for(64)
 }
 
 fn title(c: &Catalog, role: Role) -> String {
@@ -82,6 +93,7 @@ fn the_working_model_and_its_window_per_memory_size() {
         (128, "Inkling 2 Mini", 262_144, false, true),
     ];
     for (ram, model, window, one, light_beside) in expected {
+        let c = catalog_for(ram);
         let b = budget_gb(gib(ram), None);
         let one_model = MemoryMode::Auto.one_model(b, &c.entries);
         let plan = Plan::with_mode(b, &c.entries, one_model);
@@ -90,6 +102,11 @@ fn the_working_model_and_its_window_per_memory_size() {
         assert_eq!((e.title().as_str(), e.ctx, one_model), (model, window, one), "{ram} GB (budget {b:.1}): {:?}", plan.resident);
         let light = working != Role::Light && plan.resident.iter().any(|r| r.role == Role::Light);
         assert_eq!(light, light_beside, "{ram} GB: Light beside the working model: {:?}", plan.resident);
+        // Inkling 2 Mini gets three slots where Gemma 4 E4B fits beside them (6.0 + 38.82 + 2 × 4.7 = 54.2).
+        let slots = plan.slots_for(working).unwrap_or(0);
+        assert_eq!(slots, if ram >= 96 { 3 } else { 1 }, "{ram} GB: slots of {model}");
+        // The documents model stays loaded beside it from 24 GB (on 16 GB, 6.0 + 3.8 > 9.2).
+        assert_eq!(plan.resident.iter().any(|r| r.role == Role::Embedding), ram >= 24, "{ram} GB: {:?}", plan.resident);
         // A working Medium or Heavy fits with the margin every load needs beside the apps; Light is the
         // working model where none does (plan.rs).
         assert!(working == Role::Light || entry_memory_gb(e, 1) + earendel_engine::catalog::AVAILABLE_MARGIN_GB <= b + 1e-9, "{ram} GB: {model}");
@@ -113,6 +130,7 @@ fn the_first_start_downloads_only_the_levels_the_plan_uses() {
         (96, vec![Role::Light, Role::Heavy]),
         (128, vec![Role::Light, Role::Heavy]),
     ] {
+        let c = catalog_for(ram);
         let b = budget_gb(gib(ram), None);
         let one = MemoryMode::Auto.one_model(b, &c.entries);
         let order = download_order(b, &c.entries, one);
