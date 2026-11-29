@@ -18,7 +18,7 @@
 // Puts Scarica next to a file in the chat. Open WebUI loads this file.
 (function () {
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
-  var cache = { id: "", files: [], at: 0 };
+  var cache = { id: "", files: [], at: 0, shape: "" };
   var previewRequest = 0;
 
   function chatId() {
@@ -41,25 +41,33 @@
     return found;
   }
 
+  // The chat's files, read again only when the page shows something new (audit 2026-11-29: the
+  // whole chat was fetched every 5 s): another chat, another message, a turn that ends (its
+  // streaming cursor goes), or a minute since the last read. A failed read keeps the list it had.
+  var REREAD_MS = 60000;
+  function shape() {
+    var boxes = document.querySelectorAll('[id^="message-"]');
+    var busy = typeof document.querySelector === "function" && document.querySelector("#response-content-container .animate-pulse");
+    return chatId() + "|" + boxes.length + "|" + (busy ? "busy" : "idle");
+  }
   function loadFiles() {
     var id = chatId();
     if (!id) return Promise.resolve([]);
-    var now = Date.now();
-    // A completed attachment must be discoverable on the next UI refresh.
-    // Keeping an empty result for 30 s hid verified files after processing.
-    if (cache.id === id && now - cache.at < 4000) return Promise.resolve(cache.files);
+    var now = shape();
+    var known = cache.id === id;
+    if (known && cache.shape === now && Date.now() - cache.at < REREAD_MS) return Promise.resolve(cache.files);
     return fetch("/api/v1/chats/" + id, { credentials: "include" })
       .then(function (response) {
-        if (!response.ok) return [];
+        if (!response.ok) throw new Error("chat " + response.status);
         return response.json();
       })
       .then(function (chat) {
         var files = filesOf(chat);
-        cache = { id: id, files: files, at: Date.now() };
+        cache = { id: id, files: files, at: Date.now(), shape: now };
         return files;
       })
       .catch(function () {
-        return [];
+        return known ? cache.files : [];
       });
   }
 
