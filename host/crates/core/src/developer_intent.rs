@@ -13,10 +13,10 @@ use serde_json::{json, Map, Value};
 
 pub const DEVELOPER_ID: &str = "developer.project";
 pub const DEVELOPER_VERSION: &str = "1.0.0";
-// Local 27B models generate ~8-10 tokens/s on an M2 Max: one complete Rust file
-// takes ~7 minutes and each repair round several more. Fifteen minutes allowed
-// only one repair; an hour lets the compile/fix loop actually converge.
-pub const DEVELOPER_LIMIT_S: u64 = 3600;
+// A job's own time is not a cap on a slow model (founder, 2026-11-29: if a job needs an hour, it takes an
+// hour). It ends at finish, at the person's Stop or at its turn count; an hour (1.5 for a model under 15
+// tokens/s) stopped Qwen3.8 27B at 10-12 tokens/s. A week stays only so the arithmetic of a deadline holds.
+pub const DEVELOPER_LIMIT_S: u64 = 7 * 24 * 3600;
 pub const DEVELOPER_INPUT_HELP: &str = "Indica il progetto da creare o modificare e il runtime \
 (Rust, Python o Node). Usa un nome progetto ASCII con lettere, numeri, trattini o underscore; \
 Earendel sceglie una workspace locale controllata.";

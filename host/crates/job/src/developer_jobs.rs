@@ -77,7 +77,7 @@ impl Default for JobsConfig {
             max_plan_bytes: MAX_PLAN_BYTES,
             context_bytes: CONTEXT_BYTES,
             generation_limit_s: GENERATION_LIMIT_S as f64,
-            developer_limit_s: 3600.0,
+            developer_limit_s: earendel_core::developer_intent::DEVELOPER_LIMIT_S as f64,
             reconsideration_bytes: earendel_core::developer_review::RECONSIDERATION_BYTES,
             ws: WorkspaceLimits {
                 max_files: 128,

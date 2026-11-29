@@ -36,8 +36,9 @@ pub const CONTEXT_BYTES: usize = 64 * 1024;
 /// model's maximum, the served context. Kept for the frozen bridge's state table.
 pub const OUTPUT_TOKENS: i64 = 8192;
 pub const THINK_BUDGET_BYTES: i64 = 8 * 1024;
-/// Wall clock per delegation: ten reasoning turns of the dense Medium model (~8-10 tokens/s, M1.15).
-pub const WALL_LIMIT_S: f64 = 900.0;
+/// Wall clock per delegation by default: an hour, the top of Settings › Models › Helpers (5-60 minutes);
+/// 15 minutes until 2026-11-29 cut a part on Qwen3.8 27B (10-12 tokens/s) or Inkling 2 Mini (24).
+pub const WALL_LIMIT_S: f64 = 3600.0;
 /// `ARGUMENTS`: (required, optional) of the delegate call.
 pub const ARGUMENTS: (&[&str], &[&str]) = (&["task"], &["kind", "files", "check"]);
 
