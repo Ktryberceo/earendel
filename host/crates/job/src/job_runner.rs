@@ -1078,6 +1078,16 @@ impl earendel_core::ollama_stream::Sink for StreamSink<'_> {
         }
         Ok(())
     }
+
+    /// A write_file the rewrite rule refuses stops the turn as soon as the engine names it.
+    fn call_started(&mut self, name: &str, path: &str) -> Result<(), earendel_core::ollama_stream::Fail> {
+        if let Some(o) = self.observers {
+            if o.job.refuse_rewrite_early(&o.host(), name, path) {
+                return Err(earendel_core::ollama_stream::Fail::Value(crate::tool_loop::EARLY_REFUSAL.into()));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// `developer_tools.chat_turn` on the configured port: the job's `chat`, the brief's and the

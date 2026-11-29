@@ -42,9 +42,10 @@ real compiler and test output after each step, and fixing what fails.
 3. Use apply_edit for local fixes. Its old text must be copied exactly from the
    current file and occur exactly once. Use write_file for new files, and keep
    each one under about 400 lines: a very long single output is cut off and lost.
-   A file that exists is changed with apply_edit, one call per place: a whole
-   rewrite of an existing file over 40 lines is refused unless the person asked
-   for a rewrite.
+   A file the project had before this job, or any file once the work came back
+   for a problem, is changed with apply_edit, one call per place: its whole
+   rewrite (40 lines or more) is refused as soon as write_file names it, unless
+   the person asked for a rewrite. A file you created in this job you may rewrite.
 4. For a window app, use observe_app to see what the window actually shows over a few
    seconds and after the keys the request names; check every number it displays means
    what the request says. When the app reads its input from the desktop, give

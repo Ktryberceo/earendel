@@ -3709,6 +3709,8 @@ fn a_rework_is_answered_with_an_edit_not_a_rewrite() {
         let arguments = job.tool_arguments(name, &arguments).unwrap();
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
     };
+    // app.js and small.js were in the project when the job started.
+    job.st().tl.start_files.extend(["app.js".to_string(), "small.js".to_string()]);
     let rewritten = long.replace("const line7 = 7;", "const line7 = 70;");
     // Final build, football: a long existing file is refused a whole rewrite every time, not once.
     assert_eq!(call("write_file", json!({"path": "app.js", "content": rewritten.clone()}), 1)["reason"], json!("edit_required"));
@@ -3975,7 +3977,8 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     let refused = block(job.call_tool(&h, "write_file", &arguments, 1)).unwrap().0.unwrap();
     assert_eq!(refused["reason"], json!("edit_required"), "{refused}");
 
-    // A long file Arc wrote earlier in this same job is not rewritten whole either; a short one may be.
+    // A file Arc wrote earlier in this same job is its own draft: it may be rewritten whole, long or
+    // short (founder decision 2026-11-29; it was refused «you already wrote it» after it was generated).
     let ws = MemWs::with(&[]);
     let h = host(&ws, &cancel, None, None, None);
     let job = tool_job(contract("node"));
@@ -3987,10 +3990,91 @@ fn an_iteration_edits_the_existing_file_instead_of_rewriting_it() {
     };
     assert_eq!(call("write_file", json!({"path": "game.js", "content": long.clone()}), 1)["ok"], json!(true));
     let again = call("write_file", json!({"path": "game.js", "content": long.replace("= 9;", "= 90;")}), 2);
-    assert_eq!(again["reason"], json!("edit_required"), "{again}");
-    assert!(again["detail"].as_str().unwrap().contains("you already wrote it"), "{again}");
+    assert_eq!(again["ok"], json!(true), "{again}");
+    // Once the work came back for a problem, its own file is changed with apply_edit too.
+    job.st().tl.rework_open = true;
+    let reworked = call("write_file", json!({"path": "game.js", "content": long.replace("= 10;", "= 100;")}), 5);
+    assert_eq!(reworked["reason"], json!("edit_required"), "{reworked}");
+    job.st().tl.rework_open = false;
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 1;\n"}), 3)["ok"], json!(true));
     assert_eq!(call("write_file", json!({"path": "small.js", "content": "let a = 2;\n"}), 4)["ok"], json!(true), "a short file may be rewritten");
+}
+
+/// A chat whose first turn names a write_file of `path` before its content, as the embedded engine's
+/// `earendel_call` frame does: the job's sink hook decides, and a refusal ends the turn there.
+struct NamesWrite<'a> {
+    job: &'a Job,
+    ws: &'a MemWs,
+    cancel: &'a Flag,
+    path: &'static str,
+    named: AtomicBool,
+    then: Script,
+}
+
+impl Callable for NamesWrite<'_> {
+    fn identity(&self) -> u64 {
+        self as *const _ as *const u8 as u64
+    }
+    fn call<'b>(&'b self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'b, JR<Value>> {
+        Box::pin(async move {
+            if !self.named.swap(true, Ordering::SeqCst) {
+                let h = host(self.ws, self.cancel, None, None, None);
+                if self.job.refuse_rewrite_early(&h, "write_file", self.path) {
+                    self.then.seen.lock().unwrap().push(args.get(1).cloned().unwrap_or(Value::Null));
+                    return Err(JobError::value(crate::tool_loop::EARLY_REFUSAL));
+                }
+            }
+            self.then.call(args, kwargs, scope).await
+        })
+    }
+    fn call_sync(&self, _args: Vec<Value>, _kwargs: Map<String, Value>) -> JR<Value> {
+        Ok(Value::Null)
+    }
+}
+
+/// Audit 2026-11-29 (a whole-file rewrite was refused only after the model had generated it, minutes
+/// of a slow model's time): a write_file the rewrite rule refuses is refused when the engine names it,
+/// before its content; the model reads the refusal as the answer to that call and goes on with
+/// apply_edit. Only Arc's own turns, and only files the rule covers: a file the model created in this
+/// job is never refused (founder decision: the rule that lets a strong model work).
+#[test]
+fn a_rewrite_the_rule_refuses_is_refused_before_its_content() {
+    let long: String = (1..=400).map(|i| format!("const line{i} = {i};\n")).collect();
+    let ws = MemWs::with(&[("app.js", long.as_str())]);
+    let cancel = Flag::default();
+    let job = tool_job(contract("node"));
+    let checks = Fixed { value: json!([{"profile": "node_check", "path": "app.js"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let chat = NamesWrite { job: &job, ws: &ws, cancel: &cancel, path: "app.js", named: AtomicBool::new(false), then: Script::new(vec![
+        turn(vec![call("apply_edit", json!({"path": "app.js", "old": "const line7 = 7;", "new": "const line7 = 70;"}))]),
+        turn(vec![call("finish", json!({"summary": "line7 is 70."}))]),
+    ]) };
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(10);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{} {:?}", result["reason"], result["history"]);
+    assert!(ws.files.lock().unwrap()["app.js"].contains("const line7 = 70;"));
+    let seen = chat.then.seen.lock().unwrap();
+    let answer = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!((answer["reason"].clone(), answer["refused_before_content"].clone()), (json!("edit_required"), json!(true)), "{answer}");
+    assert!(job.history().iter().any(|r| r["reason"] == json!(crate::tool_loop::EARLY_REFUSAL) && r["path"] == json!("app.js")));
+
+    // Outside Arc's own turn (a helper), and for a file the model created, nothing is refused early.
+    let ws = MemWs::with(&[("app.js", long.as_str())]);
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("node"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(10);
+    job.st().tl.start_files.insert("app.js".into());
+    assert!(!job.refuse_rewrite_early(&h, "write_file", "app.js"), "not during a helper's turn");
+    job.st().tl.own_turn = Some(1);
+    assert!(job.refuse_rewrite_early(&h, "write_file", "app.js"), "a file of the project, long");
+    ws.files.lock().unwrap().insert("made.js".into(), long.clone());
+    assert!(!job.refuse_rewrite_early(&h, "write_file", "made.js"), "a file the job made");
+    assert!(!job.refuse_rewrite_early(&h, "apply_edit", "app.js") && !job.refuse_rewrite_early(&h, "write_file", "new.js"));
 }
 
 /// collaudo-app, build 20: after a passing check_web the model called it six more times typing other
@@ -4126,6 +4210,8 @@ fn a_refused_rewrite_is_not_refused_for_ever() {
     let job = tool_job(contract("shell"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(12);
+    // Files of the project from before the job (a file the job made itself may be rewritten).
+    job.st().tl.start_files.extend(["conta.sh".to_string(), "game.js".to_string()]);
     let call = |name: &str, arguments: Value, turn: i64| {
         let arguments = job.tool_arguments(name, &arguments).unwrap();
         block(job.call_tool(&h, name, &arguments, turn)).unwrap().0.unwrap()
@@ -4953,7 +5039,8 @@ fn a_call_the_host_asked_to_send_again_is_not_a_repeated_call() {
     let second = guarded(&job, &h, "delete_file", delete, 3);
     assert_eq!(second["ok"], json!(true), "the model's second word stands: {second}");
 
-    // A short file the job wrote: its whole rewrite is refused once, then the same call is taken.
+    // A short file of the project: its whole rewrite is refused once, then the same call is taken.
+    job.st().tl.start_files.insert("conta.sh".into());
     let short: String = (1..=60).map(|i| format!("echo line{i}\n")).collect();
     assert_eq!(guarded(&job, &h, "write_file", json!({"path": "conta.sh", "content": short.clone()}), 4)["ok"], json!(true));
     let rewrite = json!({"path": "conta.sh", "content": short.replace("line7", "riga7")});

@@ -271,6 +271,10 @@ pub enum Ran {
     Moved(Value),
 }
 
+/// The reason a turn ends when the engine named a write_file the rewrite rule refuses
+/// ([`Job::refuse_rewrite_early`]).
+pub const EARLY_REFUSAL: &str = "rewrite_refused_early";
+
 /// Ended runs whose whole output command_status can still read ([`Job::keep_output`]).
 pub const KEPT_OUTPUTS: usize = 3;
 
@@ -583,6 +587,11 @@ pub struct ToolState {
     /// The last reply the model wrote without a tool call (cut to the summary's size): the summary of
     /// a delivery made at the no-tool-call limit.
     pub last_prose: Option<String>,
+    /// Arc's own turn is being generated (the engine may name a tool call before it ends).
+    pub own_turn: Option<i64>,
+    /// A write_file refused when the engine named it, before its content ([`Job::refuse_rewrite_early`]):
+    /// its path and the refusal the model reads.
+    pub early_refusal: Option<(String, Value)>,
     /// `finish` calls refused because no source had content ([`SOURCE_REFUSALS`] end the job).
     pub source_refusals: usize,
     /// Turns in a row that changed nothing (every call refused or repeated, files unchanged).
@@ -5029,16 +5038,31 @@ impl Job {
 
     /// While a rework is open, or on a file the project already had when this job started (an
     /// iteration on the same project), a whole rewrite of a file of [`EDIT_REQUIRED_LINES`] lines or
-    /// more is refused once with a pointer to apply_edit (tempi-lavori: 22 jobs, 82 min rewriting a
-    /// valid file to change a few lines). A second try on the same file goes through.
+    /// more is refused with a pointer to apply_edit (tempi-lavori: 22 jobs, 82 min rewriting a valid file
+    /// to change a few lines); after [`SHORT_REWRITE_REFUSALS`] or [`LONG_REWRITE_REFUSALS`] it goes
+    /// through. A file the model created in this job is its own draft and may be rewritten whole
+    /// (founder decision 2026-11-29: refused only after it was generated, the rewrite cost minutes for
+    /// nothing; the rule lets a strong model work). The embedded engine names a write_file before its
+    /// content, so the refusal comes then ([`Self::refuse_rewrite_early`]); this is the same rule after
+    /// generation, for an engine that does not.
     fn rewrite_during_rework(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64) -> Option<Value> {
         if name != "write_file" {
             return None;
         }
         let path = py::str_or_empty(get(arguments, "path"));
-        let current = h.workspace.read_file(&s(&path)).ok().map(|v| py::str_or_empty(&v))?;
+        self.rewrite_refusal(h, &path, &py::str_or_empty(get(arguments, "rewrite_reason")), turn)
+    }
+
+    /// The rewrite rule for `path` (no content needed: the decision never reads it), counted and recorded
+    /// when it refuses.
+    fn rewrite_refusal(&self, h: &Host<'_>, path: &str, rewrite_reason: &str, turn: i64) -> Option<Value> {
+        let current = h.workspace.read_file(&s(path)).ok().map(|v| py::str_or_empty(&v))?;
         let lines = current.lines().count();
-        let iteration = self.st().tl.start_files.contains(&path);
+        let iteration = self.st().tl.start_files.contains(path);
+        let rework = self.st().tl.rework_open;
+        if !iteration && !rework {
+            return None;
+        }
         // A long existing file is rewritten whole only when the person's latest message asks for a
         // rewrite, however many times it is tried and whatever reason the model gives (football on the
         // final build: an 11,195-token rewrite refused once, then accepted, 10 of 17 minutes; final2:
@@ -5047,33 +5071,50 @@ impl Job {
         if lines >= EDIT_REQUIRED_LINES {
             let request = self.contract_get("request");
             if person_asked_rewrite(request.as_str().unwrap_or_default()) {
-                let reason = py::str_or_empty(get(arguments, "rewrite_reason"));
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_asked")), ("path", s(&path)), ("reason", s(text::head(&reason, 200)))]));
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_asked")), ("path", s(path)), ("reason", s(text::head(rewrite_reason, 200)))]));
                 return None;
             }
             // The refusal ends: once for a file that takes seconds to rewrite, three times for a long one.
             let limit = if current.len() < LONG_REWRITE_BYTES { SHORT_REWRITE_REFUSALS } else { LONG_REWRITE_REFUSALS };
-            let refused = self.st().tl.edit_refusals.get(&path).copied().unwrap_or(0);
+            let refused = self.st().tl.edit_refusals.get(path).copied().unwrap_or(0);
             if refused >= limit {
-                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_after_refusals")), ("path", s(&path)), ("refused", json!(refused))]));
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("rewrite_after_refusals")), ("path", s(path)), ("refused", json!(refused))]));
                 return None;
             }
-        } else if !(iteration && !self.st().tl.rework_open && !current.trim().is_empty() && !self.st().tl.edit_refused.contains(&path)) {
+        } else if !(iteration && !rework && !current.trim().is_empty() && !self.st().tl.edit_refused.contains(path)) {
             // A short file: only a stub the project already had is refused, once (Aider pilot: a 9-line
             // stub rewritten whole lost its signature).
             return None;
         }
         self.tl(|t| {
-            t.edit_refused.insert(path.clone());
-            *t.edit_refusals.entry(path.clone()).or_insert(0) += 1;
+            t.edit_refused.insert(path.to_string());
+            *t.edit_refusals.entry(path.to_string()).or_insert(0) += 1;
         });
-        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("edit_required")), ("path", s(&path))]));
-        let why = if self.st().tl.rework_open { "the work came back for a specific problem" } else if iteration { "the person asked for a change to it" } else { "you already wrote it" };
+        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("edit_required")), ("path", s(path))]));
+        let why = if rework { "the work came back for a specific problem" } else { "the person asked for a change to it" };
         Some(dict(vec![
             ("ok", json!(false)),
             ("reason", s("edit_required")),
+            ("path", s(path)),
             ("detail", s(&format!("{path} already exists ({lines} lines) and {why}: change only the lines that must change with apply_edit, for example {{\"path\": \"{path}\", \"old\": \"<the exact lines to change>\", \"new\": \"<their new text>\"}}; several apply_edit calls for several places. A whole rewrite costs minutes of generation and is accepted only when the person asks for one."))),
         ]))
+    }
+
+    /// Arc's own write_file named by the engine before its content (the `earendel_call` frame): when
+    /// the rewrite rule refuses it, the refusal is kept for the turn and true stops the generation
+    /// there, so the model does not write a file that would be refused (audit 2026-11-29).
+    pub fn refuse_rewrite_early(&self, h: &Host<'_>, name: &str, path: &str) -> bool {
+        let Some(turn) = self.st().tl.own_turn else { return false };
+        if name != "write_file" || path.is_empty() {
+            return false;
+        }
+        match self.rewrite_refusal(h, path, "", turn) {
+            Some(refusal) => {
+                self.tl(|t| t.early_refusal = Some((path.to_string(), refusal)));
+                true
+            }
+            None => false,
+        }
     }
 
     /// What the delivery carries in `acceptance`: «no_changes» and «run_only» as they are, otherwise the
@@ -5462,7 +5503,15 @@ impl Job {
                 // The first turn is the host's: one build call per part, no model call.
                 Ok((json!({"content": "", "tool_calls": host_parts, "done_reason": "stop"}), json!({})))
             } else {
-                async { py::unpack2(self.generation(h, &generator, view.clone()).await?) }.await
+                // Arc's own turn: the engine may name a write_file before its content (refuse_rewrite_early).
+                let direct = recovery.is_some();
+                self.tl(|t| {
+                    t.own_turn = (!direct).then_some(turn);
+                    t.early_refusal = None;
+                });
+                let generated = async { py::unpack2(self.generation(h, &generator, view.clone()).await?) }.await;
+                self.tl(|t| t.own_turn = None);
+                generated
             };
             self.spent("actor", generating);
             self.st().live_active = false;
@@ -5482,6 +5531,24 @@ impl Job {
                 Err(error) if error.is("ValueError") => {
                     if error.message() == "project_context_too_large" || error.message() == "host_support_changed" {
                         return Err(error);
+                    }
+                    if error.message() == EARLY_REFUSAL {
+                        // A write_file refused when the engine named it, before its content: the
+                        // model reads the refusal as the answer to that call, and the turn goes on.
+                        if let Some((path, refusal)) = self.tl(|t| t.early_refusal.take()) {
+                            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s(EARLY_REFUSAL)), ("path", s(&path))]));
+                            let placeholder = "[not written: the call was refused when it began]";
+                            let assistant = json!({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "write_file", "arguments": {"path": path, "content": placeholder}}}]});
+                            let mut shown = refusal.clone();
+                            py::set(&mut shown, "refused_before_content", json!(true));
+                            let text_value = py::dumps_utf8(&shown)?;
+                            self.add_exchange(vec![
+                                (assistant.clone(), Some(assistant)),
+                                (dict(vec![("role", s("tool")), ("tool_name", s("write_file")), ("content", s(&text_value))]), None),
+                            ]);
+                            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("tool")), ("tool", s("write_file")), ("ok", json!(false)), ("reason", s("edit_required")), ("path", s(&path))]));
+                            continue;
+                        }
                     }
                     if [stream::REPEATING, stream::ENGINE_SILENT].contains(&error.message()) {
                         // Founder decision 2026-11-29: a turn that degenerates is stopped by what it
