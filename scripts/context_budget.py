@@ -888,6 +888,16 @@ async def show_web_progress(event, body, metadata, emitter):
             await result
 
 
+DEVELOPER_KEY = 'earendel_developer'
+
+
+def developer_verdict(body, metadata):
+    """The inlet's verdict (DEVELOPER_KEY) when it ran; the keyword rules on `body` otherwise."""
+    if isinstance(metadata, dict) and DEVELOPER_KEY in metadata:
+        return bool(metadata[DEVELOPER_KEY])
+    return bool(developer_request(body))
+
+
 class Filter:
     async def request(self, body, __metadata__=None):
         """Narrow the resolved native schema after Open WebUI loads tools.
@@ -896,9 +906,9 @@ class Filter:
         owns those inputs; advertising them invites the model to rewrite data.
         The writer still revalidates any explicit arguments at execution.
         """
-        if developer_request(body):
-            raise ValueError(DEVELOPER_HOST_REQUIRED)
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
+        if developer_verdict(body, metadata):
+            raise ValueError(DEVELOPER_HOST_REQUIRED)
         contract = metadata.get('earendel_file_contract')
         if not isinstance(contract, dict) or not contract.get('skill_id'):
             return body
@@ -951,7 +961,7 @@ class Filter:
         metadata = __metadata__ if isinstance(__metadata__, dict) else {}
         wants_file = metadata['earendel_file_contract'] if 'earendel_file_contract' in metadata \
             else requested_file(__body__ or {})
-        if developer_request(__body__ or {}) or wants_file:
+        if developer_verdict(__body__ or {}, metadata) or wants_file:
             for choice in event.get('choices') or []:
                 for key in ('delta', 'message'):
                     delta = choice.get(key)
@@ -968,6 +978,10 @@ class Filter:
         if isinstance(__metadata__, dict):
             __metadata__.pop('earendel_skill_request', None)
             __metadata__.pop('earendel_frontend_written', None)
+            # Decided here, on the body as the host sent it: the later hooks see Open WebUI's rewrite
+            # (the attached text wrapped around the question), where the keyword rules can read a
+            # document that describes a program as a project (audit 2026-11-29: a whole answer erased).
+            __metadata__[DEVELOPER_KEY] = False
         messages = body.get("messages")
         if not isinstance(messages, list) or not messages:
             return body
