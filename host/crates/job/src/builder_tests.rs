@@ -362,6 +362,34 @@ fn a_background_command_reports_its_own_ports_not_the_venv_setups() {
     assert!(root.0.join("build/venv/bin/python").exists(), "the venv was still made first");
 }
 
+/// Audit 2026-11-29 (review): the real flow of a fixed-port server: started in the background in the
+/// protected terminal, it is served on a leased port and says which; a command beside it reaches it
+/// there with curl.
+#[test]
+fn a_background_server_on_a_fixed_port_is_reached_beside_it_on_the_port_it_names() {
+    use crate::jobs_host::Workspace as _;
+    let root = std::env::temp_dir().join(format!("earendel-fixed-port-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("hello.txt"), "hello\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open_at(&root.0, &config, None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    crate::bridge::block_on(ws.prepare_background("python3 -m http.server 8000")).unwrap();
+    let run = ws.start_shell("python3 -m http.server 8000", 120.0, None).unwrap().expect("background");
+    let served = pycompat::pyre!(r"port 8000 is served on 127\.0\.0\.1:(\d+)");
+    let started = std::time::Instant::now();
+    let mut port = None;
+    while port.is_none() && started.elapsed() < std::time::Duration::from_secs(60) {
+        port = served.search(&run.output_since(0).0).and_then(|m| m.group(1).map(str::to_string));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let port = port.unwrap_or_else(|| panic!("no port named: {}", run.output_since(0).0));
+    assert!(run.ports().iter().any(|p| p.to_string() == port), "one of its leased ports: {port} {:?}", run.ports());
+    let beside = crate::bridge::block_on(ws.run_shell(s(&format!("curl -s http://127.0.0.1:{port}/hello.txt")), Value::Null, json!(30), Value::Null)).unwrap();
+    run.stop();
+    assert_eq!(beside["stdout"], json!("hello\n"), "{beside}");
+}
+
 /// Review 2026-11-29: in the protected terminal a write onto an existing file too large to keep as
 /// a previous version (a 240 KB table a command made) is refused, as it must be, but answered a
 /// bare file_too_large, which the model reads as its own content being too large. The refusal has

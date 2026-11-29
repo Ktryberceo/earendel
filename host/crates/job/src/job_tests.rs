@@ -4775,6 +4775,32 @@ fn a_check_that_ran_open_says_so_in_the_delivery() {
     assert!(notes.len() == 1 && notes[0].contains("terminale aperto"), "{notes:?}");
 }
 
+/// Audit 2026-11-29 (review): a background server that asked for port 3000 is served on a leased
+/// port; a command beside it that requests port 3000 is refused, and its answer names the port that
+/// serves it, read from the server's own output.
+#[test]
+fn a_request_to_a_servers_asked_port_is_told_the_port_that_serves_it() {
+    let ws = MemWs::with(&[("server.js", "require('http').createServer().listen(3000)\n")]);
+    let run = Arc::new(FakeRun { ports: vec![41001, 41002, 41003], ..FakeRun::default() });
+    *run.printed.lock().unwrap() = "earendel: port 3000 is served on 127.0.0.1:41003 in this job (only the ports in $EARENDEL_TEST_PORTS listen here)\n".into();
+    *ws.background.lock().unwrap() = Some(run);
+    let cancel = Flag::default();
+    let job = level_job(&ws, "protected", "node");
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 7, "stdout": "", "stderr": "curl: (7) Failed to connect to localhost port 3000 after 0 ms: Couldn't connect to server", "backend": "protected"}));
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let started = call("run_command", json!({"command": "node server.js", "background": "true"}));
+    assert!(py::str_or_empty(&started["detail"]).contains("prints which"), "{started}");
+    let refused = call("run_command", json!({"command": "curl -s localhost:3000"}));
+    let note = py::str_or_empty(&refused["host_note"]);
+    assert!(note.contains("127.0.0.1:41003") && note.contains("port 3000"), "{refused}");
+}
+
 /// The open terminal asks nothing and the delivery says the job ran there.
 #[test]
 fn a_job_in_the_open_terminal_says_so_in_the_delivery() {

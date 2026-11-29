@@ -121,7 +121,8 @@ if (leased.length && !net.Server.prototype.__earendelLeased) {\n\
 /// The Python side of [`LEASED_PORTS_PRELOAD`] (audit 2026-11-29: Flask on 5000, FastAPI on 8000 and
 /// `python3 -m http.server` failed with EPERM): a `sitecustomize` on the run's PYTHONPATH wraps
 /// `socket.bind` so a port that is not leased (or port 0), on a loopback or any address, is bound on
-/// a free leased port of 127.0.0.1 ([::1] for IPv6), said once on stderr, and `connect` of the same
+/// a free leased port of 127.0.0.1 (as a mapped address on an IPv6 socket, so a dual-stack server
+/// such as http.server's answers 127.0.0.1), said once on stderr, and `connect` of the same
 /// program to the asked port on a loopback address reaches it; a leased port asked on any address
 /// binds 127.0.0.1, where the host's guard sockets do not answer EADDRINUSE. The project's or the venv's own
 /// sitecustomize is loaded after it.
@@ -134,12 +135,16 @@ if _leased and not getattr(_socket.socket, '_earendel_leased', False):
 
     def _leased_bind(self, address):
         inet = self.family in (_socket.AF_INET, _socket.AF_INET6) and self.type == _socket.SOCK_STREAM and isinstance(address, tuple) and len(address) >= 2
-        loop = '::1' if self.family == _socket.AF_INET6 else '127.0.0.1'
+        # IPv6 (http.server's dual-stack server): the IPv4 loopback as a mapped address, so a client
+        # of 127.0.0.1 reaches it as it would reach the wildcard.
+        loop = '::ffff:127.0.0.1' if self.family == _socket.AF_INET6 else '127.0.0.1'
         # The host's guard sockets hold the leased ports' wildcard address: a loopback bind beside
         # them needs SO_REUSEADDR (node sets it on every server), and any address binds loopback.
         def _share():
             try:
                 self.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+                if self.family == _socket.AF_INET6:
+                    self.setsockopt(_socket.IPPROTO_IPV6, _socket.IPV6_V6ONLY, 0)
             except OSError:
                 pass
         if inet and address[0] in _local and address[1] in _leased:
@@ -149,9 +154,11 @@ if _leased and not getattr(_socket.socket, '_earendel_leased', False):
         if inet and address[0] in _local and isinstance(address[1], int) and address[1] not in _leased:
             _share()
             error = None
-            for port in _leased:
+            # The same order as node's preload: the last leased port first.
+            target = '::1' if address[0] == '::1' else loop
+            for port in reversed(_leased):
                 try:
-                    _bind(self, (loop, port) + tuple(address[2:]))
+                    _bind(self, (target, port) + tuple(address[2:]))
                 except OSError as e:
                     error = e
                     continue

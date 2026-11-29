@@ -3635,6 +3635,27 @@ impl Job {
         self.run_command_with(h, command, turn, stdin, true).await
     }
 
+    /// A command that could not reach a port a running background server asked for: in the
+    /// protected terminal that server is served on a leased port and said which in its output
+    /// (`earendel: port N is served on 127.0.0.1:X`, the sandbox's preloads). The note names it, so
+    /// the next request goes there (audit 2026-11-29: Express on 3000, curl localhost:3000).
+    pub fn served_port_note(&self, output: &str) -> Option<String> {
+        let served = pycompat::pyre!(r"earendel: port (\d+) is served on 127\.0\.0\.1:(\d+)");
+        let runs: Vec<String> = self.st().tl.background.iter().filter(|r| r.handle.finished().is_none()).map(|r| r.handle.output_since(0).0).collect();
+        for printed in runs {
+            for found in served.finditer(&printed) {
+                let (Some(asked), Some(port)) = (found.group(1), found.group(2)) else { continue };
+                let named = [format!(":{asked}"), format!("port {asked}"), format!("Port {asked}")];
+                if named.iter().any(|n| output.contains(n.as_str())) {
+                    return Some(format!(
+                        "The background server that asked for port {asked} is served on 127.0.0.1:{port} in this job (only the ports in $EARENDEL_TEST_PORTS listen here): connect to http://127.0.0.1:{port}/ instead. On the person's Mac it keeps port {asked}."
+                    ));
+                }
+            }
+        }
+        None
+    }
+
     /// The id of a background command that has not ended yet.
     pub fn background_running(&self) -> Option<u64> {
         self.st().tl.background.iter().find(|r| r.handle.finished().is_none()).map(|r| r.id)
@@ -3698,7 +3719,7 @@ impl Job {
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
         let mut detail = format!("Started. Read its output with command_status id=\"{id}\"; it stops after {} minutes, at finish, or with stop=\"true\".", dt::BACKGROUND_LIMIT_S / 60);
         if let Some(first) = ports.first() {
-            detail.push_str(&format!(" A server it starts must listen on 127.0.0.1 at one of ports (its $EARENDEL_TEST_PORTS); while it runs, run_command can connect to these numbers, e.g. http://127.0.0.1:{first}/ (a later command's own $EARENDEL_TEST_PORTS are other ports)."));
+            detail.push_str(&format!(" A server it starts must listen on 127.0.0.1 at one of ports (its $EARENDEL_TEST_PORTS); a Node or Python server that asks for another port is served on one of them and prints which (read it with command_status). While it runs, run_command can connect to these numbers, e.g. http://127.0.0.1:{first}/ (a later command's own $EARENDEL_TEST_PORTS are other ports)."));
         }
         let mut out = dict(vec![("ok", json!(true)), ("id", json!(id)), ("running", json!(true)), ("detail", s(&detail))]);
         if !ports.is_empty() {
@@ -3980,7 +4001,10 @@ impl Job {
         } else {
             wall_sign_in(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr"))), &self.root_prefix(h)?)
         };
+        let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
         if let Some(note) = self.stray_note(h)? {
+            py::set(&mut feedback, "host_note", s(&note));
+        } else if let Some(note) = (!py::truthy(get(&result, "ok"))).then(|| self.served_port_note(&output)).flatten() {
             py::set(&mut feedback, "host_note", s(&note));
         } else if let Some(kind) = wall {
             let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
