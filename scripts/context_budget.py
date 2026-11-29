@@ -784,12 +784,15 @@ def connector_notes(question, path=None):
         return []
     said = set(re.findall(r"[^\W_]+", question.lower()))
     notes = []
+    # The host writes each sentence in both languages (`how`, `how_en`); a file an older host wrote has `how`.
+    english = app_language() == "en"
     for row in state.get("connectors", []) if isinstance(state, dict) else []:
         if not isinstance(row, dict) or not isinstance(row.get("how"), str):
             continue
+        how = row["how_en"] if english and isinstance(row.get("how_en"), str) and row["how_en"] else row["how"]
         named = [w for w in row.get("words", []) if isinstance(w, str)]
-        if any(w in said for w in named) and row["how"] not in notes:
-            notes.append(row["how"])
+        if any(w in said for w in named) and how not in notes:
+            notes.append(how)
     return notes
 
 

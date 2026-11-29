@@ -184,7 +184,7 @@ fn product_code(src: &str) -> String {
         let start = at + j;
         let after = &src[start + 12..];
         let head = after.trim_start();
-        let is_mod = head.starts_with("mod ") || head.starts_with("pub mod ");
+        let is_mod = head.starts_with("mod ") || head.starts_with("pub mod ") || head.starts_with("pub(crate) mod ");
         let open = after.find(['{', ';']).map(|k| start + 12 + k);
         match open {
             Some(o) if is_mod && src.as_bytes()[o] == b'{' => {
@@ -268,6 +268,7 @@ const TABLES: &[(&str, &str, usize)] = &[
     ("host/src/routines/schedule.rs", "DAY_NAMES", 1),
     ("host/src/capabilities.rs", "GROUPS", 1),
     ("host/src/capabilities.rs", "ENTRIES", 0),
+    ("host/src/connectors.rs", "DESCRIPTIONS", 2),
 ];
 
 /// A key handed to `tr` / `trf!` and where.
@@ -482,6 +483,8 @@ fn the_table_has_no_duplicate_or_unused_entry() {
 
 /// (file, literal prefix) of Italian literals in shipped files that stay Italian on purpose.
 const KEEP: &[(&str, &str)] = &[
+    // Code and data another program reads, not text (Python source, «del» is a keyword).
+    ("host/src/connectors/desktop.rs", "import sys\n"),
     // Model prompts: what Arc's model reads, not what the person reads.
     ("engine/src/cloud/anthropic.rs", "Rispondi solo con un oggetto JSON valido"),
     ("core/src/reasoning.rs", "Calcolo non verificato da Earendel."),
@@ -621,11 +624,6 @@ const NOT_YET: &[&str] = &[
     "engine/src/voice.rs",
     "host/src/bin/earendel-tables-check.rs",
     "host/src/chat_agent.rs",
-    "host/src/connectors.rs",
-    "host/src/connectors/desktop.rs",
-    "host/src/connectors/desktop/unity.rs",
-    "host/src/connectors/install.rs",
-    "host/src/connectors/routes.rs",
     "host/src/developer_runtime/webui.rs",
     "host/src/external/acp.rs",
     "host/src/external/backend.rs",

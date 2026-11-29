@@ -172,3 +172,28 @@ class EnglishHead(unittest.TestCase):
         self.assertIn('Oggi è ', system)
         self.assertIn('Cosa la persona ha chiesto di ricordare', system)
         self.assertIn('Personalità scelta dalla persona: concisa.', turn)
+
+
+class ConnectorNotes(unittest.TestCase):
+    """The host writes each connector sentence in both languages (connectors.rs `how`, `how_en`); the English
+    app reads the English one, a state file from an older host still works."""
+
+    def notes(self, language, row):
+        with tempfile.TemporaryDirectory() as folder:
+            settings = Path(folder) / 'arc-settings.json'
+            settings.write_text('{}')
+            (Path(folder) / 'language').write_text(language + '\n')
+            state = Path(folder) / 'connectors.json'
+            import json
+            state.write_text(json.dumps({'connectors': [row]}))
+            env = {k: v for k, v in os.environ.items() if k != 'EARENDEL_LANGUAGE'}
+            env[budget.ARC_SETTINGS_ENV] = str(settings)
+            with mock.patch.dict(os.environ, env, clear=True):
+                return budget.connector_notes('open my github issues', str(state))
+
+    def test_the_english_app_reads_the_english_sentence(self):
+        row = {'words': ['github'], 'how': 'Il connettore GitHub è acceso ma non collegato.', 'how_en': 'The GitHub connector is on but not connected.'}
+        self.assertEqual(self.notes('en', row), ['The GitHub connector is on but not connected.'])
+        self.assertEqual(self.notes('it', row), ['Il connettore GitHub è acceso ma non collegato.'])
+        del row['how_en']
+        self.assertEqual(self.notes('en', row), ['Il connettore GitHub è acceso ma non collegato.'])

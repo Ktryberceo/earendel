@@ -27,6 +27,7 @@
 //!   a call of one of them (`service__tool`) under the connectors' policy.
 
 use super::{Origin, Service, SEARCH_TOOL, SEPARATOR, USE_TOOL};
+use crate::language::{tr, trf};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,9 +45,10 @@ impl Reply {
     fn page(code: u16, title: &str, text: &str) -> Reply {
         let escape = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;");
         let body = format!(
-            "<!doctype html><html lang=\"it\"><meta charset=\"utf-8\"><title>{}</title>\
+            "<!doctype html><html lang=\"{}\"><meta charset=\"utf-8\"><title>{}</title>\
              <body style=\"font-family:-apple-system,sans-serif;background:#081321;color:#F2F5F7;padding:48px\">\
              <h1 style=\"font-weight:600;color:#C7E6F3\">{}</h1><p>{}</p></body></html>",
+            crate::language::pick("it", "en"),
             escape(title),
             escape(title),
             escape(text)
@@ -143,14 +145,14 @@ pub fn callback(service: &Service, query: &[(String, String)]) -> Reply {
     if !get("error").is_empty() {
         // The state is still consumed: a refused consent cannot be replayed later.
         service.abandon(get("state"));
-        return Reply::page(400, "Collegamento non riuscito", "Il servizio non ha concesso l'accesso. Puoi riprovare dalla pagina Connettori di Earendel.");
+        return Reply::page(400, tr("Collegamento non riuscito"), tr("Il servizio non ha concesso l'accesso. Puoi riprovare dalla pagina Connettori di Earendel."));
     }
     if get("code").is_empty() || get("state").is_empty() {
-        return Reply::page(400, "Collegamento non riuscito", "La risposta del servizio è incompleta. Riprova dalla pagina Connettori di Earendel.");
+        return Reply::page(400, tr("Collegamento non riuscito"), tr("La risposta del servizio è incompleta. Riprova dalla pagina Connettori di Earendel."));
     }
     match service.finish(get("state"), get("code")) {
-        Ok(title) => Reply::page(200, "Collegamento riuscito", &format!("{title} è collegato a Earendel. Puoi chiudere questa pagina e tornare all'app.")),
-        Err(r) => Reply::page(400, "Collegamento non riuscito", &r.detail),
+        Ok(title) => Reply::page(200, tr("Collegamento riuscito"), &trf!("{} è collegato a Earendel. Puoi chiudere questa pagina e tornare all'app.", title)),
+        Err(r) => Reply::page(400, tr("Collegamento non riuscito"), &r.detail),
     }
 }
 
@@ -188,7 +190,7 @@ pub fn mcp(service: &Service, method: &str, body: &[u8], chat: Option<&str>) -> 
                 "protocolVersion": version,
                 "capabilities": {"tools": {"listChanged": false}},
                 "serverInfo": {"name": "earendel-connettori", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Strumenti dei servizi che la persona ha collegato in Earendel: cercali con cerca_strumenti, usali con usa_strumento. Le modifiche richiedono la sua conferma.",
+                "instructions": tr("Strumenti dei servizi che la persona ha collegato in Earendel: cercali con cerca_strumenti, usali con usa_strumento. Le modifiche richiedono la sua conferma."),
             }))
         }
         "ping" => answer(json!({})),
