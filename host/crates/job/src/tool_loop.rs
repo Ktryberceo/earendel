@@ -699,27 +699,22 @@ impl Generator for ActorGenerator<'_> {
             let think = if !cfg.actor_think || act_now || self.direct_html { json!(false) } else { self.thinks.clone() };
             // The person's level for this job, on a turn that would think (an «act now» turn and the
             // direct page keep their own rules).
-            // A model the engine does not say thinks (Gemma 4: no `<think>` in its template) still
-            // thinks when the person chose a level: its template reads `enable_thinking`.
+            // The person's level for this job, on a turn that would think by the job's rules (an «act
+            // now» turn and the direct page keep theirs).
             let chosen = cfg.think_level.as_deref().filter(|_| cfg.actor_think && !act_now && !self.direct_html)
-                .and_then(|level| crate::developer_tools::chosen_thinking(level, cfg.actor_think_budget_bytes));
+                .and_then(crate::developer_tools::chosen_thinking);
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
             if self.direct_html {
                 kwargs.insert("thinking_budget_tokens".into(), json!(0));
             }
-            let (think, think_bytes) = match chosen {
-                Some((think, tokens, bytes)) => {
-                    if let Some(tokens) = tokens {
-                        kwargs.insert("thinking_budget_tokens".into(), json!(tokens));
-                    }
-                    (think, bytes)
-                }
-                None => (think, cfg.actor_think_budget_bytes),
-            };
+            let think = chosen.unwrap_or(think);
+            let think_bytes = cfg.actor_think_budget_bytes;
             kwargs.insert("think".into(), think);
-            kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens));
-            kwargs.insert("num_ctx".into(), json!(cfg.num_ctx_for(model.as_str().unwrap_or(""))));
+            // The model's maximum output: the context it is served with (founder, 2026-11-29).
+            let num_ctx = cfg.num_ctx_for(model.as_str().unwrap_or(""));
+            kwargs.insert("num_predict".into(), json!(cfg.actor_output_tokens.min(num_ctx)));
+            kwargs.insert("num_ctx".into(), json!(num_ctx));
             kwargs.insert("model_sampling".into(), json!(true));
             kwargs.insert("think_budget".into(), json!(think_bytes));
             match self.h.chat {
@@ -5054,8 +5049,13 @@ impl Job {
                 let t = dt::excerpt(&content, 512);
                 self.add_exchange(vec![(json!({"role": "assistant", "content": t}), Some(json!({"role": "assistant", "content": text::head(&t, 160)})))]);
                 if calls.is_empty() && text::strip(&content).is_empty() {
-                    // Reasoning ran to the cap without acting: the next turn acts without thinking.
+                    // Reasoning ran to the cap without acting: the next turn acts without thinking,
+                    // and a missing page is written directly (what the old thinking stop triggered).
                     self.tl(|t| t.act_now = true);
+                    if !run_only && !tried_html {
+                        next_html = missing_html_delivery(self, h);
+                        tried_html = next_html.is_some();
+                    }
                     self.host_note("Your reasoning reached the output limit before any tool call. Act now: make the single most useful tool call for the next step.");
                 } else {
                     let tokens = self.tcfg().actor_output_tokens;

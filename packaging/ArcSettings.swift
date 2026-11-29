@@ -36,10 +36,13 @@ struct ArcHostSettings: Equatable {
     var helperEffort = "normal"
     /// How much Arc thinks while it works, per model (host arc_settings.rs `job_thinking`, the levels of
     /// earendel_core::thinking): Automatico keeps the job's measured rules and is not written.
+    /// Founder, 2026-11-29: a model with only on and off has no levels of ours; one whose template reads
+    /// named efforts adds them, by name, from the engine's table (`effort:<value>`; the page fills them).
     static let jobLevels: [(id: String, title: String)] = [
-        ("auto", L("Automatico (predefinito)")), ("spento", L("Spento: risponde subito")), ("minimo", L("Rapido")), ("basso", L("Equilibrato")),
-        ("medio", L("Accurato")), ("alto", L("Profondo")), ("massimo", L("Massimo: pensa quanto gli serve, più lento")),
+        ("auto", L("Automatico (predefinito)")), ("spento", L("Spento: risponde subito")), ("acceso", L("Acceso: ragiona quanto gli serve")),
     ]
+    /// The chat's token levels of older builds: each now means On.
+    static let oldLevels: Set<String> = ["minimo", "basso", "medio", "alto", "massimo"]
     /// The three levels by the name the host gives their model; the page shows each model's real name.
     static let jobModels: [(id: String, slot: String)] = [("qwen3.5:9b", "Arc Light"), ("qwen3.8:27b", "Arc Medium"), ("qwen3.6:35b-coding", "Arc Heavy")]
     var jobThinking: [String: String] = [:]
@@ -98,7 +101,10 @@ struct ArcHostSettings: Equatable {
         if let effort = value["helper_effort"] as? String, Self.helperEfforts.contains(where: { $0.id == effort }) { helperEffort = effort }
         if let levels = value["job_thinking"] as? [String: Any] {
             for (model, level) in levels {
-                if let level = level as? String, level != "auto", Self.jobLevels.contains(where: { $0.id == level }) || Self.isEffort(level), model.count <= 200 { jobThinking[model] = level }
+                if var level = level as? String, level != "auto", model.count <= 200 {
+                    if Self.oldLevels.contains(level) { level = "acceso" }
+                    if Self.jobLevels.contains(where: { $0.id == level }) || Self.isEffort(level) { jobThinking[model] = level }
+                }
             }
         }
         if let mode = value["approval_mode"] as? String, Self.approvalModes.contains(where: { $0.id == mode }) { approvalMode = mode }

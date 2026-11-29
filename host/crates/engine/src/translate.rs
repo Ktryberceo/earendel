@@ -79,13 +79,12 @@ fn text_of(v: &Value) -> String {
 }
 
 /// Every answer is bounded (2026-10-30, task 28804: Heavy generated 78,000 tokens for 38 minutes
-/// on a chat request that set none). Without a caller's bound: twice the longest real answer in the
-/// engine log (about 8,000 tokens, thinking included), about 8 minutes at Heavy's 33 tokens/s at long
-/// context. A caller's own bound is kept up to the ceiling.
-pub const DEFAULT_OUTPUT_TOKENS: i64 = 16_384;
-pub const MAX_OUTPUT_TOKENS: i64 = 32_768;
-/// The thinking's share of the default bound, so a thinking model still answers.
-pub const DEFAULT_THINKING_TOKENS: i64 = 12_288;
+/// on a chat request that set none; llama-server runs with context shift, so without a bound a loop
+/// never ends). Founder, 2026-11-29: the bound is the model's maximum, not a smaller number of ours:
+/// the context it is served with (the facade lowers this to the level's `ctx`). A caller's own bound
+/// is kept up to it. Thinking has no cap of ours: a caller's own (the host's internal calls) is kept.
+pub const MAX_OUTPUT_TOKENS: i64 = crate::catalog::NATIVE_CTX as i64;
+pub const DEFAULT_OUTPUT_TOKENS: i64 = MAX_OUTPUT_TOKENS;
 /// What a bounded answer says when it was cut.
 pub const CUT_NOTE: &str = "Risposta interrotta: troppo lunga.";
 
@@ -129,7 +128,7 @@ fn sampling(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, V
             }
         }
     }
-    // A cap on the thinking, set by the chat's filter for follow-ups on an already-read document.
+    // A cap on the thinking the caller set itself (the host's own internal calls).
     for key in ["thinking_budget_tokens", "reasoning_budget_message"] {
         if let Some(v) = options.get(key).filter(|v| !v.is_null()) {
             out.insert(key.into(), v.clone());
@@ -141,9 +140,6 @@ fn sampling(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, V
         }
         None => {
             out.insert("max_tokens".into(), json!(DEFAULT_OUTPUT_TOKENS));
-            if body["think"] != json!(false) && !out.contains_key("thinking_budget_tokens") {
-                out.insert("thinking_budget_tokens".into(), json!(DEFAULT_THINKING_TOKENS));
-            }
         }
     }
     Ok(())
@@ -172,7 +168,7 @@ fn common(out: &mut Map<String, Value>, body: &Value, defaults: &Map<String, Val
     // What this template reads (earendel_core::thinking): only that is sent, and the level that
     // holds is reported back.
     let cap = body["options"]["thinking_budget_tokens"].as_u64().or_else(|| body["thinking_budget_tokens"].as_u64());
-    let applied = thinking::apply(control, &body["think"], cap, caller_bound(body, defaults).is_some());
+    let applied = thinking::apply(control, &body["think"], cap);
     kwargs.extend(applied.vars.clone());
     if let Some(effort) = &applied.effort {
         out.insert("reasoning_effort".into(), json!(effort));

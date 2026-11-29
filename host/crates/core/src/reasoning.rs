@@ -37,13 +37,16 @@ pub fn limit_s(kind: &str) -> u64 {
 }
 
 // A plain chat reply streams to the person, so its limit counts silence, not length: each
-// time the visible answer grows it gets its limit again, up to a ceiling that a long answer
-// fits at the slowest measured chat speed (Medium ≈ 8 tokens/s, LEARNINGS 2026-10-16).
-// Reasoning with nothing visible keeps the plain limit (2026-10-24: 7,458 tokens, no answer).
+// time the visible answer, its reasoning or its tool calls grow it gets its limit again, up to a
+// ceiling that a full-length turn fits at the slowest measured chat speed (Medium ≈ 8 tokens/s,
+// LEARNINGS 2026-10-16). Founder, 2026-11-29: a model writes up to its maximum (the largest served
+// context), so streaming reasoning is progress too; before, reasoning with nothing visible kept the
+// plain limit (2026-10-24: 7,458 tokens, no answer) and the ceiling fit 4,800 tokens. A turn now stops
+// only when the model goes silent for its limit, or at the person's Stop.
 pub const STREAMING: [&str; 2] = [EXTRACTION, ANALYSIS];
-pub const ANSWER_TOKENS: u64 = 4800;
+pub const MAX_TURN_TOKENS: u64 = 262_144;
 pub const SLOWEST_TOKENS_PER_S: u64 = 8;
-pub const CEILING_S: f64 = ANSWER_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64;
+pub const CEILING_S: f64 = MAX_TURN_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64;
 // Before its first word the model reads the whole prompt, attachments included. rc1 trial
 // (2026-10-29): a 212 KB register (≈ 76K tokens, 2.8 bytes per token) needed ≈ 160 s of reading at
 // ≈ 480 tokens/s and the 120 s analysis limit stopped it at 52K tokens. The reading time comes from
@@ -363,25 +366,6 @@ pub fn read_s(body: &Value) -> u64 {
     (attachment_bytes(body) as f64 / BYTES_PER_TOKEN / READ_TOKENS_PER_S).ceil() as u64
 }
 
-/// The chat's thinking cap that the plain limits already fit (context_budget.CHAT_THINKING): 1,536
-/// tokens at Heavy's slowest measured chat reasoning, ~16 tokens/s, is 96 s of the 120 s analysis limit
-/// (LEARNINGS 2026-11-01).
-pub const CHAT_THINKING_TOKENS: u64 = 1536;
-pub const THINK_TOKENS_PER_S: u64 = 16;
-
-/// Seconds of silence a level above the chat's ceiling adds to the turn's limit: the thinking past
-/// 1,536 tokens at the slowest measured chat reasoning. «Massimo» and a model's named effort think
-/// up to the engine's cap (earendel_core::thinking::LONGEST_TOKENS); every other level 0, so nothing
-/// changes for a person who never opens the menu (2026-11-29).
-pub fn thinking_s(body: &Value) -> u64 {
-    let level = get(body, "earendel_thinking").as_str().unwrap_or("");
-    let tokens = if level == "massimo" || level.starts_with("effort:") {
-        u64::from(crate::thinking::LONGEST_TOKENS)
-    } else {
-        crate::thinking::BUDGET_LEVELS.iter().find(|l| l.id == level).and_then(|l| l.tokens).map_or(0, u64::from)
-    };
-    tokens.saturating_sub(CHAT_THINKING_TOKENS).div_ceil(THINK_TOKENS_PER_S)
-}
 
 /// `_ensure_system`.
 /// `Err` is the `AttributeError` Python raises when a non-dict message is reached in the second loop.
@@ -538,14 +522,18 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
     let chars = len(prose);
     let tools = num(get(turn, "tools_seen")).unwrap_or(0.0);
     let counted = num(get(turn, "tools_extended")).unwrap_or(0.0);
-    if chars as f64 <= shown && tools <= counted {
+    // The whole streamed message, reasoning included (recall.rs sets it).
+    let streamed = num(get(turn, "streamed_chars")).unwrap_or(0.0);
+    let streamed_seen = num(get(turn, "streamed_extended")).unwrap_or(0.0);
+    if chars as f64 <= shown && tools <= counted && streamed <= streamed_seen {
         return;
     }
     turn["shown_chars"] = json!(chars.max(shown as usize));
     turn["tools_extended"] = json!(tools.max(counted) as i64);
+    turn["streamed_extended"] = json!(streamed.max(streamed_seen) as i64);
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let deadline = num(get(turn, "deadline")).unwrap_or(now);
-    let read = num(get(turn, "read_s")).unwrap_or(0.0) + num(get(turn, "think_s")).unwrap_or(0.0);
+    let read = num(get(turn, "read_s")).unwrap_or(0.0);
     let new_deadline = (started + CEILING_S + read).min(deadline.max(now + limit_s(&kind) as f64));
     turn["deadline"] = pycompat::json::float(new_deadline);
     turn["limit_s"] = pycompat::json::float(new_deadline - started);
@@ -672,12 +660,8 @@ pub fn attach_decision(turn: &mut Value, body: &Value, now: f64, routes: &Routes
             .unwrap_or_else(|| Value::String(String::new()))
     };
     let read = if STREAMING.contains(&decision.kind) { read_s(body) } else { 0 };
-    let think = thinking_s(body);
-    let limit = decision.limit_s() + read + think;
+    let limit = decision.limit_s() + read;
     turn["read_s"] = json!(read);
-    if think > 0 {
-        turn["think_s"] = json!(think);
-    }
     turn["developer_contract"] = developer.unwrap_or(Value::Null);
     turn["file_contract"] = contract.unwrap_or(Value::Null);
     turn["route"] = field("route");
@@ -809,8 +793,21 @@ mod tests {
         extend(&mut turn, "", 80.0);
         assert_eq!(turn["deadline"].as_f64(), Some(85.0), "the same tool count is no new progress");
         turn["tools_seen"] = json!(2);
-        extend(&mut turn, "", 590.0);
+        extend(&mut turn, "", CEILING_S - 10.0);
         assert_eq!(turn["deadline"].as_f64(), Some(CEILING_S), "never past the ceiling: {turn}");
+    }
+
+    /// Founder, 2026-11-29: no cap on thinking, so reasoning that streams is progress (before, a
+    /// reasoning with nothing visible was cut at the plain limit); the ceiling fits a full-length turn.
+    #[test]
+    fn streaming_reasoning_gives_the_turn_its_limit_again() {
+        let mut turn = json!({"kind": ANALYSIS, "started_at": 0.0, "deadline": 120.0});
+        turn["streamed_chars"] = json!(5000);
+        extend(&mut turn, "", 110.0);
+        assert_eq!(turn["deadline"].as_f64(), Some(230.0), "{turn}");
+        extend(&mut turn, "", 200.0);
+        assert_eq!(turn["deadline"].as_f64(), Some(230.0), "no new tokens, no new limit");
+        assert!(CEILING_S >= MAX_TURN_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64);
     }
 
     /// rc1 trial 2026-10-29 (Q19): a 212 KB register was cut on the 120 s analysis limit while
@@ -833,27 +830,6 @@ mod tests {
         let mut plain = json!({});
         let kind = attach_decision(&mut plain, &json!({"messages": [{"role": "user", "content": "ciao"}]}), 100.0, &Routes::new()).kind;
         assert_eq!((plain["read_s"].clone(), plain["limit_s"].clone()), (json!(0), json!(limit_s(kind))));
-    }
-
-    /// 2026-11-29: «Massimo» thinks past the chat's old ceiling (LEARNINGS 2026-11-01: «a higher level
-    /// needs the silence limit derived from the level first»). Its turn gets the thinking's time; the
-    /// levels up to Profondo keep the plain limit.
-    #[test]
-    fn a_level_above_the_chat_ceiling_gets_its_thinking_time() {
-        let ask = |level: &str| json!({"earendel_thinking": level, "messages": [{"role": "user", "content": "confronta Rust e Go per un server"}]});
-        for level in ["minimo", "basso", "medio", "alto", "spento", "auto"] {
-            assert_eq!(thinking_s(&ask(level)), 0, "{level}");
-        }
-        let longest = (12_288 - 1536) / 16;
-        assert_eq!(thinking_s(&ask("massimo")), longest);
-        assert_eq!(thinking_s(&ask("effort:high")), longest);
-        let mut turn = json!({});
-        let decision = attach_decision(&mut turn, &ask("massimo"), 0.0, &Routes::new());
-        assert_eq!(turn["limit_s"], json!(decision.limit_s() + longest), "{turn}");
-        // A growing answer is still bounded, but past the reasoning's own time.
-        turn["kind"] = json!(ANALYSIS);
-        extend(&mut turn, "x".repeat(10).as_str(), 700.0);
-        assert!(turn["deadline"].as_f64().unwrap() > 700.0, "{turn}");
     }
 
     // S4 row 7 (2026-10-29): a calculation asked with words and "show me the steps" was refused

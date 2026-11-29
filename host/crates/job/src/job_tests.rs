@@ -1134,9 +1134,13 @@ fn turn_limit_follows_the_measured_speed() {
     let cfg = crate::developer_tools::ToolsConfig::default();
     use crate::developer_tools::{turn_limit_for, ACTOR_TURN_FLOOR_S, ACTOR_TURN_LIMIT_S};
     assert_eq!(turn_limit_for(None, 0, &cfg), ACTOR_TURN_LIMIT_S);
-    assert!(turn_limit_for(Some(40.0), 0, &cfg) < 700);
+    // Long enough for a full-length turn at the measured speed (founder, 2026-11-29: the model's
+    // maximum output), and still below the first turn's limit at a faster speed.
+    let fast = turn_limit_for(Some(40.0), 0, &cfg);
+    assert!(fast as f64 >= crate::developer_tools::ACTOR_OUTPUT_TOKENS as f64 / 40.0 && fast < ACTOR_TURN_LIMIT_S, "{fast}");
     assert_eq!(turn_limit_for(Some(8.0), 0, &cfg), ACTOR_TURN_LIMIT_S);
-    assert_eq!(turn_limit_for(Some(1000.0), 0, &cfg), ACTOR_TURN_FLOOR_S);
+    let quick = turn_limit_for(Some(1000.0), 0, &cfg);
+    assert!(quick >= ACTOR_TURN_FLOOR_S && quick as f64 >= crate::developer_tools::ACTOR_OUTPUT_TOKENS as f64 / 1000.0, "{quick}");
     assert_eq!(turn_limit_for(Some(f64::NAN), 0, &cfg), ACTOR_TURN_LIMIT_S);
 }
 
@@ -4441,26 +4445,25 @@ fn the_facts_and_the_result_name_the_model_and_the_level_that_ran() {
 }
 
 /// A job's thinking follows the person's level when they chose one (2026-11-29); without a choice
-/// the measured rules stay (16 KiB of thinking per turn, no token cap).
+/// the job's rule stays. The old token levels mean On.
 #[test]
 fn a_chosen_level_sets_the_jobs_thinking_and_no_choice_keeps_the_measured_rules() {
-    use crate::developer_tools::{chosen_thinking, ACTOR_THINK_BUDGET_BYTES as M};
-    for none in ["auto", "acceso", "ultra", ""] {
-        assert_eq!(chosen_thinking(none, M), None, "{none}");
+    use crate::developer_tools::chosen_thinking;
+    for none in ["auto", "ultra", "", "effort:"] {
+        assert_eq!(chosen_thinking(none), None, "{none}");
     }
-    assert_eq!(chosen_thinking("spento", M), Some((json!(false), None, M)));
-    assert_eq!(chosen_thinking("minimo", M), Some((json!(true), Some(128), M)), "the byte guard never cuts below its old value");
-    assert_eq!(chosen_thinking("massimo", M), Some((json!(true), Some(12_288), 12_288 * 4 + 4096)), "nor before the level's own cap");
-    assert_eq!(chosen_thinking("effort:high", M), Some((json!("high"), Some(12_288), 12_288 * 4 + 4096)));
+    assert_eq!(chosen_thinking("spento"), Some(json!(false)));
+    assert_eq!(chosen_thinking("acceso"), Some(json!(true)));
+    assert_eq!(chosen_thinking("alto"), Some(json!(true)), "an old level is On");
+    assert_eq!(chosen_thinking("effort:high"), Some(json!("high")));
     assert!(crate::developer_tools::ToolsConfig::default().think_level.is_none(), "no choice by default");
 }
 
-/// The person's level reaches the model call of the job's turn: its token cap and a byte guard that
-/// never cuts before it; without a choice the turn is sent as before (2026-11-29). A forced-off
-/// turn's record never replaces the level the other turns ran at.
+/// The person's level reaches the model call of the job's turn; without a choice the turn is sent
+/// as before (2026-11-29). No token cap of Earendel's goes with it.
 #[test]
 fn a_jobs_turn_sends_the_chosen_level_and_none_without_a_choice() {
-    for (level, cap) in [(Some("minimo"), Some(json!(128))), (Some("massimo"), Some(json!(12_288))), (None, None)] {
+    for (level, think) in [(Some("spento"), json!(false)), (Some("effort:high"), json!("high")), (None, json!(true))] {
         let ws = MemWs::with(&[("main.sh", "echo ok\n")]);
         let cancel = Flag::default();
         let actor = Script::new(vec![turn(vec![]), turn(vec![])]);
@@ -4471,11 +4474,7 @@ fn a_jobs_turn_sends_the_chosen_level_and_none_without_a_choice() {
         job.st().tl.cfg.think_level = level.map(str::to_string);
         let _ = block(job.run_tool_loop(&h));
         let sent = actor.options.lock().unwrap()[0].clone();
-        assert_eq!(sent.get("thinking_budget_tokens").cloned(), cap, "{level:?}: {sent:?}");
-        let bytes = sent["think_budget"].as_i64().unwrap();
-        assert!(bytes >= crate::developer_tools::ACTOR_THINK_BUDGET_BYTES, "{level:?}: {bytes}");
-        if level == Some("massimo") {
-            assert!(bytes >= 12_288 * 4, "the guard never cuts before the level: {bytes}");
-        }
+        assert_eq!(sent["think"], think, "{level:?}: {sent:?}");
+        assert!(sent.get("thinking_budget_tokens").is_none(), "{level:?}: {sent:?}");
     }
 }

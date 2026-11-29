@@ -402,6 +402,8 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
             if thought_only(&message, &prose)? {
                 turn.set("thought_seen", json!(true));
             }
+            // Everything streamed so far, reasoning included: a turn that reasons is not silent.
+            turn.set("streamed_chars", json!(get(&message, "content").as_str().map_or(0, |c| c.chars().count())));
             reasoning::extend(&mut lock(&turn.data), &prose, monotonic());
             late = late && monotonic() >= deadline();
             #[allow(clippy::collapsible_if)] // the await stays a separate step, as in Python

@@ -175,16 +175,16 @@ mod tests {
     /// job first, then the model's, else the measured rules.
     #[test]
     fn a_jobs_level_is_the_chats_choice_then_the_models_then_none() {
-        let s = ArcSettings::from_value(&json!({"job_thinking": {"qwen3.6:35b-coding": "massimo", "qwen3.5:9b": "auto", "x": "../etc", "y": 3}}));
-        assert_eq!(s.job_level(None, "qwen3.6:35b-coding", None).as_deref(), Some("massimo"));
+        let s = ArcSettings::from_value(&json!({"job_thinking": {"qwen3.6:35b-coding": "acceso", "qwen3.5:9b": "auto", "x": "../etc", "y": 3}}));
+        assert_eq!(s.job_level(None, "qwen3.6:35b-coding", None).as_deref(), Some("acceso"));
         assert_eq!(s.job_level(Some("spento"), "qwen3.6:35b-coding", None).as_deref(), Some("spento"));
-        assert_eq!(s.job_level(Some("auto"), "qwen3.6:35b-coding", None).as_deref(), Some("massimo"), "Automatico in the chat: the model's");
+        assert_eq!(s.job_level(Some("auto"), "qwen3.6:35b-coding", None).as_deref(), Some("acceso"), "Automatico in the chat: the model's");
         assert_eq!(s.job_level(None, "qwen3.5:9b", None), None, "Automatico: the measured rules");
         assert_eq!(s.job_level(None, "qwen3.8:27b", None), None);
         // The table's line, which the coordinator sets from the measurements, when the person chose nothing.
-        assert_eq!(s.job_level(None, "qwen3.8:27b", Some("alto")).as_deref(), Some("alto"));
+        assert_eq!(s.job_level(None, "qwen3.8:27b", Some("acceso")).as_deref(), Some("acceso"));
         assert_eq!(s.job_level(None, "qwen3.8:27b", Some("auto")), None);
-        assert_eq!(s.job_level(None, "qwen3.6:35b-coding", Some("alto")).as_deref(), Some("massimo"), "the person's setting wins");
+        assert_eq!(s.job_level(None, "qwen3.6:35b-coding", Some("spento")).as_deref(), Some("acceso"), "the person's setting wins");
         assert!(!s.job_thinking.contains_key("x") && !s.job_thinking.contains_key("y"));
         assert!(ArcSettings::default().job_thinking.is_empty());
     }

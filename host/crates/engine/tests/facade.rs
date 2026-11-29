@@ -2780,11 +2780,12 @@ fn the_level_a_turn_ran_at_is_reported_and_kept_by_turn() {
         "options": {"thinking_budget_tokens": 768, "earendel_turn": "msg-1"}, "messages": [{"role": "user", "content": "2+2"}]})));
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
     let v: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["earendel_reasoning"]["level"], "medio");
+    assert_eq!(v["earendel_reasoning"]["level"], "acceso");
+    assert_eq!(v["earendel_reasoning"]["tokens"], 768, "a caller's own cap is said");
     let (status, body) = request(w.port, "GET", "/earendel/reasoning/applied?turn=msg-1,msg-2", None);
     assert_eq!(status, 200);
     let v: Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["turns"]["msg-1"]["level"], "medio");
+    assert_eq!(v["turns"]["msg-1"]["level"], "acceso");
     assert!(v["turns"].get("msg-2").is_none());
     let seen = w.seen.lock().unwrap();
     let (_, _, sent) = seen.iter().rev().find(|(_, p, _)| p == "/v1/chat/completions").unwrap();
@@ -2793,5 +2794,5 @@ fn the_level_a_turn_ran_at_is_reported_and_kept_by_turn() {
     let (status, body) = request(w.port, "GET", "/earendel/reasoning", None);
     assert_eq!(status, 200);
     let v: Value = serde_json::from_slice(&body).unwrap();
-    assert!(v["models"]["qwen3.5:9b"]["levels"].as_array().is_some_and(|l| l.iter().any(|x| x["id"] == "massimo")), "{v}");
+    assert!(v["models"]["qwen3.5:9b"]["levels"].as_array().is_some_and(|l| l.iter().any(|x| x["id"] == "acceso")), "{v}");
 }

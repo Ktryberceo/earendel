@@ -313,13 +313,24 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
             jobThinkingRows[model.id] = row
             return row
         }
-        // Each level's real model name, from the engine's table (earendel_core::thinking).
+        // Each level's real model name and, where its template reads them, its named efforts, from the
+        // engine's table (earendel_core::thinking).
         request("GET", "/earendel/reasoning", nil) { [weak self] _, body in
             DispatchQueue.main.async {
+                guard let self else { return }
                 let models = body?["models"] as? [String: Any] ?? [:]
-                for (id, row) in self?.jobThinkingRows ?? [:] {
-                    if let title = (models[id] as? [String: Any])?["title"] as? String, !title.isEmpty { row.say(title) }
+                let english = Locale.preferredLanguages.first?.hasPrefix("en") ?? false
+                for (id, row) in self.jobThinkingRows {
+                    let entry = models[id] as? [String: Any]
+                    if let title = entry?["title"] as? String, !title.isEmpty { row.say(title) }
+                    guard let popup = self.jobThinking[id], entry?["named_levels"] as? Bool == true else { continue }
+                    for level in entry?["levels"] as? [[String: Any]] ?? [] {
+                        guard let value = level["id"] as? String, value != "spento", value != "acceso" else { continue }
+                        popup.addItem(withTitle: (level[english ? "en" : "it"] as? String) ?? value)
+                        popup.lastItem?.representedObject = "effort:" + value
+                    }
                 }
+                self.load()
             }
         }
         return SettingsPageView(title: L("Sotto-agenti"), summary: L("Arc affida parti del lavoro a sotto-agenti che leggono, cercano e scrivono per lui."), groups: [
@@ -400,7 +411,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         terminalLevel.selectItem(at: ArcHostSettings.terminalLevels.firstIndex { $0.id == host.terminalLevel } ?? 0)
         helperEffort.selectItem(at: ArcHostSettings.helperEfforts.firstIndex { $0.id == host.helperEffort } ?? 0)
         for (model, popup) in jobThinking {
-            popup.selectItem(at: ArcHostSettings.jobLevels.firstIndex { $0.id == (host.jobThinking[model] ?? "auto") } ?? 0)
+            let level = host.jobThinking[model] ?? "auto"
+            popup.selectItem(at: ArcHostSettings.jobLevels.firstIndex { $0.id == level } ?? popup.itemArray.firstIndex { $0.representedObject as? String == level } ?? 0)
         }
         showAllowed(host.allowCommands)
         for (key, popup) in limitPopups {
@@ -433,7 +445,8 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
         value.terminalLevel = ArcHostSettings.terminalLevels[max(0, terminalLevel.indexOfSelectedItem)].id
         value.helperEffort = ArcHostSettings.helperEfforts[max(0, helperEffort.indexOfSelectedItem)].id
         for (model, popup) in jobThinking {
-            let level = ArcHostSettings.jobLevels[max(0, popup.indexOfSelectedItem)].id
+            let index = max(0, popup.indexOfSelectedItem)
+            let level = index < ArcHostSettings.jobLevels.count ? ArcHostSettings.jobLevels[index].id : (popup.selectedItem?.representedObject as? String ?? "auto")
             if level == "auto" { value.jobThinking.removeValue(forKey: model) } else { value.jobThinking[model] = level }
         }
         for (key, popup) in limitPopups { if let n = popup.selectedItem?.representedObject as? Int { value.numbers[key] = n } }

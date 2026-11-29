@@ -285,28 +285,23 @@
   }
 })();
 
-// Ragionamento in the composer, beside the model: on or off, and how far Arc may think before
-// answering. Saved per chat (a new chat starts from the last choice). Every chat request carries the
-// choice in X-Earendel-Thinking; the host copies it into the body and the chat filter turns it into
-// the engine's thinking budget (context_budget.THINKING_LEVELS, where the token counts are derived).
-// The levels are the selected model's own (2026-11-29): the engine's table (GET /earendel/reasoning,
-// earendel_core::thinking) lists what its template really has, from the least to the most; a model
-// with named efforts sends "effort:<value>". Before the table arrives, the four chat levels.
+// Ragionamento in the composer, beside the model: on or off, and how Arc reasons. Saved per chat (a
+// new chat starts from the last choice). Every chat request carries the choice in X-Earendel-Thinking;
+// the host copies it into the body and the chat filter applies it (context_budget.apply_chat_thinking),
+// with no cap on how far the model thinks (founder, 2026-11-29). The rows are what the selected model
+// really has (GET /earendel/reasoning, earendel_core::thinking): Automatico and On for a model with
+// only on and off (Off is the switch), or its own named efforts, sent as "effort:<value>". The chat's
+// old token levels (Rapido…Profondo) are no longer offered; a choice stored with one means On.
 (function () {
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var english = (typeof window !== "undefined" && window.__earendelEnglish) || function () { return false; };
   var AUTO = { id: "auto", name: t("Automatico"), hint: t("pensa quanto serve alla domanda") };
-  var FALLBACK = [
-    // Automatico: the person has not chosen, the host picks the level from the message
-    // (chat_agent::adaptive_thinking_level). Names in words, the token budget as the detail (final26).
-    AUTO,
-    { id: "minimo", name: t("Rapido"), hint: t("risponde quasi subito · fino a 128 token") },
-    { id: "basso", name: t("Equilibrato"), hint: t("pensa un poco · fino a 384 token") },
-    { id: "medio", name: t("Accurato"), hint: t("pensa di più · fino a 768 token") },
-    { id: "alto", name: t("Profondo"), hint: t("pensa a fondo · fino a 1536 token, il tetto della chat") },
-  ];
-  // The chat filter's token levels: any other id of the table is a model's named effort.
-  var BUDGET = ["minimo", "basso", "medio", "alto", "massimo"];
+  // Automatico: the person has not chosen, the host decides per message whether to reason
+  // (chat_agent::adaptive_thinking_level). Acceso: it reasons as far as it needs.
+  var ON = { id: "acceso", name: t("Acceso"), hint: t("ragiona sempre, quanto gli serve") };
+  var FALLBACK = [AUTO, ON];
+  // Levels of builds before 2026-11-29 (and this branch's first «Massimo»): each now means On.
+  var OLD = ["minimo", "basso", "medio", "alto", "massimo"];
   var table = null;  // {model id: {levels: [...]}} from the engine
   var LEVELS = FALLBACK;
   var PREFIX = "earendel-thinking:";
@@ -327,15 +322,20 @@
       return { id: String(l.id), name: en ? l.en : l.it, hint: en ? l.hint_en : l.hint_it };
     }));
   }
+  function normal(id) { return OLD.indexOf(id) >= 0 ? "acceso" : id; }
   function known(id) {
-    // The chat filter's token levels are always known; a model's named effort once the table says so.
-    if (id === "auto" || BUDGET.indexOf(id) >= 0) return true;
+    // Automatico and On are always known; a model's named effort once the table says so.
+    if (id === "auto" || id === "acceso") return true;
     return !!table && Object.keys(table).some(function (m) { return levelsOf(m).some(function (l) { return l.id === id; }); });
   }
   // The nearest level `to` has for a level of `from` (a chat that changes model): the same id when it
   // has it, else the one at the same share of the way from its least to its most (thinking.rs `nearest`).
   function nearest(to, from, id) {
     if (id === "auto" || to.some(function (l) { return l.id === id; })) return id;
+    // On, on a model with named efforts: Automatico decides per message; an effort, on a model with
+    // only on and off: On.
+    if (id === "acceso") return "auto";
+    if (!to.some(function (l) { return l.id !== "auto" && l.id !== "acceso"; })) return to.some(function (l) { return l.id === "acceso"; }) ? "acceso" : "auto";
     var mine = from.filter(function (l) { return l.id !== "auto"; });
     var theirs = to.filter(function (l) { return l.id !== "auto"; });
     var at = mine.map(function (l) { return l.id; }).indexOf(id);
@@ -352,10 +352,11 @@
   function read(key) {
     try {
       var value = JSON.parse(localStorage.getItem(key) || "null");
-      if (value && typeof value.on === "boolean" && typeof value.level === "string" && known(value.level)) {
+      if (value && typeof value.on === "boolean" && typeof value.level === "string") {
         // final26 saved its default (alto) for every chat it opened: only a picked level is a choice.
         if (value.level === "alto" && value.picked !== true) return { on: value.on, level: "auto" };
-        return value;
+        value.level = normal(value.level);
+        if (known(value.level)) return value;
       }
     } catch (error) { /* default */ }
     return null;
@@ -390,7 +391,7 @@
   function header() {
     var value = current();
     if (!value.on) return "spento";
-    if (value.level === "auto" || BUDGET.indexOf(value.level) >= 0) return value.level;
+    if (value.level === "auto" || value.level === "acceso") return value.level;
     return "effort:" + value.level;
   }
 

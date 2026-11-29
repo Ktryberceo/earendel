@@ -99,7 +99,7 @@ pub const TEXT_MAX_BYTES: usize = 64 * 1024;
 pub const READ_IN_CHAT_BYTES: usize = 4 * 1024;
 pub const PROJECT_HEADER: &str = "x-earendel-project";
 /// The composer's Ragionamento level for this chat (loader.js), copied into the body under
-/// THINKING_KEY for the chat filter (context_budget.cap_chat_thinking), which owns the levels.
+/// THINKING_KEY for the chat filter (context_budget.apply_chat_thinking): off, on, a named effort.
 pub const THINKING_HEADER: &str = "x-earendel-thinking";
 pub const THINKING_KEY: &str = "earendel_thinking";
 /// The level the person picked in the composer (never Automatico), for a job this message starts:

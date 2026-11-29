@@ -166,9 +166,10 @@ impl FacadeConfig {
             pieces_support: crate::settings::support_dir(),
             warm_after_download: Vec::new(),
             retry_after: Duration::from_secs(60),
-            // 15 minutes: the longest real answer took about 2 (8,000 tokens at 60 tokens/s), and
-            // Medium's 8-10 tokens/s fills the token bound in about 30, past the chat's own timeout.
-            answer_time_limit: Duration::from_secs(900),
+            // Long enough for a full-length answer (founder, 2026-11-29: the model's maximum output,
+            // the largest served context) at the slowest measured speed, 8 tokens/s, plus two minutes of
+            // reading; a caller that leaves or a Stop ends it sooner.
+            answer_time_limit: ANSWER_TIME_LIMIT,
             cloud: None,
             memory_budget_gb: None,
             memory_bytes: None,
@@ -1453,6 +1454,9 @@ fn reasoning_table(inner: &Inner) -> Value {
     json!({"models": models})
 }
 
+/// A full-length answer's time (see FacadeConfig::answer_time_limit).
+pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(crate::catalog::NATIVE_CTX as u64 / 8 + 120);
+
 fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
     if r.entry.embedding {
         return vec!["embedding"];
@@ -1984,10 +1988,14 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         Mode::Chat => translate::chat_request_with(&body, &r.params, &id, family.control),
         Mode::Generate => translate::generate_request_with(&body, &r.params, &id, family.control),
     };
-    let (request, applied) = match request {
+    let (mut request, applied) = match request {
         Ok(v) => v,
         Err(e) => return Response::error(400, &e),
     };
+    // The model's maximum output is the context this level is served with.
+    if r.entry.ctx > 0 && request["max_tokens"].as_i64().is_some_and(|n| n > i64::from(r.entry.ctx)) {
+        request["max_tokens"] = json!(r.entry.ctx);
+    }
     // The model that ran: a level given a person's own file («Usa per») names that file's model.
     let ran = match &r.entry.file {
         Some(_) => metadata(inner, &r).and_then(|m| m.get("general.name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string))

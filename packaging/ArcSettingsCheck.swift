@@ -120,12 +120,12 @@ enum ArcSettingsCheck {
         // Modelli › «Quanto pensa Arc mentre lavora» (2026-11-29): per model, Automatico not written.
         var thinking = ArcHostSettings(url: file)
         expect(thinking.jobThinking.isEmpty, "no choice: the measured rules")
-        thinking.jobThinking = ["qwen3.6:35b-coding": "massimo", "qwen3.5:9b": "auto"]
+        thinking.jobThinking = ["qwen3.6:35b-coding": "acceso", "qwen3.5:9b": "auto"]
         expect(thinking.save(to: file), "job thinking saved")
         let thinkingSaved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any]
-        expect((thinkingSaved?["job_thinking"] as? [String: String]) == ["qwen3.6:35b-coding": "massimo"], "only a choice is written")
-        expect(ArcHostSettings(url: file).jobThinking == ["qwen3.6:35b-coding": "massimo"], "read back")
-        expect(ArcHostSettings(["job_thinking": ["m": "ultra", "n": "effort:high", "o": 3]]).jobThinking == ["n": "effort:high"], "unknown levels dropped")
+        expect((thinkingSaved?["job_thinking"] as? [String: String]) == ["qwen3.6:35b-coding": "acceso"], "only a choice is written")
+        expect(ArcHostSettings(url: file).jobThinking == ["qwen3.6:35b-coding": "acceso"], "read back")
+        expect(ArcHostSettings(["job_thinking": ["m": "ultra", "n": "effort:high", "o": 3, "p": "alto"]]).jobThinking == ["n": "effort:high", "p": "acceso"], "unknown levels dropped, an old level is On")
         thinking.jobThinking = [:]
         expect(thinking.save(to: file), "back to Automatico")
         var level = ArcHostSettings(url: file)

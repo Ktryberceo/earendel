@@ -1,6 +1,6 @@
-// The composer's levels are the selected model's own (2026-11-29): the engine's table lists what its
-// template has, «Massimo» above the old 1,536-token ceiling, a named effort travels as "effort:<v>",
-// and a chat that changes model keeps the nearest level that model has.
+// The composer's rows are the selected model's own (founder, 2026-11-29): Automatico and On for a model
+// with only on and off, its named efforts for one that has them (sent as "effort:<v>"); a chat that
+// changes model keeps the nearest level that model has. A stored old level means On.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -61,9 +61,7 @@ const session = {selectedModels: JSON.stringify(['qwen3.6:35b-coding'])};
 context.sessionStorage = {getItem: (k) => (k in session ? session[k] : null)};
 const budget = (en, it) => ({en, it, hint_en: en + ' hint', hint_it: it + ' hint'});
 const TABLE = {models: {
-  'qwen3.6:35b-coding': {title: 'Qwen3.6 35B-A3B', levels: [
-    {id: 'spento', ...budget('Off', 'Spento')}, {id: 'minimo', ...budget('Quick', 'Rapido')}, {id: 'basso', ...budget('Balanced', 'Equilibrato')},
-    {id: 'medio', ...budget('Careful', 'Accurato')}, {id: 'alto', ...budget('Deep', 'Profondo')}, {id: 'massimo', ...budget('Longest', 'Massimo')}]},
+  'qwen3.6:35b-coding': {title: 'Qwen3.6 35B-A3B', levels: [{id: 'spento', ...budget('Off', 'Spento')}, {id: 'acceso', ...budget('On', 'Acceso')}]},
   'effort-model': {title: 'Effort Model', levels: [{id: 'spento', ...budget('Off', 'Spento')}, {id: 'low', ...budget('Low', 'Poco')}, {id: 'high', ...budget('High', 'Molto')}]},
 }};
 context.fetch = function (input, init) {
@@ -71,7 +69,7 @@ context.fetch = function (input, init) {
   sent.push(request);
   if (request.url.endsWith('/earendel/reasoning')) return Promise.resolve({ok: true, json: () => Promise.resolve(TABLE)});
   if (request.url.includes('/earendel/reasoning/applied?turn=')) {
-    return Promise.resolve({ok: true, json: () => Promise.resolve({turns: {'a-1': {model: 'Qwen3.6 35B-A3B', level: 'massimo', tokens: 12288}}})});
+    return Promise.resolve({ok: true, json: () => Promise.resolve({turns: {'a-1': {model: 'Qwen3.6 35B-A3B', level: 'acceso', tokens: null}}})});
   }
   return Promise.resolve({ok: true});
 };
@@ -91,28 +89,30 @@ storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'massimo', 
   await flush(); await flush();
   tick();
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'massimo', 'still Massimo once the table arrived');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'acceso', 'a stored Massimo is On, kept through the load');
   location.pathname = '/';
   delete storage['earendel-thinking-next'];
   // Nothing chosen: the model's line of the table (the coordinator's chat_default).
-  TABLE.models['qwen3.6:35b-coding'].chat_default = 'alto';
+  TABLE.models['qwen3.6:35b-coding'].chat_default = 'acceso';
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'alto', 'the table default when nothing was chosen');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'acceso', 'the table default when nothing was chosen');
   delete TABLE.models['qwen3.6:35b-coding'].chat_default;
   const menu = body.children.find((c) => c.id === 'earendel-thinking-menu');
   const rows = () => menu.children.filter((c) => c.attributes.role === 'menuitemradio');
   const names = () => rows().map((row) => row.children[0].childNodes ? row.children[0].textContent : row.children[0].textContent);
-  assert.deepEqual(rows().map((r) => r.children[0].textContent), ['Automatico', 'Rapido', 'Equilibrato', 'Accurato', 'Profondo', 'Massimo'],
-    'Heavy: the four chat levels and Massimo above them, off left to the switch');
-  // Massimo reaches the host as its own level.
-  click(rows()[5]);
+  assert.deepEqual(rows().map((r) => r.children[0].textContent), ['Automatico', 'Acceso'],
+    'a model with only on and off: no levels of ours, off left to the switch');
+  click(rows()[1]);
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'massimo');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'acceso');
   // Another model with named efforts: its own levels, the nearest kept, sent as effort:<value>.
   session.selectedModels = JSON.stringify(['effort-model']);
   tick();
   assert.deepEqual(rows().map((r) => r.children[0].textContent), ['Automatico', 'Poco', 'Molto']);
-  assert.equal(rows()[2].attributes['aria-checked'], 'true', 'Massimo became the most this model has');
+  assert.equal(rows()[0].attributes['aria-checked'], 'true', 'On on a model with efforts: Automatico decides');
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto');
+  click(rows()[2]);
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'effort:high');
   // Back: the nearest again; Automatico stays Automatico everywhere.
@@ -120,7 +120,7 @@ storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'massimo', 
   session.selectedModels = JSON.stringify(['qwen3.6:35b-coding']);
   tick();
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'minimo');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'acceso', 'an effort on a model with only on and off: On');
   click(rows()[0]);
   session.selectedModels = JSON.stringify(['effort-model']);
   tick();
@@ -129,11 +129,12 @@ storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'massimo', 
   // A model the table does not know: the four chat levels.
   session.selectedModels = JSON.stringify(['cloud/anthropic/x']);
   tick();
-  assert.deepEqual(rows().map((r) => r.children[0].textContent), ['Automatico', 'Rapido', 'Equilibrato', 'Accurato', 'Profondo']);
+  assert.deepEqual(rows().map((r) => r.children[0].textContent), ['Automatico', 'Acceso']);
   const nearest = context.window.__earendelThinkingNearest;
   const L = (...ids) => ids.map((id) => ({id}));
   assert.equal(nearest(L('auto', 'a', 'b', 'c'), L('auto', 'x', 'y', 'z', 'w', 'v'), 'y'), 'b');
-  assert.equal(nearest(L('auto', 'a', 'b'), L('auto', 'x'), 'x'), 'b');
+  assert.equal(nearest(L('auto', 'acceso'), L('auto', 'x', 'y'), 'y'), 'acceso');
+  assert.equal(nearest(L('auto', 'a', 'b'), L('auto', 'acceso'), 'acceso'), 'auto');
   // Each answer says beside its model the level it ran at, as the engine applied it.
   const box = element('div');
   box.id = 'message-a-1';
@@ -151,8 +152,8 @@ storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'massimo', 
   await flush(); await flush(); await flush();
   const mark = name.children.find((c) => c.className === 'earendel-level');
   assert.ok(mark, 'a mark beside the model name');
-  assert.equal(mark.textContent, 'ragionamento: Massimo');
-  assert.match(mark.title, /^Qwen3\.6 35B-A3B, ragionamento: Massimo$/);
-  assert.deepEqual(JSON.parse(storage['earendel-level:a-1']), {model: 'Qwen3.6 35B-A3B', level: 'massimo'}, 'kept once known');
+  assert.equal(mark.textContent, 'ragionamento: Acceso');
+  assert.match(mark.title, /^Qwen3\.6 35B-A3B, ragionamento: Acceso$/);
+  assert.deepEqual(JSON.parse(storage['earendel-level:a-1']), {model: 'Qwen3.6 35B-A3B', level: 'acceso'}, 'kept once known');
   console.log('ok');
 })().catch((error) => { console.error(error); process.exit(1); });

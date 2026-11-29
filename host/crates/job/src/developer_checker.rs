@@ -391,12 +391,12 @@ mod tests {
     /// The delivery names the model and the level it thought at, apart from what ran.
     #[test]
     fn the_delivery_names_the_model_and_the_level_that_ran() {
-        let acceptance = json!({"facts": [{"what": "reasoning", "by": "engine", "model": "Qwen3.6 35B-A3B", "level": "alto", "tokens": 1536}]});
+        let acceptance = json!({"facts": [{"what": "reasoning", "by": "engine", "model": "Qwen3.6 35B-A3B", "level": "acceso", "tokens": null}]});
         let text = earendel_i18n::in_english(|| facts_text(&acceptance));
-        assert!(text.contains("Model: Qwen3.6 35B-A3B, thinking: Deep."), "{text}");
+        assert!(text.contains("Model: Qwen3.6 35B-A3B, thinking: On."), "{text}");
         assert!(text.contains("did not run it") || text.contains("Non l"), "nothing ran is still said: {text}");
         let text = facts_text(&acceptance);
-        assert!(text.contains("Modello: Qwen3.6 35B-A3B, ragionamento: Profondo."), "{text}");
+        assert!(text.contains("Modello: Qwen3.6 35B-A3B, ragionamento: Acceso."), "{text}");
     }
 
     /// Prova guidata 2026-11-27 (the pong): a failed run's excerpt was the start of a Python

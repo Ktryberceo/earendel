@@ -32,6 +32,8 @@ pub const TASK_CHARS: usize = 2000;
 pub const RESULT_CHARS: usize = 2000;
 /// The subagent's whole conversation; past it, one last turn may only report (Arc's own view is 144 KB).
 pub const CONTEXT_BYTES: usize = 64 * 1024;
+/// History: a subagent turn wrote at most 8,192 tokens; since 2026-11-29 (founder) it writes up to its
+/// model's maximum, the served context. Kept for the frozen bridge's state table.
 pub const OUTPUT_TOKENS: i64 = 8192;
 pub const THINK_BUDGET_BYTES: i64 = 8 * 1024;
 /// Wall clock per delegation: ten reasoning turns of the dense Medium model (~8-10 tokens/s, M1.15).
@@ -255,27 +257,16 @@ impl Generator for SubagentGenerator<'_> {
             let num_ctx = self.job.st().tl.cfg.actor_num_ctx;
             let mut kwargs = Map::new();
             kwargs.insert("timeout".into(), timeout);
-            let (level, bytes) = {
-                let cfg = &self.job.st().tl.cfg;
-                (cfg.think_level.clone(), cfg.subagent_think_bytes)
-            };
+            let level = self.job.st().tl.cfg.think_level.clone();
             // The person's level for this job reaches its subagents too, on a turn that would think.
-            let chosen = level.as_deref().filter(|_| self.may_choose)
-                .and_then(|l| crate::developer_tools::chosen_thinking(l, bytes.max(1)));
-            let (think, bytes) = match chosen {
-                Some((think, tokens, cap)) => {
-                    if let Some(tokens) = tokens {
-                        kwargs.insert("thinking_budget_tokens".into(), json!(tokens));
-                    }
-                    (think, cap)
-                }
-                None => (self.think.clone(), bytes),
-            };
+            let chosen = level.as_deref().filter(|_| self.may_choose).and_then(crate::developer_tools::chosen_thinking);
+            let think = chosen.unwrap_or_else(|| self.think.clone());
             kwargs.insert("think".into(), think);
-            kwargs.insert("num_predict".into(), json!(OUTPUT_TOKENS));
+            // The model's maximum output, no stop on its thinking (founder, 2026-11-29); helpers turned
+            // off in Sotto-agenti do not think at all (`think` false).
+            kwargs.insert("num_predict".into(), json!(num_ctx));
             kwargs.insert("num_ctx".into(), json!(num_ctx));
             kwargs.insert("model_sampling".into(), json!(true));
-            kwargs.insert("think_budget".into(), json!(bytes));
             match self.h.chat {
                 Some(chat) => chat.call(vec![model, messages, self.tools.clone()], kwargs, scope).await,
                 None => Err(JobError::raise("TypeError", "'NoneType' object is not callable")),
