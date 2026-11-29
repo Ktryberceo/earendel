@@ -573,7 +573,7 @@ impl Workspace {
                     self.hooks.lock().unwrap_or_else(|e| e.into_inner()).read = Some(hook);
                 }
             }
-            let payload = self.root.read(&row.path, false)?;
+            let payload = self.source_bytes(&row.path)?;
             if payload.len() as u64 != row.bytes || digest(&payload) != row.sha256 {
                 return Err(WorkspaceError::SourcesChanged.into());
             }

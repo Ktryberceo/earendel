@@ -374,7 +374,7 @@ impl Workspace {
     fn input(&self, path: &str, default: &str) -> Result<String> {
         let selected = if path.is_empty() { default } else { path };
         parts(selected, false)?;
-        self.root.read(selected, false)?;
+        self.source_bytes(selected)?;
         Ok(self.path_of(selected))
     }
 
@@ -447,7 +447,7 @@ impl Workspace {
                     _ => return Err(WorkspaceError::MissingMacosSdk.into()),
                 };
                 // A Cargo-style layout keeps its entry in src/main.rs (build 22, m3: «file_not_found»).
-                let default = if path.is_empty() && self.root.read("main.rs", false).is_err() && self.root.read("src/main.rs", false).is_ok() { "src/main.rs" } else { "main.rs" };
+                let default = if path.is_empty() && self.source_bytes("main.rs").is_err() && self.source_bytes("src/main.rs").is_ok() { "src/main.rs" } else { "main.rs" };
                 let source = self.input(path, default)?;
                 let binary = format!(
                     "{build}/{}",
@@ -501,7 +501,7 @@ impl Workspace {
                     command.push("source.crates-io.replace-with=\"earendel-offline\"".into());
                     command.push("--config".into());
                     command.push(format!("source.earendel-offline.directory={}", toml_string(&vendor)));
-                } else if self.root.read("Cargo.toml", false).ok().is_some_and(|b| declares_dependencies(&String::from_utf8_lossy(&b))) {
+                } else if self.source_bytes("Cargo.toml").ok().is_some_and(|b| declares_dependencies(&String::from_utf8_lossy(&b))) {
                     // The crates are not here (yet): say so, not cargo's «failed to download».
                     let answer = crate::offline::not_in_place(&crate::toolchains::mirror_dir(), "cargo", "");
                     return Err(if answer["reason"] == "package_mirror_downloading" { WorkspaceError::PackageMirrorDownloading } else { WorkspaceError::PackageMirrorUnavailable }.into());
@@ -676,7 +676,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             .sources()?
             .into_iter()
             .filter(|row| is_test(&row.path))
-            .filter_map(|row| self.root.read(&row.path, false).ok().map(|b| String::from_utf8_lossy(&b).into_owned()))
+            .filter_map(|row| self.source_bytes(&row.path).ok().map(|b| String::from_utf8_lossy(&b).into_owned()))
             .collect();
         let imports = |name: &str| texts.iter().any(|t| [format!("from '{name}'"), format!("from \"{name}\""), format!("require('{name}')"), format!("require(\"{name}\")")].iter().any(|i| t.contains(i.as_str())));
         let named = |name: &str| script.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).any(|w| w == name);
@@ -705,7 +705,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             command.extend(["--testPathIgnorePatterns=/node_modules/".into(), "--testPathIgnorePatterns=<rootDir>/build/".into()]);
             let configured = ["jest.config.js", "jest.config.ts", "jest.config.mjs", "jest.config.cjs", "jest.config.json", "package.json"]
                 .iter()
-                .any(|name| self.root.read(name, false).is_ok());
+                .any(|name| self.source_bytes(name).is_ok());
             if !configured {
                 // Without a config jest climbs above the project looking for one and stops with an error.
                 command.push(format!("--config={}", json!({"rootDir": self.root_text})));
@@ -952,7 +952,7 @@ except (SyntaxError, ValueError) as e:
             let reason = if profile == "shell_test" { "missing_tests" } else { "missing_shell_source" };
             return Ok(Report::base(true).with_reason(reason));
         }
-        let zsh = |p: &str| p.ends_with(".zsh") || self.root.read(p, false).ok().is_some_and(|t| String::from_utf8_lossy(&t).lines().next().is_some_and(|l| l.starts_with("#!") && l.contains("zsh")));
+        let zsh = |p: &str| p.ends_with(".zsh") || self.source_bytes(p).ok().is_some_and(|t| String::from_utf8_lossy(&t).lines().next().is_some_and(|l| l.starts_with("#!") && l.contains("zsh")));
         let quote = |p: &str| format!("'{}'", p.replace('\'', "'\\''"));
         let shellcheck = self.shell_programs().contains_key("shellcheck");
         let mut line = String::from("rc=0");
@@ -1128,7 +1128,7 @@ except (SyntaxError, ValueError) as e:
         let rows = self.sources()?;
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         for row in &rows {
-            files.push((row.path.clone(), self.root.read(&row.path, false)?));
+            files.push((row.path.clone(), self.source_bytes(&row.path)?));
         }
         let manifest = files.iter().find(|(p, _)| p == "Cargo.toml").map(|(_, b)| String::from_utf8_lossy(b).into_owned());
         let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
@@ -1164,7 +1164,7 @@ except (SyntaxError, ValueError) as e:
 
     /// The package's one binary in the cargo target folder (its name, or the single `[[bin]]`).
     fn cargo_binary(&self) -> Option<String> {
-        let manifest = self.root.read("Cargo.toml", false).ok()?;
+        let manifest = self.source_bytes("Cargo.toml").ok()?;
         let manifest = String::from_utf8_lossy(&manifest).into_owned();
         let name = cargo_names(&manifest).into_iter().last()?;
         let relative = format!("build/{CARGO_TARGET}/debug/{name}");

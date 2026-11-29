@@ -466,6 +466,13 @@ impl Workspace {
         self.sources()
     }
 
+    /// A project file's bytes up to the size of one source ([`Workspace::source_file_limit`]), read
+    /// without following a link: what every reader of sources uses, so a source the listing holds is
+    /// never refused by one of them (audit 2026-11-29: a 300 KB source failed the ZIP and the recipe).
+    pub(crate) fn source_bytes(&self, relative: &str) -> std::result::Result<Vec<u8>, crate::fsops::FsError> {
+        self.root.bytes(relative, false, self.source_file_limit())
+    }
+
     /// `read_file(relative_path)`
     pub fn read_file(&self, relative_path: &str) -> Result<String> {
         let payload = self.root.bytes(relative_path, false, self.source_file_limit())?;

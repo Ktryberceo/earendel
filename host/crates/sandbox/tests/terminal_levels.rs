@@ -562,3 +562,30 @@ fn checks_run_open_at_the_open_level() {
     assert!(!report.ok, "{report:?}");
     assert_eq!(report.backend, None, "{report:?}");
 }
+
+/// Audit 2026-11-29 (review): every reader of sources must take what the listing holds. A project
+/// of thousands of files with a 300 KB source: the ZIP, the recipe and a second listing (from the
+/// hash cache) all hold it.
+#[test]
+fn a_large_project_is_exported_and_detected_with_its_large_source() {
+    let (_temp, top, mut workspace) = project(Terminal::Protected);
+    let root = top.join("project");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    for i in 0..2500 {
+        std::fs::write(root.join(format!("src/m{i:04}.js")), format!("export const v{i} = {i};\n")).unwrap();
+    }
+    let big = format!("// generated\nexport const table = \"{}\";\n", "x".repeat(300 * 1024));
+    std::fs::write(root.join("src/big.js"), &big).unwrap();
+    std::fs::write(root.join("package.json"), "{\"name\": \"big\", \"scripts\": {\"test\": \"node --test\"}}\n").unwrap();
+    let started = std::time::Instant::now();
+    assert_eq!(workspace.sources().unwrap().len(), 2502);
+    let first = started.elapsed();
+    let started = std::time::Instant::now();
+    assert_eq!(workspace.sources().unwrap().len(), 2502);
+    println!("listing: first {first:?}, again {:?}", started.elapsed());
+    let recipe = workspace.write_recipe();
+    assert!(recipe.is_ok(), "{recipe:?}");
+    let export = workspace.export_source_zip("incomplete").unwrap();
+    assert!(export.sources.iter().any(|(path, bytes, _)| path == "src/big.js" && *bytes == big.len() as u64), "the large source is in the ZIP");
+    assert!(export.payload.windows(b"sources/src/big.js".len()).any(|w| w == b"sources/src/big.js"));
+}

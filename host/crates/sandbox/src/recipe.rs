@@ -1236,7 +1236,7 @@ impl Workspace {
     fn copy_sources(&mut self) -> Result<()> {
         self.remove_output(COPY)?;
         for row in self.list_files()? {
-            let payload = self.root.read(&row.path, false)?;
+            let payload = self.source_bytes(&row.path)?;
             self.root.atomic(
                 &format!("{COPY}/{}", row.path),
                 &payload,
