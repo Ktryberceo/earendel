@@ -5,6 +5,12 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Engine and models
 
+- **2026-11-29 — A GGUF companion can advertise the architecture of a complete model.** Measuring the separate Qwen MTP head crashed llama.cpp twice when Settings enumerated installed files. The head contained only the prediction block. Identify companion tensors during discovery and before starting a memory probe. Evidence: `ffea0add` and the two crash reports indexed in `output/prova-dal-vivo-2026-11-29/RISULTATI.md`.
+
+- **2026-11-29 — Planning and loading need separate memory margins.** At 43.78 GB free the 43.82 GB planning requirement kept Inkling waiting about ten minutes. Six observed loads supported 2 GB of headroom under stable conditions. The engine keeps 5 GB while swap grows and can reduce context to a smaller measured window. Evidence: `2f5d3207`, `da13bc48` and the startup recheck in `output/prova-dal-vivo-2026-11-29/RISULTATI.md`.
+
+- **2026-11-29 — Compare models through the same job loop.** Only Qwen3.8 27B ran the developer loop in the model comparison, and all three attempts hit the 12-minute trial limit during generation. The other candidates answered once without tools or repair. Across repeated one-shot sets, four or five of eight outcomes changed. Compare matched tasks, reasoning settings and repeated attempts before ranking job capability. Evidence: `output/ragionamento-2026-11-29/TABELLA.md`, J1–J3 and its repeat analysis.
+
 - **2026-11-28 — `channels=0` in voice.log is normal; the call keeps one microphone stream for all turns.**
   WebKit never fills `channelCount` (turns that worked logged it too). Open WebUI's CallOverlay asks for the
   microphone once (`startRecording` only while `audioStream` is null) and reuses that stream, so anything that
@@ -610,6 +616,10 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
   fall back to an answer from the files.
 
 ## Harness and agent loop
+
+- **2026-11-29 — A passing test count can hide an unused package mirror.** The check script isolates HOME. The offline install test returns early when no mirror is visible. With real wheels it failed because the test selected Python 3.15 while the job used 3.12. Supply the mirror and job interpreter and verify the package was installed when qualifying that path. Evidence: `scripts/check.sh`, `6a959bc2` and `round1.json` in the 2026-11-29 audit.
+
+- **2026-11-29 — npm certificate lookup depends on the Node distribution.** Homebrew Node read its OpenSSL certificate store from a path the job terminal could not read. Repeated TLS failures made an Express install take 14 minutes. The bundled Node distribution used other roots. The regression exercises actual registry installs with the tool order of the isolated check. Evidence: `f2151067` and the J7 journal in `output/prova-dal-vivo-2026-11-29/RISULTATI.md`.
 
 - **2026-11-25 — A job looped on its own test because each run failed the same way after a different edit.**
   Collaudo final build, server job «/somma» (915 s, journal `20261125T045930752Z-24a0add6`, 45 turns): the model
@@ -1391,6 +1401,8 @@ and evidence. Correct an entry that turns out wrong instead of adding a contradi
 
 ## Product behavior
 
+- **2026-11-29 — A title-bar overlay must only hit-test the views below it.** AppKit forwards cursor updates through the sibling underneath. Returning a control belonging to the tabs above the strip sent the update back through the same views until the stack overflowed. The regression sends cursor updates over the buttons and empty strip. Evidence: `ef55ed6f` and the J4 window crash report indexed in `output/prova-dal-vivo-2026-11-29/RISULTATI.md`.
+
 - **2026-11-25 — On Light the first word waited for 128 tokens of hidden reasoning, not for the model.**
   Collaudo final build (`RuntimeDiagnostics/events.jsonl`, two Light chats at 05:47): «Quante ore dovrebbe
   dormire un adulto a notte?» route 0.22 s (rule), forward 0.34 s, reasoning 0.86 → 3.86 s, first word 3.86 s;
@@ -1963,6 +1975,8 @@ within ten minutes from heat.
   `Workspace.copy_app_to` copies the sealed bundle to the Desktop under a free name.
 
 ## Process
+
+- **2026-11-29 — Test parallel fixes on their integrated tree.** The workspace branch merged at `687fcd1b` shared base `20636e3f` with its first parent, before the intervening sandbox and job-loop merges. Compare each branch with the current first parent, then exercise shared callers on the assembled sources. For example, the Swift catalog helper subsequently had to move so every check program that loads cloud models could compile (`3bdc9aa3`).
 
 - **2026-11-01 — Compiling a downloaded open-source package needs the founder's own permission in
   this harness.** SwiftTerm (MIT, allowed by the brief at a pinned version) was cloned at v1.9.0 for
@@ -3456,7 +3470,7 @@ request in open-webui.log after the window, not only inside it.
 
 ## 2026-11-24 — First HTML write and completed chat delivery are separate measurements
 
-On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A later write_file turn used 815.25 s and generated 15,283 tokens, but wrote a working 24,484-byte standalone page. Tool arguments were buffered until the complete call. An empty directory during generation could not distinguish a pending write from a stalled job. Record first HTML, completed checks and downloadable delivery separately. The baseline was stopped before export. See [evidence and candidate](prompts/consegna-claude-pagine-statiche-2026-11-24.md).
+On Inkling 2 Mini Q8_0 at 32K, the first three preparatory calls used 235 s. A later write_file turn used 815.25 s and generated 15,283 tokens, but wrote a working 24,484-byte standalone page. Tool arguments were buffered until the complete call. An empty directory during generation could not distinguish a pending write from a stalled job. Record first HTML, completed checks and downloadable delivery separately. The baseline was stopped before export. The handoff and candidate are recorded in commit `a5cb65e6`.
 
 ## 2026-11-25 — Offline libraries: what a mirror needs, and what local models will trip on
 - `cargo vendor --locked --versioned-dirs` over a workspace of small "smoke" projects gives a
