@@ -264,9 +264,14 @@ pub const LIMIT_GRACE_S: f64 = 15.0;
 /// A foreground command's outcome ([`Job::run_or_hand_over`]): its result, or what the model reads
 /// about a run moved to the background.
 pub enum Ran {
-    Done(Value),
+    /// The result, and the run's handle when it ran as a run to hand over (its whole output stays
+    /// readable with command_status).
+    Done(Value, Option<std::sync::Arc<dyn crate::jobs_host::Background>>),
     Moved(Value),
 }
+
+/// Ended runs whose whole output command_status can still read ([`Job::keep_output`]).
+pub const KEPT_OUTPUTS: usize = 3;
 
 /// `finish` calls refused for a project with no source before the job ends (collaudo-f72833bb e5: four,
 /// with no way to write, until the turn limit).
@@ -3652,6 +3657,22 @@ impl Job {
         ]))
     }
 
+    /// An ended run whose output was cut, kept so command_status reads all of it: its id. Only the
+    /// last [`KEPT_OUTPUTS`] such runs are kept (each holds up to 4 MiB).
+    fn keep_output(&self, command: &str, handle: std::sync::Arc<dyn crate::jobs_host::Background>) -> u64 {
+        self.tl(|t| {
+            t.background_ids += 1;
+            let id = t.background_ids;
+            t.background.push(BackgroundRun { id, command: command.to_string(), handle, read: 0, tail_shown: true });
+            let ended: Vec<u64> = t.background.iter().filter(|r| r.handle.finished().is_some()).map(|r| r.id).collect();
+            if ended.len() > KEPT_OUTPUTS {
+                let drop: BTreeSet<u64> = ended[..ended.len() - KEPT_OUTPUTS].iter().copied().collect();
+                t.background.retain(|r| !drop.contains(&r.id));
+            }
+            id
+        })
+    }
+
     /// The id of a background command that has not ended yet.
     pub fn background_running(&self) -> Option<u64> {
         self.st().tl.background.iter().find(|r| r.handle.finished().is_none()).map(|r| r.id)
@@ -3885,17 +3906,17 @@ impl Job {
         let line = self.handover_line(h, argv);
         let ready = handover && self.a().shell && h.workspace.has(dt::HANDOVER) && self.background_running().is_none();
         let Some(line) = line.filter(|_| ready) else {
-            return Ok(Ran::Done(self.run_argv(h, argv, timeout, stdin).await?));
+            return Ok(Ran::Done(self.run_argv(h, argv, timeout, stdin).await?, None));
         };
         let limit = py::num(&timeout).unwrap_or(1.0).max(1.0);
         let Some(handle) = h.workspace.start_shell_idle(&line, limit, py::bytes_of(&stdin), earendel_sandbox::runs::IDLE_STOP_S)? else {
-            return Ok(Ran::Done(self.run_argv(h, argv, timeout, stdin).await?));
+            return Ok(Ran::Done(self.run_argv(h, argv, timeout, stdin).await?, None));
         };
         let wait = self.tcfg().command_wait_s;
         let started = monotonic();
         loop {
             if let Some(result) = handle.finished() {
-                return Ok(Ran::Done(result));
+                return Ok(Ran::Done(result, Some(handle)));
             }
             if h.cancel.is_set() {
                 handle.stop();
@@ -3995,6 +4016,7 @@ impl Job {
         // before it runs; one that stops at the wall is asked afterwards. A yes runs that one
         // command in the open terminal; a no leaves it where the protected terminal left it.
         let mut opened = level == "open";
+        let mut ran: Option<std::sync::Arc<dyn crate::jobs_host::Background>> = None;
         let denied = |why: &str| dict(vec![("ok", json!(false)), ("reason", s(crate::command_approval::DENIED)), ("detail", s(&format!("The person did not allow this command outside the project ({why}). Do the work inside the project folder, without the network, or explain in your answer why it is needed.")))]);
         let result = if level == "ask" {
             let root = self.root_prefix(h)?;
@@ -4008,7 +4030,10 @@ impl Job {
                 }
                 None => {
                     let first = match self.run_or_hand_over(h, &argv, command, timeout.clone(), stdin_bytes.clone(), handover, turn).await? {
-                        Ran::Done(result) => result,
+                        Ran::Done(result, run) => {
+                            ran = run;
+                            result
+                        }
                         Ran::Moved(out) => return Ok(out),
                     };
                     let output = format!("{}\n{}", py::str_or_empty(get(&first, "stdout")), py::str_or_empty(get(&first, "stderr")));
@@ -4016,6 +4041,7 @@ impl Job {
                     match sign {
                         Some(kind) if self.approve_outside(h, &argv, command, turn, &outside_why(kind, true)).await? => {
                             opened = true;
+                            ran = None;
                             let left = py::float(self.remaining(h)?);
                             self.run_argv_open(h, &argv, left, stdin_bytes).await?
                         }
@@ -4025,7 +4051,10 @@ impl Job {
             }
         } else {
             match self.run_or_hand_over(h, &argv, command, timeout, stdin_bytes, handover, turn).await? {
-                Ran::Done(result) => result,
+                Ran::Done(result, run) => {
+                    ran = run;
+                    result
+                }
                 Ran::Moved(out) => return Ok(out),
             }
         };
@@ -4103,17 +4132,28 @@ impl Job {
             )));
         }
         let cap = self.tcfg().output_excerpt_bytes;
+        let failed = !py::truthy(get(&result, "ok"));
         let mut cut = false;
         for stream in ["stdout", "stderr"] {
             if py::truthy(get(&result, stream)) {
                 let text = without_root(get(&result, stream), &root);
                 cut |= text.len() > cap;
-                py::set(&mut feedback, stream, s(&dt::excerpt(&text, cap)));
+                // A failed run shows the part that names its error (audit 2026-11-29).
+                let shown = if failed { dt::error_excerpt(&dt::without_passing(&text), cap) } else { dt::excerpt(&text, cap) };
+                py::set(&mut feedback, stream, s(&shown));
             }
         }
-        if cut && self.a().shell {
-            // Audit 2026-11-29: a failing test run's first error sat in the cut middle, with no way named.
+        // Audit 2026-11-29: the cut middle could not be read. A command that ran as a run to hand over
+        // keeps its whole output (stdout and stderr in the order printed) for command_status.
+        let pageable = ran.filter(|run| cut && run.bytes_since(0).0.len() > cap);
+        if let Some(run) = pageable {
+            let id = self.keep_output(command, run);
+            py::set(&mut feedback, "output_id", json!(id));
+            py::set(&mut feedback, "omitted", s(&format!("Part of the output was left out. Read all of it in order with command_status id=\"{id}\": each call shows the next part.")));
+        } else if cut && self.a().shell {
             py::set(&mut feedback, "omitted", s("The middle of the output was left out. To read it, run the command again with its output in a file (for example: pytest -q > build/out.txt 2>&1), then read the part you need with run_command: grep -n error build/out.txt, sed -n '100,200p' build/out.txt or tail -n 100 build/out.txt."));
+        } else if cut {
+            py::set(&mut feedback, "omitted", s("The middle of the output was left out: make the program print less (a summary, or only the lines you need) and run it again."));
         }
         Ok(feedback)
     }

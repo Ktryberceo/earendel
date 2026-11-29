@@ -5349,6 +5349,8 @@ fn long_output_can_be_read_in_full() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
+    // The paging itself, at a small part size (the default is 16 KiB since the audit of 2026-11-29).
+    job.st().tl.cfg.output_excerpt_bytes = 3072;
     assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
     *run.printed.lock().unwrap() = printed.clone();
     *run.result.lock().unwrap() = Some(json!({"ok": true, "exit_code": 0, "timed_out": false, "cancelled": false}));
@@ -5374,6 +5376,50 @@ fn long_output_can_be_read_in_full() {
     assert!(hint.contains("build/out.txt") && hint.contains("grep"), "says how to read the rest: {long}");
 }
 
+/// Audit 2026-11-29: run_command showed 3 KiB of each stream (1.5 KiB from each end), the error of a
+/// failed run sat in the cut middle, and the rest could not be read. The default is 16 KiB, a failed
+/// run's excerpt is centred on the line that names the error, and the whole output of a command that
+/// ran as a run to hand over is read in order with command_status.
+#[test]
+fn a_failed_command_shows_its_error_and_all_its_output_can_be_read() {
+    assert_eq!(crate::developer_tools::ToolsConfig::default().output_excerpt_bytes, 16 * 1024);
+    let mut printed: String = (1..=1500).map(|i| format!("collected item {i:05} passed\n")).collect();
+    printed.push_str("E   AssertionError: total was 41, expected 42\n");
+    printed.extend((1..=1500).map(|i| format!("teardown line {i:05}\n")));
+    let ws = MemWs::with(&[("main.py", "print(1)\n")]);
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": printed.clone(), "stderr": ""}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(40);
+    let failed = guarded(&job, &h, "run_command", json!({"command": "python3 -m pytest -q"}), 1);
+    let shown = py::str_of(&failed["stdout"]);
+    assert!(shown.contains("AssertionError: total was 41, expected 42"), "the line that names the error: {}", shown.len());
+    assert!(shown.len() <= 16 * 1024 + 200, "{}", shown.len());
+
+    // A run the job could hand over keeps its whole output for command_status.
+    ws.handover.store(true, Ordering::SeqCst);
+    *ws.level.lock().unwrap() = "protected".into();
+    let run = Arc::new(FakeRun::default());
+    *run.printed.lock().unwrap() = printed.clone();
+    *run.result.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "timed_out": false, "cancelled": false, "stdout": printed.clone(), "stderr": ""}));
+    *ws.background.lock().unwrap() = Some(run);
+    let long = guarded(&job, &h, "run_command", json!({"command": "python3 -m pytest -q tests"}), 2);
+    let hint = py::str_of(&long["omitted"]);
+    let id = long["output_id"].clone();
+    assert!(hint.contains("command_status") && hint.contains(&format!("id=\"{}\"", id.as_u64().unwrap())), "{long}");
+    let mut read = String::new();
+    for turn in 3..40 {
+        let part = guarded(&job, &h, "command_status", json!({"id": id.to_string()}), turn);
+        read.push_str(&py::str_of(&part["output"]));
+        if part["more"] != json!(true) {
+            break;
+        }
+    }
+    assert_eq!(read, printed, "every line can be read");
+}
+
 /// Review 2026-11-29 (6e8d8242): with paging, the end of a failed build's log (where its error is)
 /// needed up to about 21 calls, one slow model turn each. Once the command has ended, the first part
 /// comes with the last lines as `tail`, once, and the read still goes on from the part shown.
@@ -5389,6 +5435,8 @@ fn an_ended_command_shows_its_last_lines_with_the_first_part() {
     let job = tool_job(contract("python"));
     block(job.init(&h, Value::Null)).unwrap();
     job.init_tool_loop(80);
+    // The paging itself, at a small part size (the default is 16 KiB since the audit of 2026-11-29).
+    job.st().tl.cfg.output_excerpt_bytes = 3072;
     assert_eq!(guarded(&job, &h, "run_command", json!({"command": "make all", "background": "true"}), 1)["id"], json!(1));
     *run.printed.lock().unwrap() = printed.clone();
     *run.result.lock().unwrap() = Some(json!({"ok": false, "exit_code": 101, "timed_out": false, "cancelled": false}));

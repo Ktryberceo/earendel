@@ -165,18 +165,20 @@ impl std::fmt::Debug for Event {
 /// than [`Live::KEEP`] behind knows how much it missed.
 #[derive(Debug, Default)]
 pub struct Live {
-    tail: Vec<u8>,
+    tail: std::collections::VecDeque<u8>,
     seen: usize,
 }
 
 pub type LiveOutput = Arc<Mutex<Live>>;
 
 impl Live {
-    pub const KEEP: usize = 64 * 1024;
+    /// What is kept of a run's output for reading in parts (audit 2026-11-29: 64 KiB, so a long build
+    /// log could not be read in full). A ring buffer: dropping the oldest bytes moves nothing else.
+    pub const KEEP: usize = 4 * 1024 * 1024;
 
     pub fn push(&mut self, chunk: &[u8]) {
         self.seen += chunk.len();
-        self.tail.extend_from_slice(chunk);
+        self.tail.extend(chunk.iter().copied());
         if self.tail.len() > Self::KEEP {
             let excess = self.tail.len() - Self::KEEP;
             self.tail.drain(..excess);
@@ -193,7 +195,7 @@ impl Live {
     pub fn bytes_since(&self, from: usize) -> (Vec<u8>, usize, usize) {
         let kept_from = self.seen - self.tail.len();
         let start = from.clamp(kept_from, self.seen);
-        (self.tail[start - kept_from..].to_vec(), self.seen, start.saturating_sub(from.min(self.seen)))
+        (self.tail.range(start - kept_from..).copied().collect(), self.seen, start.saturating_sub(from.min(self.seen)))
     }
 }
 

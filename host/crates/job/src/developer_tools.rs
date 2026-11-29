@@ -139,7 +139,10 @@ pub const KEEP_RECENT_EXCHANGES: usize = 6;
 pub const READ_LIMIT_BYTES: usize = 32 * 1024;
 /// A generation the engine cut is retried this many times, after the engine answers again.
 pub const GENERATION_RETRIES: usize = 1;
-pub const OUTPUT_EXCERPT_BYTES: usize = 3072;
+/// The bytes of each output stream of a command or check the model reads at once (audit 2026-11-29:
+/// 3 KiB hid the error of a failed test run; the 256K context holds this easily, and the rest of a
+/// long output is read in parts with command_status).
+pub const OUTPUT_EXCERPT_BYTES: usize = 16 * 1024;
 pub const NO_TOOL_STREAK_LIMIT: i64 = 3;
 pub const TOOL_PROFILES: [&str; 10] = ["node_check", "node_test", "python_check", "python_test", "rust_build", "rust_test", "cargo_build", "cargo_test", "shell_check", "shell_test"];
 pub const FAILURE_FOCUS_BYTES: usize = 6144;
@@ -576,7 +579,7 @@ Run its tests or build, then call finish with what ran and the result. If someth
 pub const RUN_ONLY_REFUSAL: &str = "Not done: this request only runs or checks the project, so files are not changed. Propose the change in finish's summary instead.";
 
 /// ds4-agent caps every tool output at 128 KiB (RAPPORTO.md §5): a safety net under the per-tool caps
-/// (read 32 KiB, command output 3 KiB), for tools without one (connectors, delegate, rea). The largest
+/// (read 32 KiB, command output 16 KiB per stream), for tools without one (connectors, delegate, rea). The largest
 /// real tool message measured was 34 KB (docs/design/job-context.md).
 pub const TOOL_RESULT_MAX_BYTES: usize = 128 * 1024;
 
@@ -665,6 +668,11 @@ pub fn excerpt(text_value: &str, cap: usize) -> String {
 /// removed, so the assertion messages survive the cap (2026-10-20: head+tail excerpts showed
 /// 1 failure of 17 and hid the rest).
 pub fn failure_focus(text_value: &str) -> String {
+    excerpt(&without_passing(text_value), FAILURE_FOCUS_BYTES)
+}
+
+/// [`failure_focus`]'s lines: passing-test lines and runtime-internal frames removed, and said.
+pub fn without_passing(text_value: &str) -> String {
     let passing = pyre!("^\\s*(test \\S+ \\.\\.\\. ok|ok \\d+ - |\u{2714} |# (pass|tests|suites|skipped|todo|cancelled|duration_ms) )|\\.\\.\\. ok$");
     let runtime = pyre!(r"^\s+at .*\((node:internal|node:)");
     let lines = py::splitlines(text_value);
@@ -674,7 +682,38 @@ pub fn failure_focus(text_value: &str) -> String {
     if dropped > 0 {
         focused.push_str(&format!("\n[{dropped} passing-test or runtime-internal lines removed]"));
     }
-    excerpt(&focused, FAILURE_FOCUS_BYTES)
+    focused
+}
+
+/// A failed run's output within `cap` bytes, showing the part that names the error (audit 2026-11-29:
+/// head and tail hid a test's assertion in the middle). When the first line that reads as an error
+/// falls in the part a head-and-tail excerpt leaves out, the excerpt keeps a short head, the error
+/// with what follows it, and the tail.
+pub fn error_excerpt(text_value: &str, cap: usize) -> String {
+    let raw = text_value.as_bytes();
+    if raw.len() <= cap {
+        return text_value.to_string();
+    }
+    let error = pyre!(r"(?m)^.*(\w*Error\b|\berror(\[\w+\])?:|Exception\b|Traceback \(most recent|\bFAILED\b|\bFAIL\b|\bpanicked at\b|\bnot ok\b|✖|^E\s{2,}).*$");
+    let half = cap / 2;
+    let Some(found) = error.search(text_value).map(|m| m.start()) else { return excerpt(text_value, cap) };
+    if found < half || found >= raw.len() - half {
+        return excerpt(text_value, cap);
+    }
+    let (head, middle, tail) = (cap / 4, cap / 2, cap / 4);
+    let mut start = found.saturating_sub(middle / 8);
+    while start > 0 && raw[start - 1] != b'\n' && found - start < middle / 4 {
+        start -= 1;
+    }
+    let end = (start + middle).min(raw.len() - tail);
+    format!(
+        "{}\n[... {} bytes omitted ...]\n{}\n[... {} bytes omitted ...]\n{}",
+        py::decode_replace(&raw[..head]),
+        start - head,
+        py::decode_replace(&raw[start..end]),
+        raw.len() - tail - end,
+        py::decode_replace(&raw[raw.len() - tail..])
+    )
 }
 
 /// A check failure caused by this Mac's setup, not by the project's code.

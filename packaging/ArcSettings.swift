@@ -24,7 +24,7 @@ struct ArcHostSettings: Equatable {
         Limit(key: "max_turns", title: L("Passi massimi di un lavoro"), range: 20...200, standard: 80, step: 10),
         Limit(key: "generation_retries", title: L("Tentativi se il modello si interrompe"), range: 0...3, standard: 1, step: 1),
         Limit(key: "read_limit_kb", title: L("Lettura massima di un file (KB)"), range: 8...128, standard: 32, step: 8),
-        Limit(key: "output_excerpt_bytes", title: L("Uscita di un comando mostrata ad Arc (byte)"), range: 1024...16384, standard: 3072, step: 1024),
+        Limit(key: "output_excerpt_bytes", title: L("Uscita di un comando mostrata ad Arc (byte)"), range: 1024...32768, standard: 16384, step: 1024),
         Limit(key: "max_helpers", title: L("Sotto-agenti in parallelo"), range: 1...4, standard: 4, step: 1),
         Limit(key: "helper_turns", title: L("Passi massimi di un sotto-agente"), range: 4...40, standard: 10, step: 2),
         Limit(key: "helper_minutes", title: L("Tempo massimo di un sotto-agente (minuti)"), range: 5...60, standard: 60, step: 5),

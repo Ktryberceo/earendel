@@ -27,7 +27,9 @@ pub const LIMITS: [(&str, i64, i64, i64); 7] = [
     ("max_turns", 20, 200, earendel_job::developer_tools::MAX_TURNS),
     ("generation_retries", 0, 3, earendel_job::developer_tools::GENERATION_RETRIES as i64),
     ("read_limit_kb", 8, 128, (earendel_job::developer_tools::READ_LIMIT_BYTES / 1024) as i64),
-    ("output_excerpt_bytes", 1024, 16384, earendel_job::developer_tools::OUTPUT_EXCERPT_BYTES as i64),
+    // 16 KiB by default since the audit of 2026-11-29 (3 KiB hid a failed run's error), up to the 32 KiB
+    // the sandbox keeps of each stream (exec.rs MAX_OUTPUT_BYTES); the rest is read with command_status.
+    ("output_excerpt_bytes", 1024, 32768, earendel_job::developer_tools::OUTPUT_EXCERPT_BYTES as i64),
     ("max_helpers", 1, 4, 4),
     // Impostazioni › Modelli › Sotto-agenti: a subagent's steps and minutes.
     ("helper_turns", 4, 40, earendel_job::developer_subagent::MAX_TURNS),
@@ -198,7 +200,10 @@ mod tests {
     fn no_file_or_damaged_values_are_todays_behaviour() {
         let today = ArcSettings::read_at(Path::new("/nonexistent/arc-settings.json"));
         assert_eq!(today, ArcSettings::default());
-        assert_eq!((today.max_turns, today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes), (80, 1, 32 * 1024, 3072));
+        assert_eq!((today.max_turns, today.generation_retries, today.read_limit_bytes, today.output_excerpt_bytes), (80, 1, 32 * 1024, 16 * 1024));
+        // The page wrote only values other than the default, so no file holds the old 3072 unasked.
+        assert_eq!(ArcSettings::from_value(&json!({"output_excerpt_bytes": 32768})).output_excerpt_bytes, 32768);
+        assert_eq!(ArcSettings::from_value(&json!({"output_excerpt_bytes": 999999})).output_excerpt_bytes, 32768);
         // «Oscura i segreti» on from the start (founder decision 2026-11-02).
         assert_eq!((today.max_helpers, today.approval_minutes, today.redact_secrets), (4, 30, true));
         // Arc's terminal: protected unless the person chose another level; an unknown word is protected.
