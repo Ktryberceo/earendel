@@ -15,7 +15,7 @@ final class VerificationWindow: NSObject, NSWindowDelegate {
     var send: ((String, String, @escaping (Int, [String: Any]) -> Void) -> Void)?
     /// The engine's «unload the idle models»; the check replaces it.
     lazy var unloadIdle: (@escaping (Int, [String: Any]) -> Void) -> Void = { done in
-        var req = URLRequest(url: URL(string: "http://127.0.0.1:11434/earendel/models/unload-idle")!)
+        var req = URLRequest(url: EngineAddress.url("/earendel/models/unload-idle"))
         req.httpMethod = "POST"; req.timeoutInterval = 60
         URLSession.shared.dataTask(with: req) { data, response, _ in
             let value = data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]

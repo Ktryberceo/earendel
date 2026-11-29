@@ -6,7 +6,7 @@ import Foundation
 /// host chat_server.rs AUDIO_TTS_*; engine voice.rs, which also keeps its memory rule and says why
 /// it refused). It works whether or not «Leggi le risposte ad alta voce» is on.
 enum VoicePreviewRequest {
-    static let url = URL(string: "http://127.0.0.1:11434/v1/audio/speech")!
+    static var url: URL { EngineAddress.url("/v1/audio/speech") }
 
     /// The sample in the voice's own language (engine tts.rs kokoro_voice: Sara and Nicola Italian,
     /// Heart and Michael English), whatever the app's language.

@@ -407,7 +407,7 @@ enum OnboardingGreeting {
 
     /// Asks the local engine: only when the Light model is already loaded (`/api/ps`), with a
     /// short limit. `done` gets nil to keep the fixed line.
-    static func ask(_ answers: OnboardingAnswers, engine: URL = URL(string: "http://127.0.0.1:11434")!,
+    static func ask(_ answers: OnboardingAnswers, engine: URL = EngineAddress.base,
                     model: String = "qwen3.5:9b", done: @escaping (String?) -> Void) {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 2

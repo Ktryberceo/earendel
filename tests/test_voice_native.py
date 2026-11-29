@@ -36,7 +36,7 @@ class VoiceNativeTests(unittest.TestCase):
             binary = Path(directory) / 'dictation-check'
             built = subprocess.run(
                 [swiftc, '-parse-as-library', str(PACKAGING / 'Dictation.swift'),
-                 str(PACKAGING / 'L10n.swift'), str(PACKAGING / 'DictationCheck.swift'), '-o', str(binary)],
+                 str(PACKAGING / 'EngineAddress.swift'), str(PACKAGING / 'L10n.swift'), str(PACKAGING / 'DictationCheck.swift'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=300)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30)
@@ -50,7 +50,7 @@ class VoiceNativeTests(unittest.TestCase):
         swiftc = shutil.which('swiftc')
         if not swiftc:
             self.skipTest('swiftc missing')
-        names = ('QuickEntry.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'Dictation.swift', 'QuickEntryDictation.swift', 'L10n.swift', 'QuickEntryDictationCheck.swift')
+        names = ('QuickEntry.swift', 'AppShortcuts.swift', 'ArcSettings.swift', 'Dictation.swift', 'QuickEntryDictation.swift', 'EngineAddress.swift', 'L10n.swift', 'QuickEntryDictationCheck.swift')
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'quick-entry-dictation-check'
             built = subprocess.run(
@@ -93,7 +93,7 @@ class VoiceNativeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             binary = Path(directory) / 'voice-preview-check'
             built = subprocess.run(
-                [swiftc, '-parse-as-library', *[str(PACKAGING / n) for n in ('VoicePreview.swift', 'ArcSettings.swift', 'L10n.swift', 'VoicePreviewCheck.swift')],
+                [swiftc, '-parse-as-library', *[str(PACKAGING / n) for n in ('VoicePreview.swift', 'ArcSettings.swift', 'EngineAddress.swift', 'L10n.swift', 'VoicePreviewCheck.swift')],
                  '-o', str(binary)],
                 capture_output=True, text=True, timeout=300)
             self.assertEqual(built.returncode, 0, built.stderr)

@@ -6,7 +6,7 @@ import Foundation
 /// host/crates/engine/src/voice.rs) and hands back the text. It never sends anything to the chat:
 /// the caller puts the text in its field.
 enum DictationRequest {
-    static let url = URL(string: "http://127.0.0.1:11434/v1/audio/transcriptions")!
+    static var url: URL { EngineAddress.url("/v1/audio/transcriptions") }
 
     /// The multipart body the engine reads: the recording as `file`, and `language` when the
     /// caller knows it (whisper detects Italian or English by itself otherwise).

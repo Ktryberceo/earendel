@@ -15,7 +15,8 @@ enum VoicePreviewCheck {
     static func main() {
         // The same engine route and body Open WebUI's read-aloud uses (host chat_server.rs AUDIO_TTS_*).
         let request = VoicePreviewRequest.request(voice: "im_nicola")
-        expect(request.url?.absoluteString == "http://127.0.0.1:11434/v1/audio/speech", "\(request.url!)")
+        // The engine's address (EngineAddress: EARENDEL_ENGINE_PORT, else the recorded port, else the default).
+        expect(request.url?.absoluteString == "http://127.0.0.1:\(EngineAddress.port)/v1/audio/speech", "\(request.url!)")
         expect(request.httpMethod == "POST" && request.value(forHTTPHeaderField: "Content-Type") == "application/json", "POST JSON")
         let body = try! JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
         expect(body["voice"] as? String == "im_nicola" && body["model"] as? String == "earendel" && body["speed"] as? Double == 1,
