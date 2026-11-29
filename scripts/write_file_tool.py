@@ -296,7 +296,7 @@ class Tools:
                 earendel_tabular.remember_result(chat_id, sql, result.get('columns'), result.get('rows'))
         if sql and __event_emitter__ is not None:
             # The person sees the query the figures come from.
-            await __event_emitter__({'type': 'status', 'data': {'description': f'Query su {name}: {sql[:300]}', 'done': True}})
+            await __event_emitter__({'type': 'status', 'data': {'description': earendel_tabular.query_line(name, sql[:300]), 'done': True}})
         if not result.get('ok') and result.get('reason') not in (None, 'query_failed'):
             # Not prepared (unreadable, too large…): the person reads why, and no figure is given.
             return json.dumps({'error': f"Non riesco a preparare la tabella: {result.get('detail') or result.get('reason')}. "
