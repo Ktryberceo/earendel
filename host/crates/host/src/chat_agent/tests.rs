@@ -737,6 +737,13 @@ fn thanks_a_question_or_an_unrelated_request_do_not_reopen_the_project() {
         "traduci i messaggi dello script in inglese",
         "could you make it print the totals per hour?",
         "ho provato ma non parte: sistemalo",
+        // A question word without a question mark is a report, not a question.
+        "quando premo invio non funziona",
+        "when I open a big file it doesn't work",
+        // Praise with a change asked is still a change.
+        "Great, now make it bigger",
+        "ottimo, fai che salvi anche in CSV",
+        "works, fallo più veloce",
     ] {
         assert_eq!(rescued(text), json!("project_followup"), "{text}");
     }

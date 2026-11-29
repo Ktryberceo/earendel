@@ -893,10 +893,13 @@ fn project_followup(body: &Value, current: &str, history: Option<&Value>, routes
     });
     // A question («perché non funziona con Python 3.9?») is the classifier's, unless it also asks
     // for a change; praise or thanks alone («Ho provato, funziona, grazie») is not a correction.
-    let question = words.iter().find(|w| !QUESTION_LEADS.contains(&w.as_str())).is_some_and(|w| QUESTION_STARTS.contains(&w.as_str()));
+    let question = current.trim_end().ends_with('?')
+        && words.iter().find(|w| !QUESTION_LEADS.contains(&w.as_str())).is_some_and(|w| QUESTION_STARTS.contains(&w.as_str()));
+    // «fai che / fallo / make it / invece di» ask for a change even after praise; «dovrebbe» alone does not.
+    let asks = has_phrase(&words, &["fai che", "fa che", "fallo", "falla", "invece di", "make it"]);
     let praise = words.iter().any(|w| PRAISE_WORDS.contains(&w.as_str())) || has_phrase(&words, &["va bene", "va benissimo"]);
     let but = words.iter().any(|w| matches!(w.as_str(), "ma" | "però" | "pero" | "but" | "however"));
-    let praise_alone = praise && !broken && !change && !but;
+    let praise_alone = praise && !broken && !change && !asks && !but;
     let asked = change || wish || (broken && !question);
     if !asked || praise_alone || (question && !change && !wish) || di::ends_project(current) {
         return Ok(None);
