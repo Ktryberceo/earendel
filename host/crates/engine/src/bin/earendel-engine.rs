@@ -343,17 +343,23 @@ fn serve() -> i32 {
     // After a pull, a failed verification or a change of Heavy's slots before its load, the preset
     // is rewritten and the router reloads it.
     let slots_now: Arc<Mutex<BTreeMap<String, u32>>> = Arc::new(Mutex::new(BTreeMap::new()));
+    // A smaller window chosen before a load (window, ubatch measured there), when the planned one does not fit.
+    let window_now: Arc<Mutex<BTreeMap<String, (u32, Option<u32>)>>> = Arc::new(Mutex::new(BTreeMap::new()));
     let on_cpu_now: Arc<Mutex<BTreeMap<String, bool>>> = Arc::new(Mutex::new(BTreeMap::new()));
     // Models whose locked load failed: written without the lock from then on.
     let unlocked: Arc<Mutex<BTreeSet<String>>> = Arc::new(Mutex::new(BTreeSet::new()));
     // The catalog as «Usa per» left it (the facade's `on_catalog`), which the preset follows.
     let live = Arc::new(Mutex::new(c.clone()));
-    let (rc, rs, rb, rp, rn, ro, ru) = (live.clone(), store.clone(), bad.clone(), preset.clone(), slots_now.clone(), on_cpu_now.clone(), unlocked.clone());
+    let (rc, rs, rb, rp, rn, ro, ru, rw) = (live.clone(), store.clone(), bad.clone(), preset.clone(), slots_now.clone(), on_cpu_now.clone(), unlocked.clone(), window_now.clone());
     let refresh: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
         let mut c = rc.lock().unwrap().clone();
         for e in &mut c.entries {
             if let Some(n) = rn.lock().unwrap().get(&e.router_id()) {
                 e.slots = *n;
+            }
+            if let Some((ctx, ubatch)) = rw.lock().unwrap().get(&e.router_id()) {
+                e.ctx = *ctx;
+                e.ubatch = *ubatch;
             }
             if let Some(cpu) = ro.lock().unwrap().get(&e.router_id()) {
                 e.on_cpu = *cpu;
@@ -383,6 +389,14 @@ fn serve() -> i32 {
     cfg.on_slots = Some(Arc::new(move |id: &str, n: u32| {
         sn.lock().unwrap().insert(id.to_string(), n);
         sr();
+    }));
+    let (wn, wr) = (window_now.clone(), refresh.clone());
+    cfg.on_window = Some(Arc::new(move |id: &str, window: Option<(u32, Option<u32>)>| {
+        match window {
+            Some(w) => wn.lock().unwrap().insert(id.to_string(), w),
+            None => wn.lock().unwrap().remove(id),
+        };
+        wr();
     }));
     let (un, ur) = (unlocked.clone(), refresh.clone());
     cfg.on_mlock_failed = Some(Arc::new(move |id: &str| {
