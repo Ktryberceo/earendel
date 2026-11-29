@@ -315,7 +315,11 @@ impl<'a> Subagent<'a> {
     /// Turns, conversation bytes and wall clock: a builder writes a part, so it gets more.
     pub(crate) fn budget(&self) -> (i64, usize, f64) {
         match self.part {
-            Some(_) => (crate::developer_builder::BUILD_TURNS, crate::developer_builder::BUILD_CONTEXT_BYTES, crate::developer_builder::BUILD_WALL_S),
+            // Settings › Helpers raise a builder's steps too; no wall clock (founder, 2026-11-29).
+            Some(_) => {
+                let cfg = &self.job.st().tl.cfg;
+                (crate::developer_builder::BUILD_TURNS.max(cfg.subagent_turns), crate::developer_builder::BUILD_CONTEXT_BYTES, crate::developer_builder::BUILD_WALL_S)
+            }
             // Impostazioni › Modelli › Sotto-agenti: steps and minutes the person chose (today's by default).
             None => {
                 let cfg = &self.job.st().tl.cfg;

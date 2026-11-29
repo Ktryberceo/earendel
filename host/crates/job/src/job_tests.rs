@@ -3471,7 +3471,9 @@ fn a_chosen_zone_gives_its_own_local_time() {
 }
 
 /// Impostazioni › Modelli › Sotto-agenti: a subagent's steps and minutes come from the job's settings,
-/// today's by default; a builder part keeps its own larger budget.
+/// today's by default. Revisione 2026-11-29: a builder part kept 24 turns that Settings could not
+/// raise, and a wall clock (founder, 2026-11-29: no time cap cuts a slow model). Now it takes at least
+/// the helpers' steps and has no wall clock: turns, its conversation and Stop bound it.
 #[test]
 fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
     let ws = builder_ws(&[]);
@@ -3480,18 +3482,18 @@ fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
     let job = builder_job(1);
     let helper = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Leggi".into(), "research", 1, job.board().open("research", "Leggi", "m")).budget();
     assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, crate::developer_subagent::CONTEXT_BYTES, crate::developer_subagent::WALL_LIMIT_S));
+    let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
+    let builder = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part.clone()).budget();
+    let (turns, _, wall) = builder(&job);
+    assert_eq!(turns, crate::developer_builder::BUILD_TURNS, "a builder starts from its own budget");
+    assert!(wall.is_infinite(), "no wall clock cuts a builder: {wall}");
     {
         let mut st = job.st();
-        st.tl.cfg.subagent_turns = 25;
+        st.tl.cfg.subagent_turns = 30;
         st.tl.cfg.subagent_wall_s = 1800.0;
     }
-    assert_eq!(helper(&job), (25, crate::developer_subagent::CONTEXT_BYTES, 1800.0));
-    let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
-    let builder = crate::developer_subagent::Subagent::new(&job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part).budget();
-    assert_eq!(builder.0, crate::developer_builder::BUILD_TURNS, "a builder keeps its budget");
-    // Founder, 2026-11-29: no wall clock cuts a slow model. A builder had 30 minutes, half of what an
-    // explorer gets by default, and was forced to report one failing test away (revisione 2026-11-29).
-    assert!(builder.2 >= crate::developer_subagent::WALL_LIMIT_S, "a builder has at least an explorer's time: {}", builder.2);
+    assert_eq!(helper(&job), (30, crate::developer_subagent::CONTEXT_BYTES, 1800.0));
+    assert_eq!(builder(&job).0, 30, "Settings raise a builder's steps too");
 }
 
 /// Revisione 2026-11-29: a helper's not_allowed refusal listed view_image to a job without vision,

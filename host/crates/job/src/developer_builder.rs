@@ -27,13 +27,14 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::task::Poll;
 
+/// A builder's turns, or the helpers' steps from Settings when the person set more.
 pub const BUILD_TURNS: i64 = 24;
 /// A builder reads and writes a part's code: twice an explorer's conversation.
 pub const BUILD_CONTEXT_BYTES: usize = 160 * 1024;
-/// Wall clock per part before the builder is asked to report: never less than an explorer's default
-/// (founder, 2026-11-29: no wall clock cuts a slow model; 30 minutes is 18K tokens at 10 tokens/s).
-/// What the builder wrote by then is kept in the project, not thrown away.
-pub const BUILD_WALL_S: f64 = crate::developer_subagent::WALL_LIMIT_S;
+/// No wall clock: a builder is bounded by its turns, its conversation and the person's Stop, never by
+/// time (founder, 2026-11-29: no time cap cuts a slow model; a fixed 30 minutes, then an hour, forced
+/// a part to report on a 10 tokens/s model). What a builder wrote when it stops stays in the project.
+pub const BUILD_WALL_S: f64 = f64::INFINITY;
 pub const PARTS_DIR: &str = ".earendel/parts";
 pub const MAX_PART_FILES: usize = 20;
 /// Times a failed part check goes back to its builder before the part is given up.
