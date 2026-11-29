@@ -1,5 +1,5 @@
 //! Bounded static REA jobs on the existing authenticated project lifecycle
-//! (port of `scripts/rea_job.py`).
+//! (ported from the removed `scripts/rea_job.py`).
 //!
 //! Target bytes are data. This capability never uses DeveloperJob source writes,
 //! checks, package installation, preview, target execution or an online provider.
@@ -41,12 +41,18 @@ static TEXTS: &str = include_str!("rea_job/texts.json");
 /// The common skill context of every phase (`docs/skills/rea-static/SKILL.md`).
 pub static SKILL: &str = include_str!("../../../../docs/skills/rea-static/SKILL.md");
 const _: () = assert!(!SKILL.is_empty() && SKILL.len() <= 16384);
-/// `host_sources_sha256`: the Python modules this job reproduces.
+/// `host_sources_sha256`: the code that runs this job (this module, the report contract) and the
+/// chat plug-in that routes its requests, embedded at compile time.
 static HOST_SOURCES: [(&str, &[u8]); 3] = [
-    ("rea_job.py", include_bytes!("../../../../scripts/rea_job.py")),
-    ("rea_contract.py", include_bytes!("../../../../scripts/rea_contract.py")),
+    ("rea_job.rs", include_bytes!("rea_job.rs")),
+    ("rea_contract.rs", include_bytes!("../../core/src/rea_contract.rs")),
     ("rea_intent.py", include_bytes!("../../../../scripts/rea_intent.py")),
 ];
+
+/// `host_sources_sha256` of a job: name → sha256 of each of [`HOST_SOURCES`].
+fn host_sources() -> Map<String, Value> {
+    HOST_SOURCES.iter().map(|(name, raw)| (name.to_string(), s(&sha(raw)))).collect()
+}
 
 fn texts() -> &'static Value {
     static PARSED: OnceLock<Value> = OnceLock::new();
@@ -1206,7 +1212,7 @@ impl ReaJob {
         let Some(request_sha) = request_sha.as_str() else { return type_error() };
         let job_id = sha(format!("{request_sha}{}", c.time_ns()?).as_bytes())[..24].to_string();
         let (skill_text, skill_sha256) = c.skill_instructions()?;
-        let host_sources: Map<String, Value> = HOST_SOURCES.iter().map(|(name, raw)| (name.to_string(), s(&sha(raw)))).collect();
+        let host_sources = host_sources();
         let question = pyv::item(contract_value, "question").map_err(JobErr::from)?;
         let Some(question) = question.as_str() else { return Err(JobErr::Builtin("AttributeError".into(), String::new())) };
         let question_sha = sha(question.as_bytes());
@@ -2218,6 +2224,23 @@ pub fn register() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `host_sources_sha256` names the code that runs the job: the Rust sources and the chat's
+    /// intent plug-in, hashed from the files in the repository (2026-11-29: the frozen Python
+    /// modules it used to name left the repository).
+    #[test]
+    fn host_sources_are_the_rust_job_and_contract() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let expected: Map<String, Value> = [
+            ("rea_job.rs", "crates/job/src/rea_job.rs"),
+            ("rea_contract.rs", "crates/core/src/rea_contract.rs"),
+            ("rea_intent.py", "../scripts/rea_intent.py"),
+        ]
+        .iter()
+        .map(|(name, path)| (name.to_string(), s(&sha(&std::fs::read(root.join(path)).unwrap()))))
+        .collect();
+        assert_eq!(host_sources(), expected);
+    }
 
     #[test]
     fn skill_text_is_the_pinned_file() {
