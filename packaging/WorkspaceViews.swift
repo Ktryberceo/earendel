@@ -36,6 +36,7 @@ final class WorkspaceClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = Self.timeout(for: path)
         session(for: path).dataTask(with: request) { data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let value = data.flatMap { bytes -> [String: Any]? in
@@ -51,6 +52,7 @@ final class WorkspaceClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = Self.timeout(for: path)
         session(for: path).dataTask(with: request) { data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let value = data.flatMap { bytes -> [[String: Any]]? in
@@ -69,6 +71,7 @@ final class WorkspaceClient {
         request.httpBody = data
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = Self.timeout(for: path)
         session(for: path).dataTask(with: request) { data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let value = data.flatMap { bytes -> [String: Any]? in
