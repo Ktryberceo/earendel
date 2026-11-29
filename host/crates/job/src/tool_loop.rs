@@ -18,7 +18,7 @@ use earendel_core::developer_context::pyobj;
 use earendel_core::ollama_stream as stream;
 use pycompat::text;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A command started with `run_command background` (docs/design/tool-parity.md G4).
 #[derive(Clone)]
@@ -189,7 +189,7 @@ pub fn failure_signature(output: &str) -> String {
 pub fn listen_note(output: &str) -> Option<&'static str> {
     let denied = output.contains("listen EPERM")
         || (output.contains("Operation not permitted") && ["bind", "listen", "TcpListener", "server_bind"].iter().any(|w| output.contains(w)));
-    denied.then_some("Not a fault of the code: in this sandbox a server may listen only on 127.0.0.1 at the ports listed in the environment variable EARENDEL_TEST_PORTS (three numbers separated by commas), never on port 0 or on a port you choose. Read the port from that variable in the tests (and let the program take its port from PORT or an argument), keeping a default for the person's Mac, where any port works.")
+    denied.then_some("Not a fault of the code: in this sandbox a server may listen only on 127.0.0.1 at the ports listed in the environment variable EARENDEL_TEST_PORTS (three numbers separated by commas). A Node or Python server that asks for another port on 127.0.0.1, localhost or any address is served on one of them (it says which on stderr); a server in another language, or on another address, must take its port from that variable. Read the port from it in the tests (and let the program take its port from PORT or an argument), keeping a default for the person's Mac, where any port works.")
 }
 
 /// A run the sandbox stopped before it exited. Founder decision 2026-11-29: no wall clock cuts a run
@@ -410,7 +410,7 @@ pub fn wall_sign_in(output: &str, root: &str) -> Option<&'static str> {
              "network is unreachable", "failed to connect to", "urlopen error"]) || output.contains("ENOTFOUND") || output.contains("EAI_AGAIN") {
         return Some("network");
     }
-    if listen_note(output).is_some() {
+    if listen_note(output).is_some() || terminal_limit_note(output).is_some() {
         return None;
     }
     // An absolute path that starts a word: «build/x» or «data/out.txt» is inside the project. The
@@ -474,6 +474,24 @@ fn wall_note(kind: &str, output: &str) -> String {
     }
 }
 
+/// What the model reads when a command in the protected terminal met one of its limits that is not
+/// the folder or network wall, with what to do instead; None for any other failure.
+pub fn terminal_limit_note(output: &str) -> Option<&'static str> {
+    let lower = output.to_lowercase();
+    // `ps` is setuid (no sandboxed process may start one); pgrep and pkill ask the system for every
+    // process of the Mac, which the terminal does not give (audit 2026-11-29).
+    if lower.contains("operation not permitted: ps") || lower.contains("sysmon request failed") || lower.contains("cannot get process list") {
+        return Some("ps, pgrep and pkill do not work in this terminal: they need every process of the Mac. A command reaches its own processes: keep a pid with $! (or jobs and kill %1) and stop it with kill <pid>; lsof -p <pid> shows what it holds. Whatever a command leaves running is stopped when it ends.");
+    }
+    // Shared memory opens only by the names Python and joblib give it (sandbox terminal.rs
+    // PROTECTED_IPC): a segment of another app could otherwise be read by its name.
+    let refused = lower.contains("operation not permitted") || lower.contains("permissionerror") || lower.contains("eperm");
+    if refused && (lower.contains("shm_open") || lower.contains("shared_memory") || lower.contains("sharedmemory")) {
+        return Some("Shared memory here opens only under the names Python's multiprocessing.shared_memory (psm_…) and joblib (loky-…) give it: a segment by another name is refused, because one belonging to another app on this Mac could be read by its name. Semaphores work by any name. Use multiprocessing.shared_memory.SharedMemory without a name (or a name starting with psm_), pass the data through a pipe, a queue or a file in the project, or ask the person for the open terminal.");
+    }
+    None
+}
+
 /// The sentence the «Chiedi» card shows: why this command is asked. `again`: it already ran in the
 /// protected terminal and stopped at the wall, so a yes runs it from the start.
 fn outside_why(kind: &str, again: bool) -> String {
@@ -529,6 +547,22 @@ pub fn ran_entry(what: &str, row: &Value, by: &str) -> Value {
 /// Reworks the end-of-job rule allows per job, and the shortest window for one (seconds).
 pub const REWORKS_PER_JOB: i64 = 1;
 pub const REWORK_MIN_WINDOW_S: f64 = 60.0;
+
+/// What a request that keeps every source unchanged (developer_intent `source_readonly`) is told,
+/// in the opening and when a file tool is refused.
+pub const SOURCE_READONLY_REFUSAL: &str = "The request keeps every source of the project unchanged, byte for byte: write_file, apply_edit, notebook_edit, delete_file and delegate are not used, and a command that changes a source is named at finish. Read the files, run checks and commands, and report what you found in finish's summary.";
+
+/// A data migration on the tool loop (the plan engine frames the same host contract,
+/// `jobs_sqlite_migration_spec.txt`; this one has no static review).
+pub const SQLITE_MIGRATION_NOTE: &str = "The person selected a copy of a SQLite database for this request; its current schema is in selected_data below. Write migration.sql as complete SQL statements ending in semicolons: the host opens the copy, owns BEGIN/COMMIT/ROLLBACK, raises user_version once and runs the SQL on a staged copy. Never write transactions, savepoints, PRAGMA, ATTACH/DETACH, extensions, triggers, virtual tables or temporary schemas; preserve existing rows and identifiers. SQLite cannot add a NOT NULL column without a default to populated rows: rebuild the table and copy its rows instead. finish runs the mandatory check sqlite_migrate migration.sql on a staged copy and returns SQLite's error if it fails; only a migration that ran on the final sources is promoted, after the delivery. The program's own tests cannot read the database copy. Limits: 8 MiB database, 128 KiB SQL, 64 statements, 30 seconds.";
+
+/// path -> sha256 of a listing's rows.
+fn file_hashes(rows: &Value) -> BTreeMap<String, String> {
+    py::list(rows)
+        .iter()
+        .filter_map(|row| Some((row["path"].as_str()?.to_string(), py::str_of(get(row, "sha256")))))
+        .collect()
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct ToolState {
@@ -638,6 +672,9 @@ pub struct ToolState {
     /// The project's files when this job started: on an iteration («non funziona, cambia X») they are
     /// changed with apply_edit, not rewritten (founder decision 2026-11-25: the person iterates in the chat).
     pub start_files: BTreeSet<String>,
+    /// Each listed file's sha256 when this job started: a request that keeps every source unchanged
+    /// names what a command changed (review 2026-11-29).
+    pub start_hashes: BTreeMap<String, String>,
     /// Files Arc itself wrote in this job: a later whole rewrite of a long one is refused once
     /// (coordinator, 2026-11-25: a 12,066-token main.rs rewritten whole in the next turn, 5.5 min).
     pub written_files: BTreeSet<String>,
@@ -1710,6 +1747,13 @@ impl Job {
                 ));
             }
         }
+        if self.st().source_readonly {
+            parts.push(format!("<source_readonly>{SOURCE_READONLY_REFUSAL}</source_readonly>"));
+        }
+        let binding = self.st().migration_binding.clone();
+        if !binding.is_null() {
+            parts.push(format!("<sqlite_migration>\n{SQLITE_MIGRATION_NOTE}\n<selected_data>{}</selected_data>\n</sqlite_migration>", py::dumps_default(&binding)?));
+        }
         let mandatory = self.mandatory_checks(h)?;
         let checks: Vec<String> = mandatory.iter()
             .map(|c| {
@@ -1741,7 +1785,7 @@ impl Job {
                 files.join(", ")
             ));
         }
-        if self.a().delegate {
+        if self.a().delegate && !self.st().source_readonly {
             // Builder subagents (2026-10-30, founder): a general rule, never a task's content; and the
             // pieces the brief found in this request, when there are two or more.
             parts.push(TEAMWORK.to_string());
@@ -2166,12 +2210,19 @@ impl Job {
                 } else {
                     "files under build/ are written by your program when it runs"
                 };
-                format!("write_file does not write there: build/, hidden or secret-looking names (.env, keys, tokens), node_modules, target, __pycache__ and .earendel are kept for commands and for the host. Keep sources elsewhere in the project; {build}.")
+                format!("write_file does not write there: build/, secret-looking names (.env, .env.local, keys, credentials.json, secrets.sh, credentials.php, .npmrc), other hidden names, node_modules, target, __pycache__ and .earendel are kept for commands and for the host. Project dotfiles such as .gitignore, .editorconfig, .eslintrc*, .github/ and .env.example are written like any source. Keep sources elsewhere in the project; {build}.")
             }
             "unsafe_path" => "Give a path relative to the project folder, such as src/main.py: no leading /, no .., no ':'.".to_string(),
-            "file_too_large" => format!("One file may hold at most {} KiB: split it into smaller files.", cfg.ws.max_file_bytes / 1024),
+            // One message carries at most this much; where the project holds larger files (past the
+            // strict level, up to the sandbox's TOLERANT_MAX_FILE_BYTES) the rest goes in with apply_edit.
+            "file_too_large" => format!(
+                "One write carries at most {} KiB: split the file into smaller files, or write its first part and add the rest with apply_edit (past the strict level a file may grow to {} MiB).",
+                cfg.ws.max_file_bytes / 1024,
+                earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES >> 20
+            ),
+            // Only the strict level the person chose bounds what a project holds (audit 2026-11-29).
             "source_limit" => format!(
-                "The project would pass its limits ({} files, {} KiB of sources in all): delete files you no longer need, or keep this one smaller.",
+                "At the strict terminal level a project holds at most {} files and {} KiB of sources, and this write would pass it: put generated data under build/ (it is not a source) or write fewer, larger files.",
                 cfg.ws.max_files,
                 cfg.ws.max_source_bytes / 1024
             ),
@@ -2181,20 +2232,26 @@ impl Job {
                 "Another file or folder already has this name in different capitals, or a file stands where this path needs a folder: use the path exactly as list_files shows it.".to_string()
             }
             "workspace_busy" => "A command is still using the project: wait for it (command_status) or stop it, then try again.".to_string(),
+            "source_preservation_required" => SOURCE_READONLY_REFUSAL.to_string(),
             _ => return None,
         })
     }
 
     pub fn write(&self, h: &Host<'_>, plan: &Value) -> JR<Option<Value>> {
+        self.write_plan(h, plan, false)
+    }
+
+    /// `host_built`: the host made the plan's content itself (notebook_edit), so one message's
+    /// bounds do not apply to it ([`dj::apply_host_built_changes`]).
+    fn write_plan(&self, h: &Host<'_>, plan: &Value, host_built: bool) -> JR<Option<Value>> {
         let support = self.st().support.clone();
         let cfg = self.cfg();
-        let apply = Apply { support: &support, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: true };
-        match dj::apply_plan_changes(h.workspace, plan, &apply, &cfg) {
+        let readonly = self.st().source_readonly;
+        let apply = Apply { support: &support, require_source_change: false, migration_allowed: false, source_readonly: readonly, tool_loop: true };
+        let applied = if host_built { dj::apply_host_built_changes(h.workspace, plan, &apply, &cfg) } else { dj::apply_plan_changes(h.workspace, plan, &apply, &cfg) };
+        match applied {
             Ok(()) => {}
             Err(error) if error.is("OSError") || error.is("ValueError") => {
-                if let Some(answer) = self.held_by_background(error.message()) {
-                    return Ok(Some(answer));
-                }
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(error.message()))]);
                 if let Some(detail) = error.attr("plan_error") {
                     py::set(&mut failure, "detail", detail.clone());
@@ -2334,6 +2391,16 @@ impl Job {
             Ok((result, _)) => result.clone(),
             Err(error) => dict(vec![("ok", json!(false)), ("reason", s(&format!("error:{}", error.type_name())))]),
         };
+        // Files change while a background command runs (audit 2026-11-29): a write's changes are its
+        // own path's, never a file that program changed during the call.
+        let (before, after) = match (effect, self.background_running()) {
+            ("files", Some(_)) => {
+                let path = py::str_of(get(arguments, "path"));
+                let only = |m: Option<crate::journal::Manifest>| m.map(|m| m.into_iter().filter(|(p, _)| *p == path).collect::<crate::journal::Manifest>());
+                (only(before), only(after))
+            }
+            _ => (before, after),
+        };
         let changes = journal.result(&call, &shown, before.as_ref(), after.as_ref());
         // The call's step in the chat gets its diff, from the journal's copies before and after.
         if let (Some(sink), false) = (h.live_sink, changes.is_empty()) {
@@ -2391,6 +2458,10 @@ impl Job {
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("tool", s(name)), ("ok", json!(false))]));
                 return Ok((dict(vec![("ok", json!(false)), ("reason", s("run_only")), ("detail", s(dt::RUN_ONLY_REFUSAL))]), None));
             }
+        }
+        if self.st().source_readonly && (crate::journal::effect(name) == "files" || name == "delegate") {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source_readonly")), ("tool", s(name)), ("ok", json!(false))]));
+            return Ok((dict(vec![("ok", json!(false)), ("reason", s("source_preservation_required")), ("detail", s(SOURCE_READONLY_REFUSAL))]), None));
         }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
@@ -2689,6 +2760,17 @@ impl Job {
                     if let Some(read) = self.read_input(&py::str_of(&path), &arg("page")) {
                         return Ok((Some(read), None));
                     }
+                    // A file the project holds that is no source (not text, or larger than one
+                    // source): it exists, and commands read it in parts (audit 2026-11-29).
+                    let shown = py::str_of(&path);
+                    if let Some(other) = py::list(&h.workspace.list_other_files().unwrap_or(Value::Null)).iter().find(|r| py::str_of(get(r, "path")) == shown) {
+                        let detail = format!(
+                            "{shown} exists ({} bytes) but is not a source read_file shows: it is not UTF-8 text, or larger than {} MiB. Read parts of it with run_command: head -c 2000, sed -n '1,80p', grep -n 'word'.",
+                            get(other, "bytes"),
+                            earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES >> 20
+                        );
+                        return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("not_a_source")), ("path", path.clone()), ("detail", s(&detail))])), None));
+                    }
                     return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("file_missing")), ("files", sorted_paths())])), None));
                 };
                 let content = h.workspace.read_file(&path)?;
@@ -2837,7 +2919,16 @@ impl Job {
                     return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("placeholder_content")), ("path", path)])), None));
                 }
                 let plan = dict(vec![("files", json!([{"path": path.clone(), "content": changed.clone()}])), ("checks", json!([])), ("finish", json!(false)), ("summary", s(""))]);
-                if let Some(failure) = self.write(h, &plan)? {
+                if let Some(mut failure) = self.write_plan(h, &plan, true)? {
+                    if failure["reason"] == "file_too_large" {
+                        // Only the strict level's per-file size reaches here; the general words
+                        // (split the file, grow it with apply_edit) do not fit a notebook.
+                        let detail = format!(
+                            "With this change the notebook would pass the {} KiB one file may hold at the strict terminal level: keep the cell smaller, clear large outputs, or split the notebook in two.",
+                            self.cfg().ws.max_file_bytes / 1024
+                        );
+                        py::set(&mut failure, "detail", s(&detail));
+                    }
                     return Ok((Some(failure), None));
                 }
                 let notebook: Value = serde_json::from_str(&changed).unwrap_or(Value::Null);
@@ -3449,9 +3540,6 @@ impl Job {
             Err(error) if error.is("OSError") || error.is("ValueError") => {
                 let reason = error.message().to_string();
                 self.history_push(dict(vec![("step", json!(turn)), ("phase", s("delete")), ("path", path.clone()), ("ok", json!(false)), ("reason", s(&reason))]));
-                if let Some(answer) = self.held_by_background(&reason) {
-                    return Ok(answer);
-                }
                 let mut failure = dict(vec![("ok", json!(false)), ("reason", s(&reason)), ("path", path.clone())]);
                 if let Some(detail) = self.write_refusal_detail(&reason) {
                     py::set(&mut failure, "detail", s(&detail));
@@ -3820,19 +3908,25 @@ impl Job {
         self.run_command_with(h, command, turn, stdin, true, own).await
     }
 
-    /// A write or delete refused with `workspace_busy` while a background command holds the
-    /// project files: which command, and what to do (audit 2026-11-29: the bare reason was repeated).
-    fn held_by_background(&self, reason: &str) -> Option<Value> {
-        if reason != "workspace_busy" {
-            return None;
+    /// A command that could not reach a port a running background server asked for: in the
+    /// protected terminal that server is served on a leased port and said which in its output
+    /// (`earendel: port N is served on 127.0.0.1:X`, the sandbox's preloads). The note names it, so
+    /// the next request goes there (audit 2026-11-29: Express on 3000, curl localhost:3000).
+    pub fn served_port_note(&self, output: &str) -> Option<String> {
+        let served = pycompat::pyre!(r"earendel: port (\d+) is served on 127\.0\.0\.1:(\d+)");
+        let runs: Vec<String> = self.st().tl.background.iter().filter(|r| r.handle.finished().is_none()).map(|r| r.handle.output_since(0).0).collect();
+        for printed in runs {
+            for found in served.finditer(&printed) {
+                let (Some(asked), Some(port)) = (found.group(1), found.group(2)) else { continue };
+                let named = [format!(":{asked}"), format!("port {asked}"), format!("Port {asked}")];
+                if named.iter().any(|n| output.contains(n.as_str())) {
+                    return Some(format!(
+                        "The background server that asked for port {asked} is served on 127.0.0.1:{port} in this job (only the ports in $EARENDEL_TEST_PORTS listen here): connect to http://127.0.0.1:{port}/ instead. On the person's Mac it keeps port {asked}."
+                    ));
+                }
+            }
         }
-        let id = self.background_running()?;
-        Some(dict(vec![
-            ("ok", json!(false)),
-            ("reason", s("background_running")),
-            ("id", json!(id)),
-            ("detail", s(&format!("Background command {id} is still running and holds the project files, so they cannot change now. Stop it with command_status id=\"{id}\" stop=\"true\", make the change, then start it again."))),
-        ]))
+        None
     }
 
     /// An ended run whose output was cut, kept so command_status reads all of it: its id. Only the
@@ -3904,6 +3998,8 @@ impl Job {
         }
         let stdin_bytes = if stdin.is_null() { None } else { Some(py::encode(stdin)?) };
         let limit = self.remaining(h)?.max(1.0);
+        // The venv first, off the event loop (it may take a minute with pytest from the mirror).
+        h.workspace.prepare_background(command).await?;
         let Some(handle) = h.workspace.start_shell(command, limit, stdin_bytes)? else {
             return Ok(refuse("background_unavailable", "This workspace cannot run commands in the background: run the command without background."));
         };
@@ -3919,9 +4015,9 @@ impl Job {
             id
         });
         self.history_push(dict(vec![("step", json!(turn)), ("phase", s("background")), ("id", json!(id)), ("command", s(text::head(&text::split_ws(command).join(" "), 200)))]));
-        let mut detail = format!("Started. Read its output with command_status id=\"{id}\". It runs until it ends, until finish, or until you stop it with command_status stop=\"true\"; project files cannot change while it runs.");
+        let mut detail = format!("Started. Read its output with command_status id=\"{id}\". It runs until it ends, until finish, or until you stop it with command_status stop=\"true\"; run_command and file edits can go on beside it.");
         if let Some(first) = ports.first() {
-            detail.push_str(&format!(" A server it starts must listen on 127.0.0.1 at one of ports (its $EARENDEL_TEST_PORTS); while it runs, run_command can connect to these numbers, e.g. http://127.0.0.1:{first}/ (a later command's own $EARENDEL_TEST_PORTS are other ports)."));
+            detail.push_str(&format!(" A server it starts must listen on 127.0.0.1 at one of ports (its $EARENDEL_TEST_PORTS); a Node or Python server that asks for another port is served on one of them and prints which (read it with command_status). While it runs, run_command can connect to these numbers, e.g. http://127.0.0.1:{first}/ (a later command's own $EARENDEL_TEST_PORTS are other ports)."));
         }
         let mut out = dict(vec![("ok", json!(true)), ("id", json!(id)), ("running", json!(true)), ("detail", s(&detail))]);
         if !ports.is_empty() {
@@ -4116,6 +4212,8 @@ impl Job {
             return Ok(Ran::Done(self.run_argv(h, argv, timeout, stdin).await?, None));
         };
         let limit = py::num(&timeout).unwrap_or(1.0).max(1.0);
+        // The venv first, off the event loop, as for a background command.
+        h.workspace.prepare_background(&line).await?;
         let Some(handle) = h.workspace.start_shell_idle(&line, limit, py::bytes_of(&stdin), earendel_sandbox::runs::IDLE_STOP_S)? else {
             return Ok(Ran::Done(self.run_argv(h, argv, timeout, stdin).await?, None));
         };
@@ -4156,7 +4254,7 @@ impl Job {
         let mut out = self.command_status(h, &id.to_string(), false);
         let minutes = (wait / 60.0).round() as i64;
         let mut detail = format!(
-            "Still running after {} so the host moved it to the background instead of stopping it: it goes on. Read the rest of its output and its exit code with command_status id=\"{id}\"; stop it with stop=\"true\". Project files cannot change while it runs. It is stopped only if it prints nothing and uses no CPU for {} s.",
+            "Still running after {} so the host moved it to the background instead of stopping it: it goes on. Read the rest of its output and its exit code with command_status id=\"{id}\"; stop it with stop=\"true\". Files can be edited while it runs. It is stopped only if it prints nothing and uses no CPU for {} s.",
             if minutes >= 1 { format!("{minutes} minutes,") } else { format!("{} s,", wait.round() as i64) },
             earendel_sandbox::runs::IDLE_STOP_S.round() as i64
         );
@@ -4317,11 +4415,19 @@ impl Job {
         } else {
             wall_sign_in(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr"))), &self.root_prefix(h)?)
         };
+        let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
         if let Some(note) = self.stray_note(h)? {
+            py::set(&mut feedback, "host_note", s(&note));
+        } else if let Some(note) = (!py::truthy(get(&result, "ok"))).then(|| self.served_port_note(&output)).flatten() {
             py::set(&mut feedback, "host_note", s(&note));
         } else if let Some(kind) = wall {
             let output = format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")));
             py::set(&mut feedback, "host_note", s(&wall_note(kind, &output)));
+        } else if let Some(note) = (level != "strict" && !opened && !py::truthy(get(&result, "ok")))
+            .then(|| terminal_limit_note(&format!("{}\n{}", py::str_or_empty(get(&result, "stdout")), py::str_or_empty(get(&result, "stderr")))))
+            .flatten()
+        {
+            py::set(&mut feedback, "host_note", s(note));
         } else if level == "strict"
             && get(&result, "reason").as_str() != Some("command_not_allowed")
             && py::str_or_empty(get(&result, "stderr")).to_lowercase().contains("operation not permitted")
@@ -4600,6 +4706,18 @@ impl Job {
             });
             return self.run_only_report(h, turn).await;
         }
+        // A request that keeps every source unchanged: a command that changed one is named, once,
+        // with what to do; if it stays changed the job ends without a delivery (review 2026-11-29).
+        let changed = self.readonly_changes(h)?;
+        if !changed.is_empty() {
+            let detail = format!(
+                "The request keeps every source unchanged, byte for byte, and a command changed: {}. Put each back as it was (for example run_command git checkout -- <file> in a git project, or undo what the command did; remove a file it added), then call finish again.",
+                changed.join(", ")
+            );
+            if self.rework_allowed(turn, "source_preservation", &changed.join(","), true) {
+                return Ok((Some(dict(vec![("ok", json!(false)), ("reason", s("source_preservation_required")), ("files", json!(changed)), ("detail", s(&detail))])), None));
+            }
+        }
         if !self.source_snapshot(h)?.values().any(|t| !text::strip(&py::str_of(t)).is_empty()) {
             // e5: four of these with no word on what to do. Bounded: then the job ends with the reason
             // the chat explains (developer_runtime `failure_text`: no source was written).
@@ -4758,7 +4876,10 @@ impl Job {
         // At a limit the delivery is always the facts of what ran (the chat prints facts only for that
         // state, developer_runtime/owned.rs), even on files the job did not change.
         let at_limit = self.st().tl.limit_reached.is_some();
-        let unchanged = !at_limit && self.st().tl.start_state.as_deref() == Some(now_state.as_str());
+        // A read-only check and a data migration change no source by design: their delivery is the
+        // facts of what ran, never «no change, so not done» (review 2026-11-29).
+        let by_design = self.st().source_readonly || !self.st().migration_binding.is_null();
+        let unchanged = !at_limit && !by_design && self.st().tl.start_state.as_deref() == Some(now_state.as_str());
         if unchanged {
             self.history_push(dict(vec![("step", json!(turn)), ("phase", s("unchanged")), ("ok", json!(true))]));
             // Never verified, and said first: if the request asked for a change, it was not made.
@@ -4835,6 +4956,24 @@ impl Job {
 
     pub async fn deliver(&self, h: &Host<'_>, turn: i64) -> JR<(Option<Value>, Option<Value>)> {
         self.remaining(h)?;
+        // Never delivered as done: sources a read-only request kept are changed, or a migration that
+        // did not run on the final sources (it would then be promoted unverified).
+        let changed = self.readonly_changes(h)?;
+        if !changed.is_empty() {
+            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("source")), ("ok", json!(false)), ("reason", s("source_preservation_required")), ("files", json!(changed))]));
+            return Ok((None, Some(self.stop_result("source_preservation_required"))));
+        }
+        let migrating = !self.st().migration_binding.is_null();
+        if migrating {
+            // This finish's own check ran (feedback is reset at each finish), and the stage it left ran
+            // the migration.sql there is now.
+            let checked = self.st().feedback.iter().any(|row| get(row, "profile").as_str() == Some("sqlite_migrate") && py::truthy(get(row, "ok")));
+            let staged = checked && self.migration_sql_current(h)?;
+            if !staged {
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("migration")), ("ok", json!(false)), ("reason", s("migration_not_verified"))]));
+                return Ok((None, Some(self.stop_result("migration_not_verified"))));
+            }
+        }
         let contract = self.contract();
         if get(&contract, "runtime").as_str() == Some("rust") && py::truthy(get(&contract, "needs_launch")) {
             h.workspace.package_app()?;
@@ -4843,6 +4982,10 @@ impl Job {
         self.phase(h, "Progetto: verifico gli artefatti.").await?;
         let payload = h.workspace.export_zip()?;
         self.save_memory(h, turn)?;
+        if migrating {
+            // The promotion (commit_migration, after the upload) checks migration.sql again.
+            self.st().migration_ready = true;
+        }
         let bytes = py::bytes_of(&payload).ok_or_else(|| JobError::raise("TypeError", "export_zip must return bytes"))?;
         let st = self.st();
         let mut final_ = dict(vec![
@@ -5082,6 +5225,19 @@ impl Job {
             py::set(&mut value, k, v);
         }
         value
+    }
+
+    /// A read-only request's sources a command changed, added or removed since the job started
+    /// (sorted paths); empty for any other request.
+    fn readonly_changes(&self, h: &Host<'_>) -> JR<Vec<String>> {
+        if !self.st().source_readonly {
+            return Ok(Vec::new());
+        }
+        let now = file_hashes(&h.workspace.list_files()?);
+        let start = self.st().tl.start_hashes.clone();
+        let mut changed: BTreeSet<String> = now.iter().filter(|(path, hash)| start.get(*path) != Some(hash)).map(|(path, _)| path.clone()).collect();
+        changed.extend(start.keys().filter(|path| !now.contains_key(*path)).cloned());
+        Ok(changed.into_iter().collect())
     }
 
     fn stop_result(&self, reason: &str) -> Value {
@@ -5523,6 +5679,15 @@ impl Job {
 
     /// `ToolLoopJob.run`.
     pub async fn run_tool_loop(&self, h: &Host<'_>) -> JR<Value> {
+        let result = self.run_tool_loop_inner(h).await;
+        // A stage the delivery did not take is never left behind (as the plan engine's run).
+        if !self.st().migration_ready {
+            self.close_migration(h)?;
+        }
+        result
+    }
+
+    async fn run_tool_loop_inner(&self, h: &Host<'_>) -> JR<Value> {
         let mut outcome = self.run_turns(h).await;
         // Nothing the job started outlives it.
         self.stop_background();
@@ -5649,14 +5814,17 @@ impl Job {
             // (collaudo-livelli l3, 2026-11-27: it made an empty project look runnable, and a run-only
             // contract delivered nothing).
             let helper = self.st().tl.data_helper.as_str().map(str::to_string);
-            let files: BTreeSet<String> = py::list(&h.workspace.list_files()?)
+            let rows = h.workspace.list_files()?;
+            let files: BTreeSet<String> = py::list(&rows)
                 .iter()
                 .filter_map(|r| r["path"].as_str().map(str::to_string))
                 .filter(|p| helper.as_deref() != Some(p.as_str()))
                 .collect();
+            let hashes = file_hashes(&rows);
             self.tl(|t| {
                 t.start_state = Some(state);
                 t.start_files = files;
+                t.start_hashes = hashes;
             });
         }
         self.measure_existing_tests(h).await;
@@ -5670,8 +5838,9 @@ impl Job {
                 }
             }
         }
-        // The brief's independent parts: the host starts a builder for each in the first turn.
-        if self.a().delegate && !run_only {
+        // The brief's independent parts: the host starts a builder for each in the first turn. Not on a
+        // read-only request: a builder's part is merged into the sources.
+        if self.a().delegate && !run_only && !self.st().source_readonly {
             let runtime = self.contract_get("runtime").as_str().unwrap_or("").to_string();
             let parallel = self.st().tl.parallel;
             let brief = self.st().tl.brief.clone();

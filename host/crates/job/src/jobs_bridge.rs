@@ -1070,12 +1070,8 @@ impl JobObject {
         let h = &h;
         Ok(match method {
             "__init__" => {
-                let contract = job.contract();
-                if job.kind.tool_loop
-                    && (get(&contract, "needs_migration") == &json!(true) || get(&contract, "source_readonly") == &json!(true))
-                {
-                    return Err(JobError::value("tool_loop_unsupported_contract"));
-                }
+                // The tool loop keeps a read-only request's sources and stages a migration at finish
+                // (review 2026-11-29): both contracts run on it.
                 job.init(h, arg(p, "migration_binding").clone()).await?;
                 if job.kind.tool_loop {
                     job.init_tool_loop(int_of(arg(p, "max_turns"), crate::developer_tools::MAX_TURNS));

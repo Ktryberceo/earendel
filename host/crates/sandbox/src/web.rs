@@ -25,7 +25,7 @@ use socket2::{Domain, Socket, Type};
 use crate::exec::{uuid4_hex, Event};
 use crate::host::{self, HostError};
 use crate::workspace::{Error, Result, Workspace};
-use crate::{WorkspaceError, MAX_FILE_BYTES};
+use crate::WorkspaceError;
 
 /// The page fault for a script, module or stylesheet taken from another host: it names the address
 /// and a way out that works for any library.
@@ -369,7 +369,7 @@ impl Workspace {
         let mut files = HashMap::new();
         let mut remaining = crate::MAX_ARCHIVE_BYTES;
         for row in self.sources()? {
-            let source = self.bytes(&row.path, false, MAX_FILE_BYTES)?;
+            let source = self.bytes(&row.path, false, self.source_file_limit())?;
             let delivered = crate::offline_html::package(&row.path, source, remaining)?;
             remaining -= delivered.len();
             files.insert(row.path, delivered);

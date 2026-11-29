@@ -45,18 +45,48 @@ pub fn py_stem(name: &str) -> &str {
     }
 }
 
-/// True when one path piece is refused outside internal (host) use: hidden files, host-owned
-/// directories, secret names and secret suffixes (case-insensitive via Python `str.lower`).
+/// Hidden names an ordinary project keeps among its sources (ignore lists, editor and linter
+/// settings, CI, an example environment without values): written and listed like any source
+/// (audit 2026-11-29: every dotfile was refused). `.npmrc` is not here: it may hold a registry
+/// token, and a name cannot say whether it does.
+pub const ORDINARY_DOTFILES: &[&str] = &[
+    ".gitignore", ".gitattributes", ".gitkeep", ".dockerignore", ".editorconfig", ".prettierignore", ".eslintignore",
+    ".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions", ".flake8", ".pylintrc",
+    ".babelrc", ".browserslistrc", ".clang-format", ".clang-tidy", ".rustfmt.toml", ".swiftlint.yml",
+    ".pre-commit-config.yaml", ".gitlab-ci.yml", ".travis.yml", ".markdownlint.json", ".yamllint",
+    ".env.example", ".env.sample", ".env.template", ".github",
+];
+/// Families of linter settings (`.eslintrc`, `.eslintrc.json`, `.prettierrc.yaml`…).
+const ORDINARY_DOTFILE_PREFIXES: &[&str] = &[".eslintrc", ".prettierrc", ".stylelintrc", ".markdownlintrc"];
+/// Program sources: one named after a secret (`secrets.py`, `credentials.js`) is code that reads
+/// one, not the secret itself, so only the whole name of a data file (`credentials.json`) is refused.
+/// Not `.sh` nor `.php` (review 2026-11-29): `secrets.sh` and `credentials.php` usually hold the
+/// values themselves (`export TOKEN=...`, `$password = '...'`), so they stay refused like `.env`.
+const SOURCE_SUFFIXES: &[&str] = &[
+    ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rs", ".go", ".rb", ".java", ".kt", ".swift", ".c", ".h",
+    ".cc", ".cpp", ".hpp", ".cs",
+];
+
+/// True when a hidden name is one of [`ORDINARY_DOTFILES`] (case-insensitive, as the rest).
+fn ordinary_dotfile(lower: &str) -> bool {
+    ORDINARY_DOTFILES.contains(&lower)
+        || ORDINARY_DOTFILE_PREFIXES.iter().any(|prefix| lower == *prefix || lower.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('.')))
+}
+
+/// True when one path piece is refused outside internal (host) use: hidden files (but
+/// [`ORDINARY_DOTFILES`]), `.env` files, host-owned directories, secret names (a program source
+/// named after one is allowed) and secret suffixes (case-insensitive via Python `str.lower`).
 pub fn restricted_piece(piece: &str) -> bool {
     // Python `str.lower()`: full Unicode lowercase with final-sigma context, the same mapping as
     // Rust's `str::to_lowercase` (both Unicode 17.0.0 on the development Mac; differential run).
     let lower = piece.to_lowercase();
-    piece.starts_with('.')
+    let suffix = py_suffix(&lower);
+    (piece.starts_with('.') && !ordinary_dotfile(&lower))
         || INTERNAL.contains(&lower.as_str())
         || SECRET_NAMES.contains(&lower.as_str())
-        || SECRET_NAMES.contains(&py_stem(&lower))
-        || lower.starts_with(".env")
-        || SECRET_SUFFIXES.contains(&py_suffix(&lower))
+        || (SECRET_NAMES.contains(&py_stem(&lower)) && !SOURCE_SUFFIXES.contains(&suffix))
+        || (lower.starts_with(".env") && !ordinary_dotfile(&lower))
+        || SECRET_SUFFIXES.contains(&suffix)
 }
 
 /// `Workspace._parts(relative, internal)`: split a workspace-relative path into its pieces, or
@@ -133,6 +163,66 @@ mod tests {
             parts(&"\u{e9}".repeat(241), false),
             Err(WorkspaceError::UnsafePath)
         );
+    }
+
+    /// Audit 2026-11-29: every dotfile, `.env.example`, `secrets.py` and `credentials.js` were
+    /// refused, so a project's own `.gitignore` or CI file could not be written. Known harmless
+    /// dotfiles and a source file named after a secret are ordinary files; `.env`, keys and the
+    /// host's folders stay refused.
+    #[test]
+    fn ordinary_project_dotfiles_and_secret_named_sources_are_writable() {
+        for path in [
+            ".gitignore",
+            "web/.gitignore",
+            ".gitattributes",
+            ".dockerignore",
+            ".editorconfig",
+            ".eslintrc.json",
+            ".eslintrc",
+            ".prettierrc",
+            ".prettierrc.yaml",
+            ".github/workflows/ci.yml",
+            ".env.example",
+            ".env.sample",
+            "secrets.py",
+            "app/credentials.js",
+            "credentials.ts",
+            "src/secrets.rs",
+            "deploy.sh",
+            "index.php",
+        ] {
+            assert_eq!(parts(path, false).map(|p| p.len()), Ok(path.split('/').count()), "{path}");
+        }
+        for path in [
+            ".env",
+            ".env.local",
+            "config/.env.production",
+            ".npmrc",
+            ".git/config",
+            ".ssh/id_rsa",
+            ".earendel/x",
+            ".venv/bin/python",
+            "credentials",
+            "credentials.json",
+            "secrets.yaml",
+            "id_rsa",
+            "ID_RSA.pub",
+            "server.key",
+            "cert.pem",
+            // A shell or PHP file named after a secret usually holds the values themselves
+            // (`export TOKEN=...`, `$password = '...'`), not code that reads them (review 2026-11-29).
+            "secrets.sh",
+            "deploy/credentials.sh",
+            "secrets.php",
+            "config/credentials.php",
+        ] {
+            assert_eq!(parts(path, false), Err(WorkspaceError::RestrictedFile), "{path}");
+        }
+        // The folders no listing walks stay unwalked.
+        for name in [".git", ".venv", ".pytest_cache", ".earendel"] {
+            assert!(restricted_piece(name), "{name}");
+        }
+        assert!(!restricted_piece(".github"));
     }
 
     #[test]

@@ -16,26 +16,29 @@ use crate::resident_model::io::{self, PyExc, PyResult};
 use serde_json::{json, Map, Value};
 use std::ffi::CString;
 
-/// Known binary assets are explicitly unsupported, rather than decoded or copied.
+/// Known binary assets are left out by name (`binary`), never read.
 const BINARY_SUFFIXES: &[&str] = &[
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".avif", ".woff", ".woff2", ".ttf", ".otf", ".pdf", ".zip", ".gz", ".mp3", ".wav",
-    ".mp4", ".mov", ".sqlite", ".db", ".wasm",
+    ".mp4", ".mov", ".sqlite", ".db", ".wasm", ".so", ".dylib", ".a", ".o", ".class", ".jar", ".exe", ".dll", ".pyc", ".tar", ".tgz",
+    ".bz2", ".xz", ".7z", ".psd", ".bmp", ".tiff", ".heic", ".m4a", ".flac", ".ogg", ".avi", ".mkv",
 ];
-const CACHE_NAMES: &[&str] = &["dist", "cache", "coverage"];
+/// Folders left out by name, never walked: what version control keeps, installed dependencies and
+/// what builds and tools generate (the sandbox's own listing skips the same, `terminal::skipped_folder`).
+const VCS_FOLDERS: &[&str] = &[".git", ".hg", ".svn", ".bzr"];
+const DEPENDENCY_FOLDERS: &[&str] = &["node_modules", "bower_components", "venv", ".venv", "env", "site-packages", "dist-packages", ".tox"];
+const BUILD_FOLDERS: &[&str] = &["build", "target", "dist", "__pycache__", "cache", "coverage", ".pytest_cache", ".mypy_cache", ".next", ".gradle"];
 
-/// `MAX_FILES`, `MAX_FILE_BYTES`, `MAX_SOURCE_BYTES` (from developer_workspace) and
-/// `MAX_SCAN_ENTRIES = MAX_FILES * 16`.
+/// The size of one source file: the sandbox's `TOLERANT_MAX_FILE_BYTES`, since an imported project
+/// is listed tolerantly. There is no count or total (audit 2026-11-29: 128 files, 1 MiB and 2048
+/// entries refused ordinary repositories): what is not source is left out by name instead.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    pub max_files: usize,
     pub max_file_bytes: usize,
-    pub max_source_bytes: usize,
-    pub max_scan_entries: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_files: 128, max_file_bytes: 128 * 1024, max_source_bytes: 1024 * 1024, max_scan_entries: 128 * 16 }
+        Limits { max_file_bytes: earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES }
     }
 }
 
@@ -196,8 +199,13 @@ fn dup(fd: i32) -> R<Fd> {
 }
 
 /// `os.scandir(fd)` / `os.listdir(fd)`: the names (without `.`/`..`), read through a duplicate
-/// that is rewound afterwards as CPython does.
+/// that is rewound afterwards as CPython does, and apart, as shown to the person, the names that
+/// are not UTF-8 (they cannot be written in a project and are left out).
 fn list_names(fd: i32) -> R<Vec<String>> {
+    list_names_and_others(fd).map(|(names, _)| names)
+}
+
+fn list_names_and_others(fd: i32) -> R<(Vec<String>, Vec<String>)> {
     let copy = dup(fd)?;
     // SAFETY: fdopendir takes ownership of the duplicate on success; readdir entries are read
     // before the next call; rewinddir/closedir end the stream.
@@ -208,6 +216,7 @@ fn list_names(fd: i32) -> R<Vec<String>> {
         }
         std::mem::forget(copy);
         let mut names = Vec::new();
+        let mut others = Vec::new();
         let mut failure = None;
         loop {
             *libc::__error() = 0;
@@ -225,15 +234,14 @@ fn list_names(fd: i32) -> R<Vec<String>> {
             }
             match std::str::from_utf8(name) {
                 Ok(n) => names.push(n.to_string()),
-                // Python would carry surrogate escapes; this port refuses such names.
-                Err(_) => failure = failure.or(Some(ImportError::Reason("unsafe_path"))),
+                Err(_) => others.push(String::from_utf8_lossy(name).into_owned()),
             }
         }
         libc::rewinddir(dir);
         libc::closedir(dir);
         match failure {
             Some(e) => Err(e),
-            None => Ok(names),
+            None => Ok((names, others)),
         }
     }
 }
@@ -294,19 +302,35 @@ fn check_chain(ctx: &Ctx, chain: &[(i32, String, i32, Node)]) -> R<()> {
     Ok(())
 }
 
+/// Why a path is left out of the copy without being read, as a closed code the panel names:
+/// `version_control`, `dependencies`, `build_output`, `secret` (.env, keys, credentials), `hidden`
+/// (another dotfile), `reserved_name` (a name the workspace keeps for itself), `unsupported_name`
+/// (a `:`, a `\\` or a path past 240 characters) or `binary`; None when it is copied.
 fn excluded(relative: &str, directory: bool) -> R<Option<&'static str>> {
-    // _parts is pure; do not construct a Workspace or create source internals.
+    let last = relative.rsplit('/').next().unwrap_or(relative);
+    let lower = pycompat::text::casefold(last);
+    if directory {
+        for (names, reason) in [(VCS_FOLDERS, "version_control"), (DEPENDENCY_FOLDERS, "dependencies"), (BUILD_FOLDERS, "build_output")] {
+            if names.contains(&lower.as_str()) {
+                return Ok(Some(reason));
+            }
+        }
+    }
     match earendel_sandbox::paths::parts(relative, false) {
         Ok(_) => {}
-        Err(earendel_sandbox::WorkspaceError::RestrictedFile) => return Ok(Some("restricted_file")),
-        Err(_) => return Err(ImportError::Reason("unsafe_path")),
+        Err(earendel_sandbox::WorkspaceError::RestrictedFile) => {
+            let (stem, suffix) = (earendel_sandbox::paths::py_stem(&lower), earendel_sandbox::paths::py_suffix(&lower));
+            let secret = lower.starts_with(".env")
+                || earendel_sandbox::paths::SECRET_NAMES.contains(&lower.as_str())
+                || earendel_sandbox::paths::SECRET_NAMES.contains(&stem)
+                || earendel_sandbox::paths::SECRET_SUFFIXES.contains(&suffix);
+            let reserved = earendel_sandbox::paths::INTERNAL.contains(&lower.as_str());
+            return Ok(Some(if secret { "secret" } else if reserved { "reserved_name" } else { "hidden" }));
+        }
+        Err(_) => return Ok(Some("unsupported_name")),
     }
-    if relative.split('/').any(|piece| CACHE_NAMES.contains(&pycompat::text::casefold(piece).as_str())) {
-        return Ok(Some("generated_or_cache"));
-    }
-    let last = relative.rsplit('/').next().unwrap_or(relative);
     if !directory && BINARY_SUFFIXES.contains(&pycompat::text::casefold(earendel_sandbox::paths::py_suffix(last)).as_str()) {
-        return Ok(Some("unsupported_binary_asset"));
+        return Ok(Some("binary"));
     }
     Ok(None)
 }
@@ -421,51 +445,47 @@ fn scan(ctx: &Ctx, root: i32, destination: Option<i32>) -> R<Scan> {
         excluded: Vec<(String, &'static str)>,
         identities: Vec<(String, Identity)>,
         keys: std::collections::HashSet<String>,
-        total: usize,
-        entries: usize,
     }
     fn walk(ctx: &Ctx, s: &mut State, descriptor: i32, prefix: &str, destination: Option<i32>) -> R<()> {
         ctx.cancel()?;
         let before = fstat(descriptor)?;
         s.identities.push((prefix.to_string(), identity(&before)));
-        let listed = list_names(descriptor)?;
-        let mut names = Vec::new();
-        for name in listed {
-            ctx.cancel()?;
-            s.entries += 1;
-            if s.entries > ctx.limits.max_scan_entries {
-                return Err(ImportError::Reason("scan_limit"));
-            }
-            names.push(name);
-        }
+        let join = |name: &str| if prefix.is_empty() { name.to_string() } else { format!("{prefix}/{name}") };
+        let (mut names, mut unreadable) = list_names_and_others(descriptor)?;
         names.sort();
+        unreadable.sort();
+        for name in unreadable {
+            s.excluded.push((join(&name), "unsupported_name"));
+        }
         for name in names {
             ctx.cancel()?;
-            let relative = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+            let relative = join(&name);
             let info = lstat_at(descriptor, &name)?;
-            if is_lnk(&info) {
-                return Err(ImportError::Reason("unsafe_path"));
-            }
-            if !(is_dir(&info) || is_reg(&info)) {
-                return Err(ImportError::Reason("nonregular_file"));
-            }
-            if is_reg(&info) && info.st_nlink != 1 {
-                return Err(ImportError::Reason("hardlinked_file"));
-            }
-            if let Some(reason) = excluded(&relative, is_dir(&info))? {
+            // What cannot be copied as a plain file is left out by name, never followed or read: a
+            // link (a venv's bin/python, a link to a file elsewhere), a FIFO or socket, and a file
+            // with a second name, which may be a file outside the folder.
+            let unfit = if is_lnk(&info) {
+                Some("link")
+            } else if !(is_dir(&info) || is_reg(&info)) {
+                Some("not_a_file")
+            } else if is_reg(&info) && info.st_nlink != 1 {
+                Some("hard_link")
+            } else {
+                excluded(&relative, is_dir(&info))?
+            };
+            if let Some(reason) = unfit {
                 s.excluded.push((relative, reason));
                 continue;
             }
-            // One file over the per-file limit (a lock file, a generated bundle) is left out and
-            // counted, not a refusal of the whole folder (audit 2026-11-29). A file that grows
-            // while it is read is still refused by `read_file`.
             if is_reg(&info) && info.st_size as u64 > ctx.limits.max_file_bytes as u64 {
                 s.excluded.push((relative, "too_large"));
                 continue;
             }
+            // Two names a Mac folder cannot hold apart (README and readme): the first is copied.
             let key = pycompat::text::casefold(&pycompat::text::nfc(&relative));
             if !s.keys.insert(key) {
-                return Err(ImportError::Reason("path_alias"));
+                s.excluded.push((relative, "name_clash"));
+                continue;
             }
             s.identities.push((relative.clone(), identity(&info)));
             if is_dir(&info) {
@@ -473,22 +493,27 @@ fn scan(ctx: &Ctx, root: i32, destination: Option<i32>) -> R<Scan> {
                 if identity(&fstat(child.0)?) != identity(&info) {
                     return Err(ImportError::Reason("source_changed"));
                 }
+                // A Python virtual environment by any name.
+                if lstat_at(child.0, "pyvenv.cfg").is_ok() {
+                    s.excluded.push((relative, "dependencies"));
+                    continue;
+                }
                 walk(ctx, s, child.0, &relative, destination)?;
                 if identity(&lstat_at(descriptor, &name)?) != identity(&info) {
                     return Err(ImportError::Reason("source_changed"));
                 }
             } else {
-                if s.rows.len() >= ctx.limits.max_files {
-                    return Err(ImportError::Reason("source_limit"));
-                }
-                let payload = read_file(ctx, descriptor, &name, &info)?;
+                let payload = match read_file(ctx, descriptor, &name, &info) {
+                    Ok(payload) => payload,
+                    Err(ImportError::Reason("binary_source")) => {
+                        s.excluded.push((relative, "binary"));
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 #[cfg(test)]
                 if let Some(hook) = &ctx.probes.after_read_file {
                     hook(&name);
-                }
-                s.total += payload.len();
-                if s.total > ctx.limits.max_source_bytes {
-                    return Err(ImportError::Reason("source_limit"));
                 }
                 s.rows.push(Row { path: relative.clone(), bytes: payload.len(), sha256: pycompat::text::sha256_hex(&payload) });
                 if let Some(d) = destination {
@@ -501,7 +526,7 @@ fn scan(ctx: &Ctx, root: i32, destination: Option<i32>) -> R<Scan> {
         }
         Ok(())
     }
-    let mut s = State { rows: vec![], excluded: vec![], identities: vec![], keys: Default::default(), total: 0, entries: 0 };
+    let mut s = State { rows: vec![], excluded: vec![], identities: vec![], keys: Default::default() };
     walk(ctx, &mut s, root, "", destination)?;
     s.rows.sort_by(|a, b| a.path.cmp(&b.path));
     #[cfg(test)]
@@ -599,10 +624,10 @@ fn rows_value(rows: &[Row]) -> Value {
 
 /// Snapshot an explicitly host-selected project into a NEW controlled root.
 ///
-/// Limits are inherited from Workspace: 128 files, 128 KiB/file, 1 MiB total;
-/// traversal additionally bounds metadata to MAX_SCAN_ENTRIES. Unsupported known
-/// assets, secrets, generated/cache and hidden paths are excluded without reads.
-/// No supported source, invalid UTF-8, races or cancellation publish anything.
+/// Every UTF-8 text file up to [`Limits::max_file_bytes`] is copied, however many there are.
+/// What is not source is left out by name with its reason ([`excluded`], and `link`,
+/// `not_a_file`, `hard_link`, `too_large`, `name_clash`, `binary`), unread unless its content must
+/// be read to know it is not text. No source at all, a race or a cancellation publishes nothing.
 ///
 /// `selected_root`/`destination`: `str(path)` of the `Path` arguments (`None`: not a `Path`).
 pub fn import_project(
@@ -725,12 +750,7 @@ pub fn bridge(function: &str, p: &Value, state: &Value) -> Result<Value, String>
         _ => return Err(format!("developer_projects.{function} is not ported")),
     }
     let d = Limits::default();
-    let limits = Limits {
-        max_files: limit(state, "MAX_FILES", d.max_files),
-        max_file_bytes: limit(state, "MAX_FILE_BYTES", d.max_file_bytes),
-        max_source_bytes: limit(state, "MAX_SOURCE_BYTES", d.max_source_bytes),
-        max_scan_entries: limit(state, "MAX_SCAN_ENTRIES", d.max_scan_entries),
-    };
+    let limits = Limits { max_file_bytes: limit(state, "MAX_FILE_BYTES", d.max_file_bytes) };
     let event = earendel_core::rpc::PyObject::from_value(&p["cancel_event"]);
     let cancel = || -> PyResult<bool> {
         match &event {

@@ -37,36 +37,48 @@ use crate::{ffi, sweep, WorkspaceError, MAX_ARCHIVE_BYTES, TEST_PORTS_ENV};
 /// port with no host (Express's `app.listen(port)`) got EADDRINUSE on the wildcard address, which
 /// the host's guard sockets hold so nothing reaches the LAN. So `listen()`, `listen(0)` and
 /// `listen({port: 0})` take a leased port no open server of this process holds, the least recently
-/// taken one, and a listen on a leased port with no host binds 127.0.0.1. A port comes back once
-/// its server has closed and the loop has read the closed connections (a client's kept-alive
-/// connection must not meet the next server there); a listen that finds every port held waits for
-/// one, up to five seconds, then goes through unchanged. A path, a handle or another port is left
-/// alone. No error listener is added: a failed listen throws as before.
+/// taken one, and a listen on a leased port with no host binds 127.0.0.1. A fixed port that is not
+/// leased (Express on 3000, audit 2026-11-29), on a loopback or any address, is served the same way
+/// on a leased one: the program says which on stderr once, and a client of the same program that
+/// connects to the fixed port on a loopback address reaches it. A port comes back once its server
+/// has closed and the loop has read the closed connections (a client's kept-alive connection must
+/// not meet the next server there); a listen that finds every port held waits for one, up to five
+/// seconds, then goes through unchanged. A path, a handle or another address is left alone. No
+/// error listener is added: a failed listen throws as before.
 const LEASED_PORTS_PRELOAD: &str = "'use strict';\n\
 const net = require('net');\n\
 const leased = (process.env.EARENDEL_TEST_PORTS || '').split(',').map(Number).filter((p) => p > 0).reverse();\n\
 if (leased.length && !net.Server.prototype.__earendelLeased) {\n\
   const original = net.Server.prototype.listen;\n\
+  const connect = net.Socket.prototype.connect;\n\
   const held = new Set();\n\
   const used = new Map();\n\
+  const mapped = new Map();\n\
+  const said = new Set();\n\
   const waiting = [];\n\
   let tick = 0;\n\
   const loopback = '127.0.0.1';\n\
   const any = (v) => v === undefined || v === null || v === 0 || v === '0';\n\
+  const local = (h) => h === undefined || h === null || ['', '0.0.0.0', '::', '127.0.0.1', 'localhost', '::1'].includes(h);\n\
   const free = () => leased.filter((p) => !held.has(p)).sort((a, b) => (used.get(a) || 0) - (used.get(b) || 0))[0];\n\
   const bind = (server, form, first, args, port) => {\n\
     if (form === 'none') args.unshift(port, loopback);\n\
-    else if (form === 'positional') { args[0] = port; if (typeof args[1] !== 'string') args.splice(1, 0, loopback); }\n\
-    else args[0] = { ...first, port, host: first.host || loopback };\n\
+    else if (form === 'positional') { args[0] = port; if (typeof args[1] !== 'string') args.splice(1, 0, loopback); else if (['', '0.0.0.0', '::'].includes(args[1])) args[1] = loopback; }\n\
+    else args[0] = { ...first, port, host: first.host && !['', '0.0.0.0', '::'].includes(first.host) ? first.host : loopback };\n\
     return original.apply(server, args);\n\
   };\n\
-  const take = (server, form, first, args) => {\n\
+  const take = (server, form, first, args, asked) => {\n\
     const port = free();\n\
     if (!port) return false;\n\
     held.add(port);\n\
     used.set(port, ++tick);\n\
+    if (asked) {\n\
+      mapped.set(asked, port);\n\
+      if (!said.has(asked)) { said.add(asked); process.stderr.write(`earendel: port ${asked} is served on 127.0.0.1:${port} in this job (only the ports in $EARENDEL_TEST_PORTS listen here)\\n`); }\n\
+    }\n\
     server.once('close', () => setImmediate(() => setImmediate(() => {\n\
       held.delete(port);\n\
+      if (asked && mapped.get(asked) === port) mapped.delete(asked);\n\
       const next = waiting.shift();\n\
       if (next) { clearTimeout(next.timer); if (!take(...next.call)) original.apply(next.call[0], next.call[3]); }\n\
     })));\n\
@@ -82,14 +94,114 @@ if (leased.length && !net.Server.prototype.__earendelLeased) {\n\
     else if (first && typeof first === 'object' && !(first instanceof net.Server) && !first._handle && first.fd === undefined && first.path === undefined) form = 'options';\n\
     if (!form) return original.apply(this, args);\n\
     const port = form === 'none' ? 0 : form === 'positional' ? Number(first) : first.port;\n\
-    if (!any(port)) return leased.includes(Number(port)) ? bind(this, form, first, args, Number(port)) : original.apply(this, args);\n\
-    if (take(this, form, first, args)) return this;\n\
-    const call = [this, form, first, args];\n\
+    const host = form === 'positional' ? (typeof args[1] === 'string' ? args[1] : undefined) : form === 'options' ? first.host : undefined;\n\
+    let asked = 0;\n\
+    if (!any(port)) {\n\
+      if (leased.includes(Number(port))) return bind(this, form, first, args, Number(port));\n\
+      if (!local(host)) return original.apply(this, args);\n\
+      asked = Number(port);\n\
+    }\n\
+    if (take(this, form, first, args, asked)) return this;\n\
+    const call = [this, form, first, args, asked];\n\
     const entry = { call, timer: setTimeout(() => { waiting.splice(waiting.indexOf(entry), 1); original.apply(this, args); }, 5000) };\n\
     waiting.push(entry);\n\
     return this;\n\
   };\n\
+  const redirect = (o) => (o && typeof o === 'object' && o.port !== undefined && mapped.has(Number(o.port)) && local(o.host) ? { ...o, port: mapped.get(Number(o.port)) } : o);\n\
+  net.Socket.prototype.connect = function (...args) {\n\
+    if (mapped.size) {\n\
+      if (Array.isArray(args[0])) args[0][0] = redirect(args[0][0]);\n\
+      else if (typeof args[0] === 'object') args[0] = redirect(args[0]);\n\
+      else if (mapped.has(Number(args[0])) && local(typeof args[1] === 'string' ? args[1] : undefined)) args[0] = mapped.get(Number(args[0]));\n\
+    }\n\
+    return connect.apply(this, args);\n\
+  };\n\
 }\n";
+
+/// The Python side of [`LEASED_PORTS_PRELOAD`] (audit 2026-11-29: Flask on 5000, FastAPI on 8000 and
+/// `python3 -m http.server` failed with EPERM): a `sitecustomize` on the run's PYTHONPATH wraps
+/// `socket.bind` so a port that is not leased (or port 0), on a loopback or any address, is bound on
+/// a free leased port of 127.0.0.1 (as a mapped address on an IPv6 socket, so a dual-stack server
+/// such as http.server's answers 127.0.0.1), said once on stderr, and `connect` of the same
+/// program to the asked port on a loopback address reaches it; a leased port asked on any address
+/// binds 127.0.0.1, where the host's guard sockets do not answer EADDRINUSE. The project's or the venv's own
+/// sitecustomize is loaded after it.
+const LEASED_PORTS_SITECUSTOMIZE: &str = r#"import os as _os, socket as _socket, sys as _sys
+_leased = [int(p) for p in _os.environ.get('EARENDEL_TEST_PORTS', '').split(',') if p.strip().isdigit()]
+if _leased and not getattr(_socket.socket, '_earendel_leased', False):
+    _bind, _connect, _connect_ex = _socket.socket.bind, _socket.socket.connect, _socket.socket.connect_ex
+    _local = ('', '0.0.0.0', '::', '127.0.0.1', 'localhost', '::1')
+    _mapped, _said = {}, set()
+
+    def _leased_bind(self, address):
+        inet = self.family in (_socket.AF_INET, _socket.AF_INET6) and self.type == _socket.SOCK_STREAM and isinstance(address, tuple) and len(address) >= 2
+        # IPv6 (http.server's dual-stack server): the IPv4 loopback as a mapped address, so a client
+        # of 127.0.0.1 reaches it as it would reach the wildcard.
+        loop = '::ffff:127.0.0.1' if self.family == _socket.AF_INET6 else '127.0.0.1'
+        # The host's guard sockets hold the leased ports' wildcard address: a loopback bind beside
+        # them needs SO_REUSEADDR (node sets it on every server), and any address binds loopback.
+        def _share():
+            try:
+                self.setsockopt(_socket.SOL_SOCKET, _socket.SO_REUSEADDR, 1)
+                if self.family == _socket.AF_INET6:
+                    self.setsockopt(_socket.IPPROTO_IPV6, _socket.IPV6_V6ONLY, 0)
+            except OSError:
+                pass
+        if inet and address[0] in _local and address[1] in _leased:
+            _share()
+            host = loop if address[0] in ('', '0.0.0.0', '::') else address[0]
+            return _bind(self, (host, address[1]) + tuple(address[2:]))
+        if inet and address[0] in _local and isinstance(address[1], int) and address[1] not in _leased:
+            _share()
+            error = None
+            # The same order as node's preload: the last leased port first.
+            target = '::1' if address[0] == '::1' else loop
+            for port in reversed(_leased):
+                try:
+                    _bind(self, (target, port) + tuple(address[2:]))
+                except OSError as e:
+                    error = e
+                    continue
+                if address[1]:
+                    _mapped[address[1]] = port
+                    if address[1] not in _said:
+                        _said.add(address[1])
+                        _sys.stderr.write('earendel: port %d is served on 127.0.0.1:%d in this job (only the ports in $EARENDEL_TEST_PORTS listen here)\n' % (address[1], port))
+                        _sys.stderr.flush()
+                return None
+            raise error
+        return _bind(self, address)
+
+    def _redirect(address):
+        if isinstance(address, tuple) and len(address) >= 2 and address[0] in _local and address[1] in _mapped:
+            return (address[0], _mapped[address[1]]) + tuple(address[2:])
+        return address
+
+    _socket.socket.bind = _leased_bind
+    _socket.socket.connect = lambda self, address: _connect(self, _redirect(address))
+    _socket.socket.connect_ex = lambda self, address: _connect_ex(self, _redirect(address))
+    _socket.socket._earendel_leased = True
+
+def _next_sitecustomize():
+    import importlib.machinery, importlib.util
+    here = _os.path.dirname(_os.path.abspath(__file__))
+    path = [d for d in _sys.path if _os.path.abspath(d or '.') != here]
+    spec = importlib.machinery.PathFinder.find_spec('sitecustomize', path)
+    if spec is not None and spec.loader is not None:
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+_next_sitecustomize()
+"#;
+
+/// Writes [`LEASED_PORTS_SITECUSTOMIZE`] in the run's private folder and gives the PYTHONPATH that
+/// loads it, for a run whose servers listen on leased ports.
+fn leased_python_path(private: &Path) -> io::Result<String> {
+    let folder = private.join("earendel-python");
+    mkdir_private(&folder)?;
+    std::fs::write(folder.join("sitecustomize.py"), LEASED_PORTS_SITECUSTOMIZE)?;
+    Ok(path_text(&folder))
+}
 
 /// `MAX_OUTPUT_BYTES = 32768`: the most a run's stdout (and, separately, stderr) keeps.
 pub const MAX_OUTPUT_BYTES: usize = 32768;
@@ -572,6 +684,13 @@ impl Sandbox {
         for (key, value) in &request.probe_env {
             if key.starts_with("EARENDEL_PROBE") {
                 set(&mut environment, key, value.clone());
+            }
+        }
+        // Python servers get the same leased-port help as node's preload (audit 2026-11-29).
+        if request.leased_listen && !request.open && !ports.is_empty() {
+            match leased_python_path(&request.private) {
+                Ok(path) => set(&mut environment, "PYTHONPATH", path),
+                Err(error) => return Ok(unavailable(result, format!("python ports: {error}"))),
             }
         }
         if let Some(config) = &request.cargo_config {

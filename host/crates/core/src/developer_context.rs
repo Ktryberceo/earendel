@@ -922,6 +922,20 @@ fn strings(v: &Value) -> Vec<String> {
 /// `PurePath.stem` / `PurePath.suffix` of one path component, CPython 3.12 rule: the last dot
 /// starts a suffix only if it is neither first nor last (`'foo.'` has none, `'..x'` has `'.x'`;
 /// 3.14+ changed both).
+/// The same lists as `earendel_sandbox::paths` (`ORDINARY_DOTFILES`, its prefixes, `SOURCE_SUFFIXES`).
+const ORDINARY_DOTFILES: &[&str] = &[
+    ".gitignore", ".gitattributes", ".gitkeep", ".dockerignore", ".editorconfig", ".prettierignore", ".eslintignore",
+    ".nvmrc", ".node-version", ".python-version", ".ruby-version", ".tool-versions", ".flake8", ".pylintrc",
+    ".babelrc", ".browserslistrc", ".clang-format", ".clang-tidy", ".rustfmt.toml", ".swiftlint.yml",
+    ".pre-commit-config.yaml", ".gitlab-ci.yml", ".travis.yml", ".markdownlint.json", ".yamllint",
+    ".env.example", ".env.sample", ".env.template", ".github",
+];
+const ORDINARY_DOTFILE_PREFIXES: &[&str] = &[".eslintrc", ".prettierrc", ".stylelintrc", ".markdownlintrc"];
+const SOURCE_SUFFIXES: &[&str] = &[
+    ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rs", ".go", ".rb", ".java", ".kt", ".swift", ".c", ".h",
+    ".cc", ".cpp", ".hpp", ".cs",
+];
+
 fn splitext(name: &str) -> (&str, &str) {
     if let Some(dot) = name.rfind('.') {
         if dot > 0 && dot < name.len() - 1 {
@@ -964,11 +978,16 @@ impl WorkspaceLimits {
         for piece in &pieces {
             let lower = text::lower(piece);
             let (stem, suffix) = splitext(&lower);
-            if piece.starts_with('.')
+            // The sandbox's `paths::restricted_piece` (earendel-sandbox): ordinary project dotfiles
+            // and program sources named after a secret are admitted there; the job's tests check
+            // that both rules agree.
+            let ordinary = ORDINARY_DOTFILES.contains(&lower.as_str())
+                || ORDINARY_DOTFILE_PREFIXES.iter().any(|p| lower == *p || lower.strip_prefix(p).is_some_and(|rest| rest.starts_with('.')));
+            if (piece.starts_with('.') && !ordinary)
                 || has(&self.internal, &lower)
                 || has(&self.secret_names, &lower)
-                || has(&self.secret_names, stem)
-                || lower.starts_with(".env")
+                || (has(&self.secret_names, stem) && !SOURCE_SUFFIXES.contains(&suffix))
+                || (lower.starts_with(".env") && !ordinary)
                 || has(&self.secret_suffixes, suffix)
             {
                 return Err("restricted_file");

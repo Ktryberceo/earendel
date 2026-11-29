@@ -204,6 +204,11 @@ impl JobClass {
         if engine != "tools" || py::get(contract, "needs_migration") == &json!(true) || py::get(contract, "source_readonly") == &json!(true) {
             return JobClass { kind: Kind::default(), attrs: ClassAttrs::default(), name: "DeveloperJob" };
         }
+        Self::tools(review_model, brief, acceptance, shell)
+    }
+
+    /// The tool loop's class (`select` past the plan engine's choice, and a project past its frame).
+    pub fn tools(review_model: Option<&str>, brief: bool, acceptance: bool, shell: bool) -> JobClass {
         // with_review_v2(ToolLoopJob, model=review_model()); brief_first = True. No acceptance
         // examples, contract or checker since the founder decision of 2026-11-25: facts, no verdict.
         let mut attrs = ClassAttrs { brief_first: true, acceptance_first: false, contract_first: false, ..ClassAttrs::default() };
@@ -489,7 +494,10 @@ impl RustWs {
     fn start_run(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
         let live = earendel_sandbox::exec::LiveOutput::default();
         let (mut runner, state, before) = {
-            let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+            let mut ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+            // The venv first, here (the job made it off its event loop already, so this is quick): on
+            // the twin its run would publish its own ports as the command's.
+            ws.prepare_background(line, Some(&self.cancel));
             (ws.command_runner(live.clone()), ws.state(), source_hashes(&ws))
         };
         runner.idle_stop_s = idle_s;
@@ -569,6 +577,17 @@ impl Workspace for RustWs {
     fn start_shell_idle(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
         self.start_run(line, timeout, stdin, idle_s)
     }
+    fn prepare_background<'a>(&'a self, line: &'a str) -> Fut<'a, JR<()>> {
+        let (line, cancel) = (line.to_string(), self.cancel.clone());
+        Box::pin(async move {
+            self.blocking(move |ws| {
+                ws.prepare_background(&line, Some(&cancel));
+                Ok(Value::Null)
+            })
+            .await
+            .map(|_| ())
+        })
+    }
     fn root(&self) -> JR<Option<String>> {
         Ok(Some(self.root.clone()))
     }
@@ -603,8 +622,10 @@ impl Workspace for RustWs {
     fn unlock(&self) -> JR<()> {
         Ok(())
     }
+    /// Whether the project files are held now (a check, a command, an owned API); a background
+    /// command alone does not hold them (`Workspace::writes_held`).
     fn running(&self) -> JR<bool> {
-        Ok(self.ws.lock().unwrap_or_else(|e| e.into_inner()).running())
+        Ok(self.ws.lock().unwrap_or_else(|e| e.into_inner()).writes_held())
     }
     fn prerequisites(&self) -> JR<Value> {
         self.with(|ws| Ok(ws.prerequisites().to_json())).map(tags_to_py)
@@ -785,6 +806,9 @@ impl Workspace for Traced<'_> {
     }
     fn start_shell_idle(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>, idle_s: f64) -> JR<Option<std::sync::Arc<dyn crate::jobs_host::Background>>> {
         self.inner.start_shell_idle(line, timeout, stdin, idle_s)
+    }
+    fn prepare_background<'a>(&'a self, line: &'a str) -> Fut<'a, JR<()>> {
+        self.inner.prepare_background(line)
     }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()
@@ -1342,6 +1366,18 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
     }
     out.send(&json!({"event": "started"}));
     let (cfg, tools_cfg) = configs(&spec.scripts_dir);
+    // As the app does (runtime_env `construct_job`): a project past the plan engine's one message runs
+    // on the tool loop, which reads it in parts.
+    if !class.kind.tool_loop {
+        match crate::developer_jobs::plan_frame_fits(workspace, &cfg) {
+            Ok(true) => {}
+            Ok(false) => {
+                class = JobClass::tools(review.as_deref(), spec.brief, spec.acceptance, spec.shell);
+                class.attrs.delegate = spec.delegate;
+            }
+            Err(error) => return Outcome::Exception { kind: error.type_name(), message: error.message().to_string(), transcript: None },
+        }
+    }
     let review_name = class.review_v2_model();
     let job = Job::new(class.kind.clone(), class.attrs.clone(), cfg.clone(), contract.clone(), s(&spec.model), Value::Null);
     job.st().tl.parallel = spec.parallel;
@@ -1383,9 +1419,8 @@ pub async fn run(spec: &Spec, out: &Out) -> Outcome {
         today: None,
     };
     let outcome: JR<Value> = async {
-        if job.kind.tool_loop && (py::get(&contract, "needs_migration") == &json!(true) || py::get(&contract, "source_readonly") == &json!(true)) {
-            return Err(JobError::value("tool_loop_unsupported_contract"));
-        }
+        // The tool loop runs read-only requests and migrations too (review 2026-11-29): a project
+        // past the plan engine's frame gets it above.
         job.init(&host, Value::Null).await?;
         if job.kind.tool_loop {
             job.init_tool_loop(spec.max_turns);

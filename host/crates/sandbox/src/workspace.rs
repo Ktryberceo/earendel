@@ -298,6 +298,9 @@ pub(crate) struct Shared {
     pub beside: Option<Option<String>>,
     /// Stops the command beside: the background run sets it before it gives its ports back.
     pub beside_stop: Option<Event>,
+    /// The project files the host wrote, deleted or put back while the background command ran
+    /// (`Some` only then): its end does not count them as changes the command made.
+    pub host_written: Option<HashSet<String>>,
 }
 
 /// See [`Workspace::state`].
@@ -386,6 +389,9 @@ pub struct Workspace {
     /// Seconds without output and without CPU time after which a run is stopped
     /// ([`crate::runs::IDLE_STOP_S`]; tests shorten it).
     pub idle_stop_s: f64,
+    /// A tolerant listing's file contents by path: (size, mtime, ctime, inode) when read, its
+    /// SHA-256 and whether it is UTF-8 text. A file whose stamp is unchanged is not read again.
+    pub(crate) hashes: Mutex<HashMap<String, (crate::files::Stamp, String, bool)>>,
     /// What Python tests reach with `patch.object` (crate unit tests only).
     #[cfg(test)]
     pub(crate) hooks: Mutex<Hooks>,
@@ -429,20 +435,14 @@ impl Workspace {
         (MAX_FILES, MAX_SOURCE_BYTES, MAX_ARCHIVE_BYTES)
     }
 
-    /// The sources a tolerant listing holds: [`crate::terminal::TOLERANT_MAX_FILES`] and
-    /// [`crate::terminal::TOLERANT_MAX_SOURCE_BYTES`] while the level lets commands write (what
-    /// the job checks too), the strict limits for a marked project opened at the strict level;
-    /// the tests' patched limits when set.
-    pub(crate) fn tolerant_limits(&self) -> (usize, u64) {
-        let (files, bytes, _) = self.limits();
-        #[cfg(test)]
-        if self.hooks.lock().unwrap_or_else(|e| e.into_inner()).limits.is_some() {
-            return (files, bytes);
-        }
-        if self.terminal.tolerant() {
-            (crate::terminal::TOLERANT_MAX_FILES, crate::terminal::TOLERANT_MAX_SOURCE_BYTES)
+    /// The size of one source file: [`MAX_FILE_BYTES`] for a strict project, and
+    /// [`crate::terminal::TOLERANT_MAX_FILE_BYTES`] for a project whose commands may write in it (or
+    /// ever did: the mark decides, whatever level it is opened at), which has no count or total.
+    pub fn source_file_limit(&self) -> usize {
+        if self.tolerant {
+            crate::terminal::TOLERANT_MAX_FILE_BYTES
         } else {
-            (files, bytes)
+            MAX_FILE_BYTES
         }
     }
 
@@ -705,6 +705,7 @@ impl Workspace {
             terminal: crate::terminal::Terminal::Strict,
             tolerant: false,
             idle_stop_s: crate::runs::IDLE_STOP_S,
+            hashes: Mutex::new(HashMap::new()),
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -757,6 +758,7 @@ impl Workspace {
             terminal: self.terminal,
             tolerant: self.tolerant,
             idle_stop_s: self.idle_stop_s,
+            hashes: Mutex::new(HashMap::new()),
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -796,6 +798,26 @@ impl Workspace {
     pub(crate) fn busy(&self) -> bool {
         let shared = self.shared();
         shared.running || !shared.api_sessions.is_empty()
+    }
+
+    /// Whether a project file may not change now: a check or a command of this workspace is
+    /// running, or an owned API serves the project. A background command alone does not hold the
+    /// files (audit 2026-11-29): it runs on its own thread like any program beside an editor, sees a
+    /// changed file when it next reads it, and its end leaves the host's writes out of its own
+    /// changes ([`Workspace::note_host_write`]). The one command beside it runs on this workspace,
+    /// so no write can meet it.
+    pub fn writes_held(&self) -> bool {
+        let shared = self.shared();
+        !shared.api_sessions.is_empty() || (shared.running && shared.background.is_none())
+    }
+
+    /// A project file the host is about to change (write, delete, undo): kept while a background
+    /// command runs. Noted before the change, so the run's end never sees the change unnoted; a
+    /// change that then fails only leaves the path out of the run's own comparison.
+    pub(crate) fn note_host_write(&self, relative: &str) {
+        if let Some(written) = self.shared().host_written.as_mut() {
+            written.insert(relative.to_owned());
+        }
     }
 
     /// The tokens of `self._migration_stages`.

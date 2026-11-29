@@ -4,7 +4,7 @@
 //! Every child goes through [`Sandbox::execute`] (`ffi::spawn`). Python's coroutines become
 //! blocking calls: where Python awaited `_probe`/`_execute`, these block the calling thread.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -384,7 +384,7 @@ impl Workspace {
     fn input(&self, path: &str, default: &str) -> Result<String> {
         let selected = if path.is_empty() { default } else { path };
         parts(selected, false)?;
-        self.root.read(selected, false)?;
+        self.source_bytes(selected)?;
         Ok(self.path_of(selected))
     }
 
@@ -457,7 +457,7 @@ impl Workspace {
                     _ => return Err(WorkspaceError::MissingMacosSdk.into()),
                 };
                 // A Cargo-style layout keeps its entry in src/main.rs (build 22, m3: «file_not_found»).
-                let default = if path.is_empty() && self.root.read("main.rs", false).is_err() && self.root.read("src/main.rs", false).is_ok() { "src/main.rs" } else { "main.rs" };
+                let default = if path.is_empty() && self.source_bytes("main.rs").is_err() && self.source_bytes("src/main.rs").is_ok() { "src/main.rs" } else { "main.rs" };
                 let source = self.input(path, default)?;
                 let binary = format!(
                     "{build}/{}",
@@ -511,7 +511,7 @@ impl Workspace {
                     command.push("source.crates-io.replace-with=\"earendel-offline\"".into());
                     command.push("--config".into());
                     command.push(format!("source.earendel-offline.directory={}", toml_string(&vendor)));
-                } else if self.root.read("Cargo.toml", false).ok().is_some_and(|b| declares_dependencies(&String::from_utf8_lossy(&b))) {
+                } else if self.source_bytes("Cargo.toml").ok().is_some_and(|b| declares_dependencies(&String::from_utf8_lossy(&b))) {
                     // The crates are not here (yet): say so, not cargo's «failed to download».
                     let answer = crate::offline::not_in_place(&crate::toolchains::mirror_dir(), "cargo", "");
                     return Err(if answer["reason"] == "package_mirror_downloading" { WorkspaceError::PackageMirrorDownloading } else { WorkspaceError::PackageMirrorUnavailable }.into());
@@ -686,7 +686,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             .sources()?
             .into_iter()
             .filter(|row| is_test(&row.path))
-            .filter_map(|row| self.root.read(&row.path, false).ok().map(|b| String::from_utf8_lossy(&b).into_owned()))
+            .filter_map(|row| self.source_bytes(&row.path).ok().map(|b| String::from_utf8_lossy(&b).into_owned()))
             .collect();
         let imports = |name: &str| texts.iter().any(|t| [format!("from '{name}'"), format!("from \"{name}\""), format!("require('{name}')"), format!("require(\"{name}\")")].iter().any(|i| t.contains(i.as_str())));
         let named = |name: &str| script.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).any(|w| w == name);
@@ -715,7 +715,7 @@ sys.exit(0 if count and result.wasSuccessful() else 1)";
             command.extend(["--testPathIgnorePatterns=/node_modules/".into(), "--testPathIgnorePatterns=<rootDir>/build/".into()]);
             let configured = ["jest.config.js", "jest.config.ts", "jest.config.mjs", "jest.config.cjs", "jest.config.json", "package.json"]
                 .iter()
-                .any(|name| self.root.read(name, false).is_ok());
+                .any(|name| self.source_bytes(name).is_ok());
             if !configured {
                 // Without a config jest climbs above the project looking for one and stops with an error.
                 command.push(format!("--config={}", json!({"rootDir": self.root_text})));
@@ -822,6 +822,7 @@ except (SyntaxError, ValueError) as e:
             state.running = true;
             if self.live.is_some() {
                 state.background = Some((Vec::new(), None));
+                state.host_written = Some(HashSet::new());
                 return Some(Slot::Background);
             }
             return Some(Slot::Alone);
@@ -844,6 +845,7 @@ except (SyntaxError, ValueError) as e:
             Slot::Alone => state.running = false,
             Slot::Background => {
                 state.background = None;
+                state.host_written = None;
                 state.running = state.beside.is_some();
             }
             Slot::Beside => {
@@ -909,7 +911,7 @@ except (SyntaxError, ValueError) as e:
         if !PROFILES.contains(&profile) || !valid_timeout(timeout) {
             return Ok(base.with_reason("invalid_profile_or_timeout"));
         }
-        if !self.sandbox_ready() {
+        if self.terminal != crate::terminal::Terminal::Open && !self.sandbox_ready() {
             return Ok(Report {
                 prerequisites: Some(self.prerequisites()),
                 ..base.with_reason("sandbox_unavailable")
@@ -960,7 +962,7 @@ except (SyntaxError, ValueError) as e:
             let reason = if profile == "shell_test" { "missing_tests" } else { "missing_shell_source" };
             return Ok(Report::base(true).with_reason(reason));
         }
-        let zsh = |p: &str| p.ends_with(".zsh") || self.root.read(p, false).ok().is_some_and(|t| String::from_utf8_lossy(&t).lines().next().is_some_and(|l| l.starts_with("#!") && l.contains("zsh")));
+        let zsh = |p: &str| p.ends_with(".zsh") || self.source_bytes(p).ok().is_some_and(|t| String::from_utf8_lossy(&t).lines().next().is_some_and(|l| l.starts_with("#!") && l.contains("zsh")));
         let quote = |p: &str| format!("'{}'", p.replace('\'', "'\\''"));
         let shellcheck = self.shell_programs().contains_key("shellcheck");
         let mut line = String::from("rc=0");
@@ -1013,7 +1015,11 @@ except (SyntaxError, ValueError) as e:
             profile == "launch_gui",
         );
         let children = CHILD_PROFILES.contains(&profile);
-        if !self.probe(private, loopback, gui, false, children)? {
+        // At the open level a check runs as the open commands do, without the sandbox (audit
+        // 2026-11-29: a test that worked as a command failed as a check, and the build at finish
+        // ran offline); its report says so, and the job's delivery note too.
+        let open = self.terminal == crate::terminal::Terminal::Open;
+        if !open && !self.probe(private, loopback, gui, false, children)? {
             if self.lease_cancelled() || cancel.is_some_and(Event::is_set) {
                 return Ok(Report {
                     cancelled: true,
@@ -1024,7 +1030,7 @@ except (SyntaxError, ValueError) as e:
         }
         let rust = profile == "rust_build" || profile == "rust_test" || cargo;
         let diagnose = profile == "diagnose";
-        if (rust || diagnose) && !self.probe(private, false, false, true, false)? {
+        if !open && (rust || diagnose) && !self.probe(private, false, false, true, false)? {
             return Ok(base.with_reason("sandbox_probe_failed"));
         }
         let mut result = base.clone();
@@ -1065,13 +1071,18 @@ except (SyntaxError, ValueError) as e:
             let mut request = Request::new(command, policy, &step_private, remaining);
             request.idle_limit = Some(self.idle_stop_s);
             request.cancel = self.stop_events(cancel);
-            request.sweep = if children { Sweep::Homes } else { Sweep::No };
+            request.sweep = if children && !open { Sweep::Homes } else { Sweep::No };
             request.test_ports = ports.as_mut();
-            request.leased_listen = true;
+            request.leased_listen = !open;
             request.cwd = working.clone();
+            if open {
+                request.open = true;
+                request.env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, None, &crate::terminal::person_path())));
+            }
             let outcome = self.execute(request)?;
             result = Report {
                 artifacts: Some(Vec::new()),
+                backend: open.then_some("open"),
                 ..Report::from_outcome(&outcome)
             };
             if let Some(names) = working.as_deref().and_then(left_behind) {
@@ -1128,7 +1139,7 @@ except (SyntaxError, ValueError) as e:
         let rows = self.sources()?;
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         for row in &rows {
-            files.push((row.path.clone(), self.root.read(&row.path, false)?));
+            files.push((row.path.clone(), self.source_bytes(&row.path)?));
         }
         let manifest = files.iter().find(|(p, _)| p == "Cargo.toml").map(|(_, b)| String::from_utf8_lossy(b).into_owned());
         let paths: Vec<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
@@ -1164,7 +1175,7 @@ except (SyntaxError, ValueError) as e:
 
     /// The package's one binary in the cargo target folder (its name, or the single `[[bin]]`).
     fn cargo_binary(&self) -> Option<String> {
-        let manifest = self.root.read("Cargo.toml", false).ok()?;
+        let manifest = self.source_bytes("Cargo.toml").ok()?;
         let manifest = String::from_utf8_lossy(&manifest).into_owned();
         let name = cargo_names(&manifest).into_iter().last()?;
         let relative = format!("build/{CARGO_TARGET}/debug/{name}");
@@ -1463,6 +1474,8 @@ except (SyntaxError, ValueError) as e:
                 } else {
                     let rest = beside.iter().cloned().chain([crate::terminal::SYSTEM_PATH.to_owned()]).collect::<Vec<_>>().join(":");
                     env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, Some(&shims), &rest)));
+                    // git's --global settings and identity last from one command to the next.
+                    env_set.extend(crate::terminal::git_config(&self.root).map(|config| ("GIT_CONFIG_GLOBAL".to_owned(), config)));
                     let vendor = crate::toolchains::offline_packages()
                         .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
                         .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());
@@ -1591,15 +1604,16 @@ except (SyntaxError, ValueError) as e:
             result = Report { ok: false, cancelled: false, ..result.with_reason("background_ended") };
         }
         self.repair_modes();
+        let changed = self.changed_since(&before)?;
         if terminal.tolerant() {
             // A command may change the project here: the journal compares the files before and
             // after it. What was built from the old sources is no longer current.
-            if self.source_hashes()? != before {
+            if changed {
                 self.invalidate_artifacts();
             }
             return Ok(Report { artifacts: Some(self.artifacts()?), ..result });
         }
-        if self.source_hashes()? != before {
+        if changed {
             self.invalidate_artifacts();
             return Ok(Report {
                 ok: false,
@@ -1638,7 +1652,10 @@ except (SyntaxError, ValueError) as e:
                 let _ = crate::offline::ensure_npm_cache(&packages, &self.root_text);
             }
         }
-        if self.terminal.tolerant() {
+        // Not on a background twin: its setup run would take the background slot and publish its own
+        // leased ports as the command's (audit 2026-11-29). The owner prepares it first
+        // ([`Workspace::prepare_background`]).
+        if self.terminal.tolerant() && self.live.is_none() {
             self.ensure_python(script, cancel);
         }
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
@@ -1720,6 +1737,27 @@ except (SyntaxError, ValueError) as e:
         let made = self.run_command_as(&Argv::Strings(argv), cancel, f64::INFINITY, "", Some(MAX_ARCHIVE_BYTES as i128), &Input::None, true, &BTreeMap::new());
         if made.is_ok_and(|report| report.ok) {
             let _ = std::fs::remove_file(&making);
+        }
+    }
+
+    /// Whether the sources differ from `before`, leaving out the files the host itself changed while
+    /// a background command ran ([`Workspace::note_host_write`]): those are not the command's.
+    fn changed_since(&self, before: &[(String, String)]) -> Result<bool> {
+        let after = self.source_hashes()?;
+        let written = self.shared().host_written.clone().unwrap_or_default();
+        if written.is_empty() {
+            return Ok(after != before);
+        }
+        let mine = |rows: &[(String, String)]| rows.iter().filter(|(path, _)| !written.contains(path)).cloned().collect::<Vec<_>>();
+        Ok(mine(&after) != mine(before))
+    }
+
+    /// What `run_shell` prepares before a command line, done on this workspace before a background
+    /// twin ([`Workspace::command_runner`]) runs `script`: the project's venv, made by a run of its
+    /// own, so the twin's only run is the model's command and the ports it publishes are its own.
+    pub fn prepare_background(&mut self, script: &str, cancel: Option<&Event>) {
+        if self.terminal.tolerant() {
+            self.ensure_python(script, cancel);
         }
     }
 

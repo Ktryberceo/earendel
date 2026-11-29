@@ -720,6 +720,9 @@ impl Workspace for Journaled<'_> {
         let call = self.journal.current_call();
         Ok(self.inner.start_shell_idle(line, timeout, stdin, idle_s)?.map(|inner| self.run(inner, call, line, started, false)))
     }
+    fn prepare_background<'a>(&'a self, line: &'a str) -> Fut<'a, JR<()>> {
+        self.inner.prepare_background(line)
+    }
     fn root(&self) -> JR<Option<String>> {
         self.inner.root()
     }

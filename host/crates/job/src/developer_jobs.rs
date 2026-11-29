@@ -253,6 +253,17 @@ fn str_len(v: &Value) -> usize {
 
 /// `validate_plan(value, *, migration_allowed=False)`.
 pub fn validate_plan(value: &Value, migration_allowed: bool, max_plan_bytes: usize) -> JR<Value> {
+    validate_plan_bounded(value, migration_allowed, Some(max_plan_bytes))
+}
+
+/// What one model message may carry: a file's whole content, or one side of an edit.
+const MAX_MESSAGE_CONTENT_BYTES: usize = 128 * 1024;
+
+/// [`validate_plan`]; with `max_plan_bytes` None the plan is the host's own (notebook_edit builds
+/// the whole notebook from one cell): neither the plan's size nor one content's is bounded by a
+/// message, only each file's size by the writer.
+fn validate_plan_bounded(value: &Value, migration_allowed: bool, max_plan_bytes: Option<usize>) -> JR<Value> {
+    let max_content = max_plan_bytes.map(|_| MAX_MESSAGE_CONTENT_BYTES).unwrap_or(usize::MAX);
     let required = ["files", "checks", "finish", "summary"];
     if !py::is_dict(value) {
         return Err(invalid_plan("$", "type_mismatch", vec![("allowed", json!(["object"]))]));
@@ -301,8 +312,8 @@ pub fn validate_plan(value: &Value, migration_allowed: bool, max_plan_bytes: usi
         if seen.contains(&path_key_v(item(entry, "path"))) {
             return Err(invalid_plan(&format!("{field}.path"), "duplicate_path", vec![]));
         }
-        if plan_bytes(item(entry, "content"), &format!("{field}.content"))? > 128 * 1024 {
-            return Err(invalid_plan(&format!("{field}.content"), "limit_exceeded", vec![("limits", json!({"max_bytes": 128 * 1024}))]));
+        if plan_bytes(item(entry, "content"), &format!("{field}.content"))? > max_content {
+            return Err(invalid_plan(&format!("{field}.content"), "limit_exceeded", vec![("limits", json!({"max_bytes": MAX_MESSAGE_CONTENT_BYTES}))]));
         }
         seen.insert(path_key_v(item(entry, "path")));
     }
@@ -359,8 +370,8 @@ pub fn validate_plan(value: &Value, migration_allowed: bool, max_plan_bytes: usi
             return Err(invalid_plan(&format!("{field}.new"), "type_mismatch", vec![("allowed", json!(["string"]))]));
         }
         for key in ["old", "new"] {
-            if plan_bytes(item(entry, key), &format!("{field}.{key}"))? > 128 * 1024 {
-                return Err(invalid_plan(&format!("{field}.{key}"), "limit_exceeded", vec![("limits", json!({"max_bytes": 128 * 1024}))]));
+            if plan_bytes(item(entry, key), &format!("{field}.{key}"))? > max_content {
+                return Err(invalid_plan(&format!("{field}.{key}"), "limit_exceeded", vec![("limits", json!({"max_bytes": MAX_MESSAGE_CONTENT_BYTES}))]));
             }
         }
         edit_paths.insert(key, (path.clone(), before.clone()));
@@ -395,10 +406,35 @@ pub fn validate_plan(value: &Value, migration_allowed: bool, max_plan_bytes: usi
         Err(error) if error.is("UnicodeEncodeError") => return Err(invalid_plan("$", "invalid_utf8", vec![])),
         Err(error) => return Err(error),
     };
-    if size > max_plan_bytes {
+    if let Some(max_plan_bytes) = max_plan_bytes.filter(|max| size > *max) {
         return Err(invalid_plan("$", "limit_exceeded", vec![("limits", json!({"max_bytes": max_plan_bytes}))]));
     }
     Ok(value.clone())
+}
+
+/// What the plan engine's one message holds beside the sources: the request, its instructions, the
+/// last checks' output and the plan schema.
+pub const PLAN_FRAME_RESERVE_BYTES: usize = 64 * 1024;
+
+/// True when the project's sources fit the plan engine's one message: at most the workspace's file
+/// count, and no more text than that message holds beside its instructions. The plan engine (a data
+/// migration, a check that keeps every source, the «plan» setting) frames every source at once;
+/// a project past this runs on the tool loop, which reads it in parts (review 2026-11-29: an
+/// imported repository of any ordinary size stopped with source_limit). build/ and target/ are not
+/// sources the job reads.
+pub fn plan_frame_fits(workspace: &dyn Workspace, cfg: &JobsConfig) -> JR<bool> {
+    let rows = workspace.list_files()?;
+    let (mut files, mut total) = (0usize, 0usize);
+    for row in py::list(&rows) {
+        let path = py::str_of(get(row, "path"));
+        if path.starts_with("build/") || path.starts_with("target/") {
+            continue;
+        }
+        files += 1;
+        total += py::num(get(row, "bytes")).unwrap_or(0.0) as usize;
+    }
+    let bytes = cfg.ws.max_source_bytes.min(cfg.context_bytes.saturating_sub(PLAN_FRAME_RESERVE_BYTES));
+    Ok(files <= cfg.ws.max_files && total <= bytes)
 }
 
 /// What `apply_plan_changes` needs besides the plan.
@@ -415,6 +451,19 @@ pub struct Apply<'a> {
 /// Preflight exact replacements, then commit using the existing guarded writer.
 pub fn apply_plan_changes(workspace: &dyn Workspace, plan: &Value, a: &Apply, cfg: &JobsConfig) -> JR<()> {
     validate_plan(plan, a.migration_allowed, cfg.max_plan_bytes)?;
+    apply_validated(workspace, plan, a, cfg)
+}
+
+/// [`apply_plan_changes`] for a plan the host built itself from a smaller request (notebook_edit:
+/// the whole notebook from one cell). What bounds a model's message does not apply (review
+/// 2026-11-29: a notebook past 128 KiB could not be edited); every other check does, the size of
+/// each file included.
+pub fn apply_host_built_changes(workspace: &dyn Workspace, plan: &Value, a: &Apply, cfg: &JobsConfig) -> JR<()> {
+    validate_plan_bounded(plan, a.migration_allowed, None)?;
+    apply_validated(workspace, plan, a, cfg)
+}
+
+fn apply_validated(workspace: &dyn Workspace, plan: &Value, a: &Apply, cfg: &JobsConfig) -> JR<()> {
     let files = py::list(item(plan, "files")).to_vec();
     let edits = py::list(item(plan, "edits")).to_vec();
     if a.source_readonly && (!files.is_empty() || !edits.is_empty()) {
@@ -545,10 +594,18 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
         }
         changes.push((path.clone(), s(&updated)));
     }
+    // Where commands write in the project (any level but strict) a project holds as many sources as
+    // it needs, each up to the sandbox's TOLERANT_MAX_FILE_BYTES (audit 2026-11-29: 128 files, then
+    // 1024, then 128 KiB a file refused writes a real project needs); what is bounded is one message,
+    // by the plan's own size. Strict keeps the workspace's limits. The plan engine keeps them at every
+    // level: it frames every source in one context.
+    let raised = a.tool_loop && workspace.terminal() != "strict";
+    let max_file_bytes = if raised { earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES } else { cfg.ws.max_file_bytes };
     for (path, content) in &changes {
         let size = py::encode(content).map(|b| b.len()).unwrap_or(0);
-        if size > cfg.ws.max_file_bytes {
-            return Err(JobError::value("file_too_large"));
+        if size > max_file_bytes {
+            let detail = format!("One file may hold at most {} here: split it into smaller files.", if raised { format!("{} MiB", max_file_bytes >> 20) } else { format!("{} KiB", max_file_bytes >> 10) });
+            return Err(JobError::value("file_too_large").with("plan_error", s(&detail)));
         }
         let key = py::str_of(path);
         match sizes.iter_mut().find(|(k, _, _)| *k == key) {
@@ -557,21 +614,23 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
         }
     }
     let total: f64 = sizes.iter().map(|(_, _, b)| py::num(b).unwrap_or(0.0)).sum();
-    // Where commands write in the project (any level but strict) the sandbox's listing holds more
-    // sources, and these are its limits; strict keeps the workspace's (audit 2026-11-29: the job
-    // refused every new file past 128 even there). Past them a new file would push another out
-    // of the listing, so it is still refused, with the reason. The plan engine keeps the
-    // workspace's limits at every level: it frames every source in one context.
-    let (max_files, max_bytes) = if !a.tool_loop || workspace.terminal() == "strict" {
-        (cfg.ws.max_files, cfg.ws.max_source_bytes as u64)
-    } else {
-        (earendel_sandbox::terminal::TOLERANT_MAX_FILES, earendel_sandbox::terminal::TOLERANT_MAX_SOURCE_BYTES)
-    };
-    if sizes.len() > max_files || total > max_bytes as f64 {
-        let detail = format!(
-            "The project holds the most source files the job can track ({max_files} files, {} MB of text). Delete files you no longer need or put generated data under build/, then write again.",
-            max_bytes >> 20
-        );
+    if !raised && (sizes.len() > cfg.ws.max_files || total > cfg.ws.max_source_bytes as f64) {
+        // Two cases reach here, and the words say which (not «delete files»: a project may hold what
+        // it needs, audit 2026-11-29): the strict level the person chose, or a plan-engine job, which
+        // reads every source in one message.
+        let detail = if a.tool_loop {
+            format!(
+                "At the strict terminal level a project holds at most {} files and {} MB of sources, and this write would pass it. Put generated data under build/ (it is not a source), or write fewer, larger files; at the protected level, which the person chooses, a project holds as many sources as it needs.",
+                cfg.ws.max_files,
+                cfg.ws.max_source_bytes >> 20
+            )
+        } else {
+            format!(
+                "This job reads every source in one message, at most {} files and {} MB of text, and this write would pass it. Put generated data under build/ (it is not a source), or write fewer, larger files.",
+                cfg.ws.max_files,
+                cfg.ws.max_source_bytes >> 20
+            )
+        };
         return Err(JobError::value("source_limit").with("plan_error", s(&detail)));
     }
     // Validate the entire batch first, including hashes and immutable paths.
@@ -1321,5 +1380,25 @@ fn splitext(base: &str) -> (&str, &str) {
     match base[first..].rfind('.') {
         Some(dot) => (&base[..first + dot], &base[first + dot..]),
         None => (base, ""),
+    }
+}
+
+#[cfg(test)]
+mod name_rule_tests {
+    /// The framed context (earendel-core) mirrors the sandbox's name rule: a source the sandbox
+    /// lists must never be refused when it is framed (audit 2026-11-29, ordinary dotfiles).
+    #[test]
+    fn the_framed_context_and_the_sandbox_agree_on_names() {
+        let (jobs, _) = crate::job_runner::configs(std::path::Path::new("scripts"));
+        for path in [
+            ".gitignore", ".github/workflows/ci.yml", ".eslintrc.json", ".prettierrc", ".env.example", "secrets.py",
+            "app/credentials.js", "main.rs", ".env", ".env.local", ".npmrc", ".git/config", "credentials.json",
+            "secrets.yaml", "id_rsa", "ID_RSA.pub", "server.key", "build/x", "node_modules/a", ".earendel/x",
+            "secrets.sh", "credentials.sh", "secrets.php", "deploy.sh", "index.php",
+        ] {
+            let sandbox = earendel_sandbox::paths::parts(path, false).map(|p| p.len()).map_err(|e| e.code());
+            let framed = jobs.ws.parts(path).map(|p| p.len());
+            assert_eq!(sandbox, framed, "{path}");
+        }
     }
 }

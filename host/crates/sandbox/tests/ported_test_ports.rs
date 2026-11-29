@@ -297,10 +297,11 @@ fn test_node_test_starts_a_real_server_on_a_leased_port() {
 }
 
 /// The rest of test_node_test_starts_a_real_server_on_a_leased_port, which the ignored test above
-/// no longer reaches: the same program with only port 0 taken out of the denied list. Through
-/// `Workspace::run("node_test", "server.test.js")` a node server on 127.0.0.1 at the first leased
-/// port answers `hello /x`, a port past the leased ones is denied with EPERM or EACCES, the run is
-/// ok with `pass 2`, and the Workspace released the leased ports.
+/// no longer reaches. Through `Workspace::run("node_test", "server.test.js")` a node server on
+/// 127.0.0.1 at the first leased port answers `hello /x`, a port past the leased ones is served on a
+/// leased one (audit 2026-11-29: a fixed port failed with EPERM; the sandbox still denies it one
+/// layer below, tests/test_ports.rs), the run is ok with `pass 2`, and the Workspace released the
+/// leased ports.
 #[test]
 fn node_test_serves_on_a_leased_port_and_releases_the_lease() {
     if !sandbox() {
@@ -310,7 +311,22 @@ fn node_test_serves_on_a_leased_port_and_releases_the_lease() {
     if !node(&workspace) {
         return;
     }
-    let program = NODE_SERVER_TEST.replace("[0, Math.max(...ports) + 1]", "[Math.max(...ports) + 1]");
+    let denied = NODE_SERVER_TEST.find("test('any other port is denied'").unwrap();
+    let program = format!(
+        "{}{}",
+        &NODE_SERVER_TEST[..denied],
+        r#"test('any other port is served on a leased one', async () => {
+  for (const port of [0, Math.max(...ports) + 1]) {
+    const server = net.createServer();
+    const served = await new Promise((resolve, reject) => {
+      server.once('error', reject).listen(port, '127.0.0.1', () => resolve(server.address().port));
+    });
+    await new Promise((resolve) => server.close(resolve));
+    assert.ok(ports.includes(served), 'port ' + port + ': ' + served);
+  }
+});
+"#
+    );
     assert_ne!(program, NODE_SERVER_TEST);
     workspace.write_file("server.test.js", &program).unwrap();
     let since = SystemTime::now();

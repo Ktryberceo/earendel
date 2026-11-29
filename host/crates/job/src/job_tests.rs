@@ -54,13 +54,13 @@ struct MemWs {
     /// The terminal level (empty: strict, as every fake before the levels), and the lines run open.
     level: Mutex<String>,
     opened: Mutex<Vec<String>>,
-    /// A run holds the project, as the sandbox's `busy()`: writes and deletes are refused.
-    busy: AtomicBool,
     /// Foreground commands may move to the background (`developer_tools::HANDOVER`).
     handover: AtomicBool,
     /// The timeout of each start_shell (None) or start_shell_idle (Some(idle)) and of each run_shell.
     start_limits: Mutex<Vec<(f64, Option<f64>)>>,
     shell_timeouts: Mutex<Vec<f64>>,
+    /// What stage_migration answers (None: not here).
+    stage: Mutex<Option<Value>>,
 }
 
 /// A background command the test drives: what it printed so far, its result once ended.
@@ -156,9 +156,6 @@ impl Workspace for MemWs {
         Ok(())
     }
     fn delete_file(&self, path: &Value) -> JR<Value> {
-        if self.busy.load(Ordering::SeqCst) {
-            return Err(JobError::value("workspace_busy"));
-        }
         self.files.lock().unwrap().remove(&py::str_of(path));
         Ok(json!({"path": path, "deleted": true}))
     }
@@ -188,7 +185,7 @@ impl Workspace for MemWs {
         Ok(())
     }
     fn running(&self) -> JR<bool> {
-        Ok(self.busy.load(Ordering::SeqCst))
+        Ok(false)
     }
     fn prerequisites(&self) -> JR<Value> {
         Ok(self.prerequisites.lock().unwrap().clone())
@@ -324,7 +321,7 @@ impl Workspace for MemWs {
         Err(JobError::raise("DataError", "receipt_publication_failed"))
     }
     fn stage_migration<'a>(&'a self, _a: Value, _b: Value, _c: Value, _d: Value, _e: Value) -> Fut<'a, JR<Value>> {
-        Box::pin(async move { not_here("stage_migration") })
+        Box::pin(async move { self.stage.lock().unwrap().clone().map_or_else(|| not_here("stage_migration"), Ok) })
     }
     fn open_fresh<'a>(&'a self, root: &'a Path) -> Fut<'a, JR<Box<dyn Workspace + 'a>>> {
         Box::pin(async move {
@@ -1318,7 +1315,9 @@ fn test_failed_recovery_records_observed_pointer_without_claiming_durability() {
     let h = host(&ws, &cancel, None, None, None);
     let mut terms = contract("rust");
     terms["needs_migration"] = json!(true);
-    let job = tool_job(terms);
+    // The plan engine, as the Python test's DeveloperJob: its promotion is bound by the static review
+    // fingerprint set below (the tool loop binds it by the sources its finish staged).
+    let job = plan_job(terms);
     block(job.init(&h, binding.clone())).unwrap();
     let candidate = json!({"file": "v2.sqlite", "sha256": "2".repeat(64), "user_version": 2});
     let stage = json!({"token": "stage-token", "proof": {"candidate": candidate}});
@@ -1873,14 +1872,15 @@ fn read_file_gives_an_attached_recording_as_its_transcript_with_times() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Audit 2026-11-29: the job refused every new file once the project held 128 text files or 1 MiB,
-/// even in the protected terminal, where commands make files in the project and the sandbox's
-/// listing holds up to TOLERANT_MAX_FILES. Strict keeps its limits, and the refusal now says why.
+/// Audit 2026-11-29: the job refused every new file once the project held 128 text files or 1 MiB
+/// (then 1024 files or 8 MiB), and every edit of a file above 128 KiB, even in the protected
+/// terminal, where a project holds as many sources as it needs. Strict keeps its limits, and the
+/// refusal says why.
 #[test]
 fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
     let call_on = |level: &str| {
         let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
-        for i in 0..200 {
+        for i in 0..2000 {
             ws.files.lock().unwrap().insert(format!("data/f{i}.txt"), format!("row {i}\n"));
         }
         *ws.level.lock().unwrap() = level.to_string();
@@ -1896,6 +1896,26 @@ fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
     };
     let (answer, written) = call_on("protected");
     assert!(written && answer["ok"] != json!(false), "{answer}");
+    // A 300 KB source is edited in place there; at the strict level it is past one file's size.
+    let edit_on = |level: &str| {
+        let lock = format!("{{\"v\": 3, \"pad\": \"{}\"}}\n", "x".repeat(300 * 1024));
+        let ws = MemWs::with(&[("package-lock.json", lock.as_str())]);
+        *ws.level.lock().unwrap() = level.to_string();
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(80);
+        let arguments = job.tool_arguments("apply_edit", &json!({"path": "package-lock.json", "old": "\"v\": 3", "new": "\"v\": 4"})).unwrap();
+        let answer = block(job.call_tool(&h, "apply_edit", &arguments, 1)).unwrap().0.unwrap();
+        let edited = ws.files.lock().unwrap()["package-lock.json"].starts_with("{\"v\": 4");
+        (answer, edited)
+    };
+    let (answer, edited) = edit_on("protected");
+    assert!(edited && answer["ok"] != json!(false), "{answer}");
+    let (answer, edited) = edit_on("");
+    assert!(!edited && answer["reason"] == json!("file_too_large"), "{answer}");
+    assert!(answer["detail"].as_str().is_some_and(|d| d.contains("128 KiB")), "{answer}");
     let (answer, written) = call_on("");
     assert!(!written, "{answer}");
     assert_eq!(answer["reason"], json!("source_limit"), "{answer}");
@@ -1904,8 +1924,11 @@ fn the_protected_terminal_takes_new_files_past_128_and_strict_says_why_not() {
 
 /// Review 2026-11-29: the plan engine (loop=plan, needs_migration, source_readonly) frames every
 /// source in one context bounded by the workspace limits (128 files, 1 MiB). With the protected
-/// listing raised to 1024 files the context answered invalid_framed_context round after round;
-/// the job now stops at once with source_limit and says why, and a plan write keeps those limits.
+/// listing raised to 1024 files the context answered invalid_framed_context round after round.
+/// The app and the bench now build such a project's job on the tool loop
+/// (`a_project_past_the_plan_frame_is_sent_to_the_tool_loop`); a plan engine that still meets one
+/// (a project that grew during the job) stops at once with source_limit and says why, and a plan
+/// write keeps those limits.
 #[test]
 fn a_plan_job_past_the_workspace_limits_stops_with_source_limit() {
     let run_on = |files: Vec<(String, String)>, readonly: bool| {
@@ -1944,6 +1967,240 @@ fn a_plan_job_past_the_workspace_limits_stops_with_source_limit() {
     let refused = dj::apply_plan_changes(&ws, &plan, &apply, &cfg()).unwrap_err();
     assert_eq!(refused.message(), "source_limit");
     assert!(!ws.files.lock().unwrap().contains_key("new.py"));
+}
+
+/// A tool-loop model that changes the project as a command would, before its reply number `at`.
+struct ChangesFiles<'a> {
+    inner: &'a Script,
+    ws: &'a MemWs,
+    at: usize,
+    files: Vec<(&'static str, &'static str)>,
+}
+
+impl Callable for ChangesFiles<'_> {
+    fn identity(&self) -> u64 {
+        self.inner.identity()
+    }
+    fn call<'a>(&'a self, args: Vec<Value>, kwargs: Map<String, Value>, scope: Scope) -> Fut<'a, JR<Value>> {
+        if self.inner.seen.lock().unwrap().len() == self.at {
+            for (path, text) in &self.files {
+                self.ws.files.lock().unwrap().insert(path.to_string(), text.to_string());
+            }
+        }
+        self.inner.call(args, kwargs, scope)
+    }
+    fn call_sync(&self, args: Vec<Value>, kwargs: Map<String, Value>) -> JR<Value> {
+        self.inner.call_sync(args, kwargs)
+    }
+}
+
+/// An ordinary repository: main.py and 160 more sources, past the plan engine's frame (128 files).
+fn past_the_plan_frame(ws: &MemWs) {
+    for i in 0..160 {
+        ws.files.lock().unwrap().insert(format!("pkg/m{i:03}.py"), format!("X = {i}\n"));
+    }
+    *ws.level.lock().unwrap() = "protected".to_string();
+}
+
+/// Review 2026-11-29: a data migration or a check that must keep every source unchanged ran on the
+/// plan engine, which frames every source in one message, and an imported repository of any ordinary
+/// size stopped with source_limit. Such a project runs on the tool loop, which reads it in parts.
+#[test]
+fn a_project_past_the_plan_frame_is_sent_to_the_tool_loop() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+    past_the_plan_frame(&ws);
+    assert!(!dj::plan_frame_fits(&ws, &cfg()).unwrap(), "past 128 files");
+    let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("data/table.py", &"x".repeat(300 * 1024))]);
+    assert!(!dj::plan_frame_fits(&ws, &cfg()).unwrap(), "past what one message holds");
+    // What is not a source the job reads does not count.
+    let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("build/out.txt", &"x".repeat(2 * 1024 * 1024))]);
+    assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+}
+
+/// The other side of the frame: a project just inside it builds the plan engine's message, with a
+/// migration's selected data and a failed check's output beside its sources, without
+/// project_context_too_large (the reserve beside the sources is enough).
+#[test]
+fn a_project_just_inside_the_plan_frame_fits_the_plan_engines_message() {
+    let ws = MemWs::with(&[("migration.sql", "ALTER TABLE contacts ADD COLUMN note TEXT;\n")]);
+    *ws.level.lock().unwrap() = "protected".to_string();
+    let limit = cfg().ws.max_source_bytes.min(cfg().context_bytes - dj::PLAN_FRAME_RESERVE_BYTES);
+    // 127 more files, each a line of Python repeated, up to the frame's bytes.
+    let each = (limit - 64) / 127;
+    let line = "value = compute(items, limit=10)  # keep\n";
+    for i in 0..127 {
+        let body: String = line.repeat(each / line.len());
+        ws.files.lock().unwrap().insert(format!("pkg/m{i:03}.py"), body);
+    }
+    assert!(dj::plan_frame_fits(&ws, &cfg()).unwrap());
+    let v1 = json!({"file": "v1.sqlite", "sha256": "1".repeat(64), "user_version": 1, "tables": [{"name": "contacts", "sql": "CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL)"}]});
+    let binding = json!({"data_id": "d".repeat(32), "generation": 1, "original_sha256": "0".repeat(64), "current": v1});
+    let mut receipt = binding.clone();
+    receipt["previous"] = Value::Null;
+    *ws.data.lock().unwrap() = Some(receipt);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let mut terms = contract("python");
+    terms["needs_migration"] = json!(true);
+    let job = plan_job(terms);
+    block(job.init(&h, binding)).unwrap();
+    job.st().feedback = vec![json!({"profile": "python_test", "path": "", "ok": false, "exit_code": 1, "stdout": "", "stderr": "Traceback\n".repeat(2000)})];
+    let messages = job.context(&h);
+    assert!(messages.is_ok(), "{:?}", messages.err());
+}
+
+/// The tool loop keeps a read-only request's promise: no file tool changes a source, and a command
+/// that changed one is named at finish; the checks run and their facts are delivered.
+#[test]
+fn a_read_only_request_on_the_tool_loop_keeps_every_source() {
+    let mut terms = contract("python");
+    terms["source_readonly"] = json!(true);
+    // Runs to the end on a project past the plan frame, and no write reaches a source.
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    past_the_plan_frame(&ws);
+    let cancel = Flag::default();
+    let script = Script::new(vec![
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print('changed')\n"}))]),
+        turn(vec![call("finish", json!({"summary": "All sources compile."}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let job = tool_job(terms.clone());
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert_eq!(ws.files.lock().unwrap()["main.py"], "print('ok')\n");
+    let seen = script.seen.lock().unwrap();
+    assert!(seen[0].to_string().contains("<source_readonly>"), "the model is told");
+    let refused = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(refused["reason"], json!("source_preservation_required"), "{refused}");
+    assert!(py::str_or_empty(&refused["detail"]).contains("unchanged"), "{refused}");
+    assert!(ws.runs.lock().unwrap().iter().any(|(profile, _)| profile == "python_check"), "the checks ran");
+    assert_eq!(result["acceptance"]["state"], json!("facts"), "what ran, not «no change»: {}", result["acceptance"]);
+    drop(seen);
+    // A command changes a source: finish names it once, and the job ends without a delivery if it stays.
+    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+    past_the_plan_frame(&ws);
+    let script = Script::new(vec![
+        turn(vec![call("finish", json!({"summary": "Checked."}))]),
+        turn(vec![call("finish", json!({"summary": "Checked again."}))]),
+    ]);
+    let model = ChangesFiles { inner: &script, ws: &ws, at: 0, files: vec![("pkg/m007.py", "X = 'edited'\n"), ("notes.py", "# new\n")] };
+    let h = host(&ws, &cancel, Some(&model), None, None);
+    let job = tool_job(terms);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(8);
+    // The change happens after the job's start state is taken: before the first reply.
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = script.seen.lock().unwrap();
+    let named = tool_results(&seen[1]).last().unwrap().clone();
+    assert_eq!(named["reason"], json!("source_preservation_required"), "{named}");
+    let detail = py::str_or_empty(&named["detail"]);
+    assert!(detail.contains("pkg/m007.py") && detail.contains("notes.py"), "{named}");
+    assert_eq!(result["ok"], json!(false), "{result}");
+    assert_eq!(result["reason"], json!("source_preservation_required"), "{result}");
+}
+
+/// The app's class has helpers (delegate) on: on a read-only request the host starts no builder from
+/// the brief's parts and does not offer teamwork, since a builder's part is merged into the sources.
+#[test]
+fn a_read_only_request_starts_no_builders() {
+    let ws = builder_ws(&[("main.py", "print('ok')\n")]);
+    past_the_plan_frame(&ws);
+    let cancel = Flag::default();
+    let script = Script::new(vec![turn(vec![call("finish", json!({"summary": "Checked."}))])]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let mut terms = contract("python");
+    terms["source_readonly"] = json!(true);
+    let job = Job::new(Kind { tool_loop: true, review_v2: false }, ClassAttrs { delegate: true, ..ClassAttrs::default() }, cfg(), terms, s("fixture-model"), Value::Null);
+    job.st().tl.parallel = 3;
+    block(job.init(&h, Value::Null)).unwrap();
+    job.st().tl.brief = three_part_brief();
+    job.init_tool_loop(4);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert!(delegate_rows(&job).is_empty());
+    assert!(!job.history().iter().any(|r| r["phase"] == "source_readonly"), "no host part was even tried");
+    let opening = script.seen.lock().unwrap()[0].to_string();
+    assert!(!opening.contains("<teamwork>") && !opening.contains("<parts"), "{opening}");
+    assert!((0..3).all(|i| !ws.files.lock().unwrap().contains_key(&format!("p{i}.py"))));
+}
+
+/// A migration on the tool loop: finish stages migration.sql on the copy, the delivery is promoted
+/// only when that stage ran on the final sources, and a failed stage is never delivered as done.
+#[test]
+fn a_migration_on_the_tool_loop_is_staged_at_finish_and_promoted_on_the_same_sources() {
+    let migration = |stage: Value| {
+        let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("migration.sql", "ALTER TABLE contacts ADD COLUMN note TEXT;\n")]);
+        past_the_plan_frame(&ws);
+        let v1 = json!({"file": "v1.sqlite", "sha256": "1".repeat(64), "user_version": 1, "tables": []});
+        let binding = json!({"data_id": "d".repeat(32), "generation": 1, "original_sha256": "0".repeat(64), "current": v1});
+        let mut receipt = binding.clone();
+        receipt["previous"] = Value::Null;
+        *ws.data.lock().unwrap() = Some(receipt);
+        *ws.stage.lock().unwrap() = Some(stage);
+        let tests = json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": "..\n----------------------------------------------------------------------\nRan 2 tests in 0.001s\n\nOK\n"});
+        ws.results.lock().unwrap().insert("python_test".into(), tests);
+        (ws, binding)
+    };
+    let staged = json!({"ok": true, "execution": {"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}, "proof": {"candidate": {"file": "v2.sqlite", "sha256": "2".repeat(64), "user_version": 2}}});
+    let (ws, binding) = migration(staged.clone());
+    let cancel = Flag::default();
+    let script = Script::new(vec![turn(vec![call("finish", json!({"summary": "Added the note column."}))])]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let mut terms = contract("python");
+    terms["needs_migration"] = json!(true);
+    let job = tool_job(terms.clone());
+    block(job.init(&h, binding.clone())).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{result}");
+    assert!(script.seen.lock().unwrap()[0].to_string().contains("<sqlite_migration>"), "the model is told");
+    assert!(job.st().migration_ready, "staged at finish");
+    assert_eq!(result["acceptance"]["state"], json!("facts"), "{}", result["acceptance"]);
+    assert!(ws.discarded.lock().unwrap().is_empty(), "the stage is kept for the promotion");
+    // A source changed after the stage: not promoted.
+    ws.files.lock().unwrap().insert("migration.sql".into(), "DROP TABLE contacts;\n".into());
+    let error = block(job.commit_migration(&h)).unwrap_err();
+    assert_eq!(error.message(), "review_source_changed", "{error:?}");
+    ws.files.lock().unwrap().insert("migration.sql".into(), "ALTER TABLE contacts ADD COLUMN note TEXT;\n".into());
+    // On the same sources the promotion is attempted (this fake's store then fails to publish).
+    let error = block(job.commit_migration(&h)).unwrap_err();
+    assert!(error.is("DataError") && error.message() == "receipt_publication_failed", "{error:?}");
+    // A stage left from an earlier run of migration.sql (here: the file changed after it) is never
+    // delivered as this delivery's migration, even with an ok check row.
+    let (ws, binding) = migration(staged.clone());
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let job = tool_job(terms.clone());
+    block(job.init(&h, binding)).unwrap();
+    job.init_tool_loop(8);
+    {
+        let mut st = job.st();
+        st.migration_stage = staged.clone();
+        st.migration_sql = Some(py::sha_text(&s("ALTER TABLE contacts ADD COLUMN note TEXT;\n")).unwrap());
+        st.feedback = vec![json!({"profile": "sqlite_migrate", "path": "migration.sql", "ok": true})];
+    }
+    ws.files.lock().unwrap().insert("migration.sql".into(), "ALTER TABLE contacts ADD COLUMN other TEXT;\n".into());
+    let (_, stopped) = block(job.deliver(&h, 1)).unwrap();
+    assert_eq!(stopped.unwrap()["reason"], json!("migration_not_verified"));
+    assert!(!job.st().migration_ready);
+    // A stage that failed every time ends without a delivery, and nothing is left staged.
+    let failed = json!({"ok": false, "reason": "sqlite_error", "stderr": "near \"ALTR\": syntax error"});
+    let (ws, binding) = migration(failed);
+    let script = Script::new(vec![
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+        turn(vec![call("finish", json!({"summary": "Done."}))]),
+    ]);
+    let h = host(&ws, &cancel, Some(&script), None, None);
+    let job = tool_job(terms);
+    block(job.init(&h, binding)).unwrap();
+    job.init_tool_loop(8);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(false), "{result}");
+    assert_eq!(result["reason"], json!("migration_not_verified"), "{result}");
+    assert!(!job.st().migration_ready);
 }
 
 /// With up to 1024 sources in the protected terminal, list_files and a file_missing answer name at
@@ -2004,12 +2261,13 @@ fn the_opening_and_try_input_variants_cut_a_long_listing_keeping_top_level_files
     assert!(files[256].as_str().is_some_and(|n| n.contains("45 more files")), "{missing}");
 }
 
-/// Audit 2026-11-29: while a background command (a server, a long build) held the project, an edit
-/// answered a bare `workspace_busy`, and the model repeated it. Writes are still refused, but the
-/// answer names the command and says to stop it, change the file, and start it again.
+/// Audit 2026-11-29: while a background command (a server, a long build) ran, every edit was
+/// refused (first a bare `workspace_busy`, then `background_running` with how to stop it), so the
+/// model had to stop its server to change a file. The job lets write_file, apply_edit and
+/// delete_file through while it runs; the sandbox's own test shows the program sees the files.
 #[test]
-fn a_write_refused_by_a_background_command_says_how_to_go_on() {
-    let ws = MemWs::with(&[("main.py", "print('ok')\n")]);
+fn files_are_written_while_a_background_command_runs() {
+    let ws = MemWs::with(&[("main.py", "print('ok')\n"), ("old.py", "x = 0\n")]);
     *ws.background.lock().unwrap() = Some(Arc::new(FakeRun::default()));
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
@@ -2021,19 +2279,20 @@ fn a_write_refused_by_a_background_command_says_how_to_go_on() {
         block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
     };
     assert_eq!(call("run_command", json!({"command": "python3 server.py", "background": "true"}))["id"], json!(1));
-    ws.busy.store(true, Ordering::SeqCst);
+    assert_eq!(job.background_running(), Some(1));
     for (name, arguments) in [
         ("write_file", json!({"path": "main.py", "content": "print('fixed')\n"})),
         ("write_file", json!({"path": "new.py", "content": "x = 1\n"})),
-        ("apply_edit", json!({"path": "main.py", "old": "ok", "new": "fixed"})),
-        ("delete_file", json!({"path": "main.py"})),
+        ("apply_edit", json!({"path": "main.py", "old": "fixed", "new": "edited"})),
+        ("delete_file", json!({"path": "old.py"})),
     ] {
-        let refused = call(name, arguments);
-        assert_eq!((refused["ok"].clone(), refused["reason"].clone(), refused["id"].clone()), (json!(false), json!("background_running"), json!(1)), "{name}: {refused}");
-        let detail = refused["detail"].as_str().unwrap_or_default();
-        assert!(detail.contains("Background command 1") && detail.contains("stop=\"true\"") && detail.contains("start it again"), "{name}: {refused}");
+        let done = call(name, arguments);
+        assert_eq!(done["ok"], json!(true), "{name}: {done}");
     }
-    assert_eq!(ws.files.lock().unwrap().get("main.py").map(String::as_str), Some("print('ok')\n"));
+    let files = ws.files.lock().unwrap().clone();
+    assert_eq!(files.get("main.py").map(String::as_str), Some("print('edited')\n"));
+    assert_eq!(files.get("new.py").map(String::as_str), Some("x = 1\n"));
+    assert!(!files.contains_key("old.py"));
 }
 
 #[test]
@@ -2121,6 +2380,53 @@ fn notebook_edit_changes_one_cell_through_the_guarded_writer() {
     assert_eq!(call(json!({"path": "altro.ipynb", "cell": "1", "mode": "delete"}))["reason"], json!("edit_file_missing"));
     assert_eq!(call(json!({"path": "analisi.ipynb", "cell": "9", "mode": "delete"}))["reason"], json!("cell_out_of_range"));
     assert_eq!(crate::journal::effect("notebook_edit"), "files");
+}
+
+/// Review 2026-11-29: notebook_edit sent the whole notebook as one write, and the plan's 128 KiB cap
+/// on one message refused any notebook past it, though notebooks are sources up to 8 MiB past the
+/// strict level; the hint then sent the model to apply_edit on raw notebook JSON. The host builds this
+/// content itself: a notebook of several MiB is edited, and only the per-file size is a bound.
+#[test]
+fn notebook_edit_changes_a_notebook_past_one_messages_size() {
+    let notebook_of = |bytes: usize| {
+        let output = "x".repeat(bytes);
+        json!({"cells": [{"cell_type": "code", "execution_count": 1, "metadata": {}, "outputs": [{"output_type": "stream", "name": "stdout", "text": [output]}], "source": ["print(1)"]},
+                         {"cell_type": "markdown", "metadata": {}, "source": ["# Note"]}], "metadata": {}, "nbformat": 4, "nbformat_minor": 4}).to_string()
+    };
+    let edit_on = |level: &str, bytes: usize| {
+        let ws = MemWs::with(&[("big.ipynb", notebook_of(bytes).as_str()), ("main.py", "print('ok')\n")]);
+        *ws.level.lock().unwrap() = level.to_string();
+        let cancel = Flag::default();
+        let h = host(&ws, &cancel, None, None, None);
+        let job = tool_job(contract("python"));
+        block(job.init(&h, Value::Null)).unwrap();
+        job.init_tool_loop(80);
+        let arguments = job.tool_arguments("notebook_edit", &json!({"path": "big.ipynb", "cell": "2", "mode": "replace", "source": "# Notes"})).unwrap();
+        let answer = block(job.call_tool(&h, "notebook_edit", &arguments, 1)).unwrap().0.unwrap();
+        let written: Value = serde_json::from_str(&ws.files.lock().unwrap()["big.ipynb"]).unwrap();
+        (answer, written["cells"][1]["source"].clone())
+    };
+    // Just past one message (128 KiB), and near the most a source may hold (8 MiB).
+    for bytes in [130 * 1024, 7 * 1024 * 1024] {
+        let (answer, source) = edit_on("protected", bytes);
+        assert_eq!(answer["ok"], json!(true), "{bytes}: {answer}");
+        assert_eq!(source, json!(["# Notes"]), "{bytes}");
+    }
+    // At the strict level one file holds 128 KiB: refused with words about a notebook, not apply_edit.
+    let (answer, source) = edit_on("", 126 * 1024);
+    assert_eq!(answer["ok"], json!(true), "{answer}");
+    assert_eq!(source, json!(["# Notes"]));
+    let ws = MemWs::with(&[("big.ipynb", notebook_of(126 * 1024).as_str())]);
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(80);
+    let arguments = job.tool_arguments("notebook_edit", &json!({"path": "big.ipynb", "cell": "2", "mode": "replace", "source": "y".repeat(8 * 1024)})).unwrap();
+    let answer = block(job.call_tool(&h, "notebook_edit", &arguments, 1)).unwrap().0.unwrap();
+    assert_eq!(answer["reason"], json!("file_too_large"), "{answer}");
+    let words = answer.to_string();
+    assert!(words.contains("notebook") && words.contains("128 KiB") && !words.contains("apply_edit"), "{answer}");
 }
 
 /// A connected service as a job sees it: writes ask first; `allow` is the person's answer.
@@ -5479,6 +5785,49 @@ fn ask_runs_a_command_open_only_after_the_persons_yes() {
     assert_eq!((asked.len(), protected.len(), opened.len(), notes.len()), (2, 2, 0, 0), "a no runs nothing outside");
 }
 
+/// Audit 2026-11-29: at the open level the checks ran in the offline sandbox; they now run open (the
+/// sandbox's terminal_levels test), and a check that ran open puts the same note in the delivery.
+#[test]
+fn a_check_that_ran_open_says_so_in_the_delivery() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n"), ("tests/test_main.py", "import unittest\n")]);
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": "OK\n", "backend": "open"}));
+    let cancel = Flag::default();
+    let job = level_job(&ws, "open", "python");
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let arguments = job.tool_arguments("run_check", &json!({"profile": "python_test", "path": "tests"})).unwrap();
+    let _ = block(job.call_tool(&h, "run_check", &arguments, 1)).unwrap();
+    let notes = job.st().tl.delivery_notes.clone();
+    assert!(notes.len() == 1 && notes[0].contains("terminale aperto"), "{notes:?}");
+}
+
+/// Audit 2026-11-29 (review): a background server that asked for port 3000 is served on a leased
+/// port; a command beside it that requests port 3000 is refused, and its answer names the port that
+/// serves it, read from the server's own output.
+#[test]
+fn a_request_to_a_servers_asked_port_is_told_the_port_that_serves_it() {
+    let ws = MemWs::with(&[("server.js", "require('http').createServer().listen(3000)\n")]);
+    let run = Arc::new(FakeRun { ports: vec![41001, 41002, 41003], ..FakeRun::default() });
+    *run.printed.lock().unwrap() = "earendel: port 3000 is served on 127.0.0.1:41003 in this job (only the ports in $EARENDEL_TEST_PORTS listen here)\n".into();
+    *ws.background.lock().unwrap() = Some(run);
+    let cancel = Flag::default();
+    let job = level_job(&ws, "protected", "node");
+    *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 7, "stdout": "", "stderr": "curl: (7) Failed to connect to localhost port 3000 after 0 ms: Couldn't connect to server", "backend": "protected"}));
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let call = |name: &str, arguments: Value| {
+        let arguments = job.tool_arguments(name, &arguments).unwrap();
+        block(job.call_tool(&h, name, &arguments, 1)).unwrap().0.unwrap()
+    };
+    let started = call("run_command", json!({"command": "node server.js", "background": "true"}));
+    assert!(py::str_or_empty(&started["detail"]).contains("prints which"), "{started}");
+    let refused = call("run_command", json!({"command": "curl -s localhost:3000"}));
+    let note = py::str_or_empty(&refused["host_note"]);
+    assert!(note.contains("127.0.0.1:41003") && note.contains("port 3000"), "{refused}");
+}
+
 /// The open terminal asks nothing and the delivery says the job ran there.
 #[test]
 fn a_job_in_the_open_terminal_says_so_in_the_delivery() {
@@ -5951,6 +6300,28 @@ fn a_refused_write_says_why_and_what_to_do() {
     let outside = guarded(&job, &h, "write_file", json!({"path": "../x.py", "content": "1\n"}), 4);
     assert_eq!(outside["reason"], json!("unsafe_path"), "{outside}");
     assert!(py::str_of(&outside["detail"]).contains("relative"), "{outside}");
+}
+
+/// Audit 2026-11-29: ps (setuid), pgrep/pkill (the whole Mac's process list) and shared memory by another name cannot work in the
+/// protected terminal; the model reads that and how to reach its own processes instead.
+#[test]
+fn terminal_limits_say_what_to_do_instead() {
+    use crate::tool_loop::{terminal_limit_note, wall_sign_in};
+    for output in ["zsh:1: operation not permitted: ps", "sysmon request failed with error: sysmond service not found\npgrep: Cannot get process list", "pkill: Cannot get process list"] {
+        let note = terminal_limit_note(output).unwrap_or_default();
+        assert!(note.contains("kill <pid>") && note.contains("$!"), "{output}: {note}");
+        assert_eq!(wall_sign_in(output, "/Users/p/app/"), None, "{output}");
+    }
+    assert_eq!(terminal_limit_note("AssertionError: 3 != 4"), None);
+    // A shared-memory segment by a name the terminal does not open: not the folder wall, and why.
+    for output in [
+        "  File \"/opt/homebrew/lib/python3.12/multiprocessing/shared_memory.py\", line 104, in __init__\nPermissionError: [Errno 1] Operation not permitted: '/myseg'",
+        "shm_open: Operation not permitted",
+    ] {
+        let note = terminal_limit_note(output).unwrap_or_default();
+        assert!(note.contains("psm_") && note.contains("another app"), "{output}: {note}");
+        assert_eq!(wall_sign_in(output, "/Users/p/app/"), None, "{output}");
+    }
 }
 
 /// Audit 2026-11-29: every «operation not permitted» was explained as «outside the project folder»,
