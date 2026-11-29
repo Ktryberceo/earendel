@@ -179,6 +179,65 @@ fn real_download_of_the_mirror_into_a_temporary_folder() {
     }
 }
 
+/// The real nodejs.org archive (a copy already on disk, e.g. nvm's
+/// `~/.nvm/.cache/bin/node-v24.19.0-darwin-arm64/node-v24.19.0-darwin-arm64.tar.xz`), checked against the
+/// shipped pin, served from 127.0.0.1 and taken through the engine's own piece mechanism into
+/// `EARENDEL_REAL_MIRROR_DIR/toolchains`; then a Node job runs from it in the workspace sandbox:
+/// `node`, npm through the scripts beside it, and the project's `npm test` recipe.
+/// `EARENDEL_REAL_NODE_ARCHIVE=<tar.xz> EARENDEL_REAL_MIRROR_DIR=<tmp> EARENDEL_TOOLCHAINS=<tmp>/toolchains
+/// cargo test -p earendel-engine --test mirror real_node -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_node_archive_unpacks_and_runs_a_node_job_in_the_sandbox() {
+    let (Some(archive), Some(support)) = (std::env::var_os("EARENDEL_REAL_NODE_ARCHIVE"), std::env::var_os("EARENDEL_REAL_MIRROR_DIR")) else { return };
+    let (archive, support) = (PathBuf::from(archive), PathBuf::from(support));
+    let shipped = mirror::node_piece().unwrap();
+    let f = &shipped.files[0];
+    let bytes = std::fs::read(&archive).unwrap();
+    assert_eq!((bytes.len() as u64, sha(&bytes)), (f.size, f.sha256.clone()), "not the pinned nodejs.org archive");
+    let Unpack::TarXz { root, .. } = &f.unpack else { panic!("{:?}", f.unpack) };
+    let base = serve(vec![("/node.tar.xz", bytes.clone())]);
+    let pin = json!({"version": "24.19.0", "license": "MIT", "root": root, "file": f.name, "url": format!("{base}/node.tar.xz"), "size": f.size, "sha256": f.sha256});
+    let piece = mirror::node_piece_from(&pin).unwrap();
+    assert_eq!((piece.place.clone(), piece.needs.clone()), (shipped.place.clone(), shipped.needs.clone()));
+    piece.fetch(&support, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    mirror::finished(&support, &piece).unwrap();
+    assert_eq!(piece.located(&support), Some(support.join("toolchains/node")));
+    assert_eq!(mirror::status(&support)["node-toolchain"]["state"], "ready");
+    let pack = support.join("toolchains");
+    let node = earendel_sandbox::toolchains::pack_tool(&pack, "node").expect("the sandbox resolves the real node");
+    let version = std::process::Command::new(&node).arg("--version").env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&version.stdout).trim(), "v24.19.0");
+    let scripts = earendel_sandbox::offline::npm_scripts(&node);
+    assert_eq!(scripts.iter().map(|(n, _)| *n).collect::<Vec<_>>(), vec!["npm", "npx"], "npm beside the real node: {scripts:?}");
+    let npm = std::process::Command::new(&node).arg(&scripts[0].1).arg("--version").env("PATH", "/usr/bin:/bin").output().unwrap();
+    eprintln!("node {node}; npm {} -> {}", scripts[0].1, String::from_utf8_lossy(&npm.stdout).trim());
+    assert!(npm.status.success(), "{}", String::from_utf8_lossy(&npm.stderr));
+
+    // A Node job in the workspace sandbox, with the pack as the job's toolchain folder.
+    let toolchains = std::env::var_os("EARENDEL_TOOLCHAINS").map(PathBuf::from).expect("EARENDEL_TOOLCHAINS=<EARENDEL_REAL_MIRROR_DIR>/toolchains");
+    assert_eq!(std::fs::canonicalize(&toolchains).unwrap(), std::fs::canonicalize(&pack).unwrap());
+    let project = std::fs::canonicalize(scratch("real-node-job")).unwrap();
+    std::fs::create_dir_all(project.join("test")).unwrap();
+    std::fs::write(project.join("package.json"), r#"{"name": "t", "version": "1.0.0", "scripts": {"test": "node --test"}}"#).unwrap();
+    std::fs::write(project.join("index.js"), "console.log('sum', 2 + 3);\n").unwrap();
+    std::fs::write(project.join("test/sum.test.js"), "const test = require('node:test');\nconst assert = require('node:assert');\ntest('sum', () => assert.strictEqual(2 + 3, 5));\n").unwrap();
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| std::path::Path::new(p).exists()).unwrap().to_string();
+    let mut workspace = earendel_sandbox::workspace::Workspace::new(&project, &earendel_sandbox::workspace::HostConfig { python, support_dir: None }).unwrap();
+    let pack_node = std::fs::canonicalize(&node).unwrap().to_string_lossy().into_owned();
+    assert_eq!(workspace.recipe_program("node").map(|p| std::fs::canonicalize(p).unwrap().to_string_lossy().into_owned()), Some(pack_node.clone()), "the job's node is the pack's");
+    let run = workspace.run_shell(Some("node --version && node index.js && npm --version"), None, 120.0, &earendel_sandbox::runs::Input::None).unwrap();
+    eprintln!("run_shell: ok={} {}{}", run.ok, run.stdout, run.stderr);
+    assert!(run.ok && run.stdout.contains("v24.19.0") && run.stdout.contains("sum 5"), "{run:?}");
+    let npm = workspace.recipe_program("npm");
+    eprintln!("recipe npm: {npm:?}");
+    assert_eq!(npm, Some(scripts[0].1.clone()), "the recipe's npm is the one beside the pack's node");
+    workspace.write_recipe().unwrap();
+    let test = workspace.run_recipe("test", None, 120.0).unwrap();
+    eprintln!("npm test: ok={} reason={:?}\n{}{}", test.ok, test.reason, test.stdout, test.stderr);
+    assert!(test.ok, "{test:?}");
+}
+
 /// npm's cache written without npm: the tarball by the lock's sha512 with its index entry, and the
 /// registry document from the lock. Real npm then installs the package offline from it.
 #[test]
