@@ -678,6 +678,33 @@ fn a_text_or_advice_that_mentions_an_app_is_not_a_request_to_make_one() {
     }
 }
 
+/// Review 2026-11-29: the narrowed make rule sent common make requests back to the classifier when a
+/// text word («text», «list») or «il codice di / per» stood between the verb and the thing, or the
+/// verb was followed by whom it is for. A text word stops the match only when a preposition follows
+/// it before the thing; «codice/code» before «di/per/for/of» is the thing's code.
+#[test]
+fn a_text_word_or_the_code_before_the_thing_is_still_a_make_request() {
+    for text in [
+        "Write a text adventure game in Python",
+        "Make a text-based adventure game",
+        "Build a to-do list web app",
+        "Write the code for a snake game",
+        "Scrivi il codice di un gioco",
+        "Fammi il codice per un sito",
+        "Crea per mio figlio un gioco di memoria",
+    ] {
+        assert!(asks_to_make(text), "{text}");
+    }
+    for text in [
+        "Write an email to the website owner",
+        "Write for my website a short bio",
+        "Scrivi un commento sul codice di un gioco",
+        "Write the code of conduct for my website",
+    ] {
+        assert!(!asks_to_make(text), "{text}");
+    }
+}
+
 /// Build 22, m1: «non funziona bene: …fai che dica solo…» in a chat that had a project went to chat,
 /// and the chat changed a copy the person never saw. A correction reopens the chat's project.
 #[test]

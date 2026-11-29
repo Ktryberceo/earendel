@@ -822,7 +822,7 @@ pub fn asks_to_make(text: &str) -> bool {
     };
     // The thing must be what the verb makes (audit 2026-11-29: «Scrivi una recensione del gioco…»,
     // «Voglio sapere quale app usare…» started a project job): it follows the verb within a few words,
-    // with no text, advice or knowing word, and no «of/for/del…», in between. A wish («voglio», «I
+    // with no knowing word, no «of/for/del…» and no text word tied to it, in between. A wish («voglio», «I
     // need») is a make request only when it does not ask which one is good.
     let asks_which = words.iter().any(|w| WHICH_WORDS.contains(&w.as_str()));
     let made = lead.iter().enumerate().any(|(v, w)| {
@@ -830,19 +830,33 @@ pub fn asks_to_make(text: &str) -> bool {
         if !(MAKE_VERBS.contains(&w.as_str()) || desire) || (desire && asks_which) {
             return false;
         }
-        let start = if w.as_str() == "bisogno" { v + 2 } else { v + 1 };
-        for i in start..words.len().min(start + 8) {
+        let mut i = if w.as_str() == "bisogno" { v + 2 } else { v + 1 };
+        // «Crea per mio figlio un gioco»: «per/for» and a possessive right after the verb say whom it
+        // is for; the thing comes after that person.
+        if words.get(i).is_some_and(|n| matches!(n.as_str(), "per" | "for")) && words.get(i + 1).is_some_and(|n| POSSESSIVES.contains(&n.as_str())) {
+            i += 3;
+        }
+        let end = words.len().min(i + 8);
+        // A word that names a text («text», «list», «bio») stops the match only when a preposition
+        // follows it before the thing: «a text adventure game» is made, «a bio for my website» is not.
+        let mut text_noun = false;
+        while i < end {
             if is_thing(i) {
                 return true;
             }
             let between = words[i].as_str();
             let polite = between == "per" && words.get(i + 1).is_some_and(|n| n == "favore");
-            // «a to-do list app», «a text editor», «a help page»: a word that names a text elsewhere
-            // is the thing's modifier when the thing follows it at once.
-            let modifier = !TIE_WORDS.contains(&between) && i + 1 < words.len() && is_thing(i + 1);
-            if (NOT_MADE_WORDS.contains(&between) && !polite && !modifier) || (desire && WHICH_WORDS.contains(&between)) {
+            // «il codice di un gioco», «the code for a snake game»: the code is the thing's.
+            let of_code = !text_noun && matches!(words[i - 1].as_str(), "codice" | "code");
+            if KNOW_VERBS.contains(&between)
+                || (desire && WHICH_WORDS.contains(&between))
+                || (TIE_WORDS.contains(&between) && !polite && !of_code)
+                || (text_noun && LINK_WORDS.contains(&between))
+            {
                 return false;
             }
+            text_noun |= TEXT_NOUNS.contains(&between);
+            i += 1;
         }
         false
     });
@@ -854,8 +868,13 @@ pub fn asks_to_make(text: &str) -> bool {
     made && !answer_only && !document
 }
 
-/// Prepositions among [`NOT_MADE_WORDS`]: they tie the thing to something else even right before it.
+/// Prepositions that, between a make verb and a thing, tie the thing to something else («per la
+/// pagina», «for my website», «una recensione del gioco»): the thing is not what is made.
 const TIE_WORDS: [&str; 16] = ["di", "del", "della", "dello", "dei", "degli", "delle", "dell", "per", "sul", "sulla", "su", "of", "for", "about", "on"];
+/// Prepositions that tie the thing to a text named before it («an email to the website owner»).
+const LINK_WORDS: [&str; 13] = ["to", "al", "alla", "allo", "ai", "agli", "alle", "with", "con", "from", "da", "dal", "dalla"];
+/// Possessives that, after «per/for» right after the verb, name whom the thing is for.
+const POSSESSIVES: [&str; 16] = ["mio", "mia", "miei", "mie", "tuo", "tua", "suo", "sua", "nostro", "nostra", "nostri", "my", "our", "his", "her", "their"];
 /// Verbs of a wish: they ask for a thing to make, or for advice on which one to get.
 const DESIRE_VERBS: [&str; 6] = ["voglio", "vorrei", "serve", "servirebbe", "need", "want"];
 /// Words of a wish that asks which one is good, not for one to be made.
@@ -863,17 +882,17 @@ const WHICH_WORDS: [&str; 18] = [
     "quale", "quali", "qual", "consigli", "consigliami", "consiglieresti", "buona", "buono", "buon", "migliore", "migliori",
     "which", "recommend", "good", "best", "decent", "suggest", "suggestions",
 ];
-/// Words that, between a make verb and a thing, show the thing is not what is made: a text about it
-/// («una recensione del gioco»), advice, a verb of knowing or using, or a preposition that ties the
-/// thing to something else («per la pagina», «for my website»).
-const NOT_MADE_WORDS: [&str; 86] = [
+/// Words that name a text or advice: before a preposition they show the thing is what the text is about.
+const TEXT_NOUNS: [&str; 50] = [
     "recensione", "riassunto", "sintesi", "post", "bio", "biografia", "descrizione", "articolo", "mail", "email", "lettera", "testo",
     "righe", "riga", "presentazione", "consiglio", "consigli", "idea", "idee", "aiuto", "commento", "slogan", "poesia", "storia",
     "guida", "elenco", "lista", "nome", "nomi", "review", "summary", "description", "article", "letter", "text", "lines", "advice",
     "help", "ideas", "comment", "wording", "name", "names", "tagline", "essay", "poem", "story", "guide", "list", "copy",
+];
+/// Verbs of knowing or using: between a make verb and a thing, the thing is not what is made.
+const KNOW_VERBS: [&str; 20] = [
     "sapere", "capire", "conoscere", "vedere", "provare", "usare", "scegliere", "trovare", "cercare", "imparare", "leggere",
     "know", "understand", "see", "try", "use", "choose", "find", "learn", "read",
-    "di", "del", "della", "dello", "dei", "degli", "delle", "dell", "per", "sul", "sulla", "su", "of", "for", "about", "on",
 ];
 
 /// A turn that asks to change or fix the project this chat already has («non funziona…», «fai che…»,
