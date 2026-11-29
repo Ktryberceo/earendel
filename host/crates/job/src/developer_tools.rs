@@ -87,8 +87,11 @@ pub const STREAM_LIMIT_BYTES: usize = 48 * 1024 * 1024;
 /// A reasoning turn on the dense Medium model runs at ~8-10 tokens/s: ACTOR_OUTPUT_TOKENS at
 /// 8 tokens/s is the longest legitimate turn (2026-10-20: a 16-minute first turn was cut).
 pub const ACTOR_TURN_LIMIT_S: i64 = ACTOR_OUTPUT_TOKENS / 8 + 120;
-/// After the first turn the limit follows the speed this model actually shows here, so a fast
-/// model cannot spend 15 minutes in one runaway turn (2026-10-20, Heavy at 18-40 tokens/s).
+/// After the first turn the limit follows the speed this model actually shows here (2026-10-20, Heavy
+/// at 18-40 tokens/s). With ACTOR_OUTPUT_TOKENS at 262,144 that limit is hours long (about 2.3 h at
+/// 40 tokens/s, at most ACTOR_TURN_LIMIT_S, about 9 h), so this floor no longer matters and a looping
+/// turn runs for hours before the turn_timeout recovery acts, unless the person stops it (audit
+/// 2026-11-29; a loop watchdog waits for the founder's choice, since no token or time cap comes back).
 pub const ACTOR_TURN_FLOOR_S: i64 = 300;
 /// The job deadline was one fixed hour for every model. Medium at 8-9 tokens/s lost two of four bench tasks to
 /// it on 2026-10-26, one with a program the hidden verifier passes, where Heavy (33-55 tokens/s) needed 15-55
