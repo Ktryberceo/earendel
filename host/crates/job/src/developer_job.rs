@@ -1170,6 +1170,11 @@ impl Job {
             let profile = py::str_of(get(check, "profile"));
             let timeout = py_min(py::float(crate::developer_tools::check_limit_s(&profile)), py::float(remaining));
             let result = h.workspace.run(py::idx(check, "profile")?.clone(), py::idx(check, "path")?.clone(), h.cancel.as_value(), timeout.clone()).await?;
+            // At the open level a check runs without the sandbox, as the open commands do: the
+            // delivery says so (audit 2026-11-29).
+            if get(&result, "backend").as_str() == Some("open") {
+                self.delivery_note(earendel_i18n::tr("parte dei comandi è girata nel terminale aperto del Mac, senza protezioni: «Rivedi o annulla» copre solo la cartella del progetto").to_string());
+            }
             return Ok(with_limit_had(result, &timeout));
         }
         let binding = self.st().migration_binding.clone();

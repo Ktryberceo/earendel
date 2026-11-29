@@ -901,7 +901,7 @@ except (SyntaxError, ValueError) as e:
         if !PROFILES.contains(&profile) || !valid_timeout(timeout) {
             return Ok(base.with_reason("invalid_profile_or_timeout"));
         }
-        if !self.sandbox_ready() {
+        if self.terminal != crate::terminal::Terminal::Open && !self.sandbox_ready() {
             return Ok(Report {
                 prerequisites: Some(self.prerequisites()),
                 ..base.with_reason("sandbox_unavailable")
@@ -1005,7 +1005,11 @@ except (SyntaxError, ValueError) as e:
             profile == "launch_gui",
         );
         let children = CHILD_PROFILES.contains(&profile);
-        if !self.probe(private, loopback, gui, false, children)? {
+        // At the open level a check runs as the open commands do, without the sandbox (audit
+        // 2026-11-29: a test that worked as a command failed as a check, and the build at finish
+        // ran offline); its report says so, and the job's delivery note too.
+        let open = self.terminal == crate::terminal::Terminal::Open;
+        if !open && !self.probe(private, loopback, gui, false, children)? {
             if self.lease_cancelled() || cancel.is_some_and(Event::is_set) {
                 return Ok(Report {
                     cancelled: true,
@@ -1016,7 +1020,7 @@ except (SyntaxError, ValueError) as e:
         }
         let rust = profile == "rust_build" || profile == "rust_test" || cargo;
         let diagnose = profile == "diagnose";
-        if (rust || diagnose) && !self.probe(private, false, false, true, false)? {
+        if !open && (rust || diagnose) && !self.probe(private, false, false, true, false)? {
             return Ok(base.with_reason("sandbox_probe_failed"));
         }
         let mut result = base.clone();
@@ -1056,13 +1060,18 @@ except (SyntaxError, ValueError) as e:
             }
             let mut request = Request::new(command, policy, &step_private, remaining);
             request.cancel = self.stop_events(cancel);
-            request.sweep = if children { Sweep::Homes } else { Sweep::No };
+            request.sweep = if children && !open { Sweep::Homes } else { Sweep::No };
             request.test_ports = ports.as_mut();
-            request.leased_listen = true;
+            request.leased_listen = !open;
             request.cwd = working.clone();
+            if open {
+                request.open = true;
+                request.env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, None, &crate::terminal::person_path())));
+            }
             let outcome = self.execute(request)?;
             result = Report {
                 artifacts: Some(Vec::new()),
+                backend: open.then_some("open"),
                 ..Report::from_outcome(&outcome)
             };
             if let Some(names) = working.as_deref().and_then(left_behind) {

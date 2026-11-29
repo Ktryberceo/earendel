@@ -185,18 +185,26 @@ pub fn path(root: &str, shims: Option<&str>, rest: &str) -> String {
     dirs.join(":")
 }
 
-/// The PATH of the person's own login shell (asked once: their `~/.zprofile` may add Homebrew or
-/// other folders the app's process does not have), with the usual folders after it.
+/// The PATH of the person's own shell as their Terminal has it (asked once): a login and
+/// interactive zsh, so `~/.zprofile` and `~/.zshrc` both run (audit 2026-11-29: nvm, pyenv and
+/// conda add their folders in ~/.zshrc, which a login shell alone skips), with the usual folders
+/// after it. What the startup files print is ignored: the PATH is read between two markers. If the
+/// interactive shell fails or takes longer than 10 s, the login shell alone is asked.
 pub fn person_path() -> String {
     static PATH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let asked = crate::host::run(&["/bin/zsh", "-l", "-c", "printf %s \"$PATH\""], None, std::time::Duration::from_secs(10))
-            .ok()
-            .filter(|out| out.code == 0)
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .unwrap_or_default();
+        let ask = |flags: &str| {
+            let script = format!("printf '%s' '{PATH_MARK}'\"$PATH\"'{PATH_MARK}'");
+            crate::host::run(&["/bin/zsh", flags, "-c", &script], None, std::time::Duration::from_secs(10))
+                .ok()
+                .filter(|out| out.code == 0)
+                .and_then(|out| String::from_utf8(out.stdout).ok())
+                .and_then(|text| marked_path(&text))
+        };
+        let asked = ask("-li").or_else(|| ask("-l")).unwrap_or_default();
         let home = crate::workspace::home();
         let mut dirs: Vec<String> = asked.split(':').filter(|d| d.starts_with('/')).map(str::to_owned).collect();
+        dirs.dedup();
         for usual in [format!("{home}/.cargo/bin"), "/opt/homebrew/bin".into(), "/usr/local/bin".into(), "/usr/bin".into(), "/bin".into(), "/usr/sbin".into(), "/sbin".into()] {
             if !dirs.contains(&usual) {
                 dirs.push(usual);
@@ -205,6 +213,15 @@ pub fn person_path() -> String {
         dirs.join(":")
     })
     .clone()
+}
+
+const PATH_MARK: &str = "@@earendel-path@@";
+
+/// The PATH a shell printed between two [`PATH_MARK`]s, whatever its startup files printed around it.
+fn marked_path(output: &str) -> Option<String> {
+    let start = output.find(PATH_MARK)? + PATH_MARK.len();
+    let length = output[start..].find(PATH_MARK)?;
+    Some(output[start..start + length].to_owned()).filter(|path| !path.is_empty())
 }
 
 /// The Mac's own folders on a `Protected` PATH, after the project's and the host's. Homebrew's
@@ -353,6 +370,17 @@ mod tests {
         // POSIX semaphores and shared memory: only by the names Python and loky use.
         let ipc: Vec<&str> = text.lines().filter(|l| l.contains("ipc-posix")).collect();
         assert_eq!(ipc, PROTECTED_IPC, "{text}");
+    }
+
+    #[test]
+    fn the_persons_path_is_read_between_its_markers() {
+        let printed = format!("Welcome to oh-my-zsh\n{PATH_MARK}/Users/p/.nvm/versions/node/v24/bin:/usr/bin{PATH_MARK}\nbye");
+        assert_eq!(marked_path(&printed).as_deref(), Some("/Users/p/.nvm/versions/node/v24/bin:/usr/bin"));
+        assert_eq!(marked_path("no markers"), None);
+        assert_eq!(marked_path(&format!("{PATH_MARK}{PATH_MARK}")), None);
+        // On this Mac: the usual folders are always there, whatever the startup files do.
+        let path = person_path();
+        assert!(path.split(':').any(|d| d == "/usr/bin") && path.split(':').any(|d| d == "/bin"), "{path}");
     }
 
     #[test]

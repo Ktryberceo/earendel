@@ -4758,6 +4758,23 @@ fn ask_runs_a_command_open_only_after_the_persons_yes() {
     assert_eq!((asked.len(), protected.len(), opened.len(), notes.len()), (2, 2, 0, 0), "a no runs nothing outside");
 }
 
+/// Audit 2026-11-29: at the open level the checks ran in the offline sandbox; they now run open (the
+/// sandbox's terminal_levels test), and a check that ran open puts the same note in the delivery.
+#[test]
+fn a_check_that_ran_open_says_so_in_the_delivery() {
+    let ws = MemWs::with(&[("main.py", "print(1)\n"), ("tests/test_main.py", "import unittest\n")]);
+    ws.results.lock().unwrap().insert("python_test".into(), json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": "OK\n", "backend": "open"}));
+    let cancel = Flag::default();
+    let job = level_job(&ws, "open", "python");
+    let h = host(&ws, &cancel, None, None, None);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(12);
+    let arguments = job.tool_arguments("run_check", &json!({"profile": "python_test", "path": "tests"})).unwrap();
+    let _ = block(job.call_tool(&h, "run_check", &arguments, 1)).unwrap();
+    let notes = job.st().tl.delivery_notes.clone();
+    assert!(notes.len() == 1 && notes[0].contains("terminale aperto"), "{notes:?}");
+}
+
 /// The open terminal asks nothing and the delivery says the job ran there.
 #[test]
 fn a_job_in_the_open_terminal_says_so_in_the_delivery() {

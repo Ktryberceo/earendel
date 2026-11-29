@@ -540,3 +540,25 @@ fn a_python_server_on_a_fixed_port_is_served_on_a_leased_one() {
     let report = sh(&mut workspace, "python3 leased.py");
     assert_eq!(report.stdout, "True True\n", "{report:?}");
 }
+
+/// Audit 2026-11-29: at the open level the checks (run_check, and the build and tests at finish)
+/// still ran in the offline sandbox, so a test that worked as a command failed as a check. At the
+/// open level a check runs like the open commands: without the sandbox, and its report says so.
+#[test]
+fn checks_run_open_at_the_open_level() {
+    let (_temp, top, mut workspace) = project(Terminal::Open);
+    let secret = top.join("outside/secret.txt");
+    let test = format!(
+        "import unittest\n\nclass T(unittest.TestCase):\n    def test_reads_outside(self):\n        with open({:?}) as f:\n            self.assertEqual(f.read(), 'not for the job\\n')\n\nif __name__ == '__main__':\n    unittest.main()\n",
+        secret.to_string_lossy()
+    );
+    workspace.write_file("tests/test_outside.py", &test).unwrap();
+    let report = workspace.run("python_test", "tests", None, 120.0).unwrap();
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.backend, Some("open"), "{report:?}");
+    // The same check at the protected level stays in the sandbox and cannot read it.
+    workspace.set_terminal(Terminal::Protected);
+    let report = workspace.run("python_test", "tests", None, 120.0).unwrap();
+    assert!(!report.ok, "{report:?}");
+    assert_eq!(report.backend, None, "{report:?}");
+}
