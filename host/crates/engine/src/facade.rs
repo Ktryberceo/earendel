@@ -2432,18 +2432,34 @@ pub const HEARTBEAT: Duration = Duration::from_secs(5);
 /// Whether llama-server's slot for `router_id` is decoding now: some slot is processing and the slots'
 /// decoded count changed since the last look (`last`). A tool call's arguments may come in one piece
 /// at the end; this is the sign that the model is still writing them.
+///
+/// Only a router that does not answer at all, or slots that say nothing is decoding, read as stopped.
+/// A /slots that answers in a shape the relay does not know (an HTTP error, no `is_processing`, a busy
+/// slot without `n_decoded`) leaves the relay unable to tell, and then it counts as working: a slow
+/// model is never cut because the engine's report could not be read (founder decision 2026-11-29;
+/// review 2026-11-29: the router's /slots?model= had not been seen on a running model).
 fn slot_working(inner: &Inner, router_id: &str, last: &mut Option<i64>) -> bool {
-    let Ok(slots) = router_get(inner, &format!("/slots?model={router_id}")) else { return false };
-    let decoded = |slot: &Value| {
-        let next = &slot["next_token"];
-        let one = |v: &Value| v["n_decoded"].as_i64().unwrap_or(0);
-        next.as_array().map_or_else(|| one(next), |all| all.iter().map(one).sum())
-    };
-    let busy: Vec<&Value> = slots.as_array().map(|all| all.iter().filter(|s| s["is_processing"] == true).collect()).unwrap_or_default();
+    let Ok(answer) = router_call(inner, "GET", &format!("/slots?model={router_id}"), None, Some(Duration::from_secs(10))) else { return false };
+    let status = answer.status;
+    let Ok(body) = answer.read_all() else { return false };
+    if status != 200 {
+        return true;
+    }
+    let Ok(slots) = serde_json::from_slice::<Value>(&body) else { return true };
+    let Some(all) = slots.as_array().filter(|all| all.iter().any(|s| s["is_processing"].is_boolean())) else { return true };
+    let busy: Vec<&Value> = all.iter().filter(|s| s["is_processing"] == true).collect();
     if busy.is_empty() {
         return false;
     }
-    let now: i64 = busy.iter().map(|s| decoded(s)).sum();
+    let decoded = |slot: &Value| -> Option<i64> {
+        let next = &slot["next_token"];
+        let one = |v: &Value| v["n_decoded"].as_i64();
+        match next.as_array() {
+            Some(each) => each.iter().map(one).sum(),
+            None => one(next),
+        }
+    };
+    let Some(now) = busy.iter().map(|s| decoded(s)).sum::<Option<i64>>() else { return true };
     let moved = *last != Some(now);
     *last = Some(now);
     moved

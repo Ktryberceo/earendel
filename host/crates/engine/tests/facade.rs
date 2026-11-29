@@ -46,6 +46,11 @@ fn fake_router_on(listener: TcpListener, loaded: Vec<&'static str>) -> (u16, See
 /// model writing a long tool call that llama-server sends whole at the end) or stays ("motore fermo").
 static SLOT_DECODED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 static SLOT_GROWS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// How GET /slots answers: 0 as llama-server 0.9.0 documents it, 1 a 404 (an engine without the
+/// endpoint through its router), 2 slots without `is_processing` or `n_decoded` (another shape).
+static SLOT_SHAPE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// The tests that set how GET /slots answers run one at a time.
+static SLOTS_SET: Mutex<()> = Mutex::new(());
 
 /// The embedding server refuses one connection while busy ("server occupato"), once per test run.
 static BUSY_ONCE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -116,6 +121,12 @@ fn serve_one(mut stream: TcpStream, log: &Seen, loaded: &Mutex<Vec<String>>, slo
             json_reply(&mut stream, "200 OK", json!({"success": true}))
         }
         ("GET", "/health") => json_reply(&mut stream, "200 OK", json!({"status": "ok"})),
+        ("GET", "/slots") if SLOT_SHAPE.load(std::sync::atomic::Ordering::SeqCst) == 1 => {
+            json_reply(&mut stream, "404 Not Found", json!({"error": {"code": 404, "message": "File Not Found"}}))
+        }
+        ("GET", "/slots") if SLOT_SHAPE.load(std::sync::atomic::Ordering::SeqCst) == 2 => {
+            json_reply(&mut stream, "200 OK", json!([{"id": 0, "state": 1}]))
+        }
         ("GET", "/slots") => {
             let step = if SLOT_GROWS.load(std::sync::atomic::Ordering::SeqCst) { 7 } else { 0 };
             let n = SLOT_DECODED.fetch_add(step, std::sync::atomic::Ordering::SeqCst) + step;
@@ -430,6 +441,7 @@ fn a_stream_that_ends_early_is_an_error_not_a_finished_answer() {
 /// that hears nothing for long knows the engine stopped working.
 #[test]
 fn a_silent_but_working_engine_sends_heartbeats_and_a_stopped_one_does_not() {
+    let _one = SLOTS_SET.lock().unwrap_or_else(|e| e.into_inner());
     let w = world_with(vec![], |c| c.heartbeat = Duration::from_millis(300));
     let ask = |text: &str| {
         let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}], "tools": [{"type": "function", "function": {"name": "write_file"}}]})));
@@ -446,6 +458,30 @@ fn a_silent_but_working_engine_sends_heartbeats_and_a_stopped_one_does_not() {
     let beats = stopped.iter().filter(|f| f["done"] == false && f["message"]["content"] == "" && f["message"].get("tool_calls").is_none() && f.get("earendel_call").is_none()).count();
     assert!(beats <= 1, "no heartbeat once the slot stops decoding (the first look only records it): {stopped:?}");
     SLOT_GROWS.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Review 2026-11-29: nobody has yet seen llama-server's router answer GET /slots?model= on a running
+/// model. If it answers in another shape (no endpoint through the router, or slots without the fields
+/// the relay reads), the relay cannot tell whether the engine works, and a slow model writing a long
+/// tool call must not be cut for that (founder decision: only a dead engine is stopped). It sends its
+/// empty frames then; a slot that says it is not decoding still gets none.
+#[test]
+fn an_engine_whose_slots_cannot_be_read_is_taken_as_working() {
+    let _one = SLOTS_SET.lock().unwrap_or_else(|e| e.into_inner());
+    let w = world_with(vec![], |c| c.heartbeat = Duration::from_millis(300));
+    let ask = |text: &str| {
+        let (status, body) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": text}], "tools": [{"type": "function", "function": {"name": "write_file"}}]})));
+        assert_eq!(status, 200);
+        lines(&body)
+    };
+    let beats = |frames: &[Value]| frames.iter().filter(|f| f["done"] == false && f["message"]["content"] == "" && f["message"].get("tool_calls").is_none() && f.get("earendel_call").is_none()).count();
+    for shape in [1u8, 2] {
+        SLOT_SHAPE.store(shape, std::sync::atomic::Ordering::SeqCst);
+        let frames = ask("chiamata silenziosa");
+        SLOT_SHAPE.store(0, std::sync::atomic::Ordering::SeqCst);
+        assert!(beats(&frames) >= 2, "shape {shape}: heartbeats while the slots cannot be read: {frames:?}");
+        assert!(frames.iter().any(|f| f["message"]["tool_calls"][0]["function"]["name"] == "write_file"), "{frames:?}");
+    }
 }
 
 /// A whole (non-streamed) answer whose 200 carries no `choices` is an error, not an empty answer.
