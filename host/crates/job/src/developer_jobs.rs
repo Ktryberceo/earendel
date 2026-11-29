@@ -437,6 +437,37 @@ pub fn plan_frame_fits(workspace: &dyn Workspace, cfg: &JobsConfig) -> JR<bool> 
     Ok(files <= cfg.ws.max_files && total <= bytes)
 }
 
+/// The sources the plan engine's one message holds when the project is larger than it: first the files
+/// a text in `named` mentions (the request, the migration's binding: by path or by file name) and
+/// migration.sql, then the others, shallowest first, while the frame's file count and its text
+/// ([`plan_frame_fits`]' budget) allow; a file longer than one framed source is left out. Returns the
+/// frame and the paths left out, in order. A project that fits comes back whole.
+pub fn frame_selection(snapshot: Map<String, Value>, named: &[&str], cfg: &JobsConfig) -> (Map<String, Value>, Vec<String>) {
+    let budget = cfg.ws.max_source_bytes.min(cfg.context_bytes.saturating_sub(PLAN_FRAME_RESERVE_BYTES));
+    let size = |t: &Value| py::str_of(t).len();
+    let total: usize = snapshot.values().map(size).sum();
+    if snapshot.len() <= cfg.ws.max_files && total <= budget && snapshot.values().all(|t| size(t) <= cfg.ws.max_file_bytes) {
+        return (snapshot, Vec::new());
+    }
+    let mentioned = |path: &str| {
+        let file = path.rsplit('/').next().unwrap_or(path);
+        path == "migration.sql" || named.iter().any(|text| text.contains(path) || (file.len() >= 3 && text.contains(file)))
+    };
+    let mut order: Vec<(bool, usize, String)> = snapshot.keys().map(|p| (!mentioned(p), p.matches('/').count(), p.clone())).collect();
+    order.sort();
+    let (mut selected, mut omitted, mut used) = (Map::new(), Vec::new(), 0usize);
+    for (_, _, path) in order {
+        let bytes = size(&snapshot[&path]);
+        if selected.len() < cfg.ws.max_files && used + bytes <= budget && bytes <= cfg.ws.max_file_bytes {
+            used += bytes;
+            selected.insert(path.clone(), snapshot[&path].clone());
+        } else {
+            omitted.push(path);
+        }
+    }
+    (selected, omitted)
+}
+
 /// What `apply_plan_changes` needs besides the plan.
 pub struct Apply<'a> {
     pub support: &'a Value,
@@ -597,9 +628,9 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
     // Where commands write in the project (any level but strict) a project holds as many sources as
     // it needs, each up to the sandbox's TOLERANT_MAX_FILE_BYTES (audit 2026-11-29: 128 files, then
     // 1024, then 128 KiB a file refused writes a real project needs); what is bounded is one message,
-    // by the plan's own size. Strict keeps the workspace's limits. The plan engine keeps them at every
-    // level: it frames every source in one context.
-    let raised = a.tool_loop && workspace.terminal() != "strict";
+    // by the plan's own size. Strict keeps the workspace's limits. The plan engine follows the same
+    // rule (coordinator, 2026-11-29): its frame chooses which sources it shows ([`frame_selection`]).
+    let raised = workspace.terminal() != "strict";
     let max_file_bytes = if raised { earendel_sandbox::terminal::TOLERANT_MAX_FILE_BYTES } else { cfg.ws.max_file_bytes };
     for (path, content) in &changes {
         let size = py::encode(content).map(|b| b.len()).unwrap_or(0);
@@ -615,22 +646,13 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
     }
     let total: f64 = sizes.iter().map(|(_, _, b)| py::num(b).unwrap_or(0.0)).sum();
     if !raised && (sizes.len() > cfg.ws.max_files || total > cfg.ws.max_source_bytes as f64) {
-        // Two cases reach here, and the words say which (not «delete files»: a project may hold what
-        // it needs, audit 2026-11-29): the strict level the person chose, or a plan-engine job, which
-        // reads every source in one message.
-        let detail = if a.tool_loop {
-            format!(
-                "At the strict terminal level a project holds at most {} files and {} MB of sources, and this write would pass it. Put generated data under build/ (it is not a source), or write fewer, larger files; at the protected level, which the person chooses, a project holds as many sources as it needs.",
-                cfg.ws.max_files,
-                cfg.ws.max_source_bytes >> 20
-            )
-        } else {
-            format!(
-                "This job reads every source in one message, at most {} files and {} MB of text, and this write would pass it. Put generated data under build/ (it is not a source), or write fewer, larger files.",
-                cfg.ws.max_files,
-                cfg.ws.max_source_bytes >> 20
-            )
-        };
+        // Only the strict level the person chose reaches here (not «delete files»: a project may hold
+        // what it needs, audit 2026-11-29).
+        let detail = format!(
+            "At the strict terminal level a project holds at most {} files and {} MB of sources, and this write would pass it. Put generated data under build/ (it is not a source), or write fewer, larger files; at the protected level, which the person chooses, a project holds as many sources as it needs.",
+            cfg.ws.max_files,
+            cfg.ws.max_source_bytes >> 20
+        );
         return Err(JobError::value("source_limit").with("plan_error", s(&detail)));
     }
     // Validate the entire batch first, including hashes and immutable paths.

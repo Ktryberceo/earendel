@@ -207,6 +207,9 @@ pub struct State {
     /// static review instead).
     pub migration_sql: Option<String>,
     pub source_readonly: bool,
+    /// The plan engine's sources left out of its one message when the project is larger than it
+    /// ([`crate::developer_jobs::frame_selection`]): named in the message, never refused.
+    pub frame_omitted: Vec<String>,
     /// `getattr(self, 'generation_limit_s', GENERATION_LIMIT_S)`.
     pub generation_limit_s: Option<Value>,
     /// Inside the tool loop's `LIVE.set(self.live_sink)`.
@@ -358,6 +361,7 @@ impl Job {
             support: Value::Null,
             prepared_support,
             migration_binding: Value::Null,
+            frame_omitted: Vec::new(),
             migration_stage: Value::Null,
             migration_ready: false,
             migration_result: Value::Null,
@@ -734,28 +738,20 @@ impl Job {
     }
 
     fn plan_limits_checked(&self, snapshot: Map<String, Value>) -> JR<Map<String, Value>> {
-        if !self.kind.tool_loop {
-            // The plan engine frames every source in one context and its review, both bounded by
-            // the workspace limits. The protected listing holds every source the project has,
-            // which answered invalid_framed_context or invalid_review_source round after round
-            // (review 2026-11-29). A project past them is built on the tool loop
-            // (`developer_jobs::plan_frame_fits`, where the job is made); one that grows past them
-            // during the job stops at once and says why.
-            let ws = self.cfg().ws;
-            let total: usize = snapshot.values().map(|t| py::str_of(t).len()).sum();
-            if snapshot.len() > ws.max_files || total > ws.max_source_bytes {
-                // Not «delete files» (audit 2026-11-29): a project may hold what it needs. This kind
-                // of job (a data migration, or a check that must not change the sources) reads every
-                // source in one message; the tool loop reads a project of any size in parts.
-                let detail = format!(
-                    "This kind of job (a data migration, or checking the project without changing its sources) reads every source in one message, at most {} files and {} MB of text, and the project now holds more. Send the request again: a project of this size runs on the engine that reads it in parts.",
-                    ws.max_files,
-                    ws.max_source_bytes >> 20
-                );
-                return Err(JobError::value("source_limit").with("plan_error", s(&detail)));
-            }
+        if self.kind.tool_loop {
+            return Ok(snapshot);
         }
-        Ok(snapshot)
+        // The plan engine frames its sources in one context and its review, both bounded by the
+        // workspace limits. A project larger than that is never refused (coordinator, 2026-11-29): the
+        // frame holds the files the request and the migration name first, then the rest that fit, and
+        // names the ones left out ([`State::frame_omitted`]). Until then a project that grew past the
+        // frame during the job (its own migration.sql included) stopped with source_limit.
+        let cfg = self.cfg();
+        let request = py::str_of(&self.contract_get("request"));
+        let binding = py::str_of(&self.st().migration_binding);
+        let (selected, omitted) = dj::frame_selection(snapshot, &[request.as_str(), binding.as_str()], &cfg);
+        self.st().frame_omitted = omitted;
+        Ok(selected)
     }
 
     fn support_check(&self) -> JR<()> {
