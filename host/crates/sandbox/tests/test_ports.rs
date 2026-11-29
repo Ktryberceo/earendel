@@ -45,23 +45,11 @@ fn repo() -> PathBuf {
         .unwrap()
 }
 
-/// A program constant of tests/test_sandbox_test_ports.py, verbatim. They hold no backslash, so
-/// the literal's source text is its value.
+/// A program the removed tests/test_sandbox_test_ports.py held as a constant, verbatim, kept in
+/// tests/fixtures/test_ports/<NAME> (moved there on 2026-11-29 with the Python test).
 fn python_constant(name: &str) -> String {
-    let source = std::fs::read_to_string(repo().join("tests/test_sandbox_test_ports.py")).unwrap();
-    for quote in ["'''", "\"\"\""] {
-        let start = format!("\n{name} = {quote}");
-        if let Some(at) = source.find(&start) {
-            let body = &source[at + start.len()..];
-            let value = &body[..body.find(quote).unwrap()];
-            assert!(
-                !value.contains('\\'),
-                "{name} needs Python escape processing"
-            );
-            return value.to_owned();
-        }
-    }
-    panic!("{name} not found");
+    std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/test_ports").join(name))
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
 }
 
 fn which(name: &str) -> Option<String> {

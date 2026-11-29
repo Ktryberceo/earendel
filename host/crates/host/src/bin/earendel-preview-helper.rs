@@ -41,7 +41,7 @@ mod sandbox_helper;
 use sandbox_helper::{error_json, failure, Held, Link, Registry};
 
 // The Rust copied-data store (earendel-data), as in earendel-workspace-helper: one helper then
-// serves every Workspace of a combined run (tests/rust_port/run_all.py), previews and data alike.
+// serves every Workspace of a combined run (the removed tests/rust_port/run_all.py), previews and data alike.
 use sandbox_helper as helper;
 #[path = "../../../data/src/bin/support/store_ops.rs"]
 mod store_ops;

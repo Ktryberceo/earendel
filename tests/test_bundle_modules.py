@@ -54,7 +54,6 @@ class BundleModules(unittest.TestCase):
         kept = self.PLUGIN_SOURCES | {
             'earendel_tabular.py', 'earendel_media.py', 'earendel_project_reply.py', 'open_webui_serve.py',
             'patch_open_webui.py', 'bundle_bytecode.py', 'bench_shingles.py',
-            'developer_workspace.py', 'developer_data.py', 'developer_memory.py',
             'i18n_strings.py', 'provider_logo_layout.py', 'pin_unity_mcp_server.py', 'prepare_toolchains.py',
             'build-brand.py', 'build-brand-final.py', 'check-model-library.py', 'engine-residency-probe.py',
             'list-mcp-tools.py', 'measure-connector-tokens.py', 'measure-local.py'}
