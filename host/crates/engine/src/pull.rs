@@ -94,6 +94,11 @@ fn layer(store: &Store, registry: &str, e: &Entry, l: &crate::store::Layer, prog
     }
     out.sync_all().map_err(|err| err.to_string())?;
     drop(out);
+    if have < l.size {
+        // The connection closed before the end (a clean close reads as the end of the body): the
+        // network, not a corrupt file. The partial stays for the next attempt's Range.
+        return Err(unreachable(&url, &format!("connessione chiusa dopo {have} di {} byte", l.size)));
+    }
     let actual = hex(&hasher.finalize());
     if have != l.size || actual != l.hex {
         let _ = std::fs::remove_file(&partial);

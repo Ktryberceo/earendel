@@ -20,6 +20,13 @@ struct Registry {
 
 /// An OCI registry stand-in: manifests by tag, blobs by digest behind a redirect, Range honoured.
 fn registry(files: HashMap<String, Vec<u8>>) -> Registry {
+    registry_cutting(files, None)
+}
+
+/// [`registry`] whose first whole-file answer for `cut` (a blob's key) declares the full length,
+/// sends half and closes the connection cleanly: a CDN reset, a Wi-Fi drop.
+fn registry_cutting(files: HashMap<String, Vec<u8>>, cut: Option<String>) -> Registry {
+    let cut = Mutex::new(cut);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let ranges = Arc::new(Mutex::new(vec![]));
@@ -56,6 +63,9 @@ fn registry(files: HashMap<String, Vec<u8>>) -> Registry {
                         let part = &bytes[start..];
                         write!(stream, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{}/{}\r\nConnection: close\r\n\r\n", part.len(), bytes.len() - 1, bytes.len()).unwrap();
                         stream.write_all(part).unwrap();
+                    } else if cut.lock().unwrap().take_if(|c| *c == key).is_some() {
+                        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+                        stream.write_all(&bytes[..bytes.len() / 2]).unwrap();
                     } else {
                         write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
                         stream.write_all(bytes).unwrap();
@@ -176,6 +186,26 @@ fn without_a_registry_nothing_is_downloaded() {
     let missing = Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &"cd".repeat(32));
     let err = pull(&missing, &store, "", &mut |_| {}).unwrap_err();
     assert!(err.contains("not on disk") && err.contains("allow_pull"), "{err}");
+}
+
+/// Audit 2026-11-29: a connection that closed cleanly mid-file (no read error, just the end) was
+/// taken for a corrupt file: the partial was deleted and the error was a checksum one, so nothing
+/// resumed and the setup's retry started from zero. The partial stays, the error says the network,
+/// and the next pull resumes from it with Range.
+#[test]
+fn a_connection_closed_mid_file_keeps_the_partial_and_resumes() {
+    let p = publish(&vec![9u8; 400_000], b"projector bytes");
+    let reg = registry_cutting(p.files.clone(), Some(format!("sha256:{}", p.model_hex)));
+    let dir = scratch("pull-cut");
+    let store = Store::new(dir.join("own"), None);
+    let entry = Entry::new("qwen3-vl:8b", Role::Vision, "qwen3-vl", "8b", &p.manifest);
+    let err = pull(&entry, &store, &reg.url, &mut |_| {}).unwrap_err();
+    assert!(err.contains("non raggiungibile") && !err.contains("checksum"), "{err}");
+    let partial = dir.join("own/blobs").join(format!("sha256-{}.partial", p.model_hex));
+    assert_eq!(std::fs::metadata(&partial).map(|m| m.len()).ok(), Some(200_000), "the half that arrived is kept");
+    pull(&entry, &store, &reg.url, &mut |_| {}).unwrap();
+    assert_eq!(*reg.ranges.lock().unwrap(), vec!["bytes=200000-".to_string()]);
+    assert_eq!(std::fs::read(store.resolve(&entry).unwrap().model).unwrap(), p.model);
 }
 
 #[test]
