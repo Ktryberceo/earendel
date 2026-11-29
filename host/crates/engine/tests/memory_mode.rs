@@ -330,7 +330,10 @@ fn auto_follows_the_measured_ram_rule_from_16_to_128_gb() {
             _ => e.memory_gb,
         };
     }
-    for (gib_ram, budget, one) in [(16, 9.18, true), (32, 22.51, true), (64, 45.01, true), (128, 90.03, false)] {
+    // Since 2026-11-29 Light is weighed beside the level that works, not the largest (founder: if two fit,
+    // two run): with this lineup 64 GB works on Medium, and Light fits beside it (6.5 + 32.67 + 2 × 1.5 =
+    // 42.2 in 45.0), so two; it was one while Heavy, which cannot work there, kept Light out.
+    for (gib_ram, budget, one) in [(16, 9.18, true), (32, 22.51, true), (64, 45.01, false), (128, 90.03, false)] {
         let b = budget_gb(gib(gib_ram), None);
         assert!((b - budget).abs() < 0.01, "{gib_ram} GB: budget {b}");
         assert_eq!(MemoryMode::Auto.one_model(b, &c.entries), one, "{gib_ram} GB");

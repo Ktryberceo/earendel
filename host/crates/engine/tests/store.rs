@@ -161,7 +161,7 @@ fn pinned_catalog_has_the_four_roles_and_embedding() {
     }
     assert_eq!(c.find("qwen3.6:35b-a3b-coding-mtp-q4_K_M").unwrap().name, "qwen3.6:35b-coding", "the old Q4 source is still Heavy");
     assert_eq!(c.find("qwen3.6:35b-a3b-mtp-q8_0").unwrap().name, "qwen3.6:35b-coding");
-    assert_eq!(c.find("qwen3.8:27b-q4_K_M").unwrap().title(), "Gemma 4 26B-A4B");
+    assert_eq!(c.find("qwen3.8:27b-q4_K_M").unwrap().title(), "Qwen3.8 27B");
     assert_eq!(c.find("qwen3.6:35b-coding").unwrap().ctx, 262144);
     // llama.cpp rewrites the tag after a colon in preset names (`:9b` → `:9B`): ids have none.
     assert_eq!(c.find("qwen3.6:35b-coding").unwrap().router_id(), "qwen3.6-35b-coding");
@@ -335,12 +335,15 @@ fn a_hugging_face_level_resolves_with_its_mtp_head_and_the_preset_uses_it() {
 #[test]
 fn the_q8_levels_load_at_their_measured_ubatch_with_the_producers_sampling() {
     let c = Catalog::pinned();
-    for name in ["qwen3.8:27b", "qwen3.6:35b-coding"] {
-        assert_eq!(c.find(name).unwrap().ubatch, Some(128), "{name}");
-    }
-    assert_eq!(c.find("qwen3.5:9b").unwrap().ubatch, None);
-    let gemma = c.find("qwen3.8:27b").unwrap();
+    // Heavy Inkling 2 Mini at 128 (38.82 GB); Light Gemma 4 E4B (6.0) and Medium Qwen3.8 27B (38.0) were
+    // measured at the preset's 512.
+    assert_eq!(c.find("qwen3.6:35b-coding").unwrap().ubatch, Some(128));
+    assert_eq!((c.find("qwen3.5:9b").unwrap().ubatch, c.find("qwen3.8:27b").unwrap().ubatch), (None, None));
+    let gemma = c.alternatives.iter().find(|e| e.title() == "Gemma 4 26B-A4B").unwrap();
+    assert_eq!(gemma.ubatch, Some(128));
     assert!(gemma.defaults.contains(&("temperature".to_string(), 1.0)) && gemma.defaults.contains(&("top_k".to_string(), 64.0)));
+    let q38 = c.find("qwen3.8:27b").unwrap();
+    assert!(q38.defaults.contains(&("temperature".to_string(), 0.6)) && q38.defaults.contains(&("top_k".to_string(), 20.0)));
     let light = c.find("qwen3.5:9b").unwrap();
     assert!(light.defaults.contains(&("temperature".to_string(), 1.0)) && light.defaults.contains(&("top_k".to_string(), 64.0)));
     let heavy = c.find("qwen3.6:35b-coding").unwrap();

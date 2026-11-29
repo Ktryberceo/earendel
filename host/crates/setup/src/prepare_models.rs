@@ -76,12 +76,12 @@ pub fn download_line(model: &str, label: &str, done: f64, total: f64, percent: V
 }
 
 /// Rounded-up sizes of the current weights, plus a separate working-space reserve (2026-11-29: Light
-/// Gemma 4 E4B Q8_0 and its MTP head, Medium Gemma 4 26B-A4B Q8_0 and its head, Heavy Inkling 2 Mini
-/// Q8_0; engine catalog.rs).
+/// Gemma 4 E4B Q8_0 and its MTP head, Medium Qwen3.8 27B Q8_0, Heavy Inkling 2 Mini Q8_0; engine
+/// catalog.rs).
 pub fn size(model: &str) -> Option<f64> {
     Some(match model {
         LIGHT => 8.2,
-        MEDIUM => 27.4,
+        MEDIUM => 29.1,
         "qwen3-embedding:4b" => 2.6,
         "qwen3-vl:8b" => 6.2,
         HEAVY => 27.9,
@@ -96,7 +96,7 @@ pub fn size(model: &str) -> Option<f64> {
 /// 0.40.6; the GGUF build ran the measured hours of Heavy jobs without an engine error
 /// (docs/research/m1-7-heavy-engine/README.md).
 /// 2026-11-29: all three levels come from Hugging Face through the embedded engine (Light Gemma 4 E4B,
-/// Medium Gemma 4 26B-A4B, Heavy Inkling 2 Mini), which still answers to these older source names
+/// Medium Qwen3.8 27B, Heavy Inkling 2 Mini), which still answers to these older source names
 /// (catalog.rs `LEGACY_SOURCES`), so they stay as the names the pull asks for.
 pub fn source(model: &str) -> Option<&'static str> {
     Some(match model {
@@ -139,7 +139,7 @@ pub fn not_loaded(name: &str, reason: &str) -> String {
 pub fn default_title(model: &str) -> &'static str {
     match model {
         LIGHT => "Gemma 4 E4B",
-        MEDIUM => "Gemma 4 26B-A4B",
+        MEDIUM => "Qwen3.8 27B",
         HEAVY => "Inkling 2 Mini",
         _ => "",
     }

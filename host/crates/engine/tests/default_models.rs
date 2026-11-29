@@ -1,9 +1,10 @@
 //! The default models per memory size (founder, 2026-11-29; output/ragionamento-2026-11-29/TABELLA.md):
-//! Light Gemma 4 E4B, Medium Gemma 4 26B-A4B, Heavy Inkling 2 Mini. Where only one working model fits
-//! (64 GB) it is the most capable that fits, Inkling 2 Mini, alone; where two fit, Gemma 4 E4B runs
-//! beside it; 16 and 24 GB run Gemma 4 E4B alone. These tests read the engine's own plan
-//! ([`Plan::with_mode`], [`MemoryMode::Auto`], [`download_order`]) on the pinned catalog: no table of
-//! cases sits on top of it.
+//! Light Gemma 4 E4B, Medium Qwen3.8 27B, Heavy Inkling 2 Mini; Qwen3.6 35B-A3B, Gemma 4 26B-A4B and
+//! Gemma 4 12B are alternatives. Capability first, speed never decides: the working model is the most
+//! capable in the catalog's rank (Inkling 2 Mini, Qwen3.8 27B, Qwen3.6 35B-A3B, Gemma 4 26B-A4B, Gemma 4
+//! 12B, Gemma 4 E4B) whose cost at a job window of at least 64K, plus 5 GB, fits the budget; Gemma 4 E4B
+//! runs beside it where both fit. These tests read the engine's own plan ([`Catalog::for_budget`],
+//! [`Plan::with_mode`], [`MemoryMode::Auto`], [`download_order`]): no table of sizes sits on top of it.
 
 use earendel_engine::catalog::{entry_memory_gb, Catalog, Role};
 use earendel_engine::plan::{budget_gb, download_order, MemoryMode, Plan};
@@ -15,7 +16,7 @@ fn gib(n: u64) -> u64 {
 /// Arc's catalog as the engine starts it on a Mac of `ram` GiB (earendel-engine.rs `own_catalog`): Heavy
 /// may get up to three slots, as many as the two-model plan leaves beside Light.
 fn catalog_for(ram: u64) -> Catalog {
-    let mut c = Catalog::pinned();
+    let mut c = Catalog::pinned().for_budget(budget_gb(gib(ram), None));
     for e in &mut c.entries {
         if e.role == Role::Heavy {
             e.slots = 3;
@@ -47,7 +48,7 @@ fn the_levels_are_the_decided_models_under_the_names_callers_use() {
     }).collect();
     assert_eq!(names, [
         ("qwen3.5:9b", "Gemma 4 E4B".to_string()),
-        ("qwen3.8:27b", "Gemma 4 26B-A4B".to_string()),
+        ("qwen3.8:27b", "Qwen3.8 27B".to_string()),
         ("qwen3.6:35b-coding", "Inkling 2 Mini".to_string()),
     ]);
     // Each pinned to a Hugging Face repository, revision and SHA-256 (output/ragionamento-2026-11-29/downloads.log).
@@ -63,6 +64,14 @@ fn the_levels_are_the_decided_models_under_the_names_callers_use() {
     assert_eq!(e4b.draft.as_ref().map(|d| (d.file.as_str(), d.sha256.as_str())), Some(("mtp-gemma-4-E4B-it-Q8_0.gguf", "f38ae62962657c7a6303c49bbb147e9ae23634e911cfa532fac0818c2e18b665")));
     let ink = c.entries.iter().find(|e| e.role == Role::Heavy).unwrap();
     assert!(ink.draft.is_none() && !ink.mtp);
+    let q38 = hf(Role::Medium);
+    assert_eq!((q38.repo.as_str(), q38.revision.as_str(), q38.file.as_str(), q38.size), ("unsloth/Qwen3.8-27B-GGUF", "4af51b3542f775b0a8e4b310bfb3f17e01c306c9", "Qwen3.8-27B-Q8_0.gguf", 29_047_086_048));
+    assert_eq!(q38.sha256, "a680f44a06920e5d689774823782006aa3acc8db95750323373b24139b67e348");
+    // The capability rank is data on each model, most capable first.
+    let mut all: Vec<&earendel_engine::catalog::Entry> = c.entries.iter().chain(c.alternatives.iter()).filter(|e| e.rank > 0).collect();
+    all.sort_by_key(|e| std::cmp::Reverse(e.rank));
+    let order: Vec<String> = all.iter().map(|e| e.title()).collect();
+    assert_eq!(order, ["Inkling 2 Mini", "Qwen3.8 27B", "Qwen3.6 35B-A3B", "Gemma 4 26B-A4B", "Gemma 4 12B", "Gemma 4 E4B"]);
     // The sampling the measurements used: Gemma temperature 1, top-k 64, top-p 0.95; Inkling temperature 1,
     // top-k off, top-p 1 (results.jsonl rows 90, 112-114).
     let get = |e: &earendel_engine::catalog::Entry, k: &str| e.defaults.iter().find(|(n, _)| n == k).map(|(_, v)| *v);
@@ -75,10 +84,9 @@ fn the_levels_are_the_decided_models_under_the_names_callers_use() {
 /// Gemma 4 E4B 6.0 GB at 32K, Gemma 4 26B-A4B 32.67 GB at 256K, Inkling 2 Mini 38.82 GB at 256K (+4.7 per
 /// more slot). A level is the working model when its cost plus 5 GB fits the budget.
 ///
-/// 32 and 48 GB are the open choice (output/modelli-default-2026-11-29/STATO.md): with the three decided
-/// models no Medium or Heavy fits there with the 5 GB margin (Gemma 4 26B-A4B's file and head alone are
-/// 27.3 GB; Inkling 2 Mini's 27.8), so the engine runs Gemma 4 E4B alone. Pinned here as what the engine
-/// does today, not as the decision.
+/// 32 and 48 GB: Inkling 2 Mini (33.2 GB at 128K), Qwen3.8 27B (32.7 at 128K), Qwen3.6 35B-A3B and Gemma 4
+/// 26B-A4B (32.67 at 256K; smaller windows not measured) do not fit with the margin; Gemma 4 12B (16.1 GB at
+/// 256K) does. On 48 GB Gemma 4 E4B fits beside it (6.0 + 16.1 + their margins in 33.8).
 #[test]
 fn the_working_model_and_its_window_per_memory_size() {
     let c = catalog();
@@ -86,8 +94,8 @@ fn the_working_model_and_its_window_per_memory_size() {
         // (GiB, working model, its window, one model, Light resident beside it)
         (16, "Gemma 4 E4B", 32_768, true, false),
         (24, "Gemma 4 E4B", 32_768, true, false),
-        (32, "Gemma 4 E4B", 32_768, true, false),
-        (48, "Gemma 4 E4B", 32_768, true, false),
+        (32, "Gemma 4 12B", 262_144, true, false),
+        (48, "Gemma 4 12B", 262_144, false, true),
         (64, "Inkling 2 Mini", 262_144, true, false),
         (96, "Inkling 2 Mini", 262_144, false, true),
         (128, "Inkling 2 Mini", 262_144, false, true),
@@ -111,7 +119,7 @@ fn the_working_model_and_its_window_per_memory_size() {
         // working model where none does (plan.rs).
         assert!(working == Role::Light || entry_memory_gb(e, 1) + earendel_engine::catalog::AVAILABLE_MARGIN_GB <= b + 1e-9, "{ram} GB: {model}");
     }
-    assert_eq!(title(&c, Role::Medium), "Gemma 4 26B-A4B", "Medium stays");
+    assert_eq!(title(&catalog_for(64), Role::Medium), "Qwen3.8 27B", "Medium where it is not the working model");
 }
 
 /// The background downloads Light, the working model, the documents and images models, and another level
@@ -124,8 +132,8 @@ fn the_first_start_downloads_only_the_levels_the_plan_uses() {
     for (ram, levels) in [
         (16, vec![Role::Light]),
         (24, vec![Role::Light]),
-        (32, vec![Role::Light]),
-        (48, vec![Role::Light]),
+        (32, vec![Role::Light, Role::Medium]),
+        (48, vec![Role::Light, Role::Medium]),
         (64, vec![Role::Light, Role::Heavy]),
         (96, vec![Role::Light, Role::Heavy]),
         (128, vec![Role::Light, Role::Heavy]),
