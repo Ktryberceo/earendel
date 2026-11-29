@@ -31,7 +31,7 @@ use crate::WorkspaceError;
 /// and a way out that works for any library.
 pub const OFFLINE_NOTE_HEAD: &str = "needs ";
 pub const OFFLINE_NOTE_TAIL: &str = " from the internet, but the page must work offline: write that code into the page itself \
-(Earendel supplies only Three.js r128, as <script src=\"earendel:three/r128/three.min.js\"></script> and earendel:three/r128/OrbitControls.js)";
+(Earendel supplies only Three.js r128, as <script src=\"vendor/three-r128/three.min.js\"></script> and vendor/three-r128/OrbitControls.js)";
 
 /// Where the screenshot of the last check is written (build/ is the host's output area).
 pub const WEB_CHECK_DIR: &str = "build/web-check";

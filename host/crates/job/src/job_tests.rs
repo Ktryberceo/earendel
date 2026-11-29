@@ -259,6 +259,10 @@ impl Workspace for MemWs {
     fn remove_stray_outputs(&self) -> JR<Value> {
         Ok(json!([]))
     }
+    fn bring_libraries(&self) -> JR<Value> {
+        self.log.lock().unwrap().push(format!("{}:bring_libraries", self.name));
+        Ok(json!([]))
+    }
     fn install_package(&self, n: &Value, _e: &Value) -> JR<Value> {
         if self.level.lock().unwrap().as_str() == "open" {
             return Ok(json!({"ok": false, "reason": "not_available_offline", "package": py::str_of(n), "close": []}));
@@ -4513,7 +4517,10 @@ fn html_recovery_starts_new_pages_directly_and_restores_tools_for_checks() {
     assert_eq!(actor.tools.lock().unwrap()[0], json!([]));
     assert_eq!(actor.options.lock().unwrap()[0]["think"], json!(false));
     assert_eq!(actor.options.lock().unwrap()[0].get("thinking_budget_tokens"), Some(&json!(0)));
-    assert!(actor.seen.lock().unwrap()[0].to_string().contains("earendel:three/r128/three.min.js"));
+    // Live 2026-11-29 (J1): told `earendel:three/…`, the model delivered a page that was black outside
+    // Earendel. It is told the relative path of the project's own copy instead.
+    let seen = actor.seen.lock().unwrap()[0].to_string();
+    assert!(seen.contains("vendor/three-r128/three.min.js") && !seen.contains("earendel:three"), "{seen}");
     assert!(actor.options.lock().unwrap()[1].get("thinking_budget_tokens").is_none());
     assert_eq!(ws.read_file(&json!("clock.html")).unwrap(), json!(page));
     assert!(tool_names(&actor.tools.lock().unwrap()[1]).contains(&"check_web".to_owned()));
@@ -4670,6 +4677,25 @@ fn the_models_shell_comments_are_not_facts() {
     assert_eq!(shown, vec!["mkdir -p build/run && bash main.sh build/run"], "{facts:?}");
     assert_eq!(crate::developer_tools::without_comments("echo '# kept' \"a # b\" x#y # gone"), "echo '# kept' \"a # b\" x#y");
     assert_eq!(crate::developer_tools::without_comments("cat > a.py <<EOF\n# kept in the file\nEOF"), "cat > a.py <<EOF\n# kept in the file\nEOF");
+}
+
+/// Live 2026-11-29 (J1): a page naming `earendel:three/…` worked only inside Earendel. finish brings
+/// the library into the project before its checks, so they and the delivery see the page as delivered.
+#[test]
+fn finish_brings_the_page_libraries_in_before_the_checks() {
+    let page = "<!DOCTYPE html><html><title>Planet</title><body>Planet</body></html>";
+    let ws = MemWs::with(&[("index.html", page)]);
+    *ws.web.lock().unwrap() = Some(json!({"ok": true}));
+    let cancel = Flag::default();
+    let h = host(&ws, &cancel, None, None, None);
+    let job = tool_job(earendel_core::developer_intent::routed_contract("Create a single self-contained HTML page named index.html with a 3D planet.", &json!({"runtime":"node"})));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(4);
+    finish_stage(&job, &h, 1);
+    let log = ws.log.lock().unwrap().clone();
+    let brought = log.iter().position(|l| l.ends_with(":bring_libraries")).unwrap_or_else(|| panic!("not brought: {log:?}"));
+    let checked = log.iter().position(|l| l.starts_with("web:")).unwrap_or_else(|| panic!("not checked: {log:?}"));
+    assert!(brought < checked, "{log:?}");
 }
 
 #[test]

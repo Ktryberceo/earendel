@@ -706,6 +706,9 @@ impl Workspace for RustWs {
     fn remove_stray_outputs(&self) -> JR<Value> {
         self.with(|ws| ws.remove_stray_outputs()).map(|v| json!(v))
     }
+    fn bring_libraries(&self) -> JR<Value> {
+        self.with(|ws| ws.bring_libraries()).map(|v| json!(v))
+    }
     fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
         // Synchronous in the trait: the job's own stop event ends the install (pip or npm) early.
         let (name, ecosystem, cancel) = (py::str_of(name), ecosystem.as_str().unwrap_or("").to_owned(), self.cancel.clone());
@@ -916,6 +919,9 @@ impl Workspace for Traced<'_> {
     }
     fn remove_stray_outputs(&self) -> JR<Value> {
         self.rec("remove_stray_outputs", Value::Null, self.inner.remove_stray_outputs())
+    }
+    fn bring_libraries(&self) -> JR<Value> {
+        self.rec("bring_libraries", Value::Null, self.inner.bring_libraries())
     }
     fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
         self.rec("install_package", name.clone(), self.inner.install_package(name, ecosystem))

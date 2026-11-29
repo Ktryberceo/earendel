@@ -4751,6 +4751,20 @@ impl Job {
             t.first_finish_at.get_or_insert_with(monotonic);
             t.rework_open = false;
         });
+        // Live 2026-11-29 (J1): a page naming `earendel:three/…` was black when its file was opened in
+        // an ordinary browser. Before the checks, so they and the delivery see the page as delivered;
+        // never where the request keeps every source unchanged. A failure leaves the page as it was.
+        if !self.st().source_readonly {
+            match h.workspace.bring_libraries() {
+                Ok(written) if written.as_array().is_some_and(|w| !w.is_empty()) => {
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("libraries")), ("written", written)]));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    self.history_push(dict(vec![("step", json!(turn)), ("phase", s("libraries")), ("ok", json!(false)), ("reason", s(error.message()))]));
+                }
+            }
+        }
         self.progress_event(h, Some("check"), true, vec![]);
         self.phase(h, "Progetto: eseguo build e test.").await?;
         self.st().feedback = Vec::new();
