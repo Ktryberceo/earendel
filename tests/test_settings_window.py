@@ -137,7 +137,7 @@ class ModelCatalogEnglish(unittest.TestCase):
         badges = ['Ci sta sul tuo Mac', 'Troppo grande per questo Mac', 'Contesto 256K pieno', 'Contesto fino a %@K', 'Vede le immagini', 'Consigliato']
         missing = [t for t in abouts + badges if f'"{t}" =' not in table]
         self.assertEqual(missing, [], 'add these to packaging/en.lproj/Localizable.strings')
-        section = (root / 'packaging/SettingsSections.swift').read_text()
-        self.assertIn('func catalogText(', section)
+        localization = (root / 'packaging/L10n.swift').read_text()
+        self.assertIn('func catalogText(', localization)
         window = (root / 'packaging/SettingsWindow.swift').read_text()
         self.assertIn('catalogText(offer.about)', window)
