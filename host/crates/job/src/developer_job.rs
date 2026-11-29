@@ -952,11 +952,10 @@ impl Job {
         if remaining <= 1.0 {
             return Err(JobError::timeout("developer_deadline"));
         }
-        let limit = self.st().generation_limit_s.clone().unwrap_or_else(|| {
-            let g = self.cfg().generation_limit_s;
-            if g.fract() == 0.0 { json!(g as i64) } else { py::float(g) }
-        });
-        let generation_timeout = py_min(limit.clone(), py::float(remaining - 1.0));
+        // No clock on a turn (founder decision 2026-11-29): a turn that degenerates is stopped by what it
+        // produces (the stream's repetition stop, the engine's silence), and only the job's own end
+        // bounds it. `generation_limit_s` stays a measure in the history, not a cap.
+        let generation_timeout = py::float(remaining - 1.0);
         self.st().stream_previous = (0, 0);
         let scope = Scope { deadline: Some(monotonic() + remaining), stream: true, live: self.st().live_active };
         let model = self.st().model.clone();
@@ -975,11 +974,8 @@ impl Job {
         let result = match outcome {
             Ok(result) => result,
             Err(error) if error.is("TimeoutError") => {
-                if py::num(&generation_timeout) < py::num(&limit) {
-                    let metrics = error.metrics_or_cause();
-                    return Err(JobError::timeout("developer_deadline").with("metrics", metrics));
-                }
-                return Err(error);
+                let metrics = error.metrics_or_cause();
+                return Err(JobError::timeout("developer_deadline").with("metrics", metrics));
             }
             Err(error) => return Err(error),
         };

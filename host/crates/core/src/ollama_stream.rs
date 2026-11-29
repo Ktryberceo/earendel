@@ -28,6 +28,12 @@ pub const MODEL_INVALID: &str = "local_model_invalid";
 pub const MODEL_FAILED: &str = "local_model_failed";
 pub const THINKING_BUDGET: &str = "thinking_budget";
 pub const INCOMPLETE: &str = "local_model_incomplete";
+/// The model repeats the same line or block of lines over and over ([`Repeats`]): the turn is stopped
+/// as degenerate, by what it produces, never by a clock (founder decision 2026-11-29).
+pub const REPEATING: &str = "model_repeating";
+/// The engine sent nothing at all for a long while, its progress reports included (the job's
+/// transport, `earendel-job` ollama.rs): it is not working on the turn.
+pub const ENGINE_SILENT: &str = "engine_silent";
 /// `StreamReader.readline` past its limit raises `ValueError` with LimitOverrunError's message.
 pub const LINE_FOUND_TOO_LONG: &str = "Separator is found, but chunk is longer than limit";
 pub const LINE_NOT_FOUND: &str = "Separator is not found, and chunk exceed the limit";
@@ -444,6 +450,70 @@ pub trait Sink {
     fn live(&mut self, kind: &'static str, text: &str);
     /// `observer({'outputbytes': …, 'thinkingbytes': …})`; its exceptions propagate.
     fn progress(&mut self, outputbytes: usize, thinkingbytes: usize) -> Result<(), Fail>;
+    /// A tool call the model has begun, named before its arguments are complete (the embedded
+    /// engine's `earendel_call` frame: its name and, for a file tool, its path). An error stops the
+    /// turn there: the host refuses the call before the model generates the rest.
+    fn call_started(&mut self, _name: &str, _path: &str) -> Result<(), Fail> {
+        Ok(())
+    }
+}
+
+/// Lines a stream repeats (the model looping on the same text): a line, or a block of up to
+/// [`Repeats::MAX_PERIOD`] lines, repeated [`Repeats::LINE_REPEATS`] or [`Repeats::BLOCK_REPEATS`]
+/// times in a row. Only lines with a letter or a digit and at least four characters count, so blank
+/// lines and closing braces never make a repetition; a single unbroken line is checked for one short
+/// unit repeated over its last 8 KiB.
+#[derive(Debug, Default)]
+pub struct Repeats {
+    partial: String,
+    lines: std::collections::VecDeque<u64>,
+}
+
+impl Repeats {
+    pub const MAX_PERIOD: usize = 16;
+    pub const LINE_REPEATS: usize = 32;
+    pub const BLOCK_REPEATS: usize = 12;
+    const WINDOW: usize = 400;
+    const LONG_LINE: usize = 16 * 1024;
+
+    /// Feed more text; true once the stream is repeating.
+    pub fn push(&mut self, text: &str) -> bool {
+        let mut repeating = false;
+        for piece in text.split_inclusive('\n') {
+            self.partial.push_str(piece);
+            if !self.partial.ends_with('\n') {
+                continue;
+            }
+            let line = std::mem::take(&mut self.partial);
+            let line = line.trim();
+            if line.chars().count() < 4 || !line.chars().any(char::is_alphanumeric) {
+                continue;
+            }
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            line.hash(&mut hasher);
+            self.lines.push_back(hasher.finish());
+            if self.lines.len() > Self::WINDOW {
+                self.lines.pop_front();
+            }
+            repeating |= self.periodic();
+        }
+        repeating || (self.partial.len() > Self::LONG_LINE && unit_repeated(&self.partial))
+    }
+
+    fn periodic(&self) -> bool {
+        let n = self.lines.len();
+        (1..=Self::MAX_PERIOD).any(|period| {
+            let span = period * if period == 1 { Self::LINE_REPEATS } else { Self::BLOCK_REPEATS };
+            span <= n && (n - span + period..n).all(|i| self.lines[i] == self.lines[i - period])
+        })
+    }
+}
+
+/// The last 8 KiB of `text` are one unit of at most 200 bytes over and over.
+fn unit_repeated(text: &str) -> bool {
+    let tail = &text.as_bytes()[text.len() - 8192..];
+    (1..=200).any(|unit| (unit..tail.len()).all(|i| tail[i] == tail[i - unit]))
 }
 
 /// A sink that drops everything (no live view, no observer).
@@ -498,6 +568,8 @@ pub struct ChatStream {
     pub outputbytes: usize,
     pub thinkingbytes: usize,
     pub upstream_error: Option<Value>,
+    content_repeats: Repeats,
+    thinking_repeats: Repeats,
 }
 
 impl ChatStream {
@@ -517,6 +589,8 @@ impl ChatStream {
             outputbytes: 0,
             thinkingbytes: 0,
             upstream_error: None,
+            content_repeats: Repeats::default(),
+            thinking_repeats: Repeats::default(),
         }
     }
 
@@ -599,6 +673,18 @@ impl ChatStream {
         if size > 0 || !thinking.is_empty() {
             sink.progress(self.outputbytes, self.thinkingbytes)?;
         }
+        // A model looping on the same lines: this turn stops here (founder decision 2026-11-29).
+        let repeating_content = self.content_repeats.push(fragment);
+        if repeating_content | self.thinking_repeats.push(thinking) {
+            return Err(code(REPEATING));
+        }
+        if let Some(call) = dict_get(&response, "earendel_call") {
+            let name = dict_get(call, "name").and_then(Value::as_str).unwrap_or("");
+            let path = dict_get(call, "path").and_then(Value::as_str).unwrap_or("");
+            if !name.is_empty() {
+                sink.call_started(name, path)?;
+            }
+        }
         if dict_get(&response, "done") == Some(&Value::Bool(true)) {
             self.final_frame = Some(response);
         }
@@ -649,6 +735,8 @@ pub struct PlanStream {
     pub thinkingbytes: usize,
     pub upstream_error: Option<Value>,
     durations: Option<Map<String, Value>>,
+    repeats: Repeats,
+    thought_repeats: Repeats,
 }
 
 impl PlanStream {
@@ -666,6 +754,8 @@ impl PlanStream {
             thinkingbytes: 0,
             upstream_error: None,
             durations: None,
+            repeats: Repeats::default(),
+            thought_repeats: Repeats::default(),
         }
     }
 
@@ -735,6 +825,10 @@ impl PlanStream {
         self.thought.extend_from_slice(thinking.as_bytes());
         if !fragment.is_empty() || !thinking.is_empty() {
             sink.progress(self.outputbytes, self.thinkingbytes)?;
+        }
+        let repeating = self.repeats.push(fragment);
+        if repeating | self.thought_repeats.push(thinking) {
+            return Err(code(REPEATING));
         }
         if dict_get(&response, "done") == Some(&Value::Bool(true)) {
             self.final_frame = Some(response);
@@ -836,6 +930,60 @@ mod tests {
         assert_eq!(s.upstream_error, Some(json!("boom")));
         let mut s = ChatStream::new("m", None, MAX_PLAN_BYTES);
         assert_eq!(s.finish(0.0, &mut NoSink), Err(code(INCOMPLETE)));
+    }
+
+    /// Founder decision 2026-11-29: a turn that degenerates is stopped by what it produces, not by a
+    /// clock. The same line or block repeated many times in a row (in the text or the reasoning) stops
+    /// the stream with `model_repeating`; repetitive but normal output (blank lines, braces, a list
+    /// that varies, a few repeats) does not.
+    #[test]
+    fn a_stream_that_repeats_itself_is_stopped_and_normal_output_is_not() {
+        let frame = |field: &str, text: &str| format!("{}\n", json!({"model": "m", "done": false, "message": {"content": if field == "content" { text } else { "" }, "thinking": if field == "thinking" { text } else { "" }}}));
+        let feed = |field: &str, pieces: &[String]| {
+            let mut s = ChatStream::new("m", None, MAX_PLAN_BYTES);
+            for piece in pieces {
+                if let Err(e) = s.feed(frame(field, piece).as_bytes(), 0.0, &mut NoSink) {
+                    return Err(e);
+                }
+            }
+            Ok(())
+        };
+        let same: Vec<String> = (0..40).map(|_| "Let me check the loop again.\n".to_string()).collect();
+        assert_eq!(feed("thinking", &same), Err(code(REPEATING)));
+        let block: Vec<String> = (0..20).map(|_| "Wait, the index starts at one.\nSo the answer is 4.\nNo, recount.\n".to_string()).collect();
+        assert_eq!(feed("content", &block), Err(code(REPEATING)));
+        let unit = vec!["the same words ".repeat(2000)];
+        assert_eq!(feed("content", &unit), Err(code(REPEATING)), "one unbroken line repeating a unit");
+        let normal: Vec<String> = (0..300).map(|i| format!("    }}\n\n  row {i}: value {}\n}}\n", i * 7)).collect();
+        assert_eq!(feed("content", &normal), Ok(()), "braces, blank lines and varying rows");
+        let few: Vec<String> = (0..20).map(|_| "Running the tests again.\n".to_string()).collect();
+        assert_eq!(feed("thinking", &few), Ok(()), "twenty repeats are not yet a loop");
+        let mut plan = PlanStream::new("m", MAX_PLAN_BYTES);
+        let looping = same.iter().map(|l| frame("content", l)).collect::<String>();
+        assert_eq!(plan.feed(looping.as_bytes(), 0.0, &mut NoSink), Err(code(REPEATING)));
+    }
+
+    /// The embedded engine names a tool call when it begins (`earendel_call`): the sink hears it, and
+    /// an error from the sink stops the stream there.
+    #[test]
+    fn a_tool_call_named_when_it_begins_reaches_the_sink() {
+        struct Refuse(Vec<(String, String)>);
+        impl Sink for Refuse {
+            fn live(&mut self, _kind: &'static str, _text: &str) {}
+            fn progress(&mut self, _o: usize, _t: usize) -> Result<(), Fail> {
+                Ok(())
+            }
+            fn call_started(&mut self, name: &str, path: &str) -> Result<(), Fail> {
+                self.0.push((name.into(), path.into()));
+                if path == "main.py" { Err(Fail::Value("rewrite_refused_early".into())) } else { Ok(()) }
+            }
+        }
+        let mut sink = Refuse(Vec::new());
+        let mut s = ChatStream::new("m", None, MAX_PLAN_BYTES);
+        s.feed(b"{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"\"},\"earendel_call\":{\"name\":\"write_file\",\"path\":\"new.py\"}}\n", 0.0, &mut sink).unwrap();
+        let refused = s.feed(b"{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"\"},\"earendel_call\":{\"name\":\"write_file\",\"path\":\"main.py\"}}\n", 0.0, &mut sink);
+        assert_eq!(refused, Err(Fail::Value("rewrite_refused_early".into())));
+        assert_eq!(sink.0, vec![("write_file".to_string(), "new.py".to_string()), ("write_file".to_string(), "main.py".to_string())]);
     }
 
     #[test]

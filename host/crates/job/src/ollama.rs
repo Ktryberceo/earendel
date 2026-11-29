@@ -300,6 +300,7 @@ async fn exchange(
     lines: &mut dyn Lines,
     sink: &mut dyn Sink,
     started: Instant,
+    silence: Option<Duration>,
 ) -> Result<(), Stop> {
     let mut conn = Conn::open(port).await?;
     let mut wire = format!(
@@ -326,7 +327,13 @@ async fn exchange(
         if body.done() {
             break;
         }
-        input = conn.read_piece().await?;
+        input = match silence {
+            Some(limit) => match tokio::time::timeout(limit, conn.read_piece()).await {
+                Ok(piece) => piece?,
+                Err(_) => return Err(Stop::Fail(code(stream::ENGINE_SILENT))),
+            },
+            None => conn.read_piece().await?,
+        };
         if input.is_empty() {
             body.eof()?;
             break;
@@ -394,7 +401,16 @@ pub struct ChatTurn {
     pub keep_alive: Value,
     pub stream_limit: usize,
     pub max_plan_bytes: usize,
+    /// How long the stream may send nothing at all before the engine is taken for dead
+    /// ([`ENGINE_SILENCE_S`] when None; tests shorten it).
+    pub silence_s: Option<f64>,
 }
+
+/// The embedded engine sends at least an empty frame every few seconds while it works on a turn
+/// (engine facade.rs, the relay's heartbeat): a stream that sends nothing at all for this long is an
+/// engine that stopped working, and that turn is stopped (`engine_silent`). Not a limit on a slow
+/// model, whose every token and every heartbeat keep the turn going (founder decision 2026-11-29).
+pub const ENGINE_SILENCE_S: f64 = 600.0;
 
 impl ChatTurn {
     /// The request body, byte for byte `json.dumps(body, ensure_ascii=False).encode()`.
@@ -444,7 +460,7 @@ pub(crate) async fn chat_turn_with_budget(
     let outcome = bounded(
         t.timeout,
         cancel,
-        exchange(t.port, &request, 2 * t.max_plan_bytes, t.stream_limit, false, &mut lines, sink, started),
+        exchange(t.port, &request, 2 * t.max_plan_bytes, t.stream_limit, false, &mut lines, sink, started, Some(Duration::from_secs_f64(t.silence_s.unwrap_or(ENGINE_SILENCE_S).max(0.001)))),
     )
     .await;
     let mut metrics = lines.metrics();
@@ -586,7 +602,7 @@ pub async fn generate_plan(
     let outcome = bounded(
         c.timeout,
         cancel,
-        exchange(c.port, &request, 2 * c.max_plan_bytes, READER_LIMIT, true, &mut lines, sink, started),
+        exchange(c.port, &request, 2 * c.max_plan_bytes, READER_LIMIT, true, &mut lines, sink, started, None),
     )
     .await;
     if let Err(stop) = outcome {
@@ -1042,6 +1058,7 @@ fn chat_turn_bridge(p: &Value, state: &Value) -> Result<Value, String> {
         keep_alive: if state["KEEP_ALIVE"].is_null() { json!(KEEP_ALIVE) } else { state["KEEP_ALIVE"].clone() },
         stream_limit: limit(state, "STREAM_LIMIT_BYTES", stream::STREAM_LIMIT_BYTES),
         max_plan_bytes: limit(state, "MAX_PLAN_BYTES", MAX_PLAN_BYTES),
+        silence_s: None,
     };
     let mut sink = PySink { live: handle(p, "_live"), observer: handle(p, "_observer") };
     let outcome = crate::bridge::block_on(chat_turn(&t, &mut sink, cancelled(handle(p, "_cancelled"))));
@@ -1145,6 +1162,7 @@ mod tests {
             keep_alive: json!(KEEP_ALIVE),
             stream_limit: stream::STREAM_LIMIT_BYTES,
             max_plan_bytes: MAX_PLAN_BYTES,
+            silence_s: None,
         }
     }
 
@@ -1229,6 +1247,40 @@ mod tests {
             let (port, _) = serve(b"HTTP/1.1 200 OK\r\n\r\n{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"x\"}}\n".to_vec(), false).await;
             let Raised(e) = chat_turn(&turn(port, 5.0), &mut NoSink, never()).await.unwrap_err();
             assert_eq!(e["args"], json!(["local_model_incomplete"]));
+        });
+    }
+
+    /// Founder decision 2026-11-29: a turn is stopped when the engine sends nothing at all (no token,
+    /// no heartbeat) for the silence window, not by a clock on a working model: `engine_silent`; a stream
+    /// that keeps sending, however slowly, is read to its end.
+    #[test]
+    fn a_silent_engine_stops_the_turn_and_a_slow_one_does_not() {
+        crate::bridge::block_on(async {
+            let (port, _) = serve(b"HTTP/1.1 200 OK\r\n\r\n{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"x\"}}\n".to_vec(), true).await;
+            let mut quiet = turn(port, 30.0);
+            quiet.silence_s = Some(0.3);
+            let started = Instant::now();
+            let Raised(e) = chat_turn(&quiet, &mut NoSink, never()).await.unwrap_err();
+            assert_eq!(e["args"], json!(["engine_silent"]), "{e:?}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+            // Slow but steady: a frame every 0.2 s for 1.2 s, under a 0.5 s window.
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                let (mut s, _) = listener.accept().await.unwrap();
+                let mut buf = [0u8; 8192];
+                let _ = s.read(&mut buf).await;
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+                for _ in 0..6 {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    let _ = s.write_all(b"{\"model\":\"m\",\"done\":false,\"message\":{\"content\":\"\"}}\n").await;
+                }
+                let _ = s.write_all(b"{\"model\":\"m\",\"done\":true,\"message\":{\"content\":\"ok\"}}\n").await;
+            });
+            let mut slow = turn(port, 30.0);
+            slow.silence_s = Some(0.5);
+            let (reply, _) = chat_turn(&slow, &mut NoSink, never()).await.unwrap();
+            assert_eq!(reply["content"], json!("ok"));
         });
     }
 

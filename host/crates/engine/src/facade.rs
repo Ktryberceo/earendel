@@ -2316,6 +2316,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             }
             let mut usage = slots::Usage::default();
             let _reading = ReadingEnd(&inner, &id);
+            // While llama-server works with nothing to send (a long prompt, a tool call's arguments),
+            // an empty frame now and then: a caller that hears nothing at all for long knows the engine
+            // stopped working (audit 2026-11-29, the job's dead-engine detection).
+            let mut last_sent = Instant::now();
             loop {
                 let read = up.line();
                 match ended(&watch) {
@@ -2346,6 +2350,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                 let Ok(v) = serde_json::from_str::<Value>(data) else { continue };
                 if let Some(p) = crate::prewarm::progress_of(&v) {
                     inner.reading.set(&id, p, false);
+                    if last_sent.elapsed() >= HEARTBEAT {
+                        out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                        last_sent = Instant::now();
+                    }
                     continue;
                 }
                 usage = usage.merge(slots::Usage::of(&v));
@@ -2353,9 +2361,15 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
                     let msg = err["message"].as_str().map(str::to_string).unwrap_or_else(|| err.to_string());
                     return out.send(format!("{}\n", json!({"error": msg})).as_bytes());
                 }
-                for f in s.push(&v) {
+                let frames = s.push(&v);
+                if frames.is_empty() && last_sent.elapsed() >= HEARTBEAT {
+                    out.send(format!("{}\n", s.heartbeat()).as_bytes())?;
+                    last_sent = Instant::now();
+                }
+                for f in frames {
                     inner.reading.clear(&id);
                     out.send(format!("{f}\n").as_bytes())?;
+                    last_sent = Instant::now();
                 }
             }
             drop(watch);
@@ -2370,6 +2384,9 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
         }),
     )
 }
+
+/// How often an answer that has nothing to send yet sends an empty frame (see the relay loop).
+const HEARTBEAT: Duration = Duration::from_secs(5);
 
 /// How long a question waits for the prewarm of its start (≤160 KB of text: ≈55K tokens at ≈400
 /// tok/s), and a prewarm waits for its model and the jobs to be idle.

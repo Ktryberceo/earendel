@@ -326,3 +326,29 @@ fn the_done_frame_names_the_level_that_ran() {
     assert_eq!(done["earendel_reasoning"]["level"], "acceso");
     assert_eq!(done["earendel_reasoning"]["model"], "Qwen3.6 35B-A3B");
 }
+
+/// Audit 2026-11-29: a tool call reached the caller only once complete, so a whole-file rewrite the host
+/// refuses was refused after minutes of generation, and a caller could not tell a working engine from
+/// a dead one while a long call was written. The call is named (`earendel_call`, with its path) as soon
+/// as both are known, once; an empty frame says the engine is still working.
+#[test]
+fn a_tool_call_is_named_when_it_begins_and_a_heartbeat_is_empty() {
+    let mut s = Stream::new("qwen3.6:35b-coding", Mode::Chat);
+    let delta = |args: &str, name: Option<&str>| {
+        let mut f = json!({"index": 0, "function": {"arguments": args}});
+        if let Some(n) = name {
+            f["function"]["name"] = json!(n);
+        }
+        sse(json!({"choices": [{"index": 0, "delta": {"tool_calls": [f]}}]}))
+    };
+    assert!(s.push(&delta("{\"path\": \"src/ma", Some("write_file"))).is_empty(), "the path is not complete yet");
+    let named = s.push(&delta("in.py\", \"content\": \"import os", None));
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0]["earendel_call"], json!({"index": 0, "name": "write_file", "path": "src/main.py"}));
+    assert_eq!((named[0]["message"]["content"].clone(), named[0]["done"].clone()), (json!(""), json!(false)));
+    assert!(s.push(&delta("\\nprint(1)\"}", None)).is_empty(), "named once");
+    let end = s.push(&sse(json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]})));
+    assert_eq!(end[0]["message"]["tool_calls"][0]["function"]["arguments"]["path"], "src/main.py");
+    let beat = s.heartbeat();
+    assert_eq!((beat["message"]["content"].clone(), beat["done"].clone(), beat.get("earendel_call")), (json!(""), json!(false), None));
+}

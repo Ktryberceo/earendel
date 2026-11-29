@@ -262,6 +262,7 @@ pub mod native {
                 keep_alive: json!(earendel_job::developer_tools::KEEP_ALIVE),
                 stream_limit: earendel_job::developer_tools::STREAM_LIMIT_BYTES,
                 max_plan_bytes: earendel_job::developer_jobs::MAX_PLAN_BYTES,
+                silence_s: None,
             };
             let cancel = self.cancel.clone();
             // Cancelling drops the request future and with it the socket: Ollama sees the

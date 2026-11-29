@@ -15,6 +15,7 @@ use crate::write_diagnostics as wd;
 use crate::jobs_host::{monotonic, JobError, Scope, JR};
 use crate::jobs_py::{self as py, dict, get, s};
 use earendel_core::developer_context::pyobj;
+use earendel_core::ollama_stream as stream;
 use pycompat::text;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -938,6 +939,7 @@ impl crate::developer_checker::Vision for CheckerVision<'_> {
                         keep_alive: s(crate::ollama::KEEP_ALIVE),
                         stream_limit: dt::STREAM_LIMIT_BYTES,
                         max_plan_bytes: dj::MAX_PLAN_BYTES,
+                        silence_s: None,
                     };
                     let mut sink = earendel_core::ollama_stream::NoSink;
                     match crate::ollama::chat_turn(&turn, &mut sink, crate::job_runner::on_cancel(Some(self.h.cancel))).await {
@@ -5480,6 +5482,26 @@ impl Job {
                 Err(error) if error.is("ValueError") => {
                     if error.message() == "project_context_too_large" || error.message() == "host_support_changed" {
                         return Err(error);
+                    }
+                    if [stream::REPEATING, stream::ENGINE_SILENT].contains(&error.message()) {
+                        // Founder decision 2026-11-29: a turn that degenerates is stopped by what it
+                        // produces, not by a clock; only that turn ends, and the job goes on. What it
+                        // produced is dropped, as a cut turn's is.
+                        let repeating = error.message() == stream::REPEATING;
+                        let elapsed = py::float(dt::round1(monotonic() - generating));
+                        self.history_push(dict(vec![("step", json!(turn)), ("phase", s("turn")), ("ok", json!(false)), ("reason", s(error.message())),
+                                                    ("metrics", error.metrics()), ("elapsed_s", elapsed)]));
+                        if repeating {
+                            // The loop is usually in the reasoning: the next turn acts without it.
+                            self.tl(|t| t.act_now = true);
+                            self.host_note("Your previous turn was stopped because it repeated the same lines over and over; nothing else came of it, and it was dropped. Continue from where the work is: make the single most useful tool call for the next step.");
+                        } else {
+                            self.host_note(&format!(
+                                "During your previous turn the engine sent nothing at all for {} minutes and reported no work, so the host stopped that turn; nothing of it was kept. Continue: make the single most useful tool call for the next step.",
+                                (crate::ollama::ENGINE_SILENCE_S / 60.0).round() as i64
+                            ));
+                        }
+                        continue;
                     }
                     if error.message() == "thinking_budget" {
                         // Reasoning ran past its budget before any output (M1.15: 1.6 % of turns

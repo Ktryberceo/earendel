@@ -1127,6 +1127,7 @@ impl Callable for ChatFn<'_> {
                 keep_alive: s(crate::ollama::KEEP_ALIVE),
                 stream_limit: crate::developer_tools::STREAM_LIMIT_BYTES,
                 max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
+                silence_s: None,
             };
             let observers = *self.observers.lock().unwrap_or_else(|e| e.into_inner());
             let mut sink = StreamSink { observers, stream: scope.stream, live: scope.live };
