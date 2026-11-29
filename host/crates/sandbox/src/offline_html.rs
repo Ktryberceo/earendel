@@ -8,7 +8,11 @@ use sha2::{Digest, Sha256, Sha384, Sha512};
 
 use crate::WorkspaceError;
 
-pub const AUTHOR_NOTE: &str = "If useful for a 3D page, Earendel supplies the classic Three.js r128 and matching OrbitControls offline. Use <script src=\"earendel:three/r128/three.min.js\"></script>, then <script src=\"earendel:three/r128/OrbitControls.js\"></script> for THREE.OrbitControls.";
+pub const AUTHOR_NOTE: &str = "If useful for a 3D page, Earendel supplies the classic Three.js r128 and matching OrbitControls offline. Use <script src=\"vendor/three-r128/three.min.js\"></script>, then <script src=\"vendor/three-r128/OrbitControls.js\"></script> for THREE.OrbitControls (relative paths; Earendel puts the files in the project).";
+/// Where a project keeps the library files its pages name, beside them on disk: a page opened from
+/// the file system in any browser loads them by a relative path (live 2026-11-29: `earendel:three/…`
+/// left in a delivered page made it black outside Earendel).
+pub const LIBRARY_DIR: &str = "vendor/three-r128";
 const LICENSE: &str = include_str!("../assets/three-r128/LICENSE");
 const THREE: &[u8] = include_bytes!("../assets/three-r128/three.min.js");
 const CONTROLS: &[u8] = include_bytes!("../assets/three-r128/OrbitControls.js");
@@ -30,9 +34,18 @@ impl Script {
         }
     }
 
-    fn lookup(url: &str) -> Option<&'static Self> {
+    /// The pinned script `url` names in the page at `path`: an Earendel or pinned CDN address, or
+    /// the project's own copy in [`LIBRARY_DIR`] by a relative path.
+    fn lookup(url: &str, path: &str) -> Option<&'static Self> {
         static CORE: OnceLock<Script> = OnceLock::new();
         static ORBIT: OnceLock<Script> = OnceLock::new();
+        let local = resolve(path, url).and_then(|p| library(&p)).map(|(name, _)| name);
+        if local == Some("three.min.js") {
+            return Some(CORE.get_or_init(|| Self::new(THREE)));
+        }
+        if local == Some("OrbitControls.js") {
+            return Some(ORBIT.get_or_init(|| Self::new(CONTROLS)));
+        }
         match url.trim() {
             "earendel:three/r128/three.min.js"
             | "https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
@@ -69,15 +82,114 @@ impl Script {
     }
 }
 
+/// The library files a project keeps in [`LIBRARY_DIR`]: the scripts and their MIT notice.
+pub fn library_files() -> [(&'static str, &'static [u8]); 3] {
+    [("three.min.js", THREE), ("OrbitControls.js", CONTROLS), ("LICENSE", LICENSE.as_bytes())]
+}
+
+/// The library file at the project path `path`, if it is one.
+fn library(path: &str) -> Option<(&'static str, &'static [u8])> {
+    let name = path.strip_prefix(LIBRARY_DIR)?.strip_prefix('/')?;
+    library_files().into_iter().find(|(n, _)| *n == name)
+}
+
+/// Whether the project path is one of the library files: held apart from the sources, as the host
+/// places them and the model does not read or count them.
+pub fn is_library_file(path: &str) -> bool {
+    library(path).is_some()
+}
+
+/// The project path a relative `src` in the page at `page` names; None for an address with a
+/// scheme, an absolute one, a query or fragment, or one that leaves the project.
+fn resolve(page: &str, src: &str) -> Option<String> {
+    let src = src.trim();
+    if src.is_empty() || src.starts_with('/') || src.contains([':', '?', '#', '\\']) {
+        return None;
+    }
+    let mut parts: Vec<&str> = page.split('/').collect();
+    parts.pop();
+    for piece in src.split('/') {
+        match piece {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            piece => parts.push(piece),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+fn is_html(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"))
+}
+
+/// The page at `page` with each `earendel:three/r128/…` script address replaced by the relative
+/// path of the project's copy (None when nothing changed), and whether the page uses the library.
+pub fn localize(page: &str, source: &[u8]) -> (Option<Vec<u8>>, bool) {
+    if !is_html(page) || !source.windows(5).any(|s| s == b"three") {
+        return (None, false);
+    }
+    let up = "../".repeat(page.matches('/').count());
+    let (mut changed, mut uses) = (false, false);
+    let mut output = Vec::new();
+    let settings = Settings::new().append_element_content_handler(element!("script[src]", |el| {
+        let src = el.get_attribute("src").unwrap_or_default();
+        if let Some(name) = src.trim().strip_prefix("earendel:three/r128/") {
+            if library(&format!("{LIBRARY_DIR}/{name}")).is_some() {
+                el.set_attribute("src", &format!("{up}{LIBRARY_DIR}/{name}"))?;
+                (changed, uses) = (true, true);
+            }
+        } else if resolve(page, &src).is_some_and(|p| is_library_file(&p)) {
+            uses = true;
+        }
+        Ok(())
+    }));
+    let mut rewriter = HtmlRewriter::new(settings, |chunk: &[u8]| output.extend_from_slice(chunk));
+    if rewriter.write(source).and_then(|()| rewriter.end()).is_err() {
+        return (None, false);
+    }
+    (changed.then_some(output), uses)
+}
+
+impl crate::workspace::Workspace {
+    /// Before a delivery: every page's `earendel:three/…` address becomes the relative path of the
+    /// project's copy, and the library files are placed in [`LIBRARY_DIR`] when a page uses them, so
+    /// the delivered page works when its file is opened in any browser. The paths it wrote.
+    pub fn bring_libraries(&mut self) -> crate::workspace::Result<Vec<String>> {
+        let mut written = Vec::new();
+        let mut used = false;
+        for row in self.sources()? {
+            if !is_html(&row.path) {
+                continue;
+            }
+            let source = self.bytes(&row.path, false, self.source_file_limit())?;
+            let (rewritten, uses) = localize(&row.path, &source);
+            used |= uses;
+            if let Some(text) = rewritten.and_then(|bytes| String::from_utf8(bytes).ok()) {
+                self.write_file(&row.path, &text)?;
+                written.push(row.path);
+            }
+        }
+        if used {
+            for (name, bytes) in library_files() {
+                let path = format!("{LIBRARY_DIR}/{name}");
+                if self.bytes(&path, false, bytes.len() + 1).ok().as_deref() != Some(bytes) {
+                    self.atomic(&path, bytes, false, 0o644)?;
+                    written.push(path);
+                }
+            }
+        }
+        Ok(written)
+    }
+}
+
 /// A bounded, standalone output, identical to the source if it has no supported dependencies.
 pub fn package(path: &str, source: Vec<u8>, limit: usize) -> Result<Vec<u8>, WorkspaceError> {
     if source.len() > limit {
         return Err(WorkspaceError::FileTooLarge);
     }
-    let html = path.rsplit_once('.').is_some_and(|(_, ext)| {
-        ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm")
-    });
-    if !html || !source.windows(5).any(|s| s == b"three") {
+    if !is_html(path) || !source.windows(5).any(|s| s == b"three") {
         return Ok(source);
     }
     let mut size = source.len();
@@ -96,7 +208,7 @@ pub fn package(path: &str, source: Vec<u8>, limit: usize) -> Result<Vec<u8>, Wor
             return Ok(());
         }
         let src = el.get_attribute("src").unwrap_or_default();
-        let Some(script) = Script::lookup(&src) else {
+        let Some(script) = Script::lookup(&src, path) else {
             return Ok(());
         };
         if el
@@ -210,6 +322,20 @@ mod tests {
     }
 
     const PIN: &str = "https://unpkg.com/three@0.128.0/build/three.min.js";
+
+    /// The project's own copy is inlined only where the relative path names it from that page.
+    #[test]
+    fn the_projects_copy_is_found_relative_to_the_page() {
+        for (page, src) in [("index.html", "vendor/three-r128/three.min.js"), ("index.html", "./vendor/three-r128/three.min.js"), ("a/b.html", "../vendor/three-r128/three.min.js")] {
+            let out = package(page, format!("<script src='{src}'></script>").into_bytes(), 2_000_000).unwrap();
+            assert!(std::str::from_utf8(&out).unwrap().contains("data:text/javascript;base64,"), "{page} {src}");
+        }
+        for (page, src) in [("a/b.html", "vendor/three-r128/three.min.js"), ("index.html", "../vendor/three-r128/three.min.js"), ("index.html", "/vendor/three-r128/three.min.js"), ("index.html", "vendor/three-r128/three.min.js?v=1"), ("index.html", "vendor/three-r128/LICENSE")] {
+            let html = format!("<script src='{src}'></script>");
+            assert_eq!(package(page, html.clone().into_bytes(), 2_000_000).unwrap(), html.as_bytes(), "{page} {src}");
+        }
+        assert!(is_library_file("vendor/three-r128/OrbitControls.js") && !is_library_file("vendor/three-r128/other.js") && !is_library_file("x/vendor/three-r128/three.min.js"));
+    }
 
     #[test]
     fn matches_only_the_pinned_classic_script_element() {

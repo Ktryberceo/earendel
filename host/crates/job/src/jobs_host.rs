@@ -264,6 +264,11 @@ pub trait Workspace {
     fn remove_output(&self, path: &str) -> JR<()>;
     fn write_output(&self, path: &str, data: &Value) -> JR<()>;
     fn remove_stray_outputs(&self) -> JR<Value>;
+    /// Before a delivery: a page's `earendel:three/…` address becomes the relative path of the
+    /// project's own copy, placed beside it (sandbox `bring_libraries`). The paths written.
+    fn bring_libraries(&self) -> JR<Value> {
+        Ok(json!([]))
+    }
     fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value>;
     fn package_app(&self) -> JR<()>;
     fn export_zip(&self) -> JR<Value>;

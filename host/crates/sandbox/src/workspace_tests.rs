@@ -2097,3 +2097,86 @@ fn a_worker_outside_the_process_group_keeps_its_run_alive() {
     let ran = workspace.run_shell(Some("python3 work.py"), None, f64::INFINITY, &crate::runs::Input::None).unwrap();
     assert!(ran.ok && ran.stdout.contains("done"), "{ran:?}");
 }
+
+/// Opens `page` as a browser does from the file system, in Node: each `<script src>` is read from
+/// the disk relative to the page (an address with a scheme cannot load) and every script runs in
+/// one global. Prints `document.title`, or the first failure.
+const OPEN_FROM_DISK: &str = r#"
+const fs = require('fs'), path = require('path'), vm = require('vm');
+const page = process.argv[2], html = fs.readFileSync(page, 'utf8');
+const context = vm.createContext({ document: { title: '' } });
+try {
+  for (const m of html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)) {
+    const src = (m[1].match(/src\s*=\s*["']([^"']+)["']/) || [])[1];
+    if (src !== undefined && /^[a-z][a-z0-9+.-]*:|^\/\//i.test(src)) throw new Error('cannot load ' + src);
+    vm.runInContext(src === undefined ? m[2] : fs.readFileSync(path.join(path.dirname(page), src), 'utf8'), context);
+  }
+  console.log(context.document.title);
+} catch (e) { console.log('failed: ' + e.message); }
+"#;
+
+/// Live 2026-11-29 (prova-dal-vivo J1, the ringed planet): the page worked in Earendel's side
+/// browser, but its index.html, opened in an ordinary browser as the delivery says, was black: it
+/// named `earendel:three/…`, an address only the host's packager understands. A delivered page now
+/// carries the library as a real file of the project, named by a relative path; the files are held
+/// apart from the sources (603 KB would pass the size of one source and fill the model's listing).
+#[test]
+fn a_page_naming_an_earendel_library_is_delivered_with_the_file_inside() {
+    let temp = Temp::new();
+    let mut ws = open(&temp.0.join("planet"));
+    let root = temp.0.join("planet");
+    let top = r#"<!doctype html><title>t</title><script src="earendel:three/r128/three.min.js"></script><script src='earendel:three/r128/OrbitControls.js'></script><script>document.title = THREE.REVISION + typeof THREE.OrbitControls</script>"#;
+    let nested = r#"<!doctype html><script src="earendel:three/r128/three.min.js"></script><script>document.title = THREE.REVISION</script>"#;
+    let note = "earendel:three/r128/three.min.js is not a page\n";
+    ws.write_file("index.html", top).unwrap();
+    ws.write_file("pages/moon.html", nested).unwrap();
+    ws.write_file("notes.txt", note).unwrap();
+    let brought = ws.bring_libraries().unwrap();
+    for path in ["index.html", "pages/moon.html", "vendor/three-r128/three.min.js", "vendor/three-r128/OrbitControls.js"] {
+        assert!(brought.iter().any(|p| p == path), "{path} in {brought:?}");
+    }
+    let raw = |p: &str| std::fs::read(root.join(p)).unwrap();
+    let page = String::from_utf8(raw("index.html")).unwrap();
+    let moon = String::from_utf8(raw("pages/moon.html")).unwrap();
+    assert!(page.contains(r#"src="vendor/three-r128/three.min.js""#) && page.contains(r#"src="vendor/three-r128/OrbitControls.js""#), "{page}");
+    assert!(moon.contains(r#"src="../vendor/three-r128/three.min.js""#), "{moon}");
+    for text in [&page, &moon] {
+        assert!(!text.contains("earendel:") && !text.contains("http"), "nothing refers to earendel: or the network: {text}");
+    }
+    assert_eq!(raw("notes.txt"), note.as_bytes(), "only pages are rewritten");
+    for (name, bytes) in crate::offline_html::library_files() {
+        assert_eq!(raw(&format!("vendor/three-r128/{name}")), bytes, "{name}");
+    }
+    let listed: Vec<String> = ws.sources().unwrap().into_iter().map(|row| row.path).collect();
+    assert_eq!(listed, ["index.html", "notes.txt", "pages/moon.html"], "the library is not a source");
+    // Opened from the file system, as a person opens the delivered file.
+    if let Some(node) = crate::workspace::which("node") {
+        let runner = temp.0.join("open-from-disk.js");
+        std::fs::write(&runner, OPEN_FROM_DISK).unwrap();
+        for (file, title) in [("index.html", "128function"), ("pages/moon.html", "128")] {
+            let out = std::process::Command::new(&node).arg(&runner).arg(root.join(file)).output().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), title, "{file}: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        // The check itself: the old page, opened from disk, cannot load.
+        std::fs::write(temp.0.join("old.html"), top).unwrap();
+        let out = std::process::Command::new(&node).arg(&runner).arg(temp.0.join("old.html")).output().unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).starts_with("failed: cannot load earendel:"));
+    } else {
+        eprintln!("SKIPPED (open from disk): node unavailable");
+    }
+    // Earendel's own exits still serve one standalone page.
+    let served = String::from_utf8(crate::offline_html::package("pages/moon.html", moon.clone().into_bytes(), crate::MAX_ARCHIVE_BYTES).unwrap()).unwrap();
+    assert!(served.contains("data:text/javascript;base64,") && !served.contains("vendor/three-r128"), "the served copy stands alone");
+    // Once in place, nothing changes; a page written with the relative path gets the files too.
+    assert!(ws.bring_libraries().unwrap().is_empty());
+    let mut fresh = open(&temp.0.join("fresh"));
+    let told = r#"<!doctype html><script src="vendor/three-r128/three.min.js"></script>"#;
+    fresh.write_file("index.html", told).unwrap();
+    let brought = fresh.bring_libraries().unwrap();
+    assert!(!brought.iter().any(|p| p == "index.html") && brought.iter().any(|p| p == "vendor/three-r128/three.min.js"), "{brought:?}");
+    assert_eq!(std::fs::read(temp.0.join("fresh/index.html")).unwrap(), told.as_bytes());
+    // A project whose pages use no library gets nothing.
+    let mut plain = open(&temp.0.join("plain"));
+    plain.write_file("index.html", "<!doctype html><p>three little pigs</p>").unwrap();
+    assert!(plain.bring_libraries().unwrap().is_empty() && !temp.0.join("plain/vendor").exists());
+}

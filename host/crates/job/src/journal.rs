@@ -811,6 +811,9 @@ impl Workspace for Journaled<'_> {
     fn remove_stray_outputs(&self) -> JR<Value> {
         self.inner.remove_stray_outputs()
     }
+    fn bring_libraries(&self) -> JR<Value> {
+        self.inner.bring_libraries()
+    }
     fn install_package(&self, name: &Value, ecosystem: &Value) -> JR<Value> {
         self.inner.install_package(name, ecosystem)
     }

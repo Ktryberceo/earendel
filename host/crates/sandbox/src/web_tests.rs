@@ -372,6 +372,22 @@ fn incomplete_sources_carry_the_pinned_scripts_too() {
     assert_eq!(exported.sources[0].2, crate::workspace::digest(html.as_bytes()), "the report lists the authored source");
 }
 
+// Live 2026-11-29 (prova-dal-vivo J1): the model is told to name the project's copy of the library by
+// a relative path. Earendel's side browser shows that page before and after the copy is placed.
+#[test]
+fn a_page_naming_the_projects_library_copy_runs_in_the_host_browser() {
+    let temp = Temp::new();
+    let Some(mut ws) = open(&temp.0) else { return };
+    let html = r#"<!doctype html><title>t</title><script src="vendor/three-r128/three.min.js"></script><script src="vendor/three-r128/OrbitControls.js"></script><script>document.title = THREE.REVISION + typeof THREE.OrbitControls</script>"#;
+    ws.write_file("index.html", html).unwrap();
+    for round in ["before", "after"] {
+        let result = ws.check_web("", &json!([]), None).unwrap();
+        assert_eq!((result["ok"].clone(), result["title"].clone()), (json!(true), json!("128function")), "{round}: {result}");
+        assert!(!ws.bring_libraries().unwrap().is_empty() || round == "after");
+    }
+    assert!(temp.0.join("vendor/three-r128/three.min.js").is_file());
+}
+
 /// Replays a delivered page through the host's browser check, for evidence (not a gate):
 /// `EARENDEL_REPLAY_PAGE=<file.html> EARENDEL_REPLAY_STEPS='<json steps>' cargo test -p earendel-sandbox
 /// --lib replay_a_page -- --ignored --nocapture`.

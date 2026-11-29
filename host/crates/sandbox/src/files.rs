@@ -182,6 +182,10 @@ impl Workspace {
         names.sort();
         for name in names {
             let path = join(&relative, &name);
+            // The library copies the host places beside a page are not sources (offline_html).
+            if crate::offline_html::is_library_file(&path) {
+                continue;
+            }
             parts(&path, false)?;
             let payload = self.root.read(&path, false)?;
             if std::str::from_utf8(&payload).is_err() {
@@ -239,7 +243,7 @@ impl Workspace {
         let limit = self.source_file_limit() as u64;
         for name in names {
             let path = join(&relative, &name);
-            if parts(&path, false).is_err() {
+            if parts(&path, false).is_err() || crate::offline_html::is_library_file(&path) {
                 continue;
             }
             let full = base.join(&name);
