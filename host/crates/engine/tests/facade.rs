@@ -1372,6 +1372,30 @@ fn a_timed_out_model_whose_unload_was_refused_is_unloaded_on_a_later_try() {
     assert!(ps["models"].as_array().unwrap().is_empty(), "{ps}");
 }
 
+/// Audit 2026-11-29 (#12), the paths that make room without asking the policy first (no plan: only
+/// what macOS reads): an explicit preload and a `/v1` request whose room a refused unload did not
+/// free are answered 503 with what happened and what to do, and never load beside the model that
+/// stayed. Before, make_room ignored the refusal and the router loaded Heavy beside Light.
+#[test]
+fn a_preload_or_passthrough_whose_room_a_refused_unload_did_not_free_is_refused() {
+    let w = world_with(vec!["qwen3.5-9b", "refuse-unload:qwen3.5-9b"], |c| {
+        // Heavy's 25.35 GB and the margin do not fit in 20 GB beside Light: Light is sent away.
+        c.available_memory = Some(Arc::new(|| Some(20.0)));
+    });
+    let calls = |path: &str, model: &str| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == path && b["model"] == model).count();
+    let (status, body) = request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(calls("/models/unload", "qwen3.5-9b"), 1, "Light was asked to leave");
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("HTTP 500") && text.contains("Riprova"), "what happened and what to do: {text}");
+    assert_eq!(calls("/models/load", "qwen3.6-35b-coding"), 0, "Heavy never loads beside the Light that stayed");
+    let (status, body) = request(w.port, "POST", "/v1/chat/completions", Some(json!({"model": "qwen3.6:35b-coding", "messages": [{"role": "user", "content": "x"}]})));
+    let text = String::from_utf8_lossy(&body).to_string();
+    assert_eq!(status, 503, "{text}");
+    assert!(text.contains("Riprova"), "{text}");
+    assert!(!w.seen.lock().unwrap().iter().any(|(_, p, b)| p == "/v1/chat/completions" && b["model"] == "qwen3.6-35b-coding"), "nor answers through the router");
+}
+
 /// Live test final15: six web searches in a row and Open WebUI's "Tool-call limit reached" instead
 /// of an answer. After four rounds of tool calls in one turn the model is asked without tools.
 #[test]

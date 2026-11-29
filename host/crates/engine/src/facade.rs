@@ -974,22 +974,22 @@ fn keep_forever(inner: &Inner, id: &str) {
 
 /// Before `id` is used by a caller that did not ask [`crate::policy::Policy::admit`]: the idle models
 /// the policy sends away so it fits ([`crate::policy::Policy::room_for`]), none when it cannot fit.
-fn make_room(inner: &Inner, id: &str, explicit: bool) {
+/// Err when one of them did not leave ([`send_away`], audit 2026-11-29 #12): `id` must not load
+/// beside it, so the caller refuses its request (or skips its load) with the sentence.
+fn make_room(inner: &Inner, id: &str, explicit: bool) -> Result<(), String> {
     if inner.cfg.memory_budget_gb.is_none() && inner.cfg.available_memory.is_none() {
-        return;
+        return Ok(());
     }
-    let Ok(models) = router_models(inner) else { return };
+    let Ok(models) = router_models(inner) else { return Ok(()) };
     if models.iter().any(|(m, s)| m == id && in_memory(s)) {
-        return;
+        return Ok(());
     }
     if inner.light_held.load(Ordering::SeqCst) && is_light(inner, id) {
         eprintln!("[earendel-engine] {id} loaded on request during a job (a chat message)");
     }
     let v = view(inner, &models);
     let leave = inner.policy.lock().unwrap_or_else(|e| e.into_inner()).room_for(&v, id, explicit);
-    // A caller that did not ask the policy first: a refusal is in engine.log and the model that
-    // stayed still counts as loaded; the router decides about this load as it would without room.
-    let _ = send_away(inner, &v, id, &leave);
+    send_away(inner, &v, id, &leave)
 }
 
 /// macOS's memory pressure held at "warn" or worse for [`FacadeConfig::pressure_hold`]: an idle
@@ -1405,32 +1405,49 @@ struct InFlight<'a> {
 }
 
 impl<'a> InFlight<'a> {
-    fn new(inner: &'a Inner, id: &str, requested: &Value) -> InFlight<'a> {
+    fn new(inner: &'a Inner, id: &str, requested: &Value) -> Result<InFlight<'a>, String> {
         InFlight::enter(inner, id, requested, false)
     }
 
     /// A preload: the person asked for this model, so it may send Heavy away ([`make_room`]).
-    fn preload(inner: &'a Inner, id: &str, requested: &Value) -> InFlight<'a> {
+    fn preload(inner: &'a Inner, id: &str, requested: &Value) -> Result<InFlight<'a>, String> {
         InFlight::enter(inner, id, requested, true)
     }
 
-    fn enter(inner: &'a Inner, id: &str, requested: &Value, explicit: bool) -> InFlight<'a> {
+    /// Err when a model sent away to make room for `id` did not leave ([`make_room`]): nothing is
+    /// marked, and the caller must not use `id` (the router would load it beside that model).
+    fn enter(inner: &'a Inner, id: &str, requested: &Value, explicit: bool) -> Result<InFlight<'a>, String> {
         wait_for_step_down(inner, id);
         touch_jobs(inner);
-        {
+        let (fresh, used_before) = {
             let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+            let fresh = !keep.contains_key(id);
             let k = keep.entry(id.into()).or_default();
             k.inflight += 1;
-            k.last_used = Some(Instant::now());
-        }
+            (fresh, k.last_used.replace(Instant::now()))
+        };
         {
             let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
             choose_slots(inner, id);
-            make_room(inner, id, explicit);
+            if let Err(why) = make_room(inner, id, explicit) {
+                eprintln!("[earendel-engine] {id} not used: {why}");
+                // The mark undone as it was: no deadline set, no keep left for a model never used.
+                let mut keep = inner.keep.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(k) = keep.get_mut(id) {
+                    k.inflight = k.inflight.saturating_sub(1);
+                    if k.inflight == 0 {
+                        k.last_used = used_before;
+                    }
+                    if fresh && k.inflight == 0 && !k.forever && k.deadline.is_none() {
+                        keep.remove(id);
+                    }
+                }
+                return Err(why);
+            }
             // The router loads it with this request if it is not loaded.
             inner.unloaded_at.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         }
-        InFlight { inner, id: id.into(), keep: keep_alive(requested) }
+        Ok(InFlight { inner, id: id.into(), keep: keep_alive(requested) })
     }
 }
 
@@ -2298,7 +2315,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
             // A resident that does not fit now is loaded by [`rewarm`] once it does.
             "deferred"
         } else {
-            let guard = InFlight::preload(inner, &id, &body["keep_alive"]);
+            let guard = match InFlight::preload(inner, &id, &body["keep_alive"]) {
+                Ok(g) => g,
+                Err(why) => return Response::error(503, &why),
+            };
             if let Err(e) = load(inner, &id) {
                 drop(guard);
                 return Response::error(500, &e);
@@ -2367,7 +2387,10 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     let bounded_here = translate::default_cap(&body, &r.params);
     let say_cut = bounded_here && body["format"].is_null();
     let limit = bounded_here.then_some(inner.cfg.answer_time_limit);
-    let guard = InFlight::enter(inner, &id, &body["keep_alive"], explicit && id == r.entry.router_id());
+    let guard = match InFlight::enter(inner, &id, &body["keep_alive"], explicit && id == r.entry.router_id()) {
+        Ok(g) => g,
+        Err(why) => return Response::error(503, &why),
+    };
     // The chat this request continues; its saved slot is restored if the model holds another one.
     // Every slot busy (a job's turn writing): it waits here for one, while the caller stays, so the
     // chat in that slot is saved before this one replaces it (collaudo 2026-11-25, `slots`).
@@ -2623,7 +2646,10 @@ fn prewarm_local(inner: &Arc<Inner>, name: &str, id: &str, body: &Value, request
     }
     let waited = asked.elapsed().as_secs_f64();
     eprintln!("[earendel-engine] prewarm {id}: starts reading after {waited:.1} s waiting for the engine");
-    let guard = InFlight::new(inner, id, &body["keep_alive"]);
+    let guard = match InFlight::new(inner, id, &body["keep_alive"]) {
+        Ok(g) => g,
+        Err(why) => return done(&format!("not read ahead: {why}")),
+    };
     let chat = inner.cfg.slots.as_ref().and_then(|c| {
         c.acquire_start(inner.cfg.router_port, id, &request).map(|lease| {
             if let Some(what) = &lease.note {
@@ -2825,7 +2851,10 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
         Ok(v) => v,
         Err(e) => return Response::error(400, &e),
     };
-    let _guard = InFlight::new(inner, &id, &body["keep_alive"]);
+    let _guard = match InFlight::new(inner, &id, &body["keep_alive"]) {
+        Ok(g) => g,
+        Err(why) => return Response::error(503, &why),
+    };
     // A whole document's pieces on the CPU take longer than a command (final22: the 30 s of a
     // command cut the embedding twice, "os error 35", and the attached file was never indexed).
     let within = WAIT_LIMIT;
@@ -3208,11 +3237,16 @@ fn background(inner: &Arc<Inner>, stop: &AtomicBool) {
                     eprintln!("[earendel-engine] {} downloaded; it loads once it fits in the memory available", e.name);
                 } else if inner.cfg.warm_after_download.contains(&e.name) {
                     let id = e.router_id();
-                    let guard = InFlight::new(inner, &id, &json!(-1));
-                    if let Err(err) = load(inner, &id) {
-                        eprintln!("[earendel-engine] {} downloaded, not loaded: {err}", e.name);
+                    match InFlight::new(inner, &id, &json!(-1)) {
+                        Ok(guard) => {
+                            if let Err(err) = load(inner, &id) {
+                                eprintln!("[earendel-engine] {} downloaded, not loaded: {err}", e.name);
+                            }
+                            drop(guard);
+                        }
+                        // Its next request loads it, once the model that stayed has left.
+                        Err(why) => eprintln!("[earendel-engine] {} downloaded, not loaded now: {why}", e.name),
                     }
-                    drop(guard);
                 }
             }
             Err(err) if err == crate::pull::PAUSED => {}
@@ -3592,7 +3626,10 @@ fn passthrough(inner: &Arc<Inner>, req: &Request) -> Response {
             }
         }
     }
-    let guard = id.as_ref().map(|i| InFlight::new(inner, i, &Value::Null));
+    let guard = match id.as_ref().map(|i| InFlight::new(inner, i, &Value::Null)).transpose() {
+        Ok(g) => g,
+        Err(why) => return Response::error(503, &why),
+    };
     let sent = match router_send(inner, &req.method, &req.target, (!body.is_empty()).then_some(&body[..])) {
         Ok(s) => s,
         Err(e) => return Response::error(500, &format!("llama-server: {e}")),
