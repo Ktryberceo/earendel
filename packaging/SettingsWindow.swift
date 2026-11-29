@@ -1246,7 +1246,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                 self.sayOffer(offer.file, levelChangeText(value, level: level, model: offer.name))
                 self.refreshModels()
             } else {
-                self.sayOffer(offer.file, L("Non scelto: \(value?["error"] as? String ?? "errore \(code)")"), problem: true)
+                self.sayOffer(offer.file, levelUseFailure(code, value), problem: true)
+                // No reply at all: the engine may still have saved the choice, so the page reads it again.
+                if code == 0 { self.refreshModels() }
             }
         }
     }

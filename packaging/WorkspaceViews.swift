@@ -9,18 +9,34 @@ private let hostURL = URL(string: "http://127.0.0.1:47321")!
 /// Authenticated JSON requests to the local host.
 final class WorkspaceClient {
     var token = ""
-    private let session: URLSession = {
+    private let session = WorkspaceClient.session(timeout: 8)
+    /// «Usa per» and reading a GGUF: the engine measures the file with its own llama-server first
+    /// (up to 120 s, role_files.rs), so these wait for it; everything else stays at 8 s.
+    private let measuringSession = WorkspaceClient.session(timeout: WorkspaceClient.timeout(for: "/earendel/models/use"))
+    private static let measuring: Set<String> = ["/earendel/models/use", "/earendel/models/inspect"]
+
+    /// How long a request to `path` waits for the host (audit 2026-11-29: «Non scelto: errore 0»
+    /// after 8 s while the engine was still measuring, then saved the choice anyway).
+    static func timeout(for path: String) -> TimeInterval {
+        measuring.contains(path) ? 160 : 8
+    }
+
+    private static func session(timeout: TimeInterval) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForRequest = timeout
         return URLSession(configuration: configuration)
-    }()
+    }
+
+    private func session(for path: String) -> URLSession {
+        Self.measuring.contains(path) ? measuringSession : session
+    }
 
     func request(_ method: String, _ path: String, completion: @escaping (Int, [String: Any]?) -> Void) {
         guard let url = URL(string: path, relativeTo: hostURL) else { return completion(0, nil) }
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        session.dataTask(with: request) { data, response, _ in
+        session(for: path).dataTask(with: request) { data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let value = data.flatMap { bytes -> [String: Any]? in
                 guard bytes.count <= 4_194_304 else { return nil }
@@ -35,7 +51,7 @@ final class WorkspaceClient {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        session.dataTask(with: request) { data, response, _ in
+        session(for: path).dataTask(with: request) { data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let value = data.flatMap { bytes -> [[String: Any]]? in
                 guard bytes.count <= 4_194_304 else { return nil }
@@ -53,7 +69,7 @@ final class WorkspaceClient {
         request.httpBody = data
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        session.dataTask(with: request) { data, response, _ in
+        session(for: path).dataTask(with: request) { data, response, _ in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             let value = data.flatMap { bytes -> [String: Any]? in
                 guard bytes.count <= 4_194_304 else { return nil }

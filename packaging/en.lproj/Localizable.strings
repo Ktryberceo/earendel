@@ -955,6 +955,7 @@
 "Si rimuove appena finisce il lavoro in corso; intanto Arc %@ torna al modello di Arc." = "It is removed as soon as the current job finishes; meanwhile Arc %@ goes back to Arc’s model.";
 "Rimosso: liberati %@." = "Removed: %@ freed.";
 "Non scelto: %@" = "Not chosen: %@";
+"Il motore non ha risposto in tempo: rileggo i modelli in uso." = "The engine did not answer in time: reading the models in use again.";
 "Non salvato: riprova." = "Not saved: try again.";
 "Incluso" = "Included";
 "Incluso in Earendel" = "Included in Earendel";
