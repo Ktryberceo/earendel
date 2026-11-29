@@ -389,7 +389,10 @@ pub async fn build(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64)
     kept.dedup();
     let names = kept.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
     let detail = if second.get("ok") == Some(&json!(true)) {
-        format!("The first builder ran out of thinking budget; a second one built only {} and it is merged. Write {} yourself.",
+        // The first builder's drafts of the files left to Arc may already be in the project.
+        let drafts: Vec<&str> = get(&first, "kept").as_array().into_iter().flatten().filter_map(Value::as_str).filter(|p| !smaller.allows(p)).collect();
+        let drafts = if drafts.is_empty() { String::new() } else { format!(" The first builder's drafts are in the project ({}): finish from them.", drafts.join(", ")) };
+        format!("The first builder ran out of thinking budget; a second one built only {} and it is merged. Write {} yourself.{drafts}",
                 smaller.files.join(", "), left.join(", "))
     } else if kept.is_empty() {
         format!("The first builder ran out of thinking budget, and a second one on {} did not finish it either. Write the part yourself.", smaller.files.join(", "))
@@ -426,28 +429,8 @@ async fn build_once(job: &Job, h: &Host<'_>, task: String, part: Part, turn: i64
         }
     };
     agent.close(Ok(&result));
-    let merged = get(&result, "merged").clone();
     let check_ok = get(get(&result, "check"), "ok").clone();
-    agent.outcome(&match (result.get("ok") == Some(&json!(true)), merged.as_array()) {
-        (true, Some(paths)) => format!(
-            "Unito: {} \u{b7} verifica superata",
-            paths.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
-        ),
-        // Not merged: the panel says whether the part's files were left in the project all the same.
-        _ => {
-            let kept = get(&result, "kept").as_array().is_some_and(|k| !k.is_empty());
-            let fate = if kept { "file lasciati nel progetto" } else { "non unito" };
-            match result.get("reason").and_then(Value::as_str) {
-                Some("part_check_failed") => format!("Verifica della parte non superata: {fate}"),
-                Some("merge_conflict") => format!("In conflitto con il progetto: {fate}"),
-                Some(crate::agent_board::STOPPED_REASON) => "Fermato dalla persona".to_string(),
-                Some(BUDGET_REASON) => format!("Ragionamento troppo lungo: {fate}"),
-                Some(other) if kept => format!("{other}: {fate}"),
-                Some(other) => other.to_string(),
-                None => String::new(),
-            }
-        }
-    });
+    agent.outcome(&part_outcome(&result));
     let mut row = dict(vec![
         ("step", json!(turn)),
         ("phase", s("delegate")),
@@ -576,6 +559,27 @@ async fn build_in_copy(
     Ok((out, turns))
 }
 
+/// The Agenti panel's line for a part: merged, or why not and whether its files were left in the
+/// project all the same. In Earendel's language.
+pub fn part_outcome(result: &Value) -> String {
+    let pick = earendel_i18n::pick;
+    if let (true, Some(paths)) = (result.get("ok") == Some(&json!(true)), get(result, "merged").as_array()) {
+        let names = paths.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+        return format!("{} {names} \u{b7} {}", pick("Unito:", "Merged:"), pick("verifica superata", "check passed"));
+    }
+    let kept = get(result, "kept").as_array().is_some_and(|k| !k.is_empty());
+    let fate = if kept { pick("file lasciati nel progetto", "files left in the project") } else { pick("non unito", "not merged") };
+    match result.get("reason").and_then(Value::as_str) {
+        Some("part_check_failed") => format!("{}: {fate}", pick("Verifica della parte non superata", "The part's check failed")),
+        Some("merge_conflict") => format!("{}: {fate}", pick("In conflitto con il progetto", "In conflict with the project")),
+        Some(crate::agent_board::STOPPED_REASON) => pick("Fermato dalla persona", "Stopped by you").to_string(),
+        Some(BUDGET_REASON) => format!("{}: {fate}", pick("Ragionamento troppo lungo", "Reasoning too long")),
+        Some(_) if kept => format!("{}: {fate}", pick("Non finita", "Not finished")),
+        Some(other) => other.to_string(),
+        None => String::new(),
+    }
+}
+
 /// The files a builder changed in its copy, sorted by what may become of them in the project.
 #[derive(Debug, Default, PartialEq)]
 pub struct Changes {
@@ -641,7 +645,7 @@ fn handed_back_detail(reason: &str, changes: &Changes, check_ok: bool) -> String
     let kept = changes.clean.join(", ");
     match (reason, check_ok) {
         ("part_check_failed", _) => format!("{what} Its files are in the project as it left them ({kept}): fix them there and run the check again."),
-        (_, true) => format!("{what} Its files are in the project as it left them ({kept}) and the part's check passes on them: finish the part from there."),
+        (_, true) => format!("{what} Its files are in the project as it left them ({kept}); the part's check passed in the builder's copy: finish the part from there."),
         (_, false) => format!("{what} Its files are in the project as it left them ({kept}) and the part's check fails on them (see output): fix them there and run the check again."),
     }
 }

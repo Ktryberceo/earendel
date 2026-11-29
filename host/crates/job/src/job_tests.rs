@@ -2635,6 +2635,20 @@ fn a_builder_that_never_reports_keeps_what_it_wrote() {
     assert!(result.get("merged").is_none());
 }
 
+/// The Agenti panel's line for a part, in English first and in Italian: a part stopped early with its
+/// files kept says so in words, never as a raw reason code.
+#[test]
+fn the_panel_says_what_became_of_a_part_in_the_persons_language() {
+    use crate::developer_builder::part_outcome;
+    let kept = json!({"ok": false, "reason": "subagent_no_report", "kept": ["a.py"]});
+    let failed = json!({"ok": false, "reason": "part_check_failed", "kept": []});
+    let merged = json!({"ok": true, "merged": ["a.py", "tests/test_a.py"]});
+    let english = earendel_i18n::in_english(|| [&kept, &failed, &merged].map(part_outcome));
+    assert_eq!(english, ["Not finished: files left in the project", "The part's check failed: not merged", "Merged: a.py, tests/test_a.py \u{b7} check passed"]);
+    let italian = { earendel_i18n::FORCED.with(|f| f.set(Some(false))); let out = part_outcome(&kept); earendel_i18n::FORCED.with(|f| f.set(None)); out };
+    assert_eq!(italian, "Non finita: file lasciati nel progetto");
+}
+
 /// What goes into the project from a part that is not merged: only its own files, and only those
 /// nobody changed in the project meanwhile; a file it deleted stays.
 #[test]
@@ -2832,6 +2846,24 @@ fn a_builder_out_of_thinking_budget_is_retried_once_on_a_smaller_part() {
                (json!(true), json!(["fiscal.py"]), json!(["fiscal.py"]), json!(true)), "{rows:?}");
     assert!(ws.files.lock().unwrap().contains_key("fiscal.py"));
     assert!(chat.parts.lock().unwrap()[0].1.is_empty(), "the second builder used the rest of the script");
+}
+
+/// The first builder's drafts of the files left to Arc are in the project: Arc reads that it finishes
+/// them, not that it writes them from nothing.
+#[test]
+fn after_a_smaller_retry_arc_reads_where_the_first_builders_drafts_are() {
+    let ws = builder_ws(&[]);
+    let chat = Parts::new(vec![], vec![("Write fiscal.py", vec![
+        turn(vec![call("write_file", json!({"path": "tests/test_fiscal.py", "content": "import unittest\n"}))]),
+        json!({"error": "thinking_budget"}),
+        turn(vec![call("write_file", json!({"path": "fiscal.py", "content": "def valid(code):\n    return len(code) == 16\n"}))]),
+        turn(vec![call("report", json!({"result": "fiscal.py: valid(code)."}))]),
+    ])]);
+    let result = build_directly(&ws, &chat, "Write fiscal.py with valid(code).", &["fiscal.py", "tests/test_fiscal.py"]);
+    assert_eq!((result["ok"].clone(), result["merged"].clone()), (json!(true), json!(["fiscal.py"])), "{result}");
+    let detail = result["detail"].as_str().unwrap();
+    assert!(detail.contains("Write tests/test_fiscal.py yourself. The first builder's drafts are in the project (tests/test_fiscal.py)"), "{detail}");
+    assert_eq!(ws.files.lock().unwrap().get("tests/test_fiscal.py").map(String::as_str), Some("import unittest\n"));
 }
 
 /// The smaller part: sources without tests, compiled as the check; nothing smaller than one file.
