@@ -674,8 +674,6 @@
 "Nuova sessione (⌘N)" = "New session (⌘N)";
 "Sessioni aperte" = "Open sessions";
 "Tab %@ di %@" = "Tab %@ of %@";
-"Nascondi file e terminale" = "Hide files and terminal";
-"Mostra file e terminale" = "Show files and terminal";
 "Bordo del terminale" = "Terminal edge";
 "Bordo della barra laterale" = "Sidebar edge";
 "Bordo del pannello file e terminale" = "Files and terminal panel edge";
@@ -1626,7 +1624,7 @@
 "Sviluppo" = "Develop";
 "Concentrato" = "Focus";
 "Sessioni e chat, per parlare con Arc." = "Sessions and chat, to talk with Arc.";
-"Sessioni, chat, file a destra e terminale in basso a tutta larghezza." = "Sessions, chat, files on the right and a full-width terminal at the bottom.";
+"Sessioni, chat e strumenti del progetto nel pannello a destra." = "Sessions, chat and project tools in the right panel.";
 "Solo la chat; le sessioni si riaprono dalla barra." = "Only the chat; the sessions reopen from the bar.";
 "scelto" = "chosen";
 "Ciao, sono Arc. Lavoro su questo Mac, anche senza internet. Come ti chiami, e come vuoi che ti chiami?" = "Hi, I’m Arc. I work on this Mac, even without the internet. What’s your name, and what should I call you?";
@@ -1745,8 +1743,6 @@
 "Ricetta da una consegna confermata" = "Recipe from a confirmed delivery";
 "lavoro %@" = "job %@";
 "«%@» non verrà più data ai lavori simili. Non si può annullare." = "“%@” will no longer be given to similar jobs. This cannot be undone.";
-"Nascondi il pannello in basso" = "Hide the bottom panel";
-"Mostra il pannello in basso" = "Show the bottom panel";
 
 "Earendel non può usare il microfono: consentilo in Impostazioni di Sistema → Privacy e sicurezza → Microfono." = "Earendel cannot use the microphone: allow it in System Settings → Privacy & Security → Microphone.";
 "Registrazione non riuscita: %@" = "Recording failed: %@";
@@ -1961,8 +1957,6 @@
 "Portachiavi non disponibile: nessun cookie importato." = "Keychain not available: no cookie imported.";
 "1 cookie importato." = "1 cookie imported.";
 "%@ cookie importati." = "%@ cookies imported.";
-"Nascondi il browser" = "Hide the browser";
-"Apri il browser" = "Open the browser";
 "Contesto 256K pieno" = "Full 256K context";
 "Vede le immagini" = "Sees images";
 "In uso: %@" = "In use: %@";
@@ -2093,3 +2087,16 @@
 "Generazione precedente; prezzi doppi da 200.000 token." = "Previous generation; double prices from 200,000 tokens.";
 "Più economico; prezzi doppi da 200.000 token." = "Cheaper; double prices from 200,000 tokens.";
 "Per il codice; prezzi doppi da 200.000 token." = "For code; double prices from 200,000 tokens.";
+
+"Modifiche" = "Changes";
+
+"Attività in background" = "Background activity";
+
+"Pannelli" = "Panels";
+
+"Nessuna modifica" = "No changes";
+
+"Browser" = "Browser";
+
+"Nascondi il pannello laterale" = "Hide side panel";
+"Mostra il pannello laterale" = "Show side panel";

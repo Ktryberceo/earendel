@@ -42,7 +42,7 @@ class AgentsPanelWiring(unittest.TestCase):
         self.assertNotIn('packaging/AgentsPanelCheck.swift', sources)  # its own @main
         window = (PACKAGING / 'EarendelWindow.swift').read_text()
         self.assertIn('url?.path == "/earendel/open-agents"', window)
-        self.assertIn('agents: { [weak self] in self.map { $0.agentsPanel.show(token: $0.client.token) } }', window)
+        self.assertIn('agents: { [weak self] in self?.openPanel(.activity) }', window)
         self.assertIn('sidebar.onAgents = agents', (PACKAGING / 'WorkspacePages.swift').read_text())
         loader = (PACKAGING / 'loader.js').read_text()
         self.assertIn('agents.href = "/earendel/open-agents"', loader)

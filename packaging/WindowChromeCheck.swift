@@ -229,48 +229,20 @@ extension WindowChromeCheck {
         let first = inWindow(tabs.tabViews[0]), panelToggle = inWindow(layout.panelToggle)
         expect(first.minX >= inWindow(chat).minX && inWindow(tabs).maxX <= inWindow(chat).maxX && inWindow(tabs).maxX <= panelToggle.minX,
                "the tabs stay over the chat, left of the panel toggle: \(inWindow(tabs)) chat \(inWindow(chat)) toggle \(panelToggle)")
-        expect(panelToggle.maxX <= root.bounds.maxX && layout.panelToggle.toolTip == "Nascondi file e terminale (⌥⌘B)", "the panel toggle: \(layout.panelToggle.toolTip ?? "")")
-        // The three toggles at the bar's right end (t3code): sessions, bottom panel, project panel,
-        // right to left the panel at 8 pt from the edge, each 28 pt wide and 4 pt apart, in the bar.
-        let trio = [layout.sessionsToggle, layout.bottomToggle, layout.panelToggle]
-        let frames = trio.map(inWindow)
-        let bar = root.safeAreaInsets.top
-        // Within a point: the bar's frames are backing-aligned (28.5 pt on a 1× offscreen window).
-        let near = { (a: CGFloat, b: CGFloat) in abs(a - b) <= 1 }
-        // NSButton's alignment insets make the frame a little taller than the bar; the three match the
-        // panel toggle and sit in the bar, above the chat.
-        expect(frames.allSatisfy { near($0.width, 28) && $0.size == frames[2].size && $0.minY == frames[2].minY && $0.midY >= inWindow(chat).maxY && $0.midY <= root.bounds.maxY },
-               "the toggles sit in the bar, 28 pt wide, like the panel toggle: \(frames) bar \(bar) chat \(inWindow(chat))")
-        expect(near(frames[2].maxX, root.bounds.maxX - 8) && near(frames[1].maxX, frames[2].minX - 4) && near(frames[0].maxX, frames[1].minX - 4),
-               "sessions, bottom, panel, 4 pt apart: \(frames)")
-        expect(inWindow(tabs).maxX <= frames[0].minX, "the tabs end before the toggles: \(inWindow(tabs)) \(frames[0])")
-        expect(trio.allSatisfy { $0.image != nil } && Set(trio.map { PanelToggleButton.symbol($0.kind) }).count == 3, "three distinct symbols")
-        for (button, frame) in zip(trio, frames) {
-            expect(root.hitTest(root.convert(NSPoint(x: frame.midX, y: frame.midY), from: nil)) === button, "a click reaches \(button.kind), not the drag strip")
-        }
-        expect(layout.sessionsToggle.shown && layout.sessionsToggle.toolTip == "Nascondi barra laterale (⌃⌘S)"
-               && !layout.bottomToggle.shown && layout.bottomToggle.toolTip == "Mostra il pannello in basso (⌃⌘T)"
-               && layout.panelToggle.shown && layout.panelToggle.contentTintColor == EarendelPalette.accent,
-               "the state they show: \(trio.map { ($0.shown, $0.toolTip ?? "") })")
-        layout.showTerminal(true)
-        layout.showSidebar(false, sidebar, animated: false)
-        expect(layout.bottomToggle.shown && layout.bottomToggle.toolTip == "Nascondi il pannello in basso (⌃⌘T)"
-               && !layout.sessionsToggle.shown && layout.sessionsToggle.toolTip == "Mostra barra laterale (⌃⌘S)"
-               && layout.sessionsToggle.contentTintColor == SidebarPalette.quiet, "on and off follow the layout")
-        layout.showTerminal(false)
-        layout.showSidebar(true, sidebar, animated: false)
-        root.layoutSubtreeIfNeeded()
-        var pressed: [String] = []
-        for button in trio {
-            let counter = ActionCounter { pressed.append("\(button.kind)") }
-            button.target = counter
-            button.action = #selector(ActionCounter.fire(_:))
-            button.performClick(nil)
-            withExtendedLifetime(counter) {}
-            button.target = nil
-            button.action = nil
-        }
-        expect(pressed == ["sessions", "bottom", "panel"], "each button sends its action: \(pressed)")
+        expect(panelToggle.maxX <= root.bounds.maxX && layout.panelToggle.toolTip == "Pannelli", "the panel toggle: \(layout.panelToggle.toolTip ?? "")")
+        expect(abs(panelToggle.maxX - (root.bounds.maxX - 8)) <= 1 && abs(panelToggle.width - 28) <= 1,
+               "the panel menu is at the right end of the title bar")
+        expect(layout.panelToggle.image != nil && layout.panelToggle.shown && layout.panelToggle.contentTintColor == EarendelPalette.accent,
+               "the menu reflects the open panel")
+        let center = root.convert(NSPoint(x: panelToggle.midX, y: panelToggle.midY), from: nil)
+        expect(root.hitTest(center) === layout.panelToggle, "the title bar delivers clicks to the panel menu")
+        var opened = false
+        let counter = ActionCounter { opened = true }
+        layout.panelToggle.target = counter
+        layout.panelToggle.action = #selector(ActionCounter.fire(_:))
+        layout.panelToggle.performClick(nil)
+        withExtendedLifetime(counter) {}
+        expect(opened, "the plus sends the menu action")
         var selected: Int?, closed: Int?, added = 0
         tabs.onSelect = { selected = $0 }
         tabs.onClose = { closed = $0 }
@@ -300,7 +272,7 @@ extension WindowChromeCheck {
         let points: [(String, NSPoint)] = [
             ("a tab's close button", closeButton.convert(NSPoint(x: closeButton.bounds.midX, y: closeButton.bounds.midY), to: nil)),
             ("+", inWindow(tabs.newTab).center), ("a tab", middle), ("the empty strip", empty),
-            ("a toggle", frames[0].center),
+            ("the panel menu", panelToggle.center),
         ]
         for (name, point) in points {
             for view in [root.hitTest(root.convert(point, from: nil)), tabs, drag(root)].compactMap({ $0 }) {
@@ -367,7 +339,7 @@ extension WindowChromeCheck {
         layout.refit()
         layout.showPanel(false)
         root.layoutSubtreeIfNeeded()
-        expect(right.isHidden && inWindow(chat).maxX == root.bounds.maxX && layout.panelEdge.isHidden && layout.panelToggle.toolTip == "Mostra file e terminale (⌥⌘B)",
+        expect(right.isHidden && inWindow(chat).maxX == root.bounds.maxX && layout.panelEdge.isHidden && layout.panelToggle.toolTip == "Pannelli",
                "closed panel: the chat runs to the edge")
         saved.sidebar = 260
         layout.refit()

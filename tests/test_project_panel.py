@@ -61,17 +61,14 @@ class Wiring(unittest.TestCase):
         toggle = self.window[self.window.index('@objc func toggleRightColumn'):]
         toggle = toggle[:toggle.index('\n    }\n')]
         self.assertNotIn('advanced', toggle)
-        self.assertIn('layout.panelToggle.action = #selector(toggleRightColumn(_:))', self.window)
-        # The three toggles in the bar (t3code) send the menu's actions, so buttons and shortcuts
-        # (⌃⌘S, ⌃⌘T, ⌥⌘B) are one; geometry and state are in WindowChromeCheck.swift.
-        self.assertIn('layout.bottomToggle.action = #selector(toggleTerminal(_:))', self.window)
-        self.assertIn('layout.sessionsToggle.action = #selector(toggleSessions(_:))', self.window)
-        # The bottom button never opens the right column: with the terminals in the panel it moves
-        # them to the bottom and shows them.
+        self.assertIn('layout.panelToggle.action = #selector(showPanelMenu(_:))', self.window)
+        # The terminal and sidebar shortcuts remain available with one title-bar panel menu.
+        self.assertIn('action: #selector(ChatWindow.toggleTerminal(_:)), keyEquivalent: "t"', self.window)
+        self.assertIn('layout.toggle.action = #selector(toggleSessions(_:))', self.window)
         terminal = self.window[self.window.index('@objc func toggleTerminal'):]
         terminal = terminal[:terminal.index('\n    }\n')]
         self.assertNotIn('toggleRightColumn', terminal)
-        self.assertIn('prefs.terminalBottom = true; prefs.terminalShown = true', terminal)
+        self.assertIn('openPanel(.terminal)', terminal)
         self.assertIn('workspaceLayout?.showPanel(prefs.rightColumnOpen)', self.window)
         # The panel's «Comandi di Arc» tab follows the session's project; the sidebar's «Attività di
         # Arc» page keeps every session's history and opens a job's chat.
