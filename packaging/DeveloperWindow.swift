@@ -794,6 +794,7 @@ final class DeveloperWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, W
                        "unsafe_project": L("Il percorso della cartella passa per un collegamento (symlink), o una sua cartella è diventata un collegamento durante la copia: Earendel non li segue. Scegli la cartella vera e riprova."),
                        "file_too_large": L("Un file è cresciuto oltre 8 MB durante la copia. Riprova quando il progetto non cambia."),
                        "no_sources": L("In questa cartella non ci sono file sorgente di testo da importare."),
+                       "not_a_project_folder": L("Questa cartella contiene molto più di un progetto (la cartella Inizio, un disco o una cartella principale del Mac). Scegli la cartella del progetto."),
                        "source_changed": L("Il progetto è cambiato durante la copia. Riprova quando non lo stai modificando."),
                        "project_operation_failed": L("Operazione sul progetto non completata. Seleziona un progetto locale valido e riprova."),
                        "workspace_busy": L("Il progetto è in lavorazione o ha un’anteprima attiva. Arrestala e attendi prima di modificare la copia dati."),

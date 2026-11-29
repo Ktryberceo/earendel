@@ -515,3 +515,24 @@ fn an_import_of_thousands_of_files_opens_with_all_of_them() {
     assert_eq!(workspace.list_files().unwrap().len(), 2500);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Audit 2026-11-29: with no limit on how many files an import copies, choosing the home folder or a
+/// volume would copy everything in it. Such a folder is refused at once with its reason.
+#[test]
+fn a_folder_that_holds_far_more_than_a_project_is_refused() {
+    for selected in ["/", "/Users", "/Volumes/Data", "/Users/someone", "/Applications", &earendel_sandbox::workspace::home()] {
+        assert!(not_a_project_folder(selected), "{selected}");
+    }
+    for selected in ["/Users/someone/code/app", "/Volumes/Data/projects/web", "/private/tmp/x/y"] {
+        assert!(!not_a_project_folder(selected), "{selected}");
+    }
+    let base = std::env::temp_dir().join(format!("earendel-sessions-home-{}", crate::resident_model::io::uuid4_hex()));
+    std::fs::create_dir_all(&base).unwrap();
+    let base = base.canonicalize().unwrap();
+    let host = HostConfig { python: "/usr/bin/python3".into(), support_dir: None };
+    let controller = ProjectSessions::new(&base.join("projects"), &base.join("native-access"), host, PathBuf::from("earendel-migrate"));
+    controller.prepare().unwrap();
+    let error = controller.import_selected(&s("account"), &s(WINDOW), &s(&earendel_sandbox::workspace::home())).unwrap_err();
+    assert!(error.is("ProjectImportError") && error.message == "not_a_project_folder", "{error:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}

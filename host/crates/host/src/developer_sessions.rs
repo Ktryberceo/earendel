@@ -813,6 +813,12 @@ impl ProjectSessions {
         let project_id = format!("progetto-{}", &crate::resident_model::io::uuid4_hex()[..12]);
         let destination = self.owner(user)?.join(&project_id);
         let selected = paths::normalize(&path);
+        // An import has no limit on how many files it copies, so a folder that holds whole
+        // projects and more (the home folder, a volume, a top folder of the Mac) is refused at once
+        // with its reason instead of being copied (audit 2026-11-29).
+        if not_a_project_folder(&selected) {
+            return Err(SessError::new("ProjectImportError", "not_a_project_folder"));
+        }
         let receipt = developer_projects::import_project(
             Some(&selected),
             Some(&destination.to_string_lossy()),
@@ -980,6 +986,17 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         return false;
     }
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// A folder an import refuses because it holds far more than one project: `/`, a folder right
+/// under it (/Users, /Applications, /Volumes…), a volume (/Volumes/<name>), a home folder
+/// (/Users/<name>) and the person's own home.
+pub fn not_a_project_folder(selected: &str) -> bool {
+    let parts: Vec<&str> = selected.split('/').filter(|p| !p.is_empty()).collect();
+    let home = earendel_sandbox::workspace::home();
+    parts.len() <= 1
+        || (parts.len() == 2 && matches!(parts[0], "Volumes" | "Users" | "private" | "System" | "Library"))
+        || selected.trim_end_matches('/') == home.trim_end_matches('/')
 }
 
 /// The selected path checks of `import_selected` / `import_selected_data`.

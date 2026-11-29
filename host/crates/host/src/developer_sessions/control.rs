@@ -216,7 +216,7 @@ fn failure(error: SessError) -> Res<(i64, Value)> {
         // out by name instead of refusing the folder; what remains are races and an empty folder (a
         // file that grows past one source's size while it is copied is `file_too_large`).
         let reason = match reason.as_str() {
-            "file_too_large" | "no_sources" | "source_changed" => reason.as_str(),
+            "file_too_large" | "no_sources" | "source_changed" | "not_a_project_folder" => reason.as_str(),
             "unsafe_path" => "unsafe_project",
             _ => "project_operation_failed",
         };
@@ -420,7 +420,7 @@ mod import_failure_tests {
     /// only «operation failed (HTTP 400)». The closed reason now reaches the panel.
     #[test]
     fn a_refused_import_answers_its_own_reason() {
-        for reason in ["file_too_large", "no_sources", "source_changed"] {
+        for reason in ["file_too_large", "no_sources", "source_changed", "not_a_project_folder"] {
             let (code, body) = failure(SessError::new("ProjectImportError", reason)).unwrap();
             assert_eq!((code, body["reason"].as_str()), (400, Some(reason)), "{body}");
         }
