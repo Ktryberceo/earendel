@@ -176,3 +176,14 @@ fn the_choices_for_a_mac_list_every_model_most_capable_first() {
     assert_eq!((g12["fits"].clone(), g12["default"].clone(), g12["light_beside"].clone()), (serde_json::json!(true), serde_json::json!(true), serde_json::json!(true)));
     assert_eq!(row(&at48, "Inkling 2 Mini")["fits"], false);
 }
+
+/// What `/api/tags` reports for the shipped levels (audit 2026-11-29: it said Q4_K_M for all):
+/// each level's quantization read from its pinned file, Q8_0 for all three.
+#[test]
+fn the_shipped_levels_report_q8_0() {
+    let c = Catalog::pinned();
+    for role in [Role::Light, Role::Medium, Role::Heavy] {
+        let e = c.entries.iter().find(|e| e.role == role).unwrap();
+        assert_eq!(earendel_engine::facade::quantization(&e.tag), "Q8_0", "{}", e.name);
+    }
+}
