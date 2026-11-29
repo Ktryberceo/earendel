@@ -117,8 +117,9 @@ pub enum Follow {
 /// which is possible exactly when the engine moved off that port. `previous` is the engine port the
 /// chat was last given (the port of the saved embedding address, which only Earendel writes), when
 /// known. The engine's entry is, in order: one already on `port` (nothing to change); the one on
-/// `previous`; the one on [`DEFAULT_PORT`] (where every chat before the move was pointed); the first
-/// local one. Only that one entry is touched, so a person's own local server stays.
+/// `previous` when it is known (none there: Earendel's was removed, and the engine is added); else
+/// the one on [`DEFAULT_PORT`] (where every chat before the move was pointed), else the first local
+/// one. Only that one entry is touched, so a person's own local server stays.
 pub fn follow(urls: &[&str], port: u16, previous: Option<u16>) -> Follow {
     let on = |p: u16| urls.iter().position(|u| local_port(u) == Some(p));
     if let Some(here) = on(port) {
@@ -127,10 +128,12 @@ pub fn follow(urls: &[&str], port: u16, previous: Option<u16>) -> Follow {
             None => Follow::Keep,
         };
     }
-    match previous.and_then(on).or_else(|| on(DEFAULT_PORT)).or_else(|| urls.iter().position(|u| local_port(u).is_some())) {
-        Some(i) => Follow::Replace(i),
-        None => Follow::Add,
-    }
+    let ours = match previous {
+        // Known, and no entry on it: the person removed Earendel's; the local one left is theirs.
+        Some(p) => on(p),
+        None => on(DEFAULT_PORT).or_else(|| urls.iter().position(|u| local_port(u).is_some())),
+    };
+    ours.map_or(Follow::Add, Follow::Replace)
 }
 
 /// A per-connection settings key (Open WebUI's `ollama.api_configs`, keyed by the entry's index, or
@@ -395,8 +398,12 @@ mod tests {
         // A chat from before the move: its one entry is on 11434.
         assert_eq!(follow(&[user], 11435, None), Follow::Replace(0));
         assert_eq!(follow(&["http://10.0.0.5:11434", "http://localhost:11434"], 11435, None), Follow::Replace(1));
-        // Nothing on a known port: the first local entry; nothing local: the engine is added.
-        assert_eq!(follow(&["http://10.0.0.5:11434", "http://localhost:40000"], 11435, Some(11436)), Follow::Replace(1));
+        // Nothing on the port the chat was given: Earendel's entry was removed, the local one left
+        // is the person's, and the engine is added beside it.
+        assert_eq!(follow(&[user], 11435, Some(11435)), Follow::Add);
+        assert_eq!(follow(&["http://10.0.0.5:11434", "http://localhost:40000"], 11435, Some(11436)), Follow::Add);
+        // Nothing known: the first local entry; nothing local: the engine is added.
+        assert_eq!(follow(&["http://10.0.0.5:11434", "http://localhost:40000"], 11435, None), Follow::Replace(1));
         assert_eq!(follow(&["http://10.0.0.5:11434"], 11435, None), Follow::Add);
         assert_eq!(follow(&[], 11435, None), Follow::Add);
         // Ollama closed, the engine is back on 11434, where the person's entry points: Earendel's
