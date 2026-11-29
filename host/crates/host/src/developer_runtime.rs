@@ -823,12 +823,19 @@ pub fn with_helpers(text: &str, request: &str, rows: &[Value]) -> String {
 /// A builder part as the person reads it: what it built and what became of it.
 fn built(row: &Value) -> String {
     let names = |key: &str| row.get(key).and_then(Value::as_array).map(|l| l.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
-    let what = names("merged").filter(|n| !n.is_empty()).or_else(|| names("files")).unwrap_or_default();
+    // `kept`: files of a part that was not merged, left in the project as its builder wrote them.
+    let kept = names("kept").filter(|n| !n.is_empty());
+    let what = names("merged").filter(|n| !n.is_empty()).or_else(|| kept.clone()).or_else(|| names("files")).unwrap_or_default();
     let outcome = match (row.get("ok") == Some(&json!(true)), row.get("reason").and_then(Value::as_str)) {
         (true, _) => tr("verifica superata, unita al progetto"),
+        (false, Some("part_check_failed")) if kept.is_some() => tr("verifica non superata, file lasciati nel progetto"),
         (false, Some("part_check_failed")) => tr("verifica non superata, non unita"),
+        (false, Some("merge_conflict")) if kept.is_some() => tr("file lasciati nel progetto; altri in conflitto con il progetto, non uniti"),
         (false, Some("merge_conflict")) => tr("in conflitto con il progetto, non unita"),
+        (false, Some("outside_part")) if kept.is_some() => tr("ha scritto anche fuori dalla sua parte, file della parte lasciati nel progetto"),
+        (false, Some("outside_part")) => tr("ha scritto anche fuori dalla sua parte, non unita"),
         (false, Some(earendel_job::agent_board::STOPPED_REASON)) => tr("fermata da te"),
+        (false, _) if kept.is_some() => tr("non finita, file lasciati nel progetto"),
         (false, Some(earendel_job::developer_builder::BUDGET_REASON)) => tr("ragionamento troppo lungo, non unita"),
         _ => tr("non riuscita"),
     };

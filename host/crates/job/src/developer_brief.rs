@@ -28,9 +28,10 @@ use serde_json::{json, Map, Value};
 use crate::pyshared::{handle, pyv, Chat, ChatCall, PyChat, PyFail};
 
 /// Medium writes about 8 tokens/s (LEARNINGS 2026-10-16). Briefs measured 2,000-2,600 tokens without
-/// reasoning; sent with no thinking control the server's default reasons (Inkling 2 Mini, Qwen3.8 27B), and
-/// that counted against the old 3,000. Since 2026-11-29 (founder: no cap cuts a slow model) a brief may
-/// write the model's served context, in the time of a full-length turn at 8 tokens/s.
+/// reasoning. The brief, its split retry and its check ask for no thinking (`think: false`, the model's
+/// lowest level; Inkling 2 Mini still writes a little at «none»), and that counted against the old 3,000.
+/// Since 2026-11-29 (founder: no cap cuts a slow model) a brief may write the model's served context, in
+/// the time of a full-length turn at 8 tokens/s.
 pub const SLOWEST_TOKENS_PER_S: i64 = 8;
 pub const BRIEF_TOKENS: i64 = crate::developer_tools::ACTOR_OUTPUT_TOKENS;
 pub const BRIEF_LIMIT_S: i64 = BRIEF_TOKENS / SLOWEST_TOKENS_PER_S + 120;
@@ -503,7 +504,7 @@ pub async fn check_brief(model: &Value, request: &Value, brief: &Value, chat: &d
         timeout_keyword: false,
         port: None,
         format_schema: check_schema().clone(),
-        think: None,
+        think: Some(json!(false)),
         num_predict: json!(CHECK_TOKENS),
         think_budget: None,
     };
@@ -678,7 +679,7 @@ pub async fn make_brief_in(model: &Value, request: &Value, runtime: &Value, time
         timeout_keyword: false,
         port: None,
         format_schema: brief_schema().clone(),
-        think: None,
+        think: Some(json!(false)),
         num_predict: json!(BRIEF_TOKENS),
         think_budget: None,
     };
@@ -704,7 +705,7 @@ pub async fn make_brief_in(model: &Value, request: &Value, runtime: &Value, time
         let mut again = messages.as_array().cloned().unwrap_or_default();
         again.push(json!({"role": "assistant", "content": content}));
         again.push(json!({"role": "user", "content": format!("{problem} {SPLIT_BY_MODULE}")}));
-        let call = ChatCall { timeout: timeout.clone(), timeout_keyword: false, port: None, format_schema: brief_schema().clone(), think: None, num_predict: json!(BRIEF_TOKENS), think_budget: None };
+        let call = ChatCall { timeout: timeout.clone(), timeout_keyword: false, port: None, format_schema: brief_schema().clone(), think: Some(json!(false)), num_predict: json!(BRIEF_TOKENS), think_budget: None };
         if let Ok((reply, _)) = chat.chat(model, Value::Array(again), json!([]), call).await {
             let text = pyv::get_or_null(&reply, "content").ok().filter(|c| truthy(c)).cloned().unwrap_or(json!(""));
             if let Some(second) = pyobj::loads(&text, &pyobj::Loads::default()).ok().and_then(|v| validate(&v).ok()).and_then(|v| sanitize(&v, request, runtime).ok()) {
@@ -1052,6 +1053,32 @@ mod tests {
         }
     }
 
+    /// The `think` each call asked for, by schema: the brief's, the split retry's and the check's.
+    struct Thinks(std::sync::Mutex<Vec<Value>>, std::sync::Mutex<Vec<(bool, Option<Value>)>>);
+
+    impl Chat for Thinks {
+        fn chat<'a>(&'a self, _model: &'a Value, _messages: Value, _tools: Value, call: ChatCall) -> crate::pyshared::Fut<'a, crate::pyshared::Generated> {
+            let check = call.format_schema == *check_schema();
+            self.1.lock().unwrap().push((check, call.think.clone()));
+            let reply = if check { json!({"contradictions": []}) } else { self.0.lock().unwrap().remove(0) };
+            Box::pin(async move { Ok((json!({"content": reply.to_string()}), json!({}))) })
+        }
+    }
+
+    /// Revisione 2026-11-29: a brief took 4-5 minutes on Qwen3.8 27B and its comment said it was sent
+    /// with the server's default reasoning. Every brief call asks for no thinking itself (the model's
+    /// lowest level), not by a default two callers happen to share.
+    #[test]
+    fn every_brief_call_asks_for_no_thinking() {
+        let with = |parts: Value| json!({"goal": "g", "summary": "s", "requirements": ["r"], "interfaces": [],
+                                         "constraints": [], "acceptance": [], "open_questions": [], "targets": [], "parts": parts});
+        let bad = with(json!([{"goal": "code", "files": ["main.py", "lib/stats.py"], "check": ""}, {"goal": "tests", "files": ["tests/test_main.py"], "check": ""}]));
+        let chat = Thinks(std::sync::Mutex::new(vec![bad.clone(), bad]), std::sync::Mutex::new(vec![]));
+        crate::bridge::block_on(make_brief(&json!("m"), &json!("Statistiche dei libri"), &json!("python"), &json!(60), &chat, &Value::Null, None, true)).unwrap();
+        let calls = chat.1.into_inner().unwrap();
+        assert_eq!(calls, vec![(false, Some(json!(false))), (false, Some(json!(false))), (true, Some(json!(false)))]);
+    }
+
     /// Aider pilot, scale-generator (classifiche-pubbliche, docs/leaderboards.md §9.1): the brief named
     /// ScaleGenerator and `diatonic`, in neither the request nor the stub, and the model followed it.
     /// With existing files the brief is shown their signatures, and an item naming what is in neither is
@@ -1186,6 +1213,18 @@ mod tests {
         assert!(rust.contains("build/app"), "{rust}");
         let instruction = BRIEF_INSTRUCTION.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
         assert!(instruction.contains("copy"));
+        // Revisione 2026-11-29: the brief wrote "standard library only, no crates" as a constraint while
+        // the skill and the tool table offer the mirror's crates, and a request naming clap or eframe got
+        // a constraint against it. One rule, in English, naming the common crates (the brief model has no
+        // tools to read the skill); the host's macOS module stays the default for a window.
+        for contradiction in ["no crates", "never a GUI crate", "librerie", "vedi skill"] {
+            assert!(!rust.contains(contradiction), "{contradiction}: {rust}");
+        }
+        assert!(rust.contains("Cargo.toml") && rust.contains("clap") && rust.contains("eframe") && rust.contains("macOS module"), "{rust}");
+        for gone in ["no packages beyond the standard library", "independent reviewer"] {
+            assert!(!instruction.contains(gone), "{gone}");
+        }
+        assert!(instruction.contains("libraries only as the environment says"), "{instruction}");
     }
 
     fn brief() -> Value {
@@ -1326,9 +1365,9 @@ mod tests {
 
 }
 
-/// Founder, 2026-11-29: no cap cuts a slow model. The brief and its check are sent with no thinking
-/// control, so the server's default thinks (Inkling 2 Mini at «high», Qwen3.8 27B at xhigh) and the
-/// reasoning counts in their output: at 3,000 and 1,500 tokens they were cut. Now they may write as much
+/// Founder, 2026-11-29: no cap cuts a slow model. The brief and its check ask for no thinking, but a
+/// model's lowest level may still reason a little and that counts in their output: at 3,000 and 1,500
+/// tokens they were cut. Now they may write as much
 /// as the model's served context, and their time is a full-length turn at 8 tokens/s.
 #[cfg(test)]
 mod no_caps_on_a_slow_model {

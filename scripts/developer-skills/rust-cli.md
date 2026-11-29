@@ -1,9 +1,10 @@
-description: Rust command-line program in one main.rs, std only: arguments, file or stdin, exit codes, sorted counts, number formatting.
+description: Rust command-line program in one main.rs with the standard library: arguments, file or stdin, exit codes, sorted counts, number formatting.
 
 # Rust CLI with the standard library
 
 The project is a single `main.rs` compiled by `rustc --edition=2021` (profile `rust_build`,
-binary `build/app`). No Cargo, no crates: no clap, regex, serde or rand. Everything below is std.
+binary `build/app`). Everything below is std; when the request names a crate (clap, regex, serde,
+rand), use a Cargo.toml with crates from the offline mirror instead (skill offline-packages).
 
 ## Rules
 - Keep logic in pure functions (`parse_args`, `count_words`, `sorted`); `main` only wires them
