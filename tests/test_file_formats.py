@@ -116,4 +116,33 @@ class FormatTests(unittest.TestCase):
                 self.assertIn('PDF', str(refused.exception))
 
 
+class ResultTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        writer.WRITTEN.clear()
+        writer.IN_FLIGHT.clear()
+
+    async def test_the_result_says_the_file_exists_and_gives_its_link(self):
+        events = []
+        async def store(name, data, user):
+            return 'abc-123'
+        async def emit(event):
+            events.append(event)
+        with patch.object(writer, 'store', store):
+            result = json.loads(await writer.Tools().write_file(
+                'Earendel.pdf', DECK, __user__={'id': 'user'}, __metadata__={'message_id': 'reply'},
+                __event_emitter__=emit))
+        self.assertTrue(result['ok'])
+        self.assertEqual(result['link'], '/api/v1/files/abc-123/content')
+        self.assertIn('[Earendel.pdf](/api/v1/files/abc-123/content)', result['note'])
+        self.assertIn('write_file', result['note'], 'it tells the model not to call the tool again')
+        self.assertEqual(events[0]['data']['files'][0]['id'], 'abc-123')
+
+    async def test_an_unavailable_format_answers_the_model_plainly(self):
+        with patch.dict(sys.modules, {'pptx': None}):
+            result = await writer.Tools().write_file('deck.pptx', DECK, __user__={'id': 'user'},
+                                                     __metadata__={'message_id': 'reply'})
+        self.assertIn('PDF', result)
+        self.assertIn('PowerPoint', result)
+
+
 if __name__ == '__main__': unittest.main()

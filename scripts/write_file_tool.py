@@ -212,6 +212,8 @@ UNAVAILABLE_FORMAT = ('Non ho creato il file: il formato {} non si può creare q
 NO_PPTX = ('Non ho creato il file: PowerPoint (.pptx) non è disponibile qui. Posso fare la presentazione in PDF '
            '(una pagina per diapositiva, separate da una riga ---) o in Word (.docx).')
 PDF_UNREADABLE = 'Non ho creato il file: il PDF prodotto non si riapre con il suo testo.'
+CREATED_NOTE = ('Il file {name} esiste ed è allegato alla risposta: non chiamare di nuovo write_file per questo file. '
+                'Nella risposta metti questo link, che lo apre: [{name}]({link})')
 # What the tools answer the model and the person in the English app (2026-11-29), keyed by the Italian.
 ENGLISH = {
     TOTALS_NOTE: 'The sums in "totals" are exact sums over all {} rows found, the ones not shown included: use them as they are.',
@@ -234,6 +236,8 @@ ENGLISH = {
     NO_PPTX: 'I did not create the file: PowerPoint (.pptx) is not available here. I can make the presentation as PDF '
              '(one page per slide, separated by a --- line) or as Word (.docx).',
     PDF_UNREADABLE: 'I did not create the file: the PDF produced does not open again with its text.',
+    CREATED_NOTE: 'The file {name} exists and is attached to the answer: do not call write_file again for this file. '
+                  'Put this link, which opens it, in your answer: [{name}]({link})',
     'Non ho creato niente: serve un nome di file, per esempio nota.txt.': 'I created nothing: a file name is needed, for example note.txt.',
     'Non ho creato niente: il testo è troppo lungo.': 'I created nothing: the text is too long.',
 }
@@ -447,8 +451,12 @@ class Tools:
             "size": len(payload),
             "content_type": mimetypes.guess_type(name)[0] or "application/octet-stream",
         }
+        # The model reads that the file exists and how the person opens it, so it links it and stops
+        # retrying (live 2026-11-29: three calls for one PDF). The loader opens this link in the app.
+        link = f"/api/v1/files/{file_id}/content"
+        opened = {} if guarded else {'link': link, 'note': say(CREATED_NOTE).format(name=name, link=link)}
         result = json.dumps({'ok': True, 'operation': 'write_file', 'file': card,
-                             'sha256': hashlib.sha256(payload).hexdigest(),
+                             'sha256': hashlib.sha256(payload).hexdigest(), **opened,
                              **({'skill_id': skill['skill_id'], 'skill_version': skill['skill_version']} if guarded else {})}, ensure_ascii=False)
         finish_write(key, result)
         if __event_emitter__ and not guarded:
