@@ -43,10 +43,13 @@ function load(status) {
   return { window, calls };
 }
 
+// 2026-11-29: «Q8_0» made the names too long for the menu and the composer; these labels say «Q8»
+// (the engine's full value stays in Settings and in the tooltips).
 test('the menu names each Arc model by the model the engine serves for it', async () => {
   const { window } = load(STATUS);
   const body = await (await window.fetch('/api/models')).json();
-  assert.deepEqual(body.data.map((m) => m.name), ['Arc Light · Gemma 4 E4B Q8_0', 'Arc Heavy · Inkling 2 Mini Q8_0', 'Claude Haiku 5.5']);
+  assert.deepEqual(body.data.map((m) => m.name), ['Arc Light · Gemma 4 E4B Q8', 'Arc Heavy · Inkling 2 Mini Q8', 'Claude Haiku 5.5']);
+  assert.ok(body.data.every((m) => !/\n/.test(m.name)), 'the composer and the heading show one line');
   assert.ok(!JSON.stringify(body.data.map((m) => m.name)).includes('qwen'), 'never a caller name');
 });
 
@@ -58,6 +61,16 @@ test("Open WebUI's tooltips lose the caller's id", async () => {
   assert.equal(tip('Arc Heavy (qwen3.6:35b-coding)'), 'Arc Heavy');
   assert.equal(tip('qwen3.6:35b-coding'), 'Arc Heavy · Inkling 2 Mini Q8_0', 'the icon tooltip names the model');
   assert.equal(tip('Claude Haiku 5.5 (cloud/anthropic/claude-haiku-5-5)'), null, 'other tooltips are left alone');
+  assert.equal(tip('Arc Heavy · Inkling 2 Mini Q8 (qwen3.6:35b-coding)'), 'Arc Heavy · Inkling 2 Mini Q8_0', 'the row tooltip keeps the full quantisation');
+  assert.equal(tip('Arc Heavy · Inkling 2 Mini Q8'), 'Arc Heavy · Inkling 2 Mini Q8_0', 'the heading tooltip too');
+  assert.equal(tip('Arc Heavy · Inkling 2 Mini Q8_0'), null, 'a tooltip already full is left alone');
+});
+
+test("the menu row's two lines: the level, then the model with its quantisation", async () => {
+  const { window } = load(STATUS);
+  await window.__earendelArcNames.load();
+  assert.deepEqual(JSON.parse(JSON.stringify(window.__earendelArcNames.parts('qwen3.6:35b-coding'))), { level: 'Arc Heavy', model: 'Inkling 2 Mini · Q8' });
+  assert.equal(window.__earendelArcNames.parts('cloud/anthropic/claude-haiku-5-5'), null);
 });
 
 test('without the engine the names stay as stored', async () => {

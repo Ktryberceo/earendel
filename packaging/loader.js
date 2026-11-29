@@ -1358,7 +1358,14 @@
       ".earendel-rail img{width:18px;height:18px;border-radius:5px}" +
       ".earendel-rail .all{font-size:13px;line-height:1}" +
       "[" + MARK + "] button[role=option] img{border-radius:4px!important}" +
-      ".earendel-jump{margin-left:6px;font-size:10.5px;line-height:1;padding:2px 4px;border-radius:4px;border:1px solid rgba(128,128,128,.3);opacity:.7}" +
+      ".earendel-jump{margin-left:6px;font-size:10.5px;line-height:1;padding:2px 4px;border-radius:4px;border:1px solid rgba(128,128,128,.3);opacity:.7;white-space:nowrap;flex:none;align-self:center}" +
+      // An Arc row: the level, then the model on a smaller, dimmer line, both inside the row's 32 px
+      // (the menu's virtual list counts rows of 32 px); the name's tooltip target may shrink.
+      "[" + MARK + "] button[role=option] .min-w-0>div{min-width:0}" +
+      "[data-earendel-arc] .min-w-0 .line-clamp-1{display:none}" +
+      ".earendel-arc-name{display:flex;flex-direction:column;min-width:0}" +
+      ".earendel-arc-name>span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:15px}" +
+      ".earendel-arc-name>span+span{font-size:11px;line-height:13px;opacity:.6}" +
       ".earendel-foot{display:flex;align-items:center;gap:8px;padding:6px 8px 4px;font-size:11px;opacity:.75}" +
       ".earendel-foot i{display:block;width:70px;height:4px;border-radius:2px;background:rgba(128,128,128,.25);overflow:hidden}" +
       ".earendel-foot i b{display:block;height:100%;background:currentColor}";
@@ -1429,6 +1436,30 @@
     box.appendChild(line);
   }
 
+  // An Arc row's two lines (the level, the model it serves) beside the menu's own name, hidden by the
+  // style; a row given another model loses them. Unchanged lines are not written again.
+  function arc(row) {
+    var names = window.__earendelArcNames;
+    var parts = names && names.parts ? names.parts(row.getAttribute("data-value")) : null;
+    var lines = row.querySelector(".earendel-arc-name");
+    var name = row.querySelector(".line-clamp-1");
+    if (!parts || !name || !name.parentNode) {
+      if (lines) lines.remove();
+      if (row.hasAttribute("data-earendel-arc")) row.removeAttribute("data-earendel-arc");
+      return;
+    }
+    if (!lines) {
+      lines = document.createElement("span");
+      lines.className = "earendel-arc-name";
+      lines.appendChild(document.createElement("span"));
+      lines.appendChild(document.createElement("span"));
+      name.parentNode.insertBefore(lines, name);
+    }
+    if (lines.children[0].textContent !== parts.level) lines.children[0].textContent = parts.level;
+    if (lines.children[1].textContent !== parts.model) lines.children[1].textContent = parts.model;
+    if (!row.hasAttribute("data-earendel-arc")) row.setAttribute("data-earendel-arc", "");
+  }
+
   // The rail's pressed button follows the search; the first nine models show their key.
   function paint(box, input) {
     var term = (input.value || "").trim().toLowerCase();
@@ -1436,6 +1467,7 @@
       b.setAttribute("aria-pressed", (b.getAttribute("data-term") || "").toLowerCase() === term ? "true" : "false");
     });
     Array.prototype.forEach.call(box.querySelectorAll("button[role=option][data-value]"), function (row) {
+      arc(row);
       var n = models.indexOf(row.getAttribute("data-value"));
       var hint = row.querySelector(".earendel-jump");
       if (n < 0 || n > 8) { if (hint) hint.remove(); return; }
@@ -1533,11 +1565,16 @@
 // chat's model list (/api/models) gets «Arc Heavy · Inkling 2 Mini Q8_0» as each Arc model's name, so the
 // menu, the composer and the line under an answer say it; Open WebUI's tooltips that add the id
 // («name (id)», the id alone on the icon) lose it. The engine not answering: the names stay as stored.
+// These labels say «Q8» for the engine's «Q8_0» (too long for the menu, 2026-11-29); the tooltips keep
+// the full value, and the menu's rows show the level and the model on two lines (the picker, parts()).
 (function () {
   if (typeof window === "undefined" || typeof window.fetch !== "function" || typeof Response === "undefined") return;
   var original = window.fetch;
   var names = {};
+  var full = {};
+  var parts = {};
   var loadedAt = 0;
+  function short(quant) { return String(quant || "").replace(/^(Q\d+)_0$/i, "$1"); }
   function token() { try { return localStorage.getItem("token") || ""; } catch (e) { return ""; } }
   function load() {
     if (Date.now() - loadedAt < 15000) return Promise.resolve(names);
@@ -1546,12 +1583,15 @@
       .then(function (r) { return r && r.ok ? r.json() : null; })
       .then(function (status) {
         var rows = (status && status.downloads && status.downloads.models) || [];
-        var found = {};
+        var found = {}, whole = {}, split = {};
         rows.forEach(function (m) {
           if (!m || !m.name || !m.label || !m.title || ["light", "medium", "heavy"].indexOf(m.role) < 0) return;
-          found[m.name] = m.label + " · " + m.title + (m.quant ? " " + m.quant : "");
+          var q = short(m.quant);
+          found[m.name] = m.label + " · " + m.title + (q ? " " + q : "");
+          whole[m.name] = m.label + " · " + m.title + (m.quant ? " " + m.quant : "");
+          split[m.name] = { level: m.label, model: m.title + (q ? " · " + q : "") };
         });
-        if (Object.keys(found).length) names = found;
+        if (Object.keys(found).length) { names = found; full = whole; parts = split; }
         return names;
       })
       .catch(function () { return names; });
@@ -1578,9 +1618,12 @@
     var ids = Object.keys(names);
     for (var i = 0; i < ids.length; i++) {
       var id = ids[i];
-      if (text === id) return names[id];
+      if (text === id || (text === names[id] && full[id] !== text)) return full[id];
       var tail = " (" + id + ")";
-      if (text.length > tail.length && text.slice(-tail.length) === tail) return text.slice(0, -tail.length);
+      if (text.length > tail.length && text.slice(-tail.length) === tail) {
+        var rest = text.slice(0, -tail.length);
+        return rest === names[id] ? full[id] : rest;
+      }
     }
     return null;
   }
@@ -1588,8 +1631,9 @@
     for (var i = 0; i < found.length; i++) {
       var box = found[i];
       if (box.children && box.children.length) continue;
-      var words = tooltip(String(box.textContent || "").trim());
-      if (words !== null) box.textContent = words;
+      var text = String(box.textContent || "").trim();
+      var words = tooltip(text);
+      if (words !== null && words !== text) box.textContent = words;
     }
   }
   if (window.__earendelDom) {
@@ -1599,7 +1643,8 @@
     new MutationObserver(function () { rewriteAll(document.querySelectorAll(".tippy-content, .tippy-content *")); })
       .observe(document.documentElement, {childList: true, subtree: true});
   }
-  window.__earendelArcNames = { load: load, tooltip: tooltip, names: function () { return names; } };
+  window.__earendelArcNames = { load: load, tooltip: tooltip, names: function () { return names; },
+    parts: function (id) { return parts[id] || null; } };
 })();
 
 // Chat header (chat.css makes it solid): a hairline once the messages scroll under it.

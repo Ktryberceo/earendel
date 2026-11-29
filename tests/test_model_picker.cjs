@@ -41,6 +41,8 @@ class El {
   get id() { return this.attributes.id; }
   set id(v) { this.attributes.id = v; }
   appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  insertBefore(c, ref) { c.parentNode = this; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); return c; }
+  removeAttribute(k) { delete this.attributes[k]; }
   remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((x) => x !== this); this.parentNode = null; }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
   set textContent(v) { this._text = v; this.children = []; }
@@ -72,7 +74,7 @@ function selector(ids) {
     new El('div', { class: 'flex flex-1 flex-col gap-1.5 overflow-hidden' }, [
       new El('div', { class: 'flex items-center gap-2 overflow-hidden' }, [
         new El('div', { class: 'flex items-center min-w-fit' }, [new El('img', { class: 'flex size-4 items-center rounded-full' })]),
-        new El('div', { class: 'flex min-w-0 items-center' }, [new El('div', { class: 'line-clamp-1' })]),
+        new El('div', { class: 'flex min-w-0 items-center' }, [new El('div', { class: 'flex' }, [new El('div', { class: 'line-clamp-1' })])]),
       ]),
     ]),
   ]));
@@ -234,4 +236,38 @@ test('a menu box without its class name still gets the rail, said once in the co
   assert.ok(ui.box.querySelector('.earendel-rail'), 'the rail is in the box around the search field');
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /Model menu rail.*div\.z-40/);
+});
+
+// 2026-11-29 (commit 9e04fcd6 named each Arc row «Arc Heavy · Inkling 2 Mini Q8_0»): the text was cut,
+// its end wrapped onto a clipped second line and the ⌘ badge wrapped («⌘» above «3»). An Arc row
+// shows the level, then the model on a smaller, dimmer line; the badge keeps one line.
+test('an Arc row reads on two lines and its ⌘ badge stays on one', async () => {
+  const { ui, picker, window, document } = load();
+  const PARTS = { 'qwen3.6:35b-coding': { level: 'Arc Heavy', model: 'Inkling 2 Mini · Q8' } };
+  window.__earendelArcNames = { parts: (id) => PARTS[id] || null };
+  picker.ensure();
+  await settle();
+  const row = ui.rows[2];
+  const lines = row.querySelector('.earendel-arc-name');
+  assert.ok(lines, 'the Arc row has its two lines');
+  assert.deepEqual(lines.children.map((c) => c.textContent), ['Arc Heavy', 'Inkling 2 Mini · Q8']);
+  assert.ok(row.hasAttribute('data-earendel-arc'), "the menu's own one-line name is hidden by the style");
+  const name = row.querySelector('.line-clamp-1');
+  assert.equal(lines.parentNode, name.parentNode, 'inside the same tooltip target as the name');
+  assert.ok(lines.parentNode.children.indexOf(lines) < lines.parentNode.children.indexOf(row.querySelector('.earendel-jump')), 'before the badge');
+  assert.equal(ui.rows[3].querySelector('.earendel-arc-name'), null, 'other rows keep their one line');
+  const css = document.getElementById('earendel-picker-style').textContent;
+  assert.match(css, /\.earendel-jump\{[^}]*white-space:nowrap/, 'the badge never wraps');
+  assert.match(css, /\.earendel-jump\{[^}]*flex:none/, 'and keeps its size');
+  assert.match(css, /\.earendel-jump\{[^}]*align-self:center/, 'not stretched to the two lines');
+  assert.match(css, /\[data-earendel-arc\] \.min-w-0 \.line-clamp-1\{display:none\}/, 'only the name, not the size beside it');
+  assert.match(css, /\.earendel-arc-name>span\{[^}]*white-space:nowrap[^}]*text-overflow:ellipsis/, 'each line on one line, an ellipsis only when too long');
+  assert.match(css, /\.earendel-arc-name>span\+span\{[^}]*font-size:11px[^}]*opacity:/, 'the model line smaller and dimmer, in both themes');
+  // Stable: a second pass changes nothing; a row given another model loses the two lines.
+  picker.ensure();
+  assert.equal(row.querySelectorAll('.earendel-arc-name').length, 1);
+  row.setAttribute('data-value', MODELS[3]);
+  picker.ensure();
+  assert.equal(row.querySelector('.earendel-arc-name'), null);
+  assert.equal(row.hasAttribute('data-earendel-arc'), false);
 });
