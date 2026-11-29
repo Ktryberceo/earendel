@@ -2781,9 +2781,10 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            // The last event sent and when: repeated while the pull waits to try again.
+            // The last event with numbers, and when anything was last sent: repeated while the pull
+            // waits to try again.
             let mut last: (Option<Value>, Instant) = (None, Instant::now());
-            let mut result = pull_sending(&inner, &entry, out, &mut last)?;
+            let mut result = pull_sending(&inner, &entry, out, &mut last, false)?;
             // The network failed once bytes had arrived (a Wi-Fi drop, a lid closed, a CDN reset):
             // tried again from the partial file while the setup waits, as its screen promises
             // (audit 2026-11-29: one attempt, and the first start stopped). Nothing arrived yet (no
@@ -2802,39 +2803,55 @@ fn pull(inner: &Arc<Inner>, body: &Value) -> Response {
                 attempt += 1;
                 eprintln!("[earendel-engine] download of {} interrupted ({err}); tried again in {:.0} s from what arrived", entry.name, wait.as_secs_f64());
                 inner.cfg.downloads.set_state(&entry.name, State::Downloading);
-                // The setup reads with a 120 s timeout: the last event again now and then, until the
-                // next attempt and while the background holds the model (the same digest and bytes,
-                // so the setup's totals stay right).
+                // The setup reads with a 120 s timeout: the last event with numbers again (the same
+                // digest and bytes, so its totals stay right) now, every so often while waiting for
+                // the next attempt or for the background holding the model, and just before the
+                // attempt. A stalled read (60 s) plus a re-hash and a connect stay under its limit.
+                let mut repeat = |out: &mut crate::http::Chunks, last: &mut (Option<Value>, Instant)| -> std::io::Result<()> {
+                    if let Some(ev) = &last.0 {
+                        out.send(format!("{ev}\n").as_bytes())?;
+                    }
+                    last.1 = Instant::now();
+                    Ok(())
+                };
+                repeat(out, &mut last)?;
                 let since = Instant::now();
                 while since.elapsed() < wait || lock.try_lock().is_err() {
                     if last.1.elapsed() >= PULL_KEEPALIVE {
-                        if let Some(ev) = &last.0 {
-                            out.send(format!("{ev}\n").as_bytes())?;
-                        }
-                        last.1 = Instant::now();
+                        repeat(out, &mut last)?;
                     }
                     std::thread::sleep(Duration::from_millis(50).min(wait));
                 }
-                result = pull_sending(&inner, &entry, out, &mut last)?;
+                repeat(out, &mut last)?;
+                result = pull_sending(&inner, &entry, out, &mut last, true)?;
             }
         }),
     )
 }
 
-/// [`pull_tracked`] with each event sent to `out` (the last one and its time kept in `last`); the
-/// caller gone is the outer error.
-fn pull_sending(inner: &Inner, entry: &Entry, out: &mut crate::http::Chunks, last: &mut (Option<Value>, Instant)) -> std::io::Result<Result<(), String>> {
+/// [`pull_tracked`] with its events sent to `out`; `last` keeps the last one with numbers (`total`)
+/// and when anything was sent. On a `retry` only events with numbers and the success go out: a
+/// «pulling manifest» without numbers reads in the setup as the files being verified. The caller
+/// gone is the outer error.
+fn pull_sending(inner: &Inner, entry: &Entry, out: &mut crate::http::Chunks, last: &mut (Option<Value>, Instant), retry: bool) -> std::io::Result<Result<(), String>> {
     let mut send_err = None;
     let result = pull_tracked(
         inner,
         entry,
         &mut |ev| {
+            let numbers = ev.get("total").is_some();
+            if retry && !numbers && ev["status"] != "success" {
+                return;
+            }
             if send_err.is_none() {
                 if let Err(e) = out.send(format!("{ev}\n").as_bytes()) {
                     send_err = Some(e);
                 }
             }
-            *last = (Some(ev), Instant::now());
+            last.1 = Instant::now();
+            if numbers {
+                last.0 = Some(ev);
+            }
         },
         &AtomicBool::new(false),
     );

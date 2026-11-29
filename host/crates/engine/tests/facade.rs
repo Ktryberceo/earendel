@@ -2988,7 +2988,8 @@ fn show_declares_thinking_for_a_template_that_reads_enable_thinking_without_thin
 }
 
 /// A Hugging Face stand-in for one file: `mode` "cut-once" answers the first whole-file request with
-/// the full length, half the bytes and a clean close, then honours Range; "missing" answers 404.
+/// the full length, half the bytes and a clean close, then honours Range; "missing" answers 404;
+/// "cut-then-missing" cuts once, then answers 404.
 /// Records the Range headers asked.
 fn fake_hugging_face(bytes: Vec<u8>, mode: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2996,7 +2997,8 @@ fn fake_hugging_face(bytes: Vec<u8>, mode: &'static str) -> (String, Arc<Mutex<V
     let ranges: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
     let seen = ranges.clone();
     std::thread::spawn(move || {
-        let mut cut = mode == "cut-once";
+        let mut cut = mode.starts_with("cut");
+        let mut cuts = 0;
         for stream in listener.incoming().flatten() {
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let mut range = None;
@@ -3012,7 +3014,7 @@ fn fake_hugging_face(bytes: Vec<u8>, mode: &'static str) -> (String, Arc<Mutex<V
                 }
             }
             let mut stream = stream;
-            if mode == "missing" {
+            if mode == "missing" || (mode == "cut-then-missing" && cuts > 0) {
                 let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                 continue;
             }
@@ -3026,6 +3028,7 @@ fn fake_hugging_face(bytes: Vec<u8>, mode: &'static str) -> (String, Arc<Mutex<V
                 }
                 None => {
                     let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len());
+                    cuts += cut as usize;
                     let _ = stream.write_all(if std::mem::take(&mut cut) { &bytes[..bytes.len() / 2] } else { &bytes });
                 }
             }
@@ -3064,6 +3067,10 @@ fn the_setup_s_download_resumes_by_itself_after_the_network_drops() {
     assert!(events.iter().all(|e| e.get("error").is_none()), "{events:?}");
     assert_eq!(events.last().unwrap()["status"], "success", "{events:?}");
     assert_eq!(*ranges.lock().unwrap(), vec!["bytes=150000-".to_string()], "resumed from the half that arrived");
+    // The setup reads with a 120 s timeout: the numbers reached before the cut are repeated while
+    // the pull waits to try again.
+    let at_cut = events.iter().filter(|e| e["completed"].as_u64() == Some(150_000)).count();
+    assert!(at_cut >= 2, "{events:?}");
     let file = earendel_engine::catalog::HfFile::new("org/level-GGUF", &"1".repeat(40), "level-Q8_0.gguf", bytes.len() as u64, &common::digest(&bytes)).path(&dir.join("own"));
     assert_eq!(std::fs::read(file).unwrap(), bytes);
 }
@@ -3087,5 +3094,13 @@ fn the_setup_s_download_still_fails_at_once_when_retrying_cannot_help() {
     let (_, body) = request(f.port(), "POST", "/api/pull", Some(json!({"model": "qwen3.5:9b"})));
     let last = lines(&body).last().cloned().unwrap();
     assert!(last["error"].as_str().is_some_and(|e| e.contains("connessione a internet")), "{last}");
+
+    // An HTTP error after bytes arrived is not the network: it ends too.
+    let bytes = vec![5u8; 10_000];
+    let (hf, _) = fake_hugging_face(bytes.clone(), "cut-then-missing");
+    let (f, _) = world_hf_level(hf, &bytes);
+    let (_, body) = request(f.port(), "POST", "/api/pull", Some(json!({"model": "qwen3.5:9b"})));
+    let last = lines(&body).last().cloned().unwrap();
+    assert!(last["error"].as_str().is_some_and(|e| e.contains("HTTP Error 404")), "{last}");
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
