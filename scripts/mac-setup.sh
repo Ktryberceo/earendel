@@ -143,7 +143,6 @@ check_memory() {
     note "EARENDEL_SETUP {\"stage\":\"check\",\"phase\":\"warning\",\"message\":\"Arc Light ha bisogno di ${need} GB liberi per caricarsi; macOS ne ha liberi ${have} adesso.\",\"detail\":\"Chiudi le app che non ti servono prima che il modello si carichi: intanto il download va avanti.\"}"
   fi
 }
-check_memory
 
 # The engine's address: one setting with one default (host/crates/address). EARENDEL_ENGINE_PORT
 # for one launch, else the port the engine recorded when it bound (it takes the next free port when
@@ -165,6 +164,8 @@ engine_port() {
 engine_url() {
   printf 'http://127.0.0.1:%s\n' "$(engine_port)"
 }
+
+check_memory
 
 # Ollama chosen in model-engine.json: its own port is the engine's address for every caller.
 record_engine_port() {
@@ -333,7 +334,7 @@ open_chat() {
 check_web_search() {
   phase search "Preparo la ricerca web."
   local code
-  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 'http://127.0.0.1:47321/earendel/web/search?q=' || true)"
+  code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "${CHAT_URL}/earendel/web/search?q=" || true)"
   case "$code" in
     400) note 'EARENDEL_SETUP {"stage":"search","phase":"done","message":"Ricerca web pronta.","detail":"Cerca in rete solo quando lo chiedi."}' ;;
     503) note 'EARENDEL_SETUP {"stage":"search","phase":"warning","message":"Ricerca web disattivata.","detail":"La chat funziona senza ricerca in rete."}' ;;

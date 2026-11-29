@@ -180,13 +180,15 @@ class SetupScreenWiring(unittest.TestCase):
         function = re.search(r'^check_web_search\(\) \{\n.*?^\}\n', script, re.M | re.S).group(0)
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / 'curl'
-            fake.write_text(f'#!/bin/bash\nprintf %s {http_code}\n')
+            fake.write_text('#!/bin/bash\n[[ "${@: -1}" == "$CHAT_URL/earendel/web/search?q=" ]] || exit 1\n'
+                            f'printf %s {http_code}\n')
             fake.chmod(0o755)
             harness = ('note() { printf "%s\\n" "$1"; }\n'
                        'phase() { printf "EARENDEL_STAGE\\t%s\\t%s\\n" "$1" "$2"; }\n'
                        + function + 'check_web_search\n')
             out = subprocess.run(['/bin/bash', '-c', harness], capture_output=True, text=True, timeout=30,
-                                 env={**os.environ, 'PATH': f'{directory}:/usr/bin:/bin'})
+                                 env={**os.environ, 'PATH': f'{directory}:/usr/bin:/bin',
+                                      'CHAT_URL': 'http://127.0.0.1:12345'})
         self.assertEqual(out.returncode, 0, out.stderr)
         return out.stdout.splitlines()
 
