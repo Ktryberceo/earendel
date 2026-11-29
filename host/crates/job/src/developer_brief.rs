@@ -1186,6 +1186,18 @@ mod tests {
         assert!(rust.contains("build/app"), "{rust}");
         let instruction = BRIEF_INSTRUCTION.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
         assert!(instruction.contains("copy"));
+        // Revisione 2026-11-29: the brief wrote "standard library only, no crates" as a constraint while
+        // the skill and the tool table offer the mirror's crates, and a request naming clap or eframe got
+        // a constraint against it. One rule, in English, naming the common crates (the brief model has no
+        // tools to read the skill); the host's macOS module stays the default for a window.
+        for contradiction in ["no crates", "never a GUI crate", "librerie", "vedi skill"] {
+            assert!(!rust.contains(contradiction), "{contradiction}: {rust}");
+        }
+        assert!(rust.contains("Cargo.toml") && rust.contains("clap") && rust.contains("eframe") && rust.contains("macOS module"), "{rust}");
+        for gone in ["no packages beyond the standard library", "independent reviewer"] {
+            assert!(!instruction.contains(gone), "{gone}");
+        }
+        assert!(instruction.contains("libraries only as the environment says"), "{instruction}");
     }
 
     fn brief() -> Value {
