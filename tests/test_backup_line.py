@@ -76,6 +76,10 @@ class LeftOutAndRestore(unittest.TestCase):
         self.assertIn('self.restore(archive, key: chosen)', needs, 'the key of the Mac that made the copy is asked for')
         self.assertIn('self.quitting = false', after, 'a restore that did not happen lets the services come back')
         self.assertIn('["backup", "restore", archive.path]', swift)
+        failed = after.split('case let .failed', 1)[1]
+        self.assertIn('if servicesStopped { self.restartServices() }', failed, 'a restore that stopped the services starts them again')
+        ask = re.search(r'@objc func restoreBackup\(.*?\n    \}\n', swift, re.S).group(0)
+        self.assertIn('quitNeedsQuestion(runningTurns: arcActivity.runningTurns', ask, "Arc's running work is said before it stops")
 
 
 if __name__ == '__main__':

@@ -115,9 +115,12 @@ enum WorkspaceCheck {
                == .restored(files: 2, aside: "/a", keyInstalled: true), "restored with the chosen key kept")
         expect(restoreOutcome(status: 3, output: "Questa copia non si apre con la chiave di questo Mac.\n")
                == .needsKey("Questa copia non si apre con la chiave di questo Mac."), "the key of the Mac that made it")
-        expect(restoreOutcome(status: 1, output: "La porta 47321 è usata da un altro programma.\n") == .failed("La porta 47321 è usata da un altro programma."), "failed")
-        expect(restoreOutcome(status: 1, output: "") == .failed("Il ripristino non è riuscito."), "failed without a reason")
-        expect(restoreOutcome(status: 0, output: "something else\n") == .failed("Il ripristino non è riuscito."), "an answer it cannot read is not a success")
+        expect(restoreOutcome(status: 1, output: "La porta 47321 è usata da un altro programma.\n")
+               == .failed("La porta 47321 è usata da un altro programma.", servicesStopped: false), "failed before anything stopped")
+        expect(restoreOutcome(status: 1, output: "services: stopped\n/x/open-webui: disk said no\n")
+               == .failed("/x/open-webui: disk said no", servicesStopped: true), "failed after the services stopped: the app starts them")
+        expect(restoreOutcome(status: 1, output: "") == .failed("Il ripristino non è riuscito.", servicesStopped: false), "failed without a reason")
+        expect(restoreOutcome(status: 0, output: "something else\n") == .failed("Il ripristino non è riuscito.", servicesStopped: false), "an answer it cannot read is not a success")
 
         // The conversations of the chat in Docker (earendel-setup docker-chats, mac-setup.sh).
         expect(dockerChatsState("EARENDEL_DOCKER_CHATS {\"state\":\"docker-stopped\"}") == "docker-stopped", "setup's line")

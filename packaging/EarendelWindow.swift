@@ -780,7 +780,7 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         DispatchQueue.global(qos: .utility).async {
             var answer = DockerChatsAnswer.dockerStopped
             for _ in 0..<120 {
-                let (status, output) = runSetupTool(["docker-chats"]) ?? (1, "")
+                let (status, output) = runBundled("earendel-setup", ["docker-chats"]) ?? (1, "")
                 answer = dockerChatsAnswer(status: status, output: output)
                 if answer != .dockerStopped { break }
                 Thread.sleep(forTimeInterval: 5)
@@ -1372,6 +1372,10 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         let ask = NSAlert()
         ask.messageText = L("Ripristino questa copia?")
         ask.informativeText = L("Chat, progetti, memoria di Arc e impostazioni tornano come in \(archive.lastPathComponent). Quello che c’è adesso non si cancella: lo sposto in Application Support/Earendel/backups. Earendel ferma la chat, ripristina la copia e si riapre.")
+        // The restore stops the host, so Arc's running work stops too: said first, as the quit does.
+        if quitNeedsQuestion(runningTurns: arcActivity.runningTurns, relaunching: false) {
+            ask.informativeText += L("\n\nArc sta ancora lavorando: il ripristino ferma il lavoro in corso.")
+        }
         ask.addButton(withTitle: L("Ripristina"))
         ask.addButton(withTitle: L("Annulla"))
         guard ask.runModal() == .alertFirstButtonReturn else { return }
@@ -1420,10 +1424,13 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
                     pick.showsHiddenFiles = true
                     guard pick.runModal() == .OK, let chosen = pick.url else { return }
                     self.restore(archive, key: chosen)
-                case let .failed(message):
+                case let .failed(message, servicesStopped):
                     alert.messageText = L("Il ripristino non è riuscito.")
                     alert.informativeText = setupText(message) + L("\n\nNon ho cambiato niente: chat, progetti e impostazioni sono come prima.")
+                        + (servicesStopped ? L(" Riavvio la chat.") : "")
                     alert.runModal()
+                    // The restore had stopped the host and the chat: they start again now.
+                    if servicesStopped { self.restartServices() }
                 }
             }
         }
@@ -2871,7 +2878,7 @@ private func jsString(_ value: String) -> String {
 /// session the person makes on the chat's page.
 private func localSession() async -> LocalSession? {
     if let signed = await signedInSession() { return signed }
-    guard localAccount() != nil, let made = runSetupTool(["session-token"]), made.0 == 0 else { return nil }
+    guard localAccount() != nil, let made = runBundled("earendel-setup", ["session-token"]), made.0 == 0 else { return nil }
     let token = made.1.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !token.isEmpty, !token.contains("\n"), await sessionWorks(token) else { return nil }
     await keepSessionCookie(token)
@@ -3027,10 +3034,11 @@ private func backupsFolder() -> URL {
     FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Earendel/backups")
 }
 
-/// `earendel-setup` with `arguments`: exit status and everything it wrote; nil when it is missing.
-private func runSetupTool(_ arguments: [String]) -> (Int32, String)? {
+/// A program of the app's bundle (`earendel-setup`) with `arguments`: exit status and everything it
+/// wrote; nil when it is missing.
+private func runBundled(_ tool: String, _ arguments: [String]) -> (Int32, String)? {
     guard let resources = Bundle.main.resourceURL else { return nil }
-    let setup = resources.appendingPathComponent("earendel-setup")
+    let setup = resources.appendingPathComponent(tool)
     guard FileManager.default.isExecutableFile(atPath: setup.path) else { return nil }
     let process = Process()
     process.executableURL = setup
@@ -3047,7 +3055,7 @@ private func runSetupTool(_ arguments: [String]) -> (Int32, String)? {
 // The copy is made by earendel-setup (host/crates/setup/src/native_backup.rs): the chat's SQLite and
 // Chroma files, the projects, Arc's memory and the settings, AES-256-GCM, no Docker and no gpg.
 private func runBackup() -> (title: String, detail: String) {
-    guard let (status, text) = runSetupTool(["backup", "native"]) else {
+    guard let (status, text) = runBundled("earendel-setup", ["backup", "native"]) else {
         return (L("Manca il programma della copia."), "")
     }
     return backupSummary(status: status, output: text)
@@ -3055,7 +3063,7 @@ private func runBackup() -> (title: String, detail: String) {
 
 /// `earendel-setup backup restore ARCHIVE [KEYFILE]` (native_backup.rs `restore`).
 private func runRestore(archive: URL, key: URL?) -> (Int32, String) {
-    runSetupTool(["backup", "restore", archive.path] + (key.map { [$0.path] } ?? [])) ?? (1, L("Manca il programma della copia."))
+    runBundled("earendel-setup", ["backup", "restore", archive.path] + (key.map { [$0.path] } ?? [])) ?? (1, L("Manca il programma della copia."))
 }
 
 private func isChat(_ url: URL) -> Bool {

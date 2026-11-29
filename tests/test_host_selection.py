@@ -816,7 +816,7 @@ class ChatMenuStep(unittest.TestCase):
         # it takes the one the person makes on the chat's page, and every native call gets it.
         swift = (ROOT / 'packaging/EarendelWindow.swift').read_text()
         local = re.search(r'private func localSession\(\) async -> LocalSession\? \{.*?\n\}\n', swift, re.S).group(0)
-        self.assertLess(local.index('signedInSession()'), local.index('runSetupTool(["session-token"])'))
+        self.assertLess(local.index('signedInSession()'), local.index('runBundled("earendel-setup", ["session-token"])'))
         self.assertIn('await sessionWorks(token)', local)
         show = re.search(r'    private func showChat\(session: LocalSession\?\) \{.*?\n    \}\n', swift, re.S).group(0)
         self.assertLess(show.index('if client.token.isEmpty { startTokenRecovery() }'), show.rindex('setToken(token)'))
@@ -911,7 +911,7 @@ class DockerChatsStep(unittest.TestCase):
         self.assertIn('dockerChatsState(line)', line)
         offer = re.search(r'    private func offerDockerChats\(\) \{.*?\n    \}\n', swift, re.S).group(0)
         self.assertIn('withBundleIdentifier: "com.docker.docker"', offer)
-        self.assertIn('runSetupTool(["docker-chats"])', offer)
+        self.assertIn('runBundled("earendel-setup", ["docker-chats"])', offer)
         self.assertIn('if answer != .dockerStopped { break }', offer)
 
     def test_it_runs_once_the_native_chat_is_signed_in(self):

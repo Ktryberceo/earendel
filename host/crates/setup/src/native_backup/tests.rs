@@ -456,7 +456,7 @@ fn a_restore_that_cannot_finish_changes_nothing() {
     std::fs::write(&not_ours, "hello").unwrap();
     let error = restore(&not_ours, &support, None, "20261129-140007", || panic!("not stopped")).unwrap_err();
     assert_eq!(error, RestoreError::Failed("Questo file non è una copia di Earendel: scegli un file .earendel-backup.".into()));
-    let error = restore(&archive, &support, None, "20261129-140008", || Err("port 47321 is held by another program".into())).unwrap_err();
+    let error = restore(&archive, &support, None, "20261129-140008", || Err(RestoreError::Failed("port 47321 is held by another program".into()))).unwrap_err();
     assert!(error.message().contains("47321"), "{error:?}");
     assert_eq!(rows(&support.join("open-webui/webui.db")), [SECRET, "kept"]);
     assert!(!support.join("backups/before-restore-20261129-140008").exists());
@@ -483,4 +483,100 @@ fn every_kind_left_out_is_named_for_the_dialog() {
         assert!(!why.is_empty(), "{name}");
         assert!(left_out_lines().iter().any(|(k, _)| *k == kind), "{kind:?} ({name}) has no line");
     }
+}
+
+/// An archive as the app wrote it before its manifest listed the names it copies (8 names, no
+/// `entries`), sealed with this Mac's key.
+fn old_archive(support: &Path, temp: &Path) -> PathBuf {
+    let tree = temp.join("old-tree/earendel");
+    std::fs::create_dir_all(tree.join("open-webui")).unwrap();
+    std::fs::create_dir_all(tree.join("Projects/old")).unwrap();
+    std::fs::write(tree.join("Projects/old/a.txt"), "old project").unwrap();
+    let db = rusqlite::Connection::open(tree.join("open-webui/webui.db")).unwrap();
+    db.execute_batch("CREATE TABLE chat (id INTEGER PRIMARY KEY, body TEXT); INSERT INTO chat (body) VALUES ('old chat');").unwrap();
+    drop(db);
+    std::fs::write(tree.join(".env"), "WEBUI_SECRET_KEY=old\n").unwrap();
+    let mut files = Vec::new();
+    for rel in ["open-webui/webui.db", "Projects/old/a.txt", ".env"] {
+        let path = tree.join(rel);
+        files.push(json!({"path": rel, "bytes": std::fs::metadata(&path).unwrap().len(), "sha256": sha256_file(&path).unwrap()}));
+    }
+    std::fs::write(tree.join("manifest.json"), serde_json::to_vec(&json!({"format": "earendel-native-backup", "version": 1, "created": "20261101-000000", "files": files, "skipped": []})).unwrap()).unwrap();
+    let tar = std::process::Command::new("/usr/bin/tar").args(["-c", "-f", "-", "-C"]).arg(temp.join("old-tree")).arg("earendel").output().unwrap();
+    assert!(tar.status.success());
+    let archive = temp.join("earendel-20261101-000000.earendel-backup");
+    let ikm = key(support).unwrap();
+    encrypt(&ikm, tar.stdout.as_slice(), std::fs::File::create(&archive).unwrap()).unwrap();
+    archive
+}
+
+/// Restoring an archive made before today: only the names it holds come back; the memory, the
+/// lessons and the settings it never copied stay as they are on this Mac.
+#[test]
+fn an_archive_made_before_its_names_were_listed_restores_only_what_it_holds() {
+    let temp = Temp::new();
+    let (support, writer) = support(&temp.0);
+    drop(writer);
+    for (path, body) in [("memory/chat-1.json", "remembered"), ("connectors.json", "{\"on\": []}"), ("language", "en\n")] {
+        let file = support.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, body).unwrap();
+    }
+    let archive = old_archive(&support, &temp.0);
+    let restored = restore(&archive, &support, None, "20261129-160000", || Ok(())).unwrap();
+    assert_eq!(restored.files, 3);
+    assert_eq!(rows(&support.join("open-webui/webui.db")), ["old chat"]);
+    assert_eq!(std::fs::read_to_string(support.join("Projects/old/a.txt")).unwrap(), "old project");
+    assert_eq!(std::fs::read_to_string(support.join("memory/chat-1.json")).unwrap(), "remembered");
+    assert_eq!(std::fs::read_to_string(support.join("connectors.json")).unwrap(), "{\"on\": []}");
+    assert_eq!(std::fs::read_to_string(support.join("language")).unwrap(), "en\n");
+    assert!(!restored.aside.join("memory").exists(), "what the archive never copied is not set aside");
+    assert_eq!(rows(&restored.aside.join("open-webui/webui.db")), [SECRET]);
+}
+
+/// The chat's re-creatable folders (its embedding and speech models, never in an archive) stay
+/// with the chat on this Mac, so a restore needs no download.
+#[test]
+fn a_restore_keeps_the_chats_own_model_cache() {
+    let temp = Temp::new();
+    let (support, writer) = support(&temp.0);
+    drop(writer);
+    let archive = backup(&support, "20261129-160001").unwrap();
+    let restored = restore(&archive, &support, None, "20261129-160002", || Ok(())).unwrap();
+    assert_eq!(std::fs::read_to_string(support.join("open-webui/cache/embedding/models/huge.bin")).unwrap(), "re-creatable");
+    assert!(!restored.aside.join("open-webui/cache").exists());
+}
+
+/// A move that fails halfway through the swap puts back every move made: the support folder is
+/// as it was, and nothing of the copy is left in it.
+#[test]
+fn a_swap_that_fails_halfway_puts_everything_back() {
+    let temp = Temp::new();
+    let support = temp.0.join("Earendel");
+    let (aside, root) = (temp.0.join("aside"), temp.0.join("root"));
+    for dir in [&support, &aside, &root] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for name in ["Projects", "memory", "learned"] {
+        std::fs::create_dir_all(support.join(name)).unwrap();
+        std::fs::write(support.join(name).join("live.txt"), format!("live {name}")).unwrap();
+        std::fs::create_dir_all(root.join(name)).unwrap();
+        std::fs::write(root.join(name).join("copy.txt"), format!("copy {name}")).unwrap();
+    }
+    let calls = std::cell::Cell::new(0);
+    let error = swap(&support, &aside, &root, &["Projects", "memory", "learned"], |from, to| {
+        calls.set(calls.get() + 1);
+        if calls.get() == 4 {
+            return Err(std::io::Error::other("disk said no"));
+        }
+        std::fs::rename(from, to)
+    })
+    .unwrap_err();
+    assert!(error.contains("disk said no"), "{error}");
+    for name in ["Projects", "memory", "learned"] {
+        assert_eq!(std::fs::read_to_string(support.join(name).join("live.txt")).unwrap(), format!("live {name}"));
+        assert!(!support.join(name).join("copy.txt").exists());
+        assert_eq!(std::fs::read_to_string(root.join(name).join("copy.txt")).unwrap(), format!("copy {name}"));
+    }
+    assert_eq!(std::fs::read_dir(&aside).unwrap().count(), 0);
 }

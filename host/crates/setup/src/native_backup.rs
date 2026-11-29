@@ -482,7 +482,8 @@ pub fn backup_counted(support: &Path, stamp: &str) -> Result<(PathBuf, Vec<Strin
             stage(&source, &tree.join(entry), entry, &mut staged)?;
         }
     }
-    let manifest = json!({"format": "earendel-native-backup", "version": VERSION, "created": stamp,
+    // `entries`: the names this copy holds the whole of, even when empty here (restore swaps only these).
+    let manifest = json!({"format": "earendel-native-backup", "version": VERSION, "created": stamp, "entries": ENTRIES,
                           "files": staged.files, "skipped": staged.skipped});
     std::fs::write(tree.join("manifest.json"), serde_json::to_vec_pretty(&manifest).unwrap_or_default()).map_err(|e| io_err(&tree, e))?;
     let target = backups.join(format!("earendel-{stamp}.{EXTENSION}"));
@@ -579,13 +580,16 @@ pub enum RestoreError {
     /// The archive does not open with this Mac's key (made on another Mac, or damaged) or there is
     /// no key: the person chooses the `backup.key` of the Mac that made it.
     NeedsKey(String),
+    /// Before the services were stopped.
     Failed(String),
+    /// After the services were stopped (everything moved is back): the app starts them again.
+    FailedAfterStop(String),
 }
 
 impl RestoreError {
     pub fn message(&self) -> &str {
         match self {
-            RestoreError::NeedsKey(m) | RestoreError::Failed(m) => m,
+            RestoreError::NeedsKey(m) | RestoreError::Failed(m) | RestoreError::FailedAfterStop(m) => m,
         }
     }
 }
@@ -620,7 +624,7 @@ const NOT_A_BACKUP: &str = "Questo file non è una copia di Earendel: scegli un 
 /// in a private folder; then `stop` stops the services that hold the chat's files, and for each
 /// name of [`ENTRIES`] what is in `support` goes to `backups/before-restore-<stamp>` and the copy's
 /// version comes in. A failure before the swap changes nothing; one during it puts back what moved.
-pub fn restore(archive: &Path, support: &Path, key_file: Option<&Path>, stamp: &str, stop: impl FnOnce() -> Result<(), String>) -> Result<Restored, RestoreError> {
+pub fn restore(archive: &Path, support: &Path, key_file: Option<&Path>, stamp: &str, stop: impl FnOnce() -> Result<(), RestoreError>) -> Result<Restored, RestoreError> {
     let failed = RestoreError::Failed;
     let _lock = Lock::take(support).map_err(failed)?;
     let own = support.join("backup.key");
@@ -645,48 +649,84 @@ pub fn restore(archive: &Path, support: &Path, key_file: Option<&Path>, stamp: &
         }
     })?;
     let root = opened.join("earendel");
-    stop().map_err(failed)?;
+    let names = restored_names(&root);
+    stop()?;
+    // From here the services are down: a failure says so, so the app brings them back.
+    let after_stop = RestoreError::FailedAfterStop;
     let aside = backups.join(format!("before-restore-{stamp}"));
-    std::fs::create_dir(&aside).map_err(|e| RestoreError::Failed(io_err(&aside, e)))?;
-    std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o700)).map_err(|e| RestoreError::Failed(io_err(&aside, e)))?;
-    // Every move, to undo in reverse when one fails.
-    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
-    let mut swap = || -> Result<(), String> {
-        for name in ENTRIES {
-            let (live, kept, copy) = (support.join(name), aside.join(name), root.join(name));
-            if std::fs::symlink_metadata(&live).is_ok() {
-                std::fs::rename(&live, &kept).map_err(|e| io_err(&live, e))?;
-                moved.push((live.clone(), kept));
-            }
-            if std::fs::symlink_metadata(&copy).is_ok() {
-                std::fs::rename(&copy, &live).map_err(|e| io_err(&copy, e))?;
-                moved.push((copy, live));
-            }
-        }
-        Ok(())
-    };
-    if let Err(e) = swap() {
-        for (from, to) in moved.iter().rev() {
-            let _ = std::fs::rename(to, from);
-        }
+    std::fs::create_dir(&aside).map_err(|e| after_stop(io_err(&aside, e)))?;
+    std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o700)).map_err(|e| after_stop(io_err(&aside, e)))?;
+    if let Err(e) = swap(support, &aside, &root, &names, |from, to| std::fs::rename(from, to)) {
         let _ = std::fs::remove_dir(&aside);
-        return Err(RestoreError::Failed(e));
+        return Err(after_stop(e));
     }
     let mut key_installed = false;
     if let Some(path) = key_file {
         if !own.exists() {
-            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&own).map_err(|e| RestoreError::Failed(io_err(&own, e)))?;
-            out.write_all(&std::fs::read(path).map_err(|e| RestoreError::Failed(io_err(path, e)))?).map_err(|e| RestoreError::Failed(io_err(&own, e)))?;
+            let mut out = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&own).map_err(|e| after_stop(io_err(&own, e)))?;
+            out.write_all(&std::fs::read(path).map_err(|e| after_stop(io_err(path, e)))?).map_err(|e| after_stop(io_err(&own, e)))?;
             key_installed = true;
         }
     }
     Ok(Restored { files, aside, key_installed })
 }
 
+/// The names a restore puts back: the ones the archive's manifest says it copied (`entries`), or,
+/// in an archive made before the manifest listed them, the ones it holds. Only names of
+/// [`ENTRIES`]: a store the archive never copied stays as it is on this Mac (an archive of 8 names
+/// would otherwise set the memory, the lessons and the settings aside with nothing in their place).
+fn restored_names(root: &Path) -> Vec<&'static str> {
+    let manifest: Value = std::fs::read(root.join("manifest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    match manifest["entries"].as_array() {
+        Some(listed) => ENTRIES.iter().copied().filter(|n| listed.iter().any(|l| l.as_str() == Some(n))).collect(),
+        None => ENTRIES.iter().copied().filter(|n| std::fs::symlink_metadata(root.join(n)).is_ok()).collect(),
+    }
+}
+
+/// For each of `names`: what is in `support` goes to `aside`, the copy's version (in `root`) comes
+/// in. The chat's re-creatable folders ([`CHAT_SKIP`], never in an archive) stay with the chat on
+/// this Mac. A move that fails puts back every move made, in reverse; `rename` is `std::fs::rename`
+/// (a test makes one fail).
+fn swap(support: &Path, aside: &Path, root: &Path, names: &[&str], rename: impl Fn(&Path, &Path) -> std::io::Result<()>) -> Result<(), String> {
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut step = |from: PathBuf, to: PathBuf| -> Result<(), String> {
+        rename(&from, &to).map_err(|e| io_err(&from, e))?;
+        moved.push((from, to));
+        Ok(())
+    };
+    let mut run = || -> Result<(), String> {
+        for name in names {
+            let (live, kept, copy) = (support.join(name), aside.join(name), root.join(name));
+            if std::fs::symlink_metadata(&live).is_ok() {
+                step(live.clone(), kept)?;
+            }
+            if std::fs::symlink_metadata(&copy).is_ok() {
+                step(copy, live)?;
+            }
+        }
+        if names.contains(&"open-webui") && support.join("open-webui").is_dir() {
+            for skip in CHAT_SKIP {
+                let (kept, live) = (aside.join("open-webui").join(skip), support.join("open-webui").join(skip));
+                if kept.exists() && !live.exists() {
+                    step(kept, live)?;
+                }
+            }
+        }
+        Ok(())
+    };
+    let outcome = run();
+    if outcome.is_err() {
+        for (from, to) in moved.iter().rev() {
+            let _ = std::fs::rename(to, from);
+        }
+    }
+    outcome
+}
+
 /// Stops what holds the chat's files before a restore: the host on 47321 (`earendel-host`) and the
 /// chat it runs on 47322 (Open WebUI's `serve.py`), each only when it is Earendel's own; waits up to
-/// 40 s for them to go. Another program on those ports stops the restore.
-fn stop_services() -> Result<(), String> {
+/// 40 s for them to go. Another program on those ports stops the restore before anything stops.
+fn stop_services() -> Result<(), RestoreError> {
     let listeners = |port: u16| -> Vec<(i32, String)> {
         let out = Command::new("/usr/sbin/lsof").args(["-nP", "-t", &format!("-iTCP:{port}"), "-sTCP:LISTEN"]).output();
         let pids: Vec<i32> = out.map(|o| String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()).unwrap_or_default();
@@ -699,13 +739,14 @@ fn stop_services() -> Result<(), String> {
             .collect()
     };
     let ours = |args: &str| args.contains("earendel-host") || args.contains("open-webui") || args.contains("open_webui");
-    for port in [47321u16, 47322] {
-        for (pid, args) in listeners(port) {
-            if !ours(&args) {
-                return Err(format!("La porta {port} è usata da un altro programma ({args}, pid {pid}): chiudilo e riprova il ripristino."));
-            }
-            unsafe { libc::kill(pid, libc::SIGTERM) };
-        }
+    // Every listener is looked at before any is stopped: another program on either port stops the
+    // restore with both services still running.
+    let found: Vec<(u16, i32, String)> = [47321u16, 47322].iter().flat_map(|port| listeners(*port).into_iter().map(move |(pid, args)| (*port, pid, args))).collect();
+    if let Some((port, pid, args)) = found.iter().find(|(_, _, args)| !ours(args)) {
+        return Err(RestoreError::Failed(format!("La porta {port} è usata da un altro programma ({args}, pid {pid}): chiudilo e riprova il ripristino.")));
+    }
+    for (_, pid, _) in &found {
+        unsafe { libc::kill(*pid, libc::SIGTERM) };
     }
     for _ in 0..160 {
         if listeners(47321).is_empty() && listeners(47322).is_empty() {
@@ -713,7 +754,7 @@ fn stop_services() -> Result<(), String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(250));
     }
-    Err("Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.".into())
+    Err(RestoreError::FailedAfterStop("Il servizio locale di Earendel non si è fermato: esci da Earendel e riprova il ripristino.".into()))
 }
 
 fn stamp() -> String {
@@ -749,6 +790,8 @@ pub fn cli(args: &[String]) -> i32 {
                     return EXIT_NEEDS_KEY;
                 }
                 Err(RestoreError::Failed(message)) => Err(message),
+                // The app starts the services again on this line.
+                Err(RestoreError::FailedAfterStop(message)) => Err(format!("services: stopped\n{message}")),
             }
         }
         _ => {

@@ -2034,3 +2034,5 @@
 "Non sono riuscito a portarle nella chat: %@. Riprovo al prossimo avvio." = "I could not bring them into the chat: %@. I try again at the next start.";
 "la chat non ha preso le conversazioni (%@)" = "the chat did not take the conversations (%@)";
 "il database della versione con Docker non si è avviato" = "the database of the Docker version did not start";
+" Riavvio la chat." = " I am starting the chat again.";
+"\n\nArc sta ancora lavorando: il ripristino ferma il lavoro in corso." = "\n\nArc is still working: the restore stops the work in progress.";

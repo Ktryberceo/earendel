@@ -492,23 +492,27 @@ func backupSummary(status: Int32, output: String) -> (title: String, detail: Str
 enum RestoreOutcome: Equatable {
     case restored(files: Int, aside: String, keyInstalled: Bool)
     case needsKey(String)
-    case failed(String)
+    /// `servicesStopped`: the restore had stopped the host and the chat (`services: stopped`), so
+    /// the app starts them again; everything it moved is back.
+    case failed(String, servicesStopped: Bool)
 }
 
 func restoreOutcome(status: Int32, output: String) -> RestoreOutcome {
-    let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    let all = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+    let stopped = all.contains("services: stopped")
+    let lines = all.filter { $0 != "services: stopped" }
     let value = { (prefix: String) in lines.first(where: { $0.hasPrefix(prefix) }).map { $0.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces) } }
     let reason = lines.last(where: { !$0.isEmpty }) ?? ""
     switch status {
     case 0:
         guard let count = value("restored:").flatMap({ Int($0.split(separator: " ").first ?? "") }), let aside = value("aside:") else {
-            return .failed(L("Il ripristino non è riuscito."))
+            return .failed(L("Il ripristino non è riuscito."), servicesStopped: stopped)
         }
         return .restored(files: count, aside: aside, keyInstalled: value("key:") == "installed")
     case 3:
         return .needsKey(reason.isEmpty ? L("Scegli il file backup.key del Mac che ha fatto la copia.") : reason)
     default:
-        return .failed(reason.isEmpty ? L("Il ripristino non è riuscito.") : reason)
+        return .failed(reason.isEmpty ? L("Il ripristino non è riuscito.") : reason, servicesStopped: stopped)
     }
 }
 
