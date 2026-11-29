@@ -308,7 +308,9 @@ mod tests {
         }
     }
 
-    fn hold_every_address(port: u16, v6: bool) -> Held {
+    /// None when another program holds an address of `port` that the IPv4 probes in [`free_run`]
+    /// cannot see (an IPv6-only socket): the caller picks another run.
+    fn hold_every_address(port: u16, v6: bool) -> Option<Held> {
         unsafe {
             if v6 {
                 let fd = libc::socket(libc::AF_INET6, libc::SOCK_STREAM, 0);
@@ -316,8 +318,8 @@ mod tests {
                 a.sin6_len = std::mem::size_of::<libc::sockaddr_in6>() as u8;
                 a.sin6_family = libc::AF_INET6 as libc::sa_family_t;
                 a.sin6_port = port.to_be();
-                assert_eq!(libc::bind(fd, (&a as *const libc::sockaddr_in6).cast(), std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t), 0);
-                Held(fd)
+                let held = Held(fd);
+                (libc::bind(fd, (&a as *const libc::sockaddr_in6).cast(), std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t) == 0).then_some(held)
             } else {
                 let fd = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
                 let mut a: libc::sockaddr_in = std::mem::zeroed();
@@ -325,8 +327,8 @@ mod tests {
                 a.sin_family = libc::AF_INET as libc::sa_family_t;
                 a.sin_port = port.to_be();
                 a.sin_addr = libc::in_addr { s_addr: libc::INADDR_ANY };
-                assert_eq!(libc::bind(fd, (&a as *const libc::sockaddr_in).cast(), std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t), 0);
-                Held(fd)
+                let held = Held(fd);
+                (libc::bind(fd, (&a as *const libc::sockaddr_in).cast(), std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t) == 0).then_some(held)
             }
         }
     }
@@ -335,8 +337,12 @@ mod tests {
     fn a_program_on_every_address_is_not_shared_on_loopback() {
         let _one = PORTS.lock().unwrap_or_else(|e| e.into_inner());
         for v6 in [false, true] {
-            let first = free_run(3);
-            let held = hold_every_address(first, v6);
+            let (first, held) = loop {
+                let first = free_run(3);
+                if let Some(held) = hold_every_address(first, v6) {
+                    break (first, held);
+                }
+            };
             assert!(wildcard_held(first), "v6={v6}");
             assert_eq!(bind_from(first, SCAN).unwrap().local_addr().unwrap().port(), first + 1, "v6={v6}");
             drop(held);
