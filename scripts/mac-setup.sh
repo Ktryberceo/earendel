@@ -729,8 +729,8 @@ pin_chat_models() {
 # The conversations of an earlier install whose chat ran in Docker (earendel-setup docker-chats,
 # host/crates/setup/src/docker_chats.rs): their Postgres files are in ${ROOT}/data/postgres and only
 # Postgres reads them, so they come into this chat when Docker runs. Without Docker the window says
-# where they are and how they come over, and the app offers to do it once the chat opens
-# (EARENDEL_DOCKER_CHATS). Never a stop: the chat works without them.
+# where they are, and once the chat opens the app says how they come over and offers to do it
+# (EARENDEL_DOCKER_CHATS; the setup screen itself never names Docker). Never a stop.
 import_docker_chats() {
   [ "$CHAT_MODE" = native ] || return 0
   [ -f "${ROOT}/data/postgres/PG_VERSION" ] || return 0
@@ -740,20 +740,20 @@ import_docker_chats() {
   answer="$(printf '%s\n' "$answer" | tail -n 1)"
   if [ "$code" -ne 0 ]; then
     reason="$(printf '%s' "$answer" | tr -d '"\\')"
-    note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione con Docker non sono ancora qui.\",\"detail\":\"Non sono riuscito a portarle nella chat: ${reason}. Riprovo al prossimo avvio.\"}"
+    note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione precedente non sono ancora qui.\",\"detail\":\"Non sono riuscito a portarle nella chat: ${reason}. Riprovo al prossimo avvio.\"}"
     return 0
   fi
   case "$answer" in
     "docker-chats: imported "*)
       count="${answer#docker-chats: imported }"
-      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"done\",\"message\":\"Ho portato nella chat ${count} conversazioni della versione con Docker.\",\"detail\":\"Gli allegati e i documenti caricati là restano nella versione con Docker, in Application Support/Earendel/data.\"}"
+      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"done\",\"message\":\"Ho portato nella chat ${count} conversazioni della versione precedente.\",\"detail\":\"Gli allegati e i documenti caricati là restano in Application Support/Earendel/data.\"}"
       ;;
     "docker-chats: docker-stopped")
-      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione con Docker non sono ancora qui.\",\"detail\":\"Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker acceso. Apri Docker Desktop: le porto nella chat appena è pronto, o al prossimo avvio.\"}"
+      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione precedente non sono ancora qui.\",\"detail\":\"Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.\"}"
       note 'EARENDEL_DOCKER_CHATS {"state":"docker-stopped"}'
       ;;
     "docker-chats: docker-missing")
-      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione con Docker non sono ancora qui.\",\"detail\":\"Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker Desktop, che non è su questo Mac. Installalo da docker.com e aprilo: al prossimo avvio le porto nella chat.\"}"
+      note "EARENDEL_SETUP {\"stage\":\"chat\",\"phase\":\"warning\",\"message\":\"Le conversazioni della versione precedente non sono ancora qui.\",\"detail\":\"Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.\"}"
       note 'EARENDEL_DOCKER_CHATS {"state":"docker-missing"}'
       ;;
   esac

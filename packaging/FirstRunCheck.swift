@@ -276,10 +276,10 @@ enum FirstRunCheck {
                      "La porta 47321 è usata da un altro programma (nginx, pid 42): chiudilo e riprova il ripristino.",
                      "La copia è danneggiata: open-webui/webui.db non corrisponde al suo elenco dei file.",
                      "La chat non accetta la password del primo accesso: la configuro con la sessione di questo Mac.",
-                     "Le conversazioni della versione con Docker non sono ancora qui.",
-                     "Ho portato nella chat 12 conversazioni della versione con Docker.",
-                     "Gli allegati e i documenti caricati là restano nella versione con Docker, in Application Support/Earendel/data.",
-                     "Sono in Application Support/Earendel/data/postgres e si leggono solo con Docker acceso. Apri Docker Desktop: le porto nella chat appena è pronto, o al prossimo avvio.",
+                     "Le conversazioni della versione precedente non sono ancora qui.",
+                     "Ho portato nella chat 12 conversazioni della versione precedente.",
+                     "Gli allegati e i documenti caricati là restano in Application Support/Earendel/data.",
+                     "Sono in Application Support/Earendel/data/postgres. Appena si apre la chat ti dico come portarle qui.",
                      "Non sono riuscito a portarle nella chat: la chat non ha preso le conversazioni (busy). Riprovo al prossimo avvio."]
         for line in lines {
             let shown = setupText(line)

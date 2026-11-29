@@ -874,11 +874,11 @@ class DockerChatsStep(unittest.TestCase):
         self.assertEqual(seen, root)
         events = self.events(result)
         self.assertEqual([(e['stage'], e['phase']) for e in events], [('chat', 'done')])
-        self.assertEqual(events[0]['message'], 'Ho portato nella chat 12 conversazioni della versione con Docker.')
+        self.assertEqual(events[0]['message'], 'Ho portato nella chat 12 conversazioni della versione precedente.')
         self.assertIn('allegati', events[0]['detail'])
 
     def test_without_docker_running_the_window_says_where_they_are_and_how(self):
-        for answer, words in (('docker-chats: docker-stopped', 'Apri Docker Desktop'), ('docker-chats: docker-missing', 'Docker Desktop')):
+        for answer, words in (('docker-chats: docker-stopped', 'ti dico come portarle qui'), ('docker-chats: docker-missing', 'ti dico come portarle qui')):
             result, _, _ = self.run_step(answer)
             self.assertEqual((result.returncode, result.stdout.strip()), (0, 'went-on'), result.stderr)
             events = self.events(result)

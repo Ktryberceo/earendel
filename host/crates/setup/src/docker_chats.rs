@@ -24,8 +24,9 @@ pub const MARKER: &str = "docker-chats-imported.json";
 const BATCH: usize = 25;
 
 /// The read-only query: every conversation with what the chat's import takes.
-const EXPORT_SQL: &str = "SELECT COALESCE(json_agg(json_build_object('id', c.id, 'title', c.title, 'chat', c.chat, 'meta', c.meta, \
-'pinned', c.pinned, 'archived', c.archived, 'created_at', c.created_at, 'updated_at', c.updated_at) ORDER BY c.created_at), '[]'::json) FROM chat AS c;";
+/// Every column of each row (`to_jsonb`, as backup.sh reads them), so an older schema without
+/// `meta`, `pinned` or `archived` still reads; what is missing takes the import's default.
+const EXPORT_SQL: &str = "SELECT COALESCE(json_agg(to_jsonb(c) ORDER BY c.created_at), '[]'::json) FROM chat AS c;";
 
 /// What a run found or did, as mac-setup.sh reads it (`docker-chats: <state> [count]`).
 #[derive(Debug, Clone, PartialEq)]
@@ -113,7 +114,7 @@ fn export(docker: &DockerCli, support: &Path) -> Result<Option<Vec<Value>>, Stri
             .and_then(|text| serde_json::from_str::<Value>(text.trim()).map_err(|e| format!("the conversations did not read as JSON: {e}")))
             .map(|v| v.as_array().cloned().unwrap_or_default())
     } else {
-        Err("il database della versione con Docker non si è avviato".to_string())
+        Err("il database della versione precedente non si è avviato".to_string())
     };
     if started {
         let _ = docker.run(&["stop", "earendel-postgres"], None);
