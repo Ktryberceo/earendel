@@ -283,6 +283,8 @@ struct Inner {
     jobs: Mutex<Vec<JobOpen>>,
     /// Light is kept out while the jobs run ([`job_open`]): not reloaded, not counted beside Heavy.
     light_held: AtomicBool,
+    /// A job's unload of Light was refused: when it is tried again ([`held_light_leaves`]).
+    light_leave_retry: Mutex<Option<Instant>>,
     meta: Mutex<HashMap<std::path::PathBuf, Option<Map<String, Value>>>>,
     /// The level each recent chat turn ran at, by the turn id the chat filter puts in the options
     /// (`earendel_turn`): the page shows it beside the answer's model.
@@ -353,6 +355,7 @@ impl Facade {
             last_load: Mutex::new(None),
             jobs: Mutex::new(Vec::new()),
             light_held: AtomicBool::new(false),
+            light_leave_retry: Mutex::new(None),
             meta: Mutex::new(HashMap::new()),
             applied: Mutex::new(std::collections::VecDeque::new()),
             mlock_dropped: Mutex::new(std::collections::HashSet::new()),
@@ -381,6 +384,7 @@ impl Facade {
                 }
                 relieve_pressure(&reaper_inner);
                 stand_in_leaves(&reaper_inner);
+                held_light_leaves(&reaper_inner);
                 apply_pending(&reaper_inner);
                 rewarm(&reaper_inner);
                 if let Some(v) = &reaper_inner.cfg.voice {
@@ -1074,6 +1078,38 @@ fn stand_in_leaves(inner: &Inner) {
     }
 }
 
+/// A job's unload of Light was refused ([`job_open`], audit 2026-11-29 #12): while a job still holds
+/// Light out, it is tried again every [`unload_retry`] once Light is idle, until it leaves. A job
+/// that ended, or a Light no longer loaded, ends the retry.
+fn held_light_leaves(inner: &Inner) {
+    // Never held with the room lock ([`job_open`] takes the room first, then this).
+    let set = |at: Option<Instant>| *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) = at;
+    let Some(at) = *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) else { return };
+    if !inner.light_held.load(Ordering::SeqCst) {
+        return set(None);
+    }
+    if Instant::now() < at {
+        return;
+    }
+    let Some(light_id) = catalog_now(inner).entries.iter().find(|e| e.role == Role::Light).map(Entry::router_id) else { return set(None) };
+    let _one = inner.room.lock().unwrap_or_else(|e| e.into_inner());
+    let Ok(models) = router_models(inner) else { return };
+    if !loaded_now(inner, &models, &light_id) {
+        return set(None);
+    }
+    // A chat message answered by Light now: tried at the next tick after it.
+    if inner.keep.lock().unwrap_or_else(|e| e.into_inner()).get(&light_id).is_some_and(|k| k.inflight > 0) {
+        return;
+    }
+    match unload(inner, &light_id) {
+        Ok(()) => {
+            eprintln!("[earendel-engine] {light_id} unloaded for the job on a later try");
+            set(None);
+        }
+        Err(_) => set(Instant::now().checked_add(unload_retry(inner))),
+    }
+}
+
 /// Heavy waiting to step down ([`relieve_pressure`]) and idle now: unloaded, back with one slot.
 /// Whether no step-down waits any more.
 fn step_down_when_idle(inner: &Inner) -> bool {
@@ -1086,7 +1122,9 @@ fn step_down_when_idle(inner: &Inner) -> bool {
     *step = None;
     drop(step);
     eprintln!("[earendel-engine] {id} unloaded {:.0} s after held pressure called for it, once its requests ended: back with one slot", since.elapsed().as_secs_f64());
-    // A refusal is in engine.log; the requests waiting for the step-down go on with the slots it has.
+    // A refusal is in engine.log and the requests waiting for the step-down go on with the slots it
+    // has; it is not dropped: while the pressure holds, [`relieve_pressure`]'s next tick finds this
+    // Heavy idle with its slots and sends it away again (its hold already passed), until it leaves.
     let _ = unload(inner, &id);
     true
 }
@@ -1237,7 +1275,11 @@ fn job_open(inner: &Inner, id: Option<String>, owner: Option<String>) {
     let light_id = light.router_id();
     if loaded(&light_id) && idle(&light_id) {
         eprintln!("[earendel-engine] job opened ({open} open): {light_id} unloaded for the job (pressure {level}, {} has {slots} slots)", heavy.router_id());
-        let _ = unload(inner, &light_id);
+        if unload(inner, &light_id).is_err() {
+            // Still loaded beside Heavy: tried again a little later while the job holds it out.
+            eprintln!("[earendel-engine] {light_id} is tried again in {:.0} s while the job runs", unload_retry(inner).as_secs_f64());
+            *inner.light_leave_retry.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now().checked_add(unload_retry(inner));
+        }
     } else {
         eprintln!("[earendel-engine] job opened ({open} open): {light_id} kept out for the job, {} (pressure {level}, {} has {slots} slots)",
             if loaded(&light_id) { "unloaded once idle" } else { "not loaded" }, heavy.router_id());

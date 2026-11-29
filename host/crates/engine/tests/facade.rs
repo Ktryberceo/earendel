@@ -1738,6 +1738,74 @@ fn held_pressure_steps_a_busy_heavy_down_as_soon_as_its_running_request_ends() {
     assert_eq!(*set.lock().unwrap(), vec![("qwen3.6-35b-coding".to_string(), 1)], "the next request found Heavy at one slot");
 }
 
+/// Audit 2026-11-29 (#12): a step-down the router refused was dropped, and Heavy kept its two slots
+/// under held pressure for good. The request waiting for it goes on with the slots Heavy has, and
+/// the step-down is tried again a little later until Heavy leaves.
+#[test]
+fn a_step_down_whose_unload_is_refused_is_tried_again_and_the_waiting_request_goes_on() {
+    let pressure = Arc::new(Mutex::new(1u32));
+    let read = pressure.clone();
+    let w = world_with(vec!["refuse-unload-once:qwen3.6-35b-coding"], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+        c.pressure = Some(Arc::new(move || Some(*read.lock().unwrap())));
+        c.pressure_hold = Duration::from_millis(300);
+        c.pressure_settle = Duration::from_millis(100);
+    });
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.6-35b-coding").count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    std::thread::sleep(Duration::from_millis(300));
+    let port = w.port;
+    let turn = std::thread::spawn(move || request(port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "risposta lenta"}]}))).0);
+    std::thread::sleep(Duration::from_millis(100));
+    *pressure.lock().unwrap() = 2;
+    std::thread::sleep(Duration::from_millis(800));
+    let started = std::time::Instant::now();
+    let (status, _) = request(w.port, "POST", "/api/chat", Some(json!({"model": "qwen3.6:35b-coding", "stream": false, "messages": [{"role": "user", "content": "x"}]})));
+    assert_eq!((turn.join().unwrap(), status), (200, 200));
+    assert!(started.elapsed() < Duration::from_secs(10), "the waiting request went on: {:?}", started.elapsed());
+    assert_eq!(unloads(&w), 1, "the step-down was asked once, and refused");
+    let t = std::time::Instant::now();
+    while unloads(&w) < 2 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(unloads(&w), 2, "tried again a little later, and Heavy left");
+}
+
+/// Audit 2026-11-29 (#12): a job's unload of Light the router refused was ignored, and Light stayed
+/// loaded for the whole job beside the Heavy it was sent away for. It is tried again a little later.
+#[test]
+fn a_job_s_refused_unload_of_light_is_tried_again() {
+    let w = world_with(vec!["refuse-unload-once:qwen3.5-9b"], move |c| {
+        for e in &mut c.catalog.entries {
+            if e.role == Role::Heavy {
+                e.slots = 2;
+            }
+        }
+        c.memory_budget_gb = Some(38.0);
+        c.available_memory = Some(Arc::new(|| Some(80.0)));
+    });
+    let unloads = |w: &World| w.seen.lock().unwrap().iter().filter(|(_, p, b)| p == "/models/unload" && b["model"] == "qwen3.5-9b").count();
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.5:9b", "keep_alive": -1})));
+    request(w.port, "POST", "/api/generate", Some(json!({"model": "qwen3.6:35b-coding", "keep_alive": -1})));
+    let opened: Value = serde_json::from_slice(&request(w.port, "POST", "/earendel/job/open", None).1).unwrap();
+    assert_eq!(opened["light_held"], json!(true), "{opened}");
+    assert_eq!(unloads(&w), 1, "Light was asked to leave, and refused");
+    let t = std::time::Instant::now();
+    while unloads(&w) < 2 && t.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(unloads(&w), 2, "tried again a little later");
+    let ps: Value = serde_json::from_slice(&request(w.port, "GET", "/api/ps", None).1).unwrap();
+    assert!(!ps["models"].as_array().unwrap().iter().any(|m| m["name"] == "qwen3.5:9b"), "Light left: {ps}");
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(unloads(&w), 2, "once it left, nothing more is tried");
+}
+
 /// final22 gym: during a developer job Light (11 GB) stayed loaded, serving nothing, while Heavy had
 /// one slot and four helpers waited in turn. When the job opens with Heavy at one slot, Light is
 /// unloaded and kept out, Heavy loads again with two, a chat message still loads Light on request,
