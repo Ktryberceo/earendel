@@ -357,6 +357,9 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
      { L("il file scaricato per \($0[0]) non corrisponde al checksum sha256 fissato (\($0[1]) di \($0[2]) byte, sha256:\($0[3]) invece di \($0[4])); l'ho scartato. Premi Riprova.") }),
     ("il manifest di %@ nel registro è sha256:%@, non quello fissato sha256:%@: non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.",  // i18n: keep, matched, not shown
      { L("il manifest di \($0[0]) nel registro è sha256:\($0[1]), non quello fissato sha256:\($0[2]): non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest.") }),
+    // The reason inside «… non raggiungibile (…)» when the connection closed early (pull.rs `layer`).
+    ("connessione chiusa dopo %@ di %@ byte",  // i18n: keep, matched, not shown
+     { L("connessione chiusa dopo \($0[0]) di \($0[1]) byte") }),
     // 2026-11-26: the level that stands in while the planned one does not fit (prepare-models
     // `wait_for_level`), each level named with its model.
     ("Carico il livello più grande che entra adesso nella memoria libera…", { _ in L("Carico il livello più grande che entra adesso nella memoria libera…") }),  // i18n: keep, matched, not shown

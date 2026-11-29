@@ -667,20 +667,6 @@ const NOT_YET: &[&str] = &[
     "core/src/rea_contract.rs",
     "core/src/rea_intent.rs",
     "core/src/thinking.rs",
-    "engine/src/cloud/config.rs",
-    "engine/src/cloud/keys.rs",
-    "engine/src/cloud/prices.rs",
-    "engine/src/downloads.rs",
-    "engine/src/memory.rs",
-    "engine/src/mirror.rs",
-    "engine/src/model_search.rs",
-    "engine/src/offer_downloads.rs",
-    "engine/src/offers.rs",
-    "engine/src/pieces.rs",
-    "engine/src/pull.rs",
-    "engine/src/role_files.rs",
-    "engine/src/translate.rs",
-    "engine/src/voice.rs",
     "sandbox/src/command_risk.rs",
     "sandbox/src/recipe.rs",
     "sandbox/src/runs.rs",
@@ -697,6 +683,11 @@ const NOT_YET: &[&str] = &[
     "verify/src/report.rs",
 ];
 
+/// Files whose Italian the native app translates where it shows it, guarded by tests/test_i18n.py
+/// instead: the setup window's lines (SetupModel.swift `setupText`, i18n_strings.SETUP_RUST) and the
+/// models' catalog and cloud price lines (`catalogText`, i18n_strings.catalog_keys).
+const APP_TRANSLATES: &[&str] = &["setup/src/prepare_models.rs", "engine/src/pull.rs", "engine/src/downloads.rs", "engine/src/offers.rs", "engine/src/cloud/prices.rs"];
+
 /// Modules compiled only for tests (`#[cfg(test)] mod x;` in their parent): they never ship.
 const TEST_ONLY: &[&str] = &["host/src/chat_agent/routing_corpus.rs", "data/src/hooks.rs", "setup/src/testing.rs"];
 
@@ -706,7 +697,7 @@ fn done_files_have_no_untranslated_italian() {
     let (uses, _) = uses(&sources);
     let keys: HashSet<_> = uses.iter().map(|u| u.key.as_str()).collect();
     let mut problems = Vec::new();
-    let shipped: Vec<&str> = sources.iter().map(|s| s.path.as_str()).filter(|p| !TEST_ONLY.contains(p) && !NOT_YET.contains(p)).collect();
+    let shipped: Vec<&str> = sources.iter().map(|s| s.path.as_str()).filter(|p| !TEST_ONLY.contains(p) && !NOT_YET.contains(p) && !APP_TRANSLATES.contains(p)).collect();
     for path in &shipped {
         let s = sources.iter().find(|s| s.path == *path).unwrap_or_else(|| panic!("missing file {path}"));
         for lit in literals(&s.code) {

@@ -467,7 +467,7 @@ pub(crate) fn store_tarball(cache: &Path, file: &Path, url: &str, integrity: &st
     let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
     let digest = sha512_of(&bytes);
     if format!("sha512-{}", base64(&digest)) != integrity {
-        return Err(format!("{url}: l'impronta sha512 non è quella del lock: file scartato"));
+        return Err(earendel_i18n::trf!("{}: l'impronta sha512 non è quella del lock: file scartato", url));
     }
     let to = content_path(cache, &digest);
     std::fs::create_dir_all(to.parent().ok_or("no folder")?).map_err(|e| e.to_string())?;

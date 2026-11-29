@@ -1909,6 +1909,7 @@
 "ora Ollama tiene in memoria %@ per un'altra richiesta" = "now Ollama keeps %@ in memory for another request";
 "%@ Light e Medium restano utilizzabili; riprova da Scarica Arc Heavy." = "%@ Light and Medium stay usable; try again from Download Arc Heavy.";
 "il file scaricato per %@ non corrisponde al checksum sha256 fissato (%@ di %@ byte, sha256:%@ invece di %@); l'ho scartato. Premi Riprova." = "the file downloaded for %@ does not match the pinned sha256 checksum (%@ of %@ bytes, sha256:%@ instead of %@); I discarded it. Click Try again.";
+"connessione chiusa dopo %@ di %@ byte" = "connection closed after %@ of %@ bytes";
 "il manifest di %@ nel registro è sha256:%@, non quello fissato sha256:%@: non lo scarico. Serve una versione di Earendel che fissi il nuovo manifest." = "the manifest of %@ in the registry is sha256:%@, not the pinned sha256:%@: I am not downloading it. It needs an Earendel version that pins the new manifest.";
 
 "Rapido · massimo 10 minuti" = "Quick · at most 10 minutes";
@@ -2068,3 +2069,24 @@
 "il database della versione precedente (il contenitore earendel-postgres) non è acceso: avvialo da Docker Desktop e riapri Earendel" = "the database of the earlier version (the earendel-postgres container) is not running: start it in Docker Desktop and open Earendel again";
 "il database della versione precedente (il contenitore earendel-postgres) non è più in Docker" = "the database of the earlier version (the earendel-postgres container) is no longer in Docker";
 "Ho portato nella chat %@ conversazioni della versione precedente." = "I brought %@ conversations of the earlier version into the chat.";
+/* Cloud models: each line of the verified price table (engine/src/cloud/prices.rs), through catalogText. */
+"Il più capace di Anthropic: ragionamento difficile e lavori lunghi." = "Anthropic's most capable: hard reasoning and long jobs.";
+"Per la maggior parte dei lavori: codice e conoscenza." = "For most jobs: code and knowledge.";
+"Veloce e intelligente insieme." = "Fast and intelligent at once.";
+"Il più rapido ed economico; 5 volte il prezzo oltre 100.000 token di richiesta." = "The fastest and cheapest; 5 times the price beyond 100,000 request tokens.";
+"Generazione precedente di Fable." = "Previous generation of Fable.";
+"Generazione precedente di Opus." = "Previous generation of Opus.";
+"Generazione precedente di Sonnet." = "Previous generation of Sonnet.";
+"Generazione precedente di Haiku." = "Previous generation of Haiku.";
+"Il più capace di OpenAI; prezzi doppi oltre 272.000 token." = "OpenAI's most capable; double prices beyond 272,000 tokens.";
+"Equilibrato; prezzi doppi oltre 272.000 token." = "Balanced; double prices beyond 272,000 tokens.";
+"Più economico; prezzi doppi oltre 272.000 token." = "Cheaper; double prices beyond 272,000 tokens.";
+"Il più rapido ed economico; prezzi doppi oltre 272.000 token." = "The fastest and cheapest; double prices beyond 272,000 tokens.";
+"Generazione precedente di Sol." = "Previous generation of Sol.";
+"Generazione precedente." = "Previous generation.";
+"Piccolo ed economico." = "Small and cheap.";
+"Il più piccolo." = "The smallest.";
+"Il più recente di xAI; prezzi doppi da 200.000 token." = "xAI's most recent; double prices from 200,000 tokens.";
+"Generazione precedente; prezzi doppi da 200.000 token." = "Previous generation; double prices from 200,000 tokens.";
+"Più economico; prezzi doppi da 200.000 token." = "Cheaper; double prices from 200,000 tokens.";
+"Per il codice; prezzi doppi da 200.000 token." = "For code; double prices from 200,000 tokens.";

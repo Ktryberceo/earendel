@@ -15,9 +15,9 @@ fn get(url: &str) -> Result<Value, String> {
         headers: vec![("User-Agent".into(), format!("Earendel/{}", env!("CARGO_PKG_VERSION")))],
         timeout: Some(20.0),
     };
-    let mut response = earendel_setup::http::urlopen(&request).map_err(|e| format!("Hugging Face non ha risposto: {}", e.message))?;
-    let body = response.read_all().map_err(|e| format!("risposta interrotta: {}", e.message))?;
-    serde_json::from_slice(&body).map_err(|_| "Hugging Face ha risposto qualcosa che non è JSON".into())
+    let mut response = earendel_setup::http::urlopen(&request).map_err(|e| earendel_i18n::trf!("Hugging Face non ha risposto: {}", e.message))?;
+    let body = response.read_all().map_err(|e| earendel_i18n::trf!("risposta interrotta: {}", e.message))?;
+    serde_json::from_slice(&body).map_err(|_| earendel_i18n::tr("Hugging Face ha risposto qualcosa che non è JSON").into())
 }
 
 /// A query reaches Hugging Face as plain words only.
@@ -57,10 +57,10 @@ pub fn rows_of_search(v: &Value) -> Vec<Value> {
 /// the size and SHA-256 Hugging Face records (Git LFS), and its projectors apart.
 pub fn files(base: &str, repo: &str) -> Result<Value, String> {
     if !repo_ok(repo) {
-        return Err("nome di repository non valido".into());
+        return Err(earendel_i18n::tr("nome di repository non valido").into());
     }
     let info = get(&format!("{base}/api/models/{repo}"))?;
-    let revision = info["sha"].as_str().filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit())).ok_or("Hugging Face non ha detto il commit")?.to_string();
+    let revision = info["sha"].as_str().filter(|s| s.len() == 40 && s.chars().all(|c| c.is_ascii_hexdigit())).ok_or(earendel_i18n::tr("Hugging Face non ha detto il commit"))?.to_string();
     let tree = get(&format!("{base}/api/models/{repo}/tree/{revision}?recursive=1"))?;
     Ok(files_of_tree(repo, &revision, &tree))
 }

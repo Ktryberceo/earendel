@@ -85,8 +85,6 @@ fn text_of(v: &Value) -> String {
 /// is kept up to it. Thinking has no cap of ours: a caller's own (the host's internal calls) is kept.
 pub const MAX_OUTPUT_TOKENS: i64 = crate::catalog::NATIVE_CTX as i64;
 pub const DEFAULT_OUTPUT_TOKENS: i64 = MAX_OUTPUT_TOKENS;
-/// What a bounded answer says when it was cut.
-pub const CUT_NOTE: &str = "Risposta interrotta: troppo lunga.";
 
 /// The caller's own output bound (`num_predict` > 0), from its options or the model's params.
 fn caller_bound(body: &Value, defaults: &Map<String, Value>) -> Option<i64> {

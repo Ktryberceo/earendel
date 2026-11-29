@@ -39,7 +39,7 @@ impl KeyStore for MemoryKeys {
 
     fn set(&self, p: Provider, key: &str) -> Result<(), String> {
         if !key_ok(key) {
-            return Err("chiave non valida".into());
+            return Err(earendel_i18n::tr("chiave non valida").into());
         }
         self.set_secret(p.id(), key)
     }
@@ -93,11 +93,11 @@ impl KeyStore for Keychain {
 
     fn set(&self, p: Provider, key: &str) -> Result<(), String> {
         if !key_ok(key) {
-            return Err("chiave non valida".into());
+            return Err(earendel_i18n::tr("chiave non valida").into());
         }
         // The error says which call failed, never the key.
         security_framework::passwords::set_generic_password(&self.service, p.id(), key.as_bytes())
-            .map_err(|e| format!("Portachiavi: salvataggio non riuscito ({})", e.code()))
+            .map_err(|e| earendel_i18n::trf!("Portachiavi: salvataggio non riuscito ({})", e.code()))
     }
 
     fn delete(&self, p: Provider) -> Result<(), String> {
@@ -111,7 +111,7 @@ impl KeyStore for Keychain {
 
     fn set_secret(&self, account: &str, value: &str) -> Result<(), String> {
         security_framework::passwords::set_generic_password(&self.service, account, value.as_bytes())
-            .map_err(|e| format!("Portachiavi: salvataggio non riuscito ({})", e.code()))
+            .map_err(|e| earendel_i18n::trf!("Portachiavi: salvataggio non riuscito ({})", e.code()))
     }
 
     fn delete_secret(&self, account: &str) -> Result<(), String> {
@@ -119,7 +119,7 @@ impl KeyStore for Keychain {
             Ok(()) => Ok(()),
             // errSecItemNotFound: there was nothing to remove.
             Err(e) if e.code() == -25300 => Ok(()),
-            Err(e) => Err(format!("Portachiavi: rimozione non riuscita ({})", e.code())),
+            Err(e) => Err(earendel_i18n::trf!("Portachiavi: rimozione non riuscita ({})", e.code())),
         }
     }
 }
