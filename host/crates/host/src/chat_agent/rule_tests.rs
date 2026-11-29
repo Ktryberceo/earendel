@@ -896,26 +896,53 @@ fn a_ranking_follow_up_on_an_attached_table_is_chat_by_rule() {
     }
 }
 
-/// Work on attached tables that the rules leave to the classifier never becomes run_command: the
-/// chat's query_table answers over every row. Other attachments keep the command path.
+/// A command that only reads attached tables becomes the chat: its query_table answers over every row
+/// (live final28h). Audit 2026-11-29: every command on attached tables was forced to the chat, also
+/// one that makes a file (a chart, a converted or filtered copy), which the chat cannot write; the old
+/// expectation («Converti il totale per anno in un grafico» → chat) was that defect. A command that
+/// writes to out/, or a message that asks for a file or a chart, keeps the command; this turn's
+/// attachments decide, and a table attached only earlier (which a command cannot read) is the chat.
 #[test]
-fn a_command_on_attached_tables_becomes_the_chat() {
-    let command = |text: &str, name: &str| {
-        let mut body = if name.ends_with(".mp4") { with_files(text, &[name]) } else { live_attached(text, name) };
-        let mut decide = |_: Value, _: bool| {
+fn a_command_that_only_reads_attached_tables_becomes_the_chat() {
+    let command = |text: &str, body: &mut Value, run: &str| {
+        let run = run.to_string();
+        let mut decide = move |_: Value, _: bool| {
             let mut action = empty_action("command");
-            action.insert("command".into(), json!("python3 -c 'print(1)'"));
+            action.insert("command".into(), json!(run));
             Ok(Value::Object(action))
         };
+        let _ = text;
         let mut idle = Recorder { sent: Vec::new() };
-        route_request(&mut body, false, None, Some(&mut decide), &mut Routes::new(), None, &mut idle).unwrap().unwrap()
+        route_request(body, false, None, Some(&mut decide), &mut Routes::new(), None, &mut idle).unwrap().unwrap()
     };
+    let reads = "python3 -c 'import csv; print(sum(1 for _ in open(\"in/x\")))'";
     for name in ["spese.csv", "registro.xlsx"] {
-        let route = command("Converti il totale per anno in un grafico", name);
+        let text = "Puoi trovare i dieci fornitori con più righe e il loro importo?";
+        let route = command(text, &mut live_attached(text, name), reads);
         assert_eq!((route["route"].clone(), route["rescued"].clone()), (json!("chat"), json!("table_command")), "{name}");
         assert!(route.get("command").is_none());
+        for (text, run) in [
+            ("Converti il totale per anno in un grafico", "python3 -c 'print(1)'"),
+            ("Make a chart of the total per year", "python3 -c 'print(1)'"),
+            ("Esporta le righe di marzo in un foglio a parte", "python3 -c 'print(1)'"),
+            ("Puoi filtrare le righe di marzo?", "python3 -c 'open(\"out/marzo.csv\", \"w\")'"),
+        ] {
+            let route = command(text, &mut live_attached(text, name), run);
+            assert_eq!(route["route"], json!("command"), "{name}: {text}");
+        }
     }
-    assert_eq!(command("Taglia i primi dieci secondi", "clip.mp4")["route"], json!("command"));
+    let text = "Taglia i primi dieci secondi";
+    assert_eq!(command(text, &mut with_files(text, &["clip.mp4"]), "ffmpeg -i in/clip.mp4 out/clip.mp4")["route"], json!("command"));
+    // A table attached to an earlier message only: a command cannot read it, the chat can.
+    let earlier = live_attached("Dal file allegato: quanto c'è da incassare in totale?", "fatture.csv");
+    let item = earlier["files"][0].clone();
+    let follow = "Puoi trovare i dieci clienti con più righe?";
+    let mut body = json!({"model": "qwen3.6:35b-coding", "chat_id": "c1", "id": "m3",
+                          "user_message": {"id": "u3", "role": "user", "content": follow, "files": []},
+                          "messages": [{"role": "user", "content": "Dal file allegato: quanto c'è da incassare in totale?", "files": [item]},
+                                       {"role": "assistant", "content": "In totale 1.234,50 €."},
+                                       {"role": "user", "content": follow}]});
+    assert_eq!(command(follow, &mut body, reads)["rescued"], json!("table_command"));
 }
 
 /// The live measure of the first word in a chat (output/memoria-modelli): each turn of one scripted

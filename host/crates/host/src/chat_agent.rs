@@ -992,7 +992,8 @@ pub fn read_small_text_in_chat(action: &mut Map<String, Value>, body: &Value) {
         return;
     }
     let command = action.get("command").and_then(Value::as_str).unwrap_or("").to_string();
-    if whole_text_in_chat(body) && !command.contains("out/") {
+    // A chart or a file to keep is made by the command even when its text names no out/ yet.
+    if whole_text_in_chat(body) && !command.contains("out/") && !asks_for_a_made_file(&di::current(body)) {
         action.insert("route".into(), json!("chat"));
         action.remove("command");
         action.remove("inputs");
@@ -1000,14 +1001,22 @@ pub fn read_small_text_in_chat(action: &mut Map<String, Value>, body: &Value) {
     }
 }
 
-/// A command over attached tables only is the chat: its query_table answers over every row by the
-/// host's DuckDB (docs/design/big-tables.md). Live final28h: «i cinque clienti con più importo da
-/// incassare» went to run_command, which listed the five largest invoices as client totals.
-fn tables_in_chat(action: &mut Map<String, Value>, body: &Value, history: Option<&Value>) -> Result<(), Raise> {
+/// A command that only reads attached tables is the chat: its query_table answers over every row by
+/// the host's DuckDB (docs/design/big-tables.md). Live final28h: «i cinque clienti con più importo da
+/// incassare» went to run_command, which listed the five largest invoices as client totals. Audit
+/// 2026-11-29: a command that makes a file (it writes to out/, or the message asks for a file to keep
+/// or a chart) stays a command, since the chat writes no file. This turn's attachments decide; with
+/// none, the tables of earlier messages do (a command cannot read those, the chat can).
+fn tables_in_chat(action: &mut Map<String, Value>, body: &Value, current: &str, history: Option<&Value>) -> Result<(), Raise> {
     if action.get("route") != Some(&json!("command")) {
         return Ok(());
     }
-    let names = attached_names(body, history)?;
+    let mut names: Vec<String> = crate::chat_commands::attachments(body)?.iter().map(attachment_name).collect();
+    if names.is_empty() {
+        names = attached_names(body, history)?;
+    } else if action.get("command").and_then(Value::as_str).is_some_and(|c| c.contains("out/")) || asks_for_a_made_file(current) {
+        return Ok(());
+    }
     if !names.is_empty() && names.iter().all(|n| TABLE_SUFFIXES.iter().any(|s| n.ends_with(s))) {
         action.insert("route".into(), json!("chat"));
         action.insert("reply".into(), json!("answer"));
@@ -1016,6 +1025,18 @@ fn tables_in_chat(action: &mut Map<String, Value>, body: &Value, history: Option
         action.insert("rescued".into(), json!("table_command"));
     }
     Ok(())
+}
+
+/// Words that ask for a chart or a converted copy: a file the chat cannot write.
+const MADE_FILE_WORDS: [&str; 14] = ["grafico", "grafici", "istogramma", "chart", "charts", "plot", "graph", "converti", "convertila",
+                                     "convertilo", "convert", "png", "svg", "copia"];
+
+/// The message asks for a file to keep (KEEP_ASKS, «salvalo», «esportala») or a chart or a converted
+/// copy ([`MADE_FILE_WORDS`]).
+fn asks_for_a_made_file(text: &str) -> bool {
+    let words = plain_words(text);
+    has_phrase(&words, &KEEP_ASKS) || has_phrase(&words, &MADE_FILE_WORDS)
+        || words.iter().any(|w| w != "salve" && KEEP_STEMS.iter().any(|s| w.starts_with(s)))
 }
 
 /// Every attachment is text the chat answer reads whole (at most READ_IN_CHAT_BYTES in all).
@@ -1384,7 +1405,7 @@ pub fn route_request(
     rescue_project_command(&mut route, body, &current, routes);
     rescue_answer_format(&mut route, &current);
     rescue_page_to_project(&mut route, &current);
-    tables_in_chat(&mut route, body, history)?;
+    tables_in_chat(&mut route, body, &current, history)?;
     read_small_text_in_chat(&mut route, body);
     route.insert("source".into(), json!(source));
     route.insert("model".into(), json!(model));
