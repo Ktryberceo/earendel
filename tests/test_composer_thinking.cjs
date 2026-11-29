@@ -1,6 +1,6 @@
 // Ragionamento in the composer: a switch, Automatico and On beside the model (founder, 2026-11-29: no
 // token levels for a model with only on and off), saved per chat; every chat request carries the choice
-// in X-Earendel-Thinking (tests/test_chat_thinking.py, task_loop tests). A stored old level means On.
+// in X-Earendel-Thinking (tests/test_chat_thinking.py, task_loop tests). A stored old level is Automatico.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
@@ -89,7 +89,7 @@ const chat = 'http://127.0.0.1:47321/api/chat/completions';
   assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto');
   storage['earendel-thinking:old-chat'] = JSON.stringify({on: true, level: 'alto', picked: true});
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'acceso', 'a picked Profondo is On now');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto', 'a picked Profondo only capped thinking: Automatico now');
   location.pathname = '/';
 
   // A new chat: the choice is kept as the next chats' start, and saved for the chat once it has an id.
@@ -117,9 +117,9 @@ const chat = 'http://127.0.0.1:47321/api/chat/completions';
   storage['earendel-thinking:chat-b'] = JSON.stringify({on: true, level: 'medio'});
   location.pathname = '/c/chat-b';
   timers.forEach((tick) => tick());
-  assert.match(trigger.textContent, /^Acceso/, 'a stored Accurato is On');
+  assert.match(trigger.textContent, /^Automatico/, 'a stored Accurato is Automatico');
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'acceso');
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto');
   location.pathname = '/c/chat-a';
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
   assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'spento');

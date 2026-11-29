@@ -1008,7 +1008,7 @@ fn step_down_when_idle(inner: &Inner) -> bool {
 /// A request for `id` while it waits to step down: it starts once the running ones end and the
 /// model is unloaded, so the router loads it again with one slot (at most the answer's time limit).
 fn wait_for_step_down(inner: &Inner, id: &str) {
-    let until = Instant::now() + inner.cfg.answer_time_limit;
+    let until = Instant::now() + WAIT_LIMIT;
     while inner.step_down.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(m, _)| m == id) {
         if step_down_when_idle(inner) || Instant::now() >= until {
             return;
@@ -1453,6 +1453,10 @@ fn reasoning_table(inner: &Inner) -> Value {
     }
     json!({"models": models})
 }
+
+/// How long a request waits for a slot, a model to step down, or an embedding: 15 minutes, as the
+/// answer limit was before 2026-11-29 (a wait, not the length of an answer).
+pub const WAIT_LIMIT: Duration = Duration::from_secs(900);
 
 /// A full-length answer's time (see FacadeConfig::answer_time_limit).
 pub const ANSWER_TIME_LIMIT: Duration = Duration::from_secs(crate::catalog::NATIVE_CTX as u64 / 8 + 120);
@@ -2041,7 +2045,7 @@ fn complete_local(inner: &Arc<Inner>, body: Value, mode: Mode, peer: Option<Arc<
     // chat in that slot is saved before this one replaces it (collaudo 2026-11-25, `slots`).
     let caller_here = || !peer.as_deref().is_some_and(http::gone);
     let chat = match (&inner.cfg.slots, mode) {
-        (Some(c), Mode::Chat) => c.acquire_request_waiting(inner.cfg.router_port, &id, &request, &caller_here, inner.cfg.answer_time_limit).map(|lease| {
+        (Some(c), Mode::Chat) => c.acquire_request_waiting(inner.cfg.router_port, &id, &request, &caller_here, WAIT_LIMIT).map(|lease| {
             if let Some(what) = &lease.note {
                 eprintln!("[earendel-engine] {what}");
             }
@@ -2479,7 +2483,7 @@ fn embed(inner: &Inner, body: &Value, legacy: bool) -> Response {
     let _guard = InFlight::new(inner, &id, &body["keep_alive"]);
     // A whole document's pieces on the CPU take longer than a command (final22: the 30 s of a
     // command cut the embedding twice, "os error 35", and the attached file was never indexed).
-    let within = inner.cfg.answer_time_limit;
+    let within = WAIT_LIMIT;
     let mut answer = router_post_within(inner, "/v1/embeddings", &request, within);
     if matches!(&answer, Ok((status, b)) if child_gone(*status, b)) {
         // A refused connection may be a busy server: ask once more before reloading it.

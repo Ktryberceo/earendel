@@ -89,7 +89,7 @@ fn chat_turn(kind: &str, limit: f64, now: f64) -> TurnRef {
     Turn::new(
         json!({"cancelled": false, "pending_forward": false, "chat_id": "chat", "message_id": "asst",
                "auth": {"authorization": "Bearer test"}, "kind": kind, "verified": "", "deadline": now + limit,
-               "started_at": now, "limit_s": limit, "phase": "attesa", "outcome": "", "notice": "", "settled": false,
+               "started_at": now, "limit_s": limit, "plain_limit_s": limit, "phase": "attesa", "outcome": "", "notice": "", "settled": false,
                "window_id": ""}),
         true,
     )
@@ -2042,4 +2042,24 @@ fn the_page_reads_the_levels_and_the_applied_level_through_the_host() {
     for route in ["/earendel/reasoning", "/earendel/reasoning/applied"] {
         assert!(super::handle::ENGINE_READS.contains(&route), "{route}");
     }
+}
+
+/// Founder, 2026-11-29: no cap on thinking. A reply whose reasoning keeps growing past the turn's
+/// limit is not cut: streaming reasoning is progress (reasoning::extend); the answer then comes.
+#[test]
+fn test_reasoning_that_keeps_streaming_is_not_cut_at_the_limit() {
+    let blocks: Vec<&'static str> = (1..=12)
+        .map(|n| &*Box::leak(format!("<details type=\"reasoning\" done=\"false\">\n<summary>Thinking…</summary>\n&gt; {}\n</details>", "passo ".repeat(n)).into_boxed_str()))
+        .collect();
+    let mut frames: Vec<(&'static str, bool)> = blocks.iter().flat_map(|b| std::iter::repeat_n((*b, false), 3)).collect();
+    frames.push(("<details type=\"reasoning\" done=\"true\">\n<summary>Thought</summary>\n&gt; fatto\n</details>\nLa risposta è 42.", true));
+    let (host, _calls, _dir) = fixture(streamed(frames));
+    fast(&host);
+    let turn = chat_turn("analysis", 0.3, monotonic());
+    let started = monotonic();
+    run(&host, async {
+        recall(host.clone(), json!({"id": "asst"}), headers(&[("authorization", "Bearer test")]), "chat".into(), "asst".into(), turn.clone(), Task::new()).await.unwrap();
+    });
+    assert!(monotonic() - started > 0.3, "it ran past the first limit");
+    assert_ne!(turn.get("outcome"), json!("scaduta"), "{:?}", turn.get("outcome"));
 }

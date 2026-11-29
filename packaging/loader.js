@@ -291,7 +291,7 @@
 // with no cap on how far the model thinks (founder, 2026-11-29). The rows are what the selected model
 // really has (GET /earendel/reasoning, earendel_core::thinking): Automatico and On for a model with
 // only on and off (Off is the switch), or its own named efforts, sent as "effort:<value>". The chat's
-// old token levels (Rapido…Profondo) are no longer offered; a choice stored with one means On.
+// old token levels (Rapido…Profondo) are no longer offered; a choice stored with one is Automatico.
 (function () {
   var t = (typeof window !== "undefined" && window.__earendelText) || function (text, values) { return text.replace(/\{\{(\w+)\}\}/g, function (m, k) { return values && k in values ? String(values[k]) : m; }); };
   var english = (typeof window !== "undefined" && window.__earendelEnglish) || function () { return false; };
@@ -300,7 +300,8 @@
   // (chat_agent::adaptive_thinking_level). Acceso: it reasons as far as it needs.
   var ON = { id: "acceso", name: t("Acceso"), hint: t("ragiona sempre, quanto gli serve") };
   var FALLBACK = [AUTO, ON];
-  // Levels of builds before 2026-11-29 (and this branch's first «Massimo»): each now means On.
+  // Levels of builds before 2026-11-29 (and this branch's first «Massimo»): they only capped thinking
+  // and never turned it on, so a stored one is Automatico.
   var OLD = ["minimo", "basso", "medio", "alto", "massimo"];
   var table = null;  // {model id: {levels: [...]}} from the engine
   var LEVELS = FALLBACK;
@@ -322,7 +323,7 @@
       return { id: String(l.id), name: en ? l.en : l.it, hint: en ? l.hint_en : l.hint_it };
     }));
   }
-  function normal(id) { return OLD.indexOf(id) >= 0 ? "acceso" : id; }
+  function normal(id) { return OLD.indexOf(id) >= 0 ? "auto" : id; }
   function known(id) {
     // Automatico and On are always known; a model's named effort once the table says so.
     if (id === "auto" || id === "acceso") return true;

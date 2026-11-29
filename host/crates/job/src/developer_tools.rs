@@ -70,8 +70,12 @@ pub const ACTOR_THINK_BUDGET_BYTES: i64 = 0;
 /// this job, or per model in Impostazioni › Modelli): the `think` to send. `None` (no choice,
 /// Automatico or a word that is no level) keeps the job's rule (think when the model can).
 pub fn chosen_thinking(level: &str) -> Option<Value> {
-    use earendel_core::thinking::{normalize, OFF, ON};
-    match normalize(level) {
+    use earendel_core::thinking::{OFF, OLD_LEVELS, ON};
+    // The chat's old token levels only capped thinking, never turned it on: no choice.
+    if OLD_LEVELS.contains(&level) {
+        return None;
+    }
+    match level {
         OFF => Some(json!(false)),
         ON => Some(json!(true)),
         other => other.strip_prefix("effort:").filter(|v| !v.is_empty()).map(|v| json!(v)),

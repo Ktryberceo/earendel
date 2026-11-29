@@ -52,6 +52,9 @@ pub enum Control {
     Effort { off: &'static str, values: &'static [Level] },
     /// No switch in the template: it thinks the way it was trained.
     Fixed,
+    /// A family not in the table whose template reads both `enable_thinking` and `reasoning_effort`:
+    /// each is sent (on/off only), as for a template not read.
+    Both,
     /// A template not read (no metadata, a test): both variables as before 2026-11-29, on/off only.
     Unknown,
 }
@@ -126,6 +129,7 @@ pub fn family_of(metadata: Option<&Map<String, Value>>) -> Family {
 pub fn control_from_template(template: Option<&str>) -> Control {
     match template {
         None => Control::Unknown,
+        Some(t) if t.contains("reasoning_effort") && t.contains("enable_thinking") => Control::Both,
         Some(t) if t.contains("reasoning_effort") => Control::Effort { off: "none", values: &[] },
         Some(t) if t.contains("enable_thinking") => Control::Switch { default_on: !t.contains("enable_thinking | default(false)") },
         Some(_) => Control::Fixed,
@@ -143,7 +147,7 @@ fn unknown() -> Family {
 /// A template that is not read keeps the caller's old guess (`fallback`).
 pub fn can_think(metadata: Option<&Map<String, Value>>, fallback: bool) -> bool {
     match family_of(metadata).control {
-        Control::Switch { .. } | Control::Effort { .. } => true,
+        Control::Switch { .. } | Control::Effort { .. } | Control::Both => true,
         Control::Fixed => metadata
             .and_then(|m| m.get("tokenizer.chat_template").and_then(Value::as_str))
             .is_some_and(|t| t.contains("<think>") || t.contains("reasoning_content")),
@@ -245,7 +249,7 @@ pub fn apply(control: Control, think: &Value, cap: Option<u64>) -> Applied {
             Control::Effort { off, .. } => {
                 vars.insert("reasoning_effort".into(), json!(off));
             }
-            Control::Unknown => {
+            Control::Unknown | Control::Both => {
                 vars.insert("enable_thinking".into(), json!(false));
                 vars.insert("reasoning_effort".into(), json!("none"));
             }
@@ -258,7 +262,7 @@ pub fn apply(control: Control, think: &Value, cap: Option<u64>) -> Applied {
     // Gemma 4 (misura-ragionamento, 2026-11-29).
     let Some(asked) = asked else { return on(vars, cap) };
     match control {
-        Control::Switch { .. } => {
+        Control::Switch { .. } | Control::Both => {
             vars.insert("enable_thinking".into(), json!(true));
         }
         Control::Unknown => {
@@ -316,6 +320,7 @@ pub fn describe(family: &Family) -> Value {
         Control::Effort { values, .. } if !values.is_empty() => ("effort", None),
         Control::Effort { .. } => ("effort_on_off", None),
         Control::Fixed => ("fixed", None),
+        Control::Both => ("switch_and_effort", None),
         Control::Unknown => ("unknown", None),
     };
     json!({"family": family.id, "control": control, "named_levels": has_named_levels(family.control), "levels": levels,
@@ -353,6 +358,11 @@ mod tests {
         let other = family_of(Some(&meta("llama", "x", "{%- set enable_thinking = enable_thinking | default(false) -%}")));
         assert_eq!(other.control, Control::Switch { default_on: false });
         assert_eq!(family_of(Some(&meta("llama", "x", "plain"))).control, Control::Fixed);
+        // A new family whose template reads both: each control is sent.
+        let both = family_of(Some(&meta("newarch", "x", "{% if enable_thinking %}{{ reasoning_effort }}{% endif %}"))).control;
+        assert_eq!(both, Control::Both);
+        assert_eq!(Value::Object(apply(both, &json!(false), None).vars), json!({"enable_thinking": false, "reasoning_effort": "none"}));
+        assert_eq!(Value::Object(apply(both, &json!(true), None).vars), json!({"enable_thinking": true}));
         assert_eq!(family_of(None).control, Control::Unknown);
     }
 

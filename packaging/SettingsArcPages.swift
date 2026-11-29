@@ -319,7 +319,7 @@ final class ArcSettingsPages: NSObject, NSTextFieldDelegate, NSSearchFieldDelega
             DispatchQueue.main.async {
                 guard let self else { return }
                 let models = body?["models"] as? [String: Any] ?? [:]
-                let english = Locale.preferredLanguages.first?.hasPrefix("en") ?? false
+                let english = L10n.isEnglish
                 for (id, row) in self.jobThinkingRows {
                     let entry = models[id] as? [String: Any]
                     if let title = entry?["title"] as? String, !title.isEmpty { row.say(title) }

@@ -41,7 +41,7 @@ struct ArcHostSettings: Equatable {
     static let jobLevels: [(id: String, title: String)] = [
         ("auto", L("Automatico (predefinito)")), ("spento", L("Spento: risponde subito")), ("acceso", L("Acceso: ragiona quanto gli serve")),
     ]
-    /// The chat's token levels of older builds: each now means On.
+    /// The chat's token levels of older builds: they only capped thinking, so a stored one is Automatico.
     static let oldLevels: Set<String> = ["minimo", "basso", "medio", "alto", "massimo"]
     /// The three levels by the name the host gives their model; the page shows each model's real name.
     static let jobModels: [(id: String, slot: String)] = [("qwen3.5:9b", "Arc Light"), ("qwen3.8:27b", "Arc Medium"), ("qwen3.6:35b-coding", "Arc Heavy")]
@@ -101,10 +101,8 @@ struct ArcHostSettings: Equatable {
         if let effort = value["helper_effort"] as? String, Self.helperEfforts.contains(where: { $0.id == effort }) { helperEffort = effort }
         if let levels = value["job_thinking"] as? [String: Any] {
             for (model, level) in levels {
-                if var level = level as? String, level != "auto", model.count <= 200 {
-                    if Self.oldLevels.contains(level) { level = "acceso" }
-                    if Self.jobLevels.contains(where: { $0.id == level }) || Self.isEffort(level) { jobThinking[model] = level }
-                }
+                if let level = level as? String, level != "auto", !Self.oldLevels.contains(level), model.count <= 200,
+                   Self.jobLevels.contains(where: { $0.id == level }) || Self.isEffort(level) { jobThinking[model] = level }
             }
         }
         if let mode = value["approval_mode"] as? String, Self.approvalModes.contains(where: { $0.id == mode }) { approvalMode = mode }

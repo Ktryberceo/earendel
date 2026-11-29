@@ -77,7 +77,8 @@ impl ArcSettings {
     /// engine's table (`table_default`, earendel_core::thinking `job_default`), else none (the
     /// measured rules).
     pub fn job_level(&self, chosen: Option<&str>, model: &str, table_default: Option<&str>) -> Option<String> {
-        let usable = |l: &&str| level_shape(l) && *l != earendel_core::thinking::AUTO;
+        // The chat's old token levels only capped thinking, never turned it on: no choice.
+        let usable = |l: &&str| level_shape(l) && *l != earendel_core::thinking::AUTO && !earendel_core::thinking::OLD_LEVELS.contains(l);
         chosen.filter(usable)
             .or_else(|| self.job_thinking.get(model).map(String::as_str).filter(usable))
             .or_else(|| table_default.filter(usable))
@@ -187,6 +188,7 @@ mod tests {
         assert_eq!(s.job_level(None, "qwen3.6:35b-coding", Some("spento")).as_deref(), Some("acceso"), "the person's setting wins");
         assert!(!s.job_thinking.contains_key("x") && !s.job_thinking.contains_key("y"));
         assert!(ArcSettings::default().job_thinking.is_empty());
+        assert_eq!(s.job_level(Some("alto"), "qwen3.5:9b", None), None, "an old level picked in an older chat: no choice");
     }
 
     #[test]

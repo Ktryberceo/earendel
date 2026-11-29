@@ -125,7 +125,7 @@ enum ArcSettingsCheck {
         let thinkingSaved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [String: Any]
         expect((thinkingSaved?["job_thinking"] as? [String: String]) == ["qwen3.6:35b-coding": "acceso"], "only a choice is written")
         expect(ArcHostSettings(url: file).jobThinking == ["qwen3.6:35b-coding": "acceso"], "read back")
-        expect(ArcHostSettings(["job_thinking": ["m": "ultra", "n": "effort:high", "o": 3, "p": "alto"]]).jobThinking == ["n": "effort:high", "p": "acceso"], "unknown levels dropped, an old level is On")
+        expect(ArcHostSettings(["job_thinking": ["m": "ultra", "n": "effort:high", "o": 3, "p": "alto"]]).jobThinking == ["n": "effort:high"], "unknown levels dropped, an old level is Automatico")
         thinking.jobThinking = [:]
         expect(thinking.save(to: file), "back to Automatico")
         var level = ArcHostSettings(url: file)

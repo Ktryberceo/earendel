@@ -402,8 +402,9 @@ pub async fn wait_message(host: &Host, chat_id: &str, message_id: &str, headers:
             if thought_only(&message, &prose)? {
                 turn.set("thought_seen", json!(true));
             }
-            // Everything streamed so far, reasoning included: a turn that reasons is not silent.
-            turn.set("streamed_chars", json!(get(&message, "content").as_str().map_or(0, |c| c.chars().count())));
+            // The reasoning streamed so far (Open WebUI's reasoning items and blocks): a turn that
+            // reasons is not silent.
+            turn.set("streamed_chars", json!(view::reasoning_text(&message).chars().count()));
             reasoning::extend(&mut lock(&turn.data), &prose, monotonic());
             late = late && monotonic() >= deadline();
             #[allow(clippy::collapsible_if)] // the await stays a separate step, as in Python

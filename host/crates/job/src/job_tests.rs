@@ -4454,7 +4454,7 @@ fn a_chosen_level_sets_the_jobs_thinking_and_no_choice_keeps_the_measured_rules(
     }
     assert_eq!(chosen_thinking("spento"), Some(json!(false)));
     assert_eq!(chosen_thinking("acceso"), Some(json!(true)));
-    assert_eq!(chosen_thinking("alto"), Some(json!(true)), "an old level is On");
+    assert_eq!(chosen_thinking("alto"), None, "an old level only capped thinking: no choice");
     assert_eq!(chosen_thinking("effort:high"), Some(json!("high")));
     assert!(crate::developer_tools::ToolsConfig::default().think_level.is_none(), "no choice by default");
 }

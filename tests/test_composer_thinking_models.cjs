@@ -82,14 +82,20 @@ const flush = () => new Promise((r) => setTimeout(r, 0));
 const chat = 'http://127.0.0.1:47321/api/chat/completions';
 // A chat that picked Massimo before this page loaded keeps it while the table loads.
 location.pathname = '/c/kept';
-storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'massimo', picked: true});
+storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'effort:x', picked: true});
 (async () => {
   tick();
-  assert.deepEqual(JSON.parse(storage['earendel-thinking:kept']), {on: true, level: 'massimo', picked: true}, 'not overwritten on the first tick');
+  assert.deepEqual(JSON.parse(storage['earendel-thinking:kept']), {on: true, level: 'effort:x', picked: true}, 'not overwritten on the first tick');
   await flush(); await flush();
   tick();
   await context.window.fetch(chat, {method: 'POST', body: '{}'});
-  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'acceso', 'a stored Massimo is On, kept through the load');
+  // A model's effort stored before the table arrived is kept through the load (here no model has it,
+  // so once the table is known it becomes Automatico, written by the person's next choice only).
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto');
+  // An old level stored in an older chat is Automatico.
+  storage['earendel-thinking:kept'] = JSON.stringify({on: true, level: 'massimo', picked: true});
+  await context.window.fetch(chat, {method: 'POST', body: '{}'});
+  assert.equal(sent.at(-1).headers.get('X-Earendel-Thinking'), 'auto');
   location.pathname = '/';
   delete storage['earendel-thinking-next'];
   // Nothing chosen: the model's line of the table (the coordinator's chat_default).

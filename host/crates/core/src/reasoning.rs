@@ -503,17 +503,36 @@ fn num(v: &Value) -> Option<f64> {
     v.as_f64()
 }
 
+/// The turn's own silence limit (attach_decision's, its reading time aside), else its kind's.
+fn plain_limit(turn: &Value, kind: &str) -> f64 {
+    num(get(turn, "plain_limit_s")).unwrap_or(limit_s(kind) as f64)
+}
+
 fn kind_of(turn: &Value) -> Option<&str> {
     get(turn, "kind").as_str()
 }
 
-/// A growing visible answer is progress: give it its limit again, up to the ceiling.
+/// A growing visible answer, a new tool call or growing reasoning is progress: give the turn its
+/// limit again, up to the ceiling. Reasoning counts for every kind (founder, 2026-11-29: no cap on
+/// thinking, so a calculation or a tool turn that reasons is not silent either); a visible answer
+/// and tool calls only for the streaming kinds, as before. A file-contract turn keeps its limit.
 pub fn extend(turn: &mut Value, prose: &str, now: f64) {
-    let kind = match kind_of(turn) {
-        Some(k) if STREAMING.contains(&k) => k.to_string(),
-        _ => return,
-    };
+    let Some(kind) = kind_of(turn).map(str::to_string) else { return };
     if truthy(get(turn, "file_contract")) {
+        return;
+    }
+    if !STREAMING.contains(&kind.as_str()) {
+        let streamed = num(get(turn, "streamed_chars")).unwrap_or(0.0);
+        let seen = num(get(turn, "streamed_extended")).unwrap_or(0.0);
+        if streamed <= seen {
+            return;
+        }
+        turn["streamed_extended"] = json!(streamed as i64);
+        let started = num(get(turn, "started_at")).unwrap_or(now);
+        let deadline = num(get(turn, "deadline")).unwrap_or(now);
+        let new_deadline = (started + CEILING_S).min(deadline.max(now + plain_limit(turn, &kind)));
+        turn["deadline"] = pycompat::json::float(new_deadline);
+        turn["limit_s"] = pycompat::json::float(new_deadline - started);
         return;
     }
     // Progress is the visible answer growing or a new tool call: a turn still calling tools is
@@ -534,7 +553,7 @@ pub fn extend(turn: &mut Value, prose: &str, now: f64) {
     let started = num(get(turn, "started_at")).unwrap_or(now);
     let deadline = num(get(turn, "deadline")).unwrap_or(now);
     let read = num(get(turn, "read_s")).unwrap_or(0.0);
-    let new_deadline = (started + CEILING_S + read).min(deadline.max(now + limit_s(&kind) as f64));
+    let new_deadline = (started + CEILING_S + read).min(deadline.max(now + plain_limit(turn, &kind)));
     turn["deadline"] = pycompat::json::float(new_deadline);
     turn["limit_s"] = pycompat::json::float(new_deadline - started);
 }
@@ -662,6 +681,7 @@ pub fn attach_decision(turn: &mut Value, body: &Value, now: f64, routes: &Routes
     let read = if STREAMING.contains(&decision.kind) { read_s(body) } else { 0 };
     let limit = decision.limit_s() + read;
     turn["read_s"] = json!(read);
+    turn["plain_limit_s"] = json!(decision.limit_s());
     turn["developer_contract"] = developer.unwrap_or(Value::Null);
     turn["file_contract"] = contract.unwrap_or(Value::Null);
     turn["route"] = field("route");
@@ -808,6 +828,17 @@ mod tests {
         extend(&mut turn, "", 200.0);
         assert_eq!(turn["deadline"].as_f64(), Some(230.0), "no new tokens, no new limit");
         assert!(CEILING_S >= MAX_TURN_TOKENS as f64 / SLOWEST_TOKENS_PER_S as f64);
+        // Every kind: a calculation that reasons is not silent either; a visible answer alone does
+        // not extend it (as before).
+        let mut calc = json!({"kind": CALCULATION, "started_at": 0.0, "deadline": 20.0});
+        extend(&mut calc, "12", 15.0);
+        assert_eq!(calc["deadline"].as_f64(), Some(20.0));
+        calc["streamed_chars"] = json!(300);
+        extend(&mut calc, "", 15.0);
+        assert_eq!(calc["deadline"].as_f64(), Some(35.0), "{calc}");
+        let mut file = json!({"kind": ANALYSIS, "started_at": 0.0, "deadline": 120.0, "file_contract": {"x": 1}, "streamed_chars": 900});
+        extend(&mut file, "", 110.0);
+        assert_eq!(file["deadline"].as_f64(), Some(120.0), "a file-contract turn keeps its limit");
     }
 
     /// rc1 trial 2026-10-29 (Q19): a 212 KB register was cut on the 120 s analysis limit while
