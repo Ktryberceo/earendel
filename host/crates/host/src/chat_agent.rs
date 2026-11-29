@@ -841,7 +841,9 @@ pub fn asks_to_make(text: &str) -> bool {
         // follows it before the thing: «a text adventure game» is made, «a bio for my website» is not.
         let mut text_noun = false;
         while i < end {
-            if is_thing(i) {
+            // «a game review», «an app description»: in English a text named right after the thing
+            // is what is asked, and the thing only says what the text is about.
+            if is_thing(i) && !words.get(i + 1).is_some_and(|n| EN_TEXT_NOUNS.contains(&n.as_str())) {
                 return true;
             }
             let between = words[i].as_str();
@@ -888,6 +890,12 @@ const TEXT_NOUNS: [&str; 50] = [
     "righe", "riga", "presentazione", "consiglio", "consigli", "idea", "idee", "aiuto", "commento", "slogan", "poesia", "storia",
     "guida", "elenco", "lista", "nome", "nomi", "review", "summary", "description", "article", "letter", "text", "lines", "advice",
     "help", "ideas", "comment", "wording", "name", "names", "tagline", "essay", "poem", "story", "guide", "list", "copy",
+];
+/// English words of [`TEXT_NOUNS`] that, right after the thing, name the text asked about it
+/// («a game review»). Words also used as verbs or in Italian («list», «help», «copy», «post») are left out.
+const EN_TEXT_NOUNS: [&str; 18] = [
+    "review", "summary", "description", "article", "letter", "text", "lines", "advice", "ideas", "comment", "wording", "name",
+    "names", "tagline", "essay", "poem", "story", "guide",
 ];
 /// Verbs of knowing or using: between a make verb and a thing, the thing is not what is made.
 const KNOW_VERBS: [&str; 20] = [

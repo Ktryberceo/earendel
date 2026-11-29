@@ -705,6 +705,19 @@ fn a_text_word_or_the_code_before_the_thing_is_still_a_make_request() {
     }
 }
 
+/// Review 2026-11-29: in English the thing can be the modifier of a text («a game review», «an app
+/// description»): then the text is what is asked, not the thing. Italian names the thing first and
+/// its modifier after («un'app lista della spesa»), so only English text words count here.
+#[test]
+fn an_english_text_named_after_the_thing_is_not_a_make_request() {
+    for text in ["Write a game review", "Write an app description for the store", "Write a website summary"] {
+        assert!(!asks_to_make(text), "{text}");
+    }
+    for text in ["Make a quiz app", "Crea un'app lista della spesa", "Build a game for my kids"] {
+        assert!(asks_to_make(text), "{text}");
+    }
+}
+
 /// Build 22, m1: «non funziona bene: …fai che dica solo…» in a chat that had a project went to chat,
 /// and the chat changed a copy the person never saw. A correction reopens the chat's project.
 #[test]
