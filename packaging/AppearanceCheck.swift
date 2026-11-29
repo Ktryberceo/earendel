@@ -313,12 +313,12 @@ enum AppearanceCheck {
         let section = loader[start.lowerBound...]
         let end = section.range(of: "\n})();\n", options: .regularExpression).map { section[..<$0.upperBound] } ?? section
         let fixture = """
-        <div id="message-m1" class="flex w-full">
+        <div id="message-m1" class="flex w-full"><div class="chat-assistant">
         <div class="w-full space-y-2"><button type="button" aria-expanded="false" id="thinkHead"><div>Thought for 3 seconds</div></button></div>
         <div class="w-full space-y-2"><button type="button" aria-expanded="false" id="liveHead"><div class="w-full flex shimmer">Thinking...</div></button></div>
         <div id="j-0-detail-group" class="w-full min-w-0"><div class="flex w-full min-w-0 items-center gap-2"><button aria-label="Toggle details" aria-expanded="false" id="groupHead">3 steps</button></div></div>
         <p id="answer">Done.</p>
-        </div>
+        </div></div>
         """
         let toggles = """
         (function(){
@@ -423,6 +423,21 @@ enum AppearanceCheck {
         expect(run("window.__earendelTranscript.level('chat-one') + ' ' + window.__closes + ' ' + window.__escapes") == "reasoning 1 0",
                "the choice is the chat's and closes the menu with its own trigger, no Escape (it stops a recording): \(run("window.__closes + ' ' + window.__escapes"))")
         expect(run(items) == "Normale|✓Ragionamento|Dettagliata", "the tick follows: \(run(items))")
+
+        guard let native = loader.range(of: "// Native right panels: Open WebUI"),
+              let nativeEnd = loader.range(of: "// End native right panels.") else {
+            return expect(false, "native panel transcript is bundled")
+        }
+        _ = run(String(loader[native.lowerBound..<nativeEnd.lowerBound]) + """
+        ;document.documentElement.setAttribute('data-earendel-panels', 'right');
+        window.__earendelTranscript.apply('chat-one'); 'ok'
+        """)
+        let nativeMessage = "document.getElementById('message-m1')"
+        expect(run(nativeMessage + ".querySelectorAll('.earendel-reasoning-switch').length") == "1", "one reasoning disclosure per answer")
+        expect(run(nativeMessage + ".querySelectorAll('.earendel-history-link').length") == "1", "one activity link per completed answer")
+        expect(!shown("thinkHead") && !shown("groupHead") && !shown("j-0-0-tc") && shown("answer"), "native chat shows the answer and keeps the steps in the panel")
+        _ = run(nativeMessage + ".querySelector('.earendel-reasoning-switch').click(); 'ok'")
+        expect(shown("thinkHeadBody") && shown("innerThinkBody") && !shown("j-0-0-tc"), "one reasoning action opens all thoughts in place")
     }
 
     /// The page in Impostazioni: every indexed row is on it, the controls save and apply at once.

@@ -27,10 +27,10 @@ function block(message, title, open = false) {
   return {button, hidden: () => classes.has('earendel-reasoning'), open: () => attrs['aria-expanded'] === 'true'};
 }
 
-function page(titles, level) {
+function page(titles, level, panels = false) {
   const message = {id: 'message-m1'};
   const blocks = titles.map((title) => (Array.isArray(title) ? block(message, title[0], title[1]) : block(message, title)));
-  const html = {'data-earendel-transcript-default': level};
+  const html = {'data-earendel-transcript-default': level, 'data-earendel-panels': panels ? 'right' : null};
   const styles = [];
   const root = {querySelectorAll: (selector) => (selector === 'button[aria-expanded]:not([aria-label])' ? blocks.map((b) => b.button) : [])};
   const document = {
@@ -54,7 +54,7 @@ test('Normale hides the reasoning and keeps the host\'s own folded lines in sigh
   const chat = page([REASONING, COMMAND, FAILED, PLAN, 'The full listing'], 'normal');
   chat.view.apply();
   const [thought, command, failed, plan, written] = chat.blocks;
-  assert.match(chat.css(), /html\[data-earendel-transcript=normal\] \.earendel-reasoning:not\(:has\(\.shimmer\)\)\{display:none!important\}/);
+  assert.match(chat.css(), /html:not\(\[data-earendel-panels=right\]\)\[data-earendel-transcript=normal\] \.earendel-reasoning:not\(:has\(\.shimmer\)\)\{display:none!important\}/);
   assert.equal(thought.hidden(), true, 'the reasoning is the block Normale hides');
   assert.equal(command.hidden(), false, 'which command ran stays in sight');
   assert.equal(failed.hidden(), false, 'a failed command stays in sight');
@@ -122,4 +122,13 @@ test('a header that turns into the reasoning\'s, or out of it, is read again', (
   chat.blocks[0].button.textContent = COMMAND;
   chat.view.apply();
   assert.equal(chat.blocks[0].hidden(), false);
+});
+
+test('native side panels keep command disclosures out of the conversation in detailed mode', () => {
+  const chat = page([REASONING, COMMAND, PLAN, 'The full listing'], 'detailed', true);
+  chat.view.apply();
+  const marked = chat.blocks.map(b => b.button.parentElement.classList.contains('earendel-activity-block'));
+  assert.deepEqual(marked, [false, true, true, false]);
+  assert.ok(chat.blocks.every(b => !b.open()));
+  assert.match(chat.css(), /data-earendel-panels=right.*?earendel-activity-block.*?display:none!important/);
 });
