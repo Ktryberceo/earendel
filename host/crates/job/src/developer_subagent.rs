@@ -11,7 +11,7 @@
 use crate::developer_job::{Generator, Host, Job};
 use crate::pyshared::Fut;
 use crate::developer_tools as dt;
-use crate::jobs_host::{monotonic, JobError, Scope, JR};
+use crate::jobs_host::{JobError, Scope, JR};
 use crate::jobs_py::{self as py, dict, get, s};
 use pycompat::text;
 use serde_json::{json, Map, Value};
@@ -40,8 +40,10 @@ pub const CONTEXT_BYTES: usize = 64 * 1024;
 /// model's maximum, the served context. Kept for the frozen bridge's state table.
 pub const OUTPUT_TOKENS: i64 = 8192;
 pub const THINK_BUDGET_BYTES: i64 = 8 * 1024;
-/// Wall clock per delegation by default: an hour, the top of Settings › Models › Helpers (5-60 minutes);
-/// 15 minutes until 2026-11-29 cut a part on Qwen3.8 27B (10-12 tokens/s) or Inkling 2 Mini (24).
+/// History: a delegation's wall clock (15 minutes, then an hour from Settings › Models › Helpers,
+/// 5-60 minutes). Since 2026-11-29 (founder: no time cap cuts a slow model) a helper, like a builder,
+/// is bounded by its turns, its conversation and the person's Stop, never by time. Kept for the
+/// frozen bridge's state table.
 pub const WALL_LIMIT_S: f64 = 3600.0;
 /// `ARGUMENTS`: (required, optional) of the delegate call.
 pub const ARGUMENTS: (&[&str], &[&str]) = (&["task"], &["kind", "files", "check"]);
@@ -316,19 +318,20 @@ impl<'a> Subagent<'a> {
         allowed(&self.kind)
     }
 
-    /// Turns, conversation bytes and wall clock: a builder writes a part, so it gets more. The
-    /// conversation grows with the model's view as Arc's does (the bases are set for a 64K context);
-    /// a builder's never exceeds Arc's own view.
-    pub(crate) fn budget(&self) -> (i64, usize, f64) {
+    /// Turns and conversation bytes: a builder writes a part, so it gets more. The conversation grows
+    /// with the model's view as Arc's does (the bases are set for a 64K context); a builder's never
+    /// exceeds Arc's own view. No wall clock (founder, 2026-11-29: no time cap cuts a slow model):
+    /// turns, the conversation and the person's Stop bound every helper.
+    pub(crate) fn budget(&self) -> (i64, usize) {
         let st = self.job.st();
         let cfg = &st.tl.cfg;
         let view = cfg.view_bytes_for(st.model.as_str().unwrap_or(""));
         let scaled = |base: usize| (base as u128 * view as u128 / dt::TOOL_CONTEXT_BYTES as u128) as usize;
         match self.part {
-            // Settings › Helpers raise a builder's steps too; no wall clock (founder, 2026-11-29).
-            Some(_) => (crate::developer_builder::BUILD_TURNS.max(cfg.subagent_turns), scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view), crate::developer_builder::BUILD_WALL_S),
-            // Impostazioni › Modelli › Sotto-agenti: steps and minutes the person chose (today's by default).
-            None => (cfg.subagent_turns, scaled(CONTEXT_BYTES), cfg.subagent_wall_s),
+            // Settings › Helpers raise a builder's steps too.
+            Some(_) => (crate::developer_builder::BUILD_TURNS.max(cfg.subagent_turns), scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view)),
+            // Impostazioni › Modelli › Sotto-agenti: the steps the person chose (today's by default).
+            None => (cfg.subagent_turns, scaled(CONTEXT_BYTES)),
         }
     }
 
@@ -391,8 +394,7 @@ impl<'a> Subagent<'a> {
             Some(f) => f.call(vec![model.clone()], Map::new(), Scope::default()).await?,
             None => json!(h.transport.thinking_supported(&model).await?),
         };
-        let started = monotonic();
-        let (max_turns, context_bytes, wall_s) = self.budget();
+        let (max_turns, context_bytes) = self.budget();
         let mut budget: Option<&str> = None;
         loop {
             if self.agent.stop_asked() {
@@ -403,8 +405,6 @@ impl<'a> Subagent<'a> {
                     budget = Some("turns");
                 } else if size(&messages)? > context_bytes {
                     budget = Some("context");
-                } else if monotonic() - started > wall_s {
-                    budget = Some("time");
                 }
                 if let Some(reached) = budget {
                     let label = if reached == "turns" { "turn" } else { reached };

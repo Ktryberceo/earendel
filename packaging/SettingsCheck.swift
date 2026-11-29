@@ -516,9 +516,10 @@ enum SettingsCheck {
         expect(WorkspaceSettings.env(defaults) == ["LANGUAGE": "it"] && arc.terminalEnvRow.detailLabel.stringValue.contains("segreto"), "env saved, secret refused")
 
         // Modelli › Riserva: the engine's cloud configuration.
-        // Modelli › Sotto-agenti: steps, minutes and thinking in arc-settings.json, today's shown first.
+        // Modelli › Sotto-agenti: steps and thinking in arc-settings.json, today's shown first; no minutes
+        // (founder, 2026-11-29: no time cap cuts a slow model).
         settings.show(.models, pane: 2)
-        expect(arc.limitPopups["helper_turns"]?.titleOfSelectedItem == "10 (predefinito)" && arc.limitPopups["helper_minutes"]?.titleOfSelectedItem == "60 (predefinito)"
+        expect(arc.limitPopups["helper_turns"]?.titleOfSelectedItem == "10 (predefinito)" && arc.limitPopups["helper_minutes"] == nil
                && arc.helperEffort.indexOfSelectedItem == 0, "helpers as today")
         let helperTurns = arc.limitPopups["helper_turns"]!
         helperTurns.selectItem(at: helperTurns.itemArray.firstIndex { $0.representedObject as? Int == 20 }!)

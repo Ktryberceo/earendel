@@ -1387,6 +1387,6 @@ mod no_caps_on_a_slow_model {
         // A job ends at finish, at the person's Stop or at its turn count; an hour (1.5 for a slow model)
         // stopped Qwen3.8 27B and could stop Inkling 2 Mini on a long job.
         assert!(earendel_core::developer_intent::DEVELOPER_LIMIT_S >= 24 * 3600);
-        assert!(crate::developer_subagent::WALL_LIMIT_S >= 3600.0, "a part: the top of Settings' range");
+        // A helper and a builder part: no wall clock at all (Subagent::budget has turns and bytes only).
     }
 }

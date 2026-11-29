@@ -3517,14 +3517,15 @@ fn a_chosen_zone_gives_its_own_local_time() {
     assert_eq!(today_line_in("Marte/Base"), crate::developer_tools::today_line());
 }
 
-/// Impostazioni › Modelli › Sotto-agenti: a subagent's steps and minutes come from the job's settings,
-/// today's by default. Revisione 2026-11-29: a helper's conversation was a fixed 64 KiB (two file
-/// reads) and a builder's 160 KiB whatever the served context; a builder kept 24 turns that Settings
-/// could not raise and a wall clock (founder, 2026-11-29: no time cap cuts a slow model). Now both
-/// conversations grow with the model's view as Arc's does, a builder never exceeds Arc's own view,
-/// takes at least the helpers' steps, and has no wall clock: turns, its conversation and Stop bound it.
+/// Impostazioni › Modelli › Sotto-agenti: a subagent's steps come from the job's settings, today's by
+/// default. Revisione 2026-11-29: a helper's conversation was a fixed 64 KiB (two file reads) and a
+/// builder's 160 KiB whatever the served context; a builder kept 24 turns that Settings could not
+/// raise. Now both conversations grow with the model's view as Arc's does, a builder never exceeds
+/// Arc's own view and takes at least the helpers' steps. No helper has a wall clock (founder,
+/// 2026-11-29: no time cap cuts a slow model; review of 9dbc0738: explorers and researchers still
+/// had the Settings minutes): its budget is turns and conversation, with the person's Stop.
 #[test]
-fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
+fn a_helper_takes_the_steps_the_person_chose_and_has_no_wall_clock() {
     let ws = builder_ws(&[]);
     let cancel = Flag::default();
     let h = host(&ws, &cancel, None, None, None);
@@ -3532,20 +3533,15 @@ fn a_helper_takes_the_steps_and_minutes_the_person_chose() {
     let view = job.st().tl.cfg.view_bytes_for("fixture-model");
     let scaled = |base: usize| base * view / crate::developer_tools::TOOL_CONTEXT_BYTES;
     let helper = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Leggi".into(), "research", 1, job.board().open("research", "Leggi", "m")).budget();
-    assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, scaled(crate::developer_subagent::CONTEXT_BYTES), crate::developer_subagent::WALL_LIMIT_S));
+    assert_eq!(helper(&job), (crate::developer_subagent::MAX_TURNS, scaled(crate::developer_subagent::CONTEXT_BYTES)));
     assert!(helper(&job).1 > crate::developer_subagent::CONTEXT_BYTES, "the served context is larger than the 64K the base was set for");
     let part = crate::developer_builder::Part { files: vec!["a.py".into()], check: json!({"profile": "python_check", "path": "a.py"}) };
     let builder = |job: &Job| crate::developer_subagent::Subagent::new(job, &h, "Scrivi".into(), "build", 1, job.board().open("build", "Scrivi", "m")).with_part(part.clone()).budget();
-    let (turns, context, wall) = builder(&job);
+    let (turns, context) = builder(&job);
     assert_eq!(turns, crate::developer_builder::BUILD_TURNS, "a builder starts from its own budget");
     assert_eq!(context, scaled(crate::developer_builder::BUILD_CONTEXT_BYTES).min(view), "never more than Arc's own view");
-    assert!(wall.is_infinite(), "no wall clock cuts a builder: {wall}");
-    {
-        let mut st = job.st();
-        st.tl.cfg.subagent_turns = 30;
-        st.tl.cfg.subagent_wall_s = 1800.0;
-    }
-    assert_eq!(helper(&job), (30, scaled(crate::developer_subagent::CONTEXT_BYTES), 1800.0));
+    job.st().tl.cfg.subagent_turns = 30;
+    assert_eq!(helper(&job), (30, scaled(crate::developer_subagent::CONTEXT_BYTES)));
     assert_eq!(builder(&job).0, 30, "Settings raise a builder's steps too");
     // A model served with a 64K context: the bases as they were set.
     job.st().tl.cfg.tool_context_bytes = crate::developer_tools::TOOL_CONTEXT_BYTES;

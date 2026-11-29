@@ -482,10 +482,9 @@ pub struct ToolsConfig {
     pub max_plan_bytes: usize,
     /// Retries of a generation the engine cut (Impostazioni › Avanzate › Limiti di Arc; 1 before).
     pub generation_retries: usize,
-    /// A subagent's (`delegate`) steps, wall clock and thinking budget (Impostazioni › Modelli ›
-    /// Sotto-agenti); a budget of 0 is no thinking. Builder parts keep their own.
+    /// A subagent's (`delegate`) steps and thinking (Impostazioni › Modelli › Sotto-agenti); a
+    /// budget of 0 is no thinking. No wall clock (founder, 2026-11-29: no time cap cuts a slow model).
     pub subagent_turns: i64,
-    pub subagent_wall_s: f64,
     pub subagent_think_bytes: i64,
     /// The level the person chose for this job's thinking ([`chosen_thinking`]); `None` keeps the
     /// measured rules for the turns and the subagents.
@@ -521,7 +520,6 @@ impl Default for ToolsConfig {
             max_plan_bytes: crate::developer_jobs::MAX_PLAN_BYTES,
             generation_retries: GENERATION_RETRIES,
             subagent_turns: crate::developer_subagent::MAX_TURNS,
-            subagent_wall_s: crate::developer_subagent::WALL_LIMIT_S,
             subagent_think_bytes: crate::developer_subagent::THINK_BUDGET_BYTES as i64,
             think_level: None,
             model_wait_poll_s: MODEL_WAIT_POLL_S,
