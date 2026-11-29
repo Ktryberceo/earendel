@@ -146,13 +146,23 @@ fn file_key(p: &std::path::Path) -> Option<String> {
 
 /// Hashes every file once (cached by size and mtime); returns the ones that do not match.
 fn verify_all(models: &[Resolved], store: &Store) -> BTreeSet<PathBuf> {
-    let mut cache: BTreeMap<String, Value> = std::fs::read(verified_cache()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let _ = std::fs::create_dir_all(engine_dir());
+    verify_all_with(models, store, &verified_cache())
+}
+
+/// [`verify_all`] with its cache at `cache_file`. A file in Earendel's own store that does not
+/// match is removed, so the model reads as missing and is downloaded again (the setup's Riprova,
+/// «Scarica» or the next start's background); kept, it was dropped from the router but still
+/// offered as downloaded, and never fetched again (audit 2026-11-29). One in Ollama's store is
+/// Ollama's: it is only left unused.
+fn verify_all_with(models: &[Resolved], store: &Store, cache_file: &std::path::Path) -> BTreeSet<PathBuf> {
+    let mut cache: BTreeMap<String, Value> = std::fs::read(cache_file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     let mut bad = BTreeSet::new();
     for r in models {
         let Ok((bytes, _)) = store.manifest(&r.entry) else { continue };
         let Ok(layers) = earendel_engine::store::parse_manifest(&bytes) else { continue };
         for l in layers.iter().filter(|l| l.kind() == "model" || l.kind() == "projector") {
-            let Ok((path, _)) = store.blob(&l.hex, Some(l.size)) else { continue };
+            let Ok((path, origin)) = store.blob(&l.hex, Some(l.size)) else { continue };
             let key = path.display().to_string();
             let stamp = file_key(&path);
             if stamp.is_some() && cache.get(&key).and_then(Value::as_str) == stamp.as_deref() {
@@ -165,16 +175,22 @@ fn verify_all(models: &[Resolved], store: &Store) -> BTreeSet<PathBuf> {
                     }
                 }
                 Ok(false) => {
-                    log(&format!("{} does not match sha256:{}: not used", path.display(), l.hex));
                     cache.remove(&key);
+                    if origin == earendel_engine::store::Origin::Own {
+                        match std::fs::remove_file(&path) {
+                            Ok(()) => log(&format!("{} does not match sha256:{}: removed, {} is downloaded again", path.display(), l.hex, r.entry.name)),
+                            Err(e) => log(&format!("{} does not match sha256:{}: not used (could not remove it: {e})", path.display(), l.hex)),
+                        }
+                    } else {
+                        log(&format!("{} does not match sha256:{}: not used", path.display(), l.hex));
+                    }
                     bad.insert(path);
                 }
                 Err(e) => log(&format!("could not verify {}: {e}", path.display())),
             }
         }
     }
-    let _ = std::fs::create_dir_all(engine_dir());
-    let _ = std::fs::write(verified_cache(), serde_json::to_vec_pretty(&cache).unwrap_or_default());
+    let _ = std::fs::write(cache_file, serde_json::to_vec_pretty(&cache).unwrap_or_default());
     bad
 }
 
@@ -547,4 +563,36 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use earendel_engine::catalog::{Entry, Role};
+    use earendel_engine::store::sha256_hex;
+
+    /// A model in Earendel's own store whose weights do not match their pinned SHA-256: the file is
+    /// removed, so the model no longer resolves and the next pull downloads it again.
+    #[test]
+    fn a_corrupt_model_in_the_own_store_is_removed_so_it_downloads_again() {
+        let dir = std::env::temp_dir().join(format!("earendel-verify-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let blobs = dir.join("own/blobs");
+        std::fs::create_dir_all(&blobs).unwrap();
+        let good = b"the right weights".to_vec();
+        let hex = sha256_hex(&good);
+        let corrupt = vec![0u8; good.len()];
+        std::fs::write(blobs.join(format!("sha256-{hex}")), &corrupt).unwrap();
+        let manifest = serde_json::to_vec(&json!({"schemaVersion": 2, "layers": [
+            {"mediaType": "application/vnd.ollama.image.model", "digest": format!("sha256:{hex}"), "size": good.len()}]})).unwrap();
+        let digest = sha256_hex(&manifest);
+        std::fs::write(blobs.join(format!("sha256-{digest}")), &manifest).unwrap();
+        let store = Store::new(dir.join("own"), None);
+        let entry = Entry::new("qwen3-embedding:4b", Role::Embedding, "qwen3-embedding", "4b", &digest);
+        let r = store.resolve(&entry).expect("resolves before the check: only the size is looked at");
+        let bad = verify_all_with(&[r], &store, &dir.join("verified.json"));
+        assert_eq!(bad.len(), 1);
+        assert!(!blobs.join(format!("sha256-{hex}")).exists(), "the corrupt file is removed");
+        assert!(store.resolve(&entry).is_err(), "the model reads as missing, so it is downloaded again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
