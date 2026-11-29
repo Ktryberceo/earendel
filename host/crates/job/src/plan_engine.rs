@@ -112,7 +112,7 @@ impl Job {
             let (plan, metrics) = match generated {
                 Ok(pair) => pair,
                 Err(error) if error.is("ValueError") => {
-                    if error.message() == "project_context_too_large" || error.message() == "host_support_changed" {
+                    if error.message() == "project_context_too_large" || error.message() == "host_support_changed" || error.message() == "source_limit" {
                         return Err(error);
                     }
                     self.retained_with(&error);
@@ -152,7 +152,7 @@ impl Job {
                 dj::apply_plan_changes(
                     h.workspace,
                     &plan,
-                    &Apply { support: &support, require_source_change: require, migration_allowed, source_readonly: readonly },
+                    &Apply { support: &support, require_source_change: require, migration_allowed, source_readonly: readonly, tool_loop: false },
                     &cfg,
                 )?;
                 // Model prose and immutable prepared support are not an

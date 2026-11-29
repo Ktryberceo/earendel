@@ -407,6 +407,9 @@ pub struct Apply<'a> {
     pub require_source_change: bool,
     pub migration_allowed: bool,
     pub source_readonly: bool,
+    /// The tool loop's writes: past the strict level the sandbox's raised listing bounds them. The
+    /// plan engine frames every source in one context, so it keeps the workspace limits.
+    pub tool_loop: bool,
 }
 
 /// Preflight exact replacements, then commit using the existing guarded writer.
@@ -557,8 +560,9 @@ fn apply_locked(workspace: &dyn Workspace, files: &[Value], edits: &[Value], a: 
     // Where commands write in the project (any level but strict) the sandbox's listing holds more
     // sources, and these are its limits; strict keeps the workspace's (audit 2026-11-29: the job
     // refused every new file past 128 even there). Past them a new file would push another out
-    // of the listing, so it is still refused, with the reason.
-    let (max_files, max_bytes) = if workspace.terminal() == "strict" {
+    // of the listing, so it is still refused, with the reason. The plan engine keeps the
+    // workspace's limits at every level: it frames every source in one context.
+    let (max_files, max_bytes) = if !a.tool_loop || workspace.terminal() == "strict" {
         (cfg.ws.max_files, cfg.ws.max_source_bytes as u64)
     } else {
         (earendel_sandbox::terminal::TOLERANT_MAX_FILES, earendel_sandbox::terminal::TOLERANT_MAX_SOURCE_BYTES)

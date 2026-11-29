@@ -1859,7 +1859,7 @@ impl Job {
     pub fn write(&self, h: &Host<'_>, plan: &Value) -> JR<Option<Value>> {
         let support = self.st().support.clone();
         let cfg = self.cfg();
-        let apply = Apply { support: &support, require_source_change: false, migration_allowed: false, source_readonly: false };
+        let apply = Apply { support: &support, require_source_change: false, migration_allowed: false, source_readonly: false, tool_loop: true };
         match dj::apply_plan_changes(h.workspace, plan, &apply, &cfg) {
             Ok(()) => {}
             Err(error) if error.is("OSError") || error.is("ValueError") => {
