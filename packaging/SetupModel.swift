@@ -227,7 +227,6 @@ private func setupLine(_ line: String) -> String? {
     case "Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel.": return L("Manca earendel-setup nel pacchetto. Scarica di nuovo Earendel.")
     case "Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.": return L("Il pacchetto di Earendel è incompleto. Scarica di nuovo Earendel.")
     case "Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.": return L("Il pacchetto di Earendel è incompleto: manca la chat. Scarica di nuovo Earendel.")
-    case "Il giro del compito non risponde.": return L("Il giro del compito non risponde.")
     // How a failure says to try again (mac-setup.sh `again`): a value of the templates below.
     case "premi Riprova": return L("premi Riprova")
     case "avvia di nuovo Earendel": return L("avvia di nuovo Earendel")
@@ -312,6 +311,8 @@ private let setupPatterns: [(String, ([String]) -> String)] = [
     ("Ollama non risponde. Aprilo dalle app e %@.", { L("Ollama non risponde. Aprilo dalle app e \($0[0]).") }),  // i18n: keep, matched, not shown
     ("La chat non si è aperta: %@.", { L("La chat non si è aperta: \($0[0]).") }),  // i18n: keep, matched, not shown
     ("Mi fermo qui. Quando vuoi, %@.", { L("Mi fermo qui. Quando vuoi, \($0[0]).") }),  // i18n: keep, matched, not shown
+    // mac-setup.sh ensure_task_loop: the host did not start; the value is how to try again.
+    ("Il servizio locale di Earendel non è partito. Il registro è in Application Support/Earendel/task-loop.log. Per riprovare, %@.", { L("Il servizio locale di Earendel non è partito. Il registro è in Application Support/Earendel/task-loop.log. Per riprovare, \($0[0]).") }),  // i18n: keep, matched, not shown
     // mac-setup.sh check_memory: a Mac whose memory can never hold Arc Light (GB needed, GB it has).
     ("Earendel ha bisogno di un Mac con almeno %@ GB di memoria; questo ne ha %@ GB. I modelli di Arc non possono caricarsi qui.",  // i18n: keep, matched, not shown
      { L("Earendel ha bisogno di un Mac con almeno \($0[0]) GB di memoria; questo ne ha \($0[1]) GB. I modelli di Arc non possono caricarsi qui.") }),

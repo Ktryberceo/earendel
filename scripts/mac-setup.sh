@@ -218,12 +218,13 @@ ensure_task_loop() {
       fi ;;
   esac
   # Only replace the known Earendel listener; never kill an unrelated port user.
-  local pid command holder retry
+  local pid command holder retry replaced=""
   for pid in $(lsof -nP -t -iTCP:"$TASK_PORT" -sTCP:LISTEN 2>/dev/null || true); do
     command="$(ps -p "$pid" -o args= 2>/dev/null || true)"
     case "$command" in
-      *task_loop.py*) kill -TERM "$pid" ;;
-      */earendel-host|*/earendel-host\ *) kill -TERM "$pid" ;;
+      *task_loop.py*|*/earendel-host|*/earendel-host\ *)
+        kill -TERM "$pid" 2>/dev/null || true
+        replaced="${replaced} ${pid}" ;;
       *)
         # A failure the window shows: which program, its pid and how to try again.
         holder="$(ps -p "$pid" -o comm= 2>/dev/null || true)"
@@ -233,6 +234,16 @@ ensure_task_loop() {
         failure "La porta ${TASK_PORT}, che serve a Earendel, è usata da un altro processo: ${holder} (pid ${pid}). Chiudi quel programma e ${retry}."
         return 1 ;;
     esac
+  done
+  # A host being replaced answers while it closes its chat: wait until it is gone (then stop only
+  # these Earendel pids), so the answer waited for below is the new host's.
+  local i=0
+  for pid in $replaced; do
+    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 80 ]; do
+      i=$((i + 1))
+      sleep 0.25
+    done
+    kill -KILL "$pid" 2>/dev/null || true
   done
   local support="$SUPPORT"
   mkdir -p "$support"
@@ -248,13 +259,19 @@ ensure_task_loop() {
   EARENDEL_CHAT_UPSTREAM="http://127.0.0.1:47322" EARENDEL_SCRIPTS_DIR="$SCRIPT_DIR" \
     EARENDEL_PYTHON="$PYTHON_BIN" EARENDEL_PYTHON_VERSION="$PYTHON_VERSION" EARENDEL_HOST_FOLLOW=Earendel \
     "$SETUP_BIN" mac-setup spawn-detached "${support}/task-loop.log" "${support}/task-loop.pid" "$HOST_BIN"
-  local i=0
-  while [ "$i" -lt 40 ]; do
+  # The new host: up to 60 s (it prepares its sessions before listening); one that exited is not
+  # waited for.
+  local started
+  started="$(cat "${support}/task-loop.pid" 2>/dev/null || true)"
+  i=0
+  while [ "$i" -lt 240 ]; do
     if module_is_up; then return 0; fi
+    if [ -n "$started" ] && ! kill -0 "$started" 2>/dev/null; then break; fi
     i=$((i + 1))
     sleep 0.25
   done
-  failure "Il giro del compito non risponde."
+  retry="$(again)"
+  failure "Il servizio locale di Earendel non è partito. Il registro è in Application Support/Earendel/task-loop.log. Per riprovare, ${retry}."
   return 1
 }
 

@@ -39,6 +39,11 @@ if sys.argv[1:] == ['revision']:
     raise SystemExit(0)
 port = int(os.environ['EARENDEL_TEST_TASK_LOOP_PORT'])
 assert port not in {live}
+if (here / 'die-on-start').exists():  # a host that cannot start
+    raise SystemExit(3)
+if (here / 'slow-exit').exists():  # a host that keeps answering for 2 s after TERM, as one closing its chat
+    import signal, threading
+    signal.signal(signal.SIGTERM, lambda *_: threading.Timer(2.0, os._exit, (0,)).start())
 revision = (here / 'fake-revision').read_text().strip()
 keys = ('EARENDEL_CHAT_UPSTREAM', 'EARENDEL_SCRIPTS_DIR', 'EARENDEL_PYTHON', 'EARENDEL_PYTHON_VERSION',
         'EARENDEL_HOST_FOLLOW', 'EARENDEL_OPENWEBUI_DIR', 'EARENDEL_OPENWEBUI_DATA', 'EARENDEL_OPENWEBUI_ENV_FILE')
@@ -230,6 +235,30 @@ class HostSelection(unittest.TestCase):
         rust = self.starts()[-1]
         self.assertEqual(rust['kind'], 'rust')
         self.wait_listener(rust['pid'])
+
+    def test_a_replaced_host_still_answering_is_waited_for(self):
+        # 2026-11-29: setup took the old host's answer during its shutdown for the new host's.
+        env = {**os.environ, 'EARENDEL_TEST_TASK_LOOP_PORT': str(self.port), 'HOME': str(self.home)}
+        (self.scripts / 'slow-exit').write_text('')
+        old = subprocess.Popen([str(self.scripts / 'earendel-host')], env=env, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        self.addCleanup(old.kill)
+        self.wait_listener(old.pid)
+        self.sources_changed()
+        self.run_setup()
+        self.assertIsNotNone(old.poll(), 'the old host is gone before setup goes on')
+        new = self.starts()[-1]
+        self.assertNotEqual(new['pid'], old.pid)
+        self.assertEqual(self.listener(), new['pid'])
+
+    def test_a_host_that_cannot_start_is_a_failure_naming_its_log(self):
+        (self.scripts / 'die-on-start').write_text('')
+        started = time.monotonic()
+        result = self.run_setup(code=1)
+        self.assertLess(time.monotonic() - started, 20, 'a host that exited is not waited for')
+        [failed] = [row for row in result.stderr.splitlines() if row.startswith('EARENDEL_FAILURE\t')]
+        self.assertEqual(failed, 'EARENDEL_FAILURE\tIl servizio locale di Earendel non è partito. Il registro è in '
+                                 'Application Support/Earendel/task-loop.log. Per riprovare, avvia di nuovo Earendel.')
 
     def test_the_python_switch_is_gone(self):
         self.run_setup('python')
