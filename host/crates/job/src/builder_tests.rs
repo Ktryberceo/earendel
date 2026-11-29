@@ -336,6 +336,32 @@ fn a_background_shell_line_leaves_the_workspace_free_and_stops_on_request() {
     assert_eq!(after["stdout"], json!("again\n"), "{after}");
 }
 
+/// Audit 2026-11-29: in the protected terminal the first background command of a Python project
+/// made the project's venv first, on the background twin, and that hidden run published its own
+/// leased ports: the model was told ports its server never had. The ports reported are the ones
+/// the model's command is given.
+#[test]
+fn a_background_command_reports_its_own_ports_not_the_venv_setups() {
+    use crate::jobs_host::Workspace as _;
+    let root = std::env::temp_dir().join(format!("earendel-bg-ports-{}-{}", std::process::id(), crate::journal::new_job_id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let root = Temp(root.canonicalize().unwrap());
+    std::fs::write(root.0.join("main.py"), "print('main')\n").unwrap();
+    let config = earendel_sandbox::HostConfig { python: python(), support_dir: None };
+    let ws = RustWs::open_at(&root.0, &config, None, earendel_sandbox::exec::Event::new(), "protected").unwrap();
+    let run = ws.start_shell("echo \"ports=$EARENDEL_TEST_PORTS\"; sleep 20", 120.0, None).unwrap().expect("background");
+    let started = std::time::Instant::now();
+    while !run.output_since(0).0.contains("ports=") && started.elapsed() < std::time::Duration::from_secs(90) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let printed = run.output_since(0).0;
+    let own: Vec<u16> = printed.trim().trim_start_matches("ports=").split(',').filter_map(|p| p.trim().parse().ok()).collect();
+    run.stop();
+    assert!(!own.is_empty(), "{printed}");
+    assert_eq!(run.ports(), own, "the reported ports are the command's own: {printed}");
+    assert!(root.0.join("build/venv/bin/python").exists(), "the venv was still made first");
+}
+
 /// Review 2026-11-29: in the protected terminal a write onto an existing file too large to keep as
 /// a previous version (a 240 KB table a command made) is refused, as it must be, but answered a
 /// bare file_too_large, which the model reads as its own content being too large. The refusal has

@@ -1623,7 +1623,10 @@ except (SyntaxError, ValueError) as e:
                 let _ = crate::offline::ensure_npm_cache(&packages, &self.root_text);
             }
         }
-        if self.terminal.tolerant() {
+        // Not on a background twin: its setup run would take the background slot and publish its own
+        // leased ports as the command's (audit 2026-11-29). The owner prepares it first
+        // ([`Workspace::prepare_background`]).
+        if self.terminal.tolerant() && self.live.is_none() {
             self.ensure_python(script, cancel);
         }
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
@@ -1693,6 +1696,15 @@ except (SyntaxError, ValueError) as e:
         let mut argv: Vec<String> = SHELL_COMMAND.iter().map(|s| (*s).to_owned()).collect();
         argv.push(line);
         let _ = self.run_command_as(&Argv::Strings(argv), cancel, 180.0, "", Some(MAX_ARCHIVE_BYTES as i128), &Input::None, true, &BTreeMap::new());
+    }
+
+    /// What `run_shell` prepares before a command line, done on this workspace before a background
+    /// twin ([`Workspace::command_runner`]) runs `script`: the project's venv, made by a run of its
+    /// own, so the twin's only run is the model's command and the ports it publishes are its own.
+    pub fn prepare_background(&mut self, script: &str, cancel: Option<&Event>) {
+        if self.terminal.tolerant() {
+            self.ensure_python(script, cancel);
+        }
     }
 
     /// One command line in the open terminal whatever this workspace's level (the person said yes

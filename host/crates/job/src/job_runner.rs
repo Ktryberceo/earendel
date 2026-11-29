@@ -514,7 +514,9 @@ impl Workspace for RustWs {
     fn start_shell(&self, line: &str, timeout: f64, stdin: Option<Vec<u8>>) -> JR<Option<Arc<dyn crate::jobs_host::Background>>> {
         let live = earendel_sandbox::exec::LiveOutput::default();
         let (mut runner, state) = {
-            let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+            let mut ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
+            // The venv first, here: on the twin its run would publish its own ports as the command's.
+            ws.prepare_background(line, Some(&self.cancel));
             (ws.command_runner(live.clone()), ws.state())
         };
         let mut run = ShellRun { live, stop: earendel_sandbox::exec::Event::new(), result: Arc::new(Mutex::new(None)), ports: Vec::new() };
