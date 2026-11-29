@@ -120,7 +120,7 @@ pub fn missing_libraries(dir: &Path, runtime: &str) -> Option<String> {
         Some(entry) => format!("still downloading, about {}%", entry.get("percent").and_then(Value::as_f64).unwrap_or(0.0).floor() as i64),
         None => "they are not on this Mac".to_string(),
     };
-    Some(format!("Right now the offline {label} libraries ({examples}) are not available: {why}. Use only {instead}, say so in the delivery, and do not search the disk for them."))
+    Some(format!("Right now the offline {label} libraries ({examples}) are not available: {why}. Unless the job's terminal reaches the official registries (its instructions say so), use only {instead}, say so in the delivery, and do not search the disk for them."))
 }
 
 /// The ecosystem a request names (`pip`, `npm`, `cargo`), or None for «any».
@@ -220,6 +220,38 @@ pub fn environment(packages: &Path, root: &str, python: &str) -> Vec<(String, St
             ("NODE_PATH".into(), format!("{root}/{NODE_PREFIX}/node_modules")),
         ]);
     }
+    env
+}
+
+/// The variables of a run whose pip, npm and cargo download from the official registries through
+/// the host's proxy on `port` ([`crate::registry_proxy`]): nothing forces them offline, each names
+/// its registry and the proxy, and the mirror (`packages`) stays beside them where the tool can use
+/// both: pip also looks in the wheelhouse; npm asks the registry for each package's document
+/// (`prefer-online`: the cache clone's documents list only the mirror's versions, and hid every other
+/// one, ETARGET for express@4.21.2) and still takes a tarball it already holds from the cache.
+pub fn registry_environment(packages: Option<&Path>, root: &str, python: &str, port: u16) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> = vec![
+        ("PIP_INDEX_URL".into(), "https://pypi.org/simple".into()),
+        ("PIP_DISABLE_PIP_VERSION_CHECK".into(), "1".into()),
+        ("PIP_NO_CACHE_DIR".into(), "1".into()),
+    ];
+    if let Some(wheels) = packages.and_then(|p| wheelhouse(p, python)) {
+        env.push(("PIP_FIND_LINKS".into(), file_url(&wheels)));
+    }
+    let url = crate::registry_proxy::url(port);
+    env.extend([
+        ("npm_config_registry".into(), "https://registry.npmjs.org/".into()),
+        ("npm_config_prefer_online".into(), "true".into()),
+        ("npm_config_cache".into(), format!("{root}/{NPM_CACHE}")),
+        ("npm_config_update_notifier".into(), "false".into()),
+        ("npm_config_audit".into(), "false".into()),
+        ("npm_config_fund".into(), "false".into()),
+        ("npm_config_proxy".into(), url.clone()),
+        ("npm_config_https_proxy".into(), url),
+        ("NODE_PATH".into(), format!("{root}/{NODE_PREFIX}/node_modules")),
+        ("CARGO_HTTP_PROXY".into(), format!("127.0.0.1:{port}")),
+    ]);
+    env.extend(crate::registry_proxy::environment(port));
     env
 }
 

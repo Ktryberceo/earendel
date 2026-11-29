@@ -243,7 +243,7 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    item "Usa il motore di sviluppo precedente" and always runs migrations and read-only
    verification (`developer_runtime.developer_job_class`).
 5. **Workspace** — `host/crates/sandbox` (`Workspace`): per-project directory, sandboxed execution
-   (`sandbox-exec` policies, no network, no paths outside the project), check profiles
+   (`sandbox-exec` policies, no paths outside the project, no network except, in a job's protected terminal, pip, npm and cargo reaching the official package registries through the host's allow-listing proxy on loopback, `registry_proxy.rs`), check profiles
    (`rust_build`, `rust_test`, `python_test`, `node_test`, …), `package_app` (ad-hoc signed
    `.app`), `export_zip`, `copy_app_to`.
    `run_command` runs one allowlisted program (python3, node, rustc, ffmpeg, ffprobe) writing only
@@ -264,8 +264,10 @@ Routes go in `workspace.rs` beside the ones above; `handle.rs` already sends eve
    `EARENDEL_WRITE_DIAGNOSTICS=off`; the Python host has no such profile and adds nothing.
    **Toolchain pack** (M2, 2026-10-29) — node, rustc, cargo, ffmpeg and ffprobe come first from
    `~/Library/Application Support/Earendel/toolchains/manifest.json` (`host/crates/sandbox/src/toolchains.rs`,
-   prepared by `scripts/prepare_toolchains.py` from pinned archives), then from `PATH` (Homebrew, rustup);
-   clang, the SDK and swiftc always come from Apple's tools. Inventory: `docs/offline/dependencies.md`.
+   prepared by `scripts/prepare_toolchains.py` from pinned archives, or filled by the engine on a Mac
+   without Node or Rust: the pinned nodejs.org and static.rust-lang.org builds, `engine/src/mirror.rs`),
+   then from `PATH` (Homebrew, rustup); clang, the SDK and swiftc always come from Apple's tools, which
+   only the person can install (`xcode-select --install`). Inventory: `docs/offline/dependencies.md`.
    **Offline libraries** (2026-11-25) — `<support>/offline-packages` (or `EARENDEL_OFFLINE_PACKAGES`),
    filled by `scripts/offline-packages.sh`, is read-only in every policy (`policy::read_additions`).
    Cargo replaces crates-io with its vendor folder; pip gets `PIP_NO_INDEX` and `PIP_FIND_LINKS` (the

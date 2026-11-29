@@ -161,13 +161,13 @@ fn the_crates_land_in_a_vendor_folder_cargo_builds_from_offline() {
 
 /// One real download of the mirror's pieces into `EARENDEL_REAL_MIRROR_DIR` (a temporary folder, never
 /// the person's): `cargo test -p earendel-engine --test mirror real_ -- --ignored --nocapture`
-/// (`EARENDEL_REAL_MIRROR_PIECES=node` for the Node build alone).
+/// (`EARENDEL_REAL_MIRROR_PIECES=node` or `=rust` for one toolchain alone).
 #[test]
 #[ignore]
 fn real_download_of_the_mirror_into_a_temporary_folder() {
     let Some(dir) = std::env::var_os("EARENDEL_REAL_MIRROR_DIR").map(PathBuf::from) else { return };
     let which = std::env::var("EARENDEL_REAL_MIRROR_PIECES").unwrap_or_else(|_| "python,npm,cargo".into());
-    for piece in [mirror::python_piece(), mirror::npm_piece(), mirror::cargo_piece(), mirror::node_piece()].into_iter().flatten() {
+    for piece in [mirror::python_piece(), mirror::npm_piece(), mirror::cargo_piece(), mirror::node_piece(), mirror::rust_piece()].into_iter().flatten() {
         if !which.split(',').any(|w| piece.id.ends_with(w)) {
             continue;
         }
@@ -305,12 +305,27 @@ fn the_node_piece_pins_the_official_darwin_arm64_build() {
     assert!(matches!(&f.unpack, Unpack::TarXz { root, take } if root == "node-v24.19.0-darwin-arm64" && take.iter().any(|t| t == "lib") && take.iter().any(|t| t == "bin")));
     assert_eq!(piece.title(), "Node.js (24.19.0)");
     assert_eq!(mirror::ecosystem(&piece.id), Some("node-toolchain"));
-    // Running the downloaded build waits for the founder's OK (ROADMAP M2.0, Authorizations needed):
-    // until then the engine does not start this download by itself.
-    assert!(!mirror::NODE_DOWNLOAD_AUTHORIZED, "flip only with the founder's OK recorded in ROADMAP");
     // The same pin as the pack script's.
     let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/prepare_toolchains.py")).unwrap();
     assert!(script.contains(&f.sha256) && script.contains(&f.size.to_string()));
+}
+
+/// Founder, 2026-11-29: the downloaded official Node build is used by default. On a Mac without Node
+/// the engine lists it whenever downloads are on; a Mac with its own Node, or with downloads off,
+/// does not, and a «queued» left by an earlier start is cleared then, so the chat never says Node
+/// is downloading when no download will come (it names nodejs.org instead).
+#[test]
+fn node_is_fetched_by_default_on_a_mac_without_it_and_a_stale_status_is_cleared() {
+    let support = scratch("node-default");
+    assert!(mirror::node_for_this_mac(&support, true, false).is_some(), "no Node here, downloads on: fetched by default");
+    for (downloads, own) in [(false, false), (true, true), (false, true)] {
+        mirror::set_status(&support, "python", "ready", 100.0).unwrap();
+        mirror::set_status(&support, mirror::NODE_STATUS, "queued", 0.0).unwrap();
+        assert!(mirror::node_for_this_mac(&support, downloads, own).is_none(), "downloads {downloads}, own Node {own}");
+        let status = mirror::status(&support);
+        assert!(status.get(mirror::NODE_STATUS).is_none(), "the stale queued is gone: {status}");
+        assert_eq!(status["python"]["state"], "ready", "the other ecosystems are kept: {status}");
+    }
 }
 
 fn node_archive(root: &str) -> Vec<u8> {
@@ -392,4 +407,199 @@ fn a_pack_made_by_the_script_stays_and_a_wrong_archive_leaves_nothing() {
         }
         assert!(mirror::node_piece_from(&p).is_none(), "{bad}");
     }
+}
+
+/// The Rust toolchain for a Mac that has Apple's command line tools but no rustc (a Rust job did
+/// not start there and nothing downloaded Rust): pinned to static.rust-lang.org's own listing, the
+/// same pin as scripts/prepare_toolchains.py.
+#[test]
+fn the_rust_piece_pins_the_official_darwin_arm64_build() {
+    let piece = mirror::rust_piece().expect("the app carries Rust's pin");
+    assert_eq!((piece.id.as_str(), piece.place.as_deref(), piece.role()), ("tools-rust", Some("toolchains/rust"), "packages"));
+    assert_eq!(piece.files.len(), 1);
+    let f = &piece.files[0];
+    assert_eq!(f.url, "https://static.rust-lang.org/dist/rust-1.97.1-aarch64-apple-darwin.tar.xz");
+    // static.rust-lang.org/dist/rust-1.97.1-aarch64-apple-darwin.tar.xz.sha256 and the file's size, read 2026-11-29.
+    assert_eq!((f.size, f.sha256.as_str()), (204675456, "c9748cc86107734a2a024069908a895de7caa2d37062fb641eef9f756938ace2"));
+    assert!(matches!(&f.unpack, Unpack::RustDist { root, components, .. } if root == "rust-1.97.1-aarch64-apple-darwin"
+        && components == &["rustc", "cargo", "rust-std-aarch64-apple-darwin"]));
+    assert_eq!(piece.title(), "Rust (1.97.1)");
+    assert_eq!(mirror::ecosystem(&piece.id), Some("rust-toolchain"));
+    let script = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../scripts/prepare_toolchains.py")).unwrap();
+    assert!(script.contains(&f.sha256) && script.contains(&f.size.to_string()));
+}
+
+/// Founder, 2026-11-29: tools may download what they need from official sources. On a Mac without
+/// rustc the engine lists Rust whenever downloads are on; with its own Rust, or downloads off, it
+/// does not, and a «queued» left by an earlier start is cleared.
+#[test]
+fn rust_is_fetched_by_default_on_a_mac_without_it_and_a_stale_status_is_cleared() {
+    let support = scratch("rust-default");
+    assert!(mirror::rust_for_this_mac(&support, true, false).is_some(), "no Rust here, downloads on: fetched by default");
+    for (downloads, own) in [(false, false), (true, true), (false, true)] {
+        mirror::set_status(&support, "python", "ready", 100.0).unwrap();
+        mirror::set_status(&support, mirror::RUST_STATUS, "queued", 0.0).unwrap();
+        assert!(mirror::rust_for_this_mac(&support, downloads, own).is_none(), "downloads {downloads}, own Rust {own}");
+        let status = mirror::status(&support);
+        assert!(status.get(mirror::RUST_STATUS).is_none(), "the stale queued is gone: {status}");
+        assert_eq!(status["python"]["state"], "ready", "the other ecosystems are kept: {status}");
+    }
+}
+
+/// A Rust dist archive in the official layout: `components`, one folder per component with its
+/// `manifest.in` (`file:` and `dir:` lines), and the licence files at the top.
+fn rust_archive(root: &str, extra_line: Option<&str>) -> Vec<u8> {
+    use std::os::unix::fs::PermissionsExt;
+    let src = scratch("rust-src");
+    let top = src.join(root);
+    let put = |path: &str, body: &str| {
+        let p = top.join(path);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, body).unwrap();
+    };
+    put("components", "rustc\ncargo\nrust-std-aarch64-apple-darwin\nrust-docs\n");
+    put("rustc/bin/rustc", "#!/bin/sh\necho rustc 1.97.1\n");
+    put("rustc/lib/librustc_driver.dylib", "driver\n");
+    put("rustc/lib/rustlib/aarch64-apple-darwin/bin/rust-lld", "lld\n");
+    put("rustc/share/man/man1/rustc.1", "man\n");
+    put("rustc/manifest.in", &format!("file:bin/rustc\nfile:lib/librustc_driver.dylib\ndir:lib/rustlib/aarch64-apple-darwin/bin\nfile:share/man/man1/rustc.1\n{}", extra_line.unwrap_or("")));
+    put("cargo/bin/cargo", "#!/bin/sh\necho cargo 1.97.1\n");
+    put("cargo/manifest.in", "file:bin/cargo\n");
+    put("rust-std-aarch64-apple-darwin/lib/rustlib/aarch64-apple-darwin/lib/libstd.rlib", "std\n");
+    put("rust-std-aarch64-apple-darwin/manifest.in", "dir:lib/rustlib/aarch64-apple-darwin/lib\n");
+    put("rust-docs/share/doc/rust/html/index.html", "docs\n");
+    put("rust-docs/manifest.in", "dir:share/doc/rust/html\n");
+    for license in ["LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT"] {
+        put(license, "licence\n");
+    }
+    for tool in ["rustc/bin/rustc", "cargo/bin/cargo"] {
+        std::fs::set_permissions(top.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert!(std::process::Command::new("/usr/bin/tar").args(["-cJf", "rust.tar.xz", root]).current_dir(&src).status().unwrap().success());
+    std::fs::read(src.join("rust.tar.xz")).unwrap()
+}
+
+fn rust_pin(root: &str, base: &str, archive: &[u8]) -> Value {
+    json!({"version": "1.97.1", "license": "MIT OR Apache-2.0", "root": root, "file": format!("{root}.tar.xz"), "url": format!("{base}/rust.tar.xz"),
+           "size": archive.len(), "sha256": sha(archive), "components": ["rustc", "cargo", "rust-std-aarch64-apple-darwin"],
+           "licenses": ["LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT"]})
+}
+
+/// Downloaded, verified and installed into `toolchains/rust` the way the dist's own installer lays it
+/// out (each component's `manifest.in`, merged into one prefix; nothing of the archive is run), with
+/// rustc and cargo in `toolchains/manifest.json` beside the rows already there: the sandbox's own
+/// resolver then takes them before anything on PATH.
+#[test]
+fn rust_lands_in_the_pack_layout_the_sandbox_resolves() {
+    let root = "rust-1.97.1-aarch64-apple-darwin";
+    let archive = rust_archive(root, None);
+    let base = serve(vec![("/rust.tar.xz", archive.clone())]);
+    let piece = mirror::rust_piece_from(&rust_pin(root, &base, &archive)).unwrap();
+    let support = scratch("rust-support");
+    std::fs::create_dir_all(support.join("toolchains")).unwrap();
+    std::fs::write(support.join("toolchains/manifest.json"), r#"{"schema": 1, "tools": {"node": {"path": "node/bin/node", "bytes": 3}}}"#).unwrap();
+    assert!(piece.missing(&support));
+    piece.fetch(&support, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    mirror::finished(&support, &piece).unwrap();
+    let pack = support.join("toolchains");
+    let rust = pack.join("rust");
+    assert!(!pack.join("rust.partial").exists(), "the staging folder is gone");
+    assert_eq!(piece.located(&support), Some(rust.clone()));
+    for path in ["bin/rustc", "bin/cargo", "lib/librustc_driver.dylib", "lib/rustlib/aarch64-apple-darwin/bin/rust-lld",
+                 "lib/rustlib/aarch64-apple-darwin/lib/libstd.rlib", "share/man/man1/rustc.1", "LICENSE-MIT", "LICENSE-APACHE", "COPYRIGHT"] {
+        assert!(rust.join(path).is_file(), "{path}");
+    }
+    assert!(!rust.join("share/doc").exists() && !rust.join("components").exists() && !rust.join(".download").exists(), "only the pinned components");
+    let m: Value = serde_json::from_slice(&std::fs::read(pack.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(m["tools"]["node"]["path"], "node/bin/node", "the other rows are kept");
+    assert_eq!((m["tools"]["rustc"]["path"].as_str(), m["tools"]["cargo"]["path"].as_str()), (Some("rust/bin/rustc"), Some("rust/bin/cargo")));
+    assert_eq!(m["packs"]["rust"]["archives"][0]["sha256"], sha(&archive));
+    assert_eq!(mirror::status(&support)["rust-toolchain"]["state"], "ready");
+    for tool in ["rustc", "cargo"] {
+        let resolved = earendel_sandbox::toolchains::pack_tool(&pack, tool).unwrap_or_else(|| panic!("the sandbox resolves the downloaded {tool}"));
+        assert_eq!(std::fs::canonicalize(resolved).unwrap(), std::fs::canonicalize(rust.join("bin").join(tool)).unwrap());
+    }
+    std::fs::write(rust.join("bin/rustc"), "#!/bin/sh\necho changed, and longer than before\n").unwrap();
+    mirror::finished(&support, &piece).unwrap();
+    assert_eq!(earendel_sandbox::toolchains::pack_tool(&pack, "rustc"), None, "a changed binary stays refused after a restart");
+}
+
+/// A `manifest.in` line that leaves the prefix, or a component the archive lacks, installs nothing.
+#[test]
+fn a_rust_archive_with_an_unsafe_entry_or_a_missing_component_leaves_nothing() {
+    let root = "rust-1.97.1-aarch64-apple-darwin";
+    for (extra, components) in [(Some("file:../../escape\n"), None), (None, Some(json!(["rustc", "cargo", "clippy-preview"])))] {
+        let archive = rust_archive(root, extra);
+        let base = serve(vec![("/rust.tar.xz", archive.clone())]);
+        let mut pin = rust_pin(root, &base, &archive);
+        if let Some(c) = components {
+            pin["components"] = c;
+        }
+        let piece = mirror::rust_piece_from(&pin).unwrap();
+        let support = scratch("rust-unsafe");
+        let err = piece.fetch(&support, &mut |_, _| {}, &AtomicBool::new(false)).unwrap_err();
+        assert!(!support.join("toolchains/rust").exists() && !support.join("escape").exists(), "{err}");
+    }
+    let base = "http://127.0.0.1:1";
+    for bad in [json!({"root": "../x"}), json!({"file": "rust.zip"}), json!({"sha256": "abc"}), json!({"components": ["../rustc"]}), json!({"components": []})] {
+        let mut p = rust_pin(root, base, b"x");
+        for (k, v) in bad.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        assert!(mirror::rust_piece_from(&p).is_none(), "{bad}");
+    }
+}
+
+/// The real static.rust-lang.org archive (a copy already on disk), checked against the shipped pin,
+/// served from 127.0.0.1 and taken through the engine's own piece mechanism into
+/// `EARENDEL_REAL_MIRROR_DIR/toolchains`; then a Rust job builds and tests from it in the workspace
+/// sandbox (cargo and rustc of the pack, Apple's linker).
+/// `EARENDEL_REAL_RUST_ARCHIVE=<tar.xz> EARENDEL_REAL_MIRROR_DIR=<tmp> EARENDEL_TOOLCHAINS=<tmp>/toolchains
+/// cargo test -p earendel-engine --test mirror real_rust -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn real_rust_archive_unpacks_and_runs_a_rust_job_in_the_sandbox() {
+    let (Some(archive), Some(support)) = (std::env::var_os("EARENDEL_REAL_RUST_ARCHIVE"), std::env::var_os("EARENDEL_REAL_MIRROR_DIR")) else { return };
+    let (archive, support) = (PathBuf::from(archive), PathBuf::from(support));
+    let shipped = mirror::rust_piece().unwrap();
+    let f = &shipped.files[0];
+    let bytes = std::fs::read(&archive).unwrap();
+    assert_eq!((bytes.len() as u64, sha(&bytes)), (f.size, f.sha256.clone()), "not the pinned static.rust-lang.org archive");
+    let base = serve(vec![("/rust.tar.xz", bytes)]);
+    let mut pin = shipped.meta.clone();
+    pin["url"] = json!(format!("{base}/rust.tar.xz"));
+    let piece = mirror::rust_piece_from(&pin).unwrap();
+    assert_eq!((piece.place.clone(), piece.needs.clone(), piece.files[0].unpack.clone()), (shipped.place.clone(), shipped.needs.clone(), f.unpack.clone()));
+    let started = std::time::Instant::now();
+    piece.fetch(&support, &mut |_, _| {}, &AtomicBool::new(false)).unwrap();
+    mirror::finished(&support, &piece).unwrap();
+    eprintln!("installed in {:.0} s", started.elapsed().as_secs_f64());
+    assert_eq!(piece.located(&support), Some(support.join("toolchains/rust")));
+    let pack = support.join("toolchains");
+    let rustc = earendel_sandbox::toolchains::pack_tool(&pack, "rustc").expect("the sandbox resolves the real rustc");
+    let cargo = earendel_sandbox::toolchains::pack_tool(&pack, "cargo").expect("the sandbox resolves the real cargo");
+    let version = std::process::Command::new(&rustc).arg("--version").env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert!(String::from_utf8_lossy(&version.stdout).starts_with("rustc 1.97.1"), "{version:?}");
+    let version = std::process::Command::new(&cargo).arg("--version").env("PATH", "/usr/bin:/bin").output().unwrap();
+    assert!(String::from_utf8_lossy(&version.stdout).starts_with("cargo 1.97.1"), "{version:?}");
+
+    let toolchains = std::env::var_os("EARENDEL_TOOLCHAINS").map(PathBuf::from).expect("EARENDEL_TOOLCHAINS=<EARENDEL_REAL_MIRROR_DIR>/toolchains");
+    assert_eq!(std::fs::canonicalize(&toolchains).unwrap(), std::fs::canonicalize(&pack).unwrap());
+    let project = std::fs::canonicalize(scratch("real-rust-job")).unwrap();
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("Cargo.toml"), "[package]\nname = \"sum\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n").unwrap();
+    std::fs::write(project.join("src/main.rs"), "fn sum(a: i32, b: i32) -> i32 { a + b }\nfn main() { println!(\"sum {}\", sum(2, 3)); }\n#[cfg(test)]\nmod tests { #[test] fn adds() { assert_eq!(super::sum(2, 3), 5); } }\n").unwrap();
+    let python = ["/opt/homebrew/bin/python3", "/usr/bin/python3"].into_iter().find(|p| std::path::Path::new(p).exists()).unwrap().to_string();
+    // At the default terminal level, where cargo may run (the strict level keeps it to recipes).
+    let config = earendel_sandbox::workspace::HostConfig { python, support_dir: None };
+    let mut workspace = earendel_sandbox::workspace::Workspace::new_at(&project, &config, earendel_sandbox::terminal::Terminal::Protected).unwrap();
+    let pack_rustc = std::fs::canonicalize(&rustc).unwrap().to_string_lossy().into_owned();
+    assert_eq!(workspace.recipe_program("rustc").map(|p| std::fs::canonicalize(p).unwrap().to_string_lossy().into_owned()), Some(pack_rustc), "the job's rustc is the pack's");
+    let run = workspace.run_shell(Some("rustc --version && cargo --version && cargo run --quiet"), None, 600.0, &earendel_sandbox::runs::Input::None).unwrap();
+    eprintln!("run_shell: ok={} {}{}", run.ok, run.stdout, run.stderr);
+    assert!(run.ok && run.stdout.contains("rustc 1.97.1") && run.stdout.contains("sum 5"), "{run:?}");
+    workspace.write_recipe().unwrap();
+    let test = workspace.run_recipe("test", None, 600.0).unwrap();
+    eprintln!("cargo test: ok={} reason={:?}\n{}{}", test.ok, test.reason, test.stdout, test.stderr);
+    assert!(test.ok, "{test:?}");
 }

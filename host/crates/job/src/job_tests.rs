@@ -5717,7 +5717,21 @@ fn the_protected_terminal_names_its_wall_when_a_command_hits_it() {
     assert!(note.contains("outside the project folder") && note.contains("$TMPDIR") && !note.contains("only in build/"), "{out}");
     *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 6, "stdout": "", "stderr": "curl: (6) Could not resolve host: example.com", "backend": "protected"}));
     let out = block(job.run_command(&h, "curl -sO https://example.com/data.csv", 2, &Value::Null, true)).unwrap();
-    assert!(py::str_or_empty(&out["host_note"]).contains("no network"), "{out}");
+    let note = py::str_or_empty(&out["host_note"]);
+    assert!(note.contains("only the official package registries") && note.contains("any other host stays closed"), "{out}");
+    // The registry proxy's refusal is the same wall, in the words the tools print (captured in the
+    // protected sandbox, 2026-11-29: curl and git, cargo, pip pointed at another index, npm).
+    for (turn, stderr) in [
+        "curl: (56) CONNECT tunnel failed, response 403",
+        "Cloning into 'build/x'...\nfatal: unable to access 'https://github.com/rust-lang/cfg-if/': CONNECT tunnel failed, response 403",
+        "Caused by:\n  [56] Failure when receiving data from the peer (CONNECT tunnel failed, response 403); class=Net (12)",
+        "WARNING: Retrying (Retry(total=0, connect=None, read=None, redirect=None, status=None)) after connection broken by 'OSError(\"Tunnel connection failed: 403 Forbidden by Earendel: a job's terminal reaches only the official package registries (pypi.org, files.pythonhosted.org, registry.npmjs.org, crates.io, nodejs.org)\")': /simple/six/\nERROR: Could not find a version that satisfies the requirement six (from versions: none)\nERROR: No matching distribution found for six",
+        "npm error code E403\nnpm error 403 403 Forbidden by Earendel: a job's terminal reaches only the official package registries (pypi.org, files.pythonhosted.org, registry.npmjs.org, crates.io, nodejs.org) - GET https://example.com/x.tgz",
+    ].into_iter().enumerate() {
+        *ws.shell.lock().unwrap() = Some(json!({"ok": false, "exit_code": 1, "stdout": "", "stderr": stderr, "backend": "protected"}));
+        let out = block(job.run_command(&h, "python3 fetch.py", 3 + turn as i64, &Value::Null, true)).unwrap();
+        assert!(py::str_or_empty(&out["host_note"]).contains("only the official package registries"), "{stderr}: {out}");
+    }
     assert!(ws.opened.lock().unwrap().is_empty() && job.st().tl.delivery_notes.is_empty(), "protected never runs open");
 }
 
@@ -5781,7 +5795,7 @@ fn ask_runs_a_command_open_only_after_the_persons_yes() {
     let (named, hit, asked, protected, opened, notes, _) = run(false);
     assert_eq!(named["reason"], json!("command_denied"), "{named}");
     assert_eq!(hit["ok"], json!(false), "the protected result stands: {hit}");
-    assert!(py::str_or_empty(&hit["host_note"]).contains("«torch» is not in the offline mirror"), "the note names the library: {hit}");
+    assert!(py::str_or_empty(&hit["host_note"]).contains("«torch» was not found"), "the note names the library: {hit}");
     assert_eq!((asked.len(), protected.len(), opened.len(), notes.len()), (2, 2, 0, 0), "a no runs nothing outside");
 }
 

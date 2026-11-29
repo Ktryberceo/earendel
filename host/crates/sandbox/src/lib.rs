@@ -40,6 +40,7 @@ pub mod policy;
 pub mod ports;
 pub mod probe;
 pub mod recipe;
+pub mod registry_proxy;
 pub mod runs;
 pub mod sessions;
 pub mod staging;

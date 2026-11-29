@@ -433,6 +433,10 @@ pub struct Request<'a> {
     /// stopped, never one still printing or computing). None: no such stop. The result's reason is
     /// then [`IDLE_STOPPED`].
     pub idle_limit: Option<f64>,
+    /// The loopback port of the registry proxy ([`crate::registry_proxy`]) when this run's pip, npm
+    /// and cargo download from the official registries; `None`: the offline mirror only. The
+    /// policy must allow the same port ([`crate::registry_proxy::policy_lines`]).
+    pub registries: Option<u16>,
 }
 
 /// The reason of a run stopped by [`Request::idle_limit`].
@@ -468,6 +472,7 @@ impl<'a> Request<'a> {
             cargo_config: None,
             open: false,
             idle_limit: None,
+            registries: None,
         }
     }
 }
@@ -544,13 +549,15 @@ impl Sandbox {
 
     /// `Workspace._environment(private, test_ports, path)`: the complete environment of a run, in
     /// Python's insertion order. Creates `private/home` and `private/tmp` (mode 0o700); fails if
-    /// they exist.
+    /// they exist. `registries`: the registry proxy's port when pip, npm and cargo download from the
+    /// official registries (then nothing forces them offline), `None` for the offline mirror only.
     pub fn environment(
         &self,
         private: &Path,
         test_ports: &[u16],
         path: Option<&str>,
         leased_listen: bool,
+        registries: Option<u16>,
     ) -> io::Result<Vec<(String, String)>> {
         let private = PyPath::new(&private.to_string_lossy());
         let home = private.join("home");
@@ -583,10 +590,28 @@ impl Sandbox {
             ("CARGO_HOME".into(), home.join(".cargo").as_string()),
         ];
         // Where the curated offline libraries are, for reading their APIs (the job's HOME is private).
-        if let Some(packages) = crate::toolchains::offline_packages() {
+        let packages = crate::toolchains::offline_packages();
+        if let Some(packages) = &packages {
             environment.push(("EARENDEL_OFFLINE_PACKAGES".into(), packages.to_string_lossy().into_owned()));
+        }
+        match (registries, &packages) {
+            // pip, npm and cargo reach their official registries through the host's proxy, with the
+            // mirror beside them where pip and npm can use it (crate::offline::registry_environment).
+            (Some(port), _) => {
+                set(&mut environment, "CARGO_NET_OFFLINE", "false".into());
+                // The project's own CARGO_HOME, the same for every command and check: the crates are
+                // downloaded and compiled once, not again at each run's private home (a second
+                // `cargo build` took 2.1 s instead of 0.2 s, and recompiled every dependency). Cargo's
+                // settings are variables, which a config file there cannot override.
+                set(&mut environment, "CARGO_HOME", format!("{}/build/.cargo-home", self.host.root));
+                if let Some(rustc) = self.host.tools.rustc.as_deref().filter(|r| !r.is_empty()) {
+                    set(&mut environment, "CARGO_BUILD_RUSTC", rustc.to_owned());
+                }
+                environment.extend(crate::offline::registry_environment(packages.as_deref(), &self.host.root, &self.host.tools.python, port));
+            }
             // pip and npm read only the wheelhouse and a clone of the npm cache (crate::offline).
-            environment.extend(crate::offline::environment(&packages, &self.host.root, &self.host.tools.python));
+            (None, Some(packages)) => environment.extend(crate::offline::environment(packages, &self.host.root, &self.host.tools.python)),
+            (None, None) => {}
         }
         if let Some(path) = path.filter(|p| !p.is_empty()) {
             // A venv or node packages the job installed in build/ come first (`pip`, `pytest`, `tsc`).
@@ -677,7 +702,7 @@ impl Sandbox {
             .map(|p| p.ports.clone())
             .unwrap_or_default();
         let mut environment =
-            match self.environment(&request.private, &ports, request.path.as_deref(), request.leased_listen) {
+            match self.environment(&request.private, &ports, request.path.as_deref(), request.leased_listen, request.registries) {
                 Ok(environment) => environment,
                 Err(error) => return Ok(unavailable(result, format!("environment: {error}"))),
             };

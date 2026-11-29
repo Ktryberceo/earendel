@@ -447,6 +447,24 @@ impl Workspace {
         profile: &str,
         path: &str,
     ) -> Result<(Vec<Vec<String>>, Vec<&'static str>)> {
+        self.commands_for_with(profile, path, self.cargo_registries(profile))
+    }
+
+    /// Where a cargo check's crates come from: at a tolerant level (a job's protected or open
+    /// terminal, whose commands fetch from crates.io) the registries through the proxy while the Mac
+    /// is online, so the checks at finish build what the terminal built; else the offline mirror.
+    pub(crate) fn cargo_registries(&self, profile: &str) -> Option<u16> {
+        (matches!(profile, "cargo_build" | "cargo_test") && self.terminal.tolerant()).then(|| self.registries.resolve()).flatten()
+    }
+
+    /// [`Workspace::commands_for`] with the registry proxy's port for a cargo check (`None`: the
+    /// offline mirror).
+    pub(crate) fn commands_for_with(
+        &self,
+        profile: &str,
+        path: &str,
+        registries: Option<u16>,
+    ) -> Result<(Vec<Vec<String>>, Vec<&'static str>)> {
         let build = self.path_of("build");
         let tool = |name: &str| self.tool_path(name);
         match profile {
@@ -487,7 +505,8 @@ impl Workspace {
             // Cargo only for a package that runs no external code at compile time (no dependencies,
             // no build.rs, no proc macro, no .cargo config: coordinator, 2026-11-25), offline, on the
             // copy [`Workspace::stage_cargo_package`] left in build/cargo, with its own CARGO_HOME
-            // (the run's private home), rustc and the linker the rustc profile uses.
+            // (the run's private home), rustc and the linker the rustc profile uses. With
+            // `registries` (a tolerant level, online) the crates come from crates.io through the proxy.
             "cargo_build" | "cargo_test" => {
                 let cargo = tool("cargo").ok_or(WorkspaceError::CargoDisabledUntrustedBuildScripts)?;
                 let rustc = tool("rustc").ok_or(WorkspaceError::MissingRustc)?;
@@ -496,16 +515,24 @@ impl Workspace {
                     _ => return Err(WorkspaceError::MissingMacosSdk.into()),
                 };
                 let verb = if profile == "cargo_test" { "test" } else { "build" };
-                let mut command = vec![
-                    cargo, verb.into(), "--offline".into(), "--quiet".into(),
+                let mut command = vec![cargo, verb.into()];
+                if registries.is_none() {
+                    command.push("--offline".into());
+                }
+                command.extend([
+                    "--quiet".into(),
                     "--manifest-path".into(), format!("{build}/{CARGO_DIR}/Cargo.toml"),
                     "--target-dir".into(), format!("{build}/{CARGO_TARGET}"),
                     "--config".into(), format!("build.rustc={}", toml_string(&rustc)),
                     "--config".into(), format!("target.aarch64-apple-darwin.linker={}", toml_string(&clang)),
-                ];
-                // Dependencies come only from the curated mirror, a directory source cargo checks file by
-                // file against its pinned checksums; a crate not there is cargo's «no matching package».
-                if let Some(packages) = crate::toolchains::offline_packages().filter(|p| crate::toolchains::has_ecosystem(p, "cargo")) {
+                ]);
+                // Online at a tolerant level, crates.io through the proxy. Otherwise dependencies come only
+                // from the curated mirror, a directory source cargo checks file by file against its pinned
+                // checksums; a crate not there is cargo's «no matching package».
+                if let Some(port) = registries {
+                    command.push("--config".into());
+                    command.push(format!("http.proxy={}", toml_string(&format!("127.0.0.1:{port}"))));
+                } else if let Some(packages) = crate::toolchains::offline_packages().filter(|p| crate::toolchains::has_ecosystem(p, "cargo")) {
                     let vendor = packages.join("cargo/vendor").to_string_lossy().into_owned();
                     command.push("--config".into());
                     command.push("source.crates-io.replace-with=\"earendel-offline\"".into());
@@ -1009,7 +1036,8 @@ except (SyntaxError, ValueError) as e:
         if cargo {
             self.stage_cargo_package()?;
         }
-        let (commands, produced) = self.commands_for(profile, path)?;
+        let registries = self.cargo_registries(profile);
+        let (commands, produced) = self.commands_for_with(profile, path, registries)?;
         let (loopback, gui) = (
             LOOPBACK_PROFILES.contains(&profile),
             profile == "launch_gui",
@@ -1068,8 +1096,13 @@ except (SyntaxError, ValueError) as e:
             if let Some(cache) = command.iter().position(|arg| arg == "-module-cache-path").and_then(|at| command.get(at + 1)).filter(|_| diagnose) {
                 policy.push_str(&format!("\n(allow file-read* file-write* (subpath {}))", policy::quote(cache)));
             }
+            for line in registries.map(crate::registry_proxy::policy_lines).unwrap_or_default() {
+                policy.push('\n');
+                policy.push_str(&line);
+            }
             let mut request = Request::new(command, policy, &step_private, remaining);
             request.idle_limit = Some(self.idle_stop_s);
+            request.registries = registries;
             request.cancel = self.stop_events(cancel);
             request.sweep = if children && !open { Sweep::Homes } else { Sweep::No };
             request.test_ports = ports.as_mut();
@@ -1429,6 +1462,9 @@ except (SyntaxError, ValueError) as e:
         *ports = Some(lease);
         let mut env_set: Vec<(String, String)> = Vec::new();
         let mut cargo_config = None;
+        // pip, npm and cargo download from the official registries through the host's proxy in the
+        // protected terminal while the Mac is online; else the offline mirror (strict: always).
+        let registries = (terminal == crate::terminal::Terminal::Protected && shell_bin.is_some()).then(|| self.registries.resolve()).flatten();
         let (sweep, policy) = match shell_bin {
             Some(shell_bin) if terminal.tolerant() => {
                 // The host's own programs first, as links in host-owned .earendel/ (a run cannot add
@@ -1476,14 +1512,16 @@ except (SyntaxError, ValueError) as e:
                     env_set.push(("PATH".into(), crate::terminal::path(&self.root_text, Some(&shims), &rest)));
                     // git's --global settings and identity last from one command to the next.
                     env_set.extend(crate::terminal::git_config(&self.root).map(|config| ("GIT_CONFIG_GLOBAL".to_owned(), config)));
-                    let vendor = crate::toolchains::offline_packages()
-                        .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
-                        .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());
-                    cargo_config = Some(crate::terminal::cargo_config(
-                        vendor.as_deref(),
-                        self.tool_path("rustc").as_deref(),
-                        self.tool_path("clang").filter(|_| self.sdk.as_deref().is_some_and(|s| !s.is_empty())).as_deref(),
-                    ));
+                    let rustc = self.tool_path("rustc");
+                    let linker = self.tool_path("clang").filter(|_| self.sdk.as_deref().is_some_and(|s| !s.is_empty()));
+                    // Online, cargo's settings come from the environment (exec.rs, with the project's own
+                    // CARGO_HOME): no file of the host's in a folder commands may write.
+                    cargo_config = registries.is_none().then(|| {
+                        let vendor = crate::toolchains::offline_packages()
+                            .filter(|p| crate::toolchains::has_ecosystem(p, "cargo"))
+                            .map(|p| p.join("cargo/vendor").to_string_lossy().into_owned());
+                        crate::terminal::cargo_config(vendor.as_deref(), rustc.as_deref(), linker.as_deref())
+                    });
                     let host = self.sandbox().host;
                     let listed: Vec<&String> = real.iter().collect();
                     let roots = crate::recipe::exec_roots(programs.values());
@@ -1493,6 +1531,7 @@ except (SyntaxError, ValueError) as e:
                         &listed,
                         &roots,
                         &test_ports,
+                        registries,
                     )?;
                     (Sweep::Programs(real), policy)
                 }
@@ -1589,6 +1628,7 @@ except (SyntaxError, ValueError) as e:
         request.live = self.live.clone();
         request.env_set = env_set;
         request.cargo_config = cargo_config;
+        request.registries = registries;
         request.open = open;
         request.leased_listen = !open;
         request.idle_limit = Some(self.idle_stop_s);
@@ -1786,6 +1826,11 @@ except (SyntaxError, ValueError) as e:
         if asked == Some("npm") && self.tool_path("node").is_none() {
             return Ok(no_node(name));
         }
+        // A job's terminal (protected or open) while the Mac is online: from the official registries
+        // (founder, 2026-11-29), where the commands themselves would fetch it too.
+        if self.terminal.tolerant() && self.registries.resolve().is_some() {
+            return self.install_from_registry(name, asked, cancel, timeout);
+        }
         // Each ecosystem of the mirror is there or not on its own (the first start downloads Python
         // first): one not there yet says how far its download is.
         let packages = crate::toolchains::offline_packages();
@@ -1831,6 +1876,61 @@ except (SyntaxError, ValueError) as e:
         Ok(json!({"ok": result.ok, "ecosystem": ecosystem, "package": found, "version": version,
             "command": line, "exit_code": result.exit_code, "reason": result.reason,
             "stdout": tail(&result.stdout), "stderr": tail(&result.stderr), "use": use_hint}))
+    }
+
+    /// `install_package` from the official registries (a job's terminal, online): pip into
+    /// the project's venv, npm into build/node_modules, a crate as the line for Cargo.toml. The
+    /// ecosystem is the one asked for, else the mirror's row for that name, else the answer asks.
+    fn install_from_registry(&mut self, name: &str, asked: Option<&'static str>, cancel: Option<&Event>, timeout: f64) -> Result<Value> {
+        let name = name.trim();
+        let package = pycompat::text::head(name, 100);
+        // One requirement, never an option or a second word for the shell or the installer.
+        let valid = !name.is_empty() && name.len() <= 200 && !name.starts_with('-')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || "._-@/=<>!~[],+*^".contains(c));
+        if !valid {
+            return Ok(json!({"ok": false, "reason": "invalid_package_name", "package": package,
+                "detail": "Give one package name, optionally with a version (pandas==3.1, express@5): no spaces, options or other words."}));
+        }
+        let bare = crate::offline::bare_name(name);
+        let ecosystem = asked.map(str::to_owned).or_else(|| {
+            let packages = crate::toolchains::offline_packages()?;
+            crate::offline::find(&packages, &self.tools.python, name, "").ok().map(|(eco, _, _)| eco)
+        });
+        let Some(ecosystem) = ecosystem else {
+            return Ok(json!({"ok": false, "reason": "ecosystem_needed", "package": package,
+                "detail": format!("Say which registry {bare} comes from: ecosystem pip, npm or cargo, then ask again.")}));
+        };
+        if ecosystem == "npm" && self.tool_path("node").is_none() {
+            return Ok(json!({"ok": false, "reason": "missing_node", "package": package,
+                "detail": "Node.js is not installed on this Mac, so npm packages cannot be installed. Tell the person in one sentence: install Node.js from nodejs.org, then ask again. Or write the program in Python."}));
+        }
+        let (line, use_hint) = match ecosystem.as_str() {
+            "pip" => {
+                let make = if Path::new(&self.path_of(&format!("{}/bin/python", crate::offline::VENV))).exists() {
+                    String::new()
+                } else {
+                    format!("python3 -m venv {} && ", crate::offline::VENV)
+                };
+                (format!("{make}{}/bin/python -m pip install --quiet '{name}'", crate::offline::VENV),
+                 format!("{v}/bin/python main.py (run_command and run_check use {v} when it exists; list it in requirements.txt)", v = crate::offline::VENV))
+            }
+            "npm" => (format!("npm install --prefix {} --no-audit --no-fund '{name}'", crate::offline::NODE_PREFIX),
+                      format!("require('{bare}') works from the project (NODE_PATH={}/node_modules); list it in package.json", crate::offline::NODE_PREFIX)),
+            _ => {
+                return Ok(json!({"ok": true, "ecosystem": "cargo", "package": bare, "source": "registry",
+                    "line": format!("{bare} = \"*\""),
+                    "detail": format!("Crates need no install: add this line under [dependencies] in Cargo.toml (or a version in place of *); cargo and the cargo checks download it from crates.io.")}));
+            }
+        };
+        let result = self.run_shell(Some(&line), cancel, timeout, &Input::None)?;
+        let tail = |text: &str| pycompat::text::tail(text, 1500).to_owned();
+        let mut answer = json!({"ok": result.ok, "ecosystem": ecosystem, "package": bare, "source": "registry",
+            "command": line, "exit_code": result.exit_code, "reason": result.reason,
+            "stdout": tail(&result.stdout), "stderr": tail(&result.stderr), "use": use_hint});
+        if !result.ok {
+            answer["detail"] = json!(format!("{bare} did not install from the {ecosystem} registry: read stderr (a wrong name or version is the registry's «no matching distribution» or «404»). Fix the name, choose another library, or do without it and say so in the delivery."));
+        }
+        Ok(answer)
     }
 
     /// `async admission()`: prove deny-read/write/external policies before admitting model

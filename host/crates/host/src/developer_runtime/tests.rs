@@ -1660,6 +1660,31 @@ fn a_node_job_on_a_mac_without_node_says_earendel_is_downloading_it() {
     assert!(rust.contains("rustup.rs") && rust.contains("xcode-select --install") && !rust.contains("Node"), "{rust}");
 }
 
+/// Founder, 2026-11-29: tools may download what they need from official sources. On a Mac without
+/// rustc the engine downloads the pinned Rust toolchain (engine/src/mirror.rs, status key
+/// `rust-toolchain`): while it is on its way the person is told so, not sent to rustup.rs. Apple's
+/// command line tools are the person's to install (xcode-select's licence), so that line stays.
+#[test]
+fn a_rust_job_on_a_mac_without_rust_says_earendel_is_downloading_it() {
+    let status = |state: &str, percent: u64| json!({"rust-toolchain": {"state": state, "percent": percent}});
+    let english = |reason: &str, status: &Value| earendel_i18n::in_english(|| super::broken_job_text_with(reason, "", status));
+    assert_eq!(english("project_prerequisite_missing: rustc", &status("queued", 0)), "The job did not start. Earendel is still downloading Rust (0%): ask again in a few minutes.");
+    let both = english("project_prerequisite_missing: rustc, clang", &status("downloading", 40));
+    assert!(both.contains("downloading Rust (40%)") && !both.contains("rustup.rs") && both.contains("xcode-select --install"), "{both}");
+    let italian = super::broken_job_text_with("project_prerequisite_missing: rustc", "", &status("downloading", 40));
+    assert!(italian.contains("Rust") && italian.contains("40%") && !italian.contains("rustup.rs"), "{italian}");
+    let paused = english("project_prerequisite_missing: rustc", &status("paused", 70));
+    assert!(paused.contains("Rust is paused (70%)") && !paused.contains("rustup.rs"), "{paused}");
+    let failed = english("project_prerequisite_missing: rustc", &status("failed", 12));
+    assert!(failed.contains("tries again by itself") && failed.contains("rustup.rs"), "a failed download also names the other way: {failed}");
+    for nothing in [status("ready", 100), json!(null), json!({"node-toolchain": {"state": "downloading", "percent": 5}})] {
+        let text = english("project_prerequisite_missing: rustc", &nothing);
+        assert_eq!(text, "The job did not start. Rust is not installed on this Mac: install it from rustup.rs, then ask again.", "{nothing}");
+    }
+    let clang = english("project_prerequisite_missing: clang", &status("ready", 100));
+    assert_eq!(clang, "The job did not start. Building needs Apple's command line tools: run xcode-select --install in Terminal, then ask again.");
+}
+
 /// Prova guidata 2026-11-28 (chat 6aa8291b): «Thought for 5 seconds» opened on «‹|channel›thought»,
 /// Gemma 4's channel marker streamed as text in the reasoning. The model's control markers are not
 /// shown; a reasoning that was only a marker shows no block.

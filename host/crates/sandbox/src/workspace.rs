@@ -392,6 +392,9 @@ pub struct Workspace {
     /// A tolerant listing's file contents by path: (size, mtime, ctime, inode) when read, its
     /// SHA-256 and whether it is UTF-8 text. A file whose stamp is unchanged is not read again.
     pub(crate) hashes: Mutex<HashMap<String, (crate::files::Stamp, String, bool)>>,
+    /// Where packages come from in a tolerant level's commands and cargo checks: the official
+    /// registries through the host's proxy, or the offline mirror ([`crate::registry_proxy`]).
+    pub(crate) registries: crate::registry_proxy::Reach,
     /// What Python tests reach with `patch.object` (crate unit tests only).
     #[cfg(test)]
     pub(crate) hooks: Mutex<Hooks>,
@@ -706,6 +709,7 @@ impl Workspace {
             tolerant: false,
             idle_stop_s: crate::runs::IDLE_STOP_S,
             hashes: Mutex::new(HashMap::new()),
+            registries: crate::registry_proxy::Reach::Auto,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -759,6 +763,7 @@ impl Workspace {
             tolerant: self.tolerant,
             idle_stop_s: self.idle_stop_s,
             hashes: Mutex::new(HashMap::new()),
+            registries: self.registries,
             migration_stages: HashMap::new(),
             #[cfg(test)]
             hooks: Mutex::new(Hooks::default()),
@@ -777,6 +782,13 @@ impl Workspace {
 
     pub fn terminal(&self) -> crate::terminal::Terminal {
         self.terminal
+    }
+
+    /// Where packages come from at a tolerant level ([`crate::registry_proxy::Reach`]); `Auto`, the
+    /// default, is the official registries when the Mac is online, else the offline mirror. The
+    /// strict level always uses the mirror.
+    pub fn set_registries(&mut self, reach: crate::registry_proxy::Reach) {
+        self.registries = reach;
     }
 
     /// `self.root`

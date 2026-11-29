@@ -402,6 +402,13 @@ pub fn wall_sign(output: &str) -> Option<&'static str> {
 pub fn wall_sign_in(output: &str, root: &str) -> Option<&'static str> {
     let lower = output.to_lowercase();
     let any = |signs: &[&str]| signs.iter().any(|s| lower.contains(s));
+    // The registry proxy's refusal of a host not on its list, as the tools print it (captured in the
+    // protected sandbox, 2026-11-29): pip and npm show its reason (sandbox registry_proxy::REFUSED),
+    // curl, git and cargo «CONNECT tunnel failed, response 403». Before the install signs: pip
+    // pointed at another index ends with «no matching distribution» too.
+    if any(&["forbidden by earendel", "method not allowed by earendel", "connect tunnel failed, response 403", "tunnel connection failed: 403"]) {
+        return Some("network");
+    }
     if any(&["no matching distribution found", "could not find a version that satisfies", "enotcached", "no matching package named", "failed to select a version for the requirement"]) {
         return Some("install");
     }
@@ -466,10 +473,10 @@ pub fn missing_library(output: &str) -> Option<String> {
 fn wall_note(kind: &str, output: &str) -> String {
     match kind {
         "install" => {
-            let which = missing_library(output).map(|name| format!("«{name}» is not in the offline mirror")).unwrap_or_else(|| "That library is not in the offline mirror".to_string());
-            format!("{which} and this terminal has no network, so it cannot be downloaded. Install the others without it (one name per command shows which are there; the read_skill tool with name offline-packages lists them all), do without that one, and say so in the delivery. Do not retry the same install.")
+            let which = missing_library(output).map(|name| format!("«{name}» was not found")).unwrap_or_else(|| "That library was not found".to_string());
+            format!("{which}: not in its official registry (check the name and the version), and, when the Mac has no network, not in the offline mirror either. Install the others without it (one name per command shows which are there; the read_skill tool with name offline-packages lists the mirror), do without that one, and say so in the delivery. Do not retry the same install.")
         }
-        "network" => "This terminal has no network: only the loopback ports in $EARENDEL_TEST_PORTS answer (a server you start listens on 127.0.0.1 at one of them). Do not retry the download: use what is on this Mac and say so in the delivery.".to_string(),
+        "network" => "This terminal reaches only the official package registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org), through Earendel's proxy for pip, npm and cargo, and the loopback ports in $EARENDEL_TEST_PORTS (a server you start listens on 127.0.0.1 at one of them); any other host stays closed. Do not retry: use what is on this Mac or a library from those registries, and say so in the delivery.".to_string(),
         _ => "That is outside the project folder, and this terminal is closed there: nothing is read or written outside the project (not /tmp, not the home folder). Keep every file inside the project folder; temporary files go in $TMPDIR.".to_string(),
     }
 }
@@ -2078,11 +2085,11 @@ impl Job {
             }
             if get(result, "reason").as_str() == Some("cargo_disabled_untrusted_build_scripts") {
                 // A refusal that names a way that works (coordinator, 2026-11-25).
-                py::set(&mut feedback, "detail", s("Cargo runs here offline, for a package with a Cargo.toml whose [dependencies] and [dev-dependencies] are plain versions of crates in the offline mirror (read the skill offline-packages for the list). Refused: path, git or registry dependencies, [build-dependencies], the package's own build.rs or build key, proc-macro, links, a .cargo folder, a workspace, patch or replace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
+                py::set(&mut feedback, "detail", s("Cargo runs here for a package with a Cargo.toml whose [dependencies] and [dev-dependencies] are plain versions of crates: from crates.io where the terminal reaches the registries, else from the offline mirror (read the skill offline-packages for the list). Refused: path, git or registry dependencies, [build-dependencies], the package's own build.rs or build key, proc-macro, links, a .cargo folder, a workspace, patch or replace. Remove those, or write one main.rs and use run_check rust_build and rust_test."));
             }
         }
         if let Some(name) = pycompat::pyre!(r"no matching package named `([^`]+)` found").search(&py::str_or_empty(get(result, "stderr"))).and_then(|m| m.group(1).map(str::to_string)) {
-            py::set(&mut feedback, "detail", s(&format!("{name} is not among the offline libraries: read the skill offline-packages for those that are, and use one of them or the standard library.")));
+            py::set(&mut feedback, "detail", s(&format!("{name} was not found: not on crates.io under that name and version where the terminal reaches the registries, and not among the offline libraries otherwise (the skill offline-packages lists them). Fix the name, use another crate, or the standard library.")));
         }
         if py::truthy(get(result, "working_directory_writes")) {
             py::set(&mut feedback, "working_directory_writes", get(result, "working_directory_writes").clone());

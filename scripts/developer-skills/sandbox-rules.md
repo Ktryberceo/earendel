@@ -1,4 +1,4 @@
-description: What the job's terminal allows: a normal shell in the project folder (python3, pip, pytest, node, npm, npx, cargo, git, the Unix tools; writes anywhere in the project), closed outside it (no network except the loopback ports in EARENDEL_TEST_PORTS, nothing outside the project, no /tmp); libraries from the offline mirror; what each run_check profile runs; how to test a server.
+description: What the job's terminal allows: a normal shell in the project folder (python3, pip, pytest, node, npm, npx, cargo, git, the Unix tools; writes anywhere in the project), closed outside it (no network except the loopback ports in EARENDEL_TEST_PORTS and, where the instructions say so, the official package registries; nothing outside the project, no /tmp); libraries from the registries or the offline mirror; what each run_check profile runs; how to test a server.
 
 # The job's terminal
 
@@ -24,15 +24,20 @@ project: that limit is not a bug in your code, so work with it instead of retryi
 - `npm install NAME` writes `node_modules/` and `package.json` in the project, as usual.
 
 ## The wall
-- No network, except 3 loopback ports leased to each `python_test`, `node_test` and
+- No network, except the official package registries where the instructions say the terminal
+  reaches them (pip, npm and cargo download from pypi.org, registry.npmjs.org and crates.io
+  through Earendel's proxy; any other host is refused with «Forbidden by Earendel» or «CONNECT
+  tunnel failed, response 403»), and 3 loopback ports leased to each `python_test`, `node_test` and
   `run_command` run. Their numbers are in the environment variable `EARENDEL_TEST_PORTS`
   (`"51107,51108,51109"`). A server listens on one of them on `127.0.0.1`; clients connect to
   `http://127.0.0.1:<port>` or `http://localhost:<port>`. Other ports, `0.0.0.0` and other
   machines fail with `EPERM` or `EADDRINUSE`. A plain Python socket server needs `SO_REUSEADDR`.
 - Nothing is read or written outside the project folder: not the home folder, not `/tmp`
   (use `$TMPDIR`, or a folder in the project). `HOME` is a private empty folder.
-- Libraries come only from the offline mirror (skill offline-packages lists them): a name that
-  is not there cannot be downloaded. Use what is there and say so in the delivery.
+- Libraries come from the official registries where the terminal reaches them; otherwise (the
+  instructions say no network, or the Mac is offline) only from the offline mirror (skill
+  offline-packages lists it): a name that is not there cannot be downloaded. Use what is there and
+  say so in the delivery.
 - Programs that act on the Mac itself (`open`, `osascript`, `pbcopy`, `sudo`) do not run.
 - When the instructions say the terminal is open, none of this section applies: the person
   opened the Mac's own terminal for the job.
@@ -67,7 +72,7 @@ project: that limit is not a bug in your code, so work with it instead of retryi
 | `python_test` | `pytest -q` on `tests/` when the project's `build/venv` has pytest (it runs `unittest` classes too), else `unittest` discovery in `tests/`; the project root is on `sys.path` | at least 1 test ran, none failed |
 | `node_check` | `node --check main.js` (or the given path) | no syntax error |
 | `node_test` | `node --test` on every `*.test.js`, `*.test.cjs`, `*.test.mjs` | at least 1 test ran, none failed |
-| `cargo_build`, `cargo_test` | `cargo build` / `cargo test`, offline, crates from the mirror | it builds; at least 1 test ran, none failed |
+| `cargo_build`, `cargo_test` | `cargo build` / `cargo test`, crates from the mirror (and crates.io where the terminal reaches the registries) | it builds; at least 1 test ran, none failed |
 | `shell_check` | `bash -n` (or `zsh -n` for a zsh script) on every `.sh`, `.bash`, `.zsh` file, then shellcheck at error severity when it is installed | no syntax error |
 | `shell_test` | each script in `tests/`, which runs your script on test data | every test script exits 0 |
 
@@ -123,7 +128,8 @@ class RealServer(unittest.TestCase):
 | `command not found` | the program is not installed on this Mac | another program, or say so |
 | `Operation not permitted` / `EPERM` | a path outside the project, or `/tmp` | a path in the project, `$TMPDIR` |
 | `Could not resolve host`, `ENOTFOUND`, `URLError` | there is no network | what is on this Mac |
-| `No matching distribution`, `ENOTCACHED`, `no matching package` | the library is not in the offline mirror | a library that is (skill offline-packages), or the standard library |
+| `Forbidden by Earendel`, `CONNECT tunnel failed, response 403` | that host is not a package registry | what is on this Mac, or a library from the registries |
+| `No matching distribution`, `ENOTCACHED`, `no matching package` | the name or version is not in the registry (online) or not in the offline mirror (offline) | a library that is (skill offline-packages), or the standard library |
 | `missing_built_program` | no `build/app` yet | `run_check rust_build` first |
 | `missing_tests` | no tests found for the profile | add `tests/test_*.py` or `*.test.js` |
 | `restricted_file` | write_file to build/, a hidden or secret name | another path |

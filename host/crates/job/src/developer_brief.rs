@@ -1224,7 +1224,9 @@ mod tests {
     fn test_the_environment_says_when_cargo_works() {
         // test_environment_gaps.BriefFaithful; since 2026-11-25 cargo runs, offline, for a std-only package.
         let rust = ENVIRONMENT.iter().find(|(k, _)| *k == "rust").map(|(_, v)| *v).unwrap();
-        assert!(rust.contains("Cargo works offline, with dependencies only from the offline mirror") && rust.contains("skill offline-packages"), "{rust}");
+        // Founder, 2026-11-29: a job's terminal reaches crates.io through the registry proxy; the strict
+        // sandbox only the mirror.
+        assert!(rust.contains("Cargo works with dependencies from those sources only") && rust.contains("crates.io when the job's terminal reaches") && rust.contains("skill offline-packages"), "{rust}");
         assert!(rust.contains("build/app"), "{rust}");
         let instruction = BRIEF_INSTRUCTION.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
         assert!(instruction.contains("copy"));

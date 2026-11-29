@@ -175,37 +175,70 @@ pub const SHELL_ARGV: [&str; 2] = ["/bin/sh", "-c"];
 pub const TOOL_INSTRUCTION: &str = include_str!("jobs_texts/tools_tool_instruction.txt");
 /// The sentence of [`TOOL_INSTRUCTION`] that states the protected terminal's wall, and what an
 /// open terminal's job reads in its place (Settings › Security › Arc's terminal).
-pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no network except the loopback ports in $EARENDEL_TEST_PORTS, and nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
+pub const TERMINAL_WALL: &str = "Outside the project the terminal is closed: no network except pip, npm and cargo downloading from their official registries (pypi.org, registry.npmjs.org, crates.io, nodejs.org) through Earendel's proxy, and the loopback ports in $EARENDEL_TEST_PORTS; nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
 pub const TERMINAL_OPEN: &str = "The person opened this terminal for the job: it is the Mac's own, with the network and every folder and program their account reaches, and libraries can be downloaded. Work in the project folder unless the request needs something outside it: what a command changes outside the project the person cannot undo from the app.";
+/// The sentence of [`TOOL_INSTRUCTION`] that says where libraries come from (the protected and the
+/// open terminal: the registries, the mirror without network).
+pub const TERMINAL_LIBRARIES: &str = "Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).";
+/// What a strict job (the sandbox with no proxy: the bench, the tests) reads in place of the wall.
+pub const TERMINAL_WALL_STRICT: &str = "Outside the project the terminal is closed: no network except the loopback ports in $EARENDEL_TEST_PORTS, and nothing is read or written outside the project folder (temporary files go in $TMPDIR, not /tmp).";
+/// The other passages of [`TOOL_INSTRUCTION`] a strict job reads as they were before the registry
+/// proxy (2026-11-29), byte for byte: (the text now, the strict text).
+pub const STRICT_PASSAGES: [(&str, &str); 3] = [
+    (
+        "python3, pip and pytest are one Python, the project's own (build/venv).\n  Libraries: pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. They download from the official registries; when the Mac has no network they come from the offline mirror (the read_skill tool with name offline-packages lists it; it is a tool, not a command).\n  Programs and tests may call",
+        "python3, pip and pytest are one Python, the project's own (build/venv). Libraries come from the\n  offline mirror (the read_skill tool with name offline-packages lists them; it is a tool, not a command): pip install NAME for Python, npm install NAME for Node, a line under [dependencies] in Cargo.toml for Rust. Programs and\n  tests may call",
+    ),
+    (
+        "A Cargo.toml works too, with dependencies from where the\n  libraries sentence above says (run_check cargo_build and cargo_test).",
+        "A Cargo.toml works too, with dependencies only from\n  the offline mirror (skill offline-packages; run_check cargo_build and cargo_test).",
+    ),
+    ("- Python: standard library, or libraries installed in build/venv.", "- Python: standard library, or libraries of the offline mirror in build/venv."),
+];
 
-/// The system instruction for a job whose terminal is at `level` ("open" swaps the wall sentence).
+/// The system instruction for a job whose terminal is at `level`: "open" swaps the wall sentence,
+/// "strict" (no registry proxy) the wall and the passages about where libraries come from.
 pub fn instruction_for(instruction: &str, level: &str) -> String {
     instruction_with(instruction, level, false)
 }
 
-/// What the web tools reach, said in the opening when they are offered (audit 2026-11-29).
-pub const WEB_LINE_CLOSED: &str = "- web_search and read_web_page reach the internet, for documentation and facts; the terminal and your program stay offline.";
+/// What the web tools reach, said in the opening when they are offered (audit 2026-11-29): in the
+/// protected terminal (registries only), the strict one (no network) and the open one.
+pub const WEB_LINE_CLOSED: &str = "- web_search and read_web_page reach the internet, for documentation and facts; the terminal reaches only the package registries, and your program stays offline.";
+pub const WEB_LINE_STRICT: &str = "- web_search and read_web_page reach the internet, for documentation and facts; the terminal and your program stay offline.";
 pub const WEB_LINE_OPEN: &str = "- web_search and read_web_page reach the internet, for documentation and facts; this terminal does too.";
 
 /// The opening for this job: [`instruction_for`]'s terminal, and `web` when web_search and
 /// read_web_page are offered. In the open terminal the workspace and the libraries are what they are
-/// there (audit 2026-11-29: only the wall sentence changed, and «offline» stayed).
+/// there (audit 2026-11-29: only the wall sentence changed, and «offline» stayed); the strict one
+/// (no registry proxy) reads the wall and the passages about libraries as before the proxy.
 pub fn instruction_with(instruction: &str, level: &str, web: bool) -> String {
-    let mut text = instruction.to_string();
-    let open = level == "open";
-    if open {
-        for (closed, opened) in [
-            (TERMINAL_WALL, TERMINAL_OPEN),
-            ("in a local, offline project workspace", "in a local project workspace"),
-            ("offline-packages lists them; it is a tool, not a command):", "offline-packages lists them; it is a tool, not a command) or, in this open terminal, from the internet:"),
-            ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
-            ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
-        ] {
-            text = text.replace(closed, opened);
+    let mut text = match level {
+        "open" => {
+            let mut text = instruction.to_string();
+            for (closed, opened) in [
+                (TERMINAL_WALL, TERMINAL_OPEN),
+                ("in a local, offline project workspace", "in a local project workspace"),
+                ("They download from the official registries;", "They download from the internet (pypi.org, registry.npmjs.org, crates.io);"),
+                // The instruction without a shell still names only the mirror.
+                ("offline-packages lists them; it is a tool, not a command):", "offline-packages lists them; it is a tool, not a command) or, in this open terminal, from the internet:"),
+                ("with dependencies only from\n  the offline mirror", "with dependencies from\n  the offline mirror or crates.io"),
+                ("or libraries of the offline mirror in build/venv.", "or libraries in build/venv (from the offline mirror, or downloaded with pip)."),
+            ] {
+                text = text.replace(closed, opened);
+            }
+            text
         }
-    }
+        "strict" => STRICT_PASSAGES.iter().fold(instruction.replace(TERMINAL_WALL, TERMINAL_WALL_STRICT), |text, (now, strict)| text.replace(now, strict)),
+        _ => instruction.to_string(),
+    };
     if web {
-        text = text.replacen("<workspace>\n", &format!("<workspace>\n{}\n", if open { WEB_LINE_OPEN } else { WEB_LINE_CLOSED }), 1);
+        let line = match level {
+            "open" => WEB_LINE_OPEN,
+            "strict" => WEB_LINE_STRICT,
+            _ => WEB_LINE_CLOSED,
+        };
+        text = text.replacen("<workspace>\n", &format!("<workspace>\n{line}\n"), 1);
     }
     text
 }
@@ -1298,6 +1331,15 @@ mod environment_gap_tests {
         assert_eq!(instruction_for(TOOL_INSTRUCTION, "ask"), TOOL_INSTRUCTION);
         let open = instruction_for(TOOL_INSTRUCTION, "open");
         assert!(open.contains(TERMINAL_OPEN) && !open.contains("is closed"), "{open}");
+        // Founder, 2026-11-29: tools download from the official registries; the strict sandbox has no
+        // proxy and is told so.
+        assert!(TOOL_INSTRUCTION.contains(TERMINAL_LIBRARIES) && TERMINAL_WALL.contains("registry.npmjs.org"));
+        let strict = instruction_for(TOOL_INSTRUCTION, "strict");
+        assert!(strict.contains(TERMINAL_WALL_STRICT), "{strict}");
+        for (now, before) in STRICT_PASSAGES {
+            assert!(TOOL_INSTRUCTION.contains(now) && strict.contains(before) && !strict.contains(now), "{now}");
+        }
+        assert!(!strict.contains("pypi.org") && !strict.contains("download from the official registries") && !strict.contains("crates.io"), "{strict}");
         let run_command = tools().as_array().unwrap().iter().find(|t| t["function"]["name"] == "run_command").unwrap()["function"]["description"].as_str().unwrap().to_string();
         for text in [TOOL_INSTRUCTION, run_command.as_str()] {
             assert!(!text.contains("only in build/") && text.contains("anywhere in the project") && text.contains("pytest") && text.contains("cargo"), "{text}");

@@ -81,6 +81,18 @@ npm: `npm install --offline` of express, jest and vitest in a fresh project take
 network denied. vitest served express on localhost, and jest ran. A read-only cache fails with
 ENOTCACHED; an APFS clone of the cache (`cp -cR`, 2.4 s, no extra disk) works.
 
+## Registries first, the mirror without network (2026-11-29)
+
+Founder, 2026-11-29: the model runs offline; tools may download what they need from official sources.
+In a job's protected terminal pip, npm and cargo reach pypi.org, files.pythonhosted.org,
+registry.npmjs.org, crates.io (index and static) and nodejs.org through the host's allow-listing HTTPS
+proxy on loopback (`host/crates/sandbox/src/registry_proxy.rs`): the sandbox allows that one port, the
+proxy relays only `CONNECT` to those hosts on 443, and a program's own socket to the internet is still
+refused. A 3 s connect probe (kept 30 s) decides per command: online, the environment names the
+registries and the proxy, with the wheelhouse still in `PIP_FIND_LINKS` and npm preferring the cache
+clone; offline, everything below applies unchanged. The strict sandbox (chat, bench) never gets the
+proxy. Tests: `host/crates/sandbox/tests/registry_access.rs`.
+
 ## How jobs use it (2026-11-25, branch claude/librerie-offline)
 
 All of it runs in the job's sandbox (`Workspace::run_shell`): no network, the project read-only,

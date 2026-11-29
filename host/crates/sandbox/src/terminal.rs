@@ -8,8 +8,10 @@
 //! - `Protected` (the default): a normal terminal inside the project folder. Commands write
 //!   anywhere in the project, start any program of the Mac (`cargo`, `pytest`, `npx`, `git`…),
 //!   and `python3`, `pip` and `pytest` are the project's one Python (`build/venv`). Outside stays
-//!   closed by the same deny-default sandbox: no network but the leased loopback ports, nothing
-//!   read or written outside the project and the tool folders.
+//!   closed by the same deny-default sandbox: no network but the leased loopback ports and the
+//!   registry proxy's port (pip, npm and cargo reach the official registries through it while the
+//!   Mac is online, [`crate::registry_proxy`]; the offline mirror otherwise), nothing read or
+//!   written outside the project and the tool folders.
 //! - `Open`: the command runs without the sandbox, as the person's own shell would run it.
 //!
 //! «Ask» is `Protected` here; the job asks the person and runs the one command in `Open`.
@@ -74,7 +76,8 @@ pub const TOLERANT_MAX_FILE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_OTHER_HASH_BYTES: u64 = 32 * 1024 * 1024;
 
 /// Programs that exist only to act on the Mac or to gain rights: refused by name in `Protected`,
-/// though the sandbox would stop what they try (no Apple events, no launch services, no network).
+/// though the sandbox would stop what they try (no Apple events, no launch services, no network but
+/// the registry proxy, which relays only the package registries).
 const CLOSED_PROGRAMS: &[&str] = &[
     "/bin/launchctl", "/usr/bin/osascript", "/usr/bin/open", "/usr/bin/sudo", "/usr/bin/su", "/usr/bin/login",
     "/usr/bin/crontab", "/usr/bin/at", "/usr/bin/batch", "/usr/bin/security", "/usr/bin/pbcopy", "/usr/bin/pbpaste",
@@ -107,6 +110,7 @@ pub fn protected_policy<S: AsRef<str>>(
     programs: &[S],
     roots: &[String],
     test_ports: &[i64],
+    registries: Option<u16>,
 ) -> Result<String, WorkspaceError> {
     let options = Options { children: true, writes: Writes::Project, test_ports: test_ports.to_vec(), ..Options::default() };
     let mut lines = vec![crate::policy::policy(host, private, &options)?];
@@ -136,6 +140,8 @@ pub fn protected_policy<S: AsRef<str>>(
     lines.extend(PROTECTED_DEVICES.iter().map(|line| (*line).to_owned()));
     lines.extend(PROTECTED_PROCESSES.iter().map(|line| (*line).to_owned()));
     lines.extend(PROTECTED_IPC.iter().map(|line| (*line).to_owned()));
+    // The registry proxy's one loopback port, when pip, npm and cargo download from the registries.
+    lines.extend(registries.map(crate::registry_proxy::policy_lines).unwrap_or_default());
     lines.push(format!("(deny process-exec {})", literals(CLOSED_PROGRAMS)));
     Ok(lines.join("\n"))
 }
@@ -355,7 +361,7 @@ mod tests {
     #[test]
     fn protected_writes_in_the_whole_project_and_stays_closed_outside() {
         let private = "/w/project/.earendel-tmp/run/command";
-        let text = protected_policy(&host(), private, &["/py/bin/python3"], &["/tc/stable".to_string()], &[40001]).unwrap();
+        let text = protected_policy(&host(), private, &["/py/bin/python3"], &["/tc/stable".to_string()], &[40001], None).unwrap();
         assert!(text.contains("(deny default)"));
         assert!(text.contains("(allow file-write* (subpath \"/w/project\") (subpath \"/w/project/.earendel-tmp/run/command\") (literal \"/dev/null\"))"), "{text}");
         // The host's folder and the copies of the person's data stay closed, after the allow.
@@ -407,6 +413,23 @@ mod tests {
         assert!(text.contains("[source.crates-io]\nreplace-with = \"earendel-offline\"\n[source.earendel-offline]\ndirectory = \"/m/cargo/vendor\"\n"));
         assert!(text.contains("[build]\nrustc = \"/tc/bin/rustc\"\n") && text.contains("linker = \"/usr/bin/clang\"\n"));
         assert_eq!(cargo_config(None, None, None), "[net]\noffline = true\n");
+    }
+
+    /// With the registry proxy the protected profile adds exactly one outgoing loopback port (no
+    /// inbound) and the certificate service; without it the network lines are the leased ports only.
+    #[test]
+    fn protected_reaches_the_registry_proxy_port_and_nothing_else() {
+        let private = "/w/project/.earendel-tmp/run/command";
+        let text = protected_policy(&host(), private, &["/py/bin/python3"], &[], &[40001], Some(41234)).unwrap();
+        let network: Vec<&str> = text.lines().filter(|l| l.contains("network")).collect();
+        assert_eq!(network, [
+            "(allow network-inbound (local tcp \"localhost:40001\"))",
+            "(allow network-outbound (remote tcp \"localhost:40001\"))",
+            "(allow network-outbound (remote tcp \"localhost:41234\"))",
+        ]);
+        assert!(text.contains("(global-name \"com.apple.trustd.agent\")"));
+        let without = protected_policy(&host(), private, &["/py/bin/python3"], &[], &[40001], None).unwrap();
+        assert!(!without.contains("41234") && !without.contains("trustd"));
     }
 
     #[test]
