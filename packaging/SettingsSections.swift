@@ -614,6 +614,48 @@ func catalogText(_ italian: String) -> String {
     return L10n.text(LocalText(stringLiteral: italian))
 }
 
+/// One model of the engine's catalog as this Mac would run it (`choices` of `/earendel/models/catalog`,
+/// catalog.rs `choices`): most capable first, with its quantisation, the window it gets here, the memory and
+/// disk it costs, whether Arc Light fits beside it, and whether it is this Mac's default.
+struct ModelChoice: Equatable {
+    var title: String
+    var role: String
+    var quant: String
+    var window: Int
+    var gb: Double
+    var diskBytes: Int64?
+    var file: String?
+    var fits: Bool
+    var lightBeside: Bool
+    var isDefault: Bool
+
+    init?(_ v: [String: Any]) {
+        guard let title = v["title"] as? String, let role = v["role"] as? String else { return nil }
+        self.title = title
+        self.role = role
+        quant = v["quant"] as? String ?? ""
+        window = (v["window"] as? NSNumber)?.intValue ?? 0
+        gb = (v["gb"] as? NSNumber)?.doubleValue ?? 0
+        diskBytes = (v["disk_bytes"] as? NSNumber)?.int64Value
+        file = v["file"] as? String
+        fits = v["fits"] as? Bool ?? false
+        lightBeside = v["light_beside"] as? Bool ?? false
+        isDefault = v["default"] as? Bool ?? false
+    }
+
+    static func list(_ value: [String: Any]?) -> [ModelChoice] {
+        (value?["choices"] as? [[String: Any]] ?? []).compactMap(ModelChoice.init)
+    }
+
+    /// «Q8_0 · contesto 256K · 38,8 GB di memoria · 27,8 GB su disco · Arc Light accanto».
+    var facts: String {
+        var out = [quant, L("contesto \(window / 1024)K"), L("\(MachineInfo.gb(gb)) di memoria")].filter { !$0.isEmpty }
+        if let disk = diskBytes { out.append(L("\(L10n.size(disk)) su disco")) }
+        if fits && role != "light" { out.append(lightBeside ? L("Arc Light accanto") : L("da solo, senza Arc Light")) }
+        return out.joined(separator: " · ")
+    }
+}
+
 struct ModelOffer: Equatable {
     var role: String
     var name: String

@@ -78,6 +78,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
     /// The engine's verified catalog of equivalents, one group per level.
     private let offersSlot = NSStackView()
     private(set) var offers: [ModelOffer] = []
+    /// Every catalog model for this Mac, most capable first (`choices`, catalog.rs).
+    private(set) var choices: [ModelChoice] = []
     /// «Trova altri modelli» and «I tuoi modelli» (ModelSearch.swift).
     private(set) lazy var modelSearch = ModelSearchSection(defaults: defaults)
     private(set) var localRows: [LocalModelRow] = []
@@ -1021,11 +1023,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
                                  footnote: L("Modelli aperti verificati su Hugging Face: file, dimensione e impronta SHA-256 fissati. «Ci sta» viene dalla memoria di questo Mac."),
                                  style: .list(symbol: "arrow.down.circle", tag: offers.isEmpty ? nil : "\(offers.count)", accessory: nil),
                                  offers.isEmpty ? [settingsState(L("Il catalogo arriva dal motore appena è pronto."))] : [])
-        let column = NSStackView(views: [head])
+        let column = NSStackView(views: [])
         column.orientation = .vertical
         column.alignment = .leading
         column.spacing = SettingsStyle.groupSpacing
         column.identifier = NSUserInterfaceItemIdentifier("offers")
+        // Founder, 2026-11-29: every catalog model this Mac can run, the most capable first (the rank the
+        // engine's plan uses), and below those that need a larger Mac; the default is the first.
+        if !choices.isEmpty {
+            let fit = choices.filter { $0.fits }, larger = choices.filter { !$0.fits }
+            let rows = fit.map(choiceRow) + larger.map(choiceRow)
+            let group = SettingsGroup(L("Modelli per questo Mac"),
+                                      footnote: L("Dal più capace. Il primo è quello predefinito; puoi sceglierne un altro che entra. Memoria e contesto vengono dalle misure del motore su questo Mac."),
+                                      style: .list(symbol: "cpu", tag: "\(fit.count)", accessory: nil), rows)
+            group.identifier = NSUserInterfaceItemIdentifier("choices")
+            column.addArrangedSubview(group)
+            group.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
+        }
+        column.addArrangedSubview(head)
         head.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         // Prova guidata 2026-11-27 (defect 9): «dividere meglio Arc Light, Medium e Heavy». Each level
         // is a block of its own: a heading larger than its models' names, what the level is for (the
@@ -1051,6 +1066,29 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             group.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         }
         fill(offersSlot, column)
+    }
+
+    /// One model of «Modelli per questo Mac»: its facts here, «Predefinito» or «Serve un Mac più grande», and the
+    /// same action as its catalog row (`offerRow`), found by its file.
+    private func choiceRow(_ choice: ModelChoice) -> NSView {
+        var badges: [SettingsBadge] = [SettingsBadge(L("Arc \(levelName(choice.role))"))]
+        if choice.isDefault { badges.append(SettingsBadge(L("Predefinito"), tone: .accent)) }
+        if !choice.fits { badges.append(SettingsBadge(L("Serve un Mac più grande"), tone: .neutral)) }
+        var control: NSView = NSView()
+        if choice.fits, let offer = offers.first(where: { $0.file == choice.file }) {
+            if let title = offer.actionTitle {
+                let ready = offer.installed || offer.arcLevel != nil
+                let action = offer.downloading ? #selector(cancelOfferPressed(_:)) : ready ? #selector(useOfferPressed(_:)) : #selector(downloadOfferPressed(_:))
+                let button = SettingsControl.button(title, role: ready ? .primary : .normal, self, action) as! SettingsButton
+                button.identifier = NSUserInterfaceItemIdentifier(offer.file)
+                control = button
+            } else {
+                control = SettingsBadge(offer.stateText, tone: .good, symbol: "checkmark")
+            }
+        }
+        let row = SettingsRow(title: choice.title, detail: choice.facts, control: control, below: SettingsBadge.row(badges), accessory: nil)
+        row.identifier = NSUserInterfaceItemIdentifier("choice-" + choice.title)
+        return row
     }
 
     /// One catalog model: its name («Consigliato» beside it), what it is, its size and badges, and
@@ -1296,6 +1334,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTe
             self?.showMachine(code == 200 ? MachineInfo(value) : nil)
         }
         fetch("/earendel/models/catalog") { [weak self] code, value in
+            self?.choices = code == 200 ? ModelChoice.list(value) : []
             self?.showOffers(code == 200 ? ModelOffer.list(value) : [])
         }
         modelSearch.refresh()

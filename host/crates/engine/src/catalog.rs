@@ -355,6 +355,37 @@ impl Catalog {
         out
     }
 
+    /// Settings › Models: every chat model of the catalog (levels and alternatives), most capable first, with
+    /// what it would get on a Mac whose models may take `budget_gb`: its quantisation, the largest measured
+    /// window it fits at (a working model with [`AVAILABLE_MARGIN_GB`] and at least [`JOB_MIN_CTX`]; Light at
+    /// its own window), the memory and disk it costs, whether Light fits beside it, and whether it is the
+    /// default (the first that fits: [`Catalog::for_budget`]'s rule). Without a budget nothing «fits».
+    pub fn choices(&self, budget_gb: Option<f64>) -> Vec<serde_json::Value> {
+        let mut all: Vec<&Entry> = self.entries.iter().chain(self.alternatives.iter()).filter(|e| e.rank > 0 && e.role.chat()).collect();
+        all.sort_by_key(|e| std::cmp::Reverse(e.rank));
+        let light_gb = self.entries.iter().find(|e| e.role == Role::Light).map_or(0.0, |e| entry_memory_gb(e, 1));
+        let margin = crate::plan::NEED_MARGIN_GB;
+        let mut default_taken = false;
+        all.iter().map(|e| {
+            let light = e.role == Role::Light;
+            let fit = budget_gb.and_then(|b| e.costs.iter().copied().find(|(ctx, gb, _)| {
+                if light { *gb <= b + 1e-9 } else { *ctx >= JOB_MIN_CTX && gb + AVAILABLE_MARGIN_GB <= b + 1e-9 }
+            }));
+            let (window, gb) = fit.map_or_else(|| e.costs.first().map_or((e.ctx, entry_memory_gb(e, 1)), |c| (c.0, c.1)), |c| (c.0, c.1));
+            let fits = fit.is_some();
+            let beside = !light && fits && budget_gb.is_some_and(|b| gb + margin + light_gb + margin <= b + 1e-9);
+            let default = fits && !default_taken;
+            default_taken |= default;
+            let file = e.hf.as_ref().map(|f| f.file.clone());
+            let disk = e.hf.as_ref().map(|f| f.size + e.draft.as_ref().map_or(0, |d| d.size));
+            serde_json::json!({
+                "title": e.title(), "role": e.role.as_str(), "rank": e.rank, "quant": crate::facade::quantization(&e.tag),
+                "window": window, "gb": (gb * 10.0).round() / 10.0, "disk_bytes": disk, "file": file,
+                "fits": fits, "light_beside": beside, "default": default,
+            })
+        }).collect()
+    }
+
     /// The levels (founder, 2026-11-29, from output/ragionamento-2026-11-29/TABELLA.md; capability first,
     /// speed never decides): three distinct models, each Q8_0, and the alternatives a level may take. The
     /// names callers use stay the levels' (`qwen3.5:9b` is Light, `qwen3.8:27b` Medium, `qwen3.6:35b-coding`

@@ -52,7 +52,12 @@ enum SettingsCheck {
         expect(!settingsMenuEntries.contains { $0.italian.contains("precedente") || $0.english.isEmpty }, "the engine entry says what it does; English titles")
 
         var fixtures: [String: (Int, [String: Any]?)] = [
-            "/earendel/models/catalog": (200, ["verified_on": "2026-11-01", "offers": [
+            "/earendel/models/catalog": (200, ["verified_on": "2026-11-01", "choices": [
+                ["title": "Inkling 2 Mini", "role": "heavy", "quant": "Q8_0", "window": 262_144, "gb": 38.8, "disk_bytes": 27_820_099_264,
+                 "file": "Inkling-2-Mini-Q8_0.gguf", "fits": true, "light_beside": false, "default": true],
+                ["title": "Qwen3.6 35B-A3B", "role": "heavy", "quant": "Q8_0", "window": 262_144, "gb": 42.1, "fits": false, "light_beside": false, "default": false],
+                ["title": "Gemma 4 E4B", "role": "light", "quant": "Q8_0", "window": 32_768, "gb": 6.0, "fits": true, "light_beside": false, "default": false],
+            ], "offers": [
                 ["role": "heavy", "name": "Qwen3.6 35B-A3B", "about": "La base di Arc Heavy.", "file": "Qwen3.6-35B-A3B-Q4_K_M.gguf", "size_bytes": 21_033_759_872,
                  "license": "apache-2.0", "params": "36 miliardi, 3 attivi", "fits": true, "badges": ["Ci sta sul tuo Mac", "Contesto 256K pieno", "Consigliato"], "source": "https://huggingface.co/x"],
                 ["role": "light", "name": "Granite 4.2 8B", "file": "granite-4.2-8b-Q4_K_M.gguf", "size_bytes": 5_347_917_952, "license": "apache-2.0", "fits": false,
@@ -122,6 +127,12 @@ enum SettingsCheck {
         expect(asked == ["/earendel/status", "/earendel/machine", "/earendel/models/catalog"], "asked: \(asked)")
         expect(settings.offers.map(\.name) == ["Qwen3.6 35B-A3B", "Granite 4.2 8B"] && settings.offers[0].detail.contains("Ci sta sul tuo Mac · Contesto 256K pieno")
                && settings.offers[0].detail.contains("Apache 2.0") && settings.row("offer-granite-4.2-8b-Q4_K_M.gguf") != nil, "catalog: \(settings.offers.map(\.detail))")
+        // «Modelli per questo Mac» (founder, 2026-11-29): the models that fit first, most capable first, then
+        // those that need a larger Mac; each with its facts here.
+        expect(settings.choices.map(\.title) == ["Inkling 2 Mini", "Qwen3.6 35B-A3B", "Gemma 4 E4B"], "choices: \(settings.choices.map(\.title))")
+        expect(settings.choices[0].facts == "Q8_0 · contesto 256K · 38,8 GB di memoria · 27,8 GB su disco · da solo, senza Arc Light", "facts: \(settings.choices[0].facts)")
+        let choiceIds = all(settings.pages[.models]!.first { all($0).contains { $0.identifier?.rawValue == "choices" } } ?? NSView()).compactMap { $0.identifier?.rawValue }.filter { $0.hasPrefix("choice-") }
+        expect(choiceIds == ["choice-Inkling 2 Mini", "choice-Gemma 4 E4B", "choice-Qwen3.6 35B-A3B"], "fitting first, then a larger Mac's: \(choiceIds)")
         expect(settings.localRows.map(\.title) == ["Arc Light", "Arc Medium", "Arc Heavy"], "rows: \(settings.localRows.map(\.title))")
         expect(settings.localRows[0].status == "in memoria, pronto" && settings.localRows[2].status.hasPrefix("in pausa"), "states: \(settings.localRows.map(\.status))")
         expect(settings.localRows[0].facts.hasPrefix("qwen3.5:9b · Q4_K_M · 5") && settings.localRows[0].facts.hasSuffix("contesto 256K · 1 richiesta alla volta")

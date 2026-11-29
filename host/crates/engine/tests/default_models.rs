@@ -153,3 +153,26 @@ fn the_first_start_downloads_only_the_levels_the_plan_uses() {
     // Before: Qwen3.5 4B + head 5.30 GB, Gemma 4 26B-A4B + head 27.32 GB.
     assert!(chat_now - (5.297 + 27.322) < 10.0, "64 GB downloads {chat_now:.1} GB of chat models");
 }
+
+/// Settings › Models (founder, 2026-11-29): every catalog model, most capable first, with what it would get on
+/// this Mac: quantisation, window, memory, disk and whether Light fits beside it; those that do not fit stay
+/// listed, marked as needing a larger Mac. The default is the first that fits as the working model.
+#[test]
+fn the_choices_for_a_mac_list_every_model_most_capable_first() {
+    let c = Catalog::pinned();
+    let row = |rows: &[serde_json::Value], title: &str| rows.iter().find(|r| r["title"] == title).cloned().unwrap();
+    let at64 = c.choices(Some(budget_gb(gib(64), None)));
+    let titles: Vec<&str> = at64.iter().map(|r| r["title"].as_str().unwrap()).collect();
+    assert_eq!(titles, ["Inkling 2 Mini", "Qwen3.8 27B", "Qwen3.6 35B-A3B", "Gemma 4 26B-A4B", "Gemma 4 12B", "Gemma 4 E4B"]);
+    let ink = row(&at64, "Inkling 2 Mini");
+    assert_eq!((ink["fits"].clone(), ink["default"].clone(), ink["window"].clone(), ink["light_beside"].clone(), ink["quant"].clone()),
+               (serde_json::json!(true), serde_json::json!(true), serde_json::json!(262_144), serde_json::json!(false), serde_json::json!("Q8_0")));
+    assert_eq!(ink["disk_bytes"], 27_820_099_264u64);
+    assert_eq!(row(&at64, "Qwen3.6 35B-A3B")["fits"], false, "42.11 + 5 > 45.0: needs a larger Mac");
+    assert_eq!(row(&at64, "Qwen3.8 27B")["default"], false);
+    assert_eq!(row(&at64, "Gemma 4 E4B")["window"], 32_768);
+    let at48 = c.choices(Some(budget_gb(gib(48), None)));
+    let g12 = row(&at48, "Gemma 4 12B");
+    assert_eq!((g12["fits"].clone(), g12["default"].clone(), g12["light_beside"].clone()), (serde_json::json!(true), serde_json::json!(true), serde_json::json!(true)));
+    assert_eq!(row(&at48, "Inkling 2 Mini")["fits"], false);
+}

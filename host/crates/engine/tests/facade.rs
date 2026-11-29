@@ -1829,6 +1829,10 @@ fn the_catalog_does_not_offer_the_model_an_arc_level_already_has() {
     // Arc Heavy's model is the registry's Q8_0 build: the Q4_K_M file is a different one, still offered.
     let heavy = offer("Qwen3.6 35B-A3B");
     assert_eq!((heavy["arc_level"].clone(), heavy["in_use"].clone()), (Value::Null, json!(false)), "{heavy}");
+    // Settings › Models lists every catalog model, most capable first (catalog.rs `choices`).
+    let choices: Vec<&str> = v["choices"].as_array().unwrap().iter().map(|c| c["title"].as_str().unwrap()).collect();
+    assert_eq!(choices.first().copied(), Some("Inkling 2 Mini"));
+    assert_eq!(choices.len(), 6);
 }
 
 /// «Usa per» through the engine: admin only, the file checked and its fit said before anything is
