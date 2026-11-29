@@ -141,6 +141,20 @@ fn unknown() -> Family {
     Family { id: "", title: "", architectures: &[], names: &[], control: Control::Unknown, chat_default: AUTO, job_default: AUTO, source: "not verified: on/off only" }
 }
 
+/// Whether a model can think, from what its template reads (its family's line, else the variables
+/// in the template), never from a literal marker: Gemma 4 writes `<|think|>`, not `<think>`, and was
+/// reported as not thinking, so a job on Medium never reasoned (misura-ragionamento, 2026-11-29).
+/// A template that is not read keeps the caller's old guess (`fallback`).
+pub fn can_think(metadata: Option<&Map<String, Value>>, fallback: bool) -> bool {
+    match family_of(metadata).control {
+        Control::Switch { .. } | Control::Effort { .. } => true,
+        Control::Fixed => metadata
+            .and_then(|m| m.get("tokenizer.chat_template").and_then(Value::as_str))
+            .is_some_and(|t| t.contains("<think>") || t.contains("reasoning_content")),
+        Control::Unknown => fallback,
+    }
+}
+
 /// The levels a person can choose for a family, from off to its highest.
 pub fn levels(control: Control) -> Vec<Level> {
     match control {
@@ -343,6 +357,18 @@ mod tests {
         assert_eq!(other.control, Control::Switch { default_on: false });
         assert_eq!(family_of(Some(&meta("llama", "x", "plain"))).control, Control::Fixed);
         assert_eq!(family_of(None).control, Control::Unknown);
+    }
+
+    /// Gemma 4's template marks reasoning with `<|think|>` and reads `enable_thinking`: it thinks.
+    #[test]
+    fn thinking_support_comes_from_what_the_template_reads_not_a_marker() {
+        let gemma = meta("gemma4", "gemma-4-26B-A4B-it", "{%- set enable_thinking = enable_thinking | default(false) -%}{{- '<|think|>' -}}");
+        assert!(can_think(Some(&gemma), false));
+        let new_family = meta("newarch", "New Model", "{%- if enable_thinking %}<|channel|>{% endif %}");
+        assert!(can_think(Some(&new_family), false), "a family not in the table, read from its template");
+        assert!(!can_think(Some(&meta("newarch", "x", "plain")), true));
+        assert!(can_think(Some(&meta("newarch", "x", "<think></think>")), false));
+        assert!(can_think(None, true) && !can_think(None, false), "not read: the caller's guess");
     }
 
     #[test]

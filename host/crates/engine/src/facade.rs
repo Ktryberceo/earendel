@@ -1463,7 +1463,9 @@ fn capabilities(inner: &Inner, r: &Resolved) -> Vec<&'static str> {
     if template.as_deref().map_or(chat, |t| t.contains("tools")) {
         caps.push("tools");
     }
-    if template.as_deref().map_or(chat, |t| t.contains("<think>")) {
+    // From what the template reads (earendel_core::thinking), never a literal marker: Gemma 4 writes
+    // `<|think|>` and was reported as not thinking, so its jobs sent think: false (2026-11-29).
+    if earendel_core::thinking::can_think(metadata(inner, r).as_ref(), template.as_deref().map_or(chat, |t| t.contains("<think>"))) {
         caps.push("thinking");
     }
     if r.projector.is_some() {
