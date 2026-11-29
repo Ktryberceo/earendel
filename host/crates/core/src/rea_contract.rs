@@ -1,5 +1,5 @@
 //! Host-owned static REA schemas, source references and inert report export
-//! (port of `scripts/rea_contract.py`).
+//! (ported from the removed `scripts/rea_contract.py`; its tests are in `tests/rea_contract_*.rs`).
 //!
 //! This module performs no inference, target execution, filesystem reads or upload.
 //! The caller supplies bytes through its already-authorized no-follow workspace reader.
