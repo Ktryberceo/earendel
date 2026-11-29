@@ -68,11 +68,18 @@ and why each stays (`tests/test_bundle_modules.py` fixes this list):
 | write_file_tool, see_image_filter, context_budget, calculator, frontend_prototype, developer_intent, rea_intent, file_contract, reasoning | the chat plug-ins (class c above), copied by `build-mac-app.sh` |
 | earendel_tabular, earendel_media, earendel_project_reply, open_webui_serve, patch_open_webui | the chat bundle (`bundle-open-webui.sh`) |
 | bundle_bytecode, bench_shingles | build steps: the bundle's bytecode; `bench_shingles.json` (the same hashes the old `developer_skill_learning.py bench-shingles` printed) |
-| rea_job, rea_contract | bytes only: `host/crates/job/src/rea_job.rs` hashes them (`include_bytes!`); they import removed modules and are never run |
-| developer_checker, developer_acceptance, developer_workspace, developer_data, developer_memory | `bench/run.py` `delivery_label` imports developer_checker (and it the rest) on the path the Rust bench (`tests/rust_port/bench/run_rust.py`) uses |
-| runtime_diagnostics, chat_context | `reasoning.progress_of` imports it inside the function (only the Python host called it; `tests/test_reasoning.py` covers it) |
+| developer_workspace, developer_data, developer_memory (frozen host, 3,008 lines) | only their five Python test modules (`test_developer_workspace`, `test_developer_data`, `test_developer_data_workspace`, `test_developer_check_identity`, `test_sandbox_test_ports`) and dead tooling (`tests/rust_port/run_all.py`) use them. Those tests describe sandbox behaviour (shell isolation, network denial, detached children, loopback leases) that no Rust test checked yet; they leave with the three modules once their Rust ports (`host/crates/sandbox/tests/ported_*.rs`, `host/crates/data/tests/ported_*.rs`) are on `main` |
 | i18n_strings, provider_logo_layout, pin_unity_mcp_server, prepare_toolchains, build-brand, build-brand-final, check-model-library, engine-residency-probe, list-mcp-tools, measure-connector-tokens, measure-local | developer tools (localisation check, logo layout, pins, toolchain pack, brand, measurements) |
 | offline-packages/*.py, developer-support/leggi_dati.py | the offline mirror's build and the projects' helper |
+
+Later the same day (branch `claude/python-ultimi-fa9231`) six more frozen-host modules left:
+
+| File | What used it | Now |
+|---|---|---|
+| developer_checker, developer_acceptance | `bench/run.py` `delivery_label` (for `labelled_verified`) | the three-line rule lives in `bench/run.py`; the Rust job dropped acceptance on 2026-11-25 |
+| runtime_diagnostics, chat_context | `reasoning.progress_of`, which only the Python host called | `progress_of` removed from the plug-in; the export is `runtime_diagnostics.rs`, whose tests now also cover what only the Python tests checked (privacy, corrupt records, failure isolation, validation filter, Ollama sample) |
+| rea_job | `include_bytes!` in `rea_job.rs`, hashed into `host_sources_sha256` | the job hashes `rea_job.rs`, `rea_contract.rs` and `rea_intent.py` |
+| rea_contract | `tests/test_rea_contract.py` (51 tests), the only detailed tests of `rea_contract.rs` | the 51 tests are Rust integration tests (`host/crates/core/tests/rea_contract_*.rs`), all passing with the same expected values |
 
 `bench/run.py` lost its own Python job path (`run_job`, `run_chat_job`, `--docker`, `--no-contract`):
 alone it stops with a message naming `tests/rust_port/bench/run_rust.py`, which runs the Rust job.

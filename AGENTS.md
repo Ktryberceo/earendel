@@ -4,9 +4,10 @@ Earendel is a local, offline-first macOS workshop. Its assistant, **Arc**, runs 
 models through Ollama on the founder's Mac. Its host (task module, developer job, tools, the
 build and tests run at finish) is the Rust binary `earendel-host` built from `host/`. Earendel is Rust: since
 2026-10-30 there is no Python rollback host, and since 2026-11-29 its frozen sources and their tests
-are out of the repository; the only Python in the app is the chat's (Open WebUI and the plug-in
-sources pinned into it), and the few other `.py` files left in `scripts/` are listed with their
-reason in [docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md). Not in Rust,
+are out of the repository, except `developer_workspace`, `developer_data` and `developer_memory`,
+which stay only until their Python tests are ported to Rust. The only Python in the app is the
+chat's (Open WebUI and the plug-in sources pinned into it); the repository also keeps build-time and
+developer scripts. Every `.py` left in `scripts/` is listed with its reason in [docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md). Not in Rust,
 so not available: the Docker backend (off by default before). Subagents (`delegate`, builder parts)
 run in the Rust host. The switch runbook ([docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md))
 is history. Since 2026-11-25 the host does not judge whether a delivery is right (no acceptance
@@ -149,7 +150,7 @@ release builds; cleaning artifacts your own sessions created.
 | [docs/prompts/](docs/prompts/) | Session prompts: `continue.md` plus one per milestone |
 | [bench/](bench/) | Arc Bench: tasks, hidden verifiers, results |
 | `host/` | Rust host (cargo workspace): `earendel-host` serves 47321, `earendel-migrate` runs data migrations; tests via `cargo test --workspace` (in `check.sh`) |
-| `scripts/` | Setup and build/release scripts, the chat's plug-in sources (`write_file_tool.py`, `context_budget.py` and what they import), the chat bundle's files and a few modules the bench runner still imports (list and reasons: `docs/rust-migration/python-inventory.md`) |
+| `scripts/` | Setup and build/release scripts, the chat's plug-in sources (`write_file_tool.py`, `context_budget.py` and what they import), the chat bundle's files, build and developer tools (list and reasons: `docs/rust-migration/python-inventory.md`) |
 | [docs/rust-migration/](docs/rust-migration/) | How the host was ported (history): state, syncs, test classes, the parity evidence of the switch |
 | [docs/releases/rust-switch-runbook.md](docs/releases/rust-switch-runbook.md) | History: the 0.3.0 switch procedure; the Python rollback it describes is gone |
 | `packaging/` | Native macOS app (Swift) and web loader |
