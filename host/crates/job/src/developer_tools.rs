@@ -627,7 +627,7 @@ fn turn_limit_for_speed(tokens_per_second: Option<f64>, cfg: &ToolsConfig) -> i6
 /// at the start, and the answer to a tool that would change files.
 pub const RUN_ONLY_NOTE: &str = "This request only asks to run or check the project and report: do not change any file. \
 Run its tests or build, then call finish with what ran and the result. If something fails, say why and propose the fix in the summary without applying it.";
-pub const RUN_ONLY_REFUSAL: &str = "Not done: this request only runs or checks the project, so files are not changed. Propose the change in finish's summary instead.";
+pub const RUN_ONLY_REFUSAL: &str = "Not done: this request reads as only running or checking the project, so files are not changed. Propose the change in finish's summary instead; if the person did ask for this change, send the same call again: it will be made, and the delivery will say that files were changed.";
 
 /// ds4-agent caps every tool output at 128 KiB (RAPPORTO.md §5): a safety net under the per-tool caps
 /// (read 32 KiB, command output 16 KiB per stream), for tools without one (connectors, delegate, rea). The largest

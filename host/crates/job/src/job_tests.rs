@@ -820,6 +820,44 @@ fn a_waiting_model_is_waited_for_as_long_as_the_job_has() {
     assert!(py::str_of(&check["stdout"]).contains("AssertionError: expected 42, got 41"), "{}", py::str_of(&check["stdout"]).len());
 }
 
+/// Audit 2026-11-29 (the contract decided by word lists): a request the word lists read as only running
+/// or checking refused every write, for the whole job, also when the person had asked for a change in
+/// words no list holds. The reading is a hint: the first write is refused with the reason, and the model
+/// that sends it again is believed; the job then works and delivers as a project, and the delivery says
+/// files were changed although the request read as a run.
+#[test]
+fn a_run_only_reading_is_a_hint_the_model_can_overrule() {
+    let source = "import re\nWORDS = re.compile(r\"[a-z]+\")\n";
+    let ws = MemWs::with(&[("main.py", source)]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let edit = json!({"path": "main.py", "old": "[a-z]+", "new": "[^\\W\\d_]+"});
+    let chat = Script::new(vec![
+        turn(vec![call("apply_edit", edit.clone())]),
+        turn(vec![call("apply_edit", edit)]),
+        turn(vec![call("finish", json!({"summary": "Words with accents are read too."}))]),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let mut c = contract("python");
+    c["request"] = json!("Le parole accentate non vengono contate, guarda cosa succede");
+    c["run_only"] = json!(true);
+    let job = tool_job(c);
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    let seen = chat.seen.lock().unwrap();
+    let refused = last_result(&seen[1]);
+    assert_eq!(refused["reason"], json!("run_only"), "{refused}");
+    assert!(py::str_of(&refused["detail"]).contains("send the same call again"), "{refused}");
+    assert!(ws.files.lock().unwrap()["main.py"].contains("[^\\W\\d_]+"), "the second try was made");
+    assert_eq!((result["ok"].clone(), result["run_only"].clone()), (json!(true), json!(false)), "{} {:?}", result["reason"], result["history"]);
+    let notes = result["acceptance"]["notes"].to_string();
+    assert!(notes.contains("changed files") || notes.contains("cambiato dei file"), "{notes}");
+}
+
 /// The newest tool result the model saw in one request.
 fn last_result(messages: &Value) -> Value {
     let content = py::list(messages).iter().rev().find(|m| m["role"] == "tool").expect("a tool result")["content"].clone();

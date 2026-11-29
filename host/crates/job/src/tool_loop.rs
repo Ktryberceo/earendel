@@ -289,7 +289,7 @@ const VISION_INSTEAD: &str = "No vision model can look at images in this job: do
 /// background command to end, and `edit_required` ends only by its own count of refusals. The repeat
 /// guard does not keep such a call as seen (audit 2026-11-29: the retry the host asked for was
 /// answered `repeated_call`).
-pub const RETRY_INVITED: [&str; 4] = ["second_implementation", "file_of_the_shown_run", "background_running", "edit_required"];
+pub const RETRY_INVITED: [&str; 5] = ["second_implementation", "file_of_the_shown_run", "background_running", "edit_required", "run_only"];
 
 /// Turns in a row that change nothing before the job delivers what it has (see `run_turns`).
 pub const NO_PROGRESS_TURNS: usize = 8;
@@ -598,6 +598,10 @@ pub struct ToolState {
     /// The last reply the model wrote without a tool call (cut to the summary's size): the summary of
     /// a delivery made at the no-tool-call limit.
     pub last_prose: Option<String>,
+    /// A write was refused because the request read as run-only; a second one lifts it
+    /// (`run_only_lifted`: the job works and delivers as a project from then on).
+    pub run_only_refused: bool,
+    pub run_only_lifted: bool,
     /// The share of the view's budget the next views may use (1 = all): a turn cut because the
     /// engine's context was full lowers it, so earlier steps give way (audit 2026-11-29).
     pub squeeze: f64,
@@ -2336,8 +2340,21 @@ impl Job {
 
     async fn guarded_call_unjournaled(&self, h: &Host<'_>, name: &str, arguments: &Value, turn: i64, call_id: Option<&str>) -> JR<(Value, Option<Value>)> {
         if self.run_only() && (crate::journal::effect(name) == "files" || name == "delegate") {
-            self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("tool", s(name)), ("ok", json!(false))]));
-            return Ok((dict(vec![("ok", json!(false)), ("reason", s("run_only")), ("detail", s(dt::RUN_ONLY_REFUSAL))]), None));
+            // Audit 2026-11-29: the word lists that read a request as run-only are a hint, not a gate.
+            // The first write is refused with the reason; the model that sends one again is believed,
+            // the job works as a project from then on, and the delivery says files were changed.
+            if self.tl(|t| t.run_only_refused) {
+                self.tl(|t| t.run_only_lifted = true);
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only_lifted")), ("tool", s(name))]));
+                self.delivery_note(earendel_i18n::pick(
+                    "la richiesta sembrava solo da eseguire o controllare, ma Arc ha cambiato dei file del progetto: sono elencati qui",
+                    "the request read as only running or checking the project, but Arc changed files of it: they are listed here",
+                ).to_string());
+            } else {
+                self.tl(|t| t.run_only_refused = true);
+                self.history_push(dict(vec![("step", json!(turn)), ("phase", s("run_only")), ("tool", s(name)), ("ok", json!(false))]));
+                return Ok((dict(vec![("ok", json!(false)), ("reason", s("run_only")), ("detail", s(dt::RUN_ONLY_REFUSAL))]), None));
+            }
         }
         let key = (name.to_string(), arguments_key(arguments)?);
         let state = self.source_state(h)?;
@@ -4790,7 +4807,7 @@ impl Job {
     /// writes in an empty project).
     pub fn run_only(&self) -> bool {
         let st = self.st();
-        get(&st.contract, "run_only") == &json!(true) && !(st.tl.start_state.is_some() && st.tl.start_files.is_empty())
+        get(&st.contract, "run_only") == &json!(true) && !(st.tl.start_state.is_some() && st.tl.start_files.is_empty()) && !st.tl.run_only_lifted
     }
 
     /// A Python or Node command-line program: verified by running it, not by tests it wrote
