@@ -180,7 +180,7 @@ def main():
         problems.append(f'`python {script}` reported validation accuracy {accuracy:.1%}, below 90 %')
 
     test_dir = 'tests' if (source / 'tests').is_dir() else '.'
-    # The same discovery as the host's python_test check (developer_workspace.py).
+    # The same discovery as the host's python_test check (host/crates/sandbox).
     discover = ('import sys,unittest; sys.path.insert(0,sys.argv[1]); '
                 'suite=unittest.defaultTestLoader.discover(sys.argv[2]); '
                 'result=unittest.TextTestRunner(verbosity=2).run(suite); '

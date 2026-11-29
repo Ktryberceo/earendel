@@ -4,8 +4,7 @@ Earendel is a local, offline-first macOS workshop. Its assistant, **Arc**, runs 
 models through Ollama on the founder's Mac. Its host (task module, developer job, tools, the
 build and tests run at finish) is the Rust binary `earendel-host` built from `host/`. Earendel is Rust: since
 2026-10-30 there is no Python rollback host, and since 2026-11-29 its frozen sources and their tests
-are out of the repository, except `developer_workspace`, `developer_data` and `developer_memory`,
-which stay only until their Python tests are ported to Rust. The only Python in the app is the
+are out of the repository (their tests of shipped behaviour were first ported to Rust). The only Python in the app is the
 chat's (Open WebUI and the plug-in sources pinned into it); the repository also keeps build-time and
 developer scripts. Every `.py` left in `scripts/` is listed with its reason in [docs/rust-migration/python-inventory.md](docs/rust-migration/python-inventory.md). Not in Rust,
 so not available: the Docker backend (off by default before). Subagents (`delegate`, builder parts)

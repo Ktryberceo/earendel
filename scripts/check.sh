@@ -68,8 +68,7 @@ run() {  # name, directory, command...
 }
 
 echo "python: $PYTHON ($("$PYTHON" --version 2>&1)), node: $NODE ($(node --version))"
-# test_developer_data imports from the repository root; every other module runs from tests/.
-MODULES=$(cd tests && ls test_*.py | grep -vx 'test_developer_data.py' | sed 's/\.py$//')
+MODULES=$(cd tests && ls test_*.py | sed 's/\.py$//')
 # EARENDEL_CHECK_FAST=1 skips the curriculum proofs (16 verifiers with Rust builds, about 3 minutes);
 # the default run, and every merge to main, runs them.
 if [ "${EARENDEL_CHECK_FAST:-0}" = "1" ]; then
@@ -77,7 +76,6 @@ if [ "${EARENDEL_CHECK_FAST:-0}" = "1" ]; then
   echo "fast mode: test_curriculum_tasks skipped (unset EARENDEL_CHECK_FAST for the full run)"
 fi
 run python-suites tests "$PYTHON" -m unittest $MODULES
-run python-root   .     "$PYTHON" -m unittest tests.test_developer_data
 for test in tests/test_*.cjs; do
   run "node-$(basename "$test" .cjs)" . node "$test"
 done

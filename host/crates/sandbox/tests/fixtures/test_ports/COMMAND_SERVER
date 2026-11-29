@@ -1,0 +1,10 @@
+import http.server, os, threading, urllib.request
+port = int(os.environ['EARENDEL_TEST_PORTS'].split(',')[0])
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(204); self.end_headers()
+    def log_message(self, *a): pass
+server = http.server.ThreadingHTTPServer(('127.0.0.1', port), H)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+print('status', urllib.request.urlopen('http://127.0.0.1:%d/' % port, timeout=5).status)
+server.shutdown()
