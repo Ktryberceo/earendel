@@ -31,6 +31,16 @@ enum ChatBrowserCheck {
         ]
         expect(deliveredWebPage(rows, chat: "c1", since: 150)?.id == id(3), "the new delivery's index.html")
         expect(deliveredWebPage(rows, chat: "c1", since: 250) == nil, "nothing delivered since the job started")
+        // work-swift-app-2: six reads 2 s apart, a slow or failed read spending one: a busy host lost the
+        // page. Only an answer without the page counts; an unanswered read is tried again, backing off.
+        expect(deliveredPageStep(answered: true, found: true, answersLeft: 1, failures: 0) == .open, "found: open it")
+        expect(deliveredPageStep(answered: true, found: false, answersLeft: 6, failures: 0) == .again(after: 2, answersLeft: 5), "an answer without it: again in 2 s")
+        expect(deliveredPageStep(answered: true, found: false, answersLeft: 1, failures: 0) == .stop, "the host said six times there is none: stop")
+        expect(deliveredPageStep(answered: false, found: false, answersLeft: 1, failures: 1) == .again(after: 2, answersLeft: 1), "unanswered: again, not counted")
+        expect(deliveredPageStep(answered: false, found: false, answersLeft: 1, failures: 3) == .again(after: 8, answersLeft: 1), "backing off")
+        expect(deliveredPageStep(answered: false, found: false, answersLeft: 1, failures: 20) == .again(after: 30, answersLeft: 1), "up to 30 s")
+        expect(deliveredPageAnswered(code: 401) && deliveredPageAnswered(code: 200) && !deliveredPageAnswered(code: 0),
+               "any HTTP answer counts against the six (a refused login is not retried for ever); no answer does not")
         expect(deliveredWebPage(rows.filter { ($0["name"] as? String) != "index.html" }, chat: "c1", since: 150)?.id == id(2), "another page when there is no index.html")
         expect(deliveredWebPage(rows, chat: "c3", since: 0) == nil, "another chat's page never opens")
 

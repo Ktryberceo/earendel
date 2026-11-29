@@ -359,22 +359,41 @@ enum QuickEntrySendResult: Equatable {
         default: return .failed(L("La chat non era pronta. Il testo è ancora qui: riprova."))
         }
     }
+
+    /// Before the page is touched: while the window says Earendel's services are not answering (the
+    /// banner over the chat says which and what it is doing), nothing is sent and the text stays.
+    static func unavailable(servicesAnswering: Bool) -> QuickEntrySendResult? {
+        servicesAnswering ? nil : .failed(L("I servizi di Earendel non rispondono adesso: la finestra dice cosa sta facendo. Il testo è ancora qui: riprova quando la chat risponde."))
+    }
 }
 
 /// Run in the chat page (callAsyncJavaScript, arguments `text` and `chat`, "" for a new session)
 /// after the window opened that page: it waits for the page and its box, writes the text there the
 /// way typing does, and presses the page's own send button. A draft in the box is never overwritten.
+/// No clock runs from the press (work-swift-app-2: a fixed 20 s failed a slow Mac or a chat being
+/// restarted): the wait counts only the moments the page has loaded and has no request in flight (the
+/// window's startup script counts them in `__earendelPending`), so a page still waiting for the
+/// service is waited for, and a page that never shows its box is given up after a minute of such
+/// moments (the page's own polls pause the count, they do not start it again).
+/// A page that fails to load ends the script with an error, which the panel reports.
 enum QuickEntrySend {
     static let script = """
-    const deadline = Date.now() + 20000;
+    const quietLimit = typeof quietMs === 'number' ? quietMs : 60000;
     const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+    let idle = 0;
+    const wait = async (ms) => {
+      const from = Date.now();
+      await sleep(ms);
+      const busy = document.readyState !== 'complete' || (window.__earendelPending || 0) > 0;
+      if (!busy) idle += Date.now() - from;
+    };
     const wanted = chat ? '/c/' + chat : '/';
     let input = null;
-    while (Date.now() < deadline) {
+    while (idle < quietLimit) {
       input = document.getElementById('chat-input');
       if (location.pathname === wanted && input) break;
       input = null;
-      await sleep(150);
+      await wait(150);
     }
     if (!input) return 'not-ready';
     await sleep(300);
@@ -389,11 +408,12 @@ enum QuickEntrySend {
     } else {
       document.execCommand('insertText', false, text);
     }
-    while (Date.now() < deadline) {
+    idle = 0;
+    while (idle < quietLimit) {
       const button = document.getElementById('send-message-button');
       if (button && !button.disabled) { button.click(); return 'sent'; }
       if (document.getElementById('stop-response-button')) return 'busy';
-      await sleep(150);
+      await wait(150);
     }
     return 'not-ready';
     """

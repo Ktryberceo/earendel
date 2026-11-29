@@ -35,6 +35,31 @@ func deliveredWebPage(_ rows: [[String: Any]], chat: String, since: Double) -> (
     return (id, best["name"] as? String ?? "")
 }
 
+/// What the window does after one read of the artifacts for a chat whose job just ended.
+enum DeliveredPageStep: Equatable {
+    case open
+    case again(after: TimeInterval, answersLeft: Int)
+    case stop
+}
+
+/// The delivery's receipt may be written a moment after the session stops working: the host is asked
+/// again until it has answered `answersLeft` times without the page. A read it did not answer (busy,
+/// restarting) is not one of them: it is asked again, backing off from 2 s to 30 s, while the chat
+/// stays on screen (work-swift-app-2: six reads 2 s apart, a failed one spending one, lost the page).
+func deliveredPageStep(answered: Bool, found: Bool, answersLeft: Int, failures: Int) -> DeliveredPageStep {
+    if found { return .open }
+    guard answered else { return .again(after: chatBrowserBackoff(failures), answersLeft: answersLeft) }
+    return answersLeft > 1 ? .again(after: 2, answersLeft: answersLeft - 1) : .stop
+}
+
+/// A read of the artifacts the host answered: any HTTP status, a refused login included (only no
+/// answer at all is retried without counting).
+func deliveredPageAnswered(code: Int) -> Bool { code != 0 }
+
+private func chatBrowserBackoff(_ failures: Int) -> TimeInterval {
+    min(30, pow(2, Double(max(1, failures))))
+}
+
 /// The chat page's own room while the browser is shown: its layout ends where the browser begins,
 /// so no message and no composer lies under it (the browser's width: half the chat, at least
 /// 380 pt, leaving the chat 320 pt, as `attachChatBrowser` lays it).

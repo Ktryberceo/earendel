@@ -667,14 +667,25 @@ final class ChatWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDe
         return session
     }
 
+    /// The chat after the preparation said it is up, asked until chatProbeStep decides.
     private func chatIsUp() async -> Bool {
-        var request = URLRequest(url: chatURL)
-        request.timeoutInterval = 3
-        do {
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return (response as? HTTPURLResponse)?.statusCode == 200
-        } catch {
-            return false
+        let start = Date()
+        while true {
+            var request = URLRequest(url: chatURL)
+            request.timeoutInterval = 10
+            var code = 0
+            var refused = false
+            do {
+                let (_, response) = try await URLSession.shared.data(for: request)
+                code = (response as? HTTPURLResponse)?.statusCode ?? 0
+            } catch {
+                refused = (error as? URLError)?.code == .cannotConnectToHost
+            }
+            switch chatProbeStep(code: code, refused: refused, elapsed: Date().timeIntervalSince(start)) {
+            case .up: return true
+            case .down: return false
+            case .again: try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
         }
     }
 
@@ -2110,19 +2121,28 @@ extension ChatWindow: NSMenuItemValidation {
         for chat in finished {
             let since = (workingSince.removeValue(forKey: chat) ?? clock) - 5
             guard chat == shownChat else { continue }
-            lookForDeliveredPage(chat: chat, since: since, tries: 6)
+            lookForDeliveredPage(chat: chat, since: since, answersLeft: 6, failures: 0)
         }
     }
 
     /// The delivery's receipt may be written a moment after the session stops working: asked again
-    /// every 2 s, a few times.
-    private func lookForDeliveredPage(chat: String, since: Double, tries: Int) {
+    /// while the host answers without it (six answers) or does not answer (deliveredPageStep).
+    private func lookForDeliveredPage(chat: String, since: Double, answersLeft: Int, failures: Int) {
         client.request("GET", "/earendel/artifacts") { [weak self] code, value in
             guard let self, chat == self.shownChat else { return }
-            if code == 200, let list = value?["artifacts"] as? [[String: Any]], let page = deliveredWebPage(list, chat: chat, since: since) {
-                self.openInChatBrowser(id: page.id, name: page.name)
-            } else if tries > 1 {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.lookForDeliveredPage(chat: chat, since: since, tries: tries - 1) }
+            let list = code == 200 ? value?["artifacts"] as? [[String: Any]] : nil
+            let page = list.flatMap { deliveredWebPage($0, chat: chat, since: since) }
+            let answered = deliveredPageAnswered(code: code)
+            switch deliveredPageStep(answered: answered, found: page != nil, answersLeft: answersLeft, failures: failures + 1) {
+            case .open:
+                if let page { self.openInChatBrowser(id: page.id, name: page.name) }
+            case .again(let delay, let left):
+                let failed = answered ? 0 : failures + 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                    self.lookForDeliveredPage(chat: chat, since: since, answersLeft: left, failures: failed)
+                }
+            case .stop:
+                break
             }
         }
     }
@@ -2562,6 +2582,15 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
       var local = (host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]') && port === '47321';
       if (!local) return;
       const originalFetch = window.fetch;
+      // The page's own requests in flight: Quick Entry's wait (QuickEntrySend) counts only while there
+      // are none, so a page still waiting for the service is never given up by a clock.
+      window.__earendelPending = 0;
+      const counted = function(promise) {
+        window.__earendelPending += 1;
+        const done = function() { window.__earendelPending = Math.max(0, window.__earendelPending - 1); };
+        promise.then(done, done);
+        return promise;
+      };
       let lastActivity = 0;
       document.addEventListener('input', function(event) {
         if (!event.target.closest('textarea, [contenteditable="true"]')) return;
@@ -2583,9 +2612,9 @@ private func startupScript(session: LocalSession?) -> WKUserScript {
           const request = new Request(input, init);
           const headers = new Headers(request.headers);
           headers.set('X-Earendel-Window', '\(windowSessionID)');
-          return originalFetch.call(this, new Request(request, { headers }));
+          return counted(originalFetch.call(this, new Request(request, { headers })));
         }
-        return originalFetch.call(this, input, init);
+        return counted(originalFetch.call(this, input, init));
       };
       // The chat's own Stop goes away once the host takes a project job over. While the host says this
       // window's open chat has a job running, the composer's send button shows as Open WebUI's own Stop
@@ -2994,6 +3023,9 @@ extension ChatWindow {
         configuration.websiteDataStore = .default()
         configuration.userContentController.addUserScript(startupScript(session: LocalSession(token: token, locale: preferredLocale())))
         configuration.userContentController.addUserScript(workspaceScript())
+        // The run's chat from its completion request, not from the address (set only after the answer).
+        configuration.userContentController.addUserScript(WKUserScript(source: RoutineRunner.chatScript, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        configuration.userContentController.add(routineRunner, name: RoutineRunner.chatMessage)
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 700), configuration: configuration)
         view.alphaValue = 0
         view.setAccessibilityElement(false)
@@ -3044,6 +3076,7 @@ extension ChatWindow {
         guard let webView, setupProcess?.isRunning != true else {
             return done(.failed(L("La chat non è ancora pronta. Il testo è ancora qui: riprova tra poco.")))
         }
+        if let refused = QuickEntrySendResult.unavailable(servicesAnswering: services.answering) { return done(refused) }
         switch target {
         case .new: newConversation(nil)
         case .chat: navigate(to: target.path)

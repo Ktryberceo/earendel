@@ -200,6 +200,9 @@ struct ServiceRecovery {
     /// The quit goes ahead: the host and the engine stop on purpose, nothing restarts them.
     mutating func quit() { quitting = true }
 
+    /// False while a service is reported down, silent or being restarted (Quick Entry waits for it).
+    var answering: Bool { watch.alarm == nil && !engineWatch.down && restarting == nil }
+
     /// A poll of the host's health line: its status code (0 for none) and whether it was refused.
     mutating func health(code: Int, refused: Bool) -> [ServiceAction] {
         guard !quitting, restarting == nil else { return [] }
@@ -322,6 +325,23 @@ struct ServiceRecovery {
         button = nil
         return .hide
     }
+}
+
+/// One check of the chat after a preparation that succeeded.
+enum ChatProbeStep: Equatable {
+    case up
+    case down
+    case again
+}
+
+/// The chat after a preparation said it is up (work-swift-app-2: one 3 s answer decided, so a busy
+/// host showed the setup's failure): 200 is up, a refused connection is down (nothing listens), and
+/// anything else (503 while the host's chat supervisor restarts the chat, a slow answer) is asked
+/// again for as long as two of that supervisor's longest waits (30 s each, chat_server.rs).
+func chatProbeStep(code: Int, refused: Bool, elapsed: TimeInterval) -> ChatProbeStep {
+    if code == 200 { return .up }
+    if refused || elapsed > 60 { return .down }
+    return .again
 }
 
 /// The reason a preparation failed, from setup-runner's `EARENDEL_SETUP` line with phase `error`:

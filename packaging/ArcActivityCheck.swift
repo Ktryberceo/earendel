@@ -211,6 +211,21 @@ enum ArcActivityCheck {
         r.quit()
         expect(refused(&r).isEmpty && r.engine(answered: false, refused: true).isEmpty, "quitting: no restart")
 
+        var q = ServiceRecovery()
+        expect(q.answering, "healthy: Quick Entry may send")
+        _ = q.health(code: 503, refused: false); _ = q.health(code: 503, refused: false); _ = q.health(code: 503, refused: false)
+        expect(!q.answering, "chat down: Quick Entry waits and says why")
+        q = ServiceRecovery()
+        _ = q.health(code: 0, refused: true); _ = q.health(code: 0, refused: true); _ = q.health(code: 0, refused: true)
+        expect(!q.answering && q.restarting == .services, "restarting: not answering")
+
+        // After a preparation that succeeded, the chat is checked by its real state, not one 3 s answer.
+        expect(chatProbeStep(code: 200, refused: false, elapsed: 0) == .up, "answers: up")
+        expect(chatProbeStep(code: 0, refused: true, elapsed: 0) == .down, "nothing listens: down at once")
+        expect(chatProbeStep(code: 503, refused: false, elapsed: 20) == .again, "the chat being restarted by the host: wait")
+        expect(chatProbeStep(code: 0, refused: false, elapsed: 50) == .again, "a slow answer: wait")
+        expect(chatProbeStep(code: 503, refused: false, elapsed: 61) == .down, "longer than two of the chat supervisor's restarts: down")
+
         // The preparation's failure line (setup-runner's EARENDEL_SETUP with phase error) is the reason.
         expect(preparationFailure(#"EARENDEL_SETUP {"stage": "chat", "phase": "error", "message": "La chat non si è aperta: premi Riprova.", "detail": ""}"#)
                == "La chat non si è aperta: premi Riprova.", "the failure's message")
