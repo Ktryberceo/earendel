@@ -155,11 +155,10 @@ In progress: a trial LoRA on Qwen3.5-2B (same architecture as Light and Medium) 
    `.ops/tinker.env` with the three commands in [tinker-plan.md](tinker-plan.md) ("Founder steps").
    The file is excluded from git; the scripts read it only for the process that needs it.
 3. **Budget**: a line in ROADMAP "Authorizations", proposed 50 USD.
-4. **Claude's data**: I read Anthropic's current terms ([anthropic-terms.md](anthropic-terms.md)).
-   For a Max subscription the Consumer Terms apply (in force since 8 October 2025), which forbid
-   using the services "to develop or train any artificial intelligence or machine learning algorithms or
-   models" in the context of competing products, and the Usage Policy, which forbids using outputs to
-   train a model ("model distillation") "without prior authorization from Anthropic".
+4. **Claude's data**: I read Anthropic's current terms on 2026-10-25. For a Max subscription the
+   Consumer Terms apply, which restrict using the services to train AI models in the context of
+   competing products, and the Usage Policy forbids using outputs to train a model (model
+   distillation) without Anthropic's prior authorization.
    **So no, until Anthropic authorizes it in writing.** We use only the local models' trajectories;
    asking for authorization is your choice.
 

@@ -1,6 +1,6 @@
 # Tinker feasibility for Earendel
 
-Study EAR-121-A, 11 October 2026. Author: chat `01a1280b-cc68-7ce1-bcb4-00788d42a57b`. Sources and identities collected in [sources.md](sources.md); proposal for the roadmap owner in [roadmap-proposal.md](roadmap-proposal.md).
+Study EAR-121-A, 11 October 2026. Author: chat `01a1280b-cc68-7ce1-bcb4-00788d42a57b`. Sources were the official Tinker, Hugging Face, llama.cpp and Ollama pages and repositories, read on 11 October 2026; proposal for the roadmap owner in [roadmap-proposal.md](roadmap-proposal.md).
 
 ## Decision
 
@@ -31,7 +31,7 @@ Legend: D = documented by an official source; V = observed in this session, read
 | Licences and data | D: Qwen Apache-2.0; SDK/cookbook Apache-2.0, llama.cpp/Ollama MIT; TML terms distinct | A toolchain licence does not replace the weights/data licence; tokens do not anonymize | Synthetic dataset with provenance, licences/notices kept; separate authorization for account/upload/spending |
 | Budget | D: rates and delayed billing; P: formulas below | 50 USD is not a billing block; retries can duplicate work | Advance ledger, maximum output and in-flight work limited; no blind retry |
 
-The sources of each row are in [sources.md](sources.md). The documentation proves advertised availability, not the actual access of a future account nor the execution of the chain.
+The documentation proves advertised availability, not the actual access of a future account nor the execution of the chain.
 
 ## Earendel's state and the learnable problem
 
@@ -172,7 +172,7 @@ This is a procedure for a **future authorized session**, not instructions alread
 
 ### Repeatable trace for the export gate
 
-The following commands **were not run**. They are a trace for the future isolated environment, after authorization, separate installations and the identity gate closed. Replace the example paths and the sampler path with those of the trial's manifest; the outputs must be new. The key is configured outside the documents and is not printed. Use the cookbook and llama.cpp at the revisions given in sources.md, checking their interface before the trial.
+The following commands **were not run**. They are a trace for the future isolated environment, after authorization, separate installations and the identity gate closed. Replace the example paths and the sampler path with those of the trial's manifest; the outputs must be new. The key is configured outside the documents and is not printed. Use the cookbook (commit `70767c73`) and llama.cpp (commit `23b0202a`) at pinned revisions, checking their interface before the trial.
 
 ```python
 from tinker_cookbook import weights

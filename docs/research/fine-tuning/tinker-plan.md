@@ -93,7 +93,7 @@ afterwards, so the budget is enforced on our side: every run prints its token co
 it starts and refuses to start above the remaining authorized budget. Uploaded data are not used by
 Thinking Machines for training ("will not use your Customer Content for model training or
 fine-tuning"); trained models are ours, "including lawful commercial or production purposes"; the
-base weights stay under Qwen's Apache-2.0. Full notes with quotes: [tinker-docs.md](tinker-docs.md).
+base weights stay under Qwen's Apache-2.0. Tinker's public documentation, terms and pricing pages were read on 2026-10-25.
 
 ## The script
 
@@ -127,7 +127,7 @@ He is already logged in to Tinker (main session, 2026-10-25).
 3. **Budget**: the line in ROADMAP "Authorizations" (proposed: 50 USD for the smoke runs and the
    Heavy-family pilot).
 4. **Claude transcripts**: not usable as training data under Anthropic's current terms without
-   Anthropic's written authorization ([anthropic-terms.md](anthropic-terms.md)); they stay excluded
+   Anthropic's written authorization (terms read on 2026-10-25); they stay excluded
    by code (`training/build_dataset.py`, `outside_agent`). Asking Anthropic is his call.
 
 ## Sources (fetched 2026-10-25)

@@ -543,7 +543,7 @@ runs need the founder at the Mac once to approve computer-use for Earendel; warn
   goes in `.ops/tinker.env` (three commands in `docs/research/fine-tuning/tinker-plan.md`).
 - **Claude transcripts as training data (founder question, answered 2026-10-25).** Anthropic's
   Usage Policy forbids using outputs to train an AI model "without prior authorization from
-  Anthropic"; the Consumer Terms (Max plan) restrict it too (`docs/research/fine-tuning/anthropic-terms.md`).
+  Anthropic"; the Consumer Terms (Max plan) restrict it too (both read on 2026-10-25).
   They stay excluded by code unless the founder obtains Anthropic's written authorization. Side flag:
   the EEA Consumer Terms also exclude "commercial or business purposes".
 - **Public leaderboards (session classifiche-pubbliche, 2026-11-24).** Everything outside this Mac waits
