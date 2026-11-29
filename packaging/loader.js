@@ -387,7 +387,7 @@
     paint();
   }
   function level(id) {
-    return LEVELS.filter(function (l) { return l.id === id; })[0] || LEVELS[LEVELS.length - 1];
+    return LEVELS.filter(function (l) { return l.id === id; })[0] || AUTO;
   }
   function header() {
     var value = current();
@@ -406,9 +406,12 @@
     try {
       Promise.resolve(original.call(window, "/earendel/reasoning", { headers: { Authorization: "Bearer " + token }, credentials: "same-origin" }))
         .then(function (r) { return r && r.ok && typeof r.json === "function" ? r.json() : null; })
-        .then(function (body) { if (body && body.models && typeof body.models === "object") { table = body.models; follow(true); } })
-        .catch(function () { /* the four chat levels */ });
-    } catch (e) { /* the four chat levels */ }
+        .then(function (body) {
+          if (body && body.models && typeof body.models === "object") { table = body.models; follow(true); }
+          else tableAt = 0;  // not known yet: asked again at the next check, not a minute later
+        })
+        .catch(function () { tableAt = 0; });
+    } catch (e) { tableAt = 0; }
   }
   // The menu follows the selected model; a level it does not have becomes its nearest.
   var shownModel = null;
