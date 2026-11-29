@@ -1725,17 +1725,37 @@ impl Job {
                 arguments = dict(vec![("steps", parsed)]);
             }
         }
-        if name == "read_file" {
-            for key in ["page", "from_line", "lines"] {
-                if let Some(n) = arguments.get(key).and_then(Value::as_u64) {
-                    py::set(&mut arguments, key, s(&n.to_string()));
-                }
-            }
-        }
         // A build part's files (a list) and check (an object) are structured (developer_builder.rs).
         let structured = |k: &str| k == "steps" || (name == "delegate" && (k == "files" || k == "check")) || (name == crate::person_questions::NAME && k == "options");
-        if !py::plain_dict(&arguments).expect("dict").iter().all(|(k, v)| structured(k) || py::is_str(v)) {
-            return Err(JobError::value("arguments_must_be_strings"));
+        // A number or a boolean in a text slot is taken as its text (audit 2026-11-29: `"background":
+        // true`, `"seconds": 10` were refused): booleans as "true"/"false", whole numbers without ".0".
+        let scalars: Vec<(String, String)> = py::plain_dict(&arguments)
+            .expect("dict")
+            .iter()
+            .filter(|(k, _)| !structured(k))
+            .filter_map(|(k, v)| {
+                let text = match v {
+                    Value::Bool(b) => b.to_string(),
+                    Value::Number(n) => match (n.as_i64(), n.as_u64(), n.as_f64()) {
+                        (Some(i), _, _) => i.to_string(),
+                        (_, Some(u), _) => u.to_string(),
+                        (_, _, Some(f)) if f.is_finite() && f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", f as i64),
+                        (_, _, Some(f)) => f.to_string(),
+                        _ => return None,
+                    },
+                    _ => return None,
+                };
+                Some((k.clone(), text))
+            })
+            .collect();
+        for (key, text) in scalars {
+            py::set(&mut arguments, &key, s(&text));
+        }
+        if let Some((key, _)) = py::plain_dict(&arguments).expect("dict").iter().find(|(k, v)| !structured(k) && !py::is_str(v)) {
+            return Err(JobError::value("arguments_must_be_strings").with(
+                "detail",
+                s(&format!("The argument `{key}` must be one text value, not an object or a list. Send the same call with `{key}` as a string.")),
+            ));
         }
         Ok(arguments)
     }
@@ -5174,6 +5194,9 @@ impl Job {
                         Err(error) if error.is("ValueError") => {
                             let delegate = self.a().delegate;
                             let mut result = dict(vec![("ok", json!(false)), ("reason", s(error.message())), ("tools", dt::tool_names(delegate))]);
+                            if let Some(detail) = error.attr("detail") {
+                                py::set(&mut result, "detail", detail.clone());
+                            }
                             if let Some((required, optional)) = dt::tool_contract(&name).filter(|_| name != "delegate" || delegate) {
                                 py::set(&mut result, "expected", json!({"required": required, "optional": optional}));
                             }

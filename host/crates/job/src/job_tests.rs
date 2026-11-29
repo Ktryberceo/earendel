@@ -4633,3 +4633,29 @@ fn a_run_stopped_at_its_limit_names_the_limit_and_may_be_tried_once_more() {
     assert_eq!(guarded(&job, &h, "run_command", train, 3)["reason"], json!("repeated_call"), "not forever");
     assert_eq!(ws.shells.lock().unwrap().len(), 2);
 }
+
+/// Audit 2026-11-29: a call with a JSON number or boolean argument (`"background": true`,
+/// `"seconds": 10`, `"limit": 50`) was refused `arguments_must_be_strings` with no argument named.
+/// Scalars become their string form; an object or a list in a scalar slot is still refused, and the
+/// refusal names the argument.
+#[test]
+fn number_and_boolean_arguments_are_taken_as_their_text() {
+    let job = tool_job(contract("python"));
+    let run = job.tool_arguments("run_command", &json!({"command": "python3 server.py", "background": true})).unwrap();
+    assert_eq!(run["background"], json!("true"));
+    let status = job.tool_arguments("command_status", &json!({"id": 1, "stop": false})).unwrap();
+    assert_eq!((status["id"].clone(), status["stop"].clone()), (json!("1"), json!("false")));
+    let observe = job.tool_arguments("observe_app", &json!({"seconds": 10.0})).unwrap();
+    assert_eq!(observe["seconds"], json!("10"), "an integer value is written without .0");
+    let half = job.tool_arguments("observe_app", &json!({"seconds": 2.5})).unwrap();
+    assert_eq!(half["seconds"], json!("2.5"));
+    let table = job.tool_arguments("query_table", &json!({"path": "a.csv", "limit": 50})).unwrap();
+    assert_eq!(table["limit"], json!("50"));
+    // Structured slots stay as they are.
+    let plan = job.tool_arguments("update_plan", &json!({"steps": [{"step": "a", "status": "doing"}]})).unwrap();
+    assert!(plan["steps"].is_array());
+    let error = job.tool_arguments("run_command", &json!({"command": {"line": "ls"}})).unwrap_err();
+    assert_eq!(error.message(), "arguments_must_be_strings");
+    let detail = py::str_of(error.attr("detail").unwrap_or(&Value::Null));
+    assert!(detail.contains("command"), "names the argument: {detail}");
+}
