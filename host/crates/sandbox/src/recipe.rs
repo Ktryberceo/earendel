@@ -1110,6 +1110,13 @@ impl Workspace {
                 })
                 .filter(|p| executable_file(p)),
             "sh" => Some(SHELL_COMMAND[0].to_owned()),
+            // npm beside the job's own node (the toolchain pack's on a Mac without Node), as run_shell
+            // and the terminals take it; else a search of the usual folders.
+            "npm" | "npx" => self
+                .tool_path("node")
+                .and_then(|node| crate::offline::npm_scripts(&node).into_iter().find(|(n, _)| *n == name))
+                .map(|(_, script)| script)
+                .or_else(|| program_dirs().into_iter().map(|dir| format!("{dir}/{name}")).find(|p| executable_file(p))),
             _ if name.is_empty() || name.contains('/') => None,
             _ => program_dirs()
                 .into_iter()
