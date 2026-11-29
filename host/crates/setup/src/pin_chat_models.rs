@@ -380,6 +380,16 @@ fn text_of(v: &Val) -> String {
 impl Pins<'_> {
     /// As the module computes its globals at import (`CHAT_URL`, `OLLAMA_URL`, credentials).
     pub fn from_env(docker: &dyn Docker) -> PyResult<Pins<'_>> {
+        Pins::from_env_with(docker, chat_context::chat_db())
+    }
+
+    /// The chat runs inside the app and keeps its rows in SQLite: without that file
+    /// (`EARENDEL_CHAT_DB`) the command line stops instead of writing through `docker exec … psql`
+    /// into an old install's Postgres (the chat in Docker left on 2026-11-29).
+    pub fn from_env_with(docker: &dyn Docker, chat_db: Option<PathBuf>) -> PyResult<Pins<'_>> {
+        if chat_db.is_none() {
+            return Err(PyExc::new("SystemExit", "EARENDEL_CHAT_DB is not set: it names the chat's SQLite file (webui.db)"));
+        }
         let profile = Profile::from_env()?;
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
         Ok(Pins {
@@ -392,7 +402,7 @@ impl Pins<'_> {
             docker,
             messages: RefCell::new(Vec::new()),
             echo: true,
-            chat_db: chat_context::chat_db(),
+            chat_db,
         })
     }
 
@@ -1210,6 +1220,17 @@ mod tests {
         assert!(!budget.lines().any(|l| l.starts_with("from developer_intent import ")));
         let tool = file_tool_source(&repo_scripts()).unwrap();
         assert!(!tool.lines().any(|l| l.starts_with("from file_contract import ")));
+    }
+
+    /// The chat in Docker is gone (2026-11-29): the command line never falls back on `docker exec
+    /// … psql` into earendel-postgres; without the chat's SQLite file it stops, naming it.
+    #[test]
+    fn the_command_line_needs_the_chats_sqlite_file_and_never_docker() {
+        let docker = OkDocker;
+        let error = Pins::from_env_with(&docker, None).err().expect("refused without EARENDEL_CHAT_DB");
+        assert!(error.message.contains("EARENDEL_CHAT_DB"), "{}", error.message);
+        let pins = Pins::from_env_with(&docker, Some(PathBuf::from("/nowhere/webui.db"))).unwrap();
+        assert_eq!(pins.chat_db, Some(PathBuf::from("/nowhere/webui.db")));
     }
 
     /// psql always succeeds (the Python test patches every docker-touching function).
