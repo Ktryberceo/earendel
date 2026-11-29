@@ -977,7 +977,10 @@ impl Job {
         self.progress_event(h, None, true, vec![]);
         let result = match outcome {
             Ok(result) => result,
-            Err(error) if error.is("TimeoutError") => {
+            // The job's own end (the outer timeout above, or a generator's at the deadline) is the
+            // deadline; a turn's own timeout (a socket that timed out) while the job still has time is
+            // that turn's, and the caller goes on (review 2026-11-29).
+            Err(error) if error.is("TimeoutError") && (error.message().is_empty() || { let st = self.st(); monotonic() >= st.deadline - st.reserve_s - 1.5 }) => {
                 let metrics = error.metrics_or_cause();
                 return Err(JobError::timeout("developer_deadline").with("metrics", metrics));
             }

@@ -399,6 +399,9 @@ impl Callable for Script {
             if let Some(reason) = reply.get("raise").and_then(Value::as_str) {
                 return Err(JobError::value(reason).with("metrics", reply["metrics"].clone()));
             }
+            if let Some(reason) = reply.get("raise_timeout").and_then(Value::as_str) {
+                return Err(JobError::timeout(reason));
+            }
             let metrics = reply.get("_metrics").cloned().unwrap_or_else(|| json!({"eval_count": 1}));
             Ok(py::tuple(vec![reply, metrics]))
         })
@@ -5788,6 +5791,32 @@ fn a_repeating_or_silent_turn_is_stopped_and_the_job_goes_on() {
     let seen = chat.seen.lock().unwrap();
     assert!(seen[1].to_string().contains("repeated the same lines over and over"), "{}", seen[1]);
     assert!(seen[3].to_string().contains("sent nothing at all for 10 minutes"), "{}", seen[3]);
+}
+
+/// Review of 575cedd6: with no clock on a turn, every TimeoutError from a turn was read as the job's
+/// deadline. A turn's own timeout (a socket timing out: local_model_timeout) while the job still has
+/// time is a turn lost, not the end of the job: the model is told and the job goes on.
+#[test]
+fn a_turns_own_timeout_is_not_the_jobs_deadline() {
+    let ws = MemWs::with(&[]);
+    let cancel = Flag::default();
+    let checks = Fixed { value: json!([{"profile": "python_check", "path": "main.py"}]) };
+    let passing = Fixed { value: json!({"ok": true, "exit_code": 0, "stdout": "", "stderr": ""}) };
+    let chat = Script::new(vec![
+        json!({"raise_timeout": "local_model_timeout"}),
+        turn(vec![call("write_file", json!({"path": "main.py", "content": "print(2)\n"}))]),
+        turn(vec![call("finish", json!({"summary": "main.py prints 2."}))]),
+    ]);
+    let mut h = host(&ws, &cancel, Some(&chat), None, None);
+    h.overrides.insert("mandatory_checks".into(), &checks);
+    h.overrides.insert("check".into(), &passing);
+    let job = tool_job(contract("python"));
+    block(job.init(&h, Value::Null)).unwrap();
+    job.init_tool_loop(20);
+    let result = block(job.run_tool_loop(&h)).unwrap();
+    assert_eq!(result["ok"], json!(true), "{} {:?}", result["reason"], result["history"]);
+    assert!(job.st().tl.limit_reached.is_none(), "not a time-limit delivery");
+    assert!(job.history().iter().any(|r| r["reason"] == "turn_timeout"));
 }
 
 /// Audit 2026-11-29: a helper that replied with neither a tool call nor a word went on until its turns
